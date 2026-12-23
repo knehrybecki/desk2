@@ -663,6 +663,35 @@ pub fn parse_state(slug: &str, text: &str) -> Option<SessionState> {
     })
 }
 
+/// What the owner reads of a record: the last words of the agent, or what it asks for.
+#[derive(Debug, Default, PartialEq)]
+pub struct Words {
+    pub text: String,
+    pub command: String,
+    pub answers: Vec<String>,
+    /// Not all of the request fits.
+    pub cut: bool,
+}
+
+pub fn words_of(text: &str) -> Option<(u64, Words)> {
+    let r: Record = serde_json::from_str(text.trim()).ok()?;
+    let said = |v: &serde_json::Value| v.as_str().unwrap_or_default().trim().to_string();
+    let input = &r.payload["tool_input"];
+    let first = &input["questions"][0];
+    let words = if first.is_object() {
+        let labels = first["options"].as_array().into_iter().flatten().map(|o| said(&o["label"])).filter(|l| !l.is_empty()).collect();
+        Words { text: said(&first["question"]), answers: labels, ..Words::default() }
+    } else if let Some(tool) = r.payload["tool_name"].as_str() {
+        let whole = [&input["command"], &input["file_path"]].into_iter().map(said).find(|t| !t.is_empty());
+        let (command, cut) = whole.map(|w| (w, false)).or_else(|| describe_tool_input_flag(input)).unwrap_or_default();
+        let why = said(&input["description"]);
+        Words { text: if why.is_empty() { tool.to_string() } else { why }, command, cut, ..Words::default() }
+    } else {
+        Words { text: said(&r.payload["last_assistant_message"]), ..Words::default() }
+    };
+    Some((r.ts, words))
+}
+
 pub fn read_state(path: &Path) -> Option<SessionState> {
     let slug = state_slug(path)?;
     let text = std::fs::read_to_string(path).ok()?;

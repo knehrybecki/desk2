@@ -2590,20 +2590,19 @@ fn make_notify<R: tauri::Runtime>(handle: AppHandle<R>) -> Notify {
         {
             return;
         }
-        crate::owner_events::bot_ended(&handle, &run.id, &bot.id, run.status == RunStatus::Failed);
-        let status = if run.status == RunStatus::Failed { tr!("Błąd", "Failed") } else { tr!("Gotowe", "Done") };
-        let title = format!("{} · {status}", bot.spec.name);
-        let body: String = run.summary.chars().take(240).collect();
-        if bot.spec.replies.contains(&Reply::InApp) {
-            let _ = handle.emit_to("main", "automations://reply", format!("{title} · {body}"));
-        }
-        if bot.spec.replies.contains(&Reply::Notification) {
-            let layout = crate::layout::load(&crate::layout::desk2_path(&crate::env::support_dir()));
-            let allowed = crate::layout::notifications_allowed(&layout, &bot.id, Some(&bot.spec.project_path));
-            if allowed {
-                crate::owner_events::show(&handle, &format!("bot:{}", bot.id), &title, &body);
-            }
-        }
+        // The bot says where its owner wants to hear of it; their settings and what they look at decide the rest.
+        let on_phone = crate::owner_events::bot_ended(&handle, crate::owner_events::BotEnd {
+            run: &run.id,
+            bot: &bot.id,
+            name: &bot.spec.name,
+            agent: &bot.spec.agent,
+            project: &bot.spec.project_path,
+            text: &run.summary,
+            failed: run.status == RunStatus::Failed,
+            desk: bot.spec.replies.contains(&Reply::InApp),
+            mac: bot.spec.replies.contains(&Reply::Notification),
+            phone: bot.spec.replies.contains(&Reply::PhonePush),
+        });
         if bot.spec.replies.contains(&Reply::Call) {
             let failed = run.status == RunStatus::Failed;
             crate::bot_calls::call(
@@ -2617,7 +2616,7 @@ fn make_notify<R: tauri::Runtime>(handle: AppHandle<R>) -> Notify {
                 crate::bot_calls::about_run(&bot.spec.name, &run.trigger, failed, answer_of(&run.summary)),
             );
         }
-        if bot.spec.replies.contains(&Reply::PhonePush) {
+        if on_phone {
             let reply = crate::remote::BotReply {
                 id: run.id.clone(),
                 name: bot.spec.name.chars().take(80).collect(),
@@ -3191,39 +3190,58 @@ mod tests {
             .build()
             .unwrap();
         let (run_tx, run_rx) = mpsc::channel();
-        let (reply_tx, reply_rx) = mpsc::channel();
         window.listen("automations://run", move |ev| {
             let v: serde_json::Value = serde_json::from_str(ev.payload()).unwrap();
             let _ = run_tx.send(v);
         });
-        window.listen("automations://reply", move |ev| {
-            let _ = reply_tx.send(ev.payload().to_string());
-        });
 
         let runner = Arc::new(FixedRunner(Mutex::new(Ok("[NO_ACTION] Nothing changed.".into()))));
         let tmp = tempfile::tempdir().unwrap();
+        app.manage(crate::inbox::Inbox::new(tmp.path().join("inbox.json")));
+        // The list of the owner is filled right after the run has ended.
+        let told = |count: usize| {
+            for _ in 0..100 {
+                let rows = crate::inbox::for_phone(app.handle())["rows"].as_array().cloned().unwrap_or_default();
+                if rows.len() == count {
+                    return rows;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            panic!("the list does not hold {count}");
+        };
         let e = Automations::new(tmp.path(), runner.clone(), make_notify(app.handle().clone()));
         let bot = e.create(quiet_spec).unwrap();
 
-        // 1. Quiet [NO_ACTION] run emits automations://run but suppresses automations://reply.
+        // 1. Quiet [NO_ACTION] run emits automations://run and tells the owner nothing.
         e.run_blocking(&bot.id, "schedule", true).unwrap();
         assert_eq!(run_rx.recv_timeout(Duration::from_secs(2)).unwrap()["status"], "running");
         assert_eq!(run_rx.recv_timeout(Duration::from_secs(2)).unwrap()["status"], "ok");
-        assert!(reply_rx.recv_timeout(Duration::from_millis(150)).is_err());
+        std::thread::sleep(Duration::from_millis(150));
+        told(0);
 
-        // 2. Actionable run emits both automations://run and automations://reply.
+        // 2. An actionable run is on the list of the owner.
         *runner.0.lock().unwrap() = Ok("New incident detected.".into());
         e.run_blocking(&bot.id, "schedule", true).unwrap();
         assert_eq!(run_rx.recv_timeout(Duration::from_secs(2)).unwrap()["status"], "running");
         assert_eq!(run_rx.recv_timeout(Duration::from_secs(2)).unwrap()["status"], "ok");
-        assert!(reply_rx.recv_timeout(Duration::from_secs(2)).unwrap().contains("New incident detected."));
+        let row = &told(1)[0];
+        assert_eq!((row["kind"].as_str(), row["card"].as_bool()), (Some("botReply"), Some(true)));
+        assert!(row["text"].as_str().unwrap().contains("New incident detected."));
 
         // 3. Failed run still notifies even if summary contains [NO_ACTION].
         *runner.0.lock().unwrap() = Err("[NO_ACTION] failed to connect".into());
         e.run_blocking(&bot.id, "schedule", true).unwrap();
         assert_eq!(run_rx.recv_timeout(Duration::from_secs(2)).unwrap()["status"], "running");
         assert_eq!(run_rx.recv_timeout(Duration::from_secs(2)).unwrap()["status"], "failed");
-        assert!(reply_rx.recv_timeout(Duration::from_secs(2)).unwrap().contains("failed to connect"));
+        for _ in 0..100 {
+            if told(1)[0]["kind"] == "failed" {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let row = &told(1)[0];
+        assert_eq!(row["kind"], "failed", "it takes the place of the older one of the same bot");
+        assert!(row["text"].as_str().unwrap().contains("failed to connect"));
     }
 
     fn cli_bot(agent: &str, mode: PermissionMode) -> Bot {

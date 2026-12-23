@@ -45,16 +45,18 @@ import {
   type TtsOutputMode,
 } from "@/lib/voiceDefaults";
 import { LocalWorkerSection } from "./LocalWorkerSection";
+import { NoticesSection } from "./NoticesSection";
 import { WorktreeDiskSection } from "./WorktreeDiskSection";
 import { HeatSettings } from "@/components/HeatSettings";
 import { LiveLookPicker } from "@/components/LiveLookPicker";
 import { DictationSettingsCard } from "@/components/DictationSettingsCard";
 
-type Tab = "general" | "dropdown" | "shortcuts" | "agents" | "chat" | "browser" | "orchestration" | "projects" | "coffee" | "updates" | "privacy";
+type Tab = "general" | "notices" | "dropdown" | "shortcuts" | "agents" | "chat" | "browser" | "orchestration" | "projects" | "coffee" | "updates" | "privacy";
 
 const GROUPS: { name: MessageKey; items: [Tab, string][] }[] = [
   { name: "opt.g.interface", items: [
     ["general", "M4 6h9m4 0h3M4 12h3m4 0h9M4 18h11m4 0h1M17 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0M11 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0m8 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0"],
+    ["notices", "M10.268 21a2 2 0 0 0 3.464 0M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"],
     ["dropdown", "M3 4h18v16H3zM3 8h18m-9 3v6m-3-3 3 3 3-3"],
     ["shortcuts", "M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 12h.01M10 12h.01M14 12h.01M18 12h.01M8 15h8"],
   ] },
@@ -110,6 +112,7 @@ function linkedTab(search: unknown): Tab | undefined {
 
 const TAB_KEYWORDS: Record<Tab, string> = {
   general: "ogólne język motyw terminal czcionka układ soczewki vpn prompt ai",
+  notices: "powiadomienia dzwonek karty skrzynka wycisz telefon mac zgoda pytanie skończone notifications bell mute phone",
   dropdown: "dropdown wysuwane okno animacja wysokość",
   shortcuts: "skróty klawisze kombinacje",
   agents: "agenci wygląd czat terminal domyślny agent uprawnienia yolo auto zgody aktualizacje cli cache timer licznik lider",
@@ -190,7 +193,7 @@ export function SettingsView() {
       </aside>
       {tab === "general" ? <General lang={lang} windowTheme={windowTheme} term={term} /> : (
         <div className="opt-panel">
-          {tab === "browser" ? <BrowserComputerSection /> : tab === "coffee" ? <HeatSettings /> : <OtherSections tab={tab} />}
+          {tab === "browser" ? <BrowserComputerSection /> : tab === "notices" ? <NoticesSection /> : tab === "coffee" ? <HeatSettings /> : <OtherSections tab={tab} />}
           {tab === "chat" && <div className="page" style={{ paddingTop: 0 }}><VoiceAndDictationSettings /></div>}
           {tab === "agents" && <div className="page" style={{ paddingTop: 0 }}><LocalWorkerSection /></div>}
           {tab === "projects" && <div className="page" style={{ paddingTop: 0 }}><WorktreeDiskSection /></div>}
@@ -495,7 +498,6 @@ function General({ lang, windowTheme, term }: { lang: Lang; windowTheme: string;
               <div>{t("opt.autocorrect")}<span className="opt-hint">{fmtHint(t("opt.autocorrectHint"))}</span></div>
               <Switch label={t("opt.autocorrect")} checked={autocorrect} onChange={(v) => { if (!v) forgetKeptWords(); setPrefs({ autocorrect: v }); }} />
             </div>
-            {row(t("opt.notify"), <Switch label={t("opt.notify")} checked={layout?.notifications ?? true} onChange={(v) => void updateLayout({ notifications: v })} />)}
             {row(t("opt.winPlace"), <Switch label={t("opt.winPlaceAria")} checked={winPlace} onChange={(v) => void updateLayout({ winPlace: v })} />)}
             <div className="between">
               <div>

@@ -154,6 +154,9 @@ impl Lock {
         if !self.lock_transition() {
             return Ok(());
         }
+        // Neither the notifications of the system nor the list say anything while Desk is locked.
+        crate::mac_notices::clear_all();
+        crate::inbox::changed(app);
         // The bar stands above every window, also above the lock.
         let _ = crate::freefall::close(app);
         if cfg!(target_os = "macos") {

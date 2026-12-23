@@ -12,8 +12,12 @@ export function useBackgroundNotices(transport: IrohTransport, on: boolean | nul
   const node = transport.host?.node ?? null;
   useEffect(() => {
     if (Platform.OS !== 'android') return;
-    transport.setOpenChat(chat);
-    return () => transport.setOpenChat(null);
+    // For some 5 s after the app has left the screen Android still calls it visible, and a notice of
+    // that time would be taken for seen.
+    const say = (state?: string | null) => transport.setOpenChat(state === 'active' ? chat : null);
+    say(AppState.currentState);
+    const listener = AppState.addEventListener('change', say);
+    return () => { listener.remove(); transport.setOpenChat(null); };
   }, [transport, chat]);
   useEffect(() => {
     if (Platform.OS !== 'android' || !node || on === null) return;

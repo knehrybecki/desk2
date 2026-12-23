@@ -68,6 +68,12 @@ pub(crate) fn run(app: &AppHandle, action: Action) -> Result<Value, String> {
             done()
         }
         Action::Usage => Ok(usage(app)),
+        Action::Inbox { act } => {
+            if let Some(act) = act {
+                crate::inbox::act(app, act, "phone")?;
+            }
+            Ok(crate::inbox::for_phone(app))
+        }
         Action::Mockups => artifacts::phone::list(app),
         Action::Mockup { id, version, offset } => artifacts::phone::piece(app, &id, version, offset),
         Action::DecideMockup { id, version, verdict, note } => {

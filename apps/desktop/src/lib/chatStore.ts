@@ -1292,6 +1292,13 @@ export class ChatStore {
   }
 
   private answering = new Set<string>();
+  private onAnswer = new Set<(id: string, requestId: string, how: { allow: boolean } | { answer: string }) => void>();
+
+  /** Hears each answer that the agent has taken, wherever it was given. */
+  onAnswered(fn: (id: string, requestId: string, how: { allow: boolean } | { answer: string }) => void): () => void {
+    this.onAnswer.add(fn);
+    return () => void this.onAnswer.delete(fn);
+  }
 
   async answer(id: string, requestId: string, allow: boolean, always = false): Promise<void> {
     await this.answerPending(id, requestId, allow, always);
@@ -1311,6 +1318,7 @@ export class ChatStore {
       if (this.isMirror(id) && this.mirror) await this.mirror.answer(id, requestId, allow);
       else await this.backend.answer(id, requestId, allow, always);
       this.enqueue(id, { type: "permission_answered", id: requestId, allow, at: this.now() });
+      this.onAnswer.forEach((fn) => fn(id, requestId, { allow }));
       return true;
     } catch (e) {
       this.flush();
@@ -1337,6 +1345,7 @@ export class ChatStore {
     try {
       await this.backend.answerQuestion(id, requestId, answers);
       this.enqueue(id, { type: "permission_answered", id: requestId, allow: true, at: this.now() });
+      this.onAnswer.forEach((fn) => fn(id, requestId, { answer: Object.values(answers).join(", ") }));
       return true;
     } catch (e) {
       this.flush();

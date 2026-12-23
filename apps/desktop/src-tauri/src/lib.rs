@@ -112,6 +112,7 @@ pub mod manager;
 pub mod orchestrator;
 mod owner;
 pub mod owner_events;
+pub mod inbox;
 mod mac_notices;
 pub mod workflow;
 
@@ -435,7 +436,7 @@ impl remote::Bridge for AppBridge {
         }
         if id.starts_with("mcp-") {
             let mcp = self.app.state::<mcp::AppMcp>();
-            return mcp.0.answer_approval(id, allow, "phone").map_err(|e| if e == mcp::NO_SUCH_APPROVAL { "stale".into() } else { e });
+            return answer_tool(&self.app, &mcp.0, id, allow, "phone").map_err(|e| if e == mcp::NO_SUCH_APPROVAL { "stale".into() } else { e });
         }
         let app = self.app.state::<App>();
         self.permissions.answer(&app.hooks.state_dir, id, allow)
@@ -2106,6 +2107,8 @@ fn save_layout(handle: AppHandle, app: State<App>, layout: layout::Layout) -> Re
         guard.set_emergency(thermal::emergency_limit(normalized.emergency_on, normalized.emergency_at));
     }
     computer::layout_changed(&handle, &normalized);
+    // Which cards show and who is muted.
+    inbox::changed(&handle);
     Ok(())
 }
 
@@ -3276,15 +3279,23 @@ fn mcp_pending_approvals(mcp: State<mcp::AppMcp>) -> Vec<mcp::PendingApproval> {
     mcp.0.pending_approvals()
 }
 
+/// The list of the owner learns how it ended: the tool itself only takes the request away.
+fn answer_tool(app: &AppHandle, mcp: &mcp::McpEngine, id: &str, allow: bool, from: &str) -> Result<(), String> {
+    mcp.answer_approval(id, allow, from)?;
+    inbox::tool_answered(app, id, allow);
+    Ok(())
+}
+
 #[tauri::command]
 fn mcp_answer_approval(
+    app: AppHandle,
     mcp: State<mcp::AppMcp>,
     lock: State<lock::Lock>,
     id: String,
     allow: bool,
 ) -> Result<(), String> {
     unlocked(&lock)?;
-    mcp.0.answer_approval(&id, allow, "desktop")
+    answer_tool(&app, &mcp.0, &id, allow, "desktop")
 }
 
 #[tauri::command]
@@ -3585,6 +3596,7 @@ pub fn run() {
                             r.devices().iter().any(|d| d.route.is_some() && d.device.terminal_access)
                         })
             });
+            app.manage(inbox::Inbox::new(env::support_dir().join("inbox.json")));
             mac_notices::setup(app.handle());
             let watcher = state_watch::watch(app.handle().clone(), &hooks.state_dir).ok();
             app.manage(lock::Lock::in_dir(&env::support_dir()));
@@ -3726,6 +3738,7 @@ pub fn run() {
                 loop {
                     std::thread::sleep(std::time::Duration::from_secs(5));
                     owner_events::look_again(&push_handle, &push_handle.state::<App>().hooks.state_dir);
+                    inbox::look(&push_handle);
                     if let Some(remote) = push_handle.try_state::<remote::RemoteState>() {
                         let _ = remote.poll_push(&remote_delivery::HttpSender);
                     }
@@ -3829,6 +3842,10 @@ pub fn run() {
             phone_window::phone_answer,
             owner_events::owner_event,
             owner_events::owner_looks,
+            owner_events::owner_settled,
+            inbox::inbox_view,
+            inbox::inbox_act,
+            mac_notices::open_notification_settings,
             autocorrect::autocorrect,
             bot_calls::bot_call_live,
             onboarding_open_permission,

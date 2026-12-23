@@ -13,12 +13,8 @@ import { AppleAdvanced, AppleMain, useAppleKey } from "./remoteApple";
 import { ServeHosts } from "./remoteServe";
 import { deliveryLabel, minuteInput, minuteValue, phoneNoticeHelp, remoteNative, rightsOf, type PushEvent } from "./remoteNativeApi";
 
-const EVENTS: [PushEvent, string][] = [
-  ["approval", "Agent czeka na zgodę"],
-  ["finished", "Agent skończył pracę"],
-  ["botReply", "Raport bota"],
-  ["call", "Agent dzwoni"],
-];
+/** The other kinds have their switches in Opcje, beside those of Desk and of this computer. */
+const EVENTS: [PushEvent, string][] = [["call", "Agent dzwoni"]];
 const RIGHTS = [
   ["sessions", "Sesje, czat i terminal"],
   ["approvals", "Odpowiadanie na zgody"],
@@ -596,6 +592,10 @@ export function NativeRemoteView() {
               </p>
 
               <div className="stack" style={{ gap: 8 }}>
+                <div className="between" style={{ fontSize: 12 }}>
+                  <span>{tr("O czym telefon powiadamia")}</span>
+                  <button type="button" className="btn-ghost btn-sm" onClick={() => void navigate({ to: SCREEN_ROUTE.opcje, search: { tab: "notices" } as never })}>{tr("Wybierz w Opcjach")}</button>
+                </div>
                 {EVENTS.map(([id, label]) => {
                   const checked = !!push.data?.preferences.events.includes(id);
                   return (

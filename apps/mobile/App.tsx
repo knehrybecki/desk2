@@ -1,4 +1,4 @@
-import type { ChangeApplies, PhoneBot, PhoneBotChoices, PhoneBotForm, PhoneBots, PhoneChat, PhoneChoices, PhoneComputer, PhoneMockup, PhoneModels, PhoneOverview, PhonePermission, PhoneQueued, PhoneQueueMode, PhoneRights, PhoneSession, PhoneTalk, PhoneTurn, PhoneUsage, RemotePermissionRequest } from '@desk2/protocol';
+import type { ChangeApplies, Notice as InboxNotice, NoticeAct, PhoneBot, PhoneBotChoices, PhoneBotForm, PhoneBots, PhoneChat, PhoneChoices, PhoneComputer, PhoneInbox, PhoneMockup, PhoneModels, PhoneOverview, PhonePermission, PhoneQueued, PhoneQueueMode, PhoneRights, PhoneSession, PhoneTalk, PhoneTurn, PhoneUsage, RemotePermissionRequest } from '@desk2/protocol';
 import * as Clipboard from 'expo-clipboard';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -10,6 +10,9 @@ import { AsleepScreen, ComputerScreen, computerState, RemoteScreen, type Act } f
 import { ChangesScreen, FilesScreen, ReviewScreen } from './src/desk/FileScreens';
 import { BotFormSheet, NEW_BOT } from './src/desk/BotForm';
 import { HomeScreen, Offline, SearchScreen } from './src/desk/Home';
+import { Bell, InboxScreen, NoticeSwitches, type Say } from './src/desk/Inbox';
+import { afterAct, bellOf, muteActs, newsIn, newsOf, partsOf } from './src/desk/inboxLogic';
+import { inboxWords } from './src/desk/inboxWords';
 import { BotsScreen, Tabs, UsageScreen, type Tab } from './src/desk/ListScreens';
 import { ALL_RIGHTS, NEW_TALK, agentName, ago, allFiles, finished, folderName, greeting, inSession, isShell, kindOf, modelName, places, sessionRows, sessionTitle, talkRows, terminalModels, waits, type Place, type Wait } from './src/desk/logic';
 import { loadComputer, saveComputer, forgetComputer, type LastComputer } from './src/desk/memory';
@@ -69,6 +72,7 @@ const WHOLE: Screen['k'][] = ['session', 'remote', 'call', 'mockup', 'pair'];
 const OF_SESSION: Screen['k'][] = ['session', 'changes', 'call'];
 
 const NONE: never[] = [];
+const NO_INBOX: PhoneInbox = { locked: false, rows: [], dots: [], muted: [], off: [] };
 const WAKE_MS = 45_000;
 /** Longer than the rarest question to the computer (10 s) and a slow answer to it. */
 const SILENT_MS = 20_000;
@@ -133,6 +137,12 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   const [rights, setRights] = useState<PhoneRights>(ALL_RIGHTS);
   const [trail, setTrail] = useState<{ path: string; file?: boolean }[]>([]);
   const [readIds, setReadIds] = useState<ReadonlySet<string>>(() => new Set<string>());
+  const i = inboxWords(locale);
+  const [inbox, setInbox] = useState<PhoneInbox | null>(null);
+  const [inboxError, setInboxError] = useState<string | null>(null);
+  /** It keeps no list: the phone shows its own notices, as before. */
+  const [noInbox, setNoInbox] = useState(false);
+  const [settling, setSettling] = useState(false);
 
   const [chats, setChats] = useState<Record<string, Chat>>({});
   const [chatErrors, setChatErrors] = useState<Record<string, string>>({});
@@ -186,8 +196,30 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   }, []);
   const leaveSession = useCallback(() => setStack((s) => s.filter((x) => !OF_SESSION.includes(x.k))), []);
 
+  const inboxTurn = useRef({ asked: 0, shown: 0 });
+  /** Reads the list of the computer, after `what` when there is something to tell it. */
+  const tellInbox = useCallback(async (what?: NoticeAct) => {
+    const turn = ++inboxTurn.current.asked;
+    try {
+      const next = await act<PhoneInbox>(what ? { kind: 'inbox', act: what } : { kind: 'inbox' });
+      // An answer that was on its way before a newer one says what was true then.
+      if (turn < inboxTurn.current.shown) return;
+      inboxTurn.current.shown = turn;
+      setInbox(afterAct(next, what));
+      setInboxError(null);
+      setNoInbox(false);
+    } catch (e) {
+      if (!what && e instanceof DeskRemoteError) {
+        if (e.code === 'bad_request') { setNoInbox(true); setInbox(null); }
+        // Nothing of the list may stay on the screen of a phone that may not read it now.
+        else if (['locked', 'forbidden', 'unauthorized'].includes(e.code)) { setInbox(null); setInboxError(explain(e)); }
+      }
+      throw e;
+    }
+  }, [act, explain]);
+
   const approvals = useApprovals({
-    transport, sessions: sessions ?? NONE, t, w, locale, notify,
+    transport, off: inbox?.off ?? NONE, t, w, locale, notify,
     onOpen: (id) => {
       const request = approvals.requests.find((r) => r.id === id);
       if (request && inSession(sessions ?? NONE, approvals.requests, request)) openSession(request.slug);
@@ -276,6 +308,20 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
       setHomeError(explain(e));
     }
   }, 4000, active && !['remote', 'call', 'files', 'pair'].includes(at));
+
+  usePoll(tellInbox, at === 'notifications' ? 3000 : 6000, active && !['remote', 'call', 'files', 'pair'].includes(at));
+  // What is on the screen here has been read, on every device.
+  const seenNews = useRef('');
+  const news = active && slug ? newsOf(inbox, slug) : null;
+  useEffect(() => {
+    if (!slug || news === null) return;
+    const key = `${slug}\n${news}`;
+    if (seenNews.current === key) return;
+    seenNews.current = key;
+    tellInbox({ act: 'seen', chat: slug }).catch(() => { seenNews.current = ''; });
+    // Each reading of the list tries again what did not arrive.
+  }, [inbox, news, slug, tellInbox]);
+  useEffect(() => { if (news === null) seenNews.current = ''; }, [news]);
 
   const askBots = usePoll(async () => {
     try {
@@ -687,7 +733,31 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     ...ntfy.items.map((n) => ({ id: `ntfy:${n.id}`, title: 'Desk', text: noticeText(n.kind, locale), ts: n.time, failed: false })),
     ...approvals.replies.map((r) => ({ id: r.id, title: r.name, text: r.summary || (r.failed ? t.botRunFailed : t.botRunDone), ts: r.ts, failed: r.failed })),
   ].sort((a, b) => b.ts - a.ts).map(({ ts, ...n }) => ({ ...n, when: when(ts * 1000), read: readIds.has(n.id) }));
-  const unread = notices.filter((n) => !n.read).length;
+  const unread = noInbox ? notices.filter((n) => !n.read).length : inbox ? bellOf(inbox).all : 0;
+  /** Everything that waits for the owner: the list also has what no conversation here asks for, such as a mockup. */
+  const asking = Math.max(waiting.length, inbox ? partsOf(inbox).waiting.length : 0);
+  const marks = useMemo(() => (inbox ?newsIn(inbox, i) : undefined), [i, inbox]);
+  const openNotice = (n: InboxNotice) => {
+    const r = n.request ? approvals.requests.find((x) => x.id === n.request) : undefined;
+    if (n.chat.startsWith('mockup:')) open({ k: 'mockup', id: n.chat.slice('mockup:'.length) });
+    // Its conversation cannot show the question.
+    else if (r && !inSession(sessions ?? NONE, approvals.requests, r)) setSheet({ k: 'ask', id: r.id });
+    else openSession(n.chat, agentOf(n.chat));
+  };
+  const settleNotice = async (n: InboxNotice, how: Say) => {
+    if (settling) return;
+    setSettling(true);
+    try {
+      await tellInbox({ act: 'answer', id: n.id, ...how });
+      notify('allow' in how && !how.allow ? w.rejected : 'allow' in how ? w.allowed : i.answered);
+    } catch (e) {
+      // Answered elsewhere in the meantime: nothing was done.
+      notify(e instanceof DeskRemoteError && (e.code === 'stale' || e.message === 'stale') ? t.approvalStale : explain(e));
+      await tellInbox().catch(() => {});
+    } finally {
+      setSettling(false);
+    }
+  };
   const myRights = computer?.rights ?? null;
   const agentOf = (id: string) => sessions?.find((s) => s.slug === id)?.agent;
   const canWake = !!last?.network.length;
@@ -714,7 +784,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     if (r) void approvals.answer(r, allow);
   };
   const shared: TreeProps = {
-    w, locale, now, places: placed, computer: name, online: on, message: sessions === null ? homeError ?? silent ?? w.loading : placed.length ? null : homeError,
+    w, locale, now, news: marks, places: placed, computer: name, online: on, message: sessions === null ? homeError ?? silent ?? w.loading : placed.length ? null : homeError,
     onComputer: () => open({ k: 'computer' }), onOpen: (id) => openSession(id, agentOf(id)), onNew: (project) => { setTree(false); setSheet({ k: 'new', place: project }); }, onProject: (place) => { setTree(false); setSheet({ k: 'project', place }); },
   };
   const newTalk = () => { setTalkPermission(null); openSession(NEW_TALK); };
@@ -810,13 +880,20 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
       );
       case 'bots': return (
         <BotsScreen
-          w={w} data={bots} banner={banner} online={on} message={botError ?? silent} busy={busy} onOpen={openBot} onTeam={() => openSession('team:')} onDot={() => { if (bots?.dot) openSession(`dot:${bots.dot.id}`); }}
+          w={w} data={bots} news={marks} banner={banner} online={on} message={botError ?? silent} busy={busy} onOpen={openBot} onTeam={() => openSession('team:')} onDot={() => { if (bots?.dot) openSession(`dot:${bots.dot.id}`); }}
           onNew={() => setSheet({ k: 'botForm', form: NEW_BOT })} onRun={(b) => { void runBot(b); }} onMenu={(b) => setSheet({ k: 'menu', slug: `bot:${b.id}` })} onBack={back}
         />
       );
       case 'usage': return <UsageScreen w={w} locale={locale} now={now} accounts={usage} banner={banner} message={usageError ?? silent} onBack={back} />;
       case 'files': return <FilesScreen w={w} act={act} explain={explain} trail={trail} onTrail={setTrail} onClose={back} onCopy={(text) => { void attempt(() => Clipboard.setStringAsync(text), w.copied); }} />;
-      case 'notifications': return <NotificationsScreen w={w} items={notices} onOpen={(id) => setReadIds((r) => new Set([...r, id]))} onBack={() => { setReadIds(new Set(notices.map((n) => n.id))); back(); }} />;
+      case 'notifications': if (!noInbox) return (
+        <InboxScreen
+          w={w} i={i} locale={locale} now={now} inbox={inbox ?? NO_INBOX} message={inbox ? (inbox.locked ? w.deskLocked : null) : inboxError ?? (online === false ? w.noConnection : w.loading)} banner={banner}
+          bots={bots?.bots ?? NONE} rights={myRights?.approvals ?? false} online={on} busy={settling} onAnswer={(n, how) => { void settleNotice(n, how); }} onOpen={openNotice}
+          onRead={() => { void attempt(() => tellInbox({ act: 'readFinished' })); }} onSettings={() => open({ k: 'settings' })} onBack={back}
+        />
+      );
+      return <NotificationsScreen w={w} items={notices} onOpen={(id) => setReadIds((r) => new Set([...r, id]))} onBack={() => { setReadIds(new Set(notices.map((n) => n.id))); back(); }} />;
       case 'pair': return <HelloScreen w={w} onCode={askFor} onBack={back} />;
       case 'access': return (
         <RemoteAccessScreen
@@ -829,6 +906,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
         <SettingsScreen
           w={w} locale={locale} onLocale={setLocale} look={look} onTheme={() => setSheet({ k: 'theme' })} notices={approvals.enabled} onNotices={() => { void approvals.setNotices(!approvals.enabled); }} ntfy={applePush ? null : ntfy} computer={name}
           onRemote={() => open({ k: 'access' })} onBack={back}
+          noticeOptions={inbox && !inbox.locked ? <NoticeSwitches i={i} off={inbox.off} disabled={!on || !approvals.enabled} onChange={(what, tell) => { void attempt(() => tellInbox({ act: 'phone', what, on: tell })); }} /> : undefined}
         />
       );
       case 'search': {
@@ -896,8 +974,10 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
       );
       default: return (
         <HomeScreen
+          bell={noInbox ? undefined : <Bell i={i} inbox={inbox ?? NO_INBOX} onPress={() => go('notifications')} />}
+          listed={on && !waiting.length ? asking : 0} onList={() => go('notifications')}
           w={w} locale={locale} now={now} greeting={greeting(new Date(now), overview?.owner ?? '', w)} online={on} loading={sessions === null} message={homeError ?? silent} banner={banner}
-          note={online === false ? (last?.seen ? w.lastKnown(when(last.seen)) : '') : sessions ? w.nowRuns(rows.filter((r) => r.group === 'working').length, waiting.length) : ''}
+          note={online === false ? (last?.seen ? w.lastKnown(when(last.seen)) : '') : sessions ? w.nowRuns(rows.filter((r) => r.group === 'working').length, asking) : ''}
           waits={on ? waiting : NONE} busy={approvals.answering || deciding} onAllow={(x) => onWaitAnswer(x, true)} onReject={(x) => onWaitAnswer(x, false)} onWait={onWait} places={placed} talks={talked} usage={usage ?? NONE} toReview={toReview}
           onNew={() => setSheet({ k: 'new' })} onTalks={() => toTab('talks')} onTalk={(id) => openSession(id)} onVoice={() => openCall.current()} onOpen={(id) => openSession(id, agentOf(id))} onSessions={() => toTab('sessions')} onAccounts={() => open({ k: 'usage' })} onMockups={() => toTab('mockups')} onSearch={() => go('search')}
         />
@@ -934,6 +1014,11 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     const gone = (ask: string, text: string, label: string, run: () => Promise<unknown>, after: () => void, d = ICON.trash, yes = label): Item => ({
       d, name: label, run: () => confirm(ask, text, yes, () => { void attempt(run).then((ok) => { if (ok) { if (slugRef.current === id) leaveSession(); after(); } }); }),
     });
+    const mute = muteActs(inbox?.muted ?? NONE, id);
+    const hush: Item[] = !inbox || inbox.locked ? [] : [{
+      d: mute.on ? ICON.bellOff : ICON.bell, name: mute.on ? i.mute : i.unmute, note: what === 'bot' ? i.onlyBot : i.onlySession,
+      run: () => { setSheet(null); void attempt(async () => { for (const one of mute.acts) await tellInbox(one); }); },
+    }];
     const changed: Item = { d: ICON.git, name: w.fileChanges, note: w.fileChangesNote, run: () => (its ? open({ k: 'changes', files: allFiles(turns), title }) : reviewOf(id, title)) };
     if (what === 'dot') {
       return [
@@ -953,6 +1038,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
           d: helper.paused ? ICON.play : ICON.pause, name: helper.paused ? w.resumeBot : w.pauseBot,
           run: () => { setSheet(null); void attempt(() => act({ kind: 'pauseBot', id: helper.id, paused: !helper.paused }), helper.paused ? w.botResumed : w.botPaused).then(askBots); },
         },
+        ...hush,
         gone(w.deleteBotAsk(helper.name), w.deleteBotText, w.deleteBot, () => act({ kind: 'deleteBot', id: helper.id }), () => {
           setBots((b) => b && { ...b, bots: b.bots.filter((x) => x.id !== helper.id) });
           askBots();
@@ -970,6 +1056,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
           },
         },
         ...(turns.some((x) => x.files.length) ? [changed] : []),
+        ...hush,
         ...(mine && !mine.canDelete ? [{ d: ICON.trash, name: w.deleteTalk, note: w.onlyRecord }] : [gone(w.deleteTalkAsk, w.deleteTalkText, w.deleteTalk, () => act({ kind: 'deleteTalk', id }), () => {
           setTalks((all) => all?.filter((x) => x.id !== id) ?? null);
           askTalks();
@@ -981,6 +1068,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
       ...(shell ? [] : [changed]),
       { d: ICON.panel, name: w.openSessions, note: w.openSessionsNote, run: () => { setSheet(null); setTree(true); } },
       ...(!shell && state === 'working' ? [{ d: ICON.stop, name: w.stopAgent, run: () => { setSheet(null); void attempt(() => act({ kind: 'interrupt', slug: id }), w.stopped); } }] : []),
+      ...hush,
       gone(w.closeAsk, w.closeText, w.closeSession, () => act({ kind: 'closeSession', slug: id }), askSessions, ICON.close, w.closeYes),
     ];
   };

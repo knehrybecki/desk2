@@ -213,22 +213,29 @@ export function StateIcon({ state, label }: { state: 'ready' | 'working' | 'wait
 
 const Next = () => <Icon d={ICON.right} size={16} color={C.subtle} />;
 
+export const After = ({ text }: { text: string }) => <T color={C.subtle} style={{ fontWeight: '400' }}>{` · ${text}`}</T>;
+
+/** Something new in this conversation, at the left edge of its row. */
+export const NewsDot = () => <View pointerEvents="none" style={{ position: 'absolute', left: 1, top: '50%', marginTop: -3.5, width: 7, height: 7, borderRadius: 4, backgroundColor: C.text }} />;
+
 /** A row of a list: something on the left, one or two lines, something on the right (an arrow, when it can be opened). */
-export function Row({ left, d, title, note, noteColor, bold, right, onPress, onLongPress, min = 52, label, tight, style }: {
-  left?: ReactNode; d?: string; title: string; note?: ReactNode; noteColor?: string; bold?: boolean; right?: ReactNode;
+export function Row({ left, d, title, after, note, noteColor, bold, right, onPress, onLongPress, min = 52, label, tight, style }: {
+  left?: ReactNode; d?: string; title: string; note?: ReactNode;
+  /** Said quietly behind the title. */
+  after?: string; noteColor?: string; bold?: boolean; right?: ReactNode;
   /** Another button stands right after it. */
   tight?: boolean;
   onPress?: () => void; onLongPress?: () => void; min?: number; label?: string; style?: StyleProp<ViewStyle>;
 }) {
   return (
     <Pressable
-      accessibilityRole={onPress ? 'button' : 'text'} accessibilityLabel={label ?? [title, typeof note === 'string' && note].filter(Boolean).join(', ')}
+      accessibilityRole={onPress ? 'button' : 'text'} accessibilityLabel={label ?? [title, after, typeof note === 'string' && note].filter(Boolean).join(', ')}
       disabled={!onPress && !onLongPress} onPress={onPress} onLongPress={onLongPress}
       style={({ pressed }) => [styles.row, { minHeight: min }, tight && { paddingRight: 4 }, pressed && { backgroundColor: C.raised }, style]}
     >
       {left ?? (d ? <View style={styles.sign}><Icon d={d} color={C.muted} /></View> : null)}
       <View style={styles.rowText}>
-        {title ? <T one style={bold ? STRONG : MEDIUM}>{title}</T> : null}
+        {title ? <T one style={bold ? STRONG : MEDIUM}>{title}{after ? <After text={after} /> : null}</T> : null}
         {typeof note === 'string' ? (note ? <T look="sm" one color={noteColor ?? C.muted}>{note}</T> : null) : note}
       </View>
       {right === undefined && onPress ? <Next /> : right}

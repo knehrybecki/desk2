@@ -4,13 +4,16 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { PhoneHelper } from '@desk2/protocol';
 import { useTheme } from '../theme';
 import { metaOf, type Place, type TreeRow } from './logic';
-import { Button, C, Empty, Icon, IconButton, ICON, Mark, MEDIUM, Page, Scroll, StateIcon, STRONG, T, themed, Top } from './ui';
+import type { News } from './inboxLogic';
+import { After, Button, C, Empty, Icon, IconButton, ICON, Mark, MEDIUM, NewsDot, Page, Scroll, StateIcon, STRONG, T, themed, Top } from './ui';
 import type { Words } from './words';
 
 export interface TreeProps {
   w: Words; locale: string; now: number; places: Place[]; computer: string; online: boolean;
   /** The session that is open: its row and its branch stand out. */
   current?: string | null;
+  /** What is new and what is muted; an older Desk does not tell. */
+  news?: News;
   /** Why there is nothing to show (no right, Desk locked, still loading). */
   message: string | null;
   onComputer: () => void; onOpen: (slug: string) => void;
@@ -30,10 +33,12 @@ function HelperRow({ w, helper, indent }: { w: Words; helper: PhoneHelper; inden
   );
 }
 
-function SessionRowView({ w, locale, now, row, online, current, onOpen }: {
-  w: Words; locale: string; now: number; row: TreeRow; online: boolean; current: boolean; onOpen: () => void;
+function SessionRowView({ w, locale, now, row, news, online, current, onOpen }: {
+  w: Words; locale: string; now: number; row: TreeRow; news?: News; online: boolean; current: boolean; onOpen: () => void;
 }) {
   const { session, group } = row;
+  const fresh = news ? !current && news.has(session.slug) : row.fresh;
+  const muted = news?.muted(session.slug, session.project?.path ?? session.path) ? news.words.mutedSession : '';
   const state = group === 'waiting' ? w.isWaiting : group === 'working' ? w.isWorking : w.isReady;
   const [what, time] = metaOf(row, now, w, locale);
   const crown = !!session.manager;
@@ -44,12 +49,13 @@ function SessionRowView({ w, locale, now, row, online, current, onOpen }: {
         {row.depth ? <View style={[s.elbow, { marginLeft: 14 + deeper, marginRight: 4, marginTop: -8 }]} /> : null}
         <Pressable
           accessibilityRole="button" accessibilityState={{ selected: current }} onPress={onOpen}
-          accessibilityLabel={[row.title, crown ? w.manager : '', row.depth ? w.subsession : '', what, time, online ? state : ''].filter(Boolean).join(', ')}
+          accessibilityLabel={[row.title, news && fresh ? news.words.news : '', muted, crown ? w.manager : '', row.depth ? w.subsession : '', what, time, online ? state : ''].filter(Boolean).join(', ')}
           style={({ pressed }) => [s.sessionButton, crown && { minHeight: 66, paddingTop: 14 }, row.depth ? { paddingLeft: 6 } : null, pressed && { backgroundColor: C.raised }]}
         >
+          {fresh ? <NewsDot /> : null}
           <Mark agent={session.agent} crown={crown} busy={online && group === 'working'} />
           <View style={{ flex: 1, minWidth: 0 }}>
-            <T one style={{ lineHeight: 20, ...(row.fresh ? STRONG : MEDIUM) }}>{row.title}</T>
+            <T one style={{ lineHeight: 20, ...(fresh ? STRONG : MEDIUM) }}>{row.title}{muted ? <After text={muted} /> : null}</T>
             <View style={{ flexDirection: 'row', gap: 5 }}>
               <T mono muted one style={s.meta}>{what}</T>
               {time ? <T mono muted style={[s.meta, { flexShrink: 0 }]}>{`· ${time}`}</T> : null}
@@ -92,7 +98,7 @@ function ProjectBlock({ p, place }: { p: TreeProps; place: Place }) {
                 </View>
               ) : null}
               {b.rows.map((row) => (
-                <SessionRowView key={row.session.slug} w={w} locale={p.locale} now={p.now} row={row} online={online} current={row.session.slug === current} onOpen={() => p.onOpen(row.session.slug)} />
+                <SessionRowView key={row.session.slug} w={w} locale={p.locale} now={p.now} row={row} news={p.news} online={online} current={row.session.slug === current} onOpen={() => p.onOpen(row.session.slug)} />
               ))}
             </View>
           ))}

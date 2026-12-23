@@ -320,6 +320,12 @@ pub(super) fn press_key(combo: &str, check: Check) -> Result<(), String> {
     Ok(())
 }
 
+/// Seconds since the last key, move, click or scroll of a person.
+pub(super) fn idle_secs() -> u64 {
+    // SAFETY: plain value arguments; 1 = HID system state, u32::MAX = any input.
+    unsafe { CGEventSourceSecondsSinceLastEventType(1, u32::MAX) }.max(0.0) as u64
+}
+
 /// Pointer position and seconds since the last key press, to notice the
 /// person taking over. Reads only; needs no permission.
 pub(super) fn activity() -> Result<super::Activity, String> {

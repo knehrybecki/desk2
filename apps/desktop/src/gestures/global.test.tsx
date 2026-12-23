@@ -28,7 +28,7 @@ vi.mock("@/lib/api", () => ({ isTauriRuntime: () => true, api: {
   coffeeStatus: async () => ({ level: "off" }), coffeeSet: fake.coffeeSet, lockDesk: fake.lock,
   gestureEnvironment: async () => { if (fake.environmentFailure) throw new Error("fixture"); return fake.snapshot ?? fake.environment; },
   onGestureEnvironment: async (cb: typeof fake.environmentListener) => { fake.environmentListener = cb; return () => { fake.environmentListener = null; }; },
-  openCameraSettings: fake.settings, updateCheck: async () => null, onFlowDraft: async () => () => {}, onArtifact: async () => () => {},
+  openCameraSettings: fake.settings, updateCheck: async () => null, onFlowDraft: async () => () => {}, onMcpNotification: async () => () => {}, onArtifact: async () => () => {},
 }}));
 vi.mock("@tauri-apps/api/event", () => ({ listen: async () => () => {} }));
 vi.mock("@tanstack/react-router", () => ({
@@ -54,12 +54,12 @@ vi.mock("@/state/onboarding", () => ({ useFirstRun: () => ({ data: undefined }) 
 vi.mock("@/state/call", () => ({ useCall: () => ({ engine: { setLocked: vi.fn() }, state: { phase: "idle" } }) }));
 vi.mock("@/components/Rail", () => ({ Rail: () => <div>Rail</div> }));
 vi.mock("@/components/overlays", () => ({ LockOverlay: () => null, CallOverlay: () => null, QuitDialog: () => null, UpdateDialog: () => null }));
-vi.mock("@/components/McpApprovalBanner", () => ({ McpApprovalBanner: () => null }));
-vi.mock("@/components/AttentionCards", () => ({
-  AttentionCards: () => null,
-  TopRightStack: ({ children }: any) => children,
-  useAttention: () => ({ cards: [], dismiss: () => {}, peek: () => null }),
+vi.mock("@/state/notices", () => ({
+  NoticesProvider: ({ children }: any) => children,
+  useNotices: () => ({ parts: { waiting: [], finished: [], earlier: [] }, view: { rows: [], dots: [] }, open: () => {}, setBoxOpen: () => {} }),
 }));
+vi.mock("@/components/notices/NoticeStack", () => ({ NoticeCards: () => null, TopRightStack: ({ children }: any) => children }));
+vi.mock("@/components/notices/NoticeBox", () => ({ NoticeBox: () => null }));
 vi.mock("@/components/WorktreeDiskNotice", () => ({ WorktreeDiskNotice: () => null }));
 vi.mock("@/components/SendSelection", () => ({ SendSelection: () => null }));
 vi.mock("@/components/TranscriptionIndicator", () => ({ TranscriptionIndicator: () => null }));

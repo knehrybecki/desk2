@@ -1,18 +1,29 @@
 import type { RemotePushSubscription } from '@desk2/protocol';
 
-export type NoticeKind = 'approval' | 'finished' | 'botReply' | 'call';
+/** The kinds of `owner_events.rs`, with its texts: they name nobody, because they stand on a locked screen. */
+export type NoticeKind = 'approval' | 'finished' | 'botReply' | 'call' | 'question' | 'mockup' | 'failed' | 'summary' | 'short';
 export interface NtfyNotice { id: string; kind: NoticeKind; time: number }
 const MESSAGES: Record<NoticeKind, string> = {
   approval: 'Agent czeka na zgodę. Otwórz Desk i sprawdź prośbę.',
   finished: 'Agent zakończył pracę. Szczegóły są w Desku.',
   botReply: 'Nowa odpowiedź bota. Szczegóły są w Desku.',
   call: 'Agent prosi o rozmowę. Otwórz Desk.',
+  question: 'Agent ma do Ciebie pytanie. Otwórz Desk.',
+  mockup: 'Makieta czeka na Twoją ocenę. Otwórz Desk.',
+  failed: 'Praca agenta stanęła. Szczegóły są w Desku.',
+  summary: 'Kierownik ma dla Ciebie podsumowanie. Szczegóły są w Desku.',
+  short: 'Agent odpowiedział. Szczegóły są w Desku.',
 };
 const ENGLISH: Record<NoticeKind, string> = {
   approval: 'An agent waits for approval. Open Desk and check the request.',
   finished: 'An agent has finished. The details are in Desk.',
   botReply: 'A new reply from a bot. The details are in Desk.',
   call: 'An agent asks for a call. Open Desk.',
+  question: 'An agent has a question for you. Open Desk.',
+  mockup: 'A mockup waits for your review. Open Desk.',
+  failed: 'The work of an agent has stopped. The details are in Desk.',
+  summary: 'The Manager has a summary for you. The details are in Desk.',
+  short: 'An agent has answered. The details are in Desk.',
 };
 /** The text that Desk sends; a notice with any other text is not ours. */
 export const genericMessage = (kind: NoticeKind): string => MESSAGES[kind];

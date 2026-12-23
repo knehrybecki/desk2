@@ -13,6 +13,11 @@ internal class Notice(val id: String, val kind: String, val text: String, val ch
   }
 }
 
+/** The notices to take off the phone: everything of their group has been read or answered elsewhere. */
+internal fun settledGroups(waiting: Int, finished: Int, arrived: List<Notice>): List<String> =
+  listOf("desk-approval" to waiting, "desk-finished" to finished)
+    .filter { (group, count) -> count == 0 && arrived.none { it.kind == group } }.map { it.first }
+
 internal enum class LinkState { ON, OFF, OLD_DESK, AWAY }
 
 /** How long to wait after so many failures in a row. */
@@ -38,6 +43,8 @@ internal class NoticeLoop(val settings: LinkSettings, private val host: Host) : 
     fun canShow(): Boolean
     /** False when the phone did not show it, so Desk must not hear that it did. */
     fun show(notice: Notice): Boolean
+    /** Takes the notice of this group away, when there is one. */
+    fun hide(group: String)
     fun state(loop: NoticeLoop, state: LinkState)
     /** The processor must stay awake, or the connection dies while the screen is off. */
     fun stayAwake(loop: NoticeLoop, on: Boolean)
@@ -83,7 +90,10 @@ internal class NoticeLoop(val settings: LinkSettings, private val host: Host) : 
           told = allowed
           host.state(this, if (allowed && data.optBoolean("on", true)) LinkState.ON else LinkState.OFF)
           val list = data.getJSONArray("notices")
-          ack = List(list.length()) { i -> Notice.from(list.getJSONObject(i)) }.filter { showOnce(it, host) }.map { it.id }
+          val arrived = List(list.length()) { i -> Notice.from(list.getJSONObject(i)) }
+          // An older Desk does not count them: then only the owner takes a notice away.
+          data.optJSONObject("open")?.let { open -> settledGroups(open.getInt("waiting"), open.getInt("finished"), arrived).forEach(host::hide) }
+          ack = arrived.filter { showOnce(it, host) }.map { it.id }
         } catch (e: Exception) {
           if (stopped) return
           val code = (e as? Refused)?.code

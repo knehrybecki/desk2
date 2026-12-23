@@ -3,8 +3,9 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { PhoneBot, PhoneBots, PhoneUsage } from '@desk2/protocol';
 import { BotFace } from './BotFace';
+import type { News } from './inboxLogic';
 import { agentName, lasted } from './logic';
-import { Button, C, Empty, Group, Icon, IconButton, ICON, Mark, MEDIUM, Page, Row, Scroll, STRONG, T, themed, Top } from './ui';
+import { Button, C, Empty, Group, Icon, IconButton, ICON, Mark, MEDIUM, NewsDot, Page, Row, Scroll, STRONG, T, themed, Top } from './ui';
 import type { Words } from './words';
 
 export type Tab = 'start' | 'sessions' | 'talks' | 'mockups' | 'more';
@@ -48,8 +49,8 @@ export function botLine(bot: PhoneBot, w: Words): string {
   return bot.last.summary || plain;
 }
 
-export function BotsScreen({ w, data, banner, online, message, busy, onOpen, onTeam, onDot, onNew, onRun, onMenu, onBack }: {
-  w: Words; data: PhoneBots | null; banner: ReactNode; online: boolean; message: string | null; busy: boolean;
+export function BotsScreen({ w, data, news, banner, online, message, busy, onOpen, onTeam, onDot, onNew, onRun, onMenu, onBack }: {
+  w: Words; data: PhoneBots | null; news?: News; banner: ReactNode; online: boolean; message: string | null; busy: boolean;
   onOpen: (bot: PhoneBot) => void; onTeam: () => void; onDot: () => void; onNew: () => void; onRun: (bot: PhoneBot) => void; onMenu: (bot: PhoneBot) => void; onBack: () => void;
 }) {
   const bots = data?.bots ?? [];
@@ -74,7 +75,10 @@ export function BotsScreen({ w, data, banner, online, message, busy, onOpen, onT
             {bots.map((bot) => (
               <View key={bot.id} style={{ flexDirection: 'row', alignItems: 'center', paddingRight: 4 }}>
                 <View style={{ flex: 1, minWidth: 0 }}>
+                  {news?.has(`bot:${bot.id}`) ? <NewsDot /> : null}
                   <Row
+                    bold={news?.has(`bot:${bot.id}`)} after={news?.muted(`bot:${bot.id}`) ? news.words.mutedBot : undefined}
+                    label={news?.has(`bot:${bot.id}`) ? [bot.name, news.words.news, news.muted(`bot:${bot.id}`) ? news.words.mutedBot : '', botLine(bot, w)].filter(Boolean).join(', ') : undefined}
                     tight right={null} left={<BotFace bot={bot} row busy={botWorks(bot)} dot={bot.paused ? C.subtle : bot.state === 'waiting' ? C.waiting : C.done} />} title={bot.name} note={botLine(bot, w)}
                     noteColor={bot.state === 'waiting' ? C.waiting : !bot.paused && bot.last?.status === 'failed' ? C.minus : undefined} onPress={() => onOpen(bot)}
                   />

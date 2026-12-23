@@ -7,7 +7,7 @@ import { tplPl } from "./tpl.pl";
 
 const templates = import.meta.glob<string>(["../components/chat/chat.tpl.html", "../routes/dc/*.tpl.html"], { query: "?raw", import: "default", eager: true });
 const sources = import.meta.glob<string>(
-  ["../components/chat/{AnswerParts,ChangesPane,DiffLines,RichMarkdown}.tsx", "../components/chat/chat.logic.ts", "../components/bots/*.tsx", "../routes/*.{ts,tsx}", "!../routes/*.test.*", "../routes/dc/*.logic.ts", "../lib/{answerParts,chatModel}.ts"],
+  ["../components/chat/{AnswerParts,ChangesPane,DiffLines,RichMarkdown}.tsx", "../components/chat/chat.logic.ts", "../components/bots/*.tsx", "../routes/*.{ts,tsx}", "!../routes/*.test.*", "../routes/dc/*.logic.ts", "../lib/{answerParts,chatModel,notices}.ts", "../components/notices/*.tsx", "!../components/notices/*.test.tsx", "../state/notices.tsx"],
   { query: "?raw", import: "default", eager: true },
 );
 const known = new Set<string>([...Object.values(tplPl), ...Object.keys(screensEn)]);

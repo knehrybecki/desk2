@@ -64,6 +64,11 @@ pub struct Ocr {
 }
 
 /// Where the pointer is and how long the keyboard has been quiet.
+#[cfg(target_os = "macos")]
+pub fn idle_secs() -> u64 {
+    input::idle_secs()
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Activity {

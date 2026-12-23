@@ -16,27 +16,11 @@ export const APPROVAL_NOTIFICATION_TTL_SEC = 180;
 /** A tap or "Reject" on a notification: as long as Desk waits. Only a request that still waits is answered. */
 export const APPROVAL_RESPONSE_TTL_SEC = 1800;
 export const APPROVAL_NOTIFICATION_REDACTED_BODY = 'Agent prosi o zgodę';
-export const MAX_NOTIFICATION_BODY_LENGTH = 120;
-
-const AGENT_LABELS: Readonly<Record<string, string>> = {
-  claude: 'Claude',
-  codex: 'Codex',
-  gemini: 'Gemini',
-  grok: 'Grok',
-  aider: 'Aider',
-  opencode: 'OpenCode',
-  shell: 'Shell',
-};
 
 export interface ApprovalNotificationState {
   notifiedIds: ReadonlySet<string>;
   presentedIds: ReadonlySet<string>;
   noncesById: ReadonlyMap<string, string>;
-}
-
-export interface ApprovalRequestSource {
-  agent?: string | null;
-  project?: string | null;
 }
 
 export type ApprovalNotificationData = {
@@ -50,7 +34,6 @@ export interface ApprovalNotificationPayload {
   notificationId: string;
   title: string;
   body: string;
-  redactedBody: string;
   data: ApprovalNotificationData;
   categoryIdentifier: typeof APPROVAL_NOTIFICATION_CATEGORY;
 }
@@ -67,11 +50,7 @@ export interface ReconcileApprovalNotificationsInput {
   state: ApprovalNotificationState;
   appState: string | null | undefined;
   enabled: boolean;
-  sourcesBySlug?: Readonly<Record<string, ApprovalRequestSource | undefined>>;
-  fallbackBody?: string;
   redactedBody?: string;
-  platform?: string;
-  maxBodyLength?: number;
   nowSec?: number;
   ttlSec?: number;
   generateNonce?: () => string | null;
@@ -200,51 +179,6 @@ export function isAppInBackground(appState: string | null | undefined): boolean 
   return appState === 'background';
 }
 
-export function formatAgentLabel(agent: string): string {
-  const clean = agent.trim();
-  if (!clean) return 'Desk';
-  const mapped = AGENT_LABELS[clean.toLowerCase()];
-  if (mapped) return mapped;
-  return clean.charAt(0).toUpperCase() + clean.slice(1);
-}
-
-export function formatApprovalNotificationTitle(
-  request: RemotePermissionRequest,
-  source?: ApprovalRequestSource
-): string {
-  const rawAgent = source?.agent?.trim() ?? '';
-  const project = source?.project?.trim() ?? '';
-
-  if (rawAgent && project) {
-    return `${formatAgentLabel(rawAgent)} · ${project}`;
-  }
-  if (rawAgent) {
-    return formatAgentLabel(rawAgent);
-  }
-  if (project) {
-    return project;
-  }
-  return request.slug;
-}
-
-export function truncateNotificationBody(
-  message: string | null | undefined,
-  maxLength: number = MAX_NOTIFICATION_BODY_LENGTH,
-  fallback: string = ''
-): string {
-  const text = (message ?? '').trim() || fallback.trim();
-  if (maxLength <= 0 || !text) return '';
-  if (text.length <= maxLength) return text;
-  if (maxLength === 1) return '…';
-
-  let sliced = text.slice(0, maxLength - 1);
-  // Avoid leaving a dangling UTF-16 high surrogate before the ellipsis.
-  if (/[\uD800-\uDBFF]$/.test(sliced)) {
-    sliced = sliced.slice(0, -1);
-  }
-  return `${sliced.trimEnd()}…`;
-}
-
 export function isPermissionRequestExpired(
   request: RemotePermissionRequest,
   nowSec?: number,
@@ -277,7 +211,7 @@ export function isNotificationResponseExpired(
  * - Deduplicates by request id forever in `notifiedIds`.
  * - Dismisses any previously presented notification whose request is no longer active
  *   (answered or expired), or when notifications are disabled, and revokes its nonce.
- * - Uses `redactedBody` on Android so the full prompt is only shown after unlock/in-app.
+ * - Names neither the agent, the project nor the request: a notification stands on a locked screen.
  * - Fails closed and skips scheduling if no random nonce can be generated.
  */
 export function reconcileApprovalNotifications(
@@ -288,11 +222,7 @@ export function reconcileApprovalNotifications(
     state,
     appState,
     enabled,
-    sourcesBySlug,
-    fallbackBody = '',
     redactedBody = APPROVAL_NOTIFICATION_REDACTED_BODY,
-    platform,
-    maxBodyLength = MAX_NOTIFICATION_BODY_LENGTH,
     nowSec,
     ttlSec,
     generateNonce,
@@ -324,19 +254,15 @@ export function reconcileApprovalNotifications(
   const notify: ApprovalNotificationPayload[] = [];
   if (enabled && isAppInBackground(appState)) {
     const createNonce = generateNonce ?? (() => generateApprovalNonce());
-    const cleanRedactedBody = redactedBody.trim() || APPROVAL_NOTIFICATION_REDACTED_BODY;
     for (const request of uniqueActive) {
       if (nextNotifiedIds.has(request.id)) continue;
       const nonce = createNonce();
       if (!nonce) continue;
-      const source = sourcesBySlug ? sourcesBySlug[request.slug] : undefined;
-      const fullBody = truncateNotificationBody(request.message, maxBodyLength, fallbackBody);
       notify.push({
         id: request.id,
         notificationId: getApprovalNotificationId(request.id),
-        title: formatApprovalNotificationTitle(request, source),
-        body: platform === 'android' ? cleanRedactedBody : fullBody,
-        redactedBody: cleanRedactedBody,
+        title: 'Desk',
+        body: redactedBody.trim() || APPROVAL_NOTIFICATION_REDACTED_BODY,
         data: {
           kind: APPROVAL_NOTIFICATION_KIND,
           requestId: request.id,

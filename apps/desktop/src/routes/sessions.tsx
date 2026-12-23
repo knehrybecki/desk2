@@ -42,6 +42,8 @@ import { newWorktreesOnDisk, useWorktreeDisk } from "@/lib/worktreeDisk";
 import { HelperDialog } from "@/components/chat/HelperDialog";
 import { sessionTileViews } from "@/lib/chatUi";
 import { useChats } from "@/state/chats";
+import { useNotices } from "@/state/notices";
+import "@/components/notices/notices.css";
 import { askClose, restoreClosed, useClosing } from "@/lib/closing";
 import { useClosedRecords } from "@/lib/closedProjects";
 import { sessionOverrides } from "@/lib/sessionOverrides";
@@ -174,9 +176,13 @@ export function SessionsView() {
   const { data: chatDir } = useQuery({ queryKey: ["chat-dir"], queryFn: () => api.chatDir(), staleTime: Infinity });
   const flows = useMemo(() => flowSessions(flowRuns ?? []), [flowRuns]);
   const disk = useWorktreeDisk();
+  const notices = useNotices();
+  const { dots } = notices.view;
+  // Marked by hand, or something came that was not opened yet, here or on a phone.
+  const listed = useMemo(() => layout && { ...layout, unread: [...(layout.unread ?? []), ...dots] }, [layout, dots]);
   const model = useMemo(
-    () => (layout ? buildSesModel({ projects, sessions, hidden: hiddenSessions, states, branches, dirtyCounts, layout, now, accounts, programs, threadOverrides, flows, chatDir, disks: disk.disks, tr }) : null),
-    [layout, projects, sessions, hiddenSessions, states, branches, dirtyCounts, now, accounts, programs, threadOverrides, flows, chatDir, disk, tr],
+    () => (listed ? buildSesModel({ projects, sessions, hidden: hiddenSessions, states, branches, dirtyCounts, layout: listed, now, accounts, programs, threadOverrides, flows, chatDir, disks: disk.disks, tr }) : null),
+    [listed, projects, sessions, hiddenSessions, states, branches, dirtyCounts, now, accounts, programs, threadOverrides, flows, chatDir, disk, tr],
   );
 
   // The mockup renders an empty `.se-xterm[data-xterm=slug]` per pane; the real xterm is portalled into it.
@@ -522,7 +528,9 @@ export function SessionsView() {
         return;
       }
       if (id === "unread" || id === "read") {
-        await updateLayout(applyUnread(layout, target, id === "unread"));
+        // A session is on the list of the notices, so its dot is the same on the phones.
+        if (target.kind === "session" && target.slug) notices.act(id === "unread" ? { act: "unread", chat: target.slug } : { act: "seen", chat: target.slug });
+        if (target.kind !== "session" || id === "read") await updateLayout(applyUnread(layout, target, id === "unread"));
         return;
       }
       if (id === "mute" || id === "unmute") {
@@ -682,7 +690,7 @@ export function SessionsView() {
       )}
       <SessionContextMenu
         menu={menu}
-        layout={layout}
+        layout={listed ?? layout}
         bots={bots}
         browserOpen={browserOpen}
         t={t}

@@ -54,6 +54,81 @@ export interface ThermalColors {
   hot: number;
 }
 
+/** `owner_events::What` without the call, which rings by itself. */
+export type NoticeKind = "approval" | "question" | "failed" | "mockup" | "finished" | "botReply" | "summary" | "short";
+
+/** `layout::Notices`: the kinds that are switched off in each place. */
+export interface NoticeSettings {
+  deskOff: string[];
+  macOff: string[];
+  phoneOff: string[];
+  /** Work longer than this many seconds leaves a card that hangs; 0: all of it. */
+  longAfter: number;
+  /** The phones ring also while the owner works in Desk. */
+  phoneWhileHere: boolean;
+  /** Muted sessions still ask for approval and answers. */
+  mutedAsks: boolean;
+}
+
+/** One row of the owner's list (`inbox.rs`), the same in the window and on the phones. */
+export interface Notice {
+  id: string;
+  /** A session by its slug, `talk:<id>`, `bot:<id>` or `mockup:<id>`. */
+  chat: string;
+  kind: NoticeKind;
+  name: string;
+  /** Path of the folder; empty for a loose conversation. */
+  project: string;
+  agent: string;
+  child: boolean;
+  /** Unix seconds. */
+  at: number;
+  text: string;
+  command: string;
+  answers: string[];
+  /** The request that an answer has to name. */
+  request: string;
+  via: "terminal" | "chat" | "tool";
+  /** Not all of the request is here. */
+  cut: boolean;
+  fresh: boolean;
+  done: string | null;
+  part: "waiting" | "finished" | "earlier";
+  /** Its card hangs in the window. */
+  card: boolean;
+  muted: boolean;
+}
+
+export interface NoticeView {
+  locked: boolean;
+  rows: Notice[];
+  /** Conversations with a dot. */
+  dots: string[];
+  /** When the owner left the computer and came back, in seconds. */
+  back?: [number, number];
+}
+
+/** `inbox::Act`. */
+export type NoticeAct =
+  | { act: "seen"; chat: string }
+  | { act: "close"; ids: string[] }
+  | { act: "lower"; ids: string[] }
+  | { act: "readFinished" }
+  | { act: "unread"; chat: string }
+  | { act: "back" }
+  | { act: "mute"; chat: string; on: boolean }
+  | { act: "phone"; what: string; on: boolean }
+  /** To exactly this entry: `allow` for an approval, `text` for one of its ready answers. */
+  | { act: "answer"; id: string; allow?: boolean; text?: string };
+
+/** What `inbox` answers a phone. */
+export interface PhoneInbox extends NoticeView {
+  /** Muted conversations and projects. */
+  muted: string[];
+  /** Kinds that no phone is told about. */
+  off: string[];
+}
+
 export interface Layout {
   statusBar?: boolean;
   /** Overheating (src-tauri/src/thermal.rs); temperatures in °C, `fanWait` in seconds. */
@@ -96,7 +171,9 @@ export interface Layout {
   hiddenSessionSlugs?: string[];
   autostart: string[];
   extraFolders: string[];
+  /** System notifications of the computer; one kind at a time: `notices.macOff`. */
   notifications: boolean;
+  notices?: NoticeSettings;
   colors: Record<string, number>;
   agents: CustomAgent[];
   projectsDir: string | null;
@@ -1354,7 +1431,9 @@ export type PhoneAction =
   | { kind: "files"; path: string }
   | { kind: "readFile"; path: string }
   /** One piece of a file, base64. The first has `offset` 0; the answer names the file on the computer. */
-  | { kind: "upload"; id: string; name: string; offset: number; data: string };
+  | { kind: "upload"; id: string; name: string; offset: number; data: string }
+  /** The owner's list, after `act` when there is one. Answers `PhoneInbox`. */
+  | { kind: "inbox"; act?: NoticeAct };
 
 export interface PhoneComputer {
   name: string;

@@ -184,6 +184,8 @@ pub enum Action {
     ReadFile { path: String },
     /// One piece of a file from the phone, base64.
     Upload { id: String, name: String, offset: u64, data: String },
+    /// The owner's list (`inbox.rs`), after `act` when there is one.
+    Inbox { #[serde(default, skip_serializing_if = "Option::is_none")] act: Option<crate::inbox::Act> },
 }
 
 /// Longest list of movements in one request.
@@ -205,6 +207,23 @@ impl Action {
         }
     }
 
+    /// Takes out of the answer what this phone may not see. The list holds both what the sessions do and what
+    /// they ask permission for, and each of the two is a right of its own (`Overview`, `ListPermissions`).
+    pub fn keep_within(rights: Rights, data: &mut Value) {
+        let asks = |row: &Value| row["kind"] == "approval";
+        if !rights.sessions {
+            if let Some(rows) = data["rows"].as_array_mut() {
+                rows.retain(|r| asks(r) && r["part"] == "waiting");
+            }
+            (data["dots"], data["muted"]) = (json!([]), json!([]));
+        }
+        if !rights.approvals {
+            for row in data["rows"].as_array_mut().into_iter().flatten().filter(|r| asks(r)) {
+                (row["text"], row["command"], row["request"], row["answers"]) = (json!(""), json!(""), json!(""), json!([]));
+            }
+        }
+    }
+
     pub fn right(&self) -> Right {
         match self {
             Self::Computer => Right::Paired,
@@ -222,6 +241,8 @@ impl Action {
             Self::Screen { .. } | Self::Input { .. } => Right::Screen,
             Self::Clipboard | Self::SetClipboard { .. } | Self::Files { .. } | Self::ReadFile { .. }
             | Self::Upload { .. } => Right::Files,
+            Self::Inbox { act: Some(crate::inbox::Act::Answer { .. }) } => Right::Approvals,
+            Self::Inbox { .. } => Right::Sessions,
         }
     }
 
@@ -256,6 +277,7 @@ impl Action {
             // Enter in the middle would send half of it.
             Self::Unlock { password: Secret(p) } => p.is_empty() || p.len() > 256 || p.chars().any(char::is_control),
             Self::Key { key, .. } => !terminal_key(key),
+            Self::Inbox { act: Some(act) } => !act.from_a_phone(),
             _ => false,
         };
         if long { Err("not a valid request") } else { Ok(()) }
@@ -569,6 +591,22 @@ mod tests {
         let answer = Action::Answer { slug: "a".into(), request: "1".into(), allow: true, always: false, answers: BTreeMap::new() };
         assert!(!only(|r| r.sessions = true).allows(answer.right()) && only(|r| r.approvals = true).allows(answer.right()));
         assert!(!answer.while_locked());
+        let inbox = |act: Value| serde_json::from_value::<Action>(json!({ "kind": "inbox", "act": act })).unwrap();
+        let (list, yes) = (inbox(Value::Null), inbox(json!({ "act": "answer", "id": "1", "allow": true })));
+        assert!(only(|r| r.sessions = true).allows(list.right()) && !only(|r| r.sessions = true).allows(yes.right()));
+        assert!(only(|r| r.approvals = true).allows(yes.right()) && !list.while_locked() && !yes.while_locked());
+        assert!(list.check().is_ok() && yes.check().is_ok() && inbox(json!({ "act": "seen", "chat": "a" })).check().is_ok());
+        for wrong in [json!({ "act": "phone", "what": "call", "on": false }), json!({ "act": "mute", "chat": "", "on": true }), json!({ "act": "mute", "chat": "a".repeat(2000), "on": true })] {
+            assert!(inbox(wrong).check().is_err(), "it would be written into the settings of the owner");
+        }
+        let row = |kind: &str, part: &str| json!({ "kind": kind, "part": part, "text": "t", "command": "rm x", "request": "r", "answers": ["Tak"] });
+        let whole = json!({ "rows": [row("approval", "waiting"), row("approval", "earlier"), row("question", "waiting"), row("finished", "finished")], "dots": ["a"], "muted": ["b"] });
+        let seen = |r: Rights| { let mut data = whole.clone(); Action::keep_within(r, &mut data); data };
+        assert_eq!(seen(Rights { sessions: true, approvals: true, ..Default::default() }), whole);
+        assert_eq!(seen(only(|r| r.approvals = true)), json!({ "rows": [row("approval", "waiting")], "dots": [], "muted": [] }));
+        let sessions = seen(only(|r| r.sessions = true));
+        assert_eq!(sessions["rows"][0], json!({ "kind": "approval", "part": "waiting", "text": "", "command": "", "request": "", "answers": [] }));
+        assert_eq!((&sessions["rows"][2], &sessions["dots"]), (&whole["rows"][2], &whole["dots"]));
         assert!(Rights::default().allows(Action::Computer.right()));
         assert!(!chat.while_locked() && !screen.while_locked() && sleep.while_locked());
         // "Always available" changes a setting of the owner.

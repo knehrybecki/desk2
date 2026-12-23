@@ -100,7 +100,7 @@ function newest(turns: PhoneTurn[]): { turns: PhoneTurn[]; cut: boolean } {
 }
 
 /** The short text of a request and every field that it leaves out: a yes covers the whole input. */
-function wholeRequest(text: string, input: string): string {
+export function wholeRequest(text: string, input: string): string {
   let fields: unknown;
   try {
     fields = JSON.parse(input);

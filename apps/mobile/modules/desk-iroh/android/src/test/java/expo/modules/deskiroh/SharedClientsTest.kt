@@ -48,6 +48,7 @@ class SharedClientsTest {
     val host = object : NoticeLoop.Host {
       override fun canShow() = allowed
       override fun show(notice: Notice) = allowed.also { if (it) seen += notice.id }
+      override fun hide(group: String) {}
       override fun state(loop: NoticeLoop, state: LinkState) {}
       override fun stayAwake(loop: NoticeLoop, on: Boolean) {}
       override fun wakeLater(delay: Long) {}
