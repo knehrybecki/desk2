@@ -15,13 +15,16 @@ const lineOf = (m: PhoneMockup, version: number, at: number, now: number, w: Wor
   [m.project, w.mockups.version(version), ago(at, now, w, locale)].filter(Boolean).join(' · ');
 
 /** What an agent drew. It runs like in the panel on the computer: no network, no way out of its own page, nothing kept. */
+/** A list: Android closes the whole app when it gets a plain text here. */
+const NO_DETECTORS: 'none'[] = ['none'];
+
 const Drawing = memo(function Drawing({ html, still }: { html: string; still?: boolean }) {
   const source = useMemo(() => ({ html: framed(html) }), [html]);
   return (
     <WebView
       source={source} originWhitelist={['*']} onShouldStartLoadWithRequest={({ url }) => staysInside(url)} setSupportMultipleWindows={false}
       injectedJavaScriptBeforeContentLoaded={NO_CALLS} injectedJavaScriptBeforeContentLoadedForMainFrameOnly={false} incognito cacheEnabled={false} domStorageEnabled={false} allowFileAccess={false} thirdPartyCookiesEnabled={false} mixedContentMode="never"
-      geolocationEnabled={false} allowsLinkPreview={false} dataDetectorTypes="none" mediaPlaybackRequiresUserAction scrollEnabled={!still} setBuiltInZoomControls={!still} setDisplayZoomControls={false}
+      geolocationEnabled={false} allowsLinkPreview={false} dataDetectorTypes={NO_DETECTORS} mediaPlaybackRequiresUserAction scrollEnabled={!still} setBuiltInZoomControls={!still} setDisplayZoomControls={false}
       pointerEvents={still ? 'none' : 'auto'} importantForAccessibility={still ? 'no-hide-descendants' : 'auto'} accessibilityElementsHidden={still}
       // Not quite opaque: otherwise Android draws it over the round corners of its frame.
       style={{ flex: 1, backgroundColor: '#F7F7F8', opacity: 0.99 }}

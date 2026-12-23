@@ -212,6 +212,7 @@ impl Action {
             Self::Computer => Right::Paired,
             // An agent that never asks has every approval given in advance.
             Self::NewTalk { permission: Some(Permission::Yolo), .. } => Right::Approvals,
+            Self::SaveBot { bot, .. } if !matches!(bot["permission"].as_str(), Some("read" | "ask")) => Right::Approvals,
             Self::Overview | Self::Chat { .. } | Self::Say { .. } | Self::Interrupt { .. } | Self::Key { .. } | Self::CloseSession { .. }
             | Self::Choices | Self::NewSession { .. } | Self::Bots | Self::RunBot { .. } | Self::Usage | Self::Models { .. } | Self::SetModel { .. }
             | Self::SetManager { .. } | Self::Talks | Self::NewTalk { .. } | Self::RenameTalk { .. } | Self::MoveTalk { .. } | Self::DeleteTalk { .. }
@@ -680,6 +681,8 @@ mod tests {
         let talk = |permission: &str| read(json!({ "kind": "newTalk", "text": "cześć", "permission": permission })).right();
         assert_eq!((talk("yolo"), talk("read")), (Right::Approvals, Right::Sessions));
         assert_eq!(read(json!({ "kind": "newTalk", "text": "cześć" })).right(), Right::Sessions);
+        let bot = |permission: &str| read(json!({ "kind": "saveBot", "id": "1", "bot": { "name": "A", "permission": permission } })).right();
+        assert_eq!((bot("yolo"), bot("ask")), (Right::Approvals, Right::Sessions));
         let shield = read(json!({ "kind": "setPermission", "slug": "a", "permission": "ask" }));
         assert!(shield.in_window() && shield.right() == Right::Approvals && !shield.while_locked());
         assert!(serde_json::from_value::<Action>(json!({ "kind": "setPermission", "slug": "a", "permission": "root" })).is_err());
