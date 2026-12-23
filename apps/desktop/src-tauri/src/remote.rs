@@ -2311,7 +2311,7 @@ impl RemoteState {
     /// Queues a bot reply for every paired phone. Never starts remote access: only
     /// the owner does that, so a reply waits until remote access is on.
     pub async fn push_bot_reply(&self, reply: BotReply) -> Result<(), String> {
-        let _ = self.core.push.send(&format!("bot:{}", reply.id), crate::remote_delivery::EventKind::BotReply, now());
+        let _ = self.core.push.send(&format!("bot:{}", reply.id), crate::owner_events::What::BotReply, now());
         self.core.queue_bot_reply(reply);
         Ok(())
     }
@@ -2329,11 +2329,8 @@ impl RemoteState {
         if self.core.stopped.load(Ordering::SeqCst) || !self.running.try_lock().is_ok_and(|r| r.is_some()) {
             return Ok(crate::remote_delivery::Delivery { at: now, ..Default::default() });
         }
-        let sessions = self.core.bridge.sessions().into_iter().map(|s|
-            (s.slug, s.state.unwrap_or_default(), s.last_active_ts.unwrap_or(0))).collect::<Vec<_>>();
-        let permissions = self.core.bridge.permissions().into_iter().map(|p| (p.id,p.slug,p.ts)).collect::<Vec<_>>();
         let calls = self.core.bridge.pending_calls().into_iter().map(|p| (p.id,p.ts)).collect::<Vec<_>>();
-        self.core.push.observe(&sessions,&permissions,&calls,now);
+        self.core.push.observe(&calls,now);
         self.core.push.dispatch(&self.push_targets(),now,crate::remote_delivery::PushStore::minute_now(),sender)
     }
 

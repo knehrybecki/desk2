@@ -5,6 +5,7 @@ pub mod folder;
 #[cfg(target_os = "macos")]
 mod hints;
 pub mod host;
+pub mod news;
 pub mod page;
 pub mod store;
 pub mod tools;
@@ -102,6 +103,47 @@ pub struct Decision {
     pub verdict: Verdict,
     pub note: String,
     pub at_ms: i64,
+    /// The session that got to know it from Desk.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub told: Option<Told>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Told {
+    pub at_ms: i64,
+    pub to: String,
+    /// Not the one that saved the mockup, which was closed, but the one that had given it the work.
+    pub lead: bool,
+}
+
+/// A decision that no session knows yet (`news.rs`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct News {
+    /// Names this one message, so that a repeated try does not make two.
+    pub key: String,
+    /// The version it is about.
+    pub n: u32,
+    /// `None`: the owner took back a decision that a session knows.
+    pub verdict: Option<Verdict>,
+    pub note: String,
+    pub at_ms: i64,
+    /// Why it has not gone out yet.
+    pub waits: Option<Waits>,
+    /// A session may know a decision about this version: an earlier one, or this one, sent and not confirmed.
+    /// Taking it back is then said too.
+    #[serde(default)]
+    pub known: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Waits {
+    /// Neither the session nor its Kierownik is open.
+    Closed,
+    /// The session cannot take it now.
+    Busy,
 }
 
 /// Who saved a version, and how it got here.
@@ -114,6 +156,9 @@ pub struct Author {
     pub session: String,
     /// The tile of Sesje, when the session has one.
     pub tile: Option<String>,
+    /// The tile of its Kierownik, the session that had given it the work, as it was then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lead: Option<String>,
     pub via: Via,
 }
 
@@ -156,6 +201,8 @@ pub struct Artifact {
     pub created_ms: i64,
     /// From the oldest; never empty.
     pub versions: Vec<Version>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub news: Option<News>,
 }
 
 impl Artifact {

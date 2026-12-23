@@ -28,6 +28,14 @@ describe("sessions model", () => {
   const projects = [proj("/p/crm"), proj("/p/crm-wt", { worktreeOf: "/p/crm" }), proj("/p/shop")];
   const now = 1_000_000;
 
+  it("keeps a session on an external disk in its project, also while the disk is away", () => {
+    const path = "/Volumes/agents/crm-worktrees/session/_/x";
+    const disks = [{ id: "A", name: "agents", mount: "/Volumes/agents", present: false, was: [], folders: { "/p/crm": "/Volumes/agents/crm-worktrees" } }];
+    const m = buildSesModel({ projects, sessions: [sess("a", path)], hidden: [], states: [], branches: new Map(), layout, now, disks });
+    expect(m.sessions.map((s) => s.projId)).toEqual(["/p/crm"]);
+    expect(worktreePathPreview("/p/crm", "auth-fix", "/Volumes/agents/crm-worktrees")).toBe("/Volumes/agents/crm-worktrees/session/_/auth-fix");
+  });
+
   it("groups worktree sessions under their repository", () => {
     expect(rootPathOf("/p/crm-wt", projects)).toBe("/p/crm");
     const m = buildSesModel({
@@ -70,6 +78,29 @@ describe("sessions model", () => {
       hidden: [], states: [], branches: new Map(), layout, now,
     });
     expect(m.sessions.map((s) => s.model)).toEqual(["Opus 5.6", "Opus 5.6 · Niski", "Opus 5.6"]);
+  });
+
+  it("says as much about a session in a terminal as about a chat", () => {
+    const chat = { brandAvatar: "claude", modelLabel: "Opus 5.6", title: "Rozmowa z czatu" };
+    const input = {
+      projects, hidden: [], states: [state("term", "waiting", now / 1000)], branches: new Map(), layout, now,
+      sessions: [
+        { ...sess("term", "/p/shop"), title: "Naprawa koszyka" }, { ...sess("kid", "/p/shop", "codex"), parent: "term" }, sess("new", "/p/shop", "claude", 1),
+        { ...sess("chat", "/p/crm"), title: "Pusty terminal pod czatem" }, { ...sess("kid2", "/p/crm"), parent: "chat" },
+      ],
+      threadOverrides: new Map([["chat", { ...chat, manager: false }]]),
+    };
+    const m = buildSesModel(input);
+    const row = (id: string) => m.sessions.find((s) => s.id === id)!;
+    expect(m.sessions.map((s) => s.title)).toEqual(["Naprawa koszyka", "Codex", "Claude Code #2", "Rozmowa z czatu", "Claude Code"]);
+    expect([row("term").status, row("term").named]).toEqual(["waiting", false]);
+    // A terminal has no Manager mode to turn on: it leads once it has given work. A chat says it itself.
+    expect(["term", "kid", "new", "chat"].map((id) => !!row(id).manager)).toEqual([true, false, false, false]);
+    // Moved to its terminal and back, it is the same row with the same sessions under it.
+    const asked = buildSesModel({ ...input, threadOverrides: new Map() });
+    expect(asked.sessions.map((s) => [s.id, s.parent])).toEqual(m.sessions.map((s) => [s.id, s.parent]));
+    const renamed = buildSesModel({ ...input, layout: { ...layout, titles: { term: "Moja" } } });
+    expect(renamed.sessions[0].title).toBe("Moja");
   });
 
   // The hook writes Unix seconds (`hooks.rs`), the clock of the app runs in milliseconds.

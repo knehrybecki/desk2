@@ -4,6 +4,10 @@ import { legacySessionKey, projectTitleKey, storedSessionKey } from "@/state/ses
 import type { QueuedMessage } from "./messageQueue";
 import type { TileView } from "./tileChat";
 
+/** One session for good: its slug alone goes to later sessions too. */
+export type SessionRef = Pick<SessionInfo, "slug" | "born">;
+export const refOf = ({ slug, born }: SessionRef): SessionRef => ({ slug, born });
+
 /** One closed session: enough to open it again as it was. */
 export interface ClosedSession {
   info: SessionInfo;
@@ -11,7 +15,9 @@ export interface ClosedSession {
   manager: boolean;
   view: TileView;
   /** Sessions it gave work to that were open when it was closed. */
-  children: string[];
+  children: SessionRef[];
+  /** The session that gave it its work. */
+  lead?: SessionRef;
   /** The command of a session that runs a script of the project. */
   command?: string;
   /** Its chat, from `KeptChats.pack`. */
@@ -183,7 +189,8 @@ export interface RestoreBackend {
   live: () => Promise<SessionInfo[]>;
   /** Opens the session; without `resume` its terminal starts a new conversation. */
   reopen: (session: SessionInfo, depth: number, resume?: string, command?: string) => Promise<string>;
-  place: (slug: string, parent: string | null, depth: number) => Promise<void>;
+  /** Leaves it without a parent when the slug of `parent` belongs to another session now. */
+  place: (slug: string, parent: SessionRef | null, depth: number) => Promise<void>;
   /** The open session that holds a conversation. */
   holder: (conversation: string) => Promise<string | null>;
   keepChat: (slug: string, raw: string) => void;
@@ -240,13 +247,16 @@ export async function reopenSessions(sessions: ClosedSession[], backend: Restore
     }
   }
   const live = await backend.live();
-  for (const { info, children } of sessions) {
-    const slug = slugs.get(info.slug);
-    if (!slug || elsewhere.has(info.slug)) continue;
-    await backend.place(slug, info.parent ? slugs.get(info.parent) ?? info.parent : null, depthOf(info)).catch(console.warn);
-    // Those that stayed open find their Manager again, also under its new slug.
-    for (const child of live.filter((s) => children.includes(s.slug) && !slugs.has(s.slug))) {
-      await backend.place(child.slug, slug, depthOf(child) || depthOf(info) + 1).catch(console.warn);
+  const now = (slug: string | undefined) => live.find((s) => s.slug === slug);
+  const placed = new Set(slugs.values());
+  for (const { info, lead, children } of sessions) {
+    const own = now(slugs.get(info.slug));
+    if (!own || elsewhere.has(info.slug)) continue;
+    const above = info.parent && slugs.has(info.parent) ? now(slugs.get(info.parent)) : lead;
+    await backend.place(own.slug, above ? refOf(above) : null, depthOf(info)).catch(console.warn);
+    // Those that stayed open find their Manager again, also under its new slug. Never a later session with the slug of one.
+    for (const child of live.filter((s) => !placed.has(s.slug) && children.some((c) => c.slug === s.slug && c.born === s.born))) {
+      await backend.place(child.slug, refOf(own), depthOf(child) || depthOf(info) + 1).catch(console.warn);
     }
   }
   return { slugs, elsewhere, failed };

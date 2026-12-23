@@ -3,12 +3,14 @@ import { chatUiEn } from "./chatUi";
 import { routingEn } from "./routing";
 import { flowEn } from "./flow";
 import { artifactsEn } from "./artifacts";
+import { worktreeDiskEn } from "./worktree-disk";
 // English versions of tpl.pl.ts.
 export const tplEn = {
   "manager.title": "Manager mode",
   ...routingEn,
   ...flowEn,
   ...artifactsEn,
+  ...worktreeDiskEn,
   "native.voiceSample": "This is a Desk voice sample.",
   "native.layout": "Layout preview",
   "native.conversationStart": "Where shall we start?",

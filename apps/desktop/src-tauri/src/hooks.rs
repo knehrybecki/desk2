@@ -336,6 +336,8 @@ pub const EVENTS: &[&str] = &[
     "PermissionRequest",
     "Notification",
     "Stop",
+    // In place of Stop when an error or the limit ends the turn.
+    "StopFailure",
     "SessionEnd",
 ];
 
@@ -355,7 +357,7 @@ pub fn state_for(event: &str, notification_type: Option<&str>) -> Option<State> 
         "PermissionRequest" => State::Waiting,
         "Notification" if notification_type == Some("idle_prompt") => State::Idle,
         "Notification" => State::Waiting,
-        "SessionStart" | "Stop" => State::Idle,
+        "SessionStart" | "Stop" | "StopFailure" => State::Idle,
         "SessionEnd" => State::Exited,
         _ => return None,
     })
@@ -491,6 +493,26 @@ pub struct SessionState {
     pub session_id: Option<String>,
     /// Until when Claude keeps the conversation in its prompt cache, Unix ms. `None`: not known.
     pub cache_expires_ms: Option<u64>,
+    /// What this event asks of the owner.
+    #[serde(skip)]
+    pub asks: Option<Asks>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Asks {
+    Permission,
+    /// The agent wants an answer, not a consent.
+    Question,
+}
+
+fn asks_for(event: &str, notification_type: Option<&str>, tool: Option<&str>) -> Option<Asks> {
+    match (event, notification_type) {
+        ("PermissionRequest", _) => Some(if tool == Some("AskUserQuestion") { Asks::Question } else { Asks::Permission }),
+        ("Notification", Some("elicitation_dialog")) => Some(Asks::Question),
+        // An older Claude gives no type.
+        ("Notification", None | Some("permission_prompt")) => Some(Asks::Permission),
+        _ => None,
+    }
 }
 
 #[derive(Deserialize)]
@@ -628,6 +650,7 @@ pub fn parse_state(slug: &str, text: &str) -> Option<SessionState> {
     };
     let event = field("hook_event_name").unwrap_or(r.event);
     let state = state_for(&event, field("notification_type").as_deref())?;
+    let asks = asks_for(&event, field("notification_type").as_deref(), field("tool_name").as_deref());
     Some(SessionState {
         slug: slug.to_string(),
         state,
@@ -636,6 +659,7 @@ pub fn parse_state(slug: &str, text: &str) -> Option<SessionState> {
         message: field("message"),
         session_id: field("session_id"),
         cache_expires_ms: None,
+        asks,
     })
 }
 
@@ -766,7 +790,7 @@ pub fn git_bash() -> bool {
     crate::usage::git_bash_exe().is_some()
 }
 
-/// Terminal turn notification. Retain the thread id only, never the messages.
+/// Terminal turn notification. Retain the thread id and the time only, never the messages.
 pub fn record_thread(payload: &str) {
     if let (Ok(slug), Ok(dir)) = (std::env::var("DESK_SLUG"), std::env::var("DESK_STATE_DIR"))
         && let Ok(event) = serde_json::from_str::<serde_json::Value>(payload)
@@ -774,7 +798,24 @@ pub fn record_thread(payload: &str) {
         && let Some(id) = event["thread-id"].as_str()
     {
         let _ = crate::tiles::remember(Path::new(&dir), &slug, Some(id));
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let _ = record_turn(Path::new(&dir), &slug, now);
     }
+}
+
+/// `state/<slug>.turn`: when Codex last ended a turn. Not a state: nothing says when the next one begins.
+fn record_turn(dir: &Path, slug: &str, ts: u64) -> std::io::Result<()> {
+    if slug.is_empty() || slug.contains(['/', '\\']) {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    let tmp = dir.join(format!(".{slug}.turn.{}", std::process::id()));
+    std::fs::write(&tmp, ts.to_string())?;
+    std::fs::rename(&tmp, dir.join(format!("{slug}.turn")))
+}
+
+pub fn read_turn(path: &Path) -> Option<(String, u64)> {
+    let slug = path.file_name()?.to_str()?.strip_suffix(".turn").filter(|s| !s.is_empty() && !s.starts_with('.'))?;
+    Some((slug.into(), std::fs::read_to_string(path).ok()?.trim().parse().ok()?))
 }
 
 /// `desk --desk-hook <event>`: what desk-hook.sh does, for Windows. Reads the
@@ -819,6 +860,18 @@ pub fn record(dir: &Path, slug: &str, event: &str, payload: &str, ts: u64) -> st
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_end_of_a_codex_turn_is_kept_as_a_time_only() {
+        let dir = tempfile::tempdir().unwrap();
+        record_turn(dir.path(), "app-1", 77).unwrap();
+        assert_eq!(read_turn(&dir.path().join("app-1.turn")), Some(("app-1".into(), 77)));
+        assert_eq!(read_state(&dir.path().join("app-1.turn")), None, "it says nothing of the state");
+        assert_eq!(read_turn(&dir.path().join("app-1.json")), None);
+        assert_eq!(read_turn(&dir.path().join(".app-1.turn")), None);
+        assert!(record_turn(dir.path(), "../x", 1).is_err());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
 
     #[test]
     fn records_events_like_the_shell_hook() {

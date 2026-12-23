@@ -97,7 +97,7 @@ libloading = "0.7"
 [target.'cfg(windows)'.dependencies]
 zip = { version = "9.10", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_Foundation"] }
-windows = { version = "0.62", features = ["Security_Credentials_UI", "Foundation", "Win32_Foundation", "Win32_System_WinRT", "Win32_System_Power"] }
+windows = { version = "0.62", features = ["Security_Credentials_UI", "Foundation", "Win32_Foundation", "Win32_System_WinRT", "Win32_System_Power", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Performance"] }
 windows-future = "0.3"
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -112,6 +112,7 @@ block2 = "0.6"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "libc", "NSApplication", "NSResponder", "NSRunningApplication", "NSWindow", "NSPanel", "NSScreen", "NSColor", "NSGraphics", "NSEvent", "NSView", "NSControl", "NSButton", "NSPasteboard", "NSWorkspace", "NSSpellChecker", "NSBitmapImageRep", "NSImageRep", "objc2-core-graphics"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSProcessInfo", "NSString", "NSError", "NSGeometry", "NSArray", "NSURL", "NSData", "NSDictionary", "NSNotification", "NSDistributedNotificationCenter", "NSOperation", "NSBundle", "NSEnumerator", "block2"] }
+objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationSound", "UNNotificationTrigger", "UNUserNotificationCenter"] }
 objc2-local-authentication = { version = "0.3", default-features = false, features = ["std", "LAContext", "LAError", "block2"] }
 
 [dev-dependencies]

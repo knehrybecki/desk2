@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
+import type { SessionInfo } from "@desk2/protocol";
 import { ChatStore } from "@/lib/chatStore";
-import { chatNotices } from "./chatNotices";
+import { ProgramStatusStore } from "@/lib/programStatus";
+import { chatNotices, phoneChat, programNotices } from "./chatNotices";
 
 const CHAT = "seschat:a";
 
@@ -8,42 +10,87 @@ function setup() {
   const backend = { start: vi.fn(async () => null), send: vi.fn(async () => {}), interrupt: vi.fn(async () => {}), answer: vi.fn(async () => {}), answerQuestion: vi.fn(async () => {}), close: vi.fn(async () => {}) };
   const store = new ChatStore(backend);
   store.create({ id: CHAT, cwd: "/b", projectPath: "/b", projectName: "b", perm: "ask", tile: "a" });
-  const notices = chatNotices();
+  const waits = { task: false };
+  const notices = chatNotices(() => waits.task);
   const look = () => {
     store.flush();
     return notices(store.getSnapshot());
   };
+  const whats = () => look().map((n) => n.what);
   const event = (e: object) => store.handleEvent({ chatId: CHAT, ...e } as never);
   const ends = (interrupted = false) => event({ type: "turn_end", sessionId: "x", interrupted });
-  return { store, look, event, ends };
+  return { store, look, whats, event, ends, waits };
 }
 
 describe("chatNotices", () => {
   it("tells once that an agent asks and once that it has finished", async () => {
-    const { store, look, event, ends } = setup();
+    const { store, look, whats, event, ends } = setup();
     expect(look()).toEqual([]);
     await store.send(CHAT, "Usuń");
     expect(look()).toEqual([]);
     event({ type: "permission_request", id: "p1", tool: "Bash", summary: "{}", cwd: "/b" });
-    expect(look().map((n) => n.kind)).toEqual(["waiting"]);
+    const [asks] = look();
+    expect(asks).toMatchObject({ what: "approval", chat: "a" });
+    expect(JSON.stringify(asks)).not.toMatch(/Usuń|Bash/);
     expect(look()).toEqual([]);
     await store.answerPending(CHAT, "p1", true);
     event({ type: "permission_request", id: "p2", tool: "Bash", summary: "{}", cwd: "/b" });
-    expect(look().map((n) => n.kind)).toEqual(["waiting"]);
+    expect(whats()).toEqual(["approval"]);
     await store.answerPending(CHAT, "p2", true);
     event({ type: "text_delta", text: "Gotowe" });
     ends();
-    expect(look().map((n) => n.kind)).toEqual(["finished"]);
+    expect(whats()).toEqual(["finished"]);
     expect(look()).toEqual([]);
   });
 
+  it("tells a question from a request for approval", async () => {
+    const { store, whats, event } = setup();
+    whats();
+    await store.send(CHAT, "Zapytaj");
+    event({ type: "permission_request", id: "q1", tool: "AskUserQuestion", summary: "{}", cwd: "/b" });
+    expect(whats()).toEqual(["question"]);
+  });
+
   it("does not miss an answer that came between two looks", async () => {
-    const { store, look, event, ends } = setup();
+    const { store, look, whats, event, ends } = setup();
     look();
     await store.send(CHAT, "Cześć");
     event({ type: "text_delta", text: "Hej" });
     ends();
-    expect(look().map((n) => n.kind)).toEqual(["finished"]);
+    expect(whats()).toEqual(["finished"]);
+  });
+
+  it("says that an agent failed, not that it has finished", async () => {
+    const { store, look, whats, event, ends } = setup();
+    look();
+    await store.send(CHAT, "Pracuj");
+    event({ type: "text_delta", text: "Już" });
+    event({ type: "error", message: "You've hit your usage limit" });
+    expect(whats()).toEqual([]);
+    ends();
+    expect(whats()).toEqual(["failed"]);
+    expect(look()).toEqual([]);
+    // It did not even begin.
+    await store.send(CHAT, "Jeszcze raz");
+    look();
+    event({ type: "error", message: "no such program" });
+    expect(whats()).toEqual(["failed"]);
+  });
+
+  it("does not call it the end while the agent reads the next message or a task waits", async () => {
+    const { store, look, whats, event, ends, waits } = setup();
+    look();
+    await store.send(CHAT, "Pierwsze");
+    event({ type: "text_delta", text: "Robię" });
+    event({ type: "message_taken", text: "I drugie", attachments: [] });
+    expect(whats()).toEqual([]);
+    event({ type: "text_delta", text: "Zrobione oba" });
+    waits.task = true;
+    ends();
+    expect(whats()).toEqual([]);
+    // The owner took the task back.
+    waits.task = false;
+    expect(whats()).toEqual(["finished"]);
   });
 
   it("is silent about an old conversation, a stopped agent and the view of a terminal", async () => {
@@ -69,5 +116,35 @@ describe("chatNotices", () => {
     for (const over of [{ mirror: true }, { temporary: true }, { id: "bot-team:b1" }]) {
       expect(chatNotices()([{ ...thread, meta: { ...thread.meta, ...over } }])).toEqual([]);
     }
+  });
+
+  it("names a conversation as the phone does", () => {
+    expect([phoneChat("seschat:app-1"), phoneChat("bot:b1"), phoneChat("c-9")]).toEqual(["app-1", "bot:b1", "talk:c-9"]);
+  });
+});
+
+describe("programNotices", () => {
+  const session = (slug: string, agent: string) => ({ slug, agent, path: "/p", instance: 1 }) as SessionInfo;
+  const sessions = [session("g", "gemini"), session("c", "claude")];
+
+  it("tells about a terminal without hooks what its program reports", () => {
+    const statuses = new ProgramStatusStore();
+    const notices = programNotices();
+    let clock = 0;
+    const says = (state: string, slug = "g") => {
+      statuses.report(slug, `state=${state}`, ++clock);
+      return notices(statuses.getSnapshot(), sessions).map((n) => n.what);
+    };
+    expect(says("idle")).toEqual([]);
+    expect(says("working")).toEqual([]);
+    expect(says("blocked")).toEqual(["approval"]);
+    expect(says("working")).toEqual([]);
+    expect(says("done")).toEqual(["finished"]);
+    expect(says("idle")).toEqual([]);
+    says("working");
+    expect(says("error")).toEqual(["failed"]);
+    // The hooks of Claude have already told.
+    says("working", "c");
+    expect(says("done", "c")).toEqual([]);
   });
 });

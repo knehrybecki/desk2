@@ -343,6 +343,7 @@ mod tests {
             event: event.into(),
             ts: 1000,
             message: message.map(str::to_string),
+            asks: None,
             session_id: None,
             cache_expires_ms: None,
         }

@@ -86,6 +86,15 @@ pub(crate) struct ChatPane {
     pub root: PathBuf,
 }
 
+/// A session in one line: whose it is, when its pane last changed (Unix seconds) and its title.
+#[derive(Clone, Debug)]
+pub(crate) struct Shown {
+    pub slug: String,
+    pub agent: String,
+    pub active: i64,
+    pub title: String,
+}
+
 /// What a pane shows: the visible rows, the cursor in them, and whether the agent still runs there.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ChatLook {
@@ -262,6 +271,22 @@ impl Tmux {
         .unwrap_or_default()
     }
 
+    /// What every session shows now, in one tmux call.
+    pub(crate) fn shown(&self) -> Vec<Shown> {
+        let out = self.run(&["list-sessions", "-F", "#{session_name}\t#{@desk_agent}\t#{window_activity}\t#{host}\t#{pane_title}"]).unwrap_or_default();
+        out.lines().filter_map(|line| {
+            let fields: Vec<_> = line.splitn(5, '\t').collect();
+            let [slug, agent, active, host, title] = fields.as_slice() else { return None };
+            Some(Shown {
+                slug: slug.to_string(),
+                agent: if agent.is_empty() { "claude" } else { agent }.to_string(),
+                active: active.parse().unwrap_or_default(),
+                // tmux names a pane after the computer until its program does.
+                title: if title == host { String::new() } else { title.to_string() },
+            })
+        }).collect()
+    }
+
     /// The first process of every pane, with its session.
     pub fn pids(&self) -> Vec<(String, u32)> {
         let out = self.run(&["list-panes", "-a", "-F", "#{session_name}\t#{pane_pid}"]).unwrap_or_default();
@@ -348,14 +373,21 @@ impl Tmux {
     ) -> Result<(), String> {
         let shell = crate::env::user_shell();
         let cwd_s = cwd.display().to_string();
+        let start_in = literal(&cwd_s);
         let env: Vec<String> = env.iter().map(|(k, v)| format!("{k}={v}")).collect();
+        if self.is_asleep(slug) {
+            let mut args: Vec<&str> = env.iter().flat_map(|e| ["-e", e.as_str()]).collect();
+            args.extend([shell.as_str(), "-lc", script]);
+            self.wake(slug, cwd, &args)?;
+            return self.tag(slug, &cwd_s, agent, instance, account);
+        }
         let mut args: Vec<&str> = vec![
             "new-session",
             "-d",
             "-s",
             slug,
             "-c",
-            &cwd_s,
+            &start_in,
             "-x",
             "200",
             "-y",
@@ -551,6 +583,8 @@ impl Tmux {
         if !id.strip_prefix('%').is_some_and(|s| s.parse::<u32>().is_ok()) {
             return Err(invalid());
         }
+        // Gemini's own CLI gets a session id for a selector; with "title" it is Antigravity that runs in its place.
+        let agent = if (*agent, *selector) == ("gemini", "title") { &"antigravity" } else { agent };
         let root = match *agent {
             "claude" | "" => PathBuf::new(),
             "codex" => if codex.is_empty() { home.join(".codex") } else { PathBuf::from(codex) }.join("sessions"),
@@ -835,6 +869,67 @@ impl Tmux {
         self.run(&["display-message", "-p", "-t", &pane, "#{pane_pid}"]).ok()?.trim().parse().ok()
     }
 
+    /// Ends what runs in the session and keeps the session itself, with its screen, under
+    /// the same name: its folder went away with a disk. [`Self::wake`] starts it again.
+    #[cfg(unix)]
+    pub(crate) fn sleep(&self, slug: &str, note: &str) -> Result<(), String> {
+        let target = Self::pane_target(slug);
+        let pid = self.pane_pid(slug).filter(|pid| *pid > 1).ok_or("the session has no process")?;
+        self.run(&["set-option", "-p", "-t", &target, "remain-on-exit", "on"])?;
+        // Older tmux has only its own words for this.
+        let _ = self.run(&["set-option", "-p", "-t", &target, "remain-on-exit-format", &literal(note)]);
+        self.run(&["set-option", "-t", &target, "@desk_asleep", "1"])?;
+        let ps = crate::within::output(Command::new("ps").args(["-axo", "pid=,ppid="]), std::time::Duration::from_secs(10));
+        let all = crate::restore::descendants(&String::from_utf8_lossy(&ps.map(|o| o.stdout).unwrap_or_default()), pid);
+        let send = |all: &[u32], signal| all.iter().filter_map(|p| i32::try_from(*p).ok()).filter(|p| *p > 1).for_each(|p| {
+            // SAFETY: plain signals to processes this very session started.
+            unsafe { libc::kill(p, signal) };
+        });
+        // The shell at once: it would start another one in place of the agent.
+        let below: Vec<u32> = all.iter().copied().filter(|p| *p != pid).collect();
+        send(&below, libc::SIGTERM);
+        send(&[pid], libc::SIGKILL);
+        // SAFETY: signal zero only asks whether the process is there.
+        let alive = |p: &u32| i32::try_from(*p).is_ok_and(|p| unsafe { libc::kill(p, 0) } == 0);
+        for _ in 0..30 {
+            if !below.iter().any(alive) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let left: Vec<u32> = below.into_iter().filter(alive).collect();
+        send(&left, libc::SIGKILL);
+        Ok(())
+    }
+
+    #[cfg(not(unix))]
+    pub(crate) fn sleep(&self, _: &str, _: &str) -> Result<(), String> {
+        Err("only with tmux".into())
+    }
+
+    pub(crate) fn is_asleep(&self, slug: &str) -> bool {
+        self.run(&["show-options", "-qv", "-t", &Self::pane_target(slug), "@desk_asleep"]).is_ok_and(|v| v.trim() == "1")
+    }
+
+    /// Starts a sleeping session in `cwd`: with `args` (see `respawn-pane`), or what ran in it before.
+    pub(crate) fn wake(&self, slug: &str, cwd: &Path, args: &[&str]) -> Result<(), String> {
+        let (target, cwd) = (Self::pane_target(slug), cwd.display().to_string());
+        let start_in = literal(&cwd);
+        let mut all = vec!["respawn-pane", "-k", "-t", &target, "-c", &start_in];
+        all.extend(args);
+        self.run(&all)?;
+        for option in [["-p", "remain-on-exit"], ["-p", "remain-on-exit-format"], ["-q", "@desk_asleep"]] {
+            let _ = self.run(&["set-option", "-u", option[0], "-t", &target, option[1]]);
+        }
+        let _ = self.run(&["set-option", "-t", &target, "@desk_path", &cwd]);
+        Ok(())
+    }
+
+    /// The command that was started in the session.
+    pub(crate) fn started_with(&self, slug: &str) -> String {
+        self.run(&["display-message", "-p", "-t", &Self::pane_target(slug), "#{pane_start_command}"]).unwrap_or_default()
+    }
+
     /// A client on another socket: tests never touch the real `desk` one.
     #[cfg(test)]
     pub fn with_socket(mut self, socket: &str) -> Self {
@@ -1041,6 +1136,12 @@ fn fnv1a(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf29ce484222325, |h, b| {
         (h ^ u64::from(*b)).wrapping_mul(0x100000001b3)
     })
+}
+
+/// tmux expands formats also in the folder of a new pane, and `#(…)` there runs a command:
+/// a folder or a disk may be called anything.
+fn literal(s: &str) -> String {
+    s.replace('#', "##")
 }
 
 pub fn shell_quote(s: &str) -> String {
@@ -1637,6 +1738,60 @@ bind-key -T root M-MouseDown3Status        display-menu -O -T y
 
     /// Real tmux on a throwaway socket: a new session must come back tagged
     /// (tmux 3.6 rejects `set-option -t =name`, which left every session untagged).
+    #[test]
+    fn a_session_sleeps_without_its_processes_and_wakes_in_another_folder() {
+        if Command::new("tmux").arg("-V").output().is_err() {
+            eprintln!("tmux not installed; skipped");
+            return;
+        }
+        struct Server(Tmux);
+        impl Drop for Server {
+            fn drop(&mut self) {
+                let _ = self.0.command().arg("kill-server").output();
+            }
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        // A disk may be called like a command of tmux.
+        let (old, new) = (root.join("a#(touch ran)"), root.join("a#(touch ran) 1"));
+        std::fs::create_dir(&old).unwrap();
+        std::fs::create_dir(&new).unwrap();
+        let t = Server(Tmux::new(&root, "tmux".into()).unwrap().with_socket(&format!("desk-sleep-{}", std::process::id())));
+        let shown = |what: &str| {
+            let started = std::time::Instant::now();
+            // The pane wraps long paths.
+            while !t.0.capture("s", 50).unwrap_or_default().replace('\n', "").contains(what) {
+                assert!(started.elapsed().as_secs() < 10, "{what} never appeared in {:?}", t.0.capture("s", 50));
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        };
+        t.0.new_session("s", &old, "echo in \"${PWD##*/}\"; sleep 61 & sleep 62", &[], "claude", 0, "").unwrap();
+        shown("in a#(touch ran)");
+        let pid = t.0.pane_pid("s").unwrap();
+        let ps = || String::from_utf8(Command::new("ps").args(["-axo", "pid=,ppid="]).output().unwrap().stdout).unwrap();
+        let before = crate::restore::descendants(&ps(), pid);
+        assert!(before.len() > 1);
+        t.0.sleep("s", "Paused: disk #1").unwrap();
+        shown("Paused: disk #1");
+        assert!(t.0.is_asleep("s") && t.0.has_session("s"));
+        let now = ps();
+        let runs = |pid: &u32| now.lines().any(|l| l.split_whitespace().next() == Some(&pid.to_string()));
+        assert!(!before.iter().any(runs), "nothing of the session runs on");
+        assert_eq!(t.0.list_sessions()[0].path, old.display().to_string());
+
+        // The agent starts again in the same tile, under the new path of the disk.
+        t.0.new_session("s", &new, "echo again \"${PWD##*/}\"; sleep 60", &[], "claude", 0, "").unwrap();
+        shown("again a#(touch ran) 1");
+        assert!(!t.0.is_asleep("s"));
+        assert_eq!(t.0.list_sessions()[0].path, new.display().to_string());
+        // What has no conversation to go on with runs as it was started.
+        t.0.sleep("s", "Paused").unwrap();
+        t.0.wake("s", &old, &[]).unwrap();
+        shown("again a#(touch ran)");
+        assert_eq!(t.0.list_sessions().len(), 1);
+        assert!(!old.join("ran").exists() && !new.join("ran").exists() && !root.join("ran").exists());
+    }
+
     #[test]
     fn new_sessions_are_tagged_and_untagged_ones_repaired() {
         if Command::new("tmux").arg("-V").output().is_err() {

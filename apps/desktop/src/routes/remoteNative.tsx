@@ -8,7 +8,7 @@ import { SCREEN_ROUTE } from "@/lib/nav";
 import { useTr } from "@/dc/useTr";
 import { PhoneApps } from "@/components/PhoneApps";
 import { qrFor } from "./remoteModel";
-import { ApplePush, useAppleKey } from "./remoteApple";
+import { AppleAdvanced, AppleMain, useAppleKey } from "./remoteApple";
 import { ServeHosts } from "./remoteServe";
 import { deliveryLabel, minuteInput, minuteValue, phoneNoticeHelp, remoteNative, rightsOf, type PushEvent } from "./remoteNativeApi";
 
@@ -646,14 +646,7 @@ export function NativeRemoteView() {
               </div>
 
               <hr className="hr" />
-              {/* A key already added stays in sight: it decides how the iPhone is reached. */}
-              {!appleKey.data?.server || appleKey.data.configured ? (
-                <ApplePush phones={applePhones.length} run={run} />
-              ) : (
-                <p className="caption muted">
-                  <span className="ui-strong">iPhone</span> · {tr("Dostaje powiadomienia przez serwer Deska i Apple, także poza domem. Nic nie ustawiasz.")}
-                </p>
-              )}
+              <AppleMain phones={applePhones.length} run={run} />
               <p className="caption muted">
                 <span className="ui-strong">Android</span> · {tr("Dostaje powiadomienia przez połączenie z Deskiem. Nic nie ustawiasz.")}
               </p>
@@ -674,14 +667,9 @@ export function NativeRemoteView() {
               )}
 
               <details className="remote-adv">
-                <summary>{tr(appleKey.data?.server && !appleKey.data.configured ? "Zaawansowane: własny klucz Apple, ntfy i e-mail" : "Zaawansowane: własny serwer ntfy i e-mail")}</summary>
+                <summary>{tr(appleKey.data?.server ?"Zaawansowane: własny klucz Apple, ntfy i e-mail" : "Zaawansowane: własny serwer ntfy i e-mail")}</summary>
                 <div className="stack" style={{ gap: 14, paddingTop: 10 }}>
-                  {appleKey.data?.server && !appleKey.data.configured && (
-                    <>
-                      <ApplePush phones={applePhones.length} run={run} />
-                      <hr className="hr" />
-                    </>
-                  )}
+                  <AppleAdvanced phones={applePhones.length} run={run} />
                   <form
                     className="stack"
                     style={{ gap: 8 }}

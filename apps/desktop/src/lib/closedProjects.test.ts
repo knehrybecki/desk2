@@ -109,16 +109,27 @@ describe("opening closed sessions again", () => {
     // Before the tile is there: it would start an empty chat.
     expect(backend.keepChat.mock.invocationCallOrder[0]).toBeLessThan(backend.reopen.mock.invocationCallOrder[0]);
     expect(backend.place).toHaveBeenCalledWith("lead", null, 0);
-    expect(backend.place).toHaveBeenCalledWith("kid", "lead", 1);
+    expect(backend.place).toHaveBeenCalledWith("kid", { slug: "lead" }, 1);
   });
 
   it("does not touch a new session that took the slug, and moves the tree to the new one", async () => {
-    const backend = setup([info("lead"), info("stayed", { instance: 7, depth: 1 })]);
-    const { slugs } = await reopenSessions([closed(lead, { children: ["kid", "stayed"] }), closed(kid)], backend);
+    const old = { ...lead, born: 1 };
+    const backend = setup([info("lead", { born: 9 }), info("stayed", { instance: 7, depth: 1, born: 3 }), info("reused", { born: 8 })]);
+    const { slugs } = await reopenSessions([closed(old, { children: [{ slug: "kid" }, { slug: "stayed", born: 3 }, { slug: "reused", born: 4 }] }), closed(kid)], backend);
     expect(slugs.get("lead")).toBe("lead-new");
     expect(backend.keepChat.mock.calls.map(([slug]) => slug)).toEqual(["lead-new", "kid"]);
-    expect(backend.place).toHaveBeenCalledWith("kid", "lead-new", 1);
-    expect(backend.place).toHaveBeenCalledWith("stayed", "lead-new", 1);
+    expect(backend.place.mock.calls).toEqual([
+      ["lead-new", null, 0],
+      ["stayed", { slug: "lead-new", born: 1 }, 1],
+      ["kid", { slug: "lead-new", born: 1 }, 1],
+    ]);
+  });
+
+  it("asks for the Manager it had, not for whoever has the slug of that one now", async () => {
+    const backend = setup([info("lead", { born: 9 })]);
+    await reopenSessions([closed(kid, { lead: { slug: "lead", born: 1 } })], backend);
+    // `place_session` compares when it began.
+    expect(backend.place.mock.calls).toEqual([["kid", { slug: "lead", born: 1 }, 1]]);
   });
 
   it("leads to a conversation that is open already instead of opening it twice", async () => {

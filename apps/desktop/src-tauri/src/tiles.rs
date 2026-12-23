@@ -24,9 +24,15 @@ pub(crate) struct Tile {
     pub parent: Option<String>,
     /// How many sessions stood above it when it was given its work.
     pub depth: u32,
+    /// When it began: tells it from an earlier or later session with its slug.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub born: Option<i64>,
     /// Its terminal is gone, but the agent of its chat still runs: shown, so that it can be opened or ended.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub orphan: bool,
+    /// What the conversation in the terminal is called (terminal_state.rs).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 impl Tile {
@@ -34,13 +40,16 @@ impl Tile {
         let session_id = terminal_id(state, &info);
         let parent = parent_of(state, &info.slug);
         let depth = depth(state, &info.slug);
+        let born = born(state, &info.slug);
         Self {
             info,
             view: View::Term,
             session_id,
             parent,
             depth,
+            born,
             orphan: false,
+            title: None,
         }
     }
 
@@ -161,8 +170,22 @@ pub(crate) fn remember_parent(state: &Path, slug: &str, parent: Option<&str>) ->
     done.map_err(|e| e.to_string())
 }
 
-/// Puts a session that opens again where it was in the tree, also when the ones above it are not there now.
-pub(crate) fn place(state: &Path, slug: &str, parent: Option<&str>, depth: u32) -> Result<(), String> {
+/// The session that had the slug `was` and began at `began` goes on under `slug`. What a later session left under this
+/// name is not its own.
+pub(crate) fn goes_on(state: &Path, slug: &str, was: &str, began: Option<i64>) -> Result<(), String> {
+    if slug == was && born(state, slug) == began {
+        return Ok(());
+    }
+    forget_children(state, slug)?;
+    remember_parent(state, slug, None)?;
+    let path = marker(state, slug).ok_or("Invalid tile id")?.with_extension("born");
+    std::fs::write(path, began.unwrap_or_else(|| chrono::Utc::now().timestamp_millis()).to_string()).map_err(|e| e.to_string())
+}
+
+/// Puts a session that opens again where it was in the tree, also when the ones above it are not there now. `parent`:
+/// its slug and when it began. A stranger that has the slug since gets no session of others, and no say over it.
+pub(crate) fn place(state: &Path, slug: &str, parent: Option<(&str, Option<i64>)>, depth: u32) -> Result<(), String> {
+    let parent = parent.filter(|(parent, began)| *parent != slug && born(state, parent) == *began).map(|(parent, _)| parent);
     remember_parent(state, slug, parent)?;
     if depth > 0 {
         let level = marker(state, slug).ok_or("Invalid tile id")?.with_extension("depth");
@@ -179,6 +202,21 @@ pub(crate) fn parents(state: &Path) -> Vec<(String, String)> {
         let parent = parent_of(state, &child)?;
         Some((child, parent))
     }).collect()
+}
+
+/// Writes down that a new session begins under this slug, which others may have had before.
+pub(crate) fn begins(state: &Path, slug: &str, resumes: Option<&str>) -> Result<(), String> {
+    let marker = marker(state, slug).ok_or("Invalid tile id")?;
+    // The conversation this very tile had goes on.
+    if resumes.is_some_and(|id| std::fs::read_to_string(&marker).is_ok_and(|was| was == id) || hooks::last_conversation(state, slug).as_deref() == Some(id)) {
+        return Ok(());
+    }
+    std::fs::write(marker.with_extension("born"), chrono::Utc::now().timestamp_millis().to_string()).map_err(|e| e.to_string())
+}
+
+/// When the session of this slug began; `None`: before Desk wrote it down.
+pub(crate) fn born(state: &Path, slug: &str) -> Option<i64> {
+    std::fs::read_to_string(marker(state, slug)?.with_extension("born")).ok()?.trim().parse().ok()
 }
 
 /// How many sessions stood above this one when it was given its work. Kept apart from the tree: closing one of them
@@ -258,6 +296,7 @@ impl Tiles {
             // Also after a delegated tile was switched to its chat.
             tile.parent = parent_of(state, &tile.info.slug);
             tile.depth = depth(state, &tile.info.slug);
+            tile.born = born(state, &tile.info.slug);
             if let Some(id) = chats.session_id(&format!("tile:{}", tile.info.slug)) {
                 tile.session_id = Some(id);
             }
@@ -270,7 +309,7 @@ impl Tiles {
             }
             let Some(info) = self.seen.get(&slug).cloned() else { continue };
             seen.insert(slug.clone(), info.clone());
-            tiles.push(Tile { info, view: View::Chat, session_id, parent: parent_of(state, &slug), depth: depth(state, &slug), orphan: true });
+            tiles.push(Tile { info, view: View::Chat, session_id, parent: parent_of(state, &slug), depth: depth(state, &slug), born: born(state, &slug), orphan: true, title: None });
         }
         self.seen = seen;
         tiles
@@ -298,7 +337,9 @@ impl Tiles {
                 session_id,
                 parent: None,
                 depth: 0,
+                born: None,
                 orphan: false,
+                title: None,
             },
         );
         Ok(())
@@ -350,6 +391,23 @@ impl Tiles {
 mod tests {
     use super::*;
     use crate::orchestrator::git;
+
+    #[test]
+    fn a_new_session_under_a_used_name_has_its_own_beginning() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert_eq!(born(tmp.path(), "a"), None);
+        begins(tmp.path(), "a", None).unwrap();
+        let first = born(tmp.path(), "a").unwrap();
+        // The same conversation goes on; another one does not.
+        let (own, other) = ("11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222");
+        remember(tmp.path(), "a", Some(own)).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        begins(tmp.path(), "a", Some(own)).unwrap();
+        assert_eq!(born(tmp.path(), "a"), Some(first));
+        begins(tmp.path(), "a", Some(other)).unwrap();
+        assert!(born(tmp.path(), "a").unwrap() > first);
+        assert!(begins(tmp.path(), "../a", None).is_err() && born(tmp.path(), "../a").is_none());
+    }
 
     #[test]
     fn a_delegated_session_is_closed_only_when_its_work_is_taken_over() {
@@ -404,9 +462,36 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         // Its lead has another slug now, and the one above the lead is not open.
         place(tmp.path(), "lead-2", None, 1).unwrap();
-        place(tmp.path(), "kid", Some("lead-2"), 2).unwrap();
+        place(tmp.path(), "kid", Some(("lead-2", None)), 2).unwrap();
         assert_eq!((depth(tmp.path(), "lead-2"), depth(tmp.path(), "kid")), (1, 2));
         assert_eq!(parents(tmp.path()), [("kid".to_string(), "lead-2".to_string())]);
+    }
+
+    #[test]
+    fn a_session_that_took_the_name_since_gets_nothing_of_the_one_that_opens_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path();
+        begins(state, "lead", None).unwrap();
+        let first = born(state, "lead");
+        place(state, "kid", Some(("lead", first)), 1).unwrap();
+        // Closed and opened again: the same session with its own.
+        goes_on(state, "lead", "lead", first).unwrap();
+        assert_eq!(parent_of(state, "kid").as_deref(), Some("lead"));
+
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        begins(state, "lead", None).unwrap();
+        place(state, "kid", Some(("lead", first)), 1).unwrap();
+        assert_eq!((parent_of(state, "kid"), depth(state, "kid")), (None, 1), "the new lead is a stranger to it");
+        // The stranger opened one too. It belongs to nobody once the first lead is back under its name.
+        place(state, "other", Some(("lead", born(state, "lead"))), 1).unwrap();
+        goes_on(state, "lead", "lead", first).unwrap();
+        assert_eq!((parent_of(state, "other"), born(state, "lead")), (None, first));
+        // Under another name it is still the same session.
+        goes_on(state, "lead-2", "lead", first).unwrap();
+        place(state, "kid", Some(("lead-2", first)), 1).unwrap();
+        assert_eq!(parent_of(state, "kid").as_deref(), Some("lead-2"));
+        place(state, "kid", Some(("kid", None)), 1).unwrap();
+        assert_eq!(parent_of(state, "kid"), None);
     }
 
     #[test]

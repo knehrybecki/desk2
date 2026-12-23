@@ -115,7 +115,7 @@ fn setup_tray(app: &AppHandle) {
                 let _ = open(app, false);
             }
             "tray-window" => show_desk(app.clone()),
-            "tray-quit" => app.exit(0),
+            "tray-quit" => crate::artifacts::host::quit(app),
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {

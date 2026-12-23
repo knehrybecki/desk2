@@ -1,6 +1,7 @@
 import type { AccountUsage, SessionInfo, SessionState } from "@desk2/protocol";
 import type { AgentTurn } from "./chatModel";
 import type { ChatStore, Thread } from "./chatStore";
+import { isDiskNote } from "./diskPauses";
 import type { MessageQueue } from "./messageQueue";
 import { tileChatId } from "./tileChat";
 
@@ -44,7 +45,11 @@ interface Now { kind: Kind; /** Changes with each event. */ key: string; text?: 
 
 const lastTurn = (t: Thread) => t.chat.turns.findLast((x): x is AgentTurn => x.role === "agent");
 
-function chatNow(t: Thread, taskWaits: boolean): Now {
+/** A message that goes to the agent by itself as soon as it may. */
+export const taskWaits = (queue: MessageQueue, id: string) => queue.list(id).some((m) => (m.mode === "after" || m.mode === "during") && !m.held);
+
+/** `taskWaits`: the chat goes on by itself, so its end is none. */
+export function chatNow(t: Thread, taskWaits: boolean): Now {
   const { chat } = t;
   if (chat.pending) return { kind: "asks", key: `asks ${chat.pending.id}`, text: chat.pending.summary || chat.pending.tool };
   // The queue starts the next task right away.
@@ -111,7 +116,12 @@ export class ChildReports {
     const thread = this.store.get(id);
     // A terminal with a chat beside it is still a terminal.
     if (!thread || thread.meta.mirror) return terminalNow(this.states.get(slug));
-    return chatNow(thread, this.queue.list(id).some((m) => (m.mode === "after" || m.mode === "during") && !m.held));
+    return chatNow(thread, taskWaits(this.queue, id));
+  }
+
+  /** The leads that will themselves tell the owner how their sessions ended. One that has stopped will not. */
+  speaking(): string[] {
+    return [...new Set(this.sessions.flatMap((s) => (s.parent && this.mayWake(s.parent) ? [s.parent] : [])))].sort();
   }
 
   private lead(slug: string): Thread | undefined {
@@ -129,7 +139,7 @@ export class ChildReports {
       if (!this.lead(child.parent) || now.kind === "none" || now.kind === "work") continue;
       const state = this.states.get(child.slug);
       // Seen for the first time: news only when a terminal was quicker than the list of sessions.
-      if (before === undefined && !(state?.event === "Stop" && state.ts * 1000 >= this.started)) continue;
+      if (before === undefined && !((state?.event === "Stop" || state?.event === "StopFailure") && state.ts * 1000 >= this.started)) continue;
       const news = this.news.get(child.parent) ?? new Set();
       this.news.set(child.parent, news.add(child.slug));
       this.soon(child.parent, true);
@@ -160,7 +170,8 @@ export class ChildReports {
   private rounds(lead: Thread): number {
     let n = 0;
     for (const t of lead.chat.turns.toReversed()) {
-      if (t.role !== "user") continue;
+      // A note about the disk is neither a report nor a word of the owner.
+      if (t.role !== "user" || isDiskNote(t.text)) continue;
       if (!isReport(t.text)) break;
       n++;
     }

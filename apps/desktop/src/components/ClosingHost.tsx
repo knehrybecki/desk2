@@ -6,7 +6,7 @@ import { api } from "@/lib/api";
 import { sessionTileViews } from "@/lib/chatUi";
 import { isReport } from "@/lib/childReports";
 import { clearClose, closeFacts, connectRestore, needsQuestion, useClosing, type CloseFacts, type CloseRequest, type CloseView } from "@/lib/closing";
-import { closedRecords, layoutOf, reopenSessions, restoredLayout, type ClosedRecord, type ClosedSession } from "@/lib/closedProjects";
+import { closedRecords, layoutOf, refOf, reopenSessions, restoredLayout, type ClosedRecord, type ClosedSession } from "@/lib/closedProjects";
 import { applyRemoveProject, belongsToProject } from "@/lib/contextMenu";
 import { useProgramStatuses } from "@/lib/programStatus";
 import { agentName } from "@/lib/projectView";
@@ -56,11 +56,12 @@ export function ClosingHost({ locked, onRestored }: { locked: boolean; onRestore
     const automatic = agentName(s.agent) + (s.instance > 0 ? ` #${s.instance + 1}` : "");
     return {
       slug: s.slug,
-      title: layout?.titles[s.slug] ?? layout?.titles[storedSessionKey(s)] ?? layout?.titles[legacySessionKey(s)] ?? (chat.title?.trim() || automatic),
+      title: layout?.titles[s.slug] ?? layout?.titles[storedSessionKey(s)] ?? layout?.titles[legacySessionKey(s)] ?? (chat.title?.trim() || s.title?.trim() || automatic),
       parent: s.parent,
       // A question of the agent is an unfinished answer too.
       working: status === "working" || status === "waiting" || !!thread?.chat.busy || !!thread?.chat.pending || thread?.chat.persistent?.status === "active",
-      manager: chat.manager,
+      // A terminal has no Manager mode to turn on: it leads once it has given work, as its crown says.
+      manager: chat.manager || (!chat.title && all.some((x) => x.parent === s.slug)),
       queued: waitingIn(s.slug).filter((m) => m.mode !== "now" && !isReport(m.text)).length,
     };
   };
@@ -92,10 +93,12 @@ export function ClosingHost({ locked, onRestored }: { locked: boolean; onRestore
     active: own.find((s) => s.slug === desk.activeSlug)?.slug,
     sessions: own.map((s): ClosedSession => {
       const { title, manager } = view(s);
+      const lead = s.parent && all.find((x) => x.slug === s.parent);
       return {
         info: s, title, manager,
         view: s.orphan ? "chat" : sessionTileViews.peek(s.slug, s.agent, layout ?? {}),
-        children: all.filter((c) => c.parent === s.slug).map((c) => c.slug),
+        children: all.filter((c) => c.parent === s.slug).map(refOf),
+        ...(lead && { lead: refOf(lead) }),
         command: layout?.runs[storedSessionKey(s)],
         chat: hidden ? null : kept.pack(s.slug),
         queue: hidden ? [] : waitingIn(s.slug),

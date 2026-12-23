@@ -79,7 +79,7 @@ beforeEach(async () => {
     return s.slug;
   });
   vi.spyOn(api, "placeSession").mockImplementation(async (slug, parent, depth) => {
-    live = live.map((s) => (s.slug === slug ? { ...s, parent: parent ?? undefined, depth } : s));
+    live = live.map((s) => (s.slug === slug ? { ...s, parent: parent?.slug, depth } : s));
   });
   vi.spyOn(api, "conversationTile").mockResolvedValue(null);
   const layout = { titles: { idle: "Porządki" }, colors: {}, runs: {}, lanes: [["/p/crm"]], autostart: [], extraFolders: [], sessionOrder: ["lead", "kid", "idle"], slept: [] } as unknown as Layout;

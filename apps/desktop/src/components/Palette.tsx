@@ -47,6 +47,9 @@ export function Palette(props: PaletteProps) {
   const { projects, sessions, states, colors, autostart, agents, actions } = props;
   const [query, setQuery] = useState("");
   const [agentIdx, setAgentIdx] = useState(0);
+  /** The row that the keys act on: the projects first, then the actions. */
+  const [picked, setPicked] = useState(0);
+  const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -67,6 +70,18 @@ export function Palette(props: PaletteProps) {
   const isRemoved = (p: Project) => Boolean(removed?.includes(p));
   const shownActions = useMemo(() => actions.filter((a) => !q || a.label.toLowerCase().includes(q)), [actions, q]);
 
+  const count = shownProjects.length + shownActions.length;
+  // The list may get shorter while it is open.
+  const selected = Math.min(picked, Math.max(0, count - 1));
+  const project: Project | undefined = shownProjects[selected];
+  const move = (by: number) => {
+    if (!count) return;
+    const next = (selected + by + count) % count;
+    setPicked(next);
+    listRef.current?.querySelector(`#pal-row-${next}`)?.scrollIntoView?.({ block: "nearest" });
+  };
+  const row = (i: number) => ({ id: `pal-row-${i}`, role: "option", "aria-selected": i === selected, onMouseMove: () => setPicked(i) });
+
   const open = (p: Project) => {
     if (props.locked) return;
     props.onOpenProject(p.path, agent.id, agentName(agent.id));
@@ -81,19 +96,24 @@ export function Palette(props: PaletteProps) {
     if (e.key === "Tab") {
       e.preventDefault();
       setAgentIdx((i) => (i + 1) % agentList.length);
+    } else if (e.key === "ArrowDown" || (e.ctrlKey && e.key === "n")) {
+      e.preventDefault();
+      move(1);
+    } else if (e.key === "ArrowUp" || (e.ctrlKey && e.key === "p")) {
+      e.preventDefault();
+      move(-1);
     } else if (e.key === "Escape") {
       props.onClose();
     } else if (e.key === "Enter") {
-      const first = shownProjects[0];
-      if (e.metaKey && first) {
-        if (!isRemoved(first)) props.onToggleAuto(first);
+      if (e.metaKey && project) {
+        if (!isRemoved(project)) props.onToggleAuto(project);
       }
-      else if (first) open(first);
-      else if (shownActions[0]) shownActions[0].run();
+      else if (project) open(project);
+      else if (count) shownActions[selected - shownProjects.length].run();
       else props.onNewProject(query);
-    } else if (e.key === "Backspace" && e.metaKey && shownProjects[0]) {
+    } else if (e.key === "Backspace" && e.metaKey && project) {
       e.preventDefault();
-      props.onKill(shownProjects[0]);
+      props.onKill(project);
     }
   };
 
@@ -111,25 +131,33 @@ export function Palette(props: PaletteProps) {
           <input
             ref={inputRef}
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setPicked(0);
+              listRef.current?.scrollTo?.({ top: 0 });
+            }}
             onKeyDown={onKeyDown}
             placeholder={t("pal.placeholder")}
             aria-label={t("pal.placeholder")}
+            role="combobox"
+            aria-expanded
+            aria-controls="pal-rows"
+            aria-activedescendant={count ? `pal-row-${selected}` : undefined}
             style={{ flex: 1 }}
           />
           <button type="button" className="badge badge--claude" onClick={() => setAgentIdx((i) => (i + 1) % agentList.length)} title="Tab">
             {t("pal.agent")}: {agentName(agent.id)} ⇥
           </button>
         </div>
-        <div style={{ padding: 8, display: "flex", flexDirection: "column", gap: 2, maxHeight: 430, overflow: "auto" }}>
+        <div ref={listRef} id="pal-rows" role="listbox" aria-label={t("pal.placeholder")} style={{ padding: 8, display: "flex", flexDirection: "column", gap: 2, maxHeight: 430, overflow: "auto" }}>
           {shownProjects.length > 0 && (
             <div className="overline" style={{ padding: "6px 10px" }}>{t("pal.projects")}</div>
           )}
-          {shownProjects.map((p) => {
+          {shownProjects.map((p, i) => {
             const status = projectStatus(p.path, sessions, states);
             const auto = autostart.includes(p.path);
             return (
-              <div key={p.path} className="item" style={{ display: "flex", alignItems: "center", gap: 10, padding: "6px 10px" }}>
+              <div key={p.path} {...row(i)} className="item" style={{ display: "flex", alignItems: "center", gap: 10, padding: "6px 10px" }}>
                 <button
                   type="button"
                   onClick={() => open(p)}
@@ -170,8 +198,8 @@ export function Palette(props: PaletteProps) {
           {shownActions.length > 0 && (
             <div className="overline" style={{ padding: "10px 10px 6px" }}>{t("pal.actions")}</div>
           )}
-          {shownActions.map((a) => (
-            <button key={a.id} type="button" className="item" onClick={a.run}>
+          {shownActions.map((a, i) => (
+            <button key={a.id} {...row(shownProjects.length + i)} type="button" className="item" onClick={a.run}>
               <span>{a.label}</span>
               <span className="kbd">{a.key ? fmtKey(a.key) : "·"}</span>
             </button>

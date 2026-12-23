@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- Options, Projects: an external disk for worktrees. Choose it from the list of plugged-in disks, and the new worktrees of sessions, agents, workflows and Manager mode, with everything built in them, go to that disk. Those that exist stay where they are. Desk knows the disk by its id, so it finds it also under another name or path.
+- When the disk is not plugged in, nothing is made on the computer instead: the task shows "Waiting for the disk" and starts by itself once the disk is back, or you choose "Do it on this computer".
+- When the disk goes away during work, the sessions on it are paused with the reason and their conversations stay. Once it is back (and Desk is unlocked) they go on, and those that were working first check the state of their files. The lead of paused sessions gets one message about it.
+- "Eject safely" shows which sessions and programs use the disk, pauses the sessions if you agree, and never forces it.
+- Desk warns when little space is left on the computer or on the disk and lists unused worktrees to move, one by one. It also says when the disk is not encrypted.
+- A new screen, Mockups, in the left bar (⌘⌥M, also in ⌘P): every mockup of your agents with a small picture, its state, version, agent, date and your note. Filter them by state and project. A dot on the icon says that something waits for your review. Documents and other artifacts are there too.
+- A canvas for mockups. Click one on the screen Mockups and all mockups of its project lie side by side. Move the canvas with two fingers, by dragging the background or with the space bar; zoom with a pinch, ⌘ and scrolling, ⌘+, ⌘− and ⌘0. Drag the frames where you like: Desk remembers the layout, the zoom and the place. Click a chosen mockup once more, or press Enter, and the page works for real; Esc leaves it. Versions, your review, the panel and full screen are at hand.
+- Accept a mockup or write what to change, and the session that saved it gets your decision and note by itself, clearly marked as yours. When that session is closed, its lead gets it; when that one is closed too, the decision waits. No agent can send such a message through Desk.
 - Artifacts open in a panel beside the conversation, on the screens Sessions and Conversations. The big window stays: the card and the notice offer both, and Desk remembers where you opened the last one. Versions, your review and going back to an older version work the same in both.
 - The name of an open artifact is a list of all artifacts of the project, so you can go to another one without looking for its card.
 - A mockup of a whole computer window keeps its layout however narrow the panel is. Fit it to the width, look at it 1:1 with scrolling, or give it the full screen of Desk. A page can also be shown as on a phone. The panel can be made as wide as the conversation allows.
@@ -13,26 +21,49 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The grid of Sessions has from 1 to 8 columns, set in its bar. A window too narrow for them scrolls sideways.
 - Each project can lay out its sessions in its own way (stack, row or tabs), with the icons in the header of its tile or from its menu. This and the layout of the whole grid are kept after a restart.
 - Projects and sessions can be dragged into any order in the work tree, the tabs and the grid, also to another column. The order is kept after a restart.
+- "Correct typos while writing" also puts in missing punctuation, in Polish and with fewer rules in English. A comma appears where the rule is certain (before "że", "który", "żeby", "bo", "ale", "gdy" and similar), and a full stop or a question mark when you send. A doubtful place stays as it is, and so do code, paths, commands, lists and short answers. Cmd+Z takes a mark back, and Desk does not put it in again. It works on your computer, without a model or a server.
+- In the work tree of Sessions, an arrow at a session folds the sessions and sub-agents under it. Folded, it says how many they are and whether one waits for you, failed or works. The left and right arrow keys fold and unfold the chosen row.
 - The Git icon beside a session opens Git in the panel on the right, next to Files and Memory: branch, changed files with their diff, staging, commit and the last commits. The full review is one click away.
 - Closing a project asks first, wherever you close it: how many sessions it has, which of them work, whether a Manager is among them and how many sessions it leads. You can hide the project while its sessions go on working, end the sessions, or cancel, which is the default.
 - "Undo" after closing, and "Restore project" in the work tree, the view menu, the command palette, the session history and under Cmd+Shift+T, also after Desk was restarted. All sessions of the project open at once in the same conversations and places, with the crown, the Manager's sessions under it, the model, effort, account and the messages that waited unsent.
 - The session history marks the conversations of a Manager with a crown and the word, says how many sessions it had, and has a filter for them. Its sessions stand under it or say whose they are. This also works for older conversations whose files say so.
+- Options → Heat and coffee: what Desk does when the processor is hot. It can slow the programs that agents start, run the fans along a curve of up to four steps (macOS), and freeze the work of every session and chat at a limit you choose, until you click Resume. The settings of the classic Desk are taken over once.
+- While the classic Desk is running, Desk 2 only shows the temperature and leaves the fans and the sessions to it.
+- The panel behind the temperature says what Desk is doing about the heat. Options choose which parts it shows, and from which temperatures the number turns yellow and red.
+- The arrow keys choose a row in the Cmd+P palette. Enter, Cmd+Enter and Cmd+Backspace act on the chosen row.
+- Mac: a system notification when a conversation or a session has finished, waits for your approval, asks a question or was cut short (an error or a limit), when a bot has answered and when a mockup waits for your review. It comes only when you are not looking at that conversation, a click opens it, and coming back to it takes the notification away. To keep notifications on the screen until you close them, choose "Persistent" for Desk 2 in System Settings, Notifications.
 
 ### Changed
+- One event gives one notification on each device. The end of a session opened by a lead in Manager mode is told only by the lead; its approvals and questions still come to you.
+- A new bot also answers with a notification on the Mac and on the phone. Bots you already have keep their settings.
+- iPhone: your own Apple key is only under "Advanced", also when it is already added, and can be removed from Desk there. Without the server of Desk nothing changes.
+- iPhone: notifications go through the server of Desk, so nobody needs an Apple key. It gets only the phone's address, the kind of event and the language, never a text. Who has added an own key keeps using it.
 - Closing one session asks when it works, has unsent messages in its queue, or is a Manager with open sessions. An idle one closes at once, as before.
 - A conversation in the history has the name you gave its session, or what it is about, instead of the opening words of every task from a Manager.
 - Settings, Browser and computer: two cards at the top say whether the browser and computer control work, with which program and profile, and what agents can reach. When something is missing, the card names it and has a button that takes care of it. The rest (profiles and logins, agents, macOS permissions, Fn, Live screen, limits, examples) is folded below, and each heading says how it stands. Profiles and logins are in one place instead of two.
+- The work tree of Sessions has no "•••" in its rows, so names have more room. The same menu opens with the right mouse button, or with Shift+F10 on the chosen row.
 - Several browser profiles can be ticked and only their cookies copied, not just the whole profiles.
 - Computer control turned on without a macOS permission says at once what is missing, in Settings and on the Start screen. Before, it looked as if it worked.
 - Cmd+1-9 count the sessions of the shown project, and Cmd+Left / Cmd+Right go to the project before or after it, as in the previous Desk. In the message field the arrows do so while it is empty; with a text they move in the line. The work tree and the tabs show these shortcuts.
+- The temperature of the processor is next to the usage in the status bar, with the speed of the fans and the number of slowed programs.
 
 ### Fixed
 - Closing a session also ends its agent in the chat. Before, it could go on working in the background with no tile. An agent left without its terminal is now on the list of sessions, where you can open or end it, and "This conversation is already open" leads to it.
 - A restored Manager can still give tasks to its sessions, change their model and close them, and it hears when they are done.
+- An agent in a terminal keeps Desk's tools after Desk restarts or updates. Before, it could no longer see or open other sessions until it was started again. Terminals opened before this version have to be reopened once.
+- A session in a terminal says as much as a chat, on the computer and on the phone: the title of its conversation instead of "Claude Code #2", whether Codex, Gemini or Antigravity works or waits, and the crown when it has given work to other sessions.
+- An agent in a terminal can use the local worker model too, each time with your approval.
+- Gemini in a terminal starts also when it runs on Antigravity (`agy`), which refused one of Desk's options and closed at once.
+- Terminals resumed after a restart of the computer keep their place in the work tree and the sessions they opened.
+- Phone: notifications that something finished or waits really come. On Android they were dropped whenever the app was open, and Desk counted them as shown; now only the conversation on the screen stays quiet. Questions, work cut short by an error or a limit, and mockups to review are told too, each with its own general text. The phone app must be updated.
+- A conversation is no longer reported as finished when it only takes the next message from the queue, and one that failed is no longer reported as finished.
 - Manager mode: a session opened without a named account stays on the account of the lead, or of the project, also when a rule of Auto names another one. Another account of the same agent comes in only when that one is known to be used up, and an account whose limit is unknown never goes before one with known room. The reason says why the account was chosen.
 - Desk remembers the limit that stopped a session until the time the agent named, skips that account when it chooses, and shows it as used up in the limits of accounts.
 - Manager mode: when the limit stops a new session before it does anything, the lead hears it at once, with the account to use instead, so the task is not lost. When it happens later, the message to the lead says the same.
 - Auto no longer takes a programming task for writing because it mentions the changelog or the documentation, nor for a task with pictures because it mentions a screen.
+- A folded branch in the work tree of Sessions stays folded. Every event of a working agent used to unfold it, often within a fraction of a second. Folded projects, branches and sessions are kept after a restart, and a folded row with the open session inside is marked.
+- A click on a project or a session in the work tree works also when the hand slips a little; it used to count as dragging.
+- A session whose chat waits for your permission shows so in the work tree, not as working, and one whose last work failed shows an error, not as done.
 - The branch menu of a tile opens at its button in every column, and the menus of a tile low in the window open upwards.
 - Showing a grid with many terminals no longer freezes the window: they are drawn a few at a time, and they no longer take the graphics contexts from one another.
 - A tile with several sessions folds to its header in the grid.

@@ -27,7 +27,8 @@ const COMMANDS: &[&str] = &[
     "onboarding_import_legacy",
     "full_disk_access",
     "phone_answer",
-    "phone_chat_notice",
+    "owner_event",
+    "owner_looks",
     "autocorrect",
     "bot_call_live",
     "onboarding_open_permission",
@@ -210,8 +211,12 @@ const COMMANDS: &[&str] = &[
     "routing_get",
     "routing_save",
     "routing_status",
-    "cpu_temperature",
     "cpu_details",
+    "thermal_status",
+    "thermal_resume",
+    "fans_info",
+    "fans_install",
+    "fans_uninstall",
     "account_api_add",
     "account_usage_history",
     "servers_activity",
@@ -276,6 +281,15 @@ const COMMANDS: &[&str] = &[
     "manager_gate_status",
     "manager_gate_reset",
     "create_session_worktree",
+    "worktree_disk_state",
+    "worktree_disk_volumes",
+    "worktree_disk_choose",
+    "worktree_disk_here",
+    "worktree_disk_drop",
+    "worktree_disk_users",
+    "worktree_disk_eject",
+    "worktree_disk_movable",
+    "worktree_disk_move",
     "usage",
     "list_agents",
     "claude_discover_all",
@@ -414,6 +428,7 @@ const COMMANDS: &[&str] = &[
     "local_llm_chat",
     "apns_status",
     "apns_configure",
+    "apns_remove",
 ];
 
 fn main() {
@@ -449,6 +464,7 @@ fn main() {
     println!("cargo:rerun-if-changed=capabilities/freefall.json");
     println!("cargo:rerun-if-changed=capabilities/freefall-marks.json");
     println!("cargo:rerun-if-changed=capabilities/session.json");
+    build_fan_helper();
     let mut attributes = tauri_build::Attributes::new()
         .app_manifest(tauri_build::AppManifest::new().commands(COMMANDS));
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
@@ -464,4 +480,24 @@ fn main() {
         println!("cargo:rustc-link-arg=/MANIFESTINPUT:{}", manifest.display());
     }
     tauri_build::try_build(attributes).expect("failed to run tauri-build");
+}
+
+/// macOS: desk-fans, the root helper that sets the speed of the fans (fans-helper/main.rs), where
+/// the bundle looks for it (tauri.macos.conf.json). One file on top of two of desk's, without
+/// dependencies, so the compiler alone builds it.
+fn build_fan_helper() {
+    let target = std::env::var("TARGET").unwrap_or_default();
+    if !target.ends_with("apple-darwin") {
+        return;
+    }
+    for file in ["fans-helper/main.rs", "src/fan_control.rs", "src/smc.rs"] {
+        println!("cargo:rerun-if-changed={file}");
+    }
+    std::fs::create_dir_all("binaries").expect("no folder for desk-fans");
+    let helper = format!("binaries/desk-fans-{target}");
+    let status = std::process::Command::new(std::env::var("RUSTC").unwrap_or_else(|_| "rustc".into()))
+        .args(["--edition", "2024", "--crate-name", "desk_fans", "-O", "--target", &target, "-o", &helper, "fans-helper/main.rs"])
+        .status()
+        .expect("rustc did not start for desk-fans");
+    assert!(status.success(), "desk-fans did not build");
 }

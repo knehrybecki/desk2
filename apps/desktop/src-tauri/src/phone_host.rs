@@ -389,6 +389,19 @@ pub(crate) fn assign(app: &AppHandle, slug: &str, text: &str) -> Result<usize, S
     }
 }
 
+/// The owner's decision about a mockup, for the queue of a conversation or for its terminal. `key`: the window
+/// takes one message only once. The error says whether it may have got there without a confirmation.
+pub(crate) fn tell_decision(app: &AppHandle, slug: &str, text: &str, key: &str) -> Result<(), bool> {
+    use phone_window::Miss;
+    match phone_window::ask(app, &json!({ "kind": "decision", "slug": slug, "text": text, "key": key }), WRITE) {
+        Ok(Value::Null) if slug.contains(':') => Err(false),
+        Ok(Value::Null) => crate::flow::host::send(app, None, slug, text).map_err(|_| false),
+        Ok(_) => Ok(()),
+        Err(Miss::Silent) => Err(true),
+        Err(Miss::Failed(_)) => Err(false),
+    }
+}
+
 /// The hooks know only what happens in the terminal; a tile that shows a chat works there.
 pub(crate) fn with_chat_states(app: &AppHandle, sessions: Vec<crate::remote::RemoteSession>) -> Vec<crate::remote::RemoteSession> {
     chat_states(sessions, &phone_window::ask(app, &json!(Action::Overview), READ).unwrap_or_default())
@@ -571,10 +584,23 @@ fn new_session(app: &AppHandle, project: String, agent: String, branch: Option<S
     let path = match branch.filter(|b| !b.trim().is_empty()) {
         Some(branch) => {
             let workflows = app.state::<orchestrator::AppOrchestrator>().0.workflows_snapshot();
-            orchestrator::create_worktree_for_branch_with_allowlist(&project, branch.trim(), None, &workflows, &known)?.path
+            let made = orchestrator::create_worktree_for_branch_with_allowlist(&project, branch.trim(), None, &workflows, &known);
+            match made {
+                // The session opens by itself, with its task, once the disk is there.
+                Err(e) if crate::worktree_disk::is_away(&e) => {
+                    crate::worktree_disk::commands::queue_session(&project, branch.trim(), None, &agent, task)?;
+                    return Err(e);
+                }
+                made => made?.path,
+            }
         }
         None => project,
     };
+    start_in(app, path, agent, task)
+}
+
+/// Opens a session in this folder and gives it the task, in its chat or its terminal.
+pub(crate) fn start_in(app: &AppHandle, path: String, agent: String, task: Option<String>) -> Result<Value, String> {
     let task = task.map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
     // An agent whose tile opens as a chat gets the task in that chat. A window that does not answer cannot give it one.
     let (for_chat, task) = if starts_in_chat(app, &agent, false).unwrap_or_default() { (task, None) } else { (None, task) };

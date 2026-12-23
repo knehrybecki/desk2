@@ -3,7 +3,7 @@
 use super::folder::{FOLDER, Folders};
 use super::store::Store;
 use super::tools::{self, Caller};
-use super::{Artifact, Author, Decision, Format, Kind, Verdict, Version, Via, page};
+use super::{Artifact, Author, Decision, Format, Kind, Verdict, Version, Via, Waits, news, page};
 use crate::{App, chat, lock, tiles, unlocked};
 use serde::Serialize;
 use serde_json::Value;
@@ -39,6 +39,8 @@ pub struct ArtifactView {
     updated_ms: i64,
     version: u32,
     state: Option<&'static str>,
+    /// The decision has not reached a session yet: it is about to (`now`), or why it waits.
+    telling: Option<&'static str>,
     decision: Option<Decision>,
     versions: Vec<Version>,
 }
@@ -51,6 +53,11 @@ impl From<Artifact> for ArtifactView {
             updated_ms: latest.at_ms,
             version: latest.n,
             state: a.state(),
+            telling: a.news.as_ref().map(|news| match news.waits {
+                None => "now",
+                Some(Waits::Closed) => "closed",
+                Some(Waits::Busy) => "busy",
+            }),
             decision: latest.decision.clone(),
             created_ms: a.created_ms,
             id: a.id,
@@ -76,6 +83,7 @@ pub fn setup(app: &AppHandle, support: &Path) {
     let dir = support.join("artifacts");
     let artifacts = Arc::new(Artifacts { folders: Folders::new(support.join("artifact-folders.json")), store: Store::new(dir) });
     app.manage(AppArtifacts(artifacts.clone()));
+    news::start(app, artifacts.clone());
     let app = app.clone();
     let _ = std::thread::Builder::new().name("artifact-folders".into()).spawn(move || {
         loop {
@@ -100,7 +108,7 @@ fn look(app: &AppHandle, artifacts: &Artifacts) {
     roots.extend(open.iter().map(|t| PathBuf::from(&t.info.path)).filter(|p| p.join(FOLDER).is_dir()));
     for root in roots {
         let here: Vec<(&str, &str)> = open.iter().filter(|t| Path::new(&t.info.path) == root).map(|t| (t.info.agent.as_str(), t.info.slug.as_str())).collect();
-        let author = author(&here);
+        let author = author(&here).map(|a| Author { lead: lead_of(app, a.tile.as_deref()), ..a });
         let now = chrono::Utc::now().timestamp_millis();
         for artifact in artifacts.folders.sync(&artifacts.store, &root, &project_of(&root), author, now) {
             tell(app, artifact, true);
@@ -117,22 +125,28 @@ fn author(here: &[(&str, &str)]) -> Option<Author> {
         ([], [one]) => **one,
         _ => return None,
     };
-    Some(Author { agent: agent.into(), session: slug.into(), tile: Some(slug.into()), via: Via::File })
+    Some(Author { agent: agent.into(), session: slug.into(), tile: Some(slug.into()), lead: None, via: Via::File })
 }
 
-fn tell(app: &AppHandle, artifact: Artifact, saved: bool) {
+/// The Kierownik of a session, written down with every version: once the session is closed, nobody knows it any more.
+fn lead_of(app: &AppHandle, tile: Option<&str>) -> Option<String> {
+    tiles::parent_of(&app.state::<App>().hooks.state_dir, tile?)
+}
+
+pub(super) fn tell(app: &AppHandle, artifact: Artifact, saved: bool) {
     let waits = saved && artifact.kind == Kind::Mockup;
-    let name = artifact.name.clone();
+    let news = crate::owner_events::News {
+        id: format!("mockup:{}:{}", artifact.id, artifact.latest().n),
+        what: crate::owner_events::What::Mockup,
+        chat: format!("mockup:{}", artifact.id),
+        title: Some(artifact.name.clone()),
+    };
     let changed = Changed { artifact: artifact.into(), saved };
     let _ = app.emit_filter(EVENT, changed, |to| {
         matches!(to, tauri::EventTarget::Webview { label } | tauri::EventTarget::WebviewWindow { label } | tauri::EventTarget::AnyLabel { label } if page::may_ask(label))
     });
-    // The window says it inside; the owner may be looking at another one.
-    if waits && crate::main_window(app).is_none_or(|w| !w.is_focused().unwrap_or(true)) {
-        use tauri_plugin_notification::NotificationExt;
-        if crate::layout::load(&app.state::<App>().layout_path).notifications {
-            let _ = app.notification().builder().title(name).body(tr!("Ta makieta czeka na Twoją ocenę.", "This mockup is waiting for your review.")).show();
-        }
+    if waits {
+        crate::owner_events::tell(app, news);
     }
 }
 
@@ -145,6 +159,7 @@ fn of(app: &AppHandle) -> Result<Arc<Artifacts>, String> {
 pub fn tool(app: &AppHandle, mut who: Caller, tool: &str, args: &Value) -> Result<Value, String> {
     let artifacts = of(app)?;
     who.project = project_of(&who.folder);
+    who.lead = lead_of(app, who.tile.as_deref());
     tools::call(&artifacts.store, &who, tool, args, &|a| tell(app, a.clone(), true))
 }
 
@@ -184,6 +199,29 @@ pub fn serve(app: &AppHandle, webview: &str, path: &str) -> Response<Vec<u8>> {
         Ok(artifacts) if !locked && page::may_ask(webview) => page::serve(&artifacts.store, path),
         _ => page::not_found(),
     }
+}
+
+/// Tells the windows that Desk is about to end, so that the pages running now are not taken for ones that
+/// hung it (ArtifactFrame.tsx). A window that hangs does not hear this, and its page stays noted.
+pub fn goodbye(app: &AppHandle) {
+    if app.try_state::<lock::Lock>().is_some_and(|l| l.is_locked()) {
+        return;
+    }
+    for (label, window) in app.webview_windows() {
+        if page::may_ask(&label) {
+            let _ = window.eval("dispatchEvent(new Event('desk-goodbye'))");
+        }
+    }
+}
+
+/// Ends Desk a moment later: the windows need it to hear `goodbye`.
+pub fn quit(app: &AppHandle) {
+    goodbye(app);
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(200));
+        app.exit(0);
+    });
 }
 
 #[tauri::command(async)]

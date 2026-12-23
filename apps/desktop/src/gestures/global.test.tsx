@@ -49,6 +49,7 @@ vi.mock("@/components/ClosingHost", () => ({ ClosingHost: () => null }));
 vi.mock("@/components/AccountPickDialog", () => ({ AccountPickDialog: () => null }));
 vi.mock("@/components/VoiceEnginePanel", () => ({ VoiceEngineNotice: () => null, VoiceEnginePanel: () => null }));
 vi.mock("@/components/VoiceAvatar", () => ({ VoiceAvatar: () => null }));
+vi.mock("@/routes/artifacts/artifactData", async (original) => ({ ...(await original<object>()), useArtifacts: () => ({ artifacts: [], ready: true, error: "", put: () => {} }) }));
 vi.mock("@/state/onboarding", () => ({ useFirstRun: () => ({ data: undefined }) }));
 vi.mock("@/state/call", () => ({ useCall: () => ({ engine: { setLocked: vi.fn() }, state: { phase: "idle" } }) }));
 vi.mock("@/components/Rail", () => ({ Rail: () => <div>Rail</div> }));
@@ -59,6 +60,7 @@ vi.mock("@/components/AttentionCards", () => ({
   TopRightStack: ({ children }: any) => children,
   useAttention: () => ({ cards: [], dismiss: () => {}, peek: () => null }),
 }));
+vi.mock("@/components/WorktreeDiskNotice", () => ({ WorktreeDiskNotice: () => null }));
 vi.mock("@/components/SendSelection", () => ({ SendSelection: () => null }));
 vi.mock("@/components/TranscriptionIndicator", () => ({ TranscriptionIndicator: () => null }));
 vi.mock("@/components/StatusBar", () => ({ StatusBar: () => null }));

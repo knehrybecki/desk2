@@ -13,6 +13,7 @@ use desk_lib::accounts::AccountUsage;
 use desk_lib::automations::{Bot, BotSpec};
 use desk_lib::discovery::Project;
 use desk_lib::mcp::{BotPatch, McpEngine, McpHost, NO_SUCH_APPROVAL, OpenSessionRequest, WorkflowSummary};
+use desk_lib::owner_events::What;
 use desk_lib::phone::Action;
 use desk_lib::remote::{
     Bridge, Core, DeviceStore, PendingCall, PendingCalls, PermissionRequest, Remote, RemoteSession,
@@ -342,13 +343,18 @@ async fn main() {
         std::thread::spawn(move || {
             loop {
                 std::thread::sleep(std::time::Duration::from_secs(1));
-                // The time of the file, so that every new question is a new one and not a repeat.
-                let at = std::env::var("DEMO_STATE").ok().and_then(|p| std::fs::metadata(p).ok()?.modified().ok())
-                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
-                let sessions: Vec<_> = bridge.sessions().into_iter().enumerate()
-                    .map(|(i, s)| (s.slug, s.state.unwrap_or_default(), if i == 0 { at } else { 0 })).collect();
-                let approvals: Vec<_> = bridge.approvals().into_iter().map(|p| (p.id, p.slug, p.ts)).collect();
-                core.push.observe(&sessions, &approvals, &[], now());
+                for p in bridge.approvals() {
+                    let _ = core.push.tell(&format!("permission:{}:{}", p.id, p.ts), What::Approval, &p.slug, now());
+                }
+                // DEMO_TELL=<file>: "finished desk-iroh-1", what happened and in which conversation.
+                if let Some((what, chat)) = std::env::var("DEMO_TELL").ok().and_then(|p| {
+                    let text = std::fs::read_to_string(&p).ok()?;
+                    let _ = std::fs::remove_file(&p);
+                    let (what, chat) = text.trim().split_once(' ')?;
+                    Some((serde_json::from_value::<What>(what.into()).ok()?, chat.to_string()))
+                }) {
+                    eprintln!("tell: {:?}", core.push.tell(&format!("demo:{}:{what:?}:{chat}", now()), what, &chat, now()));
+                }
                 if std::env::var("DEMO_TEST").is_ok_and(|p| std::fs::remove_file(p).is_ok()) {
                     let paired: Vec<_> = core.status().into_iter().map(|d| (d.device.node_id.clone(), d.device.paired_at, d.device.rights().into())).collect();
                     struct Nowhere;

@@ -11,6 +11,7 @@ import { AppShell } from "@/components/Shell";
 import { StartView } from "@/routes/start";
 import { ConversationsView } from "@/routes/rozmowa";
 import { SessionsView } from "@/routes/sessions";
+import { MockupsView } from "@/routes/artifacts/MockupsView";
 import { FlowScreen } from "@/routes/flow/FlowScreen";
 import { SkillsHubView } from "@/routes/skills";
 import { AutomationsView } from "@/routes/automations";
@@ -56,6 +57,11 @@ const rozmowaRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: SCREEN_ROUTE.rozmowa,
   component: ConversationsView,
+});
+const mockupsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: SCREEN_ROUTE.makiety,
+  component: MockupsView,
 });
 const plikiRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -148,6 +154,7 @@ const routeTree = rootRoute.addChildren([
   startRoute,
   workspaceRoute,
   rozmowaRoute,
+  mockupsRoute,
   plikiRoute,
   browserRoute,
   przegladRoute,

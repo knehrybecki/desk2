@@ -1,12 +1,12 @@
 //! The processor in the status bar: how hot and how busy it is, and which tile keeps it busy.
-//! Read on Macs with Apple silicon. Elsewhere there is no reading, and the status bar shows nothing.
+//! The temperature comes from the sensor thread (thermal.rs). How busy the processor is, is read on macOS only;
+//! elsewhere the panel shows the temperature alone.
 
 use serde::Serialize;
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-const TICK: Duration = Duration::from_secs(5);
 /// Ten minutes.
 const HISTORY: usize = 120;
 const TOP: usize = 8;
@@ -182,40 +182,26 @@ impl State {
 pub struct Monitor(Mutex<State>);
 
 impl Monitor {
-    /// Reads the sensors every 5 s as long as the app runs.
-    pub fn start() -> Arc<Self> {
-        let monitor = Arc::new(Self::default());
-        let own = monitor.clone();
-        std::thread::spawn(move || {
-            let Some(sensor) = os::Sensor::new() else { return };
-            loop {
-                let at = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-                let (celsius, ticks) = (sensor.celsius(), os::ticks());
-                own.state().add(celsius, ticks, at);
-                std::thread::sleep(TICK);
-            }
-        });
-        monitor
+    /// One reading of the sensor thread (thermal.rs), every 5 s.
+    pub fn add(&self, celsius: Option<f32>) {
+        let at = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        self.state().add(celsius, os::ticks(), at);
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// The hottest part of the processor. None: this computer has no sensor Desk can read.
+    /// The last reading of the processor. None: this computer has no sensor Desk can read.
     pub fn celsius(&self) -> Option<f32> {
         self.state().celsius
     }
 
-    /// For the open panel. The first look at the processes has nothing to compare with, so it takes `WINDOW`.
-    pub fn details(&self, roots: &[Root]) -> Details {
-        let last = self.state().last.take().filter(|r| r.at.elapsed() < STALE);
-        let before = last.unwrap_or_else(Reading::now);
-        std::thread::sleep(WINDOW.saturating_sub(before.at.elapsed()));
-        let after = Reading::now();
-        let (top, busiest) = compare(&before, &after, roots);
-        let mut state = self.state();
-        state.last = Some(after);
+    /// For the open panel. `processes`: also what uses the processor most; without it no process is looked at.
+    /// The first look at the processes has nothing to compare with, so it takes `WINDOW`.
+    pub fn details(&self, roots: &[Root], processes: bool) -> Details {
+        let (top, busiest) = if processes { self.top(roots) } else { Default::default() };
+        let state = self.state();
         Details {
             celsius: state.celsius,
             cores: std::thread::available_parallelism().map_or(1, |n| n.get()),
@@ -225,88 +211,27 @@ impl Monitor {
             busiest,
         }
     }
+
+    fn top(&self, roots: &[Root]) -> (Vec<Process>, Option<Busiest>) {
+        let last = self.state().last.take().filter(|r| r.at.elapsed() < STALE);
+        let before = last.unwrap_or_else(Reading::now);
+        std::thread::sleep(WINDOW.saturating_sub(before.at.elapsed()));
+        let after = Reading::now();
+        let found = compare(&before, &after, roots);
+        self.state().last = Some(after);
+        found
+    }
 }
 
 #[cfg(target_os = "macos")]
 mod os {
     use super::Ticks;
-    use core_foundation::array::{CFArray, CFArrayRef};
-    use core_foundation::base::{CFType, CFTypeRef, TCFType};
-    use core_foundation::dictionary::{CFDictionary, CFDictionaryRef};
-    use core_foundation::number::CFNumber;
-    use core_foundation::string::{CFString, CFStringRef};
 
-    const TEMPERATURE: i64 = 15;
     const HOST_CPU_LOAD_INFO: i32 = 3;
-
-    // Not in the public headers. Stats and macmon read the temperatures the same way.
-    #[link(name = "IOKit", kind = "framework")]
-    unsafe extern "C" {
-        fn IOHIDEventSystemClientCreate(allocator: CFTypeRef) -> CFTypeRef;
-        fn IOHIDEventSystemClientSetMatching(client: CFTypeRef, matching: CFDictionaryRef) -> i32;
-        fn IOHIDEventSystemClientCopyServices(client: CFTypeRef) -> CFArrayRef;
-        fn IOHIDServiceClientCopyProperty(service: CFTypeRef, key: CFStringRef) -> CFTypeRef;
-        fn IOHIDServiceClientCopyEvent(service: CFTypeRef, kind: i64, options: i32, timestamp: i64) -> CFTypeRef;
-        fn IOHIDEventGetFloatValue(event: CFTypeRef, field: i32) -> f64;
-    }
 
     unsafe extern "C" {
         fn mach_host_self() -> u32;
         fn host_statistics(host: u32, flavor: i32, info: *mut u32, count: *mut u32) -> i32;
-    }
-
-    /// The sensors on the die of the processor ("PMU tdie1", "PMU tdie2"...).
-    pub struct Sensor {
-        dies: Vec<CFType>,
-        /// The sensors live as long as it does.
-        _client: CFType,
-    }
-
-    /// Takes over what a "create" or a "copy" function returned.
-    fn owned(value: CFTypeRef) -> Option<CFType> {
-        // SAFETY: not null, and the caller owns the reference it passes.
-        (!value.is_null()).then(|| unsafe { CFType::wrap_under_create_rule(value) })
-    }
-
-    impl Sensor {
-        pub fn new() -> Option<Self> {
-            // Apple's own page, usage 5: temperature.
-            let matching = CFDictionary::from_CFType_pairs(&[
-                (CFString::from_static_string("PrimaryUsagePage"), CFNumber::from(0xff00)),
-                (CFString::from_static_string("PrimaryUsage"), CFNumber::from(5)),
-            ]);
-            let product = CFString::from_static_string("Product");
-            // SAFETY: valid CoreFoundation objects go in, and every result is checked for null and released.
-            unsafe {
-                let client = owned(IOHIDEventSystemClientCreate(std::ptr::null()))?;
-                IOHIDEventSystemClientSetMatching(client.as_CFTypeRef(), matching.as_concrete_TypeRef());
-                let services = IOHIDEventSystemClientCopyServices(client.as_CFTypeRef());
-                if services.is_null() {
-                    return None;
-                }
-                let services: CFArray<CFType> = CFArray::wrap_under_create_rule(services);
-                let on_die = |service: &CFType| {
-                    owned(IOHIDServiceClientCopyProperty(service.as_CFTypeRef(), product.as_concrete_TypeRef()))
-                        .and_then(|name| name.downcast::<CFString>())
-                        .is_some_and(|name| name.to_string().contains("tdie"))
-                };
-                let dies: Vec<CFType> = services.iter().filter(|s| on_die(s)).map(|s| s.clone()).collect();
-                (!dies.is_empty()).then_some(Self { dies, _client: client })
-            }
-        }
-
-        pub fn celsius(&self) -> Option<f32> {
-            self.dies
-                .iter()
-                .filter_map(|die| {
-                    // SAFETY: the sensor is retained by `self`; `owned` releases the event.
-                    let event = owned(unsafe { IOHIDServiceClientCopyEvent(die.as_CFTypeRef(), TEMPERATURE, 0, 0) })?;
-                    Some(unsafe { IOHIDEventGetFloatValue(event.as_CFTypeRef(), (TEMPERATURE as i32) << 16) } as f32)
-                })
-                // A sensor that is off reports nonsense.
-                .filter(|c| (1.0..=130.0).contains(c))
-                .reduce(f32::max)
-        }
     }
 
     pub fn ticks() -> Option<Ticks> {
@@ -341,17 +266,6 @@ mod os {
 
 #[cfg(not(target_os = "macos"))]
 mod os {
-    pub struct Sensor;
-
-    impl Sensor {
-        pub fn new() -> Option<Self> {
-            None
-        }
-        pub fn celsius(&self) -> Option<f32> {
-            None
-        }
-    }
-
     pub fn ticks() -> Option<super::Ticks> {
         None
     }
@@ -414,13 +328,8 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn reads_this_mac() {
-        // A virtual machine has no sensors.
-        if let Some(sensor) = os::Sensor::new() {
-            let celsius = sensor.celsius().expect("a sensor on the die answers");
-            assert!((10.0..=120.0).contains(&celsius), "{celsius}");
-        }
         assert!(os::ticks().is_some_and(|t| t.idle > 0));
-        let details = Monitor::default().details(&[("self".into(), std::process::id())]);
+        let details = Monitor::default().details(&[("self".into(), std::process::id())], true);
         assert!(details.load[0] > 0.0 && details.cores > 1, "{:?}", details.load);
         assert!(details.top.len() <= TOP);
     }

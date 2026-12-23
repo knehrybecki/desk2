@@ -2,10 +2,11 @@ import type { ProgramStatus, TabStatus } from "@/lib/programStatus";
 import type { Account, Layout, Project, SessionInfo, SessionState } from "@desk2/protocol";
 import { effortLabel } from "@/lib/chatChoices";
 import { agentName, projectColor } from "@/lib/projectView";
+import { projectOnDisk, type KnownDisk } from "@/lib/worktreeDisk";
 import { legacySessionKey, parseStoredSession, projectTitleKey, storedSessionKey } from "@/state/sessionParity";
 
 /** Shapes the Sesje mockup logic works with (see dc/sessions.logic.ts). */
-export interface SesWorktree { id: string; branch: string; path: string; main: boolean; open: boolean }
+export interface SesWorktree { id: string; branch: string; path: string; main: boolean }
 export interface SesProject {
   id: string; name: string; hostId: "local"; color: string; path: string; branch: string; branches: string[];
   dirty: boolean; dirtyCount: number | null; auto: boolean; lane: number; inGrid: boolean; empty: boolean; collapsed: boolean;
@@ -27,7 +28,7 @@ export interface SesSession {
   workflow: boolean;
   /** Its terminal is gone, but the agent of its chat still works. */
   orphan?: boolean;
-  /** Its chat is in Manager mode. */
+  /** Its chat is in Manager mode, or its terminal has given work to other sessions. */
   manager?: boolean;
   /** The session that handed this one its task. */
   parent?: string;
@@ -74,6 +75,31 @@ export function nestSessions<T extends { id: string; parent?: string }>(own: T[]
   return rows;
 }
 
+/** What hangs under a session in the tree: the sessions it gave work to and the agents inside them all. */
+export interface Under { count: number; waiting: number; error: number; working: number }
+
+/**
+ * The rows that show when some sessions are folded, each with what hangs under it.
+ * `holds`: the row is folded and the open session is under it.
+ */
+export function foldedUnder<T extends { id: string; status: TabStatus; helpers?: SesHelper[] }>(
+  rows: { entry: T; depth: number }[], folded: (entry: T) => boolean, open: string | null,
+): { entry: T; depth: number; under: Under; shut: boolean; holds: boolean }[] {
+  let hidden = Infinity;
+  return rows.flatMap(({ entry, depth }, at) => {
+    if (depth > hidden) return [];
+    const end = rows.findIndex((row, i) => i > at && row.depth <= depth);
+    const below = rows.slice(at + 1, end < 0 ? undefined : end).map((row) => row.entry);
+    const helpers = [entry, ...below].flatMap((x) => x.helpers ?? []);
+    const count = (status: TabStatus, helper?: SesHelper["status"]) =>
+      below.filter((x) => x.status === status).length + helpers.filter((h) => h.status === helper).length;
+    const under = { count: below.length + helpers.length, waiting: count("waiting"), error: count("error", "failed"), working: count("working", "running") };
+    const shut = under.count > 0 && folded(entry);
+    hidden = shut ? depth : Infinity;
+    return [{ entry, depth, under, shut, holds: shut && below.some((x) => x.id === open) }];
+  });
+}
+
 export interface SessionThreadOverride {
   /** Effective vendor brand logo id (e.g. "claude", "codex", "antigravity", "auto"). */
   brandAvatar: string;
@@ -89,6 +115,10 @@ export interface SessionThreadOverride {
   accountId?: string;
   /** Whether the chat thread is currently running a turn. */
   busy?: boolean;
+  /** Its chat waits for the person's permission; it is busy meanwhile. */
+  waiting?: boolean;
+  /** The last work of its chat ended with an error. */
+  failed?: boolean;
   /** Whether Manager mode is on in the chat. */
   manager?: boolean;
   helpers?: SesHelper[];
@@ -127,6 +157,8 @@ export interface SesInput {
   flows?: Map<string, { title: string; project: string }>;
   /** The folder where conversations without a project run. */
   chatDir?: string;
+  /** Disks with worktrees: a session on one belongs to its project also while the disk is away. */
+  disks?: KnownDisk[];
   tr?: Tr;
 }
 type Tr = (text: string) => string;
@@ -138,7 +170,7 @@ function newCopies(i: SesInput): Project[] {
   return all.flatMap((s) => {
     // Only a worktree Desk itself made (<project>-worktrees/…) is taken for a copy of the parent's project.
     const parent = all.find((x) => x.slug === s.parent)?.path;
-    const from = i.flows?.get(s.slug)?.project
+    const from = i.flows?.get(s.slug)?.project ?? projectOnDisk(s.path, i.disks ?? [])
       ?? (parent && s.path.startsWith(`${rootPathOf(parent, i.projects)}-worktrees/`) ? parent : undefined);
     if (!from || from === s.path || known.has(s.path)) return [];
     known.add(s.path);
@@ -240,7 +272,7 @@ export function buildSesModel(input: SesInput): SesModel {
     const wtPaths = [path, ...i.projects.filter((p) => p.worktreeOf === path).map((p) => p.path), ...mine.map((s) => s.path)];
     const worktrees: SesWorktree[] = [...new Set(wtPaths)]
       .filter((wp) => wp === path || mine.some((s) => s.path === wp))
-      .map((wp) => ({ id: wp, branch: i.branches.get(wp) ?? "", path: wp, main: wp === path, open: true }));
+      .map((wp) => ({ id: wp, branch: i.branches.get(wp) ?? "", path: wp, main: wp === path }));
     const first = (wt: SesWorktree) => Math.min(...mine.filter((s) => s.path === wt.path).map((s) => sessionPlace(s.slug)), Number.MAX_SAFE_INTEGER);
     worktrees.sort((a, b) => first(a) - first(b));
     const live = mine.filter((s) => visible.has(s.slug));
@@ -284,6 +316,7 @@ export function buildSesModel(input: SesInput): SesModel {
   });
   projects.sort((a, b) => projectPlace(a.id) - projectPlace(b.id) || Number(b.pinned) - Number(a.pinned) || (a.groupName ?? "").localeCompare(b.groupName ?? "") || a.name.localeCompare(b.name));
 
+  const parents = new Set(liveSessions.map((s) => s.parent));
   const order = new Map(i.layout.lanes.flat().map((key, index) => [key, index]));
   const rank = (s: SessionInfo) => order.get(storedSessionKey(s)) ?? order.get(legacySessionKey(s)) ?? Number.MAX_SAFE_INTEGER;
   const sessions: SesSession[] = [...liveSessions, ...sleptSessions].sort((a, b) => sessionPlace(a.slug) - sessionPlace(b.slug) || Number(pinned.has(b.slug)) - Number(pinned.has(a.slug)) || rank(a) - rank(b)).map((s) => {
@@ -293,11 +326,14 @@ export function buildSesModel(input: SesInput): SesModel {
     const asleep = sleptSessions.some((item) => item.slug === s.slug);
     const override = i.threadOverrides?.get(s.slug);
     const baseStatus = asleep ? "idle" : tabStatus(st, i.programs?.[s.slug]);
-    const status: TabStatus = !asleep && override?.busy ? "working" : baseStatus;
+    const status: TabStatus = asleep ? baseStatus
+      : override?.waiting ? "waiting"
+        : override?.busy ? "working"
+          : override?.failed && baseStatus === "idle" ? "error" : baseStatus;
     const effectiveAgent = override?.brandAvatar || s.agent;
     const name = override?.modelLabel || agentName(s.agent);
     const customTitle = i.layout.titles[s.slug] ?? i.layout.titles[storedSessionKey(s)] ?? i.layout.titles[legacySessionKey(s)];
-    const title = customTitle ?? i.flows?.get(s.slug)?.title ?? (override?.title?.trim() ? override.title.trim() : (s.instance > 0 ? `${name} #${s.instance + 1}` : name));
+    const title = customTitle ?? i.flows?.get(s.slug)?.title ?? (override?.title?.trim() || s.title?.trim() || (s.instance > 0 ? `${name} #${s.instance + 1}` : name));
     const effectiveAccount = override?.accountId ?? s.account;
     return {
       ...(s.view ? { view: s.view } : {}),
@@ -313,7 +349,8 @@ export function buildSesModel(input: SesInput): SesModel {
       muted: muted.has(s.slug) || muted.has(rootPathOf(s.path, i.projects)),
       slept: asleep,
       workflow: i.flows?.has(s.slug) ?? false,
-      manager: override?.manager,
+      // A terminal has no Manager mode to turn on: it leads once it has given work. A chat gets a title with its first message.
+      manager: override?.manager || (!override?.title && !asleep && parents.has(s.slug)),
       parent: s.parent,
       why: s.orphan ? tr("Terminal tej sesji się zakończył, ale agent czatu działa dalej. Możesz ją otworzyć albo zakończyć.") : override?.why,
       helpers: asleep ? undefined : override?.helpers,
@@ -407,8 +444,8 @@ export function worktreeBranchInput(query: string, source: string): string {
   return ascii;
 }
 
-/** Computes the preview path matching `orchestrator::session_worktree_path`. */
-export function worktreePathPreview(projectPath: string, branchInput: string): string {
+/** Computes the preview path matching `orchestrator::session_worktree_path`. `onDisk`: the project's folder on the external disk. */
+export function worktreePathPreview(projectPath: string, branchInput: string, onDisk?: string | null): string {
   const cut = projectPath.replace(/[\\/]+$/, "");
   const sep = cut.includes("\\") && !cut.includes("/") ? "\\" : "/";
   const idx = Math.max(cut.lastIndexOf("/"), cut.lastIndexOf("\\"));
@@ -424,7 +461,7 @@ export function worktreePathPreview(projectPath: string, branchInput: string): s
   } else if (trimmed) {
     slug = trimmed;
   }
-  const base = parent ? `${parent}${sep}${name}-worktrees` : `${name}-worktrees`;
+  const base = onDisk ? onDisk : parent ?`${parent}${sep}${name}-worktrees` : `${name}-worktrees`;
   return `${base}${sep}session${sep}${group}${sep}${slug}`;
 }
 

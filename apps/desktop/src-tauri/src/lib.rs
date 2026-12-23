@@ -27,11 +27,22 @@ mod persistent;
 mod persistent_tools;
 pub mod claude_import;
 pub mod claude_projects;
+mod admin;
 pub mod coffee;
 pub mod context_open;
 pub mod conversations;
+mod core_temps;
 mod cpu;
 pub mod delegation;
+// The helper (fans-helper) uses the writing half.
+#[allow(dead_code)]
+mod fan_control;
+mod fans;
+#[cfg(target_os = "macos")]
+mod smc;
+// The systemd half is for Linux; its tests run everywhere.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod thermal;
 pub mod discovery;
 pub mod drag;
 pub mod dropdown;
@@ -85,9 +96,11 @@ mod spent;
 pub mod state_watch;
 mod tiles;
 pub mod temp_chat;
+mod terminal_state;
 pub mod tmux;
 pub mod wg_tunnel;
 mod window_place;
+pub mod worktree_disk;
 pub mod update;
 pub mod usage;
 mod claude_call;
@@ -97,6 +110,8 @@ mod within;
 pub mod manager;
 pub mod orchestrator;
 mod owner;
+pub mod owner_events;
+mod mac_notices;
 pub mod workflow;
 
 use std::path::{Path, PathBuf};
@@ -126,6 +141,7 @@ pub(crate) struct App {
     win_place: AtomicBool,
     /// Serializes open_session checks and spawns so concurrent Run launches get distinct instances.
     open_lock: Mutex<tiles::Tiles>,
+    said: terminal_state::Terminals,
     /// Live keyboard bindings used by the macOS Cmd+Q / Cmd+Shift+Q event monitor.
     #[cfg(target_os = "macos")]
     mac_keys_map: Arc<Mutex<std::collections::BTreeMap<String, String>>>,
@@ -179,7 +195,7 @@ fn bootstrap(app: State<App>, chats: State<chat::Chats>) -> Bootstrap {
         sessions: app.tiles(&chats),
         persistent: app.sessions.persistent(),
         tmux_missing: app.sessions.tmux_missing(),
-        states: state_watch::read_all(&app.hooks.state_dir),
+        states: app.states(),
         home: env::home().display().to_string(),
         owner_first_name: owner::first_name(),
         projects_dir: new_project::default_parent(&env::home())
@@ -340,7 +356,7 @@ fn computer_name() -> String {
 
 fn build_remote_sessions(handle: &AppHandle) -> Vec<remote::RemoteSession> {
     let app = handle.state::<App>();
-    let states = state_watch::read_all(&app.hooks.state_dir);
+    let states = app.states();
     app.sessions
         .list()
         .into_iter()
@@ -823,7 +839,15 @@ impl App {
     }
 
     fn tiles(&self, chats: &chat::Chats) -> Vec<tiles::Tile> {
-        self.owners().list(self.terminals(), &self.hooks.state_dir, chats)
+        let mut tiles = self.owners().list(self.terminals(), &self.hooks.state_dir, chats);
+        for tile in &mut tiles {
+            tile.title = self.said.title(&tile.info.slug);
+        }
+        tiles
+    }
+
+    fn states(&self) -> Vec<hooks::SessionState> {
+        self.said.with_hooks(state_watch::read_all(&self.hooks.state_dir))
     }
 }
 
@@ -839,7 +863,7 @@ fn quit_desk(handle: AppHandle, lock: State<lock::Lock>) -> Result<(), String> {
     if lock.is_locked() {
         return Err(tr!("desk jest zablokowany", "desk is locked").into());
     }
-    handle.exit(0);
+    artifacts::host::quit(&handle);
     Ok(())
 }
 
@@ -918,6 +942,7 @@ fn open_session_selected(
     permit.check(&lock)?;
     let app = handle.state::<App>();
     let dir = Path::new(&path);
+    worktree_disk::present(dir)?;
     if !dir.is_dir() {
         return Err(format!("folder does not exist: {path}"));
     }
@@ -1022,6 +1047,7 @@ fn open_session_selected(
         conversations::history::slug_reused(&env::support_dir(), &slug);
         tiles::remember_parent(&app.hooks.state_dir, &slug, None)?;
         tiles::forget_children(&app.hooks.state_dir, &slug)?;
+        tiles::begins(&app.hooks.state_dir, &slug, resume.as_deref())?;
     }
     owners.open(info.clone(), tiles::View::Term, resume.clone(), || {
         if matches!(info.agent.as_str(), "claude" | "codex" | "gemini" | "opencode") {
@@ -1189,13 +1215,15 @@ fn open_session(
 }
 
 /// Opens a session the person closed, as it was: `resume` is the conversation of its terminal, `depth` its place in
-/// the tree. Its number in the project may be taken by a new session, and then it gets the next free one.
+/// the tree, `born` when it began. Its number in the project may be taken by a new session, and then it gets the next
+/// free one.
 #[tauri::command(async)]
 #[allow(clippy::too_many_arguments)]
 fn reopen_session(
     handle: AppHandle,
     lock: State<lock::Lock>,
     slug: String,
+    born: Option<i64>,
     path: String,
     agent: String,
     instance: u32,
@@ -1220,20 +1248,17 @@ fn reopen_session(
     let opened = open_session_selected(
         &handle, path, agent.clone(), free, command, resume, true, account.clone(), depth, tiles::View::Term, None, None, &[], lock::Permit::Unlocked,
     )?;
-    if opened != slug {
-        let state = &app.hooks.state_dir;
-        tiles::remember_parent(state, &opened, None)?;
-        tiles::forget_children(state, &opened)?;
-    }
+    let _owners = app.owners();
+    tiles::goes_on(&app.hooks.state_dir, &opened, &slug, born)?;
     Ok(opened)
 }
 
-/// Puts a session that was opened again back under the one that gave it its work.
+/// Puts a session that was opened again back under the one that gave it its work, if that one is still the same.
 #[tauri::command(async)]
-fn place_session(app: State<App>, lock: State<lock::Lock>, slug: String, parent: Option<String>, depth: u32) -> Result<(), String> {
+fn place_session(app: State<App>, lock: State<lock::Lock>, slug: String, parent: Option<String>, parent_born: Option<i64>, depth: u32) -> Result<(), String> {
     unlocked(&lock)?;
     let _owners = app.owners();
-    tiles::place(&app.hooks.state_dir, &slug, parent.as_deref().filter(|p| *p != slug), depth)
+    tiles::place(&app.hooks.state_dir, &slug, parent.as_deref().map(|parent| (parent, parent_born)), depth)
 }
 
 /// The open session that holds this conversation, in its chat or its terminal.
@@ -1382,6 +1407,7 @@ fn close_tile_session(handle: &AppHandle, app: &App, slug: String) -> Result<(),
         mcp.0.unregister_session(&slug);
     }
     let _ = std::fs::remove_file(app.hooks.state_dir.join(format!("{slug}.json")));
+    let _ = std::fs::remove_file(app.hooks.state_dir.join(format!("{slug}.turn")));
     Ok(())
 }
 
@@ -1427,7 +1453,8 @@ fn restore_resume(handle: AppHandle, slug: String) -> Result<String, String> {
     let saver = handle.state::<restore::Saver>();
     let snap = saver.store().load(&slug).ok_or_else(|| format!("no saved session {slug}"))?;
     let account = (!snap.account.is_empty()).then(|| snap.account.clone());
-    let opened = open_session_inner(&handle, snap.path, snap.agent, snap.instance, None, snap.resume, false, account, 0, tiles::View::Term)?;
+    // The same session goes on, so it keeps its place in the tree and the sessions it opened.
+    let opened = open_session_inner(&handle, snap.path, snap.agent, snap.instance, None, snap.resume, true, account, 0, tiles::View::Term)?;
     saver.forget(&slug);
     Ok(opened)
 }
@@ -1601,24 +1628,71 @@ async fn routing_status(lock: State<'_, lock::Lock>, a: State<'_, automations::A
     }).await.map_err(|e| e.to_string())
 }
 
-/// The temperature of the processor for the status bar, °C. None: no sensor here.
-#[tauri::command]
-fn cpu_temperature(cpu: State<Arc<cpu::Monitor>>) -> Option<f32> {
-    cpu.celsius()
-}
-
-/// The panel behind it: the page asks every 2 s while it is open.
+/// The panel behind the temperature: the page asks every 2 s while it is open.
 #[tauri::command(async)]
 fn cpu_details(
     lock: State<lock::Lock>,
     app: State<App>,
     chats: State<chat::Chats>,
-    cpu: State<Arc<cpu::Monitor>>,
+    cpu: State<cpu::Monitor>,
+    processes: bool,
 ) -> Result<cpu::Details, String> {
     unlocked(&lock)?;
     let mut roots = app.sessions.pids();
     roots.extend(chats.pids());
-    Ok(cpu.details(&roots))
+    Ok(cpu.details(&roots, processes))
+}
+
+/// What the guard against overheating is doing (thermal.rs).
+#[tauri::command]
+fn thermal_status(guard: State<thermal::Guard>) -> thermal::Status {
+    guard.status()
+}
+
+/// "Resume" after an emergency stop. Refused, with the reason, until the processor has cooled down.
+#[tauri::command]
+fn thermal_resume(lock: State<lock::Lock>, guard: State<thermal::Guard>) -> Result<thermal::Status, String> {
+    unlocked(&lock)?;
+    guard.resume().map_err(|why| match why {
+        thermal::Refusal::Hot(avg) => {
+            let (c, at) = (avg.round(), guard.status().emergency as f32 - thermal::RESUME_MARGIN);
+            tr!(
+                format!("Najgorętszy czujnik ma jeszcze {c}°C. Sesje wznowisz od {at}°C albo po wyłączeniu zatrzymania w Opcjach."),
+                format!("The hottest sensor is still at {c}°C. The sessions can resume from {at}°C, or once the stop is off in Options.")
+            )
+        }
+        thermal::Refusal::Critical => tr!(
+            "macOS wciąż zgłasza krytyczną temperaturę. Sesje wznowisz, gdy to minie, albo po wyłączeniu zatrzymania w Opcjach.",
+            "macOS still reports a critical temperature. The sessions can resume once it passes, or once the stop is off in Options."
+        )
+        .to_string(),
+    })
+}
+
+/// Can this Mac's fans be driven, and is the permission installed.
+#[tauri::command(async)]
+fn fans_info() -> fans::Info {
+    fans::info()
+}
+
+/// The one admin password prompt for the fans.
+#[tauri::command(async)]
+fn fans_install(lock: State<lock::Lock>) -> Result<fans::Info, String> {
+    unlocked(&lock)?;
+    fans::install()
+}
+
+/// The fans go back to macOS and stay there while the password prompt is open.
+#[tauri::command(async)]
+fn fans_uninstall(lock: State<lock::Lock>, guard: State<thermal::Guard>) -> Result<fans::Info, String> {
+    unlocked(&lock)?;
+    guard.pause_fans();
+    let result = fans::uninstall(&env::support_dir());
+    if result.is_ok() {
+        guard.drop_fan_mode();
+    }
+    guard.resume_fans();
+    result
 }
 
 #[tauri::command]
@@ -2000,6 +2074,15 @@ fn save_layout(handle: AppHandle, app: State<App>, layout: layout::Layout) -> Re
         let mut disabled = normalized.guardian.clone();
         disabled.enabled = false;
         guardian.0.apply_settings(disabled);
+    }
+    if let Some(guard) = handle.try_state::<thermal::Guard>() {
+        guard.configure(
+            thermal::Mode::parse(&normalized.thermal_mode),
+            normalized.thermal_limit,
+            normalized.fan_steps.clone(),
+            thermal::StepDown::new(normalized.fan_margin, normalized.fan_wait),
+        );
+        guard.set_emergency(thermal::emergency_limit(normalized.emergency_on, normalized.emergency_at));
     }
     computer::layout_changed(&handle, &normalized);
     Ok(())
@@ -2842,13 +2925,7 @@ impl mcp::McpHost for DesktopMcpHost {
             if pc == canon {
                 return true;
             }
-            if let (Some(parent), Some(name)) = (pc.parent(), pc.file_name()) {
-                let wt_root = parent.join(format!("{}-worktrees", name.to_string_lossy()));
-                if canon.starts_with(wt_root) {
-                    return true;
-                }
-            }
-            false
+            worktree_disk::roots(&pc).iter().any(|root| canon.starts_with(root))
         })
     }
 
@@ -3035,6 +3112,10 @@ impl mcp::McpHost for DesktopMcpHost {
         orchestrator::create_worktree(Path::new(project_path), group, name)
     }
 
+    fn wait_for_worktree(&self, slug: &str, project_path: &str, group: &str, name: &str) -> Result<String, String> {
+        worktree_disk::commands::queue_worktree(slug, project_path, group, name).map(|t| t.disk)
+    }
+
     fn projects_parent(&self) -> PathBuf {
         chat_mcp::projects_parent(&self.app)
     }
@@ -3071,7 +3152,6 @@ impl mcp::McpHost for DesktopMcpHost {
         title: &str,
         body: &str,
     ) -> Result<(), String> {
-        use tauri_plugin_notification::NotificationExt;
         let layout = layout::load(&self.app.state::<App>().layout_path);
         let path = self
             .app
@@ -3082,7 +3162,7 @@ impl mcp::McpHost for DesktopMcpHost {
             .find(|item| item.slug == session)
             .map(|item| item.path);
         if layout::notifications_allowed(&layout, session, path.as_deref()) {
-            let _ = self.app.notification().builder().title(title).body(body).show();
+            owner_events::show(&self.app, session, title, body);
         }
         let _ = self.app.emit_to(
             "main",
@@ -3110,7 +3190,8 @@ impl mcp::McpHost for DesktopMcpHost {
     }
 
     fn on_approvals_changed(&self, pending: Vec<mcp::PendingApproval>) {
-        let _ = self.app.emit_to("main", mcp::APPROVAL_EVENT, pending);
+        let _ = self.app.emit_to("main", mcp::APPROVAL_EVENT, &pending);
+        owner_events::approvals(&self.app, &pending);
     }
 
     fn on_action_logged(&self, entry: mcp::ActionLogEntry) {
@@ -3198,14 +3279,7 @@ impl guardian::GuardianHost for DesktopGuardianHost {
             .try_state::<App>()
             .is_some_and(|a| layout::load(&a.layout_path).notifications);
         if notify_enabled {
-            use tauri_plugin_notification::NotificationExt;
-            let _ = self
-                .app
-                .notification()
-                .builder()
-                .title(tr!("Strażnik Desku", "Desk Guardian"))
-                .body(&alert.reason_pl)
-                .show();
+            owner_events::show(&self.app, "guardian:", tr!("Strażnik Desku", "Desk Guardian"), &alert.reason_pl);
         }
     }
 
@@ -3350,6 +3424,7 @@ fn page_started(app: &AppHandle) {
 /// Also when Desk's window is closed for good while one of a single session
 /// keeps Desk running.
 fn page_gone(app: &AppHandle) {
+    owner_events::page_gone();
     let _ = screen::guard::live_guard(app.clone(), screen::guard::Live::Off);
     #[cfg(feature = "voice")]
     voice::forget_page(app);
@@ -3404,7 +3479,7 @@ pub fn run() {
     let builder = if cfg!(target_os = "macos") {
         builder.menu(|app| menu(app, false)).on_menu_event(|app, event| {
             if event.id() == "quit" {
-                app.exit(0);
+                artifacts::host::quit(app);
             }
         })
     } else {
@@ -3414,6 +3489,8 @@ pub fn run() {
         .setup(|app| {
             gesture_environment::install(app.handle());
             let support = env::support_dir();
+            // Before anything can make a worktree or look at a session on that disk.
+            worktree_disk::init(&support);
             let sessions = backend::Backend::new(app.handle(), &support)?;
             let layout_path = layout::desk2_path(&support);
             let saved = layout::load_for_startup(&support)?;
@@ -3437,6 +3514,7 @@ pub fn run() {
                             r.devices().iter().any(|d| d.route.is_some() && d.device.terminal_access)
                         })
             });
+            mac_notices::setup(app.handle());
             let watcher = state_watch::watch(app.handle().clone(), &hooks.state_dir).ok();
             app.manage(lock::Lock::in_dir(&env::support_dir()));
             app.manage(restore::Saver::new(&support));
@@ -3507,7 +3585,15 @@ pub fn run() {
                 }
             }
             app.manage(AppCoffee(coffee::Coffee::new(&support)));
-            app.manage(cpu::Monitor::start());
+            app.manage(cpu::Monitor::default());
+            app.manage(thermal::Guard::new(
+                thermal::Mode::parse(&saved.thermal_mode),
+                saved.thermal_limit,
+                saved.fan_steps.clone(),
+                thermal::StepDown::new(saved.fan_margin, saved.fan_wait),
+                thermal::emergency_limit(saved.emergency_on, saved.emergency_at),
+                &support,
+            ));
             coffee::spawn_guard(app.handle().clone());
             app.manage(App {
                 sessions,
@@ -3517,10 +3603,12 @@ pub fn run() {
                 tmux_menu: AtomicBool::new(saved.tmux_menu),
                 win_place: AtomicBool::new(saved.win_place),
                 open_lock: Mutex::default(),
+                said: Default::default(),
                 #[cfg(target_os = "macos")]
                 mac_keys_map,
                 _watcher: Mutex::new(watcher),
             });
+            terminal_state::watch(app.handle().clone());
             // Snapshots of every live session, for a restart that takes tmux.
             let snapshotter = app.handle().clone();
             std::thread::spawn(move || {
@@ -3530,6 +3618,18 @@ pub fn run() {
                 }
             });
             let remote_handle = app.handle().clone();
+            let own = app.handle().clone();
+            thermal::spawn(move |reading| {
+                own.state::<cpu::Monitor>().add(reading.celsius);
+                let guard = own.state::<thermal::Guard>();
+                guard.stand_by(thermal::classic_runs());
+                let pids = |all: Vec<cpu::Root>| all.into_iter().map(|(_, pid)| pid).collect();
+                let roots = || thermal::Roots {
+                    sessions: pids(own.state::<App>().sessions.pids()),
+                    chats: pids(own.state::<chat::Chats>().pids()),
+                };
+                guard.tick(reading, roots);
+            });
             app.manage(remote::PendingCalls::default());
             app.manage(ServeTunnels::default());
             app.manage(remote::RemoteState::new(
@@ -3553,6 +3653,7 @@ pub fn run() {
             std::thread::spawn(move || {
                 loop {
                     std::thread::sleep(std::time::Duration::from_secs(5));
+                    owner_events::look_again(&push_handle, &push_handle.state::<App>().hooks.state_dir);
                     if let Some(remote) = push_handle.try_state::<remote::RemoteState>() {
                         let _ = remote.poll_push(&remote_delivery::HttpSender);
                     }
@@ -3632,6 +3733,7 @@ pub fn run() {
                 eprintln!("dropdown: {e}");
             }
             freefall::setup(app.handle());
+            worktree_disk::guard::watch(app.handle());
             #[cfg(feature = "voice")]
             voice::setup(app.handle(), &support);
             Ok(())
@@ -3653,7 +3755,8 @@ pub fn run() {
             onboarding_import_legacy,
             full_disk_access,
             phone_window::phone_answer,
-            phone_window::phone_chat_notice,
+            owner_events::owner_event,
+            owner_events::owner_looks,
             autocorrect::autocorrect,
             bot_calls::bot_call_live,
             onboarding_open_permission,
@@ -3903,6 +4006,7 @@ pub fn run() {
             local_grounder::local_llm_chat,
             apns::apns_status,
             apns::apns_configure,
+            apns::apns_remove,
             open_preview,
             preview_bounds,
             preview_visible,
@@ -3978,12 +4082,21 @@ pub fn run() {
             orchestrator::workflow_bus_messages,
             orchestrator::workflow_bus_send,
             orchestrator::create_session_worktree,
+            worktree_disk::commands::worktree_disk_state,
+            worktree_disk::commands::worktree_disk_volumes,
+            worktree_disk::commands::worktree_disk_choose,
+            worktree_disk::commands::worktree_disk_here,
+            worktree_disk::commands::worktree_disk_drop,
+            worktree_disk::commands::worktree_disk_users,
+            worktree_disk::commands::worktree_disk_eject,
+            worktree_disk::commands::worktree_disk_movable,
+            worktree_disk::commands::worktree_disk_move,
             usage,
             model_benchmarks::model_benchmarks_get,
             list_agents,
             claude_discover_all,
             routing_get, routing_save, routing_resolve, routing_status,
-            cpu_temperature, cpu_details,
+            cpu_details, thermal_status, thermal_resume, fans_info, fans_install, fans_uninstall,
             accounts_list,
             prepare_account_switch,
             account_add,
@@ -4087,6 +4200,9 @@ pub fn run() {
                 page_gone(window.app_handle());
                 freefall::forget(window.app_handle());
             }
+            if matches!(event, tauri::WindowEvent::Focused(true)) {
+                owner_events::looked(window.app_handle());
+            }
             if matches!(event, tauri::WindowEvent::Focused(false)) {
                 computer::clear_local_gesture(window.app_handle());
             }
@@ -4147,6 +4263,9 @@ pub fn run() {
                     .unwrap_or_else(|e| e.into_inner())
                     .1
                     .clear();
+                // Before the chats end: nothing may stay frozen, slowed or with loud fans.
+                let sessions: Vec<u32> = handle.state::<App>().sessions.pids().into_iter().map(|(_, pid)| pid).collect();
+                handle.state::<thermal::Guard>().shutdown(&sessions);
                 handle.state::<chat::Chats>().shutdown();
                 // One last snapshot while tmux still answers, then detach every
                 // tile; tmux sessions keep running, native ones end.
@@ -4616,6 +4735,7 @@ mod acl_tests {
             "local_llm_chat",
             "apns_status",
             "apns_configure",
+            "apns_remove",
             "agent_browser_status",
             "agent_browser_apply",
             "agent_browser_import_cookies",
@@ -4795,6 +4915,7 @@ mod session_lock_tests {
             tmux_menu: AtomicBool::new(false),
             win_place: AtomicBool::new(true),
             open_lock: Mutex::default(),
+            said: Default::default(),
             #[cfg(target_os = "macos")]
             mac_keys_map: Arc::new(Mutex::new(std::collections::BTreeMap::new())),
             _watcher: Mutex::new(None),

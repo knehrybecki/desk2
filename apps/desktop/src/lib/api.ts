@@ -1202,13 +1202,13 @@ export const api = {
     if (isTauriRuntime()) await invoke("kill_session", { slug });
   },
   /** Opens a closed session as it was; `resume`: the conversation of its terminal. Returns its slug, a new one when the old is taken. */
-  reopenSession: async (s: Pick<SessionInfo, "slug" | "path" | "agent" | "instance" | "account">, depth: number, resume?: string, command?: string): Promise<string> =>
+  reopenSession: async (s: Pick<SessionInfo, "slug" | "born" | "path" | "agent" | "instance" | "account">, depth: number, resume?: string, command?: string): Promise<string> =>
     isTauriRuntime()
-      ? invoke<string>("reopen_session", { slug: s.slug, path: s.path, agent: s.agent, instance: s.instance, account: s.account ?? null, command: command ?? null, resume: resume ?? null, depth })
+      ? invoke<string>("reopen_session", { slug: s.slug, born: s.born ?? null, path: s.path, agent: s.agent, instance: s.instance, account: s.account ?? null, command: command ?? null, resume: resume ?? null, depth })
       : s.slug,
-  /** Puts a session back under the one that gave it its work. */
-  placeSession: async (slug: string, parent: string | null, depth: number): Promise<void> => {
-    if (isTauriRuntime()) await invoke("place_session", { slug, parent, depth });
+  /** Puts a session back under the one that gave it its work; not under a later session with the slug of that one. */
+  placeSession: async (slug: string, parent: Pick<SessionInfo, "slug" | "born"> | null, depth: number): Promise<void> => {
+    if (isTauriRuntime()) await invoke("place_session", { slug, parent: parent?.slug ?? null, parentBorn: parent?.born ?? null, depth });
   },
   /** The open session that holds this conversation. */
   conversationTile: async (id: string): Promise<string | null> =>
@@ -1869,14 +1869,16 @@ export const api = {
     projectPath: string,
     branch: string,
     base?: string,
-  ): Promise<{ path: string; branch: string }> => {
+    agent?: string,
+  ): Promise<{ path: string; branch: string; /** The disk it waits for: the session of `agent` opens by itself. */ waiting?: string }> => {
     if (!isTauriRuntime()) {
       throw new Error("Tworzenie worktree wymaga aplikacji desktopowej Desk.");
     }
-    return invoke<{ path: string; branch: string }>("create_session_worktree", {
+    return invoke("create_session_worktree", {
       projectPath,
       branch,
       base: base?.trim() ? base.trim() : null,
+      agent: agent ?? null,
     });
   },
   // --- workflows (orchestrator.rs) ---

@@ -8,7 +8,7 @@
 <button class="icon-btn" onClick="{{hideTree}}" aria-label="Ukryj drzewo pracy" title="Ukryj drzewo pracy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM9 3v18"/></svg></button>
 </div>
 </header>
-<div class="se-tree stagger">
+<div class="se-tree stagger" onKeyDown="{{treeKeys}}">
 <sc-for list="{{hosts}}" as="host" hint-placeholder-count="2">
 <section class="se-hosts">
 <button class="se-host" onClick="{{host.toggle}}" aria-expanded="{{host.open}}">
@@ -18,7 +18,7 @@
 <sc-if value="{{host.open}}" hint-placeholder-val="{{true}}">
 <sc-for list="{{host.projects}}" as="proj" hint-placeholder-count="3">
 <div class="row se-proj" data-drag="project" data-drag-id="{{proj.id}}" data-drag-name="{{proj.name}}" data-drop="project" data-drop-id="{{proj.id}}" data-ctx-kind="project" data-ctx-id="{{proj.id}}" data-ctx-path="{{proj.path}}" data-ctx-project="{{proj.path}}" data-ctx-name="{{proj.name}}" data-unread="{{proj.unread}}" data-pinned="{{proj.pinned}}">
-<button class="se-project grow" onClick="{{proj.toggle}}" aria-expanded="{{proj.open}}">
+<button class="se-project grow" onClick="{{proj.toggle}}" aria-expanded="{{proj.open}}" aria-current="{{proj.holds}}">
 <svg class="chev" data-open="{{proj.open}}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
 <span class="row" style="color: {{proj.color}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{proj.icon}}"/></svg></span><span class="cut">{{proj.name}}</span>
 <sc-if value="{{proj.pinned}}" hint-placeholder-val="{{false}}"><span class="se-flag" aria-hidden="true">📌</span></sc-if>
@@ -26,7 +26,6 @@
 <sc-if value="{{proj.groupName}}" hint-placeholder-val="{{false}}"><span class="se-flag cut">{{proj.groupName}}</span></sc-if>
 <span class="se-key" aria-hidden="true">{{proj.key}}</span>
 </button>
-<button class="icon-btn se-more" type="button" data-ctx-more="true" aria-haspopup="menu" aria-label="Więcej działań · {{proj.name}}" title="Więcej działań"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0m6.5 0a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0m6.5 0a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0"/></svg></button>
 <button class="icon-btn" title="Nowa sesja w {{proj.name}}" aria-label="Nowa sesja w {{proj.name}}" onClick="{{proj.newSession}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
 </div>
 <sc-if value="{{proj.open}}" hint-placeholder-val="{{true}}">
@@ -34,13 +33,12 @@
 <div class="se-node" data-on="{{wt.on}}">
 <sc-if value="{{proj.repo}}" hint-placeholder-val="{{true}}">
 <div class="se-work-row" data-ctx-kind="worktree" data-ctx-id="{{wt.path}}" data-ctx-path="{{wt.path}}" data-ctx-project="{{wt.projPath}}" data-ctx-name="{{wt.branch}}">
-<button class="se-work" onClick="{{wt.toggle}}" aria-expanded="{{wt.open}}" title="{{wt.path}}">
+<button class="se-work" onClick="{{wt.toggle}}" aria-expanded="{{wt.open}}" aria-current="{{wt.holds}}" title="{{wt.path}}">
 <span class="dot" style="background: {{wt.color}}"></span><span class="cut">{{wt.branch}}</span>
 <sc-if value="{{wt.main}}" hint-placeholder-val="{{true}}"><span class="badge">główny</span></sc-if>
 <span class="grow"></span>
 <svg class="chev" data-open="{{wt.open}}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
 </button>
-<button class="icon-btn se-more" type="button" data-ctx-more="true" aria-haspopup="menu" aria-label="Więcej działań · {{wt.branch}}" title="Więcej działań"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0m6.5 0a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0m6.5 0a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0"/></svg></button>
 </div>
 </sc-if>
 <sc-if value="{{wt.open}}" hint-placeholder-val="{{true}}">
@@ -58,8 +56,18 @@
 <span class="se-end"><span class="se-state" data-status="{{entry.status}}" aria-label="{{entry.stateText}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{entry.icon}}"/></svg></span><span class="se-key" data-on="{{entry.keyOn}}" aria-hidden="true">{{entry.key}}</span></span>
 </button>
 </sc-if>
-<button class="icon-btn se-more" type="button" data-ctx-more="true" aria-haspopup="menu" aria-label="Więcej działań · {{entry.title}}" title="Więcej działań"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0m6.5 0a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0m6.5 0a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0"/></svg></button>
+<sc-if value="{{entry.hasUnder}}" hint-placeholder-val="{{false}}">
+<button class="icon-btn se-fold" type="button" onClick="{{entry.fold.toggle}}" aria-expanded="{{entry.fold.open}}" aria-label="{{entry.fold.label}}" title="{{entry.fold.label}}">
+<svg class="chev" data-open="{{entry.fold.open}}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+</button>
+</sc-if>
 </div>
+<sc-if value="{{entry.fold.shut}}" hint-placeholder-val="{{false}}">
+<button type="button" class="se-helper se-under row" tabIndex="-1" aria-hidden="true" data-depth="{{entry.helperDepth}}" data-holds="{{entry.fold.holds}}" title="{{entry.fold.label}}" onClick="{{entry.fold.show}}">
+<span class="se-branch">↳</span><span class="muted cut">Podsesje</span><span class="se-meta mono">{{entry.fold.count}}</span><span class="grow"></span>
+<sc-for list="{{entry.fold.marks}}" as="mark" hint-placeholder-count="0"><span class="se-state" data-status="{{mark.status}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{mark.icon}}"/></svg></span><span class="se-meta mono">{{mark.count}}</span></sc-for>
+</button>
+</sc-if>
 <sc-for list="{{entry.helpers}}" as="helper" hint-placeholder-count="0">
 <button type="button" class="se-helper row" data-depth="{{entry.helperDepth}}" data-status="{{helper.status}}" title="{{helper.task}}" aria-haspopup="dialog" onClick="{{helper.open}}">
 <span class="se-branch" aria-hidden="true">↳</span><span class="cut">{{helper.name}}</span><span class="muted cut grow">{{helper.task}}</span><span class="se-meta mono">{{helper.stateText}}</span>

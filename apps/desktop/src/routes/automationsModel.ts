@@ -18,6 +18,8 @@ export const EVENTS = {
 } as const;
 
 export const AGENTS = { auto: "Auto", agy: "Antigravity (agy)", claude: "Claude", codex: "Codex", gemini: "Gemini", opencode: "OpenCode" } as const;
+/** Where a new bot says that it is done, as `usual_replies` in automations.rs. */
+export const USUAL_REPLIES: BotReply[] = ["inApp", "notification", "phonePush"];
 export const REPLIES = { inApp: "Desk", notification: "Powiadomienie systemowe", phonePush: "Telefon", email: "E-mail", call: "Dzwoni" } as const;
 export const MEMORY_MAX_BYTES = 64 * 1024;
 const ACCESS = {
@@ -208,7 +210,7 @@ export function draftFromSpec(project: string, spec?: BotSpec, templateId = ""):
     glob: t.kind === "fileChange" ? t.glob : "src/**/*",
     additional: spec?.triggers.filter((trigger) => trigger !== t) ?? [],
     permissions: spec?.permissions ?? { mode: "ask", allowedTools: [] },
-    replies: spec?.replies ?? ["inApp"],
+    replies: spec?.replies ?? USUAL_REPLIES,
     dailyLimit: spec?.dailyLimit?.toString() ?? "",
     host: spec?.host || "local",
     emailTo: spec?.emailTo ?? "",

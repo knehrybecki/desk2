@@ -493,6 +493,8 @@ pub enum Event {
     Tick(BTreeMap<String, Turn>),
     Opened { role: String, slug: String, dir: String, branch: Option<String> },
     OpenFailed { role: String, error: String },
+    /// The disk for the code copies is away: the run waits for it, and no try is lost.
+    NoDisk { role: String, why: String },
     Sent { role: String },
     /// Pasted before Desk went down: the session has it, and may even be done with it.
     Heard { role: String },
@@ -741,6 +743,11 @@ impl Run {
         }
     }
 
+    /// A paused run whose work could not be saved: resuming tries it again.
+    pub fn has_unsaved(&self) -> bool {
+        !self.unsaved.is_empty()
+    }
+
     pub fn active(&self) -> bool {
         !matches!(self.state, RunState::Done | RunState::Stopped)
     }
@@ -785,6 +792,17 @@ impl Run {
             Event::OpenFailed { role, error } => {
                 let text = tr!(format!("Nie udało się otworzyć sesji: {error}"), format!("The session could not be opened: {error}"));
                 self.failed(&role, text, now, &mut fx);
+            }
+            Event::NoDisk { role, why } => {
+                if let Some(r) = self.roles.get_mut(&role) {
+                    // The next look after "Resume" opens it again.
+                    r.watch.retry_ms = now.max(1);
+                }
+                if self.state == RunState::Running && self.closing.is_none() {
+                    self.state = RunState::Paused;
+                    self.reason.clone_from(&why);
+                    self.note(now, why);
+                }
             }
             Event::SendFailed { role, error } => {
                 if let Some(r) = self.roles.get_mut(&role).filter(|r| r.phase == Phase::Sending) {

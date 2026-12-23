@@ -5,8 +5,9 @@ import { alwaysText } from "@/lib/chatModel";
 import { TileViewChoices } from "@/lib/chatUi";
 import { displayCombo, focusShortcutIndex, matchesKeyEvent } from "@/lib/keys";
 import { fmtKey, hasDeskModifier } from "@/lib/platform";
+import { readFolds, storeFolds, withFolds } from "@/lib/treeFolds";
 import { classifyFile, isNativePreviewKind, normalizePreviewUrl, parseDelimitedRows } from "../filesModel";
-import { answerFrameApproval, branchRows, frameApproval, gridColumns, MAX_COLUMNS, nestSessions, orderedSessions, pickPreviewFile, resolveProjectRoleAccess, worktreeBranchInput, worktreePathPreview } from "../sessionsModel";
+import { answerFrameApproval, branchRows, foldedUnder, frameApproval, gridColumns, MAX_COLUMNS, nestSessions, orderedSessions, pickPreviewFile, resolveProjectRoleAccess, worktreeBranchInput, worktreePathPreview } from "../sessionsModel";
 
 const IC_LAPTOP = 'M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16';
 const IC_SERVER = 'M2 6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2zM2 14a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2zM6 8h.01M6 16h.01';
@@ -125,8 +126,8 @@ export class Component extends DCLogic {
       pairB: null,
       reflow: false,
       tick: 0,
-      hostOpen: { local: true },
-      projOpen: {},
+      // Not in the model: a new one comes with every event of an agent, and would open the tree again.
+      folds: readFolds(),
       projects: [],
       sessions: [],
       focusedProj: null,
@@ -272,6 +273,10 @@ export class Component extends DCLogic {
       ...BLANK_SESSION, ...(prevS.get(x.id) || {}), ...x,
       view: x.orphan ? 'chat' : this.tileViews.get(x.id, x.agent, this.props.layout, window.location.hash, x.workflow),
     }));
+    // A slug is used again: what was folded under an ended session does not fold a new one.
+    const present = new Set(sessions.map((x) => x.id));
+    const ended = [...prevS.keys()].filter((id) => !present.has(id) && this.state.folds.has('session:' + id)).map((id) => 'session:' + id);
+    if (ended.length) storeFolds(ended, false);
     const requested = sessions.find((x) => x.slug === active);
     const fs = (externalFocus && requested) || sessions.find((x) => x.id === this.state.focusedSess) || requested || sessions[0];
     const live = projects.find((p) => p.inGrid && !p.empty);
@@ -280,7 +285,7 @@ export class Component extends DCLogic {
       if (target) target.collapsed = false;
     }
     this.state = {
-      ...this.state, projects, sessions, focusedSess: fs?.id ?? null,
+      ...this.state, projects, sessions, folds: withFolds(this.state.folds, ended, false), focusedSess: fs?.id ?? null,
       focusedProj: fs?.projId ?? live?.id ?? null,
       activeTabByProj: fs ? { ...this.state.activeTabByProj, [fs.projId]: fs.id } : this.state.activeTabByProj,
     };
@@ -655,7 +660,13 @@ export class Component extends DCLogic {
     const base = s.wtBase.trim() || undefined;
     this.setState({ wtBusy: true });
     try {
-      const created = await this.props.actions.createWorktree(proj.path, branchInput, base);
+      const created = await this.props.actions.createWorktree(proj.path, branchInput, base, s.wtAgent);
+      if (created.waiting) {
+        if (!this.alive) return;
+        this.setState((prev) => ({ wtBusy: false, wtModal: prev.wtAnother, wtQuery: '' }));
+        this.notify(this.tr('Czeka na dysk „{disk}”. Sesja na gałęzi {branch} otworzy się sama, gdy go podłączysz.', { disk: created.waiting, branch: created.branch }));
+        return;
+      }
       await this.props.actions.open(created.path, s.wtAgent === 'shell' ? 'shell' : s.wtAgent);
       if (!this.alive) return;
       this.setState((prev) => ({ wtBusy: false, wtModal: prev.wtAnother, wtQuery: '' }));
@@ -793,6 +804,40 @@ export class Component extends DCLogic {
       ? [...this.rootEl.querySelectorAll('.se-side')].some((el) => getComputedStyle(el).display !== 'none')
       : this.state.showTree;
     this.setState({ showTree: !shown, drawer: !shown });
+  }
+
+  /** Folds or unfolds a row of the work tree. A click in WebKit gives a button no focus, and the keys of the row need it. */
+  fold(keys, shut, e) {
+    storeFolds(keys, shut);
+    this.setState((s) => ({ folds: withFolds(s.folds, keys, shut) }));
+    e?.currentTarget?.focus?.({ preventScroll: true });
+  }
+
+  /** ← folds and → unfolds the row with the focus. */
+  treeKeys(e) {
+    if ((e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.target.closest('input')) return;
+    const button = e.target.closest('.se-host') || e.target.closest('.se-proj, .se-work-row, .se-item-row')?.querySelector('[aria-expanded]');
+    if (!button || (button.getAttribute('aria-expanded') === 'true') === (e.key === 'ArrowRight')) return;
+    e.preventDefault();
+    const at = e.target;
+    button.click();
+    at.focus({ preventScroll: true });
+  }
+
+  /** The arrow of a session with others under it, and the row that stands for them while they are folded. */
+  foldButton(under, shut, holds, key) {
+    const marks = ['waiting', 'error', 'working'].filter((st) => under[st]).map((st) => ({ status: st, icon: treeStatusMeta(st).icon, count: under[st] }));
+    const what = [
+      this.tr(shut ? 'Rozwiń podsesje: {n}' : 'Zwiń podsesje: {n}', { n: under.count }),
+      ...(shut && under.waiting ? [this.tr('czeka na Ciebie: {n}', { n: under.waiting })] : []),
+      ...(shut && under.error ? [this.tr('z błędem: {n}', { n: under.error })] : []),
+      ...(shut && under.working ? [this.tr('pracuje: {n}', { n: under.working })] : []),
+      ...(holds ? [this.tr('tu jest otwarta sesja')] : [])
+    ];
+    return {
+      open: !shut, shut, marks, holds, label: what.join(', '), count: under.count,
+      toggle: (e) => this.fold([key], !shut, e), show: () => this.fold([key], false)
+    };
   }
 
   handleKeyDown(e) {
@@ -1275,8 +1320,8 @@ export class Component extends DCLogic {
         detail: h.detail,
         icon: h.icon,
         count: hCount,
-        open: s.hostOpen[h.id] !== false,
-        toggle: () => this.setState((prev) => ({ hostOpen: { ...prev.hostOpen, [h.id]: prev.hostOpen[h.id] === false } })),
+        open: !s.folds.has('host:' + h.id),
+        toggle: (e) => this.fold(['host:' + h.id], !s.folds.has('host:' + h.id), e),
         projects: hProjs.map((p) => {
           const pSess = s.sessions.filter((x) => x.projId === p.id);
           const pWts = branchRows(p.worktrees).map(({ wt, ids }) => {
@@ -1284,6 +1329,10 @@ export class Component extends DCLogic {
             const wSess = rows.map((row) => row.entry);
             const wtStatus = wSess.some((x) => x.status === 'waiting') ? 'waiting' : (wSess.some((x) => x.status === 'working') ? 'working' : 'idle');
             const wtColor = wtStatus === 'working' || wtStatus === 'waiting' ? 'var(--amber)' : 'var(--emerald)';
+            // Folders on one branch share the row, and which of them is the first can change.
+            const keys = [...ids].map((id) => 'branch:' + id);
+            const shut = keys.some((key) => s.folds.has(key));
+            const shown = foldedUnder(rows, (x) => s.folds.has('session:' + x.id), s.focusedSess);
             return {
               branch: wt.branch,
               path: wt.path,
@@ -1291,16 +1340,12 @@ export class Component extends DCLogic {
               color: wSess.length ? wtColor : 'var(--fg-subtle)',
               main: !!wt.main,
               on: wSess.some((x) => x.id === s.focusedSess),
-              open: wt.open !== false,
-              toggle: () => this.setState((prev) => ({
-                projects: prev.projects.map((pp) => (pp.id !== p.id ? pp : {
-                  ...pp,
-                  worktrees: pp.worktrees.map((ww) => (ww.id === wt.id ? { ...ww, open: ww.open === false } : ww))
-                }))
-              })),
-              sessions: rows.map(({ entry: en, depth }) => {
+              open: !shut,
+              holds: shut && wSess.some((x) => x.id === s.focusedSess),
+              toggle: (e) => this.fold(keys, !shut, e),
+              sessions: shown.map(({ entry: en, depth, under, shut: closed, holds }) => {
                 const tm = treeStatusMeta(en.status);
-                const helpers = (en.helpers || []).map((h) => ({
+                const helpers = (closed ? [] : en.helpers || []).map((h) => ({
                   name: h.name,
                   task: h.task,
                   open: () => this.props.openHelper?.(en.slug, h.id),
@@ -1311,8 +1356,10 @@ export class Component extends DCLogic {
                   depth: Math.min(depth, 3),
                   child: depth > 0,
                   manager: !!en.manager,
-                  lead: depth === 0 && !en.manager && (helpers.length > 0 || pSess.some((x) => x.parent === en.id)),
+                  lead: depth === 0 && !en.manager && under.count > 0,
                   helpers,
+                  hasUnder: under.count > 0,
+                  fold: this.foldButton(under, closed, holds, 'session:' + en.id),
                   helperDepth: Math.min(depth + 1, 4),
                   id: en.id,
                   slug: en.slug,
@@ -1357,7 +1404,8 @@ export class Component extends DCLogic {
             muted: !!p.muted,
             groupName: p.groupName || '',
             key: p.id === prevProj?.id ? displayCombo('prevProject', this.props.keys) : p.id === nextProj?.id ? displayCombo('nextProject', this.props.keys) : '',
-            open: s.projOpen[p.id] !== false,
+            open: !s.folds.has('project:' + p.id),
+            holds: s.folds.has('project:' + p.id) && pSess.some((x) => x.id === s.focusedSess),
             empty: p.empty || !s.sessions.some((x) => x.projId === p.id),
             reopen: () => this.reopenProject(p.id),
             reopenText: this.reopenText(p),
@@ -1368,7 +1416,7 @@ export class Component extends DCLogic {
                 this.reopenProject(p.id);
               }
             },
-            toggle: () => this.setState((prev) => ({ projOpen: { ...prev.projOpen, [p.id]: prev.projOpen[p.id] === false } })),
+            toggle: (e) => this.fold(['project:' + p.id], !s.folds.has('project:' + p.id), e),
             nodes: pWts
           };
         })
@@ -1614,12 +1662,13 @@ export class Component extends DCLogic {
       smart: 'Opisz zadanie — zamienię tekst na nazwę gałęzi'
     };
     const wtBranchPreview = worktreeBranchInput(s.wtQuery, s.wtSource);
-    const wtPathStr = worktreePathPreview(wtSelProj ? wtSelProj.path : '', wtBranchPreview);
+    const wtPathStr = worktreePathPreview(wtSelProj ? wtSelProj.path : '', wtBranchPreview, this.props.worktreesOnDisk?.(wtSelProj ? wtSelProj.path : ''));
 
     return {
       screenRef: (el) => { this.rootEl = el; },
       remember: () => {},
       keys: (e) => this.handleKeyDown(e),
+      treeKeys: (e) => this.treeKeys(e),
       showTree: s.showTree,
       drawer: s.drawer,
       count: s.sessions.length,

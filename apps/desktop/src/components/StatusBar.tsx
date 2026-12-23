@@ -2,7 +2,6 @@ import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { RefreshCw } from "lucide-react";
 import { api, isTauriRuntime } from "@/lib/api";
-import { cpuApi } from "@/lib/cpu";
 import { routingApi, statusSegments, type StatusSegment } from "@/lib/routing";
 import { SCREEN_ROUTE, type Screen } from "@/lib/nav";
 import { useDesk } from "@/state/deskContext";
@@ -10,6 +9,7 @@ import { WakeChip } from "@/state/wake";
 import { useTr } from "@/dc/useTr";
 import { AgentAvatar } from "./AgentAvatar";
 import { CpuChip } from "./CpuPanel";
+import { useThermal, useThermalNews } from "./thermalStatus";
 
 function segmentRoute(id: string): Screen | null {
   if (id.startsWith("usage-")) return "konta";
@@ -41,7 +41,8 @@ export function StatusBar({ coffee, locked }: { coffee: string; locked: boolean 
   const desk = useDesk();
   const tr = useTr();
   const navigate = useNavigate();
-  const enabled = isTauriRuntime() && !locked && desk.layout?.statusBar !== false;
+  const awake = isTauriRuntime() && !locked;
+  const enabled = awake && desk.layout?.statusBar !== false;
   const usageQuery = useQuery({
     queryKey: ["status-usage"],
     queryFn: () => api.usage(["claude", "codex", "gemini", "agy", "cursor", "opencode"]),
@@ -52,8 +53,10 @@ export function StatusBar({ coffee, locked }: { coffee: string; locked: boolean 
   const { data: status } = useQuery({ queryKey: ["status-runtime"], queryFn: routingApi.status, enabled, refetchInterval: 30_000 });
   const { data: servers } = useQuery({ queryKey: ["status-servers"], queryFn: api.serversLoad, enabled, refetchInterval: 60_000 });
   const { data: docker } = useQuery({ queryKey: ["status-docker"], queryFn: api.dockerSnapshot, enabled, refetchInterval: 60_000, retry: false });
-  const { data: celsius } = useQuery({ queryKey: ["status-cpu"], queryFn: cpuApi.temperature, enabled, refetchInterval: 5_000, retry: false });
-  if (!enabled) return null;
+  const { data: thermal } = useThermal(awake);
+  useThermalNews(awake ? thermal : null);
+  // Also with the bar turned off: after an emergency stop this is where the work resumes.
+  if (!enabled && !(awake && thermal?.halted)) return null;
   const parts = statusSegments({
     usage,
     active: desk.states.filter(s => s.state === "working").length + (status?.activeBackground ?? 0),
@@ -63,7 +66,7 @@ export function StatusBar({ coffee, locked }: { coffee: string; locked: boolean 
     containers: docker?.groups.flatMap(g => g.containers).filter(c => c.state === "running").length ?? 0,
     downloaded: status?.downloaded ?? null,
   }, tr);
-  const heat = typeof celsius === "number" ? <CpuChip celsius={celsius} /> : null;
+  const heat = thermal && (thermal.celsius !== null || thermal.halted) ? <CpuChip status={thermal} /> : null;
 
   const usageParts = parts.filter(p => p.id.startsWith("usage-"));
   const rightParts = parts.filter(p => !p.id.startsWith("usage-"));
@@ -107,8 +110,9 @@ export function StatusBar({ coffee, locked }: { coffee: string; locked: boolean 
             </button>
           </>
         )}
+        {heat}
       </div>
-      <div className="statusbar-group"><WakeChip />{rightParts.map(renderPart)}{heat}</div>
+      <div className="statusbar-group"><WakeChip />{rightParts.map(renderPart)}</div>
     </footer>
   );
 }

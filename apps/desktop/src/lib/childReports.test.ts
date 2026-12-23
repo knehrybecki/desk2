@@ -59,6 +59,19 @@ describe("ChildReports", () => {
     expect(vi.mocked(backend.send).mock.calls.filter(([id]) => id === tileChatId("a"))).toHaveLength(1);
   });
 
+  it("speaks for its sessions only while it can still be woken", async () => {
+    const { reports, store, end } = await mk();
+    expect(reports.speaking()).toEqual(["lead"]);
+    await store.send(LEAD, "Zleć");
+    expect(reports.speaking()).toEqual(["lead"]);
+    // The owner stopped it, so nobody else would tell that a session has ended.
+    end("lead", "już", true);
+    expect(reports.speaking()).toEqual([]);
+    await store.configure(LEAD, { managerMode: false });
+    await store.send(LEAD, "Dalej");
+    expect(reports.speaking()).toEqual([]);
+  });
+
   it("puts several events into one message", async () => {
     const { work, emit, store, settle, told } = await mk(["a", "b", "c"]);
     await work("a");
@@ -188,6 +201,19 @@ describe("ChildReports", () => {
     await settle();
     expect(told()).toHaveLength(MAX_ROUNDS + 1);
     expect(told().at(-1)).toContain(`runda ${MAX_ROUNDS + 1}`);
+  });
+
+  it("does not take a note about the disk for a word of the owner", async () => {
+    const { store, work, end, settle, told } = await mk();
+    for (let i = 0; i < MAX_ROUNDS + 2; i++) {
+      await work("a", `runda ${i}`);
+      await settle();
+      if (store.get(LEAD)!.chat.busy) end("lead");
+      if (i !== 2) continue;
+      await store.send(LEAD, "[Desk: automatyczna wiadomość o dysku, nie od właściciela]\nDysk „agents” jest odłączony.");
+      end("lead");
+    }
+    expect(told()).toHaveLength(MAX_ROUNDS);
   });
 
   it("follows a session in a terminal by its hooks", async () => {

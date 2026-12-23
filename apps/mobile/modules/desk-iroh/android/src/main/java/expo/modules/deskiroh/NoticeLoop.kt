@@ -3,7 +3,15 @@ package expo.modules.deskiroh
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal class Notice(val id: String, val kind: String, val text: String)
+/** `chat` is the conversation it is about, never shown; empty from an older Desk. */
+internal class Notice(val id: String, val kind: String, val text: String, val chat: String = "") {
+  /** The owner has this very conversation before their eyes. Being in the app somewhere else is not enough. */
+  fun isOnScreen(inFront: Boolean, open: String?): Boolean = inFront && chat.isNotEmpty() && chat == open
+
+  companion object {
+    fun from(item: JSONObject) = Notice(item.getString("id"), item.getString("kind"), item.getString("text"), item.optString("chat"))
+  }
+}
 
 internal enum class LinkState { ON, OFF, OLD_DESK, AWAY }
 
@@ -75,10 +83,7 @@ internal class NoticeLoop(val settings: LinkSettings, private val host: Host) : 
           told = allowed
           host.state(this, if (allowed && data.optBoolean("on", true)) LinkState.ON else LinkState.OFF)
           val list = data.getJSONArray("notices")
-          ack = List(list.length()) { i ->
-            val item = list.getJSONObject(i)
-            Notice(item.getString("id"), item.getString("kind"), item.getString("text"))
-          }.filter { showOnce(it, host) }.map { it.id }
+          ack = List(list.length()) { i -> Notice.from(list.getJSONObject(i)) }.filter { showOnce(it, host) }.map { it.id }
         } catch (e: Exception) {
           if (stopped) return
           val code = (e as? Refused)?.code

@@ -450,7 +450,9 @@ impl Gates {
     }
 
     fn execute(&self, id: &str, project: &Path, finished: &[(String, String)]) {
-        let gate = match crate::orchestrator::create_worktree(project, id, "gate") {
+        let branch = crate::orchestrator::node_branch(id, "gate");
+        let make = || crate::orchestrator::create_worktree(project, id, "gate");
+        let gate = match crate::worktree_disk::patiently(project, &format!("{id}/gate"), &branch, || true, make) {
             Ok(path) => path,
             Err(e) => return self.fail(id, format!("Nie utworzono worktree bramki: {e}")),
         };
