@@ -787,6 +787,7 @@ export const tplEn = {
   "bar.quickMeant": "Nothing changed. Did you mean this?",
   "bar.quickNothing": "Nothing changed.",
   "bar.quickClaude": "Ask Claude",
+  "bar.quickHanded": "Passing it to Claude",
   "bar.quickPassword": "I don't type passwords",
   "bar.quickPasswordWhy": "This is a password field. Type it on the keyboard.",
   "bar.quickRefused": "Not clicking",

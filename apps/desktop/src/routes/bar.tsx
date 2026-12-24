@@ -24,7 +24,7 @@ const TOO_SOON_MS = 400;
 /** In characters. The core passes on no order that is longer than `LONGEST_ORDER` in mailbox.rs. */
 const LONGEST_TASK = 5000;
 
-const isSmall = (mode: Mode) => mode === "working" || mode === "done";
+const isSmall = (mode: Mode) => mode === "working" || mode === "done" || mode === "numbers";
 /** The person can give it a task. */
 const takesTask = (mode: Mode) => mode === "idle" || mode === "listening" || mode === "answer";
 /** Desk or the person works in the application in front, so the keyboard belongs there. */
@@ -178,7 +178,7 @@ function Bar({ view, notch }: { view: BarView | null; notch: Size | null }) {
                 <div className="pk-mini" key="small">
                   {view.ok ? <span className="pk-check"><Icon size={20} width={2.6} path="m4.5 12.8 4.7 4.7L19.5 7" /></span> : <Wave />}
                   <span className="pk-status" role="status">{view.text}</span>
-                  {mode === "working" && <Stop tr={tr} />}
+                  {(mode === "working" || mode === "numbers") && <Stop tr={tr} />}
                 </div>
               ) : (
                 <div className="pk-large" key="large">

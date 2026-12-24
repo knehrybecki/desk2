@@ -96,6 +96,7 @@ export class BarHost {
   private drawn = "null";
   private offs: (() => void)[];
   private quickBar: QuickBar | null = null;
+  private handed = false;
   /** The bar has come up for a short command only, so it goes with it. */
   private brought = false;
   /** Right ⌘ is down and what is said answers the question of the session. */
@@ -111,6 +112,7 @@ export class BarHost {
           handOver: (words) => {
             this.brought = false;
             this.say(words, true);
+            this.handed = true;
             this.refresh();
           },
           rest: () => (deps.session.active ? "listening" : "off"),
@@ -393,6 +395,8 @@ export class BarHost {
   private sessionChanged = () => {
     const before = this.live;
     const now = (this.live = this.deps.session.getState());
+    // Claude does something now: what it does is shown from here on.
+    if (now.doing || now.lines.at(-1)?.cls === "ln-a") this.handed = false;
     if (!this.open) return;
     if (now.phase === "idle" && before.phase !== "idle") this.ended(now);
     else if (before.phase === "idle" && now.phase !== "idle" && !this.own) {
@@ -454,6 +458,7 @@ export class BarHost {
     this.error = "";
     this.stopped = false;
     this.missing = null;
+    this.handed = false;
   }
 
   /** The bar goes away, together with its own session. */
@@ -516,6 +521,7 @@ export class BarHost {
         live,
         talk,
         quick: this.shownQuick(),
+        handed: this.handed,
         app: this.app,
         listening: talk ? talk.mode === "listening" : this.open && on && !(this.foreign && muted()),
         heard,

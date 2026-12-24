@@ -8,6 +8,8 @@ import type { LiveAction } from "./screenLive";
 
 export type BarMode =
   | "idle" | "listening" | "working" | "consent" | "paused" | "done" | "answer" | "off" | "permissions" | "error"
+  /** The numbers of a short command are on the screen: one line, with Stop, and nothing runs. */
+  | "numbers"
   /** A short command is being said with right ⌘ held. */
   | "quick"
   /** What became of a command, when there is something to read or to choose. */
@@ -148,6 +150,8 @@ export interface BarState {
   talk?: BarTalkState | null;
   /** A short command: it is shown instead of everything else. */
   quick?: QuickState | null;
+  /** Its words have just gone to Claude. */
+  handed?: boolean;
 }
 
 type Tr = (text: string, vars?: Record<string, string | number>) => string;
@@ -239,7 +243,7 @@ function quickView(q: QuickState, tr: Tr): [BarMode, Partial<BarView>] {
     case "working":
       return ["working", { listening: false, text: q.text }];
     case "numbers":
-      return ["working", {
+      return ["numbers", {
         listening: false,
         app: q.found.app,
         text: q.part !== undefined
@@ -300,7 +304,10 @@ export function barView(s: BarState, tr: Tr): BarView {
     return show("consent", { ...asked, frame, app: target?.app ?? "" });
   }
   if (live.phase === "paused") return show("paused");
-  if (live.phase === "running" && live.status !== "listening") return show("working", { text: activity(live, tr) });
+  if (live.phase === "running" && live.status !== "listening") {
+    // Words of a short command that have just gone to Claude: said so until Claude does something.
+    return show("working", { text: s.handed ? tr("Przekazuję Claude") : activity(live, tr) });
+  }
   if (s.talk) {
     const { mode, you, claude } = s.talk;
     const app = s.app;

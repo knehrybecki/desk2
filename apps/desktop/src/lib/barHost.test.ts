@@ -1045,6 +1045,7 @@ describe("a short command said with right ⌘ held", () => {
     await t.order({ type: "quick", pick: "claude" });
     expect(t.started()).toBe(1);
     expect(t.told.join()).toContain("napisz do nich, że się spóźnię");
+    expect(t.bar()).toMatchObject({ mode: "working", text: "Przekazuję Claude" });
   });
 
   it("asks before a risky press, and does it only on a yes to that question", async () => {
@@ -1103,7 +1104,7 @@ describe("a short command said with right ⌘ held", () => {
   it("puts numbers on the window and presses the one that is said", async () => {
     const t = desk();
     await t.hold("pokaż numery");
-    expect(t.bar()).toMatchObject({ mode: "working", app: "Notatki", text: "Przytrzymaj prawy ⌘ i powiedz numer" });
+    expect(t.bar()).toMatchObject({ mode: "numbers", app: "Notatki", text: "Przytrzymaj prawy ⌘ i powiedz numer" });
     expect(t.marks()?.labels).toContainEqual({ x: 40, y: 30, text: "5", kind: "number" });
     expect(t.guards).toEqual(["listening"]);
     // Silence, a wrong number and a sentence leave the numbers where they are.

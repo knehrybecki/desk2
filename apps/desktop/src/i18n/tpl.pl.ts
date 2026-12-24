@@ -788,6 +788,7 @@ export const tplPl = {
   "bar.quickMeant": "Nic się nie zmieniło. Chodziło o to?",
   "bar.quickNothing": "Nic się nie zmieniło.",
   "bar.quickClaude": "Zapytaj Claude",
+  "bar.quickHanded": "Przekazuję Claude",
   "bar.quickPassword": "Haseł nie wpisuję",
   "bar.quickPasswordWhy": "To pole hasła. Wpisz je z klawiatury.",
   "bar.quickRefused": "Nie klikam",
