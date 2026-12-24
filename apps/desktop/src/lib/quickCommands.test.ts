@@ -83,12 +83,66 @@ describe("quick commands", () => {
       return command && sayQuick(command);
     };
     expect(offered("głośno trzydzieści")).toBe("Głośność 30");
-    expect(offered("przewin w dul")).toBeNull();
     expect(offered("przewiń w duł strony")).toBeNull();
     expect(offered("pokarz numery")).toBe("Pokaż numery");
     expect(offered("włącz tryb ciemny")).toBeNull();
     expect(offered("co dzisiaj na obiad")).toBeNull();
     expect(offered("kliknij Zapisz"), "nothing to mend").toBeNull();
+  });
+
+  // Left: what the local Parakeet wrote in the trials with a synthetic voice, letter for letter.
+  const command = (heard: string) => {
+    const found = parseQuick(latin(heard));
+    return found && sayQuick(found);
+  };
+  const hint = (heard: string) => {
+    const found = suggestQuick(latin(heard));
+    return found && sayQuick(found);
+  };
+
+  it("understands how the local model mishears volume, scrolling and numbers", () => {
+    for (const [heard, meant] of [
+      ["Тишей.", "Ciszej"], ["tiszej", "Ciszej"], ["Щтіж.", "Ciszej"], ["Trochę tiszej.", "Ciszej"],
+      ["Wycisz dwięk.", "Wycisz"], ["Włąd dwięk.", "Włącz dźwięk"], ["Wyłącz dwięk.", "Wycisz"],
+      ["Przevin w dół.", "Przewiń w dół"], ["Przewień w dół.", "Przewiń w dół"], ["przewin w dół", "Przewiń w dół"],
+      ["Przewień stronę w dół.", "Przewiń w dół"], ["Przewijaj w dół.", "Przewiń w dół"], ["Skrluj w dół.", "Przewiń w dół"],
+      ["przewin w dul", "Przewiń w dół"], ["Przewiń wdół.", "Przewiń w dół"],["Zied w do.", "Przewiń w dół"], ["Zjeć na dół.", "Przewiń w dół"], ["Zjet na du.", "Przewiń w dół"],
+      ["Przewień w górę.", "Przewiń w górę"], ["Przewim na początek strony.", "Przewiń na sam początek"],
+      ["Przewin na sam duchu.", "Przewiń na sam dół"],
+      ["Покаж номеры.", "Pokaż numery"], ["Pokarz numery.", "Pokaż numery"],
+    ]) {
+      expect(command(heard), heard).toBe(meant);
+    }
+    expect(parseQuick("tiszej o dwadzieścia")).toEqual(does({ kind: "volume", step: -20 }));
+  });
+
+  it("only offers a command when what was heard is a word of its own or leaves a doubt", () => {
+    for (const [heard, meant] of [
+      ["Przecież.", "Ciszej"], ["Wyć.", "Wycisz"],
+      ["Ведь вдо.", "Przewiń w dół"], ["Вдо.", "Przewiń w dół"], ["Идь в до.", "Przewiń w dół"], ["W dół.", "Przewiń w dół"],
+      ["Przyjdź na początek strony.", "Przewiń na sam początek"], ["Wróć na górę.", "Przewiń na sam początek"],
+      ["Кликни вышлий", "Kliknij wyszlij"], ["klikni Zapisz", "Kliknij Zapisz"], ["otwurz Safari", "Otwórz Safari"],
+    ]) {
+      expect(command(heard), heard).toBeNull();
+      expect(hint(heard), heard).toBe(meant);
+    }
+  });
+
+  it("neither runs nor offers anything for words that only sound alike", () => {
+    for (const said of [
+      "przecież mówiłem", "ale przecież nie", "Не ду.", "Вдову.", "nie ciszej", "tiszej mów", "cisza", "w domu", "na dole jest sklep",
+      "zjedz obiad", "zjeść na dole", "zjet", "przewiń do widzenia", "idź do domu", "idzie na górę po schodach", "Wład ma dźwięk",
+      "numery telefonów są na dole", "nie przewiń w dół", "wróć jutro",
+    ]) {
+      expect(command(said), said).toBeNull();
+      expect(hint(said), said).toBeNull();
+    }
+  });
+
+  it("never mends its way to a press, to typing, to an application or to a number", () => {
+    for (const said of ["Так, кликни.", "Так", "klikni wyślij", "klikni 5", "kliknii usuń", "kliknji kup teraz", "wpis tak", "otwurz Pocztę", "pienć", "numer pienć"]) {
+      expect(command(said), said).toBeNull();
+    }
   });
 
   it("says every command in words it understands again", () => {

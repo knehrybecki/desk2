@@ -45,7 +45,7 @@ const ALSO: Record<string, number> = { jedna: 1, jedno: 1, jedynka: 1, dwie: 2, 
 const LATIN: Record<string, string> = {
   а: "a", б: "b", в: "w", г: "g", д: "d", е: "e", ё: "io", ж: "ż", з: "z", и: "i", й: "j", к: "k", л: "l", м: "m", н: "n",
   о: "o", п: "p", р: "r", с: "s", т: "t", у: "u", ф: "f", х: "ch", ц: "c", ч: "cz", ш: "sz", щ: "szcz", ъ: "", ы: "y", ь: "",
-  э: "e", ю: "ju", я: "ja",
+  э: "e", ю: "ju", я: "ja", і: "i",
 };
 /** The local Parakeet writes short Polish words in Cyrillic now and then ("Так" for "tak"). */
 export const latin = (text: string) =>
@@ -108,7 +108,7 @@ const SCROLL: [RegExp, ScrollTo][] = [
   [/^(?:na sama gore|na sam (?:poczatek|gore)|na poczatek(?: strony)?|na gore(?: strony)?)$/u, "top"],
 ];
 function scroll(text: string): QuickIntent | null {
-  const said = /^(?:przewin|zjedz|scrolluj|skroluj)(?: strone)? (.+)$/u.exec(text)?.[1];
+  const said = /^(?:przewin|przewijaj|zjedz|scrolluj|skroluj)(?: strone)? (.+)$/u.exec(text)?.[1];
   const to = said && SCROLL.find(([shape]) => shape.test(said))?.[1];
   return to ? { kind: "scroll", to } : null;
 }
@@ -157,14 +157,53 @@ const CLICK = /^(?:kliknij|nacisnij|wcisnij|wybierz) (?:na )?(?:(?:przycisk|ikon
 const TYPE_INTO = /^wpisz (.+) w pol[eu] (.+)$/du;
 const TYPE = /^wpisz (.+)$/du;
 
+/** The numbers on the screen, and what ends a step. */
+function screen(text: string): QuickCommand | null {
+  if (/^(?:stop|anuluj|przerwij|zatrzymaj|schowaj numery|zamknij numery|ukryj numery)$/u.test(text)) return { kind: "stop" };
+  if (/^(?:(?:pokaz|wyswietl) )?(?:numery|numerki|liczby)(?: na (?:ekranie|przyciskach))?$/u.test(text)) return { kind: "numbers" };
+  return null;
+}
+
+/**
+ * How the local Parakeet writes the words of commands when it mishears them, folded and in Latin letters. Only what is
+ * no Polish word of its own in that place; a word with another meaning belongs to `OFFERED`.
+ */
+const MISHEARD: [RegExp, string][] = [
+  [/^((?:troche |nieco )?)tiszej(?= |$)/u, "$1ciszej"],
+  [/^szcztiz$/u, "scisz"],
+  [/ dwiek$/u, " dzwiek"],
+  [/^wlad (?=dzwiek$)/u, "wlacz "],
+  [/^prze[wv]ie?[nm] /u, "przewin "],
+  [/^(?:zied|zjec|zjet) /u, "zjedz "],
+  [/^skrluj /u, "skroluj "],
+  // The last sound of "dół" is lost, or the two words are written as one.
+  [/ w ?(?:dol|do|du|dul)$/u, " w dol"],
+  [/ na (?:do|du|dul)$/u, " na dol"],
+  [/ na sam (?:do|du|dul|duchu)$/u, " na sam dol"],
+  [/^pokarz /u, "pokaz "],
+  [/ nomery$/u, " numery"],
+];
+
+/**
+ * A misheard sentence, mended. It is run without asking, so it may only be what is harmless and easily undone: volume,
+ * scrolling and the numbers. A press, typing, an application and a number are never mended, and neither is an answer to
+ * a question (`spokenAnswer`).
+ */
+function mended(text: string): QuickCommand | null {
+  const fixed = MISHEARD.reduce((words, [heard, meant]) => words.replace(heard, meant), text);
+  if (fixed === text) return null;
+  const intent = volume(fixed) ?? scroll(fixed);
+  return intent ? { kind: "do", intent } : screen(fixed);
+}
+
 export function parseQuick(raw: string): QuickCommand | null {
   const said = clean(raw);
   if (!said || said.length > LONGEST) return null;
   const text = fold(said);
   const run = (intent: QuickIntent | null): QuickCommand | null => (intent ? { kind: "do", intent } : null);
 
-  if (/^(?:stop|anuluj|przerwij|zatrzymaj|schowaj numery|zamknij numery|ukryj numery)$/u.test(text)) return { kind: "stop" };
-  if (/^(?:(?:pokaz|wyswietl) )?(?:numery|numerki|liczby)(?: na (?:ekranie|przyciskach))?$/u.test(text)) return { kind: "numbers" };
+  const shown = screen(text);
+  if (shown) return shown;
 
   const number = new RegExp(`^(?:(kliknij|wybierz|nacisnij|wcisnij) )?(?:numer )?${NUMBER}$`, "u").exec(text);
   const n = number && spokenNumber(number[2]);
@@ -195,7 +234,7 @@ export function parseQuick(raw: string): QuickCommand | null {
     const name = named(said, click, 1)!;
     return name.length <= 60 && name.split(" ").length <= 6 ? run({ kind: "click", name }) : null;
   }
-  return null;
+  return mended(text);
 }
 
 const sign = (mute?: boolean) => (mute ? "Wycisz" : "Włącz dźwięk");
@@ -238,10 +277,19 @@ function distance(a: string, b: string): number {
   return row[b.length];
 }
 
+/** Whole sentences that Parakeet writes for a command and that are Polish words with a meaning of their own. */
+const OFFERED: Record<string, string> = { przeciez: "przycisz", wyc: "wycisz" };
+/** A direction alone, or after a word that may as well be about the person: "wróć na górę". */
+const WAY = /^(?:(?:idz|id|wed|przejdz|przyjdz|wroc) )?(.+)$/u;
+
 /** The command that what was heard is closest to, to offer and never to run by itself; null when none is close. */
 export function suggestQuick(raw: string): QuickCommand | null {
   const words = clean(raw).split(" ");
   if (!words[0] || words.length > 8) return null;
+  const text = fold(words.join(" "));
+  if (Object.hasOwn(OFFERED, text)) return parseQuick(OFFERED[text]);
+  const way = parseQuick(`przewin ${WAY.exec(text)?.[1]}`);
+  if (way) return way;
   let changed = false;
   const fixed = words.map((word) => {
     const heard = fold(word);

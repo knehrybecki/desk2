@@ -4,7 +4,7 @@
 import { riskQuestion } from "./bar";
 import { isPasswordRefusal } from "./passwords";
 import { latin, parseQuick, sayQuick, suggestQuick, type QuickCommand, type QuickIntent } from "./quickCommands";
-import { spokenAnswer } from "./spokenAnswer";
+import { plain, spokenAnswer, type SpokenAnswer } from "./spokenAnswer";
 import type { LiveMic } from "./liveMic";
 import type { LiveRisk } from "./liveSession";
 
@@ -58,6 +58,13 @@ export type QuickState =
   | { step: "notice"; text: string; detail: string; suggest?: { label: string; command: QuickCommand }; claude?: string; target?: { x: number; y: number } }
   | { step: "numbers"; found: QuickNumbers; part?: number }
   | { step: "ask"; plan: QuickPlan };
+
+/**
+ * An answer without what may be left of a refusal: "nie klikaj" is heard as "klikaj" or "mnie klikaj" when "nie" is lost
+ * or misheard. Only what is still a yes after this presses something risky.
+ */
+const withoutLostNo = (words: string) =>
+  plain(words).replace(/^(?:mnie|nic)(?= )/u, "nie").replace(/(^| )(?:rób|klikaj|wpisuj|pisz|naciskaj|otwieraj)(?= |$)/gu, "$1");
 
 /** How often it is looked whether the window with the numbers is still in front. */
 const LOOK_MS = 700;
@@ -215,8 +222,11 @@ export class QuickBar {
     if (this.state?.step === "ask") {
       if (!words) return;
       const asked = riskQuestion({ kind: this.state.plan.risk!, label: this.state.plan.label, about: "" }, this.state.plan.window, this.deps.tr);
-      const answer = spokenAnswer(words, asked.text ?? "", asked.yes ?? "", asked.no ?? "");
-      if (answer === "yes" || answer === "always") return this.answer(true);
+      const answers = (said: string) => spokenAnswer(said, asked.text ?? "", asked.yes ?? "", asked.no ?? "");
+      const allows = (said: SpokenAnswer | null) => said === "yes" || said === "always";
+      const answer = answers(words);
+      // A doubtful yes changes nothing: the question stays.
+      if (allows(answer)) return allows(answers(withoutLostNo(words))) ? this.answer(true) : undefined;
       // Other words drop the question; a command among them is then done.
       if (answer !== "instead") return answer ? this.answer(false) : undefined;
     }

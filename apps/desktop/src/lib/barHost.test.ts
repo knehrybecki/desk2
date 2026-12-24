@@ -1076,6 +1076,62 @@ describe("a short command said with right ⌘ held", () => {
     expect(t.ran).toEqual([1]);
   });
 
+  it("runs a misheard harmless command, and only offers the one that is a word of its own", async () => {
+    const t = desk();
+    await t.hold("Тишей.");
+    expect(t.planned).toEqual([{ kind: "volume", step: -10 }]);
+    await t.hold("Przecież.");
+    expect(t.planned).toHaveLength(1);
+    expect(t.bar()).toMatchObject({ mode: "notice", text: "Nie rozumiem „Przecież”", yes: "Ciszej" });
+  });
+
+  it("takes no mishearing for a yes to a risky press", async () => {
+    for (const risk of ["send", "buy", "delete"] as const) {
+      const t = desk();
+      t.mac.plan = async () => found({ asks: "click", risk });
+      await t.hold("kliknij wyślij");
+      for (const heard of [
+        "Так, кликни.", "кликни", "klikni", "Тишей.", "Przecież.", "Щтіж.", "Wyć.", "Ведь вдо.", "Вдо.", "Идь в до.", "Zjet na du.",
+        "Przewin na sam duchu.", "Przewień w dół.", "Покаж номеры.", "tag", "ta", "jak", "taki",
+        // "Nie klikaj" with "nie" lost or misheard.
+        "klikaj", "Klikaj.", "mnie klikaj", "Mnie, kliknij", "nic klikaj", "no klikaj", "rób", "mnie dobrze", "Ні кликай",
+      ]) {
+        await t.hold(heard);
+        expect(t.ran, `${risk}: ${heard}`).toEqual([]);
+        expect(t.bar().mode, `${risk}: ${heard}`).toBe("consent");
+      }
+      expect(t.planned).toHaveLength(1);
+      await t.hold("Не кликай.");
+      expect(t.bar()).toMatchObject({ mode: "done", ok: false, text: "Nie klikam" });
+      // "Na dół", heard as something that begins with "nie": the question goes away and nothing is pressed.
+      await t.hold("kliknij wyślij");
+      await t.hold("Не ду.");
+      expect(t.bar().mode).toBe("notice");
+      expect(t.ran).toEqual([]);
+    }
+  });
+
+  it("still takes a plain yes, also in Cyrillic", async () => {
+    for (const yes of ["Так", "tak", "Tak, klikaj.", "kliknij"]) {
+      const t = desk();
+      t.mac.plan = async () => found({ asks: "click", risk: "send" });
+      await t.hold("kliknij wyślij");
+      await t.hold(yes);
+      expect(t.ran, yes).toEqual([1]);
+    }
+  });
+
+  it("asks about a risky press also when its misheard command was offered and chosen", async () => {
+    const t = desk();
+    t.mac.plan = async () => found({ asks: "click", risk: "send" });
+    await t.hold("klikni wyślij");
+    expect(t.planned).toEqual([]);
+    expect(t.bar()).toMatchObject({ mode: "notice", yes: "Kliknij wyślij" });
+    await t.order({ type: "quick", pick: "suggest" });
+    expect(t.bar().mode).toBe("consent");
+    expect(t.ran).toEqual([]);
+  });
+
   it("types nothing into a password field and says so", async () => {
     const t = desk();
     t.mac.plan = async () => ({ refused: "To pole hasła. Desk nic w nim nie wpisuje." });

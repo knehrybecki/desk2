@@ -923,6 +923,11 @@ Próba na nagraniach z syntezatora (`say`, głos Zosia, dwa tempa; test `trial_s
 | Parakeet v3 (ok. 0,1 s) | „pięć” i „głośność trzydzieści” bez błędu; „tak”, „dwa”, „pokaż numery” raz po polsku, raz cyrylicą; „ciszej” zawsze „Тишей”, „wycisz” zgubione, „kliknij Zapisz” jako „Кликни и запиш” |
 | Whisper Large-v3-Turbo (ok. 0,3 s) | przy krótkich nagraniach zapętla się („Tak Tak Tak…”), „pięć” jako „Bien”, „ciszej” i „wycisz” zgubione |
 
+Pomyłki Parakeet naprawia lista `MISHEARD` w `lib/quickCommands.ts`, złożona z zapisów z tych prób i bliskich im form: „Тишей” to „ciszej”, „Przewień w dół” i „Zjet na du” to „przewiń w dół”.
+Naprawione zdanie wykonuje się samo tylko wtedy, gdy jest głośnością, przewijaniem albo numerami na ekranie. Kliknięcia, wpisywania, nazw aplikacji i liczb Desk nie naprawia, najwyżej podpowiada.
+Słowo z własnym znaczeniem („Przecież” zamiast „przycisz”, „Wyć” zamiast „wycisz”; lista `OFFERED`) oraz sam kierunek („w dół”, „wróć na górę”) to tylko podpowiedź.
+Odpowiedzi na pytanie o ryzykowny krok nie są naprawiane. Samo „klikaj” ani „mnie klikaj” nie jest zgodą, bo tak brzmi „nie klikaj” ze zgubionym „nie” (`withoutLostNo` w `lib/quickBar.ts`).
+
 Listy poleceń jako podpowiedzi nie da się podać: Whisper w `sherpa-onnx` jej nie ma, a dla Parakeet (NeMo) ta wersja przerywa proces przy `modified_beam_search`.
 Próba z syntezatora nie zastępuje próby głosem człowieka; drogi przez subskrypcję nie da się sprawdzić na nagraniach, bo czyta tylko z mikrofonu.
 

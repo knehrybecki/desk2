@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 - Short commands by voice, in Polish, without AI and without a screenshot: hold the right ⌘ alone for a moment, speak and let go. Volume ("głośność 30", "ciszej", "wycisz"), two windows side by side ("Safari po lewej, Notatki po prawej"), scrolling, "otwórz…", "kliknij…", and "pokaż numery" followed by the number of a button. Another key with ⌘ is an ordinary shortcut; Fn and talking with Claude are unchanged. A sentence that is not a command does nothing: the closest command or "Zapytaj Claude" is offered.
+- Short commands understand how the local speech model mishears Polish: "Тишей" is "ciszej", "Przewień w dół" and "Zjet na du" scroll down. Only volume, scrolling and the numbers are mended this way; a word with a meaning of its own ("przecież" for "przycisz") is only offered, and no mishearing is taken for a yes to a risky press.
 
 ### Changed
 - Before a press that sends, publishes, buys or deletes, and before one on a button without a name, Desk asks, also with "Bez pytania". The rules are in Desk itself, not in what it tells the AI, and hold for short commands and for the bar that controls the screen. A yes holds for that window with those texts and for half a minute: if anything differs, nothing is pressed and Desk asks again.
