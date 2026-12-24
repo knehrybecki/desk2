@@ -24,11 +24,12 @@ const TOO_SOON_MS = 400;
 /** In characters. The core passes on no order that is longer than `LONGEST_ORDER` in mailbox.rs. */
 const LONGEST_TASK = 5000;
 
-const isSmall = (mode: Mode) => mode === "working" || mode === "done";
+const isSmall = (mode: Mode) => mode === "working" || mode === "done" || mode === "numbers";
 /** The person can give it a task. */
 const takesTask = (mode: Mode) => mode === "idle" || mode === "listening" || mode === "answer";
 /** Desk or the person works in the application in front, so the keyboard belongs there. */
-const worksElsewhere = (mode: Mode) => isSmall(mode) || mode === "consent" || mode === "paused";
+const worksElsewhere = (mode: Mode) =>
+  isSmall(mode) || mode === "consent" || mode === "paused" || mode === "quick" || mode === "notice";
 type Mode = BarMode | "hidden";
 
 const ignore = () => {};
@@ -177,20 +178,21 @@ function Bar({ view, notch }: { view: BarView | null; notch: Size | null }) {
                 <div className="pk-mini" key="small">
                   {view.ok ? <span className="pk-check"><Icon size={20} width={2.6} path="m4.5 12.8 4.7 4.7L19.5 7" /></span> : <Wave />}
                   <span className="pk-status" role="status">{view.text}</span>
-                  {mode === "working" && <Stop tr={tr} />}
+                  {(mode === "working" || mode === "numbers") && <Stop tr={tr} />}
                 </div>
               ) : (
                 <div className="pk-large" key="large">
                   <div className="pk-ears">
                     <span>{view.app}</span>
                     <div className="pk-corner">
+                      {view.corner && <span className="pk-who">{view.corner}</span>}
                       {takesTask(mode) && (
                         <button type="button" className="pk-dots" aria-label={tr("Ustawienia paska")} aria-expanded={menu} onClick={() => setMenu(!menu)}>
                           <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2" /><circle cx="12" cy="12" r="2" /><circle cx="19" cy="12" r="2" /></svg>
                         </button>
                       )}
                       {(mode === "consent" || mode === "paused") && <Stop tr={tr} />}
-                      {(mode === "answer" || mode === "permissions" || mode === "off") && (
+                      {(mode === "answer" || mode === "permissions" || mode === "off" || mode === "notice") && (
                         <button type="button" className="pk-dots" aria-label={tr("Zamknij")} onClick={leave}><Icon size={14} width={2.4} path="M5 5l14 14M19 5 5 19" /></button>
                       )}
                     </div>
@@ -243,7 +245,13 @@ function Bar({ view, notch }: { view: BarView | null; notch: Size | null }) {
                       <div className="pk-acts" key={view.frame} ref={watchAnswers}>
                         <button type="button" className="pk-b pk-b--go" onClick={() => answer(true)}>{view.yes}</button>
                         <button type="button" className="pk-b" onClick={() => answer(false)}>{view.no}</button>
-                        <button type="button" className="pk-b pk-b--text" onClick={() => answer(true, true)}>{tr("Nie pytaj więcej")}</button>
+                        {!view.once && <button type="button" className="pk-b pk-b--text" onClick={() => answer(true, true)}>{tr("Nie pytaj więcej")}</button>}
+                      </div>
+                    )}
+                    {mode === "notice" && (view.yes || view.no) && (
+                      <div className="pk-acts">
+                        {view.yes && <button type="button" className="pk-b pk-b--go" onClick={() => pass({ type: "quick", pick: "suggest" })}>{view.yes}</button>}
+                        {view.no && <button type="button" className={view.yes ? "pk-b" : "pk-b pk-b--go"} onClick={() => pass({ type: "quick", pick: "claude" })}>{view.no}</button>}
                       </div>
                     )}
                     {mode === "error" && (

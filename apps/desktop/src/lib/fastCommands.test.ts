@@ -19,6 +19,7 @@ describe("OpenSky-style deterministic Polish fast commands", () => {
 
   it("defers complex questions to the Planner instead of false-matching", () => {
     expect(parseFastPolishCommand("Otwórz Safari i sprawdź pogodę w Warszawie")).toBeNull();
+    expect(parseFastPolishCommand("Włącz tryb ciemny")).toBeNull();
     expect(parseFastPolishCommand("Jakie mam dzisiaj zadania w projekcie desk?")).toBeNull();
   });
 });

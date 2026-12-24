@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Changed
+- Before a press that sends, publishes, buys or deletes, and before one on a button without a name, Desk asks, also with "Bez pytania". The rules are in Desk itself, not in what it tells the AI, and hold for short commands and for the bar that controls the screen. A yes holds for that window with those texts and for half a minute: if anything differs, nothing is pressed and Desk asks again.
+- Desk never types into a password field: not from a short command, not from the bar and not from dictation.
 - The agent's questions in a chat grow out of the message field as one surface. Two plain yes/no questions take two clicks and go by themselves after 4 s, with time to undo. A yes to something that goes outside or cannot be undone (publish, send, pay, delete, declare) has to be held, not clicked. A question can be left for later, the recommended answer is marked, and the conversation keeps what was chosen.
 - Claude in a chat is told to ask for decisions with its question tool instead of listing questions in its reply, so they land in the panel. Codex, Gemini and opencode chats are not covered yet.
 - Start is a new screen. The one thing that waits for you comes first, whole and with its answers; under it the other things that wait, what has stopped, and who works and for how long. At the side: the account that runs out first and when its limit renews, today's runs of the bots, and what has finished. When nothing waits it offers your last conversation, and a new person sees the first steps. The switches of Desk and the default voice open from the link "Funkcje i głos".
@@ -13,6 +15,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The list in Rozmowy is split into Today, Yesterday, Last 7 days and Older, by calendar day, in place of one list of recent conversations. It moves on by itself after midnight. Yesterday's conversations show the hour, older ones the date.
 
 ### Added
+- Short commands by voice, in Polish, without AI and without a screenshot: hold the right ⌘ alone for a moment, speak and let go. Volume ("głośność 30", "ciszej", "wycisz"), two windows side by side ("Safari po lewej, Notatki po prawej"), scrolling, "otwórz…", "kliknij…", and "pokaż numery" followed by the number of a button. Another key with ⌘ is an ordinary shortcut; Fn and talking with Claude are unchanged. A sentence that is not a command does nothing: the closest command or "Zapytaj Claude" is offered.
+- Short commands understand how the local speech model mishears Polish: "Тишей" is "ciszej", "Przewień w dół" and "Zjet na du" scroll down. Only volume, scrolling and the numbers are mended this way; a word with a meaning of its own ("przecież" for "przycisz") is only offered, and no mishearing is taken for a yes to a risky press.
+- A short command never waits for Claude. It is always heard on this Mac, whatever dictation is chosen, and right ⌘ also works while the bar still connects to Claude. The words are recognized as soon as you pause, so the command is done right after you let the key go, and never before.
+- Desk says what keeps right ⌘ from working: that macOS does not let it hear the keys (Input Monitoring), that the microphone is off, or that speech recognition is still loading.
 - Phone, Android: the ongoing notification has a "Stop" button. Desk then does not run in the background, also after a restart of the phone, until you resume it from the notification, on Start or in Options. With notifications turned off, or blocked by the phone, it does not run in the background at all.
 - A bot can work on Mistral Vibe when it is installed: choose it as the agent in the bot's form. Its routines then run with your own model. Without full access Vibe refuses what needs a yes and still answers. It has no read-only mode, so Desk does not save such a bot. Automations have it too.
 - The form of a bot has "Quiet when there is nothing new", until now set only by some templates.
@@ -27,6 +33,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The chat of a Mistral Vibe tile starts Mistral Vibe, not Claude.
 - "Continue with Google" and other sign-in windows no longer end on an empty page: the window can answer the page that opened it, and closes by itself (on a Mac).
 - A page that opens a window no longer ends Desk when its own window is on no screen.
+- When Claude Code waits on its first screens or is not signed in, the bar says so and what to do, instead of "Łączę z Claude" for a long time. Desk no longer presses Enter on those screens for you.
 
 ## [2.0.10] - 2026-12-24
 

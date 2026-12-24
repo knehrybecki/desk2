@@ -18,6 +18,9 @@ struct Label {
     x: f64,
     y: f64,
     text: String,
+    /// Not a caption of the agent but a number of a short command; the page knows the kinds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    kind: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
