@@ -1,13 +1,16 @@
 #!/bin/bash
-# The phone release, built on the owner's Mac: release-mobile.sh android | ios | draft
+# The phone release, built on the owner's Mac: release-mobile.sh <step>
 #   android  the APK, signed with the private key
 #   ios      the IPA without a signature: a signed one names the owner's devices and is not for the public
 #   draft    puts both into the draft release mobile-v<version>
 #   play     the signed AAB for Google Play
-#   testflight  the signed IPA for App Store Connect; needs the Apple account in Xcode
-# The files for the stores go to build/store, never into the public draft. Nothing here sends them to a store.
+#   testflight  the signed IPA for App Store Connect and its archive; needs the Apple account in Xcode
+#   play-upload [--dry-run]        sends the AAB to the internal test in Google Play, builds it first if needed
+#   testflight-upload [--dry-run]  sends the archive to App Store Connect, builds it first if needed
+# The files for the stores go to build/store, never into the public draft. Only the two upload steps send them.
 # Needs, once, for Android: ~/desk-android.p12 (or DESK_ANDROID_KEYSTORE) and its password in the keychain:
 #   security add-generic-password -s desk-android -a desk -w
+# play-upload also needs the key of a Google service account: docs/RELEASE.md
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MOBILE="$ROOT/apps/mobile"
@@ -68,8 +71,37 @@ number_build() {
   mkdir -p "$STORE"
 }
 
+# What a build is made of, read before it starts. store-upload.mjs sends only a clean commit.
+build_source() {
+  if [[ -z "$(git status --porcelain)" ]]; then git rev-parse HEAD; else echo "changed files"; fi
+}
+
+# upload <store> <file> <step that builds it> [options]
+upload() {
+  local store="$1" file="$2" build="$3"
+  shift 3
+  if [[ " $* " != *" --dry-run "* ]]; then
+    node scripts/store-upload.mjs "$store" "$file" --before-build "$@"
+    if [[ ! -e "$file.source" ]]; then "$build"; fi
+  fi
+  node scripts/store-upload.mjs "$store" "$file" "$@"
+}
+
+play_upload() {
+  number_build
+  upload play "$STORE/desk-$VERSION-$DESK_BUILD_NUMBER.aab" play "$@"
+}
+
+testflight_upload() {
+  number_build
+  apple_team
+  upload testflight "$STORE/desk-$VERSION-$DESK_BUILD_NUMBER.xcarchive" archive_ios "$@"
+}
+
 play() {
   number_build
+  local source
+  source="$(build_source)"
   export EXPO_PUBLIC_DESK_CHANNEL=play
   # Before the long build: Google checks that the policy the app links to is there.
   node scripts/verify-privacy-policy.mjs
@@ -81,6 +113,7 @@ play() {
   test -x "$JAVA_HOME/bin/jarsigner"
   test -f "$store"
   security find-generic-password -s desk-android -a desk > /dev/null
+  rm -f "$out.source"
   (cd "$MOBILE" && pnpm exec expo prebuild --platform android --no-install)
   (cd "$MOBILE/android" && ./gradlew :desk-iroh:testDebugUnitTest :app:createBundleReleaseJsAndAssets --rerun :app:bundleRelease \
     -PreactNativeArchitectures=arm64-v8a,x86_64 --console=plain)
@@ -97,27 +130,44 @@ play() {
     echo "The AAB does not have the private key" >&2
     exit 1
   fi
+  echo "$source" > "$out.source"
   echo "Built $out"
 }
 
-testflight() {
+# The team is in the name of the certificate that signs the Mac app.
+apple_team() {
+  export DESK_APPLE_TEAM="${DESK_APPLE_TEAM:-$(security find-identity -v -p codesigning | sed -nE 's/.*"Developer ID Application: .*\(([A-Z0-9]{10})\)".*/\1/p' | sort -u)}"
+  [[ "$DESK_APPLE_TEAM" =~ ^[A-Z0-9]{10}$ ]] || { echo "Set DESK_APPLE_TEAM to one team" >&2; exit 1; }
+}
+
+# The archive stays: it is what goes to App Store Connect, and it has the symbols for crash reports.
+archive_ios() {
   number_build
   export EXPO_PUBLIC_DESK_CHANNEL=testflight
-  local work team
+  local archive="$STORE/desk-$VERSION-$DESK_BUILD_NUMBER.xcarchive" work source
+  source="$(build_source)"
   work="$(mktemp -d)"
-  # The team is in the name of the certificate that signs the Mac app.
-  team="${DESK_APPLE_TEAM:-$(security find-identity -v -p codesigning | sed -nE 's/.*"Developer ID Application: .*\(([A-Z0-9]{10})\)".*/\1/p' | sort -u)}"
-  [[ "$team" =~ ^[A-Z0-9]{10}$ ]] || { echo "Set DESK_APPLE_TEAM to one team" >&2; exit 1; }
+  apple_team
+  rm -rf "$archive" "$archive.source"
   bash "$MOBILE/native/build-ios.sh"
   (cd "$MOBILE" && pnpm exec expo prebuild --platform ios --no-install)
   (cd "$MOBILE/ios" && pod install)
   xcodebuild -workspace "$MOBILE/ios/Desk.xcworkspace" -scheme Desk -configuration Release \
-    -destination 'generic/platform=iOS' -derivedDataPath "$work/derived" -archivePath "$work/Desk.xcarchive" \
-    CODE_SIGN_STYLE=Automatic DEVELOPMENT_TEAM="$team" -allowProvisioningUpdates -quiet archive
-  test -s "$work/Desk.xcarchive/Products/Applications/Desk.app/main.jsbundle"
-  xcodebuild -exportArchive -archivePath "$work/Desk.xcarchive" -exportPath "$work/export" \
+    -destination 'generic/platform=iOS' -derivedDataPath "$work/derived" -archivePath "$archive" \
+    CODE_SIGN_STYLE=Automatic DEVELOPMENT_TEAM="$DESK_APPLE_TEAM" -allowProvisioningUpdates -quiet archive
+  test -s "$archive/Products/Applications/Desk.app/main.jsbundle"
+  rm -rf "$work"
+  echo "$source" > "$archive.source"
+  echo "Built $archive"
+}
+
+testflight() {
+  archive_ios
+  local work
+  work="$(mktemp -d)"
+  xcodebuild -exportArchive -archivePath "$STORE/desk-$VERSION-$DESK_BUILD_NUMBER.xcarchive" -exportPath "$work" \
     -exportOptionsPlist "$MOBILE/native/export-store-ios.plist" -allowProvisioningUpdates
-  mv "$work/export/Desk.ipa" "$STORE/desk-$VERSION-$DESK_BUILD_NUMBER.ipa"
+  mv "$work/Desk.ipa" "$STORE/desk-$VERSION-$DESK_BUILD_NUMBER.ipa"
   rm -rf "$work"
   echo "Built $STORE/desk-$VERSION-$DESK_BUILD_NUMBER.ipa"
 }
@@ -136,5 +186,7 @@ draft() {
 
 case "${1:-}" in
   android | ios | draft | play | testflight) "$1" ;;
-  *) echo "Use: release-mobile.sh android | ios | draft | play | testflight" >&2; exit 2 ;;
+  play-upload) play_upload "${@:2}" ;;
+  testflight-upload) testflight_upload "${@:2}" ;;
+  *) echo "Use: release-mobile.sh android | ios | draft | play | testflight | play-upload | testflight-upload" >&2; exit 2 ;;
 esac

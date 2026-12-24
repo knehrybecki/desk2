@@ -41,3 +41,5 @@ Jeśli Twoje konto jest **osobiste i założone po 13.11.2023**, Google wymaga t
 ## Następne wersje
 
 Każdy kolejny plik musi mieć większy numer (versionCode). Skrypt bierze liczbę commitów, więc zwykle wystarczy zbudować plik z nowszego kodu.
+
+Do testu wewnętrznego kolejne wersje może wysyłać `bash scripts/release-mobile.sh play-upload`, gdy raz założysz [konto usługi Google](../RELEASE.md#konto-usługi-google-raz-robi-właściciel). Test zamknięty dalej robisz w Play Console.

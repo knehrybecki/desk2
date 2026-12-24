@@ -42,10 +42,10 @@ describe('mobile distribution contracts', () => {
   });
   it('tells each build where its updates come from', () => {
     const local = read('scripts/release-mobile.sh');
-    for (const [step, channel] of [['android', 'apk'], ['play', 'play'], ['testflight', 'testflight']]) {
+    for (const [step, channel] of [['android', 'apk'], ['play', 'play'], ['archive_ios', 'testflight']]) {
       const body = local.slice(local.indexOf(`\n${step}() {`)).split('\n}')[0];
       expect(body).toContain(`export EXPO_PUBLIC_DESK_CHANNEL=${channel}`);
-      if (step !== 'testflight') expect(body).toContain(':app:createBundleReleaseJsAndAssets --rerun');
+      if (step !== 'archive_ios') expect(body).toContain(':app:createBundleReleaseJsAndAssets --rerun');
     }
   });
   it('shows the Desk logo instead of the one from the Expo template', () => {
