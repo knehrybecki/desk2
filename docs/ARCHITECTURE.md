@@ -911,6 +911,8 @@ Pilnuje tego `tauriPermissions.test.ts`: żadna inna capability nie może wymien
 Krótkie polecenia mówione przy przytrzymanym prawym `⌘`, wykonywane bez agenta i bez zrzutu ekranu.
 `lib/quickCommands.ts` rozpoznaje zdanie, `screen/quick/` szuka kontrolki przez Accessibility i robi jeden krok.
 Pytanie przed wysłaniem, publikacją, zakupem, usunięciem i przy kontrolce bez nazwy wynika z reguł w `screen/quick/judge.rs`, nigdy z polecenia dla modelu, i dotyczy też paska sterującego ekranem (`screen_risk`).
+Zwykłe kliknięcie Desk robi bez pytania, także przy „Zgody klikania” ustawionych na pytanie; „Tylko podgląd” obowiązuje i tu: nic nie jest klikane ani wpisywane, miejsce jest tylko zaznaczone.
+Numery dostaje to, co da się nacisnąć w oknie na wierzchu (od 60 sztuk najpierw sześć części); znikają po wyborze, po Esc Esc i po zmianie okna.
 
 **Rozpoznawanie mowy: droga dyktowania wybrana w Desku** (subskrypcja Claude albo Codex, gdy jest; lokalnie tylko z wyboru).
 Próba na nagraniach z syntezatora (`say`, głos Zosia, dwa tempa; test `trial_short_commands` w `voice/stt.rs`), nie z mikrofonu:

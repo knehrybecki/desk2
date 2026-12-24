@@ -5,6 +5,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- Short commands by voice, in Polish, without AI and without a screenshot: hold the right ⌘ alone for a moment, speak and let go. Volume ("głośność 30", "ciszej", "wycisz"), two windows side by side ("Safari po lewej, Notatki po prawej"), scrolling, "otwórz…", "kliknij…", and "pokaż numery" followed by the number of a button. Another key with ⌘ is an ordinary shortcut; Fn and talking with Claude are unchanged. A sentence that is not a command does nothing: the closest command or "Zapytaj Claude" is offered.
+
+### Changed
+- Before a press that sends, publishes, buys or deletes, and before one on a button without a name, Desk asks, also with "Bez pytania". The rules are in Desk itself, not in what it tells the AI, and hold for short commands and for the bar that controls the screen.
+- Desk never types into a password field: not from a short command, not from the bar and not from dictation.
+
 ## [2.0.10] - 2026-12-24
 
 Coming from 2.0.8 or older, install it when no conversation is working: conversations go on by themselves only from the update after 2.0.9.
