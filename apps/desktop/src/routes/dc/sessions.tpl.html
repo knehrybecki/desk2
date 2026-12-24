@@ -51,7 +51,7 @@
 <sc-if value="{{entry.still}}" hint-placeholder-val="{{true}}">
 <button class="se-item" onClick="{{entry.pick}}" onDoubleClick="{{entry.rename}}" aria-current="{{entry.active}}" title="{{entry.tooltip}}" data-unread="{{entry.unread}}" data-slept="{{entry.slept}}">
 <span class="se-face"><desk-avatar id="{{entry.agent}}" size="sm" status="{{entry.status}}" working="{{entry.working}}"></desk-avatar><sc-if value="{{entry.manager}}" hint-placeholder-val="{{false}}"><span class="se-crown" role="img" aria-label="Kierownik" title="Kierownik"><svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.562 3.266a.5.5 0 0 1 .876 0L15.39 8.87a1 1 0 0 0 1.516.294L21.183 5.5a.5.5 0 0 1 .798.519l-2.834 10.246a1 1 0 0 1-.956.734H5.81a1 1 0 0 1-.957-.734L2.02 6.02a.5.5 0 0 1 .798-.519l4.276 3.664a1 1 0 0 0 1.516-.294zM5 21h14"/></svg></span></sc-if></span>
-<span class="grow"><span class="se-task cut">{{entry.title}}</span><span class="se-meta mono"><span class="cut">{{entry.model}}</span><sc-if value="{{entry.hasAge}}" hint-placeholder-val="{{false}}"><span>·</span><span>{{entry.age}}</span></sc-if><sc-if value="{{entry.hasCacheTimer}}" hint-placeholder-val="{{false}}"><span class="se-cache-timer" title="Czas ważności cache promptów Claude">⏱ {{entry.cacheCountdown}}</span></sc-if></span></span>
+<span class="grow"><span class="se-task cut">{{entry.title}}</span><span class="se-meta mono"><sc-if value="{{entry.isCloud}}" hint-placeholder-val="{{false}}"><span class="ch-mark" title="Pracuje w chmurze, nie na tym Macu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg><span class="sr-only">chmura</span></span></sc-if><span class="cut">{{entry.model}}</span><sc-if value="{{entry.hasAge}}" hint-placeholder-val="{{false}}"><span>·</span><span>{{entry.age}}</span></sc-if><sc-if value="{{entry.hasCacheTimer}}" hint-placeholder-val="{{false}}"><span class="se-cache-timer" title="Czas ważności cache promptów Claude">⏱ {{entry.cacheCountdown}}</span></sc-if></span></span>
 <sc-if value="{{entry.muted}}" hint-placeholder-val="{{false}}"><span class="nz-muted" role="img" aria-label="Powiadomienia wyciszone" title="Powiadomienia wyciszone"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.268 21a2 2 0 0 0 3.464 0M17 17H4a1 1 0 0 1-.74-1.673C4.59 13.956 6 12.499 6 8a6 6 0 0 1 .258-1.742M2 2l20 20M8.668 3.01A6 6 0 0 1 18 8c0 2.687.77 4.653 1.707 6.05"/></svg></span></sc-if>
 <sc-if value="{{entry.lead}}" hint-placeholder-val="{{false}}"><span class="badge">główna</span></sc-if>
 <span class="se-end"><span class="se-state" data-status="{{entry.status}}" aria-label="{{entry.stateText}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{entry.icon}}"/></svg></span><span class="se-key" data-on="{{entry.keyOn}}" aria-hidden="true">{{entry.key}}</span></span>
@@ -66,6 +66,11 @@
 <sc-if value="{{entry.queued}}" hint-placeholder-val="{{false}}">
 <button type="button" class="se-helper row pp-queue" data-depth="{{entry.helperDepth}}" title="{{entry.queue.tip}}" onClick="{{entry.queue.open}}">
 <span class="se-branch" aria-hidden="true">↳</span><span class="grow">{{entry.queue.text}} <span class="muted">{{entry.queue.reason}}</span></span><span class="se-meta mono">{{entry.queue.time}}</span>
+</button>
+</sc-if>
+<sc-if value="{{entry.hasCloudHint}}" hint-placeholder-val="{{false}}">
+<button type="button" class="se-helper row pp-queue" data-depth="{{entry.helperDepth}}" onClick="{{entry.pick}}">
+<span class="se-branch" aria-hidden="true">↳</span><span class="grow">{{entry.cloudHint}}</span>
 </button>
 </sc-if>
 <sc-if value="{{entry.fold.shut}}" hint-placeholder-val="{{false}}">
@@ -203,6 +208,9 @@
 <sc-if value="{{frame.showHeadBranch}}" hint-placeholder-val="{{false}}">
 <button class="branch" onClick="{{frame.branches}}" title="git switch · {{frame.branch}}" aria-label="Zmień gałąź {{frame.branch}}" aria-haspopup="menu" aria-expanded="{{frame.switching}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3v12m-3 3a3 3 0 1 1 6 0 3 3 0 1 1-6 0M15 6a3 3 0 1 1 6 0 3 3 0 1 1-6 0M18 9q0 7-9 9"/></svg><span class="cut">{{frame.branch}}</span><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
 </sc-if>
+<sc-if value="{{frame.isCloud}}" hint-placeholder-val="{{false}}">
+<button type="button" class="badge ch-badge" title="Pracuje w chmurze, nie na tym Macu" aria-expanded="{{frame.cloudWhyOpen}}" onClick="{{frame.toggleCloudWhy}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>chmura</button>
+</sc-if>
 <span class="{{frame.badge}}"><span class="{{frame.dot}}"></span>{{frame.stateText}}</span>
 <sc-if value="{{frame.paneWorking}}" hint-placeholder-val="{{false}}"><span class="se-tick thinking">{{frame.paneTimer}}</span></sc-if>
 <div class="row se-controls">
@@ -275,6 +283,17 @@
 <div class="term-out se-xterm" data-xterm="{{pane.slug}}" onMouseUp="{{copySelection}}" onContextMenu="{{rightClick}}" aria-label="Terminal {{pane.name}}"></div>
 </div>
 </sc-if>
+<sc-if value="{{pane.isCloud}}" hint-placeholder-val="{{false}}">
+<div class="se-term se-col">
+<div class="term-out grow">
+<div class="se-output">
+<sc-for list="{{pane.cloudLogs}}" as="cl" hint-placeholder-count="3">
+<div class="se-log" data-ink="{{cl.ink}}">{{cl.text}}</div>
+</sc-for>
+</div>
+</div>
+</div>
+</sc-if>
 <sc-if value="{{pane.chat}}" hint-placeholder-val="{{false}}">
 <div class="se-chat se-chat-host" data-chat="{{pane.slug}}"></div>
 </sc-if>
@@ -290,6 +309,16 @@
 <sc-if value="{{frame.approvalHasAlways}}"><button class="btn-ghost btn-sm" onClick="{{frame.approveAlways}}">Zawsze</button></sc-if>
 <button class="btn-ghost btn-sm" onClick="{{frame.reject}}">Odmów</button>
 <button class="se-tool" onClick="{{review}}">Pokaż diff <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 20 4M8 4h12v12"/></svg></button>
+</div>
+</div>
+</sc-if>
+<sc-if value="{{frame.hasCloudBar}}" hint-placeholder-val="{{false}}">
+<div class="approve-bar stack ch-bar" data-ton="{{frame.cloudBarTone}}" role="status">
+<div class="row se-question"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{frame.cloudBarIcon}}"/></svg><div class="stack grow" style="gap: 4px; min-width: 0"><span>{{frame.cloudBarTitle}}</span><span class="muted ch-opis">{{frame.cloudBarDetail}}</span></div></div>
+<div class="row se-decision">
+<sc-for list="{{frame.cloudBarActions}}" as="ca" hint-placeholder-count="3">
+<button type="button" class="{{ca.cls}}" onClick="{{ca.run}}">{{ca.label}}</button>
+</sc-for>
 </div>
 </div>
 </sc-if>
@@ -440,7 +469,7 @@
 </select>
 </span>
 </label>
-<label class="lbl">Uruchom na
+<label class="lbl">{{wtHostLabel}}
 <select class="field" value="{{wtHost}}" onChange="{{pickWtHost}}" aria-label="Uruchom na">
 <sc-for list="{{wtHosts}}" as="wh" hint-placeholder-count="5">
 <option value="{{wh.id}}">{{wh.label}}</option>
@@ -448,6 +477,21 @@
 </select>
 </label>
 </div>
+<sc-if value="{{wtHasCloudNote}}" hint-placeholder-val="{{false}}">
+<div class="surface tile ch-nota" role="status" data-ton="{{wtCloudNoteTon}}">
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{wtCloudNoteIcon}}"/></svg>
+<div class="grow">
+<span>{{wtCloudNoteTitle}}</span>
+<span class="opt-hint">{{wtCloudNoteDetail}}</span>
+<sc-if value="{{wtCloudHasEstimate}}" hint-placeholder-val="{{false}}">
+<div class="ch-szac"><span class="opt-hint">{{wtCloudEstLabel}}</span><div class="ch-ile"><span>Ten Mac <b>{{wtCloudEstHere}}</b></span><span>Chmura <b>{{wtCloudEstCloud}}</b></span></div></div>
+</sc-if>
+</div>
+<sc-if value="{{wtCloudCanConsent}}" hint-placeholder-val="{{false}}">
+<button type="button" class="btn-ghost btn-sm" onClick="{{openCloudConsent}}">Otwórz zgody</button>
+</sc-if>
+</div>
+</sc-if>
 <div class="stack" style="gap: 8px">
 <span class="muted se-small">Utwórz z</span>
 <div class="tabs" role="group" aria-label="Źródło worktree">
@@ -487,7 +531,7 @@
 </div>
 <div class="row" style="gap: 8px">
 <button class="btn-ghost" type="button" onClick="{{closeWtModal}}">Anuluj</button>
-<button class="btn-primary" type="button" disabled="{{wtBusy}}" onClick="{{createWorktree}}">Utwórz worktree <span class="se-key">⌘↵</span></button>
+<button class="btn-primary" type="button" disabled="{{wtSubmitDisabled}}" onClick="{{createWorktree}}">Utwórz worktree <span class="se-key">⌘↵</span></button>
 </div>
 </div>
 </div>

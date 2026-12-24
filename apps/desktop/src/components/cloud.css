@@ -1,11 +1,41 @@
-/* Agents in the cloud: Options → Płynna praca → Chmura and the question about consent. */
+/* Agents in the cloud: Options → Płynna praca → Chmura, consent dialog, sessions and Smooth Work panel. */
 .pp-list>.cl-project+.cl-project{border-top:1px solid var(--hairline)}
 .cl-project>.between{padding-block:var(--space-3)}
+.cl-project .grow{min-width:0;overflow-wrap:anywhere}
 .cl-services{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2) var(--space-4)}
 .cl-project .cl-services{padding-bottom:var(--space-3)}
 .cl-services label{display:flex;align-items:center;gap:var(--space-2);cursor:pointer}
 .cl-services input{accent-color:var(--accent)}
 .cl-consent{gap:var(--space-4);padding:var(--space-5)}
+.cl-consent .subheading{overflow-wrap:anywhere}
 .cl-consent ul{margin:var(--space-1) 0 0;padding-left:var(--space-5);list-style:disc;line-height:20px}
 .cl-consent .cl-end{justify-content:flex-end;gap:var(--space-2)}
-.cl-consent .btn-primary:disabled{opacity:.42}
+.cl-consent .btn-primary:disabled,
+.cl-consent .btn-primary:disabled:hover,
+.cl-consent .btn-primary:disabled:active{background:var(--elevated-2);color:var(--fg-subtle);border:1px solid var(--hairline);opacity:1;cursor:not-allowed;transform:none}
+
+/* Cloud indicators in the session tree, tiles, New Worktree dialog, and Smooth Work panel. */
+.se .ch-mark{display:inline-flex;align-items:center;gap:var(--space-1);flex:none;color:var(--accent)}
+.se .ch-mark svg{width:12px;height:12px}
+.se .ch-badge{display:inline-flex;align-items:center;gap:4px;margin-left:auto;padding:2px 6px;line-height:15px;flex:none;color:var(--accent)}
+.se .ch-badge svg{width:12px;height:12px}
+.se .ch-badge+.se-status{margin-left:0}
+.se button.ch-badge{cursor:pointer}
+.se button.ch-badge:hover{border-color:var(--accent)}
+.se .ch-bar .se-question>svg{width:18px;height:18px;margin-top:1px;flex:none;color:var(--amber)}
+.se .ch-bar[data-ton=ok]{border-top-color:color-mix(in srgb,var(--emerald) 28%,transparent);background:linear-gradient(112deg,color-mix(in srgb,var(--emerald) 11%,var(--rail)),var(--rail) 96%)}
+.se .ch-bar[data-ton=ok] .se-question>svg{color:var(--emerald)}
+.se .ch-bar[data-ton=zle]{border-top-color:color-mix(in srgb,var(--rose) 28%,transparent);background:linear-gradient(112deg,color-mix(in srgb,var(--rose) 11%,var(--rail)),var(--rail) 96%)}
+.se .ch-bar[data-ton=zle] .se-question>svg{color:var(--rose)}
+.se .ch-bar[data-ton=info] .se-question>svg{color:var(--accent)}
+.ch-opis{font-size:var(--text-ui);font-weight:400;line-height:18px}
+.ch-nota{display:flex;align-items:flex-start;gap:var(--space-3);padding:var(--space-3)}
+.ch-nota>svg{width:16px;height:16px;flex:none;margin-top:2px;color:var(--accent)}
+.ch-nota[data-ton=brak]>svg{color:var(--amber)}
+.ch-nota .grow{min-width:0}
+.ch-nota .grow>span{display:block}
+.ch-nota .btn-sm{flex:none;align-self:center}
+.ch-szac{margin-top:var(--space-2);padding-top:var(--space-2);border-top:1px solid var(--hairline)}
+.ch-ile{display:flex;flex-wrap:wrap;gap:var(--space-1) var(--space-5);margin-top:var(--space-1);font-size:var(--text-ui)}
+.ch-ile b{margin-left:var(--space-1);font-weight:600}
+.pp-panel .ch-sec{padding-top:0}

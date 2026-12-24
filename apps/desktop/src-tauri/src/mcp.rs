@@ -449,6 +449,8 @@ pub struct OpenSessionRequest {
     pub(crate) account_why: Option<String>,
     /// Work handed to the new session as its first message.
     pub task: Option<String>,
+    /// Where to run: auto, here, or cloud. Never bypasses owner's project consent.
+    pub place: Option<crate::cloud::Wish>,
     /// The tile that asked. Set by the engine, never taken from tool arguments.
     pub(crate) parent: Option<String>,
 }
@@ -1402,7 +1404,8 @@ pub fn tool_definitions(include_chat: bool) -> Value {
                     "resume": { "type": "string", "description": "Optional Claude conversation id to resume." },
                     "model": { "type": "string", "description": "Optional model id for that agent. With a task leave it out (and the agent too) unless the owner named one: Desk then takes them by the kind and size of the task, the limits of the account and the cost, and `why` in the answer says what it took." },
                     "effort": { "type": "string", "enum": EFFORTS, "description": "Thinking effort, only with a task. Leave it out to use the owner's setting for delegated sessions (low unless changed); raise it only for hard work." },
-                    "task": { "type": "string", "maxLength": MAX_TASK_CHARS, "description": "Work to hand to the new session as its first message (claude, codex, gemini, antigravity, opencode, mistral-vibe)." }
+                    "task": { "type": "string", "maxLength": MAX_TASK_CHARS, "description": "Work to hand to the new session as its first message (claude, codex, gemini, antigravity, opencode, mistral-vibe)." },
+                    "place": { "type": "string", "enum": ["auto", "here", "cloud"], "description": "Optional place for this session: auto (Desk decides), here (this computer), or cloud (only when the owner gave consent for the project)." }
                 },
                 "additionalProperties": false
             }
@@ -3390,7 +3393,7 @@ impl McpEngine {
                 })
             }
             "open_session" => {
-                reject_unknown_keys(obj, &["projectPath", "agent", "instance", "account", "resume", "model", "effort", "task"])?;
+                reject_unknown_keys(obj, &["projectPath", "agent", "instance", "account", "resume", "model", "effort", "task", "place"])?;
                 let raw_project = optional_str(obj, "projectPath", 1024)?
                     .filter(|s| !s.trim().is_empty() && s.trim() != ".")
                     .or_else(|| (!session.project_path.is_empty()).then(|| session.project_path.clone()))
@@ -3403,6 +3406,15 @@ impl McpEngine {
                 let named_agent = optional_str(obj, "agent", 40)?;
                 let parent = task.as_ref().and_then(|_| tile_of(session));
                 let effort = optional_str(obj, "effort", 20)?;
+                let place = match optional_str(obj, "place", 16)? {
+                    None => None,
+                    Some(raw) => match raw.as_str() {
+                        "auto" => Some(crate::cloud::Wish::Auto),
+                        "here" => Some(crate::cloud::Wish::Here),
+                        "cloud" => Some(crate::cloud::Wish::Cloud),
+                        _ => return Err("place must be one of: auto, here, cloud".into()),
+                    },
+                };
                 if let Some(effort) = &effort {
                     if task.is_none() {
                         return Err("effort goes with a task; without one the person picks it in the session".into());
@@ -3473,8 +3485,15 @@ impl McpEngine {
                     _ => account,
                 };
                 let model =model.or_else(|| suggestion.as_ref()?.model.clone());
+                let place_line = place
+                    .map(|p| format!("place: {}\n", match p {
+                        crate::cloud::Wish::Auto => "auto",
+                        crate::cloud::Wish::Here => "here",
+                        crate::cloud::Wish::Cloud => "cloud",
+                    }))
+                    .unwrap_or_default();
                 let details = format!(
-                    "Open session\nproject: {}\nagent: {}\ninstance: {instance}\naccount: {}\nresume: {}\nmodel: {}\neffort: {}\n{}task: {}",
+                    "Open session\nproject: {}\nagent: {}\ninstance: {instance}\naccount: {}\nresume: {}\nmodel: {}\neffort: {}\n{place_line}{}task: {}",
                     line(&project_path),
                     line(&agent),
                     line(account.as_deref().unwrap_or("(default)")),
@@ -3499,6 +3518,7 @@ impl McpEngine {
                         suggestion,
                         account_why,
                         task,
+                        place,
                         parent,
                     }),
                 })
@@ -4962,6 +4982,7 @@ mod tests {
                 suggestion: None,
                 account_why: None,
                 task: None,
+                place: None,
                 parent: None,
             })?;
             let dir = PathBuf::from(&req.project_path).join(".desk");
@@ -7142,6 +7163,54 @@ mod tests {
         host.locked.store(true, Ordering::SeqCst);
         let err = engine.call_tool_blocking(&bot_chat, "call_owner", &json!({})).unwrap_err();
         assert!(err.contains("locked"), "{err}");
+    }
+
+    #[test]
+    fn open_session_accepts_place_and_cloud_consent_is_never_an_mcp_tool() {
+        let defs = tool_definitions(true);
+        assert!(
+            !defs
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|t| t["name"].as_str() == Some("cloud_consent")),
+            "cloud_consent must never be exposed to agents over MCP"
+        );
+        let tmp = tempfile::tempdir().unwrap();
+        let (engine, host, home) = setup_engine(tmp.path(), 50, Duration::from_secs(5));
+        let _ = engine.bind_loopback().unwrap();
+        let (session, _lease) = chat_session(&engine, &home, "s1", crate::chat::Permission::Ask);
+        assert!(
+            engine
+                .call_tool_blocking(
+                    &session,
+                    "cloud_consent",
+                    &json!({ "path": host.project_path(), "services": ["claude"] }),
+                )
+                .is_err()
+        );
+
+        let prepared = engine
+            .prepare_write_tool(
+                &session,
+                "open_session",
+                &json!({ "projectPath": host.project_path(), "agent": "claude", "place": "cloud" }),
+            )
+            .unwrap();
+        assert!(prepared.details.contains("place: cloud"));
+        match prepared.action {
+            WriteAction::OpenSession(req) => assert_eq!(req.place, Some(crate::cloud::Wish::Cloud)),
+            _ => panic!("expected OpenSession"),
+        }
+        assert!(
+            engine
+                .prepare_write_tool(
+                    &session,
+                    "open_session",
+                    &json!({ "projectPath": host.project_path(), "agent": "claude", "place": "mars" }),
+                )
+                .is_err()
+        );
     }
 }
 
