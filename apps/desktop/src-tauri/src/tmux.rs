@@ -1392,25 +1392,32 @@ esac
         tmux.run(&["new-session", "-d", "-s", "caller", "/bin/sh", "-c",
             "while :; do printf '❯ '; read -r line; printf 'sent: %s\\n' \"$line\"; done"]).unwrap();
         let pane = tmux.call_pane("caller").unwrap();
-        let screen = || {
-            std::thread::sleep(std::time::Duration::from_millis(300));
-            tmux.call_frame(&pane, 0).unwrap().text
+        let screen = || tmux.call_frame(&pane, 0).unwrap().text;
+        let shows = |what: &dyn Fn(&str) -> bool| {
+            for _ in 0..200 {
+                if what(&screen()) { return; }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            panic!("{}", screen());
         };
         let command = || tmux.type_call_command(&pane, "/voice call", |frame, typed| {
             let ok = !typed || crate::claude_call::composer(&frame.text) == Some("/voice call");
             ok.then_some(()).ok_or("words".into())
         });
-        screen();
+        shows(&|text| text.contains('❯'));
         tmux.run(&["send-keys", "-t", &pane.id, "-l", "my words"]).unwrap();
+        shows(&|text| text.contains("my words"));
         assert!(command().is_err());
+        // Time for a wrong Enter to show.
+        std::thread::sleep(std::time::Duration::from_millis(300));
         let after = screen();
         assert!(!after.contains("sent:"), "{after}");
         assert_eq!(crate::claude_call::composer(&after), Some("my words"));
 
         tmux.run(&["send-keys", "-t", &pane.id, "Enter"]).unwrap();
-        screen();
+        shows(&|text| text.contains("sent: my words") && crate::claude_call::composer(text) == Some(""));
         command().unwrap();
-        assert!(screen().contains("sent: /voice call"));
+        shows(&|text| text.contains("sent: /voice call"));
     }
 
     #[cfg(unix)]

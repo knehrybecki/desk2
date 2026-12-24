@@ -4390,12 +4390,13 @@ mod real_chats {
     use crate::workflow::Edge;
     use std::time::Duration;
 
-    /// Fake `claude -p --input-format stream-json`: one result per input line, logs prompts.
+    /// Fake `claude -p --input-format stream-json`: one result per input line, logs prompts. It works on its answer
+    /// for as long as the file of FAKE_HOLD is there.
     const SCRIPT: &str = r#"#!/bin/sh
 while IFS= read -r line; do
   printf '%s\n' "$line" >> "$FAKE_LOG"
   echo '{"type":"system","subtype":"init","session_id":"sess-1"}'
-  sleep "${FAKE_DELAY:-0}"
+  while [ -e "$FAKE_HOLD" ]; do sleep 0.02; done
   echo '{"type":"result","subtype":"success","result":"done"}'
 done
 "#;
@@ -4404,15 +4405,57 @@ done
         chats: Arc<Chats>,
         program: PathBuf,
         log: PathBuf,
-        delay: &'static str,
+        /// While this file is there, the agents do not finish their answer.
+        hold: PathBuf,
         worker: Worker,
-        /// The first prepare of b fails after its sleep (the loser of a git race).
+        /// The first prepare of b fails when it is let go (the loser of a git race).
         fail_first_b: bool,
-        b_prepares: std::sync::atomic::AtomicUsize,
+        /// Where b is while it is prepared, as in a slow `git worktree add`.
+        prepare_b: Gate,
+        /// Where start() of b is before the chat is opened (which, env_for).
+        start_b: Gate,
         inflight: std::sync::atomic::AtomicUsize,
         max_inflight: std::sync::atomic::AtomicUsize,
-        /// Time start() spends before the chat is opened (which, env_for).
-        start_gap_ms: u64,
+    }
+
+    /// Stops whoever comes until the test lets that many through, so a test meets the moment it is about however
+    /// slow or fast the computer is.
+    #[derive(Default)]
+    struct Gate {
+        /// How many came, and how many of them may go on.
+        state: Mutex<(usize, usize)>,
+        moved: std::sync::Condvar,
+    }
+
+    impl Gate {
+        fn pass(&self) -> usize {
+            let mut state = self.state.lock().unwrap();
+            state.0 += 1;
+            let turn = state.0;
+            self.moved.notify_all();
+            self.until(state, |s| s.1 >= turn);
+            turn
+        }
+        /// Waits until this many have come.
+        fn came(&self, n: usize) {
+            self.until(self.state.lock().unwrap(), |s| s.0 >= n);
+        }
+        fn let_through(&self, n: usize) {
+            self.state.lock().unwrap().1 = n;
+            self.moved.notify_all();
+        }
+        fn open(&self) {
+            self.let_through(usize::MAX);
+        }
+        fn count(&self) -> usize {
+            self.state.lock().unwrap().0
+        }
+        fn until(&self, state: std::sync::MutexGuard<(usize, usize)>, there: impl Fn(&(usize, usize)) -> bool) {
+            let (state, late) = self.moved.wait_timeout_while(state, Duration::from_secs(20), |s| !there(s)).unwrap();
+            let seen = *state;
+            drop(state);
+            assert!(!late.timed_out(), "nobody came or was let through: {seen:?}");
+        }
     }
 
     struct Defer<F: FnOnce()>(Option<F>);
@@ -4431,20 +4474,14 @@ done
             let _done = Defer(Some(|| {
                 self.inflight.fetch_sub(1, Ordering::SeqCst);
             }));
-            if spec.node.id == "b" {
-                let k = self.b_prepares.fetch_add(1, Ordering::SeqCst);
-                if self.fail_first_b && k == 0 {
-                    std::thread::sleep(Duration::from_millis(1500));
-                    return Err("fatal: already exists".into());
-                }
-                // like `git worktree add`
-                std::thread::sleep(Duration::from_millis(if self.fail_first_b { 200 } else { 1500 }));
+            if spec.node.id == "b" && self.prepare_b.pass() == 1 && self.fail_first_b {
+                return Err("fatal: already exists".into());
             }
             Ok(std::env::temp_dir())
         }
         fn start(&self, spec: &StartSpec, cwd: &Path, sink: Sink) -> Result<(), String> {
-            if spec.node.id == "b" && self.start_gap_ms > 0 {
-                std::thread::sleep(Duration::from_millis(self.start_gap_ms));
+            if spec.node.id == "b" {
+                self.start_b.pass();
             }
             let config = Config {
                 computer: None,
@@ -4456,7 +4493,7 @@ done
                 permission: Permission::Yolo,
                 env: vec![
                     ("FAKE_LOG".into(), self.log.to_string_lossy().into_owned()),
-                    ("FAKE_DELAY".into(), self.delay.into()),
+                    ("FAKE_HOLD".into(), self.hold.to_string_lossy().into_owned()),
                 ],
                 disabled_mcp:vec![],
                 mcp: Default::default(), acp: None,
@@ -4508,34 +4545,39 @@ done
         }
     }
 
-    fn setup(delay: &'static str) -> (Arc<Orchestrator>, PathBuf, tempfile::TempDir) {
-        let (o, _h, log, dir) = setup_with(delay, false, 0);
-        (o, log, dir)
+    impl RealHost {
+        /// Returns when everything given to the worker until now is done.
+        fn worker_rests(&self) {
+            let (tx, rx) = std::sync::mpsc::channel();
+            self.worker.run(Box::new(move || { let _ = tx.send(()); }));
+            rx.recv_timeout(Duration::from_secs(20)).expect("the worker is stuck");
+        }
     }
 
-    fn setup_with(
-        delay: &'static str,
-        fail_first_b: bool,
-        start_gap_ms: u64,
-    ) -> (Arc<Orchestrator>, Arc<RealHost>, PathBuf, tempfile::TempDir) {
+    /// b waits in prepare() until the test opens `prepare_b`; start() lets everybody through.
+    fn setup() -> (Arc<Orchestrator>, Arc<RealHost>, tempfile::TempDir) {
+        setup_with(false)
+    }
+
+    fn setup_with(fail_first_b: bool) -> (Arc<Orchestrator>, Arc<RealHost>, tempfile::TempDir) {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let program = dir.path().join("fakeclaude.sh");
         std::fs::write(&program, SCRIPT).unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let log = dir.path().join("prompts.log");
         let host = Arc::new(RealHost {
             chats: Arc::new(Chats::default()),
             program,
-            log: log.clone(),
-            delay,
+            log: dir.path().join("prompts.log"),
+            hold: dir.path().join("hold"),
             worker: Worker::default(),
             fail_first_b,
-            b_prepares: std::sync::atomic::AtomicUsize::new(0),
+            prepare_b: Gate::default(),
+            start_b: Gate::default(),
             inflight: std::sync::atomic::AtomicUsize::new(0),
             max_inflight: std::sync::atomic::AtomicUsize::new(0),
-            start_gap_ms,
         });
+        host.start_b.open();
         let o = Orchestrator::new(host.clone(), dir.path().join("wf.json"));
         o.save(Workflow {
             token_budget: 0,
@@ -4546,7 +4588,7 @@ done
             project_path: "/tmp".into(),
         })
         .unwrap();
-        (o, host, log, dir)
+        (o, host, dir)
     }
 
     fn wait_for(o: &Orchestrator, i: usize, s: NodeStatus) {
@@ -4563,59 +4605,76 @@ done
         std::fs::read_to_string(log).unwrap_or_default()
     }
 
+    /// Runs `act` on a thread of its own and says when it is over.
+    fn beside(act: impl FnOnce() + Send + 'static) -> std::sync::mpsc::Receiver<()> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            act();
+            let _ = tx.send(());
+        });
+        rx
+    }
+
     #[test]
     fn stop_while_a_successor_is_launching_returns() {
-        let (o, _log, _d) = setup("0");
+        let (o, h, _d) = setup();
         o.run("wf1").unwrap();
-        wait_for(&o, 0, NodeStatus::Completed); // b is being launched (slow worktree)
-        let (tx, rx) = std::sync::mpsc::channel();
+        wait_for(&o, 0, NodeStatus::Completed);
+        h.prepare_b.came(1); // b is being launched (slow worktree)
         let o2 = o.clone();
-        std::thread::spawn(move || {
-            let _ = o2.stop("wf1");
-            let _ = tx.send(());
-        });
-        assert!(rx.recv_timeout(Duration::from_secs(6)).is_ok(), "stop never returned");
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let _ = o.delete("wf1");
-            let _ = tx.send(());
-        });
-        assert!(rx.recv_timeout(Duration::from_secs(6)).is_ok(), "delete never returned");
+        let stopped = beside(move || { let _ = o2.stop("wf1"); });
+        assert!(stopped.recv_timeout(Duration::from_secs(6)).is_ok(), "stop never returned");
+        // Deleting waits for the launch, which ends only now.
+        let deleted = beside(move || { let _ = o.delete("wf1"); });
+        assert!(deleted.recv_timeout(Duration::from_millis(50)).is_err(), "deleted under a running launch");
+        h.prepare_b.open();
+        assert!(deleted.recv_timeout(Duration::from_secs(6)).is_ok(), "delete never returned");
     }
 
     #[test]
     fn pause_while_a_successor_is_launching_never_sends_it_the_task() {
-        let (o, log, _d) = setup("0");
+        let (o, h, _d) = setup();
         o.run("wf1").unwrap();
         wait_for(&o, 0, NodeStatus::Completed);
+        h.prepare_b.came(1);
         o.pause("wf1").unwrap(); // b: Running -> Paused, its chat does not exist yet
-        std::thread::sleep(Duration::from_millis(2500));
-        assert!(!prompts(&log).contains("Do b"), "b's agent got the task after pause");
+        h.prepare_b.open();
+        h.worker_rests(); // the launch is over
+        assert_eq!(h.start_b.count(), 0, "b's agent was started after pause");
+        assert!(!prompts(&h.log).contains("Do b"), "b's agent got the task after pause");
     }
 
     #[test]
     fn a_stale_launch_failure_does_not_fail_the_resumed_node() {
-        let (o, _h, _log, _d) = setup_with("1", true, 0);
+        let (o, h, _d) = setup_with(true);
         o.run("wf1").unwrap();
         wait_for(&o, 0, NodeStatus::Completed);
-        std::thread::sleep(Duration::from_millis(100)); // prepare(b) #1 (1.5 s, then an error)
+        h.prepare_b.came(1);
         o.pause("wf1").unwrap();
         o.run("wf1").unwrap(); // resume: a second launch of b while the first is in flight
-        std::thread::sleep(Duration::from_millis(2500));
-        let b = o.list().unwrap()[0].workflow.nodes[1].clone();
-        assert_ne!(b.status, NodeStatus::Failed, "{:?}", b.summary);
+        h.prepare_b.let_through(1); // the first one fails, and the second one takes its place
+        h.prepare_b.came(2);
+        let b = || o.list().unwrap()[0].workflow.nodes[1].clone();
+        assert_ne!(b().status, NodeStatus::Failed, "{:?}", b().summary);
+        h.prepare_b.open();
         wait_for(&o, 1, NodeStatus::Completed);
+        h.worker_rests();
+        assert_eq!(b().status, NodeStatus::Completed, "{:?}", b().summary);
     }
 
     #[test]
     fn stop_then_run_never_overlaps_prepares_of_a_root_node() {
-        let (o, h, _log, _d) = setup_with("0", false, 0);
+        let (o, h, _d) = setup();
         o.save(Workflow { token_budget: 0, id: "wf2".into(), name: "y".into(), nodes: vec![n("b")], edges: vec![], project_path: "/tmp".into() }).unwrap();
         let o1 = o.clone();
         let t = std::thread::spawn(move || o1.run("wf2").unwrap()); // blocks in prepare(b)
-        std::thread::sleep(Duration::from_millis(200));
+        h.prepare_b.came(1);
         o.stop("wf2").unwrap();
-        o.run("wf2").unwrap();
+        // The new run leaves its launch to the one still in flight, so it returns while b is being prepared.
+        let o2 = o.clone();
+        let again = beside(move || o2.run("wf2").unwrap());
+        assert!(again.recv_timeout(Duration::from_secs(6)).is_ok(), "the new run prepares b beside the old one");
+        h.prepare_b.open();
         t.join().unwrap();
         for _ in 0..400 {
             let v = o.list().unwrap().into_iter().find(|v| v.workflow.id == "wf2").unwrap();
@@ -4631,12 +4690,22 @@ done
 
     #[test]
     fn stop_while_a_chat_is_being_opened_leaves_no_chat_behind() {
-        let (o, h, _log, _d) = setup_with("0", false, 400);
+        let (o, h, _d) = setup();
+        h.prepare_b.open();
+        h.start_b.let_through(0);
         o.run("wf1").unwrap();
         wait_for(&o, 0, NodeStatus::Completed);
-        std::thread::sleep(Duration::from_millis(1500 + 150)); // past prepare(b), inside start()
-        o.stop("wf1").unwrap();
-        std::thread::sleep(Duration::from_millis(800));
+        h.start_b.came(1); // past prepare(b), inside start()
+        let o2 = o.clone();
+        let stopped = beside(move || o2.stop("wf1").unwrap());
+        for _ in 0..800 {
+            if o.list().unwrap()[0].run_state != RunState::Running { break; }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_ne!(o.list().unwrap()[0].run_state, RunState::Running);
+        h.start_b.open();
+        assert!(stopped.recv_timeout(Duration::from_secs(6)).is_ok(), "stop never returned");
+        h.worker_rests();
         assert_eq!(h.chats.count(), 0, "the chat opened after the stop leaked");
         o.run("wf1").unwrap();
         wait_for(&o, 1, NodeStatus::Completed);
@@ -4644,11 +4713,16 @@ done
 
     #[test]
     fn a_new_run_after_the_previous_finished_is_not_hit_by_its_late_closes() {
-        let (o, _h, _log, _d) = setup_with("1", false, 0);
+        let (o, h, _d) = setup();
+        h.prepare_b.open();
         o.run("wf1").unwrap();
         wait_for(&o, 1, NodeStatus::Completed);
         assert_eq!(o.list().unwrap()[0].run_state, RunState::Done);
+        // The agent of the new run is still at work when the last effects of the old one are done.
+        std::fs::write(&h.hold, "").unwrap();
         o.run("wf1").unwrap();
+        h.worker_rests();
+        std::fs::remove_file(&h.hold).unwrap();
         wait_for(&o, 1, NodeStatus::Completed);
         for _ in 0..300 {
             if o.list().unwrap()[0].run_state == RunState::Done {
@@ -4661,15 +4735,17 @@ done
 
     #[test]
     fn resume_after_a_pause_during_launch_starts_the_node_once_and_it_completes() {
-        let (o, log, _d) = setup("1");
+        let (o, h, _d) = setup();
         o.run("wf1").unwrap();
         wait_for(&o, 0, NodeStatus::Completed);
+        h.prepare_b.came(1);
         o.pause("wf1").unwrap();
-        std::thread::sleep(Duration::from_millis(2000));
+        h.prepare_b.open();
+        h.worker_rests(); // the launch from before the pause is over
         o.run("wf1").unwrap(); // resume
         wait_for(&o, 1, NodeStatus::Completed);
         assert_ne!(o.list().unwrap()[0].workflow.nodes[1].status, NodeStatus::Failed);
-        assert_eq!(prompts(&log).matches("Do b").count(), 1);
+        assert_eq!(prompts(&h.log).matches("Do b").count(), 1);
     }
 
     #[test]

@@ -167,6 +167,9 @@ mod tests{
   assert_eq!(asked(Some("codex")).unwrap(),(vec![Agent::Codex],vec![]));
   for id in ["goose","acp","mine"]{assert!(asked(Some(id)).is_err(),"{id}");}
  }
+ /// macOS checks every new program before it runs, one after another: on a busy Mac that alone can take seconds.
+ #[cfg(unix)]
+ const PATIENT:Duration=Duration::from_secs(30);
  #[cfg(unix)]
  #[test]fn the_models_of_a_generic_agent_carry_its_id(){
   use std::os::unix::fs::PermissionsExt;
@@ -175,7 +178,7 @@ mod tests{
   std::fs::set_permissions(&file,std::fs::Permissions::from_mode(0o700)).unwrap();
   let acp=Some(generic::AcpAgent{id:"mistral-vibe".into(),args:vec![]});
   let cfg=Config{agent:Agent::Acp,program:file,cwd:dir.path().into(),model:None,effort:None,permission:Permission::Read,env:vec![],disabled_mcp:vec![],mcp:Default::default(),computer:None,acp};
-  let rows=probe(&cfg,Duration::from_secs(5)).unwrap();
+  let rows=probe(&cfg,PATIENT).unwrap();
   assert_eq!((rows.len(),rows[0].agent.as_str(),rows[0].id.as_str(),rows[0].program.as_deref()),(1,"mistral-vibe","spark",None));
   assert_eq!(rows[0].efforts,["low","high"]);
  }
@@ -186,6 +189,6 @@ mod tests{
   std::fs::write(&file,"#!/usr/bin/env python3\nimport sys,json\nfor line in sys.stdin:\n m=json.loads(line)\n assert m['type']=='control_request' and m['request']['subtype']=='list_models'\n print(json.dumps({'type':'control_response','response':{'subtype':'success','request_id':m['request_id'],'response':{'models':[{'value':'small','displayName':'Small'}]}}}),flush=True)\n").unwrap();
   std::fs::set_permissions(&file,std::fs::Permissions::from_mode(0o700)).unwrap();
   let cfg=Config{agent:Agent::Claude,program:file,cwd:dir.path().into(),model:None,effort:None,permission:Permission::Read,env:vec![],disabled_mcp:vec![],mcp:Default::default(),computer:None,acp:None};
-  assert_eq!(probe(&cfg,Duration::from_secs(2)).unwrap()[0].id,"small");
+  assert_eq!(probe(&cfg,PATIENT).unwrap()[0].id,"small");
  }
 }
