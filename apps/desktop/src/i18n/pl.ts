@@ -379,6 +379,7 @@ export const pl = {
   "opt.t.browser": "Przeglądarka i komputer",
   "opt.t.orchestration": "Orkiestracja",
   "opt.t.projects": "Projekty",
+  "opt.t.smooth": "Płynna praca",
   "opt.t.coffee": "Temperatura i kawa",
   "opt.t.updates": "Aktualizacje",
   "opt.t.privacy": "Prywatność i dane",

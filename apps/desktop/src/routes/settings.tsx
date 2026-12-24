@@ -48,10 +48,11 @@ import { LocalWorkerSection } from "./LocalWorkerSection";
 import { NoticesSection } from "./NoticesSection";
 import { WorktreeDiskSection } from "./WorktreeDiskSection";
 import { HeatSettings } from "@/components/HeatSettings";
+import { SmoothSettings } from "@/components/SmoothSettings";
 import { LiveLookPicker } from "@/components/LiveLookPicker";
 import { DictationSettingsCard } from "@/components/DictationSettingsCard";
 
-type Tab = "general" | "notices" | "dropdown" | "shortcuts" | "agents" | "chat" | "browser" | "orchestration" | "projects" | "coffee" | "updates" | "privacy";
+type Tab = "general" | "notices" | "dropdown" | "shortcuts" | "agents" | "chat" | "browser" | "orchestration" | "projects" | "smooth" | "coffee" | "updates" | "privacy";
 
 const GROUPS: { name: MessageKey; items: [Tab, string][] }[] = [
   { name: "opt.g.interface", items: [
@@ -66,6 +67,7 @@ const GROUPS: { name: MessageKey; items: [Tab, string][] }[] = [
     ["browser", "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20"],
     ["orchestration", "M9 3h6v5H9zM3 16h6v5H3zm12 0h6v5h-6zM12 8v4M6 16v-2h12v2"],
     ["projects", "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"],
+    ["smooth", "m12 14 4-4M3.34 19a10 10 0 1 1 17.32 0"],
     ["coffee", "M17 8h1a4 4 0 1 1 0 8h-1M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4zM6 2v2m4-2v2m4-2v2"],
   ] },
   { name: "opt.g.app", items: [
@@ -120,6 +122,7 @@ const TAB_KEYWORDS: Record<Tab, string> = {
   browser: "przeglądarka komputer sterowanie fn profil logowania ciasteczka cookies chrome brave browseros zgody macos dostępność nagrywanie ekranu monitorowanie wprowadzania pełny dostęp do dysku ekran na żywo browser computer control profiles logins permissions accessibility screen recording input monitoring full disk access live screen",
   orchestration: "orkiestracja mcp serwer worker limit",
   projects: "projekty start foldery autostart dysk zewnętrzny worktree wysuń miejsce disk",
+  smooth: "płynna praca kolejka kompilacje testy cargo rust limit moc pamięć obciążenie zacina wolno smooth work queue builds tests power memory",
   coffee: "kawa usypianie klapka bateria temperatura procesor przegrzanie wiatraki krzywa zwalnianie zatrzymanie panel kolory",
   updates: "aktualizacje wersja github",
   privacy: "prywatność dane blokada schowek",
@@ -193,7 +196,7 @@ export function SettingsView() {
       </aside>
       {tab === "general" ? <General lang={lang} windowTheme={windowTheme} term={term} /> : (
         <div className="opt-panel">
-          {tab === "browser" ? <BrowserComputerSection /> : tab === "notices" ? <NoticesSection /> : tab === "coffee" ? <HeatSettings /> : <OtherSections tab={tab} />}
+          {tab === "browser" ? <BrowserComputerSection /> : tab === "notices" ? <NoticesSection /> : tab === "smooth" ? <SmoothSettings /> : tab === "coffee" ? <HeatSettings /> : <OtherSections tab={tab} />}
           {tab === "chat" && <div className="page" style={{ paddingTop: 0 }}><VoiceAndDictationSettings /></div>}
           {tab === "agents" && <div className="page" style={{ paddingTop: 0 }}><LocalWorkerSection /></div>}
           {tab === "projects" && <div className="page" style={{ paddingTop: 0 }}><WorktreeDiskSection /></div>}

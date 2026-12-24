@@ -10,6 +10,8 @@ import { useTr } from "@/dc/useTr";
 import { AgentAvatar } from "./AgentAvatar";
 import { CpuChip } from "./CpuPanel";
 import { useThermal, useThermalNews } from "./thermalStatus";
+import { WorkChip } from "./WorkPanel";
+import { useWork } from "./workStatus";
 
 function segmentRoute(id: string): Screen | null {
   if (id.startsWith("usage-")) return "konta";
@@ -55,6 +57,7 @@ export function StatusBar({ coffee, locked }: { coffee: string; locked: boolean 
   const { data: docker } = useQuery({ queryKey: ["status-docker"], queryFn: api.dockerSnapshot, enabled, refetchInterval: 60_000, retry: false });
   const { data: thermal } = useThermal(awake);
   useThermalNews(awake ? thermal : null);
+  const { data: work } = useWork(enabled);
   // Also with the bar turned off: after an emergency stop this is where the work resumes.
   if (!enabled && !(awake && thermal?.halted)) return null;
   const parts = statusSegments({
@@ -66,7 +69,7 @@ export function StatusBar({ coffee, locked }: { coffee: string; locked: boolean 
     containers: docker?.groups.flatMap(g => g.containers).filter(c => c.state === "running").length ?? 0,
     downloaded: status?.downloaded ?? null,
   }, tr);
-  const heat = thermal && (thermal.celsius !== null || thermal.halted) ? <CpuChip status={thermal} /> : null;
+  const heat = work ? <WorkChip work={work} heat={thermal ?? null} /> : thermal && (thermal.celsius !== null || thermal.halted) ? <CpuChip status={thermal} /> : null;
 
   const usageParts = parts.filter(p => p.id.startsWith("usage-"));
   const rightParts = parts.filter(p => !p.id.startsWith("usage-"));

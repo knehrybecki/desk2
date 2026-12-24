@@ -32,6 +32,11 @@
 //! minute, so it does not flap), when slowing is turned off, and when desk
 //! quits. After a crash the next start puts them back.
 //!
+//! The person comes first
+//! - "I need the power" slows the sessions the same way for an hour, whatever the
+//!   temperature, and heavy work (builds, whole test suites) waits before it
+//!   starts: the queue in heavy/, which this guard keeps and tells what holds.
+//!
 //! Fans
 //! - Only when the user picked a mode with fans in Options (`Mode`): up to
 //!   four steps ("from 72°C, 70%"), each with its own threshold; `StepPolicy`
@@ -53,8 +58,9 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use crate::fans::{FanStatus, Fans};
+use crate::heavy::{Bell, Smooth, View, Work};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
@@ -786,6 +792,10 @@ struct Inner {
     marker: PathBuf,
     /// The first reading after start: put back what a crashed desk left slowed.
     first: bool,
+    /// The sessions are slowed now, for the heat or for the person.
+    slowing: bool,
+    /// Processes slowed now.
+    slowed: usize,
     /// desk is quitting: nothing more is slowed.
     stopped: bool,
 }
@@ -855,6 +865,11 @@ pub struct Guard {
     /// The classic desk is in charge.
     standby: AtomicBool,
     inner: Mutex<Inner>,
+    /// The queue of heavy work (heavy/). Locked after `inner`, never before it.
+    work: Mutex<Work>,
+    bell: Bell,
+    /// The sensor thread, to wake it before its time.
+    reader: OnceLock<std::thread::Thread>,
 }
 
 impl Guard {
@@ -896,9 +911,66 @@ impl Guard {
                 halt_roots: None,
                 marker: support_dir.join("desk2-halted-pids"),
                 first: true,
+                slowing: false,
+                slowed: 0,
                 stopped: false,
             }),
+            work: Mutex::new(Work::new(Smooth::default(), support_dir)),
+            bell: Bell::default(),
+            reader: OnceLock::new(),
         }
+    }
+
+    /// Options → Smooth work; those who wait hear of it at once.
+    pub fn set_smooth(&self, smooth: Smooth) {
+        self.work().configure(smooth);
+        self.wake();
+    }
+
+    /// "I need the power": the sessions are slowed and nothing heavy starts, for an hour or until it is turned off.
+    pub fn need_power(&self, on: bool) {
+        self.work().need_power(on);
+        self.wake();
+    }
+
+    fn work(&self) -> std::sync::MutexGuard<'_, Work> {
+        self.work.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn wake(&self) {
+        self.bell.ring();
+        if let Some(reader) = self.reader.get() {
+            reader.unpark();
+        }
+    }
+
+    /// Lets heavy work start or wait; says whether somebody waits. `roots`: the tiles and chats with their first process.
+    pub fn step_work(&self, roots: impl Fn() -> Vec<(String, u32)>) -> bool {
+        let (hot, stopped) = {
+            let g = self.inner.lock().unwrap();
+            (g.status.slowed || g.status.halted, g.stopped)
+        };
+        let mut work = self.work();
+        if !stopped {
+            work.step(hot, self.standby.load(Ordering::Relaxed), roots);
+        }
+        work.somebody_waits()
+    }
+
+    pub fn work_view(&self, fresh: bool, cpu: Option<f32>, roots: impl Fn() -> Vec<(String, u32)>) -> View {
+        let slowed = self.inner.lock().unwrap().slowed;
+        self.work().view(fresh, slowed, cpu, roots)
+    }
+
+    /// The thread of the queue (heavy/).
+    pub fn spawn_work(&self, step: impl FnMut() -> bool + Send + 'static) {
+        let folder = self.work().watched();
+        crate::heavy::spawn(&self.bell, move || folder, step);
+    }
+
+    /// The thread that reads the sensors, before its first reading.
+    pub fn read_by(&self, thread: std::thread::Thread) {
+        let _ = self.reader.set(thread);
     }
 
     pub fn configure(&self, mode: Mode, limit: u32, steps: Vec<Step>, down: StepDown) {
@@ -970,8 +1042,9 @@ impl Guard {
         let limit = mode.slow_limit(limit);
         let steps = if mode.uses_fans() { steps } else { Vec::new() };
         let now = Instant::now();
-        let was = g.status.slowed;
-        let slow = g.policy.step(celsius, pressure, limit, now);
+        let was = g.slowing;
+        let hot_now = g.policy.step(celsius, pressure, limit, now);
+        let slow = hot_now || (!standby && self.work().powered());
         let hot = hottest(r.celsius.into_iter().chain(r.cores));
         let halt = g.halt.step(hot, r.critical, emergency);
         // Only while the stop is on does the status show what it watches.
@@ -991,7 +1064,7 @@ impl Guard {
             fan_steps: steps,
             fan_step,
             fan_margin: down.margin,
-            slowed: slow,
+            slowed: hot_now,
             processes: 0,
             cannot_slow: g.status.cannot_slow.clone(),
             emergency,
@@ -1041,6 +1114,8 @@ impl Guard {
             g.thaw();
         }
         g.first &= standby;
+        g.slowing = slow;
+        g.slowed = next.processes;
         if next == g.status {
             return None;
         }
@@ -1052,13 +1127,14 @@ impl Guard {
     /// what the emergency stop froze runs again (nothing would be left to
     /// resume it), and the fans go back to auto.
     pub fn shutdown(&self, roots: &[u32]) {
+        self.work().end();
         let mut g = self.inner.lock().unwrap();
         g.stopped = true;
         g.fans.release();
         if !g.frozen.is_empty() {
             g.thaw();
         }
-        if g.status.slowed {
+        if g.slowing {
             let pids = descendants(roots, &os::processes());
             g.os.release(&pids);
         }
@@ -1081,8 +1157,8 @@ pub fn classic_runs() -> bool {
 
 /// Reads every 5 s on its own thread; `tick` gets desk's sensor, the CPU
 /// cores and the system's own "too hot" and "critical".
-pub fn spawn(mut tick: impl FnMut(Reading) + Send + 'static) {
-    std::thread::spawn(move || {
+pub fn spawn(mut tick: impl FnMut(Reading) + Send + 'static) -> std::thread::Thread {
+    let thread = std::thread::spawn(move || {
         let mut sensor = os::Sensor::new();
         loop {
             tick(Reading {
@@ -1091,9 +1167,11 @@ pub fn spawn(mut tick: impl FnMut(Reading) + Send + 'static) {
                 pressure: os::pressure(),
                 critical: os::critical(),
             });
-            std::thread::sleep(TICK);
+            // Or until the guard wakes it.
+            std::thread::park_timeout(TICK);
         }
     });
+    thread.thread().clone()
 }
 
 /// Whether the terminal takes keys one at a time (raw mode: a shell prompt,
@@ -2490,6 +2568,62 @@ mod tests {
         assert!(os::freeze(&[std::process::id(), 1, 0]).is_empty());
         let _ = child.kill();
         let _ = child.wait();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn needing_the_power_slows_a_cool_computer_and_ends_when_told() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut session = std::process::Command::new("sh").args(["-c", "sleep 600; true"]).spawn().unwrap();
+        let root = session.id();
+        let guard = Guard::new(Mode::Off, 75, Vec::new(), StepDown::default(), 0, dir.path());
+        let roots = || vec![("shop".to_string(), root)];
+        let tick = || guard.tick(Reading { celsius: Some(40.0), ..Default::default() }, || vec![root]);
+        // ps shows 4 for a process in the background, as in the test above.
+        let slow = |pid: u32| {
+            let out = std::process::Command::new("ps").args(["-o", "pri=", "-p", &pid.to_string()]).output().unwrap();
+            String::from_utf8_lossy(&out.stdout).trim() == "4"
+        };
+        let mut work = None;
+        for _ in 0..50 {
+            work = descendants(&[root], &os::processes()).into_iter().find(|&p| p != root);
+            if work.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let work = work.expect("sh started sleep");
+        tick();
+        assert_eq!(guard.work_view(false, None, roots).slowed, 0);
+        guard.need_power(true);
+        tick();
+        assert!(slow(work) && !slow(root));
+        let view = guard.work_view(false, None, roots);
+        assert!(view.slowed == 1 && view.power.is_some(), "{view:?}");
+        // Not for the heat: the bar must not say so.
+        assert!(!guard.status().slowed);
+        guard.need_power(false);
+        tick();
+        assert!(!slow(work));
+        // Turned off in Options it ends too, and the classic Desk rules alone.
+        guard.need_power(true);
+        guard.set_smooth(Smooth { on: false, ..Smooth::default() });
+        tick();
+        assert!(!slow(work));
+        guard.set_smooth(Smooth::default());
+        guard.need_power(true);
+        guard.stand_by(true);
+        tick();
+        assert!(!slow(work));
+        guard.stand_by(false);
+        tick();
+        assert!(slow(work));
+        // Quitting leaves nothing slow.
+        guard.shutdown(&[root]);
+        assert!(!slow(work));
+        session.kill().unwrap();
+        session.wait().unwrap();
+        signal(work, libc::SIGKILL);
     }
 
     #[cfg(unix)]

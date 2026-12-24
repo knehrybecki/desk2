@@ -57,6 +57,9 @@
 .se .se-branch{color:var(--fg-subtle);flex:none}
 .se .se-item-row .se-branch + .se-item{padding-left:4px}
 .se .se-helper{gap:6px;min-width:0;width:calc(100% - var(--space-4));margin-left:var(--space-4);padding-top:var(--space-1);padding-bottom:var(--space-0\.5);padding-right:var(--space-2);font-size:11px;text-align:left;border-radius:8px}
+/* Why a build or a test suite of the session does not run yet. */
+.se .pp-queue{align-items:flex-start;white-space:normal;line-height:16px;color:var(--fg)}
+.se .pp-queue .se-meta{flex:none;margin:0}
 .se .se-helper:hover{background:var(--hairline)}
 .se-helper-dialog{margin:auto;width:min(760px,92vw);max-height:80vh;display:flex;flex-direction:column;gap:12px;padding:20px;background:var(--elevated)}
 .se-helper-dialog::backdrop{background:color-mix(in srgb,var(--stage) 55%,transparent)}
@@ -78,6 +81,7 @@
 :is(.se,.dc-talk) .se-state[data-status=working] svg{color:var(--amber);animation:se-spin 1.1s linear infinite}
 :is(.se,.dc-talk) .se-state[data-status=idle] svg{color:var(--emerald)}
 :is(.se,.dc-talk) .se-state[data-status=waiting] svg{color:var(--amber);fill:currentColor}
+:is(.se,.dc-talk) .se-state[data-status=queued] svg{color:var(--fg-muted)}
 :is(.se,.dc-talk) .se-state[data-status=finished] svg{color:var(--emerald)}
 :is(.se,.dc-talk) .se-state[data-status=error] svg{color:var(--rose);fill:currentColor}
 @keyframes se-spin{to{transform:rotate(360deg)}}

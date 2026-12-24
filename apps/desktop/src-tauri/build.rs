@@ -221,6 +221,8 @@ const COMMANDS: &[&str] = &[
     "routing_save",
     "routing_status",
     "cpu_details",
+    "work_status",
+    "work_power",
     "thermal_status",
     "thermal_resume",
     "fans_info",
