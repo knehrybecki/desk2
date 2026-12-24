@@ -87,7 +87,7 @@ export function stackOf(view: NoticeView, folded: ReadonlySet<string>, narrow: b
 }
 
 /** Polish forms: 1, 2–4, the rest. */
-const form = (n: number) => (n === 1 ? 0 : n % 10 >= 2 && n % 10 <= 4 && !(n % 100 >= 12 && n % 100 <= 14) ? 1 : 2);
+export const form = (n: number) => (n === 1 ? 0 : n % 10 >= 2 && n % 10 <= 4 && !(n % 100 >= 12 && n % 100 <= 14) ? 1 : 2);
 export const moreText = (n: number, tr: Tr) => (form(n) === 1 ? tr("Jeszcze {n} czekają") : tr("Jeszcze {n} czeka")).replace("{n}", String(n));
 export const waitsForYou = (n: number, tr: Tr) =>
   (form(n) === 0 ? tr("Na Ciebie czeka {n} sprawa.") : form(n) === 1 ? tr("Na Ciebie czekają {n} sprawy.") : tr("Na Ciebie czeka {n} spraw.")).replace("{n}", String(n));

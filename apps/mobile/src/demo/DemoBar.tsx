@@ -15,7 +15,7 @@ export function DemoBar({ w, onExit, children }: { w: Words; onExit: () => void;
       <View style={{ height: insets.top }} />
       <View onLayout={({ nativeEvent }) => setHeight(nativeEvent.layout.height)} style={[s.bar, { paddingLeft: 18 + insets.left, paddingRight: 8 + insets.right }]}>
         <Icon d={ICON.eye} size={17} color={C.accent} />
-        <T one style={{ flex: 1, fontSize: 14 }}><T style={{ fontSize: 14, ...STRONG }}>{w.demo.name}</T>{` · ${w.demo.made}`}</T>
+        <T style={{ flex: 1, marginVertical: 6, fontSize: 14 }}><T style={{ fontSize: 14, ...STRONG }}>{w.demo.name}</T>{` · ${w.demo.made}`}</T>
         <Button kind="quiet" label={w.demo.exit} color={C.text} onPress={onExit} />
       </View>
       <Above.Provider value={insets.top + height}>

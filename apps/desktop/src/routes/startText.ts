@@ -1,0 +1,57 @@
+import { form } from "@/lib/notices";
+
+export type Tr = (text: string) => string;
+
+export const fill = (text: string, vars: Record<string, string | number>) => text.replace(/\{(\w+)\}/g, (hole, name: string) => String(vars[name] ?? hole));
+/** Polish has three forms: 1, 2–4, the rest. */
+const count = (n: number, forms: [string, string, string]) => fill(forms[form(n)], { n });
+
+/** "46 minut", "1 h 58 min". */
+export function durationText(ms: number, tr: Tr): string {
+  const min = Math.max(1, Math.round(ms / 60_000));
+  if (min >= 60) return fill(tr("{h} h {n} min"), { h: Math.floor(min / 60), n: min % 60 });
+  return count(min, [tr("{n} min"),tr("{n} minuty"), tr("{n} minut")]);
+}
+
+/** "25 minut temu". */
+export function agoText(ms: number, tr: Tr): string {
+  const min = Math.round(ms / 60_000);
+  if (min < 1) return tr("przed chwilą");
+  if (min < 60) return count(min, [tr("{n} minutę temu"), tr("{n} minuty temu"), tr("{n} minut temu")]);
+  const hours = Math.round(min / 60);
+  if (hours < 24) return count(hours, [tr("{n} godzinę temu"), tr("{n} godziny temu"), tr("{n} godzin temu")]);
+  return count(Math.round(hours / 24), [tr("wczoraj"), tr("{n} dni temu"), tr("{n} dni temu")]);
+}
+
+const midnight = (at: number) => new Date(at).setHours(0, 0, 0, 0);
+export const isToday = (at: number, now: number) => midnight(at) === midnight(now);
+export const clock = (at: number) => { const d = new Date(at); return `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`; };
+
+/** When a limit renews: "w piątek o 10:00". `at` in ms. */
+export function whenText(at: number, now: number, tr: Tr): string {
+  const days = Math.round((midnight(at) - midnight(now)) / 86_400_000);
+  const week = [tr("w niedzielę"), tr("w poniedziałek"), tr("we wtorek"), tr("w środę"), tr("w czwartek"), tr("w piątek"), tr("w sobotę")];
+  const date = new Date(at);
+  const day = days <= 0 ? tr("dzisiaj") : days === 1 ? tr("jutro") : days < 7 ? week[date.getDay()] : `${date.getDate()}.${String(date.getMonth() + 1).padStart(2, "0")}`;
+  return fill(tr("{day} o {time}"), { day, time: clock(at) });
+}
+
+/** The one line that says what matters now. `null`: nothing waits and nothing has stopped. */
+export function headline(waits: number, stopped: number, tr: Tr): string | null {
+  if (waits) return count(waits, [tr("{n} sprawa czeka na Ciebie"), tr("{n} sprawy czekają na Ciebie"), tr("{n} spraw czeka na Ciebie")]);
+  if (stopped) return count(stopped, [tr("{n} praca stanęła"), tr("{n} prace stanęły"), tr("{n} prac stanęło")]);
+  return null;
+}
+
+/** "4 sesje pracują, 1 praca stanęła, 3 prace są skończone." */
+export function summary(work: number, stopped: number, finished: number, tr: Tr): string {
+  const parts = [
+    work && count(work, [tr("{n} sesja pracuje"), tr("{n} sesje pracują"), tr("{n} sesji pracuje")]),
+    stopped && count(stopped, [tr("{n} praca stanęła"), tr("{n} prace stanęły"), tr("{n} prac stanęło")]),
+    finished && count(finished, [tr("{n} praca jest skończona"), tr("{n} prace są skończone"), tr("{n} prac jest skończonych")]),
+  ].filter(Boolean);
+  return parts.length ? `${parts.join(", ")}.` : tr("Nic teraz nie pracuje. Gdy agent będzie Cię potrzebował, zobaczysz to tutaj.");
+}
+
+/** The name goes before the line, the way one calls a person. */
+export const called = (name: string | undefined, line: string) => (name?.trim() ? `${name.trim()}, ${line}` : line[0].toUpperCase() + line.slice(1));

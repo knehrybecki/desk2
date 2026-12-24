@@ -14,7 +14,7 @@ vi.mock("@/dc/useTr", () => ({ useTr: () => (text: string) => text }));
 const run = vi.hoisted(() => vi.fn(async (_id: string) => {}));
 vi.mock("@/lib/api", () => ({ api: { automationsRunNow: run, automationsList: async () => [] } }));
 
-import { NoticeBox, StartNotices } from "./NoticeBox";
+import { NoticeBox } from "./NoticeBox";
 import { NoticeCards } from "./NoticeStack";
 
 let host: HTMLDivElement;
@@ -157,26 +157,14 @@ describe("the list under the bell", () => {
     expect(host.innerHTML).toBe("");
   });
   it("answers nothing for a moment after its requests have moved", async () => {
-    for (const list of [<NoticeBox locked={false} onSettings={settings} />, <StartNotices onSettings={settings} />]) {
-      const all = noticeFixture("#/?notices=all");
-      set(all, { boxOpen: true });
-      await show(list);
-      expect(button("Zezwól").disabled).toBe(true);
-      await act(async () => vi.advanceTimersByTime(800));
-      expect(button("Zezwól").disabled).toBe(false);
-      set({ ...all, rows: [{ ...all.rows.find((r) => r.id === "n1")!, id: "n0", request: "n0", at: 1 }, ...all.rows] }, { boxOpen: true });
-      await show(<div key="again" />);
-      await show(list);
-      expect(button("Zezwól").disabled).toBe(true);
-      await show(null);
-    }
-  });
-  it("is the same list on Start", async () => {
-    set(noticeFixture("#/?notices=all"));
-    await show(<StartNotices onSettings={settings} />);
-    expect(host.querySelectorAll(".ns")).toHaveLength(9);
-    set(noticeFixture("#/?notices=none"));
-    await show(<StartNotices onSettings={settings} />);
-    expect(host.textContent).toContain("Nic na Ciebie nie czeka.");
+    const all = noticeFixture("#/?notices=all");
+    set(all, { boxOpen: true });
+    await show(<NoticeBox locked={false} onSettings={settings} />);
+    expect(button("Zezwól").disabled).toBe(true);
+    await act(async () => vi.advanceTimersByTime(800));
+    expect(button("Zezwól").disabled).toBe(false);
+    set({ ...all, rows: [{ ...all.rows.find((r) => r.id === "n1")!, id: "n0", request: "n0", at: 1 }, ...all.rows] }, { boxOpen: true });
+    await show(<NoticeBox locked={false} onSettings={() => {}} />);
+    expect(button("Zezwól").disabled).toBe(true);
   });
 });

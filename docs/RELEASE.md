@@ -42,6 +42,8 @@ bash scripts/release-mobile.sh ios
 bash scripts/release-mobile.sh draft
 ```
 
+`android`, `play` i `testflight` (także z `-upload`) przed buildem sprawdzają, czy serwer przyjmuje zgłoszenia odpowiedzi AI. Bez wdrożonego `push-server` nie budują.
+
 Powstaje APK i niepodpisany plik IPA z sumami SHA-256 w **szkicu** wydania `mobile-vX.Y.Z`. Publikuje właściciel. Podpisanego IPA nie dodawaj: zawiera identyfikatory zarejestrowanych telefonów.
 Podpis Androida: `~/desk-android.p12` i hasło w pęku kluczy, wpisane raz przez `security add-generic-password -s desk-android -a desk -w`.
 Bez tego Maca to samo robi `.github/workflows/mobile-release.yml` po ręcznym „Run workflow”.
@@ -52,14 +54,84 @@ Wydanie na telefony jest zawsze oznaczone jako prerelease i tak ma zostać: aktu
 
 ### Test wewnętrzny w Google Play i TestFlight
 
+Po „wydaj” od właściciela jedno polecenie na sklep. Buduje plik, jeśli jeszcze go nie ma, sprawdza go i wysyła:
+
 ```bash
-bash scripts/release-mobile.sh play        # apps/mobile/build/store/desk-<wersja>-<numer>.aab
-bash scripts/release-mobile.sh testflight  # apps/mobile/build/store/desk-<wersja>-<numer>.ipa
+bash scripts/release-mobile.sh play-upload        # Google Play, test wewnętrzny
+bash scripts/release-mobile.sh testflight-upload  # App Store Connect
 ```
 
-Skrypt tylko buduje pliki. Do sklepu wgrywa je właściciel: AAB w Play Console → Testy → Test wewnętrzny, IPA programem Transporter.
+Osobno można zbudować pliki i zrobić próbę, która niczego nie wysyła:
+
+```bash
+bash scripts/release-mobile.sh play        # apps/mobile/build/store/desk-<wersja>-<numer>.aab
+bash scripts/release-mobile.sh play-upload --dry-run
+bash scripts/release-mobile.sh testflight  # …/desk-<wersja>-<numer>.xcarchive i .ipa
+bash scripts/release-mobile.sh testflight-upload --dry-run
+```
+
+Oba polecenia odmawiają, gdy:
+
+- worktree ma niezapisane zmiany albo plik powstał z innego commita,
+- identyfikator, wersja (`apps/mobile/app.json`), numer lub podpis w pliku się nie zgadza,
+- numer nie jest większy od ostatniego wysłanego. Zapis jest w `~/.desk-release/sent.json` na tym Macu. Google Play pytamy też o jego numery; Apple nie, więc po ręcznej wysyłce do Apple dopisz tam numer.
+
 Numer buildu to liczba commitów, bo sklep nie przyjmie drugi raz tego samego numeru. Przy drugim buildzie z tego samego commita ustaw większy `DESK_BUILD_NUMBER`.
+
+**Google Play:**
+
+- Potrzebuje klucza konta usługi (niżej). Skrypt zna tylko ścieżkę `internal`; test zamknięty i produkcja zostają w Play Console. W API ta ścieżka może nazywać się `qa`, skrypt bierze nazwę podaną przez Google.
+- Próba loguje się do Google, czyta numery i ścieżki przez pustą zmianę roboczą i od razu ją usuwa.
+- Gdy Google właśnie coś ocenia, skrypt przerywa wysyłkę, zamiast anulować tę ocenę.
+- Jeśli Google odpowie, że aplikacja jest jeszcze szkicem („draft app”), dodaj `--draft` i dokończ wydanie w Play Console → Test wewnętrzny.
+
+**Apple:**
+
+- Wysyła Xcode z zalogowanym kontem Apple, bez Transportera. Próba nie pyta Apple o nic.
+- Potem w App Store Connect: szyfrowanie, grupa testerów, „What to Test” i „Submit for Review”.
+- Archiwum `.xcarchive` zostaje w `build/store`. Usuń je, gdy wersja jest już u testerów, bo zajmuje dużo miejsca.
+
 Plików z `build/store` nie dodawaj do wydania na GitHubie. Aplikacja ze sklepu może mieć inny podpis niż APK z GitHuba, więc przejście między nimi wymaga odinstalowania i ponownego parowania.
+
+### Konto usługi Google (raz, robi właściciel)
+
+Konto usługi to osobny „użytkownik” dla skryptu. Dostaje prawo do jednej rzeczy: wysyłania wersji testowych Deska. Nie widzi finansów i nie może nic opublikować dla wszystkich. Aplikacja musi już być w Play Console z co najmniej jednym plikiem wgranym ręcznie.
+
+**1. Projekt i dostęp do API** ([console.cloud.google.com](https://console.cloud.google.com))
+
+1. Zaloguj się i utwórz nowy projekt, na przykład `desk-play`.
+2. W wyszukiwarce u góry wpisz **Google Play Android Developer API**, otwórz je i kliknij **Enable** (Włącz).
+
+**2. Konto i klucz**
+
+1. W tym samym projekcie otwórz **IAM & Admin → Service Accounts** i kliknij **Create service account**.
+2. Wpisz nazwę, na przykład `desk-upload`, i kliknij **Done**. Ról w Google Cloud nie dodawaj, nie są potrzebne.
+3. Skopiuj adres e-mail nowego konta (kończy się na `.iam.gserviceaccount.com`).
+4. Kliknij to konto, potem **Keys → Add key → Create new key → JSON → Create**. Pobierze się plik z kluczem. Działa jak hasło: nie wysyłaj go nikomu i nie wklejaj do rozmowy.
+
+Jeśli Google nie pozwala utworzyć klucza („disableServiceAccountKeyCreation”), blokuje to organizacja w Google Cloud. Wtedy najprościej założyć projekt z konta Google, które nie należy do organizacji.
+
+**3. Uprawnienia w Play Console** ([play.google.com/console](https://play.google.com/console))
+
+1. Otwórz **Użytkownicy i uprawnienia** (Users and permissions) i zaproś nowego użytkownika. Wklej skopiowany adres e-mail.
+2. W **Uprawnienia do aplikacji** (App permissions) dodaj tylko Deska i zaznacz tylko **Release apps to testing tracks** (publikowanie na ścieżkach testowych).
+3. **Uprawnienia do konta** (Account permissions) zostaw puste. Nie włączaj administratora ani „Release to production”.
+4. Kliknij **Invite user** (Zaproś użytkownika).
+
+**4. Klucz do pęku kluczy na Macu**
+
+W Terminalu, z nazwą pobranego pliku:
+
+```bash
+security add-generic-password -U -s desk-play -a desk -w "$(base64 -i ~/Downloads/NAZWA-PLIKU.json)"
+```
+
+Potem usuń pobrany plik i opróżnij Kosz. Gotowe: resztę sprawdzi `play-upload --dry-run`. Nowe uprawnienia mogą zacząć działać z opóźnieniem, więc przy odmowie spróbuj później.
+
+Zamiast pęku kluczy można wskazać plik poza repozytorium: `DESK_PLAY_KEY_FILE=/ścieżka/klucz.json`.
+Żeby odebrać dostęp, usuń klucz w Google Cloud (**Keys**) albo to konto w **Użytkownicy i uprawnienia**.
+
+Źródła: [Play Developer API](https://developers.google.com/android-publisher/getting_started), [uprawnienia w Play Console](https://support.google.com/googleplay/android-developer/answer/9844686), [klucze kont usługi](https://docs.cloud.google.com/iam/docs/keys-create-delete), sprawdzone 24.12.2026.
 
 ## Jednorazowa konfiguracja kluczy aktualizatora (Tauri updater)
 

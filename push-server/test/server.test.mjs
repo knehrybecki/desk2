@@ -224,7 +224,7 @@ test("refuses a report that is empty, too long or without its number", async () 
   }
 });
 
-test("one address sends at most 10 reports a minute, and all together 500 a day", async () => {
+test("one address sends at most 10 reports a minute and 50 a day, and does not take the place of others", async () => {
   // Not across the change of a minute.
   const left = 60000 - (Date.now() % 60000);
   if (left < 10000) await new Promise((done) => setTimeout(done, left + 100));
@@ -233,24 +233,48 @@ test("one address sends at most 10 reports a minute, and all together 500 a day"
   assert.equal(codes.filter((r) => r.code === "LIMIT").length, 2);
   const reports = await store();
   const id = randomUUID();
-  await reports.add(id, "x");
-  const more = await Promise.all(Array.from({ length: 500 }, () => reports.add(randomUUID(), "x")));
-  assert.ok(more.includes(false));
-  assert.equal((await report({ id: randomUUID(), text: "x" })).code, "LIMIT");
-  assert.equal((await report({ id, text: "again" })).code, "OK", "one that is already here can be sent again");
-  let count = 0;
-  for (let before; ;) {
-    const page = (await readAll({ before })).reports;
-    if (!page.length) break;
-    count += page.length;
-    before = page.at(-1).n;
-  }
-  assert.equal(count, 500);
+  await reports.add(id, "x", "10.7.0.1");
+  const more = await Promise.all(Array.from({ length: 60 }, () => reports.add(randomUUID(), "x", "10.7.0.1")));
+  assert.equal(more.filter(Boolean).length, 49, "also when they come at once");
+  assert.equal((await post("/v1/report", { id: randomUUID(), text: "x" }, "10.7.0.1")).code, "LIMIT");
+  assert.equal((await post("/v1/report", { id, text: "again" }, "10.7.0.1")).code, "OK", "one that is already here can be sent again");
+  assert.equal((await report({ id: randomUUID(), text: "x" })).code, "OK", "another address is not held up");
 });
 
-test("a report goes away by itself after 90 days", async () => {
+test("all addresses together send at most 2000 a day", async () => {
+  const reports = await store();
+  await report({ id: randomUUID(), text: "x" });
+  await reports.counted(1998);
+  const last = await Promise.all(Array.from({ length: 5 }, () => report({ id: randomUUID(), text: "x" })));
+  assert.deepEqual(last.map((r) => r.code).sort(), ["LIMIT", "LIMIT", "LIMIT", "OK", "OK"]);
+  await reports.clean(Math.floor(Date.now() / 1000) + 86400); // the next day
+  assert.equal((await report({ id: randomUUID(), text: "x" })).code, "OK");
+});
+
+test("the owner reads all pages, each report once", async () => {
+  const reports = await store();
+  const before = [];
+  const read = async (into) => {
+    for (let from; ;) {
+      const page = (await readAll({ before: from })).reports;
+      if (!page.length) return into;
+      into.push(...page.map((r) => r.n));
+      from = page.at(-1).n;
+    }
+  };
+  await read(before);
+  await Promise.all(Array.from({ length: 230 }, (_, n) => reports.add(randomUUID(), "x", `reader-${n}`)));
+  const all = await read([]);
+  assert.equal(all.length, before.length + 230);
+  assert.equal(new Set(all).size, all.length);
+});
+
+test("a report goes away by itself after 90 days, and the counters of addresses after a day", async () => {
   const reports = await store();
   const day = 86400, now = Math.floor(Date.now() / 1000);
+  assert.ok((await reports.counted()) > 0);
+  await reports.clean(now + day);
+  assert.equal(await reports.counted(), 0);
   await reports.clean(now + 89 * day);
   assert.ok((await readAll()).reports.length > 0);
   await reports.clean(now + 90 * day + 60); // what the alarm does

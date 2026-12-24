@@ -20,7 +20,10 @@ const MAX_BODY = 2048;
 /** The text of a report: at most 4000 characters of an answer, 500 of the user and a few lines around them. */
 const MAX_REPORT = 6000;
 const MAX_REPORT_BODY = 32 * 1024;
-const REPORTS_PER_DAY = 500;
+/** From one address, so that one sender cannot take the place of the others. */
+const REPORTS_PER_ORIGIN = 50;
+/** From everyone: it only keeps the storage from filling up. */
+const REPORTS_PER_DAY = 2000;
 /** The privacy policy of the app promises this. */
 const KEEP_REPORT = 90 * DAY;
 const REPORTS_PAGE = 200;
@@ -101,16 +104,51 @@ export class Reports extends DurableObject {
     super(ctx, env);
     this.#sql.exec("CREATE TABLE IF NOT EXISTS report (n INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, at INTEGER NOT NULL, text TEXT NOT NULL)");
     this.#sql.exec("CREATE INDEX IF NOT EXISTS report_at ON report (at)");
+    // How many reports each address sent today, apart from the reports. Only digests with a salt of the day, gone after it.
+    this.#sql.exec("CREATE TABLE IF NOT EXISTS today (day INTEGER PRIMARY KEY, salt TEXT NOT NULL, sent INTEGER NOT NULL DEFAULT 0)");
+    this.#sql.exec("CREATE TABLE IF NOT EXISTS origin (who TEXT PRIMARY KEY, sent INTEGER NOT NULL)");
   }
 
   /** The same `id` again is the same report, sent once more because its answer got lost. False: too many today. */
-  async add(id, text) {
+  async add(id, text, from) {
     const now = seconds();
+    // The only wait before the end: what is counted below cannot change halfway.
+    const who = await digest(`${this.#salt(Math.floor(now / DAY))}|${from}`);
     const known = this.#sql.exec("SELECT n FROM report WHERE id = ?", id).toArray().length > 0;
-    if (!known && this.#sql.exec("SELECT count(*) AS n FROM report WHERE at > ?", now - DAY).one().n >= REPORTS_PER_DAY) return false;
+    if (!known) {
+      const sent = this.#sql.exec("SELECT sent FROM origin WHERE who = ?", who).toArray()[0]?.sent ?? 0;
+      if (sent >= REPORTS_PER_ORIGIN) return false;
+      if (this.#sql.exec("UPDATE today SET sent = sent + 1 WHERE sent < ?", REPORTS_PER_DAY).rowsWritten === 0) {
+        console.error(JSON.stringify({ event: "reports_full" }));
+        return false;
+      }
+      this.#sql.exec("INSERT INTO origin (who, sent) VALUES (?, 1) ON CONFLICT (who) DO UPDATE SET sent = sent + 1", who);
+    }
     this.#sql.exec("INSERT INTO report (id, at, text) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET text = excluded.text", id, now, text);
-    if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm((now + KEEP_REPORT) * 1000);
+    await this.#wake();
     return true;
+  }
+
+  #salt(day) {
+    const [today] = this.#sql.exec("SELECT salt FROM today WHERE day = ?", day).toArray();
+    if (today) return today.salt;
+    this.#forgetOrigins();
+    const salt = crypto.randomUUID();
+    this.#sql.exec("INSERT INTO today (day, salt) VALUES (?, ?)", day, salt);
+    return salt;
+  }
+
+  #forgetOrigins() {
+    this.#sql.exec("DELETE FROM today");
+    this.#sql.exec("DELETE FROM origin");
+  }
+
+  /** At the end of the day of the counters, or when the oldest report is due, whichever comes first. */
+  async #wake() {
+    const { day } = this.#sql.exec("SELECT max(day) AS day FROM today").one();
+    const { oldest } = this.#sql.exec("SELECT min(at) AS oldest FROM report").one();
+    const due = [day === null ? Infinity : (day + 1) * DAY, oldest === null ? Infinity : oldest + KEEP_REPORT];
+    if (Number.isFinite(Math.min(...due))) await this.ctx.storage.setAlarm(Math.min(...due) * 1000);
   }
 
   /** The newest first, a page at a time. */
@@ -124,8 +162,14 @@ export class Reports extends DurableObject {
 
   async clean(now) {
     this.#sql.exec("DELETE FROM report WHERE at <= ?", now - KEEP_REPORT);
-    const { oldest } = this.#sql.exec("SELECT min(at) AS oldest FROM report").one();
-    if (oldest !== null) await this.ctx.storage.setAlarm((oldest + KEEP_REPORT) * 1000);
+    if (this.#sql.exec("SELECT day FROM today WHERE day < ?", Math.floor(now / DAY)).toArray().length) this.#forgetOrigins();
+    await this.#wake();
+  }
+
+  /** For the tests: how many addresses are counted now, and a day that already had `sent` reports. */
+  counted(sent) {
+    if (sent !== undefined) this.#sql.exec("UPDATE today SET sent = ?", sent);
+    return this.#sql.exec("SELECT count(*) AS n FROM origin").one().n;
   }
 }
 
@@ -187,10 +231,10 @@ async function send(env, body) {
 
 const reports = (env) => env.REPORTS.getByName("all");
 
-async function report(env, { id, text }) {
+async function report(env, { id, text }, from) {
   const good = typeof id === "string" && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id) && typeof text === "string" && text.trim() && text.length <= MAX_REPORT;
   if (!good) return answer(400, "BAD_REQUEST");
-  return (await reports(env).add(id.toLowerCase(), text)) ? answer(200, "OK") : answer(429, "LIMIT");
+  return (await reports(env).add(id.toLowerCase(), text, from)) ? answer(200, "OK") : answer(429, "LIMIT");
 }
 
 /** For the owner of the server only: `reports.mjs`. */
@@ -217,10 +261,11 @@ export default {
     if (request.method !== "POST") return answer(405, "METHOD");
     const [run, limit, max] = ROUTES[path];
     try {
-      const { success } = await env[limit].limit({ key: origin(request.headers.get("cf-connecting-ip")) });
+      const from = origin(request.headers.get("cf-connecting-ip"));
+      const { success } = await env[limit].limit({ key: from });
       if (!success) return answer(429, "LIMIT");
       const body = await read(request, max);
-      return body ? await run(env, body) : answer(400, "BAD_REQUEST");
+      return body ? await run(env, body, from) : answer(400, "BAD_REQUEST");
     } catch (e) {
       console.error(JSON.stringify({ event: "error", path, error: String(e).slice(0, 200) }));
       return answer(500, "ERROR");

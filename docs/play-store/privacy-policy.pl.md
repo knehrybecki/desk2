@@ -14,7 +14,7 @@ Kontakt w sprawach prywatności: [E-MAIL KONTAKTOWY]
 ## 2. Najważniejsze
 
 - Aplikacja nie wymaga konta i nie ma reklam.
-- Rozmowy, pliki i obraz ekranu przechodzą między Twoim telefonem a Twoim komputerem w szyfrowanym połączeniu. Nie trafiają na nasze serwery.
+- Rozmowy, pliki i obraz ekranu przechodzą między Twoim telefonem a Twoim komputerem w szyfrowanym połączeniu. Nie trafiają na nasze serwery. Wyjątkiem jest odpowiedź AI, którą sam zgłosisz (punkt 5).
 - Agenci AI działają na Twoim komputerze. To komputer wysyła treść rozmów do usług AI, które tam wybierzesz.
 - Z danych technicznych korzystają też dostawcy opisani w punkcie 5.
 
@@ -33,6 +33,8 @@ Kontakt w sprawach prywatności: [E-MAIL KONTAKTOWY]
 **Blokada telefonu.** Przed odblokowaniem komputera i przy odrzucaniu prośby z powiadomienia telefon sprawdza, że to Ty. Robi to system telefonu. Aplikacja dostaje tylko wynik, bez odcisku palca, obrazu twarzy i kodu.
 
 **Hasło do komputera.** Jeśli odblokowujesz komputer z telefonu, hasło idzie szyfrowanym połączeniem. Aplikacja go nie zapisuje.
+
+**Przykład bez komputera.** Możesz obejrzeć aplikację na zmyślonych danych. Przykład działa tylko na telefonie: nie łączy się z siecią i nie zapisuje tego, co w nim zrobisz. Jeśli zmienisz w nim język lub motyw, ustawienie zostaje w aplikacji.
 
 ## 4. Co jest zapisane na telefonie
 
@@ -58,7 +60,9 @@ Te dane są zaszyfrowane kluczem z systemowego magazynu Androida i nie wchodzą 
 
 **Usługi AI.** Treść, którą wysyłasz agentom, Twój komputer przekazuje usługom AI skonfigurowanym w Desku. Obowiązują zasady tych usług.
 
-**iPhone.** Powiadomienia mogą przechodzić przez nasz serwer i Apple. Serwer przekazuje adres telefonu nadany przez Apple, rodzaj zdarzenia i język, bez treści rozmów. Zapisuje skróty SHA-256 adresu i kluczy, liczniki oraz datę ostatniego użycia, i usuwa je po 180 dniach bez użycia. Dostawca serwera, Cloudflare, przez kilka dni przechowuje dzienniki zapytań z adresami IP. Android nie korzysta z tego serwera.
+**Zgłoszenie odpowiedzi AI.** Gdy zgłosisz odpowiedź, na nasz serwer trafiają: powód, Twój opis, nazwa agenta i modelu, wersja aplikacji i system telefonu oraz treść odpowiedzi, jeśli jej nie wyłączysz. Przed wysłaniem widzisz cały tekst i bez Twojego potwierdzenia nic nie wychodzi. Dołączamy tylko losowy numer zgłoszenia, żeby nie zapisać go dwa razy, bez identyfikatora telefonu. Zgłoszenia czytamy, żeby sprawdzić i ograniczać niewłaściwe odpowiedzi. Aby nikt nie zablokował zgłaszania innym, serwer liczy zgłoszenia z jednego adresu IP. Trzyma tylko skrót tego adresu, osobno od zgłoszeń, i usuwa go po końcu doby. Dostawca serwera, Cloudflare, przez kilka dni przechowuje dzienniki zapytań z adresami IP.
+
+**iPhone.** Powiadomienia mogą przechodzić przez nasz serwer i Apple. Serwer przekazuje adres telefonu nadany przez Apple, rodzaj zdarzenia i język, bez treści rozmów. Zapisuje skróty SHA-256 adresu i kluczy, liczniki oraz datę ostatniego użycia, i usuwa je po 180 dniach bez użycia. Dostawca serwera, Cloudflare, przez kilka dni przechowuje dzienniki zapytań z adresami IP. Android używa tego serwera tylko do zgłoszeń odpowiedzi AI.
 
 Nie sprzedajemy danych.
 
@@ -66,7 +70,7 @@ Nie sprzedajemy danych.
 
 Dane przetwarzamy, żeby aplikacja działała tak, jak tego oczekujesz, a dane serwera powiadomień także po to, by chronić go przed nadużyciami. Podstawa prawna: [DO UZUPEŁNIENIA PRZEZ PRAWNIKA, np. art. 6 ust. 1 lit. b i f RODO].
 
-Nie przechowujemy treści Twoich rozmów. Dane na telefonie i komputerze kontrolujesz sam. Dostawcy z punktu 5 stosują własne okresy przechowywania i mogą działać poza Europejskim Obszarem Gospodarczym.
+Nie przechowujemy treści Twoich rozmów poza odpowiedziami, które sam zgłosisz. Zgłoszenia usuwamy po 90 dniach. Dane na telefonie i komputerze kontrolujesz sam. Dostawcy z punktu 5 stosują własne okresy przechowywania i mogą działać poza Europejskim Obszarem Gospodarczym.
 
 ## 7. Jak usunąć dane i cofnąć dostęp
 
@@ -88,17 +92,3 @@ Aplikacja jest przeznaczona dla osób dorosłych.
 ## 10. Zmiany
 
 Nową wersję polityki opublikujemy na tej stronie z nową datą.
-
----
-
-> **Po zbudowaniu.** Poniższych zdań nie ma jeszcze w polityce, bo wersja 2.0.10 nie ma tych funkcji. Wstaw je we wskazane miejsca dopiero razem z wersją, która ma tryb pokazowy i zgłaszanie, a tę część usuń. Zdania o zgłoszeniach zakładają wariant A (serwer Deska, 90 dni); przy innym wyborze trzeba je zmienić.
->
-> **Do punktu 2, po zdaniu o rozmowach i plikach.** Wyjątkiem jest odpowiedź AI, którą sam zgłosisz (punkt 5).
->
-> **Do punktu 3, nowy akapit.** **Przykład bez komputera.** Możesz obejrzeć aplikację na zmyślonych danych. Przykład działa tylko na telefonie: nie łączy się z siecią i nie zapisuje tego, co w nim zrobisz. Jeśli zmienisz w nim język lub motyw, ustawienie zostaje w aplikacji.
->
-> **Do punktu 5, nowy akapit.** **Zgłoszenie odpowiedzi AI.** Gdy zgłosisz odpowiedź, na nasz serwer trafiają: powód, Twój opis, nazwa agenta i modelu, wersja aplikacji i system telefonu oraz treść odpowiedzi, jeśli jej nie wyłączysz. Przed wysłaniem widzisz cały tekst i bez Twojego potwierdzenia nic nie wychodzi. Zgłoszenia czytamy, żeby sprawdzić i ograniczać niewłaściwe odpowiedzi. Nie dołączamy identyfikatora telefonu. Dostawca serwera, Cloudflare, przez kilka dni przechowuje dzienniki zapytań z adresami IP.
->
-> **W punkcie 5, akapit „iPhone”.** Ostatnie zdanie zmień na: Android używa tego serwera tylko do zgłoszeń odpowiedzi AI.
->
-> **Do punktu 6, zamiast „Nie przechowujemy treści Twoich rozmów”.** Nie przechowujemy treści Twoich rozmów poza odpowiedziami, które sam zgłosisz. Zgłoszenia usuwamy po 90 dniach.

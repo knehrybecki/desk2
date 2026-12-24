@@ -89,8 +89,9 @@ Test wewnętrzny nie wymaga tego formularza. Test zamknięty wymaga.
 | Identyfikatory urządzenia lub inne | tak | tak | działanie aplikacji, statystyki | tak | losowy identyfikator w sieci n0; identyfikator instalacji w ML Kit |
 | Informacje o aplikacji → Diagnostyka | tak | nie | statystyki | tak | ML Kit zbiera model telefonu, wydajność i błędy |
 | Dźwięk → Nagrania głosu | tak | nie | działanie aplikacji | nie, opcjonalne | usługa mowy w telefonie może wysłać dźwięk swojemu dostawcy |
+| Aktywność w aplikacji → Inne treści użytkownika | tak | nie | działanie aplikacji, bezpieczeństwo | nie, opcjonalne | zgłoszona odpowiedź AI i opis, na serwerze Deska przez 90 dni |
 
-Przy pytaniu, czy dane są przetwarzane tylko chwilowo, odpowiedz **Nie** we wszystkich trzech. Nie znamy czasu przechowywania u dostawców.
+Przy pytaniu, czy dane są przetwarzane tylko chwilowo, odpowiedz **Nie** we wszystkich czterech. Nie znamy czasu przechowywania u dostawców, a zgłoszenia leżą 90 dni.
 
 To ostrożna wersja. „Udostępniane” przy identyfikatorach można zmienić na „nie”, jeśli n0 okaże się usługodawcą działającym na Twoje zlecenie. Dźwięk przechodzi przez usługę systemową, a nie przez kod Deska, ale lepiej go zgłosić niż pominąć.
 
@@ -100,9 +101,7 @@ Wiadomości, zdjęcia, pliki i obraz ekranu idą zaszyfrowane między telefonem 
 
 Formularz obejmuje tylko Androida, więc serwer powiadomień dla iPhone’a się nie liczy.
 
-### Po zbudowaniu zgłaszania
-
-Gdy zgłoszenia zaczną trafiać na serwer Deska, zaznacz dodatkowo **Aktywność w aplikacji → Inne treści użytkownika**: zbierane tak, udostępniane nie, opcjonalne, cel: działanie aplikacji oraz bezpieczeństwo. Dane nie są przetwarzane tylko chwilowo, bo leżą 90 dni. Tryb pokazowy niczego tu nie zmienia: nie wysyła danych.
+Tryb pokazowy niczego tu nie zmienia: nie wysyła danych. Dla pliku 364, który nie ma zgłaszania, pomiń wiersz „Inne treści użytkownika”.
 
 ## 3. Pozostała „Treść aplikacji”
 
@@ -125,15 +124,11 @@ Kategoria: narzędzie, produktywność lub inne. Odpowiedz **Nie** na pytania o 
 
 ## 4. Dostęp dla recenzenta
 
-Bez sparowanego komputera widać tylko ekran łączenia. Google wymaga dostępu, który działa zawsze, wielokrotnie i z każdego miejsca. Kod parowania Deska jest jednorazowy i ważny 5 minut, więc **dziś nie da się tego wymogu spełnić samym opisem**.
-
-1. **Zalecane: tryb pokazowy w aplikacji.** Przycisk na ekranie łączenia otwiera przykładowe sesje, zgody i boty bez komputera. Wymaga zmiany w kodzie i nowego pliku `.aab`.
-2. **Bez zmiany aplikacji: osobny komputer pokazowy.** Stale włączony, z przykładowym projektem i bez prywatnych danych, a do tego stała strona, która zawsze pokazuje świeży kod QR. Takiej strony nie ma, trzeba by ją zrobić. Recenzent dostaje pełną kontrolę nad tym komputerem.
-3. **Tylko film i opis.** Najszybsze, ale nie spełnia wymogu. Duże ryzyko odrzucenia.
+Google wymaga dostępu, który działa zawsze, wielokrotnie i z każdego miejsca, a kod parowania Deska jest jednorazowy i ważny 5 minut. Dlatego aplikacja ma tryb pokazowy: przycisk na ekranie łączenia otwiera przykładowe sesje, zgody i boty bez komputera. Plik 364 jeszcze go nie ma, więc do testu zamkniętego wgraj nowszy.
 
 Nigdy nie podawaj recenzentowi kodu do własnego komputera.
 
-Tekst dla recenzenta przy wariancie 1. Użyj go dopiero, gdy tryb pokazowy powstanie:
+Tekst dla recenzenta:
 
 ```text
 Desk is a companion app for the Desk program on the user's own computer. There are no accounts, user names or passwords. Normally the user pairs the phone by scanning a one-time QR code shown on their computer.
@@ -148,27 +143,13 @@ To review the app without a computer:
 Video of the app paired with a real computer: [LINK]
 ```
 
-Tekst przy wariancie 2:
-
-```text
-Desk is a companion app for the Desk program on the user's own computer. There are no accounts, user names or passwords. The phone is paired by scanning a one-time QR code.
-
-We keep a demo computer running for the review:
-1. Open this page on another screen: [STATIC LINK]. It always shows a fresh QR code.
-2. In the app tap the button that scans the code, allow the camera and scan it.
-3. Confirm the connection. The demo computer contains only sample data.
-
-If the code has expired, reload the page.
-Video of the whole process: [LINK]
-```
-
 ## 5. Zasada o treściach tworzonych przez AI
 
-Google wymaga, żeby aplikacja z rozmową z AI miała w środku zgłaszanie obraźliwych treści, bez wychodzenia z niej. Desk 2.0.10 tego nie ma. Można argumentować, że to pilot do programów na własnym komputerze, ale rozmowa z AI jest tu główną funkcją. Ryzyko odrzucenia jest **duże**.
+Google wymaga, żeby aplikacja z rozmową z AI miała w środku zgłaszanie obraźliwych treści, bez wychodzenia z niej. Desk 2.0.10 (plik 364) tego nie ma, następna wersja ma.
 
 Dosłownie: aplikacje „must contain in-app user reporting or flagging features that allow users to report or flag offensive content to developers without needing to exit the app”. Otwarcie poczty wyprowadza z aplikacji, więc nie wystarczy. Google nie narzuca, dokąd trafia zgłoszenie.
 
-Rozwiązanie z makiety: „Zgłoś” pod każdą odpowiedzią, podgląd całego tekstu i wysłanie na serwer Deska. Warianty i zalecenie są w [plan-budowy.md](plan-budowy.md#3-zgłaszanie-odpowiedzi-ai).
+Tak to działa: „Zgłoś” pod każdą odpowiedzią, podgląd całego tekstu i wysłanie na serwer Deska. Szczegóły są w [plan-budowy.md](plan-budowy.md#3-zgłaszanie-odpowiedzi-ai).
 
 ## Źródła
 

@@ -70,22 +70,3 @@ export function NoticeBox({ locked, onSettings }: { locked: boolean; onSettings:
     </>
   );
 }
-
-/** The same list on Start. */
-export function StartNotices({ onSettings }: { onSettings: () => void }) {
-  const tr = useTr();
-  const { parts } = useNotices();
-  const ready = useSettled(parts.waiting);
-  return (
-    <section className="landing-card ns-start" aria-label={tr("Czeka na Ciebie")}>
-      <div className="ns-title"><h3>{tr("Czeka na Ciebie")}</h3>{parts.waiting.length > 0 && <span className="mono muted">{parts.waiting.length}</span>}</div>
-      {parts.waiting.length ? parts.waiting.map((n) => <NoticeRow key={n.id} n={n} ready={ready} onSettings={onSettings} />) : <p className="muted">{tr("Nic na Ciebie nie czeka.")}</p>}
-      {parts.finished.length > 0 && (
-        <>
-          <div className="ns-title"><h3>{tr("Skończone")}</h3><span className="mono muted">{parts.finished.length}</span></div>
-          {parts.finished.map((n) => <NoticeRow key={n.id} n={n} ready onSettings={onSettings} />)}
-        </>
-      )}
-    </section>
-  );
-}

@@ -9,21 +9,20 @@ Szkice do wydania aplikacji na Androida, wersja 2.0.10. Nic z tego katalogu nie 
 | [privacy-policy.pl.md](privacy-policy.pl.md), [privacy-policy.en.md](privacy-policy.en.md) | polityka prywatności |
 | [declarations.md](declarations.md) | uprawnienia, bezpieczeństwo danych, dostęp dla recenzenta |
 | [graphics.md](graphics.md) | lista grafik i wymiary |
-| [plan-budowy.md](plan-budowy.md) | plan zmian przed testem zamkniętym i opis zużycia baterii |
+| [plan-budowy.md](plan-budowy.md) | jak działają przykład, polityka i zgłaszanie; opis zużycia baterii |
 | [evidence.md](evidence.md) | dowody z kodu i otwarte pytania |
 
 ## Co może zablokować przyjęcie
 
-Test wewnętrzny można zacząć od razu: Google zwykle nie sprawdza go według pełnych zasad. Punkty 1–4 trzeba załatwić przed testem zamkniętym.
+Test wewnętrzny można zacząć od razu plikiem 364: Google zwykle nie sprawdza go według pełnych zasad. Test zamknięty wymaga nowego pliku i tych punktów:
 
-1. **Recenzent nie ma jak wejść do aplikacji.** Kod parowania jest jednorazowy i ważny 5 minut, a Google chce dostępu działającego zawsze. Zalecany jest tryb pokazowy.
-2. **Brak linku do polityki prywatności w aplikacji.** Google wymaga go w sklepie i w samej aplikacji.
-3. **Brak zgłaszania treści AI.** Google wymaga tej funkcji w aplikacjach z rozmową z AI.
-4. **Stałe połączenie w tle.** Typ usługi tylko częściowo pasuje do opisu Google, a użytkownik może ją zatrzymać dopiero przez „Rozłącz”. Potrzebny jest też film.
+1. **Polityka prywatności musi być w internecie**, po polsku pod `https://hejdesk.pages.dev/prywatnosc/` i po angielsku pod `https://hejdesk.pages.dev/en/privacy/`. Tam prowadzą linki w aplikacji. Inny adres wpisuje się w `apps/mobile/src/privacyPolicy.ts`.
+2. **Serwer musi przyjmować zgłoszenia odpowiedzi AI**, czyli trzeba go wdrożyć według [push-server/README.md](../../push-server/README.md).
+3. **Stałe połączenie w tle.** Typ usługi tylko częściowo pasuje do opisu Google, a użytkownik może ją zatrzymać dopiero przez „Rozłącz”. Potrzebny jest też film. Można najpierw spróbować obronić to opisem i filmem, ale lepiej dodać możliwość zatrzymania usługi.
 
-Punkty 1–3 wymagają zmian w kodzie i nowego pliku `.aab`. Makieta czeka na akceptację właściciela, a plan jest w [plan-budowy.md](plan-budowy.md). Punkt 4 można najpierw spróbować obronić opisem i filmem, ale lepiej dodać możliwość zatrzymania usługi.
+`bash scripts/release-mobile.sh play` sprawdza punkty 1 i 2 na początku i bez nich nie buduje pliku.
 
-**Zrobione w kodzie:** niepotrzebne uprawnienie `SYSTEM_ALERT_WINDOW` jest usunięte i zniknie w następnym pliku. Pilnują tego test i skrypt wydania. Plik 364 opisany niżej jeszcze je ma.
+**Zrobione w kodzie, wejdzie do następnego pliku:** przykład bez komputera dla recenzenta, linki do polityki prywatności, zgłaszanie odpowiedzi AI i usunięcie uprawnienia `SYSTEM_ALERT_WINDOW`. Plik 364 opisany niżej tego nie ma.
 
 Mniej pilne: pełny ekran przy połączeniach i zużycie baterii. Szczegóły są w [declarations.md](declarations.md).
 
@@ -31,7 +30,7 @@ Mniej pilne: pełny ekran przy połączeniach i zużycie baterii. Szczegóły s�
 
 - nazwa i adres administratora danych, e-mail kontaktowy i data w polityce prywatności,
 - podstawa prawna, najlepiej po rozmowie z prawnikiem,
-- adres opublikowanej strony z polityką,
+- publikacja obu stron z polityką i wdrożenie serwera ze zgłoszeniami,
 - grafika główna, ikona 512 × 512 i co najmniej 2 zrzuty z telefonu,
 - film pokazujący działanie usługi w tle,
 - adres Grupy Google i adres do opinii testerów.

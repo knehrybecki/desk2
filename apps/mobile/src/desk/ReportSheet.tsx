@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Platform, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Platform, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
 import build from '../../app.json';
 import { MAX_NOTE, REASONS, reportText, type Answer, type Reason } from './reportText';
 import { Button, C, FIELD, MEDIUM, Option, Sheet, SwitchRow, T, themed } from './ui';
@@ -19,6 +19,8 @@ export function ReportSheet({ w, answer, send, onSent, onClose }: {
   const [include, setInclude] = useState(true);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  // Side by side, or one under the other when large letters need the room.
+  const half = { flex: 1, minWidth: 110 * useWindowDimensions().fontScale };
 
   if (step === 'sent') {
     return (
@@ -53,8 +55,8 @@ export function ReportSheet({ w, answer, send, onSent, onClose }: {
         <T look="sm" muted style={{ marginTop: 10 }}>{r.checkNote}</T>
         {failed ? <T accessibilityRole="alert" color={C.minus} style={{ marginTop: 10, fontSize: 14, lineHeight: 19 }}>{r.failed}</T> : null}
         <View style={s.two}>
-          <Button label={r.fix} disabled={busy} onPress={() => { setFailed(false); setStep('why'); }} style={{ flex: 1 }} />
-          <Button kind="main" label={busy ? w.sending : failed ? r.again : r.send} disabled={busy} onPress={() => { void go(); }} style={{ flex: 1 }} />
+          <Button wrap label={r.fix} disabled={busy} onPress={() => { setFailed(false); setStep('why'); }} style={half} />
+          <Button wrap kind="main" label={busy ? w.sending : failed ? r.again : r.send} disabled={busy} onPress={() => { void go(); }} style={half} />
         </View>
       </Sheet>
     );
@@ -77,6 +79,6 @@ export function ReportSheet({ w, answer, send, onSent, onClose }: {
 
 const s = themed(() => StyleSheet.create({
   wide: { marginTop: 14 },
-  two: { flexDirection: 'row', gap: 8, marginTop: 14 },
+  two: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 14 },
   text: { maxHeight: 300, flexGrow: 0, borderRadius: 10, borderWidth: 1, borderColor: C.line, backgroundColor: C.canvas },
 }));
