@@ -9,7 +9,7 @@ import { AgentAvatar } from "@/components/AgentAvatar";
 import { ModelPicker } from "./ModelPicker";
 import { api, isTauriRuntime } from "@/lib/api";
 import { chooseAuto, routedModel, agentLabel, type SelectedModel } from "@/lib/chatChoices";
-import { isGenericAcp, supportsTileChat } from "@/lib/tileChat";
+import { hasAcpModes, isGenericAcp, supportsTileChat } from "@/lib/tileChat";
 import { agentBadge, autoCandidates, launchableAgents, viewFor } from "@/lib/agentCatalog";
 import "./rich-chat.css";
 
@@ -44,7 +44,7 @@ export function orderedAgents(agents: AgentInfo[], last: string) {
   return launchableAgents(agents).sort((a, b) => Number(b.id === last) - Number(a.id === last));
 }
 
-const AVATAR_AGENTS = new Set(["claude", "codex", "gemini", "opencode", "grok"]);
+const AVATAR_AGENTS = new Set(["claude", "codex", "gemini", "opencode", "grok", "mistral-vibe"]);
 
 function AgentIcon({ a }: { a: AgentInfo }) {
   if (AVATAR_AGENTS.has(a.id)) {
@@ -357,7 +357,7 @@ export function ChatLauncher({
           </div>
         </div>
 
-        {supportsTileChat(agent) && agent !== "opencode" && !isGenericAcp(agent) && (
+        {supportsTileChat(agent) && agent !== "opencode" && (!isGenericAcp(agent) || hasAcpModes(agent)) && (
           <button
             type="button"
             disabled={!current?.installed}
@@ -397,7 +397,7 @@ export function ChatLauncher({
           />
         )}
 
-        {picker && supportsTileChat(agent) && !isGenericAcp(agent) && (
+        {picker && supportsTileChat(agent) && (!isGenericAcp(agent) || hasAcpModes(agent)) && (
           <ModelPicker
             cwd={path}
             account={account}

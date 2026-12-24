@@ -599,6 +599,8 @@ export const screensEn: Record<string, string> = {
   "Serwer MCP „desk”": "“desk” MCP server",
   "Serwer MCP desk": "desk MCP server",
   "Działa wyłącznie lokalnie (127.0.0.1). Każda sesja Claude, Codex i Gemini dostaje osobny losowy token; operacje zapisu wymagają Twojej zgody (na komputerze lub sparowanym telefonie). Wyjątkiem są podsesje Kierownika w YOLO, niżej.": "Works only locally (127.0.0.1). Every Claude, Codex and Gemini session gets its own random token; writes need your approval (on the computer or a paired phone). The sessions of a Manager with YOLO are the exception, see below.",
+  "Praca agenta {name} jest za darmo": "The work of {name} is free",
+  "Włącz, gdy model jest Twój, firmowy albo bezpłatny. Kierownik używa wtedy tego agenta bez pytania o koszt i daje mu zadania w pierwszej kolejności.": "Turn on when the model is your own, your company's or free of charge. A Manager then uses this agent without asking about the cost, and gives it tasks first.",
   "Kierownik w YOLO nie pyta o swoje podsesje": "A Manager with YOLO does not ask about its own sessions",
   "Sam je otwiera, daje im zadania i worktree, zmienia ich model i je zamyka, tylko w swoim projekcie. Desk dalej pyta o inny projekt, cudzą sesję, konto na płatny klucz API, boty, workflow i sterowanie komputerem, a także gdy podsesji jest bardzo dużo.": "It opens them, gives them tasks and worktrees, changes their model and closes them by itself, only in its own project. Desk still asks about another project, somebody else's session, an account on a paid API key, bots, workflows and computer control, and when there are very many sessions.",
   "Limit zapisów dziennie na agenta": "Daily write limit per agent",

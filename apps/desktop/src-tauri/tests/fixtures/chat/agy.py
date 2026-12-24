@@ -15,8 +15,11 @@ models = {
         {"modelId": "gemini-4-neon-high", "name": "Gemini Neon (High)"},
     ],
 }
+# The mode Desk has to set, and the answer it has to give, for an agent with modes of its own.
+wanted = os.environ.get("TEST_POLICY", "default")
+answer = os.environ.get("TEST_ANSWER", "no")
 policy = {"id": "mode", "type": "select", "category": "mode", "currentValue": "default",
-          "options": [{"value": "default", "name": "Ask"}]}
+          "options": [{"value": wanted, "name": "Wanted"}]}
 
 
 def send(**msg):
@@ -51,11 +54,11 @@ while True:
             models["currentModelId"] = "gemini-4-neon-high"
             send(id=msg["id"], result={})
     elif method == "session/set_config_option":
-        assert msg["params"] == {"sessionId": sid, "configId": "mode", "value": "default"}
+        assert msg["params"] == {"sessionId": sid, "configId": "mode", "value": wanted}
         if mode == "policy-error":
             send(id=msg["id"], error={"code": -32601, "message": "unsupported"})
         else:
-            confirmed = dict(policy, currentValue="auto" if mode == "wrong-policy" else "default")
+            confirmed = dict(policy, currentValue="auto" if mode == "wrong-policy" else wanted)
             send(id=msg["id"], result={"configOptions": [confirmed]})
     elif method == "session/prompt":
         assert msg["params"]["sessionId"] == sid
@@ -65,7 +68,7 @@ while True:
             "toolCall": {"toolCallId": "inert-read", "title": "Read"},
             "options": [{"kind": "allow_once", "optionId": "yes"}, {"kind": "reject_once", "optionId": "no"}]})
         reply = read()
-        assert reply["result"]["outcome"]["optionId"] == "no"
+        assert reply["result"]["outcome"]["optionId"] == answer
         send(id=msg["id"], result={"stopReason": "end_turn"})
     else:
         raise AssertionError(msg)

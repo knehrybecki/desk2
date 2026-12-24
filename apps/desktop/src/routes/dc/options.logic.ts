@@ -10,7 +10,7 @@ import { formatMcpTodayUsage } from "../mcpModel";
 import { agentBadge } from "@/lib/agentCatalog";
 
 export { OPTION_KEYS };
-const AGENT_ART = { claude: 'claude', codex: 'codex', gemini: 'gemini', grok: 'grok', opencode: 'opencode', aider: 'aider', cursor: 'cursor' };
+const AGENT_ART = { claude: 'claude', codex: 'codex', gemini: 'gemini', grok: 'grok', opencode: 'opencode', aider: 'aider', cursor: 'cursor', 'mistral-vibe': 'mistral-vibe' };
 const AGENT_NAME = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini', opencode: 'opencode', shell: 'shell', aider: 'aider', cursor: 'Cursor' };
 const PERM_DEFAULTS = [
   { id: 'ask', name: 'Pytaj o zgodę', hint: 'Agent pyta przed każdą zmianą pliku i poleceniem.' },
@@ -431,6 +431,20 @@ export class Component extends DCLogic {
         if (preview) this.setState({ managerYolo: next });
         else return Promise.resolve(actions.patchLayout({ managerYolo: next })).catch(e => toast(String(e)));
       },
+      // The agents Desk can give work to without knowing who pays for it.
+      freeAgents: availableAgents.filter(a => a.id === 'opencode' || a.acpModes).map(a => {
+        const free = (preview ? s.freeAgents : layout.freeAgents) || [];
+        const on = free.includes(a.id);
+        return {
+          on,
+          title: this.tr('Praca agenta {name} jest za darmo', { name: AGENT_NAME[a.id] || a.name || a.id }),
+          toggle: () => {
+            const next = on ? free.filter(id => id !== a.id) : [...free, a.id];
+            if (preview) this.setState({ freeAgents: next });
+            else return Promise.resolve(actions.patchLayout({ freeAgents: next })).catch(e => toast(String(e)));
+          }
+        };
+      }),
       coordApproveDisabled: true,
       toggleCoordApprove: () => toast(this.tr('Zgody zatwierdza tylko osoba na komputerze lub sparowanym telefonie. Agent nie może zastępować tej decyzji.')),
       orchPrompts: [

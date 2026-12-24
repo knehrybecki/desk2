@@ -15,6 +15,17 @@
 pub struct Acp {
     pub program: Option<&'static str>,
     pub args: &'static [&'static str],
+    /// How the agent names its permission modes. None: it is only asked for its
+    /// "default" mode, so its chat never gets more than Ask.
+    pub modes: Option<AcpModes>,
+}
+
+/// Values of the agent's own "mode" option for Desk's permission setting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AcpModes {
+    pub ask: &'static str,
+    pub edits: &'static str,
+    pub yolo: &'static str,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -48,7 +59,7 @@ const NONE: Entry = Entry {
 };
 
 const fn acp(args: &'static [&'static str]) -> Option<Acp> {
-    Some(Acp { program: None, args })
+    Some(Acp { program: None, args, modes: None })
 }
 
 /// Order matters: the first rows are the long-standing built-ins, then the rest.
@@ -104,6 +115,8 @@ pub const CATALOG: &[Entry] = &[
         install_sh: "curl -fsSL https://cli.kiro.dev/install | bash", home: "kiro.dev",
         acp: acp(&["acp", "--agent-engine", "v3", "--auth-method", "cli"]), yolo: "--trust-all-tools", ..NONE },
     Entry { id: "mistral-vibe", name: "Mistral Vibe", cmd: "vibe", aliases: &["mistral-vibe"], home: "mistral.ai",
+        acp: Some(Acp { program: Some("vibe-acp"), args: &[],
+            modes: Some(AcpModes { ask: "ask", edits: "accept-edits", yolo: "auto-approve" }) }),
         yolo: "--agent auto-approve", ..NONE },
     Entry { id: "qwen-code", name: "Qwen Code", cmd: "qwen",
         install_sh: "curl -fsSL https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.sh | bash",
@@ -147,7 +160,7 @@ pub const CATALOG: &[Entry] = &[
     Entry { id: "prime-agent", name: "Prime Agent", cmd: "prime-agent", home: "primeintellect.ai", ..NONE },
     Entry { id: "dsh", name: "DeepSeek Harness", cmd: "dsh-tui", aliases: &["dst"], launch: "dsh-tui .",
         install_sh: "npm install -g @deepseek-ai/dsh", install_ps: "npm install -g @deepseek-ai/dsh", home: "deepseek.com",
-        acp: Some(Acp { program: Some("dsh"), args: &["--profile", "acp"] }),
+        acp: Some(Acp { program: Some("dsh"), args: &["--profile", "acp"], modes: None }),
         yolo_env: &[("DSH_PERMISSION_MODE", "danger-full-access")], ..NONE },
     Entry { id: "reasonix", name: "Reasonix", cmd: "reasonix", home: "reasonix.homes", ..NONE },
     Entry { id: "jcode", name: "Jcode", cmd: "jcode", home: "jcode.sh", ..NONE },
@@ -155,6 +168,12 @@ pub const CATALOG: &[Entry] = &[
 
 pub fn get(id: &str) -> Option<&'static Entry> {
     CATALOG.iter().find(|e| e.id == id)
+}
+
+/// The permission modes `id` declares for its ACP chat. Such an agent is a full
+/// choice in the model picker; the others chat in ask mode only.
+pub fn acp_modes(id: &str) -> Option<AcpModes> {
+    get(id)?.acp?.modes
 }
 
 /// Desk's permission setting for terminal sessions.
@@ -295,6 +314,10 @@ mod tests {
         assert_eq!((program.as_str(), args), ("/bin/opencode", vec!["acp".to_string()]));
         let (program, _) = get("dsh").unwrap().acp_command("dsh-tui").unwrap();
         assert_eq!(program, "dsh");
+        let (program, args) = get("mistral-vibe").unwrap().acp_command("vibe").unwrap();
+        assert_eq!((program.as_str(), args.len()), ("vibe-acp", 0));
+        assert_eq!(acp_modes("mistral-vibe").unwrap().yolo, "auto-approve");
+        assert!(acp_modes("goose").is_none() && acp_modes("aider").is_none() && acp_modes("mine").is_none());
         assert!(get("aider").unwrap().acp_command("aider").is_none());
         assert!(CATALOG.iter().filter(|e| e.acp.is_some()).count() >= 18);
     }

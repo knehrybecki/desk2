@@ -111,8 +111,12 @@ gdy naraz:
   sprawdzone w obie strony (`orchestrator::same_project`);
 - podsesję otworzył ten Kierownik;
 - konto nie jest płatnym kluczem API, a wskazane przez Kierownika należy do niego
-  albo do projektu. Agent, o którym nie wiadomo, kto płaci (OpenCode, własny,
-  `api:…`), wymaga zgody.
+  albo do projektu. Agent, o którym nie wiadomo, kto płaci (OpenCode, Mistral
+  Vibe, własny, `api:…`), wymaga zgody, chyba że właściciel włączył dla niego
+  „Praca agenta … jest za darmo” (`freeAgents`, domyślnie nikt). Wtedy Kierownik
+  dostaje też jego nazwę we wskazówkach i daje mu zadania w pierwszej
+  kolejności, bo Auto takich agentów nie dobiera. Nie obejmuje to wskazanego
+  konta ani agentów, których konta Desk zna (Claude, Codex, Antigravity).
 
 W innym przypadku jest zwykła karta z wierszem „dlaczego Desk pyta”. Zmiana
 modelu własnej podsesji nie pytała też wcześniej i to się nie zmienia. Kierownik w

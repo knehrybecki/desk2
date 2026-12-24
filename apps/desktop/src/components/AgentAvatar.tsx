@@ -38,6 +38,7 @@ type BrandAgent =
   | "opencode"
   | "cursor"
   | "aider"
+  | "mistral"
   | "shell";
 
 const BRAND_AGENT_MAP: Record<string, BrandAgent> = {
@@ -57,6 +58,7 @@ const BRAND_AGENT_MAP: Record<string, BrandAgent> = {
   opencode: "opencode",
   cursor: "cursor",
   aider: "aider",
+  "mistral-vibe": "mistral",
   shell: "shell",
   terminal: "shell",
 };
@@ -182,6 +184,16 @@ function BrandMark({ brand, uid }: { brand: BrandAgent; uid: string }) {
             <path d="M5 18 12 5l7 13" />
             <path d="M8 13h8" />
           </g>
+        </svg>
+      );
+    case "mistral":
+      return (
+        <svg className="desk-av__brand" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+          <path fill="#FFD800" d="M2 3h4v4H2zM18 3h4v4h-4z" />
+          <path fill="#FFAF00" d="M2 7h8v3.5H2zM14 7h8v3.5h-8z" />
+          <path fill="#FF8205" d="M2 10.5h20V14H2z" />
+          <path fill="#FA500F" d="M2 14h4v3.5H2zM10 14h4v3.5h-4zM18 14h4v3.5h-4z" />
+          <path fill="#E10500" d="M2 17.5h4V21H2zM18 17.5h4V21h-4z" />
         </svg>
       );
     case "shell":

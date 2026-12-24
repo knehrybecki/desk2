@@ -16,17 +16,36 @@ const BUILTIN_CHAT = ["claude", "codex", "gemini", "opencode"];
 
 /** Catalog and custom agents whose chat runs over ACP (installed, outside the four built-ins). */
 let acpAgents = new Set<string>();
-export function setAcpAgents(agents: readonly { id: string; acp: boolean; installed: boolean }[]) {
-  acpAgents = new Set(agents.filter((a) => a.acp && a.installed && !BUILTIN_CHAT.includes(a.id)).map((a) => a.id));
+/** Those of them whose chat has all the permission modes. */
+let modeAgents = new Set<string>();
+let openCodeHere = false;
+export function setAcpAgents(agents: readonly Pick<AgentInfo, "id" | "acp" | "acpModes" | "installed">[]) {
+  const generic = agents.filter((a) => a.acp && a.installed && !BUILTIN_CHAT.includes(a.id));
+  acpAgents = new Set(generic.map((a) => a.id));
+  modeAgents = new Set(generic.filter((a) => a.acpModes).map((a) => a.id));
+  openCodeHere = agents.some((a) => a.id === "opencode" && a.installed);
 }
 /** True for an agent that chats through the generic ACP path rather than a built-in backend. */
 export const isGenericAcp = (agent?: string) => !!agent && acpAgents.has(agent);
+/** A generic agent that is a full choice in the model picker. */
+export const hasAcpModes = (agent?: string) => !!agent && modeAgents.has(agent);
+
+/** What the owner called free in Options. */
+let freeAgents: readonly string[] = [];
+export function setFreeAgents(ids: readonly string[] | undefined) {
+  freeAgents = ids ?? [];
+}
+/** The free agents that are here and can be given work. */
+export const freePeers = () => freeAgents.filter((id) => (id === "opencode" ? openCodeHere : hasAcpModes(id)));
 
 export function supportsTileChat(agent: string): agent is ChatAgent {
   return BUILTIN_CHAT.includes(agent) || acpAgents.has(agent);
 }
 
 export const isAcp = (agent?: string) => agent === "gemini" || agent === "opencode" || isGenericAcp(agent);
+
+/** Chats that the core starts in ask mode only: ACP agents whose other permission modes it does not know. */
+export const asksOnly = (agent?: string, program?: string) => isAcp(agent) && program !== "agy" && !hasAcpModes(agent);
 
 /** Resolve the view before open_session. A terminal login command must always get a PTY. */
 export function launchView(
@@ -60,7 +79,7 @@ export function threadEffort(meta: Pick<ThreadMeta, "tileAgent" | "modelIdx" | "
 
 /** The agents that a lead can give work to. */
 export function chatPeers(agents: readonly AgentInfo[]): string[] {
-  const installed = agents.filter((a) => a.installed && [...BUILTIN_CHAT, "antigravity"].includes(a.id));
+  const installed = agents.filter((a) => a.installed && (a.acpModes || [...BUILTIN_CHAT, "antigravity"].includes(a.id)));
   return [...new Set(installed.map((a) => (a.id === "antigravity" || (a.id === "gemini" && a.command === "agy") ? "agy" : a.id)))];
 }
 
@@ -74,10 +93,13 @@ export function tileChatOptions(
   // The same choice as for the agent's terminal (`Layout::perm_for`).
   const perm = layout?.agentPerms?.[agent.trim().toLowerCase()] ?? layout?.permDefault;
   const program = agent === "antigravity" || agent === "agy" ? "gemini" : agent;
+  // An agent outside the list of models brings its own; without this the chat of its tile would start Claude.
+  const own = agents.find((a) => a.id === program && a.installed && a.acpModes);
   return {
     id: tileChatId(slug), tile: slug, mirror: false, cwd: path, projectPath: path,
     projectName: path.split(/[\\/]/).filter(Boolean).pop() ?? path,
     modelIdx: Math.max(0, CHAT_MODELS.findIndex((m) => m.agent === program)),
+    ...(own && { selectedModel: { agent: own.id, id: "", name: own.name, efforts: [], effort: null } }),
     perm: perm === "yolo" ? "yolo" : "ask",
     account: account || undefined,
     availableAgents: chatPeers(agents),

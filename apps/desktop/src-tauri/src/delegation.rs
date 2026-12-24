@@ -284,9 +284,12 @@ fn is_api(support: &Path, account: Option<&str>) -> bool {
 
 /// Why the owner has to agree before a Manager gives work to this account. `named`: the Manager chose it by itself;
 /// otherwise Desk took it by the owner's own settings. `allowed`: the accounts of the Manager and of the project.
-pub(crate) fn why_ask(all: &[accounts::Account], agent: &str, account: Option<&str>, named: bool, allowed: &[&str]) -> Option<String> {
+/// `free`: agents that cost nothing by the owner's word; it does not cover the accounts Desk knows, which have limits.
+pub(crate) fn why_ask(all: &[accounts::Account], agent: &str, account: Option<&str>, named: bool, allowed: &[&str], free: &[String]) -> Option<String> {
     // Any other agent works by a key or a provider of its own, and Desk does not know what that costs.
     if !matches!(routed(agent), "claude" | "codex" | "gemini" | "agy") {
+        // A named account is somebody's: the word of the owner was about the agent as it is set up.
+        if account.is_none() && free.iter().any(|id| id == agent) { return None; }
         return Some(tr!(format!("nie wiadomo, kto płaci za pracę agenta {agent}"), format!("it is not known who pays for the work of {agent}")));
     }
     let known = all.iter().filter(|a| routed(&a.agent) == routed(agent)).find(|a| account.map_or(a.is_default, |id| a.id == id));
@@ -571,7 +574,7 @@ mod tests {
     #[test]
     fn a_manager_takes_only_accounts_that_cost_nothing_by_use_and_are_its_own_or_the_projects() {
         let all = fixture_accounts();
-        let ask = |agent: &str, account: Option<&str>, named: bool| why_ask(&all, agent, account, named, &["claude-default"]);
+        let ask = |agent: &str, account: Option<&str>, named: bool| why_ask(&all, agent, account, named, &["claude-default"], &[]);
         for (agent, account, named) in [
             ("claude", Some("claude-default"), true), ("claude", None, false), ("codex", None, false), ("antigravity", None, false),
             // Desk took another subscription by the owner's rules of Auto.
@@ -579,13 +582,20 @@ mod tests {
         ] { assert_eq!(ask(agent, account, named), None, "{agent} {account:?}"); }
         for (agent, account, named) in [
             ("claude", Some("obce"), true), ("claude", Some("klucz"), false), ("claude", Some("nie-ma"), false), ("codex", Some("claude-default"), true),
-            ("api:fixture", None, false), ("opencode", None, false), ("own-agent", None, false),
+            ("api:fixture", None, false), ("opencode", None, false), ("mistral-vibe", None, false), ("own-agent", None, false),
         ] { assert!(ask(agent, account, named).is_some(), "{agent} {account:?}"); }
         // The paid one stays a question even when it is the Manager's own, or the agent's default.
-        assert!(why_ask(&all, "claude", Some("klucz"), true, &["klucz"]).is_some());
+        assert!(why_ask(&all, "claude", Some("klucz"), true, &["klucz"], &[]).is_some());
+        // What the owner called free goes without a question, and nothing else does.
+        let free = ["mistral-vibe".to_string(), "claude".to_string()];
+        let ask = |agent: &str, account: Option<&str>| why_ask(&all, agent, account, true, &["claude-default"], &free);
+        assert_eq!(ask("mistral-vibe", None), None);
+        for (agent, account) in [("mistral-vibe", Some("klucz")), ("opencode", None), ("claude", Some("klucz")), ("claude", Some("obce"))] {
+            assert!(ask(agent, account).is_some(), "{agent} {account:?}");
+        }
         let mut all = all.clone();
         (all[0].is_default, all[2].is_default) = (false, true);
-        assert!(why_ask(&all, "claude", None, false, &[]).is_some());
+        assert!(why_ask(&all, "claude", None, false, &[], &[]).is_some());
     }
 
     #[test]

@@ -1,11 +1,11 @@
 //! CLI model catalogs without a user prompt or a tool-capable turn.
-use super::{Agent, Config, Permission, valid_model, EFFORTS};
-use serde::Serialize;
+use super::{Agent, Config, Permission, generic, valid_model, EFFORTS};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value,json};
 use std::time::Duration;
 
 #[derive(Debug,Clone,Serialize)]
-pub struct Choice { pub agent: &'static str,pub id:String,pub name:String,pub efforts:Vec<String>,pub program:Option<String> }
+pub struct Choice { pub agent: String,pub id:String,pub name:String,pub efforts:Vec<String>,pub program:Option<String> }
 #[derive(Serialize,Default)]
 pub struct Catalog {pub models:Vec<Choice>,pub errors:Vec<String>,pub programs:std::collections::BTreeMap<String,String>}
 fn agent_id(agent:Agent)->&'static str{match agent{Agent::Claude=>"claude",Agent::Codex=>"codex",Agent::Gemini=>"gemini",Agent::Opencode=>"opencode",Agent::Acp=>"acp"}}
@@ -13,7 +13,7 @@ fn agent_id(agent:Agent)->&'static str{match agent{Agent::Claude=>"claude",Agent
 fn choices(agent:Agent,result:&Value)->Vec<Choice>{
  if agent.acp() && let Some((models, _)) = super::rpc::models(result) {
   return models.into_iter().take(500).map(|m| Choice {
-   agent: agent_id(agent), id: m.id, name: m.name.chars().take(200).collect(), efforts: m.efforts, program: None,
+   agent: agent_id(agent).into(), id: m.id, name: m.name.chars().take(200).collect(), efforts: m.efforts, program: None,
   }).collect();
  }
  let rows=match agent {Agent::Claude=>result["models"].as_array(),Agent::Codex=>result["data"].as_array(),_=>result["models"]["availableModels"].as_array()};
@@ -26,7 +26,7 @@ fn choices(agent:Agent,result:&Value)->Vec<Choice>{
   };
   let id=id.filter(|id|valid_model(id))?;
   let efforts=efforts.into_iter().flatten().filter_map(|e|e.as_str().or(e["reasoningEffort"].as_str())).filter(|e|EFFORTS.contains(e)).map(str::to_string).collect();
-  Some(Choice{agent:agent_id(agent),id:id.into(),name:name.unwrap_or(id).chars().take(200).collect(),efforts,program:None})
+  Some(Choice{agent:agent_id(agent).into(),id:id.into(),name:name.unwrap_or(id).chars().take(200).collect(),efforts,program:None})
  }).take(500).collect()
 }
 
@@ -39,7 +39,7 @@ pub(super) fn probe(cfg:&Config,timeout:Duration)->Result<Vec<Choice>,String>{
   Agent::Gemini if super::is_agy(&cfg.program)=>{command.arg("acp").env("AGY_CLI_DISABLE_AUTO_UPDATE","true");}
   Agent::Gemini=>{command.args(["--acp","--approval-mode","default"]).env("NO_BROWSER","true");}
   Agent::Opencode=>{super::policy::opencode_command(&mut command);}
-  Agent::Acp=>return Err("Ten agent nie udostępnia katalogu modeli.".into()),
+  Agent::Acp=>{command.args(cfg.acp.iter().flat_map(|a|a.args.iter()));}
  }
  let mut talk=super::control::Talk::start(command,timeout)?;
  let acp=cfg.agent.acp();let mut seq=1;let mut stage=0;let mut all=vec![];let mut cursors=std::collections::BTreeSet::new();
@@ -66,19 +66,21 @@ pub(super) fn probe(cfg:&Config,timeout:Duration)->Result<Vec<Choice>,String>{
   }
  }
  if all.is_empty(){return Err("CLI nie zwróciło żadnego modelu. Nie podstawiono modeli przykładowych.".into());}
- for row in &mut all{row.program=Some(if cfg.agent==Agent::Gemini&&super::is_agy(&cfg.program){"agy"}else{cfg.agent.program()}.into());}
+ // A generic agent goes by its own id, which also names its program.
+ if let Some(acp)=&cfg.acp{for row in &mut all{row.agent=acp.id.clone();}}
+ else{for row in &mut all{row.program=Some(if cfg.agent==Agent::Gemini&&super::is_agy(&cfg.program){"agy"}else{cfg.agent.program()}.into());}}
  all.dedup_by(|a,b|a.id==b.id);Ok(all)
 }
 
 #[tauri::command(async)]
-pub fn chat_catalog(handle:tauri::AppHandle,agent:Option<Agent>,account:Option<String>,cwd:std::path::PathBuf)->Result<Catalog,String>{
+pub fn chat_catalog(handle:tauri::AppHandle,agent:Option<String>,account:Option<String>,cwd:std::path::PathBuf)->Result<Catalog,String>{
  use tauri::Manager;
  super::unlocked(&handle.state::<crate::lock::Lock>())?;
  // Discovery must not read project hooks/config. ACP's required cwd is an empty temporary folder.
  let folder=tempfile::tempdir().map_err(|e|e.to_string())?;
  if !cwd.as_os_str().is_empty()&&!cwd.is_dir(){return Err("Folder projektu nie istnieje.".into());}
  let mut out=Catalog::default();
- let agents=agent.map(|a|vec![a]).unwrap_or_else(||vec![Agent::Claude,Agent::Codex,Agent::Gemini,Agent::Opencode]);
+ let (agents,generic)=asked(agent.as_deref())?;
  for agent in agents{
   let name=super::pick_program(agent,crate::agents::which("agy").is_some());
   out.programs.insert(agent_id(agent).into(),name.into());
@@ -90,7 +92,25 @@ pub fn chat_catalog(handle:tauri::AppHandle,agent:Option<Agent>,account:Option<S
   let config=Config{agent,program,cwd:folder.path().to_owned(),model:None,effort:None,permission:Permission::Read,env,disabled_mcp:vec![],mcp:Default::default(),computer:None,acp:None};
   match probe(&config,Duration::from_secs(12)){Ok(rows)=>out.models.extend(rows),Err(e)=>out.errors.push(format!("{name}: {e}"))}
  }
+ for id in generic{
+  // Nobody has to have it: a missing one is no error, unlike the four above.
+  let Ok((program,acp))=generic::resolve(id,&[],crate::agents::which)else{continue;};
+  let env=crate::accounts::env_for(&crate::env::support_dir(),&crate::env::home(),id,account.as_deref().filter(|a|!a.is_empty()))?;
+  let config=Config{agent:Agent::Acp,program,cwd:folder.path().to_owned(),model:None,effort:None,permission:Permission::Read,env,disabled_mcp:vec![],mcp:Default::default(),computer:None,acp:Some(acp)};
+  match probe(&config,Duration::from_secs(12)){Ok(rows)=>out.models.extend(rows),Err(e)=>out.errors.push(format!("{id}: {e}"))}
+ }
  Ok(out)
+}
+
+/// Whose models to read: of one agent, or of every agent that is a choice in the model picker.
+fn asked(agent:Option<&str>)->Result<(Vec<Agent>,Vec<&'static str>),String>{
+ let full=crate::agent_catalog::CATALOG.iter().map(|e|e.id).filter(|id|crate::agent_catalog::acp_modes(id).is_some());
+ let Some(agent)=agent else{return Ok((vec![Agent::Claude,Agent::Codex,Agent::Gemini,Agent::Opencode],full.collect()));};
+ if let Some(id)=full.into_iter().find(|id|*id==agent){return Ok((vec![],vec![id]));}
+ match Agent::deserialize(serde::de::value::StrDeserializer::<serde::de::value::Error>::new(agent)){
+  Ok(agent) if agent!=Agent::Acp=>Ok((vec![agent],vec![])),
+  _=>Err("Ten agent nie udostępnia katalogu modeli.".into()),
+ }
 }
 
 #[cfg(test)]
@@ -139,6 +159,25 @@ mod tests{
    ]
   }));
   assert_eq!(cfg_only[0].efforts,["low","high"]);
+ }
+ #[test]fn only_an_agent_with_known_modes_joins_the_four_built_in_ones(){
+  let (built_in,generic)=asked(None).unwrap();
+  assert_eq!((built_in.len(),generic),(4,vec!["mistral-vibe"]));
+  assert_eq!(asked(Some("mistral-vibe")).unwrap(),(vec![],vec!["mistral-vibe"]));
+  assert_eq!(asked(Some("codex")).unwrap(),(vec![Agent::Codex],vec![]));
+  for id in ["goose","acp","mine"]{assert!(asked(Some(id)).is_err(),"{id}");}
+ }
+ #[cfg(unix)]
+ #[test]fn the_models_of_a_generic_agent_carry_its_id(){
+  use std::os::unix::fs::PermissionsExt;
+  let dir=tempfile::tempdir().unwrap();let file=dir.path().join("vibe-acp");
+  std::fs::write(&file,"#!/usr/bin/env python3\nimport sys,json\nassert sys.argv[1:]==[]\nfor line in sys.stdin:\n m=json.loads(line)\n assert m['method'] in ('initialize','session/new')\n r={'protocolVersion':1} if m['method']=='initialize' else {'sessionId':'s','configOptions':[{'id':'model','type':'select','currentValue':'spark','options':[{'value':'spark','name':'Spark'}]},{'id':'thinking','category':'thought_level','type':'select','currentValue':'high','options':[{'value':'low'},{'value':'high'}]}]}\n print(json.dumps({'jsonrpc':'2.0','id':m['id'],'result':r}),flush=True)\n").unwrap();
+  std::fs::set_permissions(&file,std::fs::Permissions::from_mode(0o700)).unwrap();
+  let acp=Some(generic::AcpAgent{id:"mistral-vibe".into(),args:vec![]});
+  let cfg=Config{agent:Agent::Acp,program:file,cwd:dir.path().into(),model:None,effort:None,permission:Permission::Read,env:vec![],disabled_mcp:vec![],mcp:Default::default(),computer:None,acp};
+  let rows=probe(&cfg,Duration::from_secs(5)).unwrap();
+  assert_eq!((rows.len(),rows[0].agent.as_str(),rows[0].id.as_str(),rows[0].program.as_deref()),(1,"mistral-vibe","spark",None));
+  assert_eq!(rows[0].efforts,["low","high"]);
  }
  #[cfg(unix)]
  #[test]fn fake_cli_lists_without_a_prompt_or_tools_and_is_stopped(){

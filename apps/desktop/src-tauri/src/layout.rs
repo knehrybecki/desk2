@@ -177,6 +177,9 @@ pub struct Layout {
     pub auto_close_workers: bool,
     /// A Manager with YOLO opens, instructs and closes its own sessions without a question (`mcp/manager.rs`).
     pub manager_yolo: bool,
+    /// Agents whose work costs nothing here, by the owner's word (a model of one's own, for example). A Manager gives
+    /// them work without a question about money, and first where they can do it.
+    pub free_agents: Vec<String>,
     /// Legacy compatibility field, always false: only a person can approve requests.
     pub coord_approve: bool,
     /// Last app version whose CHANGELOG entries the user acknowledged in "What's new".
@@ -419,6 +422,7 @@ impl Default for Layout {
             delegated_effort: DEFAULT_DELEGATED_EFFORT.into(),
             auto_close_workers: false,
             manager_yolo: true,
+            free_agents: Vec::new(),
             coord_approve: false,
             last_seen_version: String::new(),
             pinned: Vec::new(),
@@ -486,6 +490,8 @@ impl Layout {
         if !matches!(self.delegated_effort.as_str(), "" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max") {
             self.delegated_effort = DEFAULT_DELEGATED_EFFORT.into();
         }
+        let mut seen = std::collections::HashSet::new();
+        self.free_agents.retain(|id| !id.trim().is_empty() && seen.insert(id.clone()));
         self.perm_default = normalize_perm_default(&self.perm_default);
         self.agent_perms = self
             .agent_perms
@@ -927,6 +933,7 @@ mod tests {
         assert!(l.computer_pause);
         assert!(!l.auto_close_workers);
         assert!(l.manager_yolo, "on also in a file from before");
+        assert!(l.free_agents.is_empty(), "only the owner says what is free");
         assert!(!l.coord_approve);
         assert_eq!(l.last_seen_version, "");
 

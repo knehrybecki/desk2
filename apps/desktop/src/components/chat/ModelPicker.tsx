@@ -322,8 +322,9 @@ export function ModelPicker({
       if (p === "gemini") return installedSet.has("gemini") || installedSet.has("antigravity");
       return installedSet.has(p);
     });
-    return list.length > 0 ? [...list] : ["claude"];
-  }, [agent, installedAgents.data, installedSet]);
+    const own = installedList.filter((a) => a.installed && a.acpModes).map((a) => a.id);
+    return list.length + own.length > 0 ? [...list, ...own] : ["claude"];
+  }, [agent, installedAgents.data, installedList, installedSet]);
 
   useEffect(() => {
     if (!providers.includes(provider)) {
@@ -344,11 +345,15 @@ export function ModelPicker({
         efforts: DEFAULT_EFFORTS[m.agent] ?? [],
         program: m.agent === "gemini" ? geminiProgram : undefined,
       }));
+    // An agent outside CHAT_MODELS can always start on the model it is set up with.
+    for (const a of installedList) {
+      if (a.acpModes && !hasProviderModels.has(a.id)) fallbacks.push({ agent: a.id, id: "", name: "Model domyślny", efforts: [] });
+    }
     const deduped = [...discovered, ...fallbacks].filter(
       (m, i, arr) => providers.includes(m.agent) && arr.findIndex((v) => modelChoiceKey(v) === modelChoiceKey(m)) === i,
     );
     return groupEffortVariants(deduped);
-  }, [catalog.data?.models, known, providers, geminiProgram]);
+  }, [catalog.data?.models, known, providers, geminiProgram, installedList]);
 
   const claudeAccounts = useMemo(
     () => (accountsQuery.data ?? []).filter((a) => a.agent === "claude"),

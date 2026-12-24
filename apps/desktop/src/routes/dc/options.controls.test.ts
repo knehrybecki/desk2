@@ -48,6 +48,21 @@ describe("native Options controls", () => {
     await inst.renderVals().toggleManagerYolo();
     expect(patchLayout).toHaveBeenLastCalledWith({ managerYolo: true });
   });
+  it("lets the owner call free only an agent whose payer Desk does not know", async () => {
+    const { inst, patchLayout } = options({ freeAgents: ["gone"] });
+    expect(inst.renderVals().freeAgents).toEqual([]);
+    inst.props.agents = [
+      { id: "claude", installed: true }, { id: "goose", installed: true, acp: true }, { id: "opencode", installed: false },
+      { id: "mistral-vibe", name: "Mistral Vibe", installed: true, acpModes: true },
+    ];
+    const [vibe, ...rest] = inst.renderVals().freeAgents;
+    expect([vibe.on, rest]).toEqual([false, []]);
+    await vibe.toggle();
+    expect(patchLayout).toHaveBeenLastCalledWith({ freeAgents: ["gone", "mistral-vibe"] });
+    expect(inst.renderVals().freeAgents[0].on).toBe(true);
+    await inst.renderVals().freeAgents[0].toggle();
+    expect(patchLayout).toHaveBeenLastCalledWith({ freeAgents: ["gone"] });
+  });
   it("does not offer an agent a way to replace owner consent", async () => {
     const { inst, patchLayout, toast } = options({ coordApprove: true });
     expect(inst.renderVals().coordApproveDisabled).toBe(true);

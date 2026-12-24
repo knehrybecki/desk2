@@ -5,6 +5,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- Mistral Vibe is in the model picker when it is installed, with its models, thinking levels and permissions (ask or YOLO). A Manager can give it work, and a session opened for it starts as a chat.
+- Options → Orchestration can mark an agent as free (Mistral Vibe, OpenCode), for a model of your own or your company's. A Manager then uses it without asking about the cost, and gives it tasks first.
+
+### Fixed
+- The chat of a Mistral Vibe tile starts Mistral Vibe, not Claude.
+
 ## [2.0.10] - 2026-12-24
 
 Coming from 2.0.8 or older, install it when no conversation is working: conversations go on by themselves only from the update after 2.0.9.

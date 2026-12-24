@@ -1402,7 +1402,7 @@ pub fn tool_definitions(include_chat: bool) -> Value {
                     "resume": { "type": "string", "description": "Optional Claude conversation id to resume." },
                     "model": { "type": "string", "description": "Optional model id for that agent. With a task leave it out (and the agent too) unless the owner named one: Desk then takes them by the kind and size of the task, the limits of the account and the cost, and `why` in the answer says what it took." },
                     "effort": { "type": "string", "enum": EFFORTS, "description": "Thinking effort, only with a task. Leave it out to use the owner's setting for delegated sessions (low unless changed); raise it only for hard work." },
-                    "task": { "type": "string", "maxLength": MAX_TASK_CHARS, "description": "Work to hand to the new session as its first message (claude, codex, gemini, antigravity, opencode)." }
+                    "task": { "type": "string", "maxLength": MAX_TASK_CHARS, "description": "Work to hand to the new session as its first message (claude, codex, gemini, antigravity, opencode, mistral-vibe)." }
                 },
                 "additionalProperties": false
             }
@@ -4867,7 +4867,7 @@ mod tests {
             if let Some(id) = account.filter(|id| id.contains("-of-")) {
                 all.push(crate::accounts::Account { id: id.into(), agent: agent.into(), is_default: false, ..all[0].clone() });
             }
-            crate::delegation::why_ask(&all, agent, account, named, &["claude-default"])
+            crate::delegation::why_ask(&all, agent, account, named, &["claude-default"], &[])
         }
         fn close_child_session(&self, parent: &str, slug: &str) -> Result<(), String> {
             self.check_child_session(parent, slug)?;
