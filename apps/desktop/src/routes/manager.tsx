@@ -138,6 +138,17 @@ export function ManagerPanel({ projectPath, workflows, accounts, selectedId, sel
     setUsage(await api.accountsUsage(["claude", "codex"]));
     setUsageAt(new Date().toLocaleTimeString(lang));
   });
+  // Limits that are on the screen stay fresh. A failed question keeps them, with the time they come from.
+  const usageShown = Boolean(usageAt);
+  useEffect(() => {
+    if (!usageShown) return;
+    let dead = false;
+    const timer = setInterval(() => void api.accountsUsage(["claude", "codex"]).then((read) => {
+      if (dead) return;
+      setUsage(read); setUsageAt(new Date().toLocaleTimeString(lang));
+    }).catch(() => {}), 60_000);
+    return () => { dead = true; clearInterval(timer); };
+  }, [usageShown, lang]);
   const audit = () => perform(async () => {
     if (!projectPath) throw new Error(t.noProject);
     const spec = nightlyDeskAudit(projectPath);

@@ -116,6 +116,7 @@ export function ChatLauncher({
     queryKey: ["usage"],
     queryFn: () => api.usage([...agents.filter((a) => supportsTileChat(a.id)).map((a) => a.id), "agy"]),
     staleTime: 30_000,
+    refetchInterval: 60_000,
   });
 
   const current = agents.find((a) => a.id === agent);

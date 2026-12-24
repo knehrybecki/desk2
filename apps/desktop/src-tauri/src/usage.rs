@@ -9,7 +9,10 @@
 //! Anthropic itself every 5 minutes (`account`): the same usage request
 //! `/usage` makes, with Claude Code's own login. No model, no tokens.
 
+mod claude;
 pub mod history;
+
+pub use claude::Answer;
 
 use serde::Serialize;
 use serde_json::Value;
@@ -102,9 +105,51 @@ pub struct Usage {
 }
 
 fn now() -> u64 {
-    SystemTime::now()
+    let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
+        .map_or(0, |d| d.as_secs());
+    #[cfg(test)]
+    let now = now + fake::LATER.get();
+    now
+}
+
+/// The account and the clock of one test (each test runs in a thread of its own).
+#[cfg(test)]
+pub(crate) mod fake {
+    use super::*;
+    use std::cell::{Cell, RefCell};
+
+    thread_local! {
+        /// Seconds added to the clock.
+        pub static LATER: Cell<u64> = const { Cell::new(0) };
+        /// What the account answers; None: the request fails.
+        pub static ANSWER: RefCell<Option<Value>> = const { RefCell::new(None) };
+        pub static ASKED: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub fn answer(value: Option<Value>) {
+        ANSWER.set(value);
+    }
+
+    pub fn wait(secs: u64) {
+        LATER.set(LATER.get() + secs);
+    }
+
+    pub fn clock() -> u64 {
+        now()
+    }
+
+    /// A made-up login in the config folder of an account.
+    pub fn login(config_dir: &Path) {
+        std::fs::create_dir_all(config_dir).unwrap();
+        let text = serde_json::json!({"claudeAiOauth": {"accessToken": "made-up", "expiresAt": u64::MAX / 2}}).to_string();
+        std::fs::write(config_dir.join(".credentials.json"), text).unwrap();
+    }
+
+    /// The time as the account writes it.
+    pub fn iso(secs: u64) -> String {
+        chrono::DateTime::from_timestamp(secs as i64, 0).unwrap().to_rfc3339()
+    }
 }
 
 pub fn usage(agents: &[String], state_dir: &Path, home: &Path) -> Vec<Usage> {
@@ -216,7 +261,8 @@ pub fn agy_spent(v: &Value, now: u64) -> std::collections::BTreeMap<String, Stri
 
 #[cfg(not(test))]
 const USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
-const ACCOUNT_EVERY: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+/// Seconds of the wall clock, so that the sleep of the computer counts too.
+const ACCOUNT_EVERY: u64 = 5 * 60;
 
 /// Claude Code's login: the access token while it is valid. desk never
 /// refreshes it (that would rotate the refresh token under Claude Code).
@@ -273,19 +319,9 @@ fn fetch_account(token: &str) -> Option<Value> {
 
 // Production polling must never run from the isolated test suite.
 #[cfg(test)]
-fn fetch_account(_token: &str) -> Option<Value> { None }
-
-/// `five_hour` / `seven_day` from the usage answer.
-pub fn account_windows(v: &Value, now: u64) -> Option<Vec<Window>> {
-    let w: Vec<Window> = [("five_hour", "5h"), ("seven_day", "7d")]
-        .iter()
-        .filter_map(|(key, label)| {
-            let x = v.get(key)?;
-            let at = iso_seconds(x.get("resets_at")?.as_str()?)?;
-            window(label, x.get("utilization")?.as_f64()?, &Value::from(at), now)
-        })
-        .collect();
-    (!w.is_empty()).then_some(w)
+fn fetch_account(_token: &str) -> Option<Value> {
+    fake::ASKED.set(fake::ASKED.get() + 1);
+    fake::ANSWER.with_borrow(Clone::clone)
 }
 
 /// "2026-10-26T10:09:59.519952+00:00" (UTC, as the API sends it) -> Unix seconds.
@@ -311,22 +347,28 @@ pub fn iso_seconds(s: &str) -> Option<u64> {
     u64::try_from(days * 86_400 + h * 3600 + min * 60 + sec - offset).ok()
 }
 
-/// The account's limits, asked for at most every 5 minutes (also after a failure).
-/// `config_dir` None is the default login; a Desk-managed account passes its folder.
-fn account(home: &Path, config_dir: Option<&Path>, now: u64) -> Option<Vec<Window>> {
+/// The last answer of the account, asked for at most every 5 minutes (also after a failure, which keeps the answer
+/// before it). `config_dir` None is the default login; a Desk-managed account passes its folder.
+fn account(home: &Path, config_dir: Option<&Path>, now: u64) -> Option<Answer> {
     use std::collections::HashMap;
     use std::sync::Mutex;
-    use std::time::Instant;
-    type Cache = HashMap<Option<PathBuf>, (Instant, Option<Value>)>;
+    /// When it was asked last, and its last good answer.
+    type Cache = HashMap<PathBuf, (u64, Option<Answer>)>;
     static LAST: Mutex<Option<Cache>> = Mutex::new(None);
     let mut guard = LAST.lock().unwrap_or_else(|e| e.into_inner());
     let last = guard.get_or_insert_with(HashMap::new);
-    let key = config_dir.map(Path::to_path_buf);
-    if last.get(&key).is_none_or(|(at, _)| at.elapsed() >= ACCOUNT_EVERY) {
-        let got = claude_token(home, config_dir, now).and_then(|t| fetch_account(&t));
-        last.insert(key.clone(), (Instant::now(), got));
+    let key = config_dir.map_or_else(|| home.join(".claude"), Path::to_path_buf);
+    if last.get(&key).is_none_or(|(asked, _)| asked.abs_diff(now) >= ACCOUNT_EVERY) {
+        let got = claude_token(home, config_dir, now).and_then(|t| fetch_account(&t)).and_then(|v| Answer::new(v, now));
+        let known = last.remove(&key).and_then(|(_, answer)| answer);
+        last.insert(key.clone(), (now, got.or(known)));
     }
-    account_windows(last.get(&key)?.1.as_ref()?, now)
+    last.get(&key)?.1.clone()
+}
+
+/// The last answer of a Claude account; see `account` for how often it is asked.
+pub fn claude_answer(dir: &Path, is_default: bool, home: &Path) -> Option<Answer> {
+    account(home, (!is_default).then_some(dir), now())
 }
 
 /// Limits of one account folder (see `accounts.rs`). The default account is
@@ -343,34 +385,35 @@ pub fn usage_for_account(
     let now = now();
     match (agent, is_default) {
         ("claude", true) => claude(state_dir, home, now),
-        ("claude", false) => account(home, Some(dir), now),
+        ("claude", false) => account(home, Some(dir), now).map(|a| a.windows(now)).filter(|w| !w.is_empty()),
         ("codex", _) => codex(&dir.join("sessions"), now),
         _ => None,
     }
 }
 
-/// The plan's limits from every session's status line input. Each Claude Code
-/// session keeps the limits it last fetched, so an idle one shows old numbers:
-/// per window, the freshest reading wins (see `freshest`).
+/// The limits of the default account: its own answer, and what its sessions have
+/// learned since then (see `claude.rs`).
 fn claude(state_dir: &Path, home: &Path, now: u64) -> Option<Vec<Window>> {
-    let readings = std::fs::read_dir(state_dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| e.path().extension().is_some_and(|x| x == "status"))
-        .filter_map(|e| {
-            let v: Value = serde_json::from_str(&std::fs::read_to_string(e.path()).ok()?).ok()?;
-            claude_windows(&v, now)
-        })
-        .chain(account(home, None, now));
-    let w = freshest(readings);
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    static FILES: Mutex<Option<HashMap<PathBuf, claude::Files>>> = Mutex::new(None);
+    // Before the question: what the files say by then is older than the answer.
+    let files = FILES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_with(HashMap::new)
+        .entry(state_dir.to_path_buf())
+        .or_default()
+        .look(state_dir, now);
+    let w = claude::merge(&files, account(home, None, now).as_ref(), now);
     (!w.is_empty()).then_some(w)
 }
 
-/// Per window label, the latest reading: within a window usage only grows, and
-/// a reset moves `resets_at` on by hours. So the later window wins, and in the
-/// same one (reset times differ by rounding only) the higher share.
-/// 5h comes before 7d.
+/// Per window label, the latest of readings whose age is not known: usage in a
+/// window mostly grows, and a reset moves `resets_at` on by hours. So the later
+/// window wins, and in the same one (reset times differ by rounding only) the
+/// higher share. A limit reset before its time breaks this rule, so readings
+/// with a known age go through `claude::merge`. 5h comes before 7d.
 pub fn freshest(readings: impl IntoIterator<Item = Vec<Window>>) -> Vec<Window> {
     let mut out: Vec<Window> = Vec::new();
     for w in readings.into_iter().flatten() {
@@ -583,6 +626,117 @@ mod tests {
         assert_eq!(got, vec![w("7d", 84.0, 8999)]);
     }
 
+    /// A default account with a made-up login, and the files its sessions write.
+    struct Desk {
+        dir: tempfile::TempDir,
+        week: u64,
+    }
+
+    impl Desk {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            fake::login(&dir.path().join(".claude"));
+            std::fs::create_dir_all(dir.path().join("state")).unwrap();
+            Self { dir, week: fake::clock() + 4 * 86_400 }
+        }
+
+        /// What the status line of a session writes every 10 seconds, also while the session is idle.
+        fn session(&self, slug: &str, used: f64) {
+            let text = json!({"rate_limits": {"seven_day": {"used_percentage": used, "resets_at": self.week}}}).to_string();
+            std::fs::write(self.dir.path().join(format!("state/{slug}.status")), text).unwrap();
+        }
+
+        fn account(&self, used: f64) {
+            fake::answer(Some(json!({"five_hour": null, "seven_day": {"utilization": used, "resets_at": fake::iso(self.week)}})));
+        }
+
+        /// The used share of the week, as every screen gets it.
+        fn week(&self) -> Option<f64> {
+            let of = |w: Vec<Window>| w.into_iter().find(|w| w.label == "7d").map(|w| w.used_percent);
+            let (state, home) = (self.dir.path().join("state"), self.dir.path());
+            let account = usage_for_account("claude", &home.join(".claude"), true, &state, home).and_then(of);
+            let agent = usage(&["claude".into()], &state, home).pop().and_then(|u| of(u.windows));
+            assert_eq!(account, agent, "both ways to read the limit agree");
+            account
+        }
+    }
+
+    #[test]
+    fn a_limit_reset_before_its_time_shows_within_five_minutes() {
+        let desk = Desk::new();
+        desk.session("idle", 98.0);
+        desk.account(98.0);
+        assert_eq!(desk.week(), Some(98.0));
+        // The owner resets the limit by hand: the time of the next reset stays, the idle session repeats its old number.
+        desk.account(2.0);
+        fake::wait(299);
+        desk.session("idle", 98.0);
+        assert_eq!((desk.week(), fake::ASKED.get()), (Some(98.0), 1), "the account is asked at most every 5 minutes");
+        fake::wait(1);
+        assert_eq!((desk.week(), fake::ASKED.get()), (Some(2.0), 2));
+        // A session that works now is newer than the answer, the idle one is not.
+        fake::wait(60);
+        desk.session("idle", 98.0);
+        desk.session("works", 3.0);
+        assert_eq!((desk.week(), fake::ASKED.get()), (Some(3.0), 2));
+    }
+
+    #[test]
+    fn a_reset_limit_without_a_next_reset_time_is_unused() {
+        let desk = Desk::new();
+        desk.session("idle", 98.0);
+        fake::answer(Some(json!({"five_hour": null, "seven_day": {"utilization": 0.0, "resets_at": null}})));
+        assert_eq!(desk.week(), Some(0.0));
+        fake::wait(60);
+        desk.session("works", 1.0);
+        assert_eq!(desk.week(), Some(1.0), "the first work opens the window");
+    }
+
+    #[test]
+    fn a_failed_question_keeps_the_last_answer() {
+        let desk = Desk::new();
+        desk.session("idle", 98.0);
+        desk.account(2.0);
+        assert_eq!(desk.week(), Some(2.0));
+        for answer in [None, Some(json!({"error": "overloaded"}))] {
+            fake::answer(answer);
+            fake::wait(300);
+            desk.session("idle", 98.0);
+            assert_eq!(desk.week(), Some(2.0));
+        }
+        assert_eq!(fake::ASKED.get(), 3);
+        // A session that worked since then knows better.
+        fake::wait(60);
+        desk.session("works", 5.0);
+        assert_eq!(desk.week(), Some(5.0));
+    }
+
+    #[test]
+    fn without_any_answer_the_session_that_changed_last_decides() {
+        let desk = Desk::new();
+        fake::answer(None);
+        desk.session("idle", 98.0);
+        desk.session("works", 97.0);
+        assert_eq!(desk.week(), Some(98.0), "nobody knows yet which one is newer");
+        fake::wait(60);
+        desk.session("idle", 98.0);
+        desk.session("works", 1.0);
+        assert_eq!(desk.week(), Some(1.0));
+        fake::wait(60);
+        assert_eq!(desk.week(), Some(1.0));
+    }
+
+    #[test]
+    fn a_session_of_another_account_does_not_pass_for_this_one() {
+        let desk = Desk::new();
+        desk.account(2.0);
+        assert_eq!(desk.week(), Some(2.0));
+        fake::wait(60);
+        let text = json!({"rate_limits": {"seven_day": {"used_percentage": 90, "resets_at": desk.week + 86_400}}}).to_string();
+        std::fs::write(desk.dir.path().join("state/other.status"), text).unwrap();
+        assert_eq!(desk.week(), Some(2.0));
+    }
+
     #[test]
     fn reads_the_account_usage_answer() {
         assert_eq!(iso_seconds("1970-01-01T00:00:00Z"), Some(0));
@@ -594,7 +748,7 @@ mod tests {
             "seven_day": {"utilization": 84.0, "resets_at": "2026-10-28T02:59:59.519975+00:00"},
             "seven_day_opus": null
         });
-        let w = account_windows(&v, 1_792_960_000).unwrap();
+        let w = Answer::new(v, 1_792_960_000).unwrap().windows(1_792_960_000);
         assert_eq!((w[0].label.as_str(), w[0].used_percent, w[0].resets_at), ("5h", 12.0, 1_793_009_399));
         assert_eq!((w[1].label.as_str(), w[1].used_percent), ("7d", 84.0));
     }
