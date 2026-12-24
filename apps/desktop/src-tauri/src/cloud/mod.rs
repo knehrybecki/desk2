@@ -1004,7 +1004,7 @@ mod tests {
         let mut meter = measure::Meter::default();
         meter.record_sample(Service::Claude, "5h", false, 10.0);
         meter.record_sample(Service::Claude, "5h", true, 11.0);
-        let windows = vec![Window { label: "5h".into(), used_percent: 42.0, resets_at: 5000 }];
+        let windows = vec![Window { label: "5h".into(), used_percent: 42.0, resets_at: 5000, group: None }];
         let avail = BTreeSet::from([Service::Claude]);
 
         // Worktree gets main project's consent; busy comes from heavy::View.full.
@@ -1075,8 +1075,8 @@ mod tests {
         })
         .unwrap();
 
-        let before = vec![Window { label: "5h".into(), used_percent: 30.0, resets_at: 8000 }];
-        let after = vec![Window { label: "5h".into(), used_percent: 41.0, resets_at: 8000 }];
+        let before = vec![Window { label: "5h".into(), used_percent: 30.0, resets_at: 8000, group: None }];
+        let after = vec![Window { label: "5h".into(), used_percent: 41.0, resets_at: 8000, group: None }];
         let busy = work_view(vec![heavy::Kind::Test]);
 
         // Unmeasured cost keeps Auto local, but explicit Wish::Cloud works with consent.

@@ -121,7 +121,7 @@ mod tests {
     use super::*;
 
     fn win(label: &str, used_percent: f64, resets_at: u64) -> Window {
-        Window { label: label.into(), used_percent, resets_at }
+        Window { label: label.into(), used_percent, resets_at, group: None }
     }
 
     #[test]
