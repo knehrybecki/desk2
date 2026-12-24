@@ -37,16 +37,22 @@ unsafe extern "C" {
         options: u32,
         out: *mut CFArrayRef,
     ) -> i32;
+    fn AXUIElementPerformAction(element: CFTypeRef, action: CFStringRef) -> i32;
+    fn AXUIElementSetAttributeValue(element: CFTypeRef, key: CFStringRef, value: CFTypeRef) -> i32;
+    fn AXUIElementIsAttributeSettable(element: CFTypeRef, key: CFStringRef, settable: *mut u8) -> i32;
+    fn AXUIElementCopyActionNames(element: CFTypeRef, out: *mut CFArrayRef) -> i32;
+    fn AXValueCreate(kind: u32, data: *const c_void) -> CFTypeRef;
     fn AXValueGetTypeID() -> CFTypeID;
     fn AXValueGetValue(value: CFTypeRef, kind: u32, data: *mut c_void) -> u8;
 }
 
-const POINT: u32 = 1;
-const SIZE: u32 = 2;
+pub(super) const POINT: u32 = 1;
+pub(super) const SIZE: u32 = 2;
+const RANGE: u32 = 4;
 const NODE_LIMIT: usize = 4000;
 
 // CGPoint and CGSize are both pairs of doubles on 64-bit macOS.
-fn pair(value: &CFType, kind: u32) -> Option<[f64; 2]> {
+pub(super) fn pair(value: &CFType, kind: u32) -> Option<[f64; 2]> {
     let mut result = [0.0; 2];
     unsafe {
         (value.type_of() == AXValueGetTypeID()
@@ -54,20 +60,20 @@ fn pair(value: &CFType, kind: u32) -> Option<[f64; 2]> {
             .then_some(result)
     }
 }
-fn string(v: &CFType) -> Option<String> {
+pub(super) fn string(v: &CFType) -> Option<String> {
     v.downcast::<CFString>()
         .map(|s| s.to_string())
         .filter(|s| !s.trim().is_empty())
 }
 
 #[derive(Clone, PartialEq)]
-struct Node(CFType);
+pub(super) struct Node(CFType);
 
 impl Node {
-    fn from(v: CFType) -> Option<Self> {
+    pub(super) fn from(v: CFType) -> Option<Self> {
         (v.type_of() == unsafe { AXUIElementGetTypeID() }).then_some(Self(v))
     }
-    fn application(pid: i32) -> Option<Self> {
+    pub(super) fn application(pid: i32) -> Option<Self> {
         // SAFETY: Create returns an owned AXUIElement for the process, or null.
         unsafe {
             let p = AXUIElementCreateApplication(pid);
@@ -75,7 +81,7 @@ impl Node {
         }
     }
     /// How long to wait for an application that does not answer.
-    fn answer_within(self, seconds: f32) -> Self {
+    pub(super) fn answer_within(self, seconds: f32) -> Self {
         // SAFETY: a live AXUIElement.
         let _ = unsafe { AXUIElementSetMessagingTimeout(self.0.as_CFTypeRef(), seconds) };
         self
@@ -95,7 +101,7 @@ impl Node {
         };
         found.and_then(Self::from)
     }
-    fn get(&self, key: &str) -> Option<CFType> {
+    pub(super) fn get(&self, key: &str) -> Option<CFType> {
         let mut out = ptr::null();
         unsafe {
             let code = AXUIElementCopyAttributeValue(
@@ -106,7 +112,7 @@ impl Node {
             (code == 0 && !out.is_null()).then(|| CFType::wrap_under_create_rule(out))
         }
     }
-    fn attributes(&self, keys: &CFArray<CFString>) -> Option<CFArray<CFType>> {
+    pub(super) fn attributes(&self, keys: &CFArray<CFString>) -> Option<CFArray<CFType>> {
         let mut out = ptr::null();
         // Copy returns a retained array of CF objects, including AX errors for missing attributes.
         unsafe {
@@ -118,6 +124,90 @@ impl Node {
             );
             (code == 0 && !out.is_null()).then(|| CFArray::wrap_under_create_rule(out))
         }
+    }
+
+    pub(super) fn key(&self) -> u64 {
+        // SAFETY: a live CF object.
+        unsafe { core_foundation::base::CFHash(self.0.as_CFTypeRef()) as u64 }
+    }
+    pub(super) fn text(&self, key: &str) -> String {
+        self.get(key).as_ref().and_then(string).unwrap_or_default()
+    }
+    pub(super) fn node(&self, key: &str) -> Option<Self> {
+        self.get(key).and_then(Self::from)
+    }
+    /// The elements in an array that an attribute gave.
+    pub(super) fn all(value: &CFType) -> Vec<Self> {
+        let Some(array) = value.downcast::<CFArray>() else { return Vec::new() };
+        array
+            .iter()
+            // SAFETY: the array retains its CF objects; each gets a reference of its own.
+            .filter_map(|item| Self::from(unsafe { CFType::wrap_under_get_rule(*item) }))
+            .collect()
+    }
+    pub(super) fn list(&self, key: &str) -> Vec<Self> {
+        self.get(key).as_ref().map(Self::all).unwrap_or_default()
+    }
+    pub(super) fn rect(&self) -> Option<Rect> {
+        let [x, y] = pair(&self.get("AXPosition")?, POINT)?;
+        let [w, h] = pair(&self.get("AXSize")?, SIZE)?;
+        Some(Rect { x, y, w, h })
+    }
+    /// A password: its contents are never read and never written.
+    pub(super) fn secret(&self) -> bool {
+        self.text("AXSubrole") == "AXSecureTextField"
+            || self.text("AXRole") == "AXSecureTextField"
+            || self.get("AXProtectedContent").and_then(|v| v.downcast::<CFBoolean>()).is_some_and(bool::from)
+    }
+    pub(super) fn set(&self, key: &str, value: CFType) -> bool {
+        let key = CFString::new(key);
+        let mut settable = 0;
+        // SAFETY: live CF objects; the call keeps none of them.
+        unsafe {
+            AXUIElementIsAttributeSettable(self.0.as_CFTypeRef(), key.as_concrete_TypeRef(), &mut settable) == 0
+                && settable != 0
+                && AXUIElementSetAttributeValue(self.0.as_CFTypeRef(), key.as_concrete_TypeRef(), value.as_CFTypeRef()) == 0
+        }
+    }
+    pub(super) fn selection(&self) -> Option<(usize, usize)> {
+        let value = self.get("AXSelectedTextRange")?;
+        let mut range = [0isize; 2];
+        // SAFETY: the type is checked; a CFRange is a pair of CFIndex.
+        let known = unsafe {
+            value.type_of() == AXValueGetTypeID() && AXValueGetValue(value.as_CFTypeRef(), RANGE, range.as_mut_ptr().cast()) != 0
+        };
+        (known && range.iter().all(|n| *n >= 0)).then(|| (range[0] as usize, range[1] as usize))
+    }
+    pub(super) fn select(&self, (start, length): (usize, usize)) -> bool {
+        let range = [start as isize, length as isize];
+        // SAFETY: a CFRange is a pair of CFIndex; Create returns an owned value or null.
+        let value = unsafe {
+            let made = AXValueCreate(RANGE, range.as_ptr().cast());
+            if made.is_null() {
+                return false;
+            }
+            CFType::wrap_under_create_rule(made)
+        };
+        self.set("AXSelectedTextRange", value)
+    }
+    pub(super) fn can_press(&self) -> bool {
+        let mut out = ptr::null();
+        // SAFETY: Copy returns an owned array of strings or an error code.
+        let names = unsafe {
+            if AXUIElementCopyActionNames(self.0.as_CFTypeRef(), &mut out) != 0 || out.is_null() {
+                return false;
+            }
+            CFArray::<CFString>::wrap_under_create_rule(out)
+        };
+        names.iter().any(|name| *name == "AXPress")
+    }
+    /// False: the control has refused. An application that is busy with the
+    /// window it has just opened does not answer in time, and that is no refusal.
+    pub(super) fn press(&self) -> bool {
+        const CANNOT_COMPLETE: i32 = -25204;
+        // SAFETY: a live element and a constant name.
+        let code = unsafe { AXUIElementPerformAction(self.0.as_CFTypeRef(), CFString::new("AXPress").as_concrete_TypeRef()) };
+        code == 0 || code == CANNOT_COMPLETE
     }
 }
 

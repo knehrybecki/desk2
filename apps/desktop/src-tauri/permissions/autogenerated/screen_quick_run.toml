@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-screen-quick-run"
+description = "Enables the screen_quick_run command without any pre-configured scope."
+commands.allow = ["screen_quick_run"]
+
+[[permission]]
+identifier = "deny-screen-quick-run"
+description = "Denies the screen_quick_run command without any pre-configured scope."
+commands.deny = ["screen_quick_run"]

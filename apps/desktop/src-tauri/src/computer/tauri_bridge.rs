@@ -226,6 +226,11 @@ pub fn require_live(app: &AppHandle, task: u64) -> Result<(), String> {
     require_switched_on(&current_status(app))?;
     guard::require_live_guard(task)
 }
+/// Quick commands (`screen/quick`) have no agent that looks and thinks in
+/// between, so a pause of the control holds them until the person resumes it.
+pub fn require_not_paused(app: &AppHandle) -> Result<(), String> {
+    require_status(&current_status(app))
+}
 pub(super) fn require_switched_on(s: &Status) -> Result<(), String> {
     if s.enabled {
         return Ok(());
