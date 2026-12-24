@@ -1,13 +1,14 @@
-//! Plan usage limits per harness, read from local files only (no API calls,
-//! no tokens):
+//! Plan usage limits per harness. From local files:
 //! - Claude Code passes `rate_limits` to the status line command. desk wraps
 //!   the user's status line (see `STATUSLINE_SCRIPT`), saves that input to
 //!   `state/<slug>.status` and then runs the user's own command unchanged.
 //! - Codex writes `rate_limits` into `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`.
 //!
 //! A session only fetches Claude's limits when it works, so desk also asks
-//! Anthropic itself every 5 minutes (`account`): the same usage request
+//! Anthropic itself every few minutes (`account`): the same usage request
 //! `/usage` makes, with Claude Code's own login. No model, no tokens.
+//! Antigravity is asked with its own `agy usage`. Gemini CLI tells its limit
+//! only inside a conversation.
 
 mod claude;
 pub mod history;
@@ -95,6 +96,53 @@ pub struct Window {
     pub used_percent: f64,
     /// Unix seconds.
     pub resets_at: u64,
+    /// The models this limit is for, when it is not the account's general one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+}
+
+impl Window {
+    /// "7d", or "Gemini 7d" for the limit of one group of models.
+    pub fn name(&self) -> String {
+        self.group.as_ref().map_or_else(|| self.label.clone(), |g| format!("{g} {}", self.label))
+    }
+}
+
+/// The windows that decide whether an account can work: the general ones, or, for an account that is limited per group
+/// of models only, those of the group with the most room. A full limit of one model does not stop the account.
+pub fn deciding(windows: &[Window]) -> Vec<&Window> {
+    let general: Vec<&Window> = windows.iter().filter(|w| w.group.is_none()).collect();
+    if !general.is_empty() {
+        return general;
+    }
+    let peak = |of: &Window| windows.iter().filter(|w| w.group == of.group).map(|w| w.used_percent).fold(0.0, f64::max);
+    let Some(freest) = windows.iter().min_by(|a, b| peak(a).total_cmp(&peak(b))) else { return Vec::new() };
+    windows.iter().filter(|w| w.group == freest.group).collect()
+}
+
+/// Why there is no current reading of an account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Problem {
+    SignedOut,
+    /// Claude Code renews its sign-in when a session works; desk never does.
+    Expired,
+    Unavailable,
+    /// Nothing was written yet.
+    NoReading,
+    /// The program gives its limit only inside a conversation.
+    NotShared,
+    NoCli,
+    OldCli,
+}
+
+/// What is known of one account's limits.
+#[derive(Debug, Clone, Default)]
+pub struct Read {
+    pub windows: Vec<Window>,
+    /// When the numbers were read, Unix seconds.
+    pub checked_at: Option<u64>,
+    pub problem: Option<Problem>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -125,6 +173,8 @@ pub(crate) mod fake {
         /// What the account answers; None: the request fails.
         pub static ANSWER: RefCell<Option<Value>> = const { RefCell::new(None) };
         pub static ASKED: Cell<usize> = const { Cell::new(0) };
+        /// What `agy usage` answers; None: there is no agy.
+        pub static AGY: RefCell<Option<Value>> = const { RefCell::new(None) };
     }
 
     pub fn answer(value: Option<Value>) {
@@ -158,8 +208,10 @@ pub fn usage(agents: &[String], state_dir: &Path, home: &Path) -> Vec<Usage> {
         .iter()
         .filter_map(|a| {
             let windows = match a.as_str() {
-                "claude" => claude(state_dir, home, now),
-                "codex" => codex(&home.join(".codex/sessions"), now),
+                // The limits of single models are on the accounts screen: here one must not pass for the account's.
+                "claude" => Some(claude(state_dir, home, None, now).windows.into_iter().filter(|w| w.group.is_none()).collect::<Vec<_>>())
+                    .filter(|w| !w.is_empty()),
+                "codex" => codex(&home.join(".codex/sessions"), now).map(|(windows, _)| windows),
                 "agy" => agy_usage_json().and_then(|v| agy_windows(&v, now)),
                 _ => None,
             }?;
@@ -171,30 +223,57 @@ pub fn usage(agents: &[String], state_dir: &Path, home: &Path) -> Vec<Usage> {
         .collect()
 }
 
-/// `agy usage --output-format json`: quota per model group. Each bucket reports what is
-/// left; the plan view shows the worst group per window.
+/// `agy usage --output-format json`: quota per model group. Each bucket reports what is left.
 pub fn agy_usage_json() -> Option<Value> {
-    use std::sync::{Mutex, OnceLock};
-    use std::time::{Duration, Instant};
-    static CACHE: OnceLock<Mutex<Option<(Instant, Option<Value>)>>> = OnceLock::new();
-    let mut cached = CACHE.get_or_init(|| Mutex::new(None)).lock().ok()?;
-    if let Some((at, value)) = cached.as_ref() {
-        if at.elapsed() < Duration::from_secs(60) { return value.clone(); }
-    }
-    let value = read_agy_usage_json();
-    *cached = Some((Instant::now(), value.clone()));
-    value
+    agy_read().0.ok()
 }
 
-fn read_agy_usage_json() -> Option<Value> {
+/// The last answer of `agy usage`, or why there is none, and when it was asked (Unix seconds).
+#[cfg(not(test))]
+fn agy_read() -> (Result<Value, Problem>, u64) {
+    let mut cached = AGY_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, asked, value)) = cached.as_ref() {
+        if at.elapsed() < std::time::Duration::from_secs(60) {
+            return (value.clone(), *asked);
+        }
+    }
+    let (value, asked) = (ask_agy(), now());
+    *cached = Some((std::time::Instant::now(), asked, value.clone()));
+    (value, asked)
+}
+
+#[cfg(not(test))]
+type AgyCache = Option<(std::time::Instant, u64, Result<Value, Problem>)>;
+#[cfg(not(test))]
+static AGY_CACHE: std::sync::Mutex<AgyCache> = std::sync::Mutex::new(None);
+
+#[cfg(test)]
+fn agy_read() -> (Result<Value, Problem>, u64) {
+    (fake::AGY.with_borrow(Clone::clone).ok_or(Problem::NoCli), now())
+}
+
+#[cfg(not(test))]
+fn ask_agy() -> Result<Value, Problem> {
     // New usage subcommand is read-only and never opens a login browser. Never
     // fall back to print /usage: older versions can bill it as a model prompt.
-    let exe = crate::agents::which("agy")?;
-    let v = crate::routing_runtime::capture(&exe, &["--version"], std::time::Duration::from_secs(5))?;
-    let version = v.split_whitespace().find_map(|s| crate::update::parse_version(s.trim_start_matches("v")))?;
-    if (version.major, version.minor, version.patch) < (1, 5, 22) { return None; }
-    let text = crate::routing_runtime::capture(&exe, &["usage", "--output-format", "json"], std::time::Duration::from_secs(30))?;
-    serde_json::from_str(&text).ok()
+    let exe = crate::agents::which("agy").ok_or(Problem::NoCli)?;
+    let v = crate::routing_runtime::capture(&exe, &["--version"], std::time::Duration::from_secs(5)).ok_or(Problem::Unavailable)?;
+    let version = v.split_whitespace().find_map(|s| crate::update::parse_version(s.trim_start_matches("v"))).ok_or(Problem::OldCli)?;
+    if (version.major, version.minor, version.patch) < (1, 5, 22) {
+        return Err(Problem::OldCli);
+    }
+    crate::routing_runtime::capture(&exe, &["usage", "--output-format", "json"], std::time::Duration::from_secs(30))
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .ok_or(Problem::Unavailable)
+}
+
+/// The next reading asks the providers again, however fresh the last answer is.
+pub fn forget_answers() {
+    FORGET.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    #[cfg(not(test))]
+    {
+        *AGY_CACHE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
 }
 
 /// Quota buckets of `agy usage --output-format json` as (group, windows), a group being a
@@ -205,7 +284,9 @@ pub fn agy_groups(v: &Value, now: u64) -> Vec<(String, Vec<Window>)> {
         .into_iter()
         .flatten()
         .filter_map(|g| {
-            let name = g.get("name")?.as_str()?.to_string();
+            // "Gemini Models", "Claude and GPT models".
+            let name = g.get("name")?.as_str()?;
+            let name = name.strip_suffix(" Models").or_else(|| name.strip_suffix(" models")).unwrap_or(name).to_string();
             let w: Vec<Window> = g
                 .get("buckets")?
                 .as_array()?
@@ -220,10 +301,11 @@ pub fn agy_groups(v: &Value, now: u64) -> Vec<(String, Vec<Window>)> {
                     let fraction = b.get("remaining_fraction")?.as_f64()?;
                     if !fraction.is_finite() { return None; }
                     let used = ((1.0 - fraction) * 100.0).clamp(0.0, 100.0);
-                    // A full 5h bucket has no reset time: nothing to wait for.
-                    let at = b.get("reset_time").and_then(Value::as_str).and_then(iso_seconds).unwrap_or(now + 1);
+                    // An untouched bucket has no reset time: the window has not begun and would last its whole length.
+                    let length = if label == "5h" { 5 * 3600 } else { 7 * 86_400 };
+                    let at = b.get("reset_time").and_then(Value::as_str).and_then(iso_seconds).unwrap_or(now + length);
                     if at <= now && used >= 99.5 { return None; }
-                    Some(Window { label: label.into(), used_percent: used, resets_at: at })
+                    Some(Window { label: label.into(), used_percent: used, resets_at: at, group: Some(name.clone()) })
                 })
                 .collect();
             Some((name, w))
@@ -231,11 +313,11 @@ pub fn agy_groups(v: &Value, now: u64) -> Vec<(String, Vec<Window>)> {
         .collect()
 }
 
-/// The worst group per window label.
+/// The worst group per window label, for where there is room for one number each.
 pub fn agy_windows(v: &Value, now: u64) -> Option<Vec<Window>> {
     let mut worst: Vec<Window> = vec![];
     for (_, ws) in agy_groups(v, now) {
-        for w in ws {
+        for w in ws.into_iter().map(|w| Window { group: None, ..w }) {
             match worst.iter_mut().find(|x| x.label == w.label) {
                 Some(x) if x.used_percent >= w.used_percent => {}
                 Some(x) => *x = w,
@@ -261,30 +343,48 @@ pub fn agy_spent(v: &Value, now: u64) -> std::collections::BTreeMap<String, Stri
 
 #[cfg(not(test))]
 const USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
-/// Seconds of the wall clock, so that the sleep of the computer counts too.
-const ACCOUNT_EVERY: u64 = 5 * 60;
+/// Seconds of the wall clock, so that the sleep of the computer counts too. With the screens reading every minute,
+/// what they show is at most 5 minutes old.
+const ACCOUNT_EVERY: u64 = 4 * 60;
+/// Counts `forget_answers`, so that an account asked before it is asked again.
+static FORGET: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The config folder of the default account.
+fn default_config_dir(home: &Path) -> PathBuf {
+    let own = (!cfg!(test)).then(|| std::env::var_os("CLAUDE_CONFIG_DIR")).flatten();
+    own.map_or_else(|| home.join(".claude"), PathBuf::from)
+}
+
+/// The keychain item of the login of another config folder, as Claude Code names it: with the first 8 hex
+/// characters of the SHA-256 of `CLAUDE_CONFIG_DIR`.
+pub fn keychain_service(config_dir: Option<&Path>) -> String {
+    let Some(dir) = config_dir else { return "Claude Code-credentials".into() };
+    use sha2::{Digest, Sha256};
+    let dir = dir.to_string_lossy();
+    let hash = Sha256::digest(dir.trim_end_matches('/').as_bytes());
+    let hex: String = hash.iter().take(4).map(|b| format!("{b:02x}")).collect();
+    format!("Claude Code-credentials-{hex}")
+}
 
 /// Claude Code's login: the access token while it is valid. desk never
 /// refreshes it (that would rotate the refresh token under Claude Code).
-fn claude_token(home: &Path, config_dir: Option<&Path>, now: u64) -> Option<String> {
-    // The keychain item belongs to the default login; a Desk-managed account
-    // folder keeps its own `.credentials.json`.
-    let json = if cfg!(target_os = "macos") && !cfg!(test) && config_dir.is_none() {
+fn claude_token(home: &Path, config_dir: Option<&Path>, now: u64) -> Result<String, Problem> {
+    let json = if cfg!(target_os = "macos") && !cfg!(test) {
         let out = std::process::Command::new("/usr/bin/security")
-            .args(["find-generic-password", "-s", "Claude Code-credentials", "-w"])
+            .args(["find-generic-password", "-s", &keychain_service(config_dir), "-w"])
             .output()
-            .ok()?;
-        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+            .ok();
+        out.filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
     } else {
         None
     }
     .or_else(|| {
-        let dir = config_dir.map(Path::to_path_buf).unwrap_or_else(|| {
-            if cfg!(test) { home.join(".claude") } else { std::env::var_os("CLAUDE_CONFIG_DIR").map_or_else(|| home.join(".claude"), PathBuf::from) }
-        });
+        let dir = config_dir.map_or_else(|| default_config_dir(home), Path::to_path_buf);
         std::fs::read_to_string(dir.join(".credentials.json")).ok()
-    })?;
-    token_from(&serde_json::from_str(&json).ok()?, now)
+    })
+    .ok_or(Problem::SignedOut)?;
+    let creds: Value = serde_json::from_str(&json).map_err(|_| Problem::SignedOut)?;
+    token_from(&creds, now).ok_or(if creds.get("claudeAiOauth").is_some() { Problem::Expired } else { Problem::SignedOut })
 }
 
 pub fn token_from(creds: &Value, now: u64) -> Option<String> {
@@ -347,34 +447,58 @@ pub fn iso_seconds(s: &str) -> Option<u64> {
     u64::try_from(days * 86_400 + h * 3600 + min * 60 + sec - offset).ok()
 }
 
-/// The last answer of the account, asked for at most every 5 minutes (also after a failure, which keeps the answer
-/// before it). `config_dir` None is the default login; a Desk-managed account passes its folder.
-fn account(home: &Path, config_dir: Option<&Path>, now: u64) -> Option<Answer> {
+/// The last answer of the account, asked for at most every few minutes (also after a failure, which keeps the answer
+/// before it), and why the last question got none. `config_dir` None is the default login; another account passes its
+/// folder.
+fn account(home: &Path, config_dir: Option<&Path>, now: u64) -> (Option<Answer>, Option<Problem>) {
     use std::collections::HashMap;
     use std::sync::Mutex;
-    /// When it was asked last, and its last good answer.
-    type Cache = HashMap<PathBuf, (u64, Option<Answer>)>;
+    /// When it was asked last, its last good answer and why the last question got none.
+    type Cache = HashMap<PathBuf, ((u64, u64), Option<Answer>, Option<Problem>)>;
     static LAST: Mutex<Option<Cache>> = Mutex::new(None);
     let mut guard = LAST.lock().unwrap_or_else(|e| e.into_inner());
     let last = guard.get_or_insert_with(HashMap::new);
     let key = config_dir.map_or_else(|| home.join(".claude"), Path::to_path_buf);
-    if last.get(&key).is_none_or(|(asked, _)| asked.abs_diff(now) >= ACCOUNT_EVERY) {
-        let got = claude_token(home, config_dir, now).and_then(|t| fetch_account(&t)).and_then(|v| Answer::new(v, now));
-        let known = last.remove(&key).and_then(|(_, answer)| answer);
-        last.insert(key.clone(), (now, got.or(known)));
+    let asks = FORGET.load(std::sync::atomic::Ordering::SeqCst);
+    if last.get(&key).is_none_or(|((at, forgot), ..)| at.abs_diff(now) >= ACCOUNT_EVERY || *forgot != asks) {
+        let got = claude_token(home, config_dir, now)
+            .and_then(|t| fetch_account(&t).and_then(|v| Answer::new(v, now)).ok_or(Problem::Unavailable));
+        let known = last.remove(&key).and_then(|(_, answer, _)| answer);
+        let (answer, problem) = match got {
+            Ok(answer) => (Some(answer), None),
+            Err(problem) => (known, Some(problem)),
+        };
+        last.insert(key.clone(), ((now, asks), answer, problem));
     }
-    last.get(&key)?.1.clone()
+    last.get(&key).map_or((None, None), |(_, answer, problem)| (answer.clone(), *problem))
 }
 
 /// The last answer of a Claude account; see `account` for how often it is asked.
 pub fn claude_answer(dir: &Path, is_default: bool, home: &Path) -> Option<Answer> {
-    account(home, (!is_default).then_some(dir), now())
+    account(home, (!is_default).then_some(dir), now()).0
 }
 
-/// Limits of one account folder (see `accounts.rs`). The default account is
-/// read as before (status line files of every session plus the login).
-/// A Desk-managed Claude account has no status files of its own, so only its
-/// login is asked; a Codex one reads the rollouts under its `CODEX_HOME`.
+/// What is known of one account folder's limits (see `accounts.rs`).
+pub fn account_usage(agent: &str, dir: &Path, is_default: bool, state_dir: &Path, home: &Path) -> Read {
+    let now = now();
+    let only = |problem| Read { problem: Some(problem), ..Read::default() };
+    match agent {
+        "claude" => claude(state_dir, home, (!is_default).then_some(dir), now),
+        "codex" => codex(&dir.join("sessions"), now)
+            .map_or_else(|| only(Problem::NoReading), |(windows, at)| Read { windows, checked_at: Some(at), problem: None }),
+        "agy" => match agy_read() {
+            (Ok(v), at) => {
+                let windows: Vec<Window> = agy_groups(&v, now).into_iter().flat_map(|(_, w)| w).collect();
+                let problem = windows.is_empty().then_some(Problem::Unavailable);
+                Read { checked_at: (!windows.is_empty()).then_some(at), windows, problem }
+            }
+            (Err(problem), _) => only(problem),
+        },
+        "gemini" => only(if crate::agents::which("gemini").is_some() { Problem::NotShared } else { Problem::NoCli }),
+        _ => Read::default(),
+    }
+}
+
 pub fn usage_for_account(
     agent: &str,
     dir: &Path,
@@ -382,31 +506,30 @@ pub fn usage_for_account(
     state_dir: &Path,
     home: &Path,
 ) -> Option<Vec<Window>> {
-    let now = now();
-    match (agent, is_default) {
-        ("claude", true) => claude(state_dir, home, now),
-        ("claude", false) => account(home, Some(dir), now).map(|a| a.windows(now)).filter(|w| !w.is_empty()),
-        ("codex", _) => codex(&dir.join("sessions"), now),
-        _ => None,
-    }
+    Some(account_usage(agent, dir, is_default, state_dir, home).windows).filter(|w| !w.is_empty())
 }
 
-/// The limits of the default account: its own answer, and what its sessions have
-/// learned since then (see `claude.rs`).
-fn claude(state_dir: &Path, home: &Path, now: u64) -> Option<Vec<Window>> {
+/// The limits of a Claude account: its own answer, and what its sessions have learned since then (see `claude.rs`).
+/// `other`: the config folder of an account that is not the default one.
+fn claude(state_dir: &Path, home: &Path, other: Option<&Path>, now: u64) -> Read {
     use std::collections::HashMap;
     use std::sync::Mutex;
     static FILES: Mutex<Option<HashMap<PathBuf, claude::Files>>> = Mutex::new(None);
     // Before the question: what the files say by then is older than the answer.
-    let files = FILES
+    let mut files = FILES
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .get_or_insert_with(HashMap::new)
         .entry(state_dir.to_path_buf())
         .or_default()
         .look(state_dir, now);
-    let w = claude::merge(&files, account(home, None, now).as_ref(), now);
-    (!w.is_empty()).then_some(w)
+    let own = other.map_or_else(|| default_config_dir(home), Path::to_path_buf);
+    files.retain(|r| r.config_dir.as_ref().map_or(other.is_none(), |dir| *dir == own));
+    let (answer, problem) = account(home, other, now);
+    let (windows, checked_at) = claude::merge(&files, answer.as_ref(), now);
+    // One failed question after good answers is not worth a word.
+    let problem = problem.filter(|_| answer.is_none_or(|a| now.saturating_sub(a.at) > 3 * ACCOUNT_EVERY));
+    Read { windows, checked_at, problem }
 }
 
 /// Per window label, the latest of readings whose age is not known: usage in a
@@ -452,19 +575,20 @@ pub fn claude_windows(status: &Value, now: u64) -> Option<Vec<Window>> {
     (!w.is_empty()).then_some(w)
 }
 
-/// Newest rollout with a `rate_limits` event; only the last few files are read.
-fn codex(sessions: &Path, now: u64) -> Option<Vec<Window>> {
+/// Newest rollout with a `rate_limits` event, and when it was written; only the last few files are read.
+fn codex(sessions: &Path, now: u64) -> Option<(Vec<Window>, u64)> {
     let mut files = Vec::new();
     collect_rollouts(sessions, 3, &mut files);
     files.sort_by_key(|f| std::cmp::Reverse(f.0));
-    files.iter().take(10).find_map(|(_, p)| {
+    files.iter().take(10).find_map(|(written, p)| {
+        let at = written.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
         let text = std::fs::read_to_string(p).ok()?;
         text.lines()
             .rev()
             .filter(|l| l.contains("\"rate_limits\""))
             .find_map(|l| {
                 let v: Value = serde_json::from_str(l).ok()?;
-                codex_windows(v.get("payload")?.get("rate_limits")?, now)
+                codex_windows(v.get("payload")?.get("rate_limits")?, now).map(|w| (w, at))
             })
     })
 }
@@ -522,6 +646,7 @@ fn window(label: &str, used: f64, resets_at: &Value, now: u64) -> Option<Window>
         label: label.to_string(),
         used_percent: used,
         resets_at,
+        group: None,
     })
 }
 
@@ -612,7 +737,7 @@ mod tests {
 
     #[test]
     fn idle_sessions_old_limits_lose_to_fresh_ones() {
-        let w = |label: &str, used: f64, resets_at: u64| Window { label: label.into(), used_percent: used, resets_at };
+        let w = |label: &str, used: f64, resets_at: u64| Window { label: label.into(), used_percent: used, resets_at, group: None };
         let got = freshest([
             vec![w("7d", 75.0, 9000)],                // idle since this morning
             vec![w("5h", 13.0, 30_000), w("7d", 80.0, 9000)], // working now
@@ -669,9 +794,10 @@ mod tests {
         assert_eq!(desk.week(), Some(98.0));
         // The owner resets the limit by hand: the time of the next reset stays, the idle session repeats its old number.
         desk.account(2.0);
-        fake::wait(299);
+        // Asked every 4 minutes: with screens that read every minute, the number is at most 5 minutes old.
+        fake::wait(239);
         desk.session("idle", 98.0);
-        assert_eq!((desk.week(), fake::ASKED.get()), (Some(98.0), 1), "the account is asked at most every 5 minutes");
+        assert_eq!((desk.week(), fake::ASKED.get()), (Some(98.0), 1), "the account is not asked at every read");
         fake::wait(1);
         assert_eq!((desk.week(), fake::ASKED.get()), (Some(2.0), 2));
         // A session that works now is newer than the answer, the idle one is not.
@@ -724,6 +850,104 @@ mod tests {
         assert_eq!(desk.week(), Some(1.0));
         fake::wait(60);
         assert_eq!(desk.week(), Some(1.0));
+    }
+
+    /// A status line as Claude Code writes it: how long the session runs, the reply time it spent, its conversation.
+    fn status(week: u64, used: f64, running_ms: u64, api_ms: u64, transcript: &Path) -> String {
+        json!({"transcript_path": transcript, "cost": {"total_duration_ms": running_ms, "total_api_duration_ms": api_ms},
+            "rate_limits": {"seven_day": {"used_percentage": used, "resets_at": week}}}).to_string()
+    }
+
+    #[test]
+    fn a_fresh_start_without_an_answer_takes_the_newest_reading_not_the_highest() {
+        let desk = Desk::new();
+        fake::answer(None);
+        let none = desk.dir.path().join(".claude/projects/p/none.jsonl");
+        let write = |slug: &str, text: String| std::fs::write(desk.dir.path().join(format!("state/{slug}.status")), text).unwrap();
+        // Started two hours ago and never answered: its number is from then.
+        write("idle", status(desk.week, 97.0, 2 * 3_600_000, 0, &none));
+        write("new", status(desk.week, 7.0, 60_000, 0, &none));
+        assert_eq!(desk.week(), Some(7.0));
+    }
+
+    #[test]
+    fn the_last_reply_of_a_long_session_dates_its_reading() {
+        let desk = Desk::new();
+        fake::answer(None);
+        let talk = desk.dir.path().join(".claude/projects/p/talk.jsonl");
+        std::fs::create_dir_all(talk.parent().unwrap()).unwrap();
+        let reply = |ago: u64| json!({"type": "assistant", "timestamp": fake::iso(fake::clock() - ago), "message": {"model": "claude-x"}}).to_string();
+        // The line Claude Code writes itself when a limit stops it is no reply.
+        let own = json!({"type": "assistant", "timestamp": fake::iso(fake::clock()), "message": {"model": "<synthetic>"}}).to_string();
+        std::fs::write(&talk, format!("{}\n{own}\n{{\"type\":\"user\"}}\n", reply(120))).unwrap();
+        let write = |slug: &str, text: String| std::fs::write(desk.dir.path().join(format!("state/{slug}.status")), text).unwrap();
+        write("long", status(desk.week, 9.0, 40 * 3_600_000, 5000, &talk));
+        write("idle", status(desk.week, 97.0, 3_600_000, 0, &desk.dir.path().join(".claude/projects/p/none.jsonl")));
+        assert_eq!(desk.week(), Some(9.0));
+    }
+
+    #[test]
+    fn each_account_reads_only_its_own_sessions() {
+        let desk = Desk::new();
+        fake::answer(None);
+        let home = desk.dir.path().to_path_buf();
+        let other = home.join(".claude-two");
+        let write = |slug: &str, dir: &Path, used: f64| {
+            let text = status(desk.week, used, 60_000, 0, &dir.join("projects/p/a.jsonl"));
+            std::fs::write(home.join(format!("state/{slug}.status")), text).unwrap();
+        };
+        write("main", &home.join(".claude"), 7.0);
+        write("two", &other, 100.0);
+        assert_eq!(desk.week(), Some(7.0));
+        let of_two = usage_for_account("claude", &other, false, &home.join("state"), &home).unwrap();
+        assert_eq!(of_two.iter().map(|w| (w.label.as_str(), w.used_percent)).collect::<Vec<_>>(), [("7d", 100.0)]);
+    }
+
+    #[test]
+    fn the_refresh_button_asks_again_and_a_card_says_why_it_has_no_reading() {
+        let desk = Desk::new();
+        let (state, home) = (desk.dir.path().join("state"), desk.dir.path());
+        let read = |dir: &Path, default: bool| account_usage("claude", dir, default, &state, home);
+        desk.account(98.0);
+        assert_eq!(desk.week(), Some(98.0));
+        desk.account(2.0);
+        fake::wait(30);
+        forget_answers();
+        assert_eq!(desk.week(), Some(2.0));
+        assert_eq!(read(&home.join(".claude"), true).checked_at, Some(fake::clock()));
+        let out = read(&home.join(".claude-out"), false);
+        assert_eq!((out.problem, out.windows.len(), out.checked_at), (Some(Problem::SignedOut), 0, None));
+        let old = home.join(".claude-old");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join(".credentials.json"), r#"{"claudeAiOauth":{"accessToken":"made-up","expiresAt":1}}"#).unwrap();
+        assert_eq!(read(&old, false).problem, Some(Problem::Expired));
+    }
+
+    #[test]
+    fn another_folder_has_a_keychain_item_of_its_own() {
+        assert_eq!(keychain_service(None), "Claude Code-credentials");
+        // `printf %s /Users/k/.claude-work | shasum -a 256` starts with 0df09abf.
+        assert_eq!(keychain_service(Some(Path::new("/Users/k/.claude-work/"))), "Claude Code-credentials-0df09abf");
+    }
+
+    #[test]
+    fn antigravity_shows_both_windows_of_both_model_groups() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bucket = |window: &str, left: f64| json!({"window": window, "remaining_fraction": left, "reset_time": fake::iso(fake::clock() + 3600)});
+        fake::AGY.set(Some(json!({"command": {"data": {"groups": [
+            {"name": "Gemini Models", "buckets": [bucket("weekly", 0.0), bucket("5h", 0.91)]},
+            {"name": "Claude and GPT models", "buckets": [{"window": "weekly", "remaining_fraction": 1}, {"window": "5h", "remaining_fraction": 1}]},
+        ]}}})));
+        let windows = usage_for_account("agy", tmp.path(), true, tmp.path(), tmp.path()).unwrap();
+        let got: Vec<_> = windows.iter().map(|w| format!("{} {:.0}", w.name(), w.used_percent)).collect();
+        assert_eq!(got, ["Gemini 7d 100", "Gemini 5h 9", "Claude and GPT 7d 0", "Claude and GPT 5h 0"]);
+        // The other group has room, so the account does.
+        assert!(deciding(&windows).iter().all(|w| w.used_percent == 0.0 && w.group.as_deref() == Some("Claude and GPT")));
+        // Where there is one number per window, the worst group counts.
+        let worst = usage(&["agy".into()], tmp.path(), tmp.path()).pop().unwrap().windows;
+        assert_eq!(worst.iter().map(|w| (w.name(), w.used_percent.round())).collect::<Vec<_>>(), [("5h".to_string(), 9.0), ("7d".to_string(), 100.0)]);
+        fake::AGY.set(None);
+        assert_eq!(account_usage("agy", tmp.path(), true, tmp.path(), tmp.path()).problem, Some(Problem::NoCli));
     }
 
     #[test]

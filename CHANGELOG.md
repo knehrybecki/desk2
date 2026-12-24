@@ -29,12 +29,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 - Desk's window no longer uses a full CPU core when a browser or preview pane is open beside a chat. Before, streaming chat text, scrolling, and endless CSS spinners measured every positioned element in the window on every animation frame, even while the window was hidden. Measurements now skip unrelated DOM updates, endless animations, and hidden windows, while still hiding or moving the page at once for dialogs, menus, notices, and other layers over it.
-- A Claude limit reset before its time shows in Desk within minutes, without a restart. Before, an open session that did nothing kept repeating its old number, and the higher number won over the fresh one from the account. The account is still asked at most every 5 minutes, and a question that fails keeps the last answer. A limit that had stopped a session is forgotten once the account shows room again, so Auto takes that account back too. An open model picker and the limits shown in Manager mode refresh by themselves.
+- A Claude limit reset before its time shows in Desk within minutes, without a restart. Before, an open session that did nothing kept repeating its old number, and the higher number won over the fresh one from the account. A question that fails keeps the last answer. A limit that had stopped a session is forgotten once the account shows room again, so Auto takes that account back too. An open model picker and the limits shown in Manager mode refresh by themselves.
 - The chat of a Mistral Vibe tile starts Mistral Vibe, not Claude.
 - "Continue with Google" and other sign-in windows no longer end on an empty page: the window can answer the page that opened it, and closes by itself (on a Mac).
 - A page that opens a window no longer ends Desk when its own window is on no screen.
 - When Claude Code waits on its first screens or is not signed in, the bar says so and what to do, instead of "Łączę z Claude" for a long time. Desk no longer presses Enter on those screens for you.
 - Linux: a session paused because its disk went away always says so. With tmux 3.4 the note could be missing.
+- Right after Desk starts, an old session can no longer put its old Claude limit over a newer one when the account does not answer: the newest reading wins, not the highest, and each Claude account reads only its own sessions. The account is now asked every 4 minutes, so the screen is at most 5 minutes behind.
+- A second Claude account shows its limits: Desk reads the login Claude Code keeps for its folder, also for an account brought over from Desk 1.
+- Accounts and limits shows Antigravity under its own name and mark, with the 5-hour and 7-day limit of both its groups of models. The Manager and the `account_limits` tool get them too.
+- A card without a reading says why (signed out, Gemini CLI does not give its limit, and so on) and offers to sign in where that helps. Old numbers say from when they are. The refresh button asks the providers again and shows when it did, and the weekly chart agrees with the cards.
+- A full limit of one model (for example Fable) shows as its own meter and no longer makes the whole account look spent.
 
 ## [2.0.10] - 2026-12-24
 

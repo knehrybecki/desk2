@@ -174,20 +174,30 @@ mod tests {
             [Whose::Lead, Whose::Project, Whose::Default, Whose::Default]);
     }
 
+    /// An account taken over from the classic Desk has its limits shown like any other, from its own folder.
     #[test]
-    fn imported_account_is_not_polled_for_credentials() {
+    fn imported_account_shows_its_own_limits_or_says_why_not() {
+        use crate::usage::{Problem, fake};
         let t = tempfile::tempdir().unwrap();
+        let (support, home, state) = (t.path().join("s"), t.path().join("h"), t.path().join("state"));
+        let external = home.join(".claude-two");
         let store = Store {
-            accounts: vec![
-                Stored { id: "external".into(), name: "Imported test".into(), agent: "claude".into(), dir: Some("/nonexistent/fixture".into()), api_provider: None, api_model: None },
-                Stored { id: "managed".into(), name: "Managed test".into(), agent: "claude".into(), dir: None, api_provider: None, api_model: None },
-            ],
+            accounts: vec![Stored { id: "external".into(), name: "Imported test".into(), agent: "claude".into(), dir: Some(external.display().to_string()), api_provider: None, api_model: None }],
             ..Store::default()
         };
-        let accounts = pollable_usage_accounts(&store, t.path(), t.path());
-        assert!(!accounts.iter().any(|a| a.id == "external"));
-        assert!(accounts.iter().any(|a| a.id == "managed"));
-        assert!(accounts.iter().any(|a| a.id == "claude-default"));
+        std::fs::create_dir_all(&support).unwrap();
+        save(&support, &store).unwrap();
+        let of = |id: &str| report(&support, &home, &state, &["claude".into()]).into_iter().find(|r| r.usage.account_id == id).unwrap();
+        let out = of("external");
+        assert_eq!((out.problem, out.usage.windows.len()), (Some(Problem::SignedOut), 0));
+        assert!(out.login_command.unwrap().contains(".claude-two"));
+        assert!(usage(&support, &home, &state, &["claude".into()]).is_empty(), "no reading is no row for the others");
+        fake::login(&external);
+        fake::answer(Some(serde_json::json!({"five_hour": null, "seven_day": {"utilization": 41.0, "resets_at": fake::iso(fake::clock() + 86_400)}})));
+        fake::wait(300);
+        let back = of("external");
+        assert_eq!((back.problem, back.login_command, back.usage.windows[0].used_percent), (None, None, 41.0));
+        assert_eq!(back.checked_at, Some(fake::clock()));
     }
 
     #[test]

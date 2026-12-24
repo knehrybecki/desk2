@@ -1,4 +1,6 @@
 import type { AccountUsage, BotSpec, Workflow, WorkflowListItem, WorkflowNode } from "../../../../packages/protocol/src/index";
+// With the extension: scripts/check-manager.mjs loads this file in plain Node.
+import { decidingWindows } from "../lib/limits.ts";
 
 export type ManagerAgent = "auto" | "claude" | "codex";
 const AGENTS: ManagerAgent[] = ["auto", "claude", "codex"];
@@ -283,8 +285,8 @@ export function removeManagerTask(plan: ManagerPlan, id: string): ManagerPlan {
 }
 
 export function managerUsage(accountId: string, usage: AccountUsage[]): number | null {
-  const windows = usage.find(u => u.accountId === accountId)?.windows;
-  if (!windows?.length || windows.some(w => !Number.isFinite(w.usedPercent) || w.usedPercent < 0 || w.usedPercent > 100)) return null;
+  const windows = decidingWindows(usage.find(u => u.accountId === accountId)?.windows ?? []);
+  if (!windows.length || windows.some(w => !Number.isFinite(w.usedPercent) || w.usedPercent < 0 || w.usedPercent > 100)) return null;
   return Math.max(...windows.map(w => w.usedPercent));
 }
 

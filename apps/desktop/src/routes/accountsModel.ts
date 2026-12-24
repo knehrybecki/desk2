@@ -1,10 +1,12 @@
-import type { Account, AccountUsage } from "@desk2/protocol";
+import type { Account, AccountUsage, AccountUsageProblem } from "@desk2/protocol";
+import { deciding } from "../lib/limits";
 import type { UsageSample, ApiProvider } from "@/lib/accountDataApi";
 
 export interface QuotaWindow {
   label: "5h" | "7d";
   percent: number;
   resetsAt: number;
+  group?: string;
 }
 
 export interface AccountRow {
@@ -17,6 +19,9 @@ export interface AccountRow {
   apiProvider?: ApiProvider;
   apiModel?: string;
   windows: QuotaWindow[];
+  checkedAt?: number;
+  problem?: AccountUsageProblem;
+  loginCommand?: string;
 }
 
 /** "1 h 42 min", "3 d 4 h", "12 min": time left until a unix-seconds reset. */
@@ -32,7 +37,9 @@ export function fmtReset(resetsAt: number, nowSec: number): string {
 
 export function buildAccountRows(accounts: Account[], usage: AccountUsage[]): AccountRow[] {
   const byId = new Map(usage.map((u) => [u.accountId, u]));
-  return accounts.map((a) => ({
+  return accounts.map((a) => {
+    const read = byId.get(a.id);
+    return {
     id: a.id,
     agent: a.agent,
     name: a.name,
@@ -41,12 +48,19 @@ export function buildAccountRows(accounts: Account[], usage: AccountUsage[]): Ac
     isDefault: a.isDefault,
     apiProvider: a.apiProvider,
     apiModel: a.apiModel,
-    windows: (byId.get(a.id)?.windows ?? []).map((w) => ({ label: w.label, percent: Math.round(w.usedPercent), resetsAt: w.resetsAt })),
-  }));
+    windows: (read?.windows ?? []).map((w) => ({ label: w.label, percent: Math.round(w.usedPercent), resetsAt: w.resetsAt, ...(w.group && { group: w.group }) })),
+    ...(read?.checkedAt && { checkedAt: read.checkedAt }),
+    ...(read?.problem && { problem: read.problem }),
+    ...(read?.loginCommand && { loginCommand: read.loginCommand }),
+  };
+  });
 }
 
+/** The windows that decide whether the account can work, see `deciding`. */
+export const decidingOf = (a: Pick<AccountRow, "windows">): QuotaWindow[] => deciding(a.windows, (w) => w.percent);
+
 /** Highest 5h/7d usage of an account (0 without readings). */
-export const peak = (a: AccountRow): number => a.windows.reduce((m, w) => Math.max(m, w.percent), 0);
+export const peak = (a: AccountRow): number => decidingOf(a).reduce((m, w) => Math.max(m, w.percent), 0);
 
 /** Suggest switching new sessions when the default account is >= 70% and a sibling of the same agent has room. */
 export function switchAdvice(rows: AccountRow[]): { from: AccountRow; to: AccountRow } | null {
@@ -62,8 +76,11 @@ export function switchAdvice(rows: AccountRow[]): { from: AccountRow; to: Accoun
 export const quotaColor = (percent: number): string =>
   percent >= 90 ? "var(--rose)" : percent >= 70 ? "var(--amber)" : "var(--emerald)";
 
-/** Daily maxima of observed 5h quota only. Missing observations stay missing. */
-export function accountWeek(samples: UsageSample[], accountId: string | undefined, now: Date) {
+/**
+ * Daily maxima of observed 5h quota only. Missing observations stay missing. `current`: what the card shows now, which
+ * the history may not have yet; today's bar never says less.
+ */
+export function accountWeek(samples: UsageSample[], accountId: string | undefined, now: Date, current?: number) {
   const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   start.setDate(start.getDate() - (start.getDay() + 6) % 7);
   const names = [["Pn", "Poniedziałek"], ["Wt", "Wtorek"], ["Śr", "Środa"], ["Cz", "Czwartek"], ["Pt", "Piątek"], ["Sb", "Sobota"], ["Nd", "Niedziela"]];
@@ -72,7 +89,9 @@ export function accountWeek(samples: UsageSample[], accountId: string | undefine
     const end = new Date(date); end.setDate(date.getDate() + 1);
     const values = samples.filter(s => s.accountId === accountId && s.label === "5h"
       && s.recordedAt >= date.getTime() / 1000 && s.recordedAt < end.getTime() / 1000
-      && s.recordedAt <= now.getTime() / 1000 && Number.isFinite(s.usedPercent) && s.usedPercent >= 0 && s.usedPercent <= 100);
-    return { label, day, value: values.length ? Math.round(Math.max(...values.map(s => s.usedPercent))) : null };
+      && s.recordedAt <= now.getTime() / 1000 && Number.isFinite(s.usedPercent) && s.usedPercent >= 0 && s.usedPercent <= 100)
+      .map(s => s.usedPercent);
+    if (current !== undefined && date <= now && now < end) values.push(current);
+    return { label, day, value: values.length ? Math.round(Math.max(...values)) : null };
   });
 }

@@ -1,4 +1,5 @@
 import type { AccountUsage, SessionInfo, SessionState } from "@desk2/protocol";
+import { decidingWindows } from "./limits";
 import type { AgentTurn } from "./chatModel";
 import type { ChatStore, Thread } from "./chatStore";
 import { isDiskNote } from "./diskPauses";
@@ -32,7 +33,7 @@ export const isSpent = (text: string) =>
 
 /** The account with the most known room: of the same agent when there is one. An unknown limit is no room. */
 export function accountWithRoom(usage: AccountUsage[], agent: string, spent?: string): string {
-  const used = (u: AccountUsage) => Math.max(...u.windows.map((w) => w.usedPercent));
+  const used = (u: AccountUsage) => Math.max(...decidingWindows(u.windows).map((w) => w.usedPercent));
   const [best] = usage
     .filter((u) => u.windows.length && used(u) < 100 && u.accountId !== spent)
     .sort((a, b) => Number(b.agent === agent) - Number(a.agent === agent) || used(a) - used(b));

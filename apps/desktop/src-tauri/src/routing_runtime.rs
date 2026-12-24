@@ -160,7 +160,7 @@ fn apply_account_readings(av: &mut Availability, readings: &[crate::accounts::Ac
         }
     }
     for a in readings {
-        if let Some(w) = a.windows.iter().find(|w| w.used_percent >= router::SPENT_PERCENT) {
+        if let Some(w) = crate::usage::deciding(&a.windows).into_iter().find(|w| w.used_percent >= router::SPENT_PERCENT) {
             av.spent.insert(
                 format!("account:{}", a.account_id),
                 format!("wykorzystany limit konta ({})", w.label),
@@ -468,7 +468,7 @@ mod tests {
     #[test]
     fn precise_available_account_does_not_clear_exhausted_unknown_default() {
         let mut av = Availability { accounts: [("claude".into(), vec!["default".into(), "other".into()])].into(), spent: [("claude".into(), "full".into())].into(), ..Default::default() };
-        apply_account_readings(&mut av, &[crate::accounts::AccountUsage { account_id: "other".into(), agent: "claude".into(), windows: vec![crate::usage::Window { label: "5h".into(), used_percent: 10.0, resets_at: 999 }] }]);
+        apply_account_readings(&mut av, &[crate::accounts::AccountUsage { account_id: "other".into(), agent: "claude".into(), windows: vec![crate::usage::Window { label: "5h".into(), used_percent: 10.0, resets_at: 999, group: None }] }]);
         assert!(av.spent.contains_key("account:default")); assert!(!av.spent.contains_key("account:other")); assert!(!av.spent.contains_key("claude"));
     }
     #[test]
@@ -501,7 +501,7 @@ mod tests {
             crate::accounts::AccountUsage {
                 account_id: "claude-default".into(),
                 agent: "claude".into(),
-                windows: vec![crate::usage::Window { label: "7d".into(), used_percent: 100.0, resets_at: 999 }],
+                windows: vec![crate::usage::Window { label: "7d".into(), used_percent: 100.0, resets_at: 999, group: None }],
             },
         ]);
         let prof = router::Profile { kind: router::Kind::Code, size: router::Size::Medium, needs_tools: true, needs_vision: false };
@@ -514,7 +514,7 @@ mod tests {
             crate::accounts::AccountUsage {
                 account_id: "claude-firma2".into(),
                 agent: "claude".into(),
-                windows: vec![crate::usage::Window { label: "5h".into(), used_percent: 99.5, resets_at: 999 }],
+                windows: vec![crate::usage::Window { label: "5h".into(), used_percent: 99.5, resets_at: 999, group: None }],
             },
         ]);
         let next = router::route(&prof, &router::default_rules(), &av, &[]).unwrap();
