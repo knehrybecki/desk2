@@ -5,6 +5,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [2.0.10] - 2026-12-24
+
+Coming from 2.0.8 or older, install it when no conversation is working: conversations go on by themselves only from the update after 2.0.9.
+
+### Added
+- The runs of a bot show in its own conversation: the report, or why there is none. A run that failed or was skipped has a "Run now" button there, on its card and on the macOS notification. A late run says when it was due and whether the Mac was asleep or Desk was not running.
+- A routine skipped because the daily limit is used up, and a run cut short by closing Desk, are now told of instead of staying silent.
+
+### Fixed
+- Auto takes an account or an agent again once its limit is back, in the same conversation and without a restart of Desk. Before, a conversation that a limit had moved never went back. A bot that changes its model at a limit goes back to the model and account you gave it; a model you pick yourself after the change stays.
+- A bot on its default account now tries the second account of the same agent also when another conversation has used up the first one.
+- When Auto cannot switch, the conversation says why in plain words: which account waits for its limit and until when, that work already begun is not repeated, and what you can do.
+- A bot no longer answers "No conversation found with session ID" after a restart. Desk remembers which agent a saved conversation belongs to, and when an agent does not have it, the bot starts a new one with what was said before and your message goes once.
+- A bot's routine with full access could run no command on a computer where a company policy forbids bypassing approvals. It now runs in Claude's auto mode there.
+- "Run now" starts a routine also when its daily limit is used up. The limit holds what starts by itself.
+- A click on a notification of a bot opens that bot, not the first one on the list.
 ## [2.0.9] - 2026-12-24
 
 ### Added
