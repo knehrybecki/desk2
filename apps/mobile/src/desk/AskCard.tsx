@@ -56,9 +56,9 @@ function Questions({ w, who, questions, busy, ready, onAnswer }: { w: Words; who
             {questions.length > 1 ? <Txt strong size="sm" style={{ paddingHorizontal: 4 }}>{q.question}</Txt> : null}
             {q.options.length ? (
               <Stack>
-                {q.options.map((option) => {
+                {q.options.map((option, i) => {
                   const on = !!picked[q.question]?.includes(option);
-                  return <Pos key={option} role={q.multi ? 'checkbox' : 'radio'} on={on} left={<Radio on={on} square={q.multi} />} title={option} disabled={busy} onPress={() => pick(q, option)} />;
+                  return <Pos key={option} role={q.multi ? 'checkbox' : 'radio'} on={on} left={<Radio on={on} square={q.multi} />} title={option} note={q.details?.[i]} disabled={busy} onPress={() => pick(q, option)} />;
                 })}
               </Stack>
             ) : null}

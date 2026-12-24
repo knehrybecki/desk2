@@ -5,7 +5,8 @@ import { blocks, isWeb, spans, type Block, type Span } from './blocks';
 import { CopyAct, NUMBERS, Txt } from './chatKit';
 import { languageName, tokens, type Ink } from './highlight';
 import { folderName } from './logic';
-import { C, Icon, ICON, STRONG, themed } from './ui';
+import { asImage } from './pictures';
+import { C, Icon, ICON, Spinner, STRONG, themed } from './ui';
 import type { Words } from './words';
 
 type OnCopy = (text: string) => Promise<boolean>;
@@ -34,7 +35,10 @@ function above(part: Block, before: Block | undefined): number {
   return part.kind === 'item' && before.kind === 'item' ? 12 : 24;
 }
 
-export const Markdown = memo(function Markdown({ w, text, onCopy }: { w: Words; text: string; onCopy: OnCopy }) {
+/** Pictures from the computer: `read` answers base64 of a JPEG, `onOpen` shows one on the whole screen. */
+export interface Pictures { read: (path: string) => Promise<string>; onOpen: (picture: { jpeg: string; name: string }) => void }
+
+export const Markdown = memo(function Markdown({ w, text, onCopy, pictures }: { w: Words; text: string; onCopy: OnCopy; pictures?: Pictures }) {
   const parts = useMemo(() => blocks(text), [text]);
   return (
     <View>
@@ -42,7 +46,7 @@ export const Markdown = memo(function Markdown({ w, text, onCopy }: { w: Words; 
         <View key={i} style={{ marginTop: above(b, parts[i - 1]) }}>
           {b.kind === 'code' ? <Code w={w} lang={b.lang} text={b.text} onCopy={onCopy} />
             : b.kind === 'table' ? <Table rows={b.rows} />
-              : b.kind === 'image' ? <Picture w={w} alt={b.alt} src={b.src} />
+              : b.kind === 'image' ? <Picture w={w} alt={b.alt} src={b.src} pictures={pictures} />
                 : b.kind === 'quote' ? <View style={s.quote}><Txt selectable muted><Inline text={b.text} /></Txt></View>
                   : b.kind === 'item' ? (
                     <View style={{ flexDirection: 'row', gap: 12, paddingLeft: b.depth * 16 }}>
@@ -118,26 +122,52 @@ function Table({ rows }: { rows: string[][] }) {
   );
 }
 
-/** A picture from the web comes only after a tap: its address would tell the owner of that place that it was read. */
-function Picture({ w, alt, src }: { w: Words; alt: string; src: string }) {
-  const [shown, setShown] = useState(false);
+/**
+ * A picture comes only after a tap: the address of one from the web would tell the owner of that place that it was read,
+ * and one from the computer takes time and data.
+ */
+function Picture({ w, alt, src, pictures }: { w: Words; alt: string; src: string; pictures?: Pictures }) {
+  const [uri, setUri] = useState('');
+  const [jpeg, setJpeg] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
   const [shape, setShape] = useState(5 / 3);
   const name = alt || folderName(src.split(/[?#]/)[0]) || w.conv.picture;
   const web = isWeb(src);
-  if (shown) {
+  const show = async () => {
+    if (web) return setUri(src);
+    setBusy(true);
+    setError('');
+    try {
+      const got = await pictures!.read(src);
+      setJpeg(got);
+      setUri(asImage(got));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+    setBusy(false);
+  };
+  if (uri) {
     return (
-      <Pressable accessibilityRole="imagebutton" accessibilityLabel={name} onPress={() => { Linking.openURL(src).catch(() => {}); }}>
-        <Image source={{ uri: src }} resizeMode="contain" onLoad={({ nativeEvent: { source } }) => { if (source?.width && source.height) setShape(source.width / source.height); }} onError={() => setShown(false)} style={{ width: '100%', aspectRatio: shape, borderRadius: 16, backgroundColor: C.p1 }} />
+      <Pressable accessibilityRole="imagebutton" accessibilityLabel={name} accessibilityHint={web ? undefined : w.conv.enlarge} onPress={() => { if (web) Linking.openURL(src).catch(() => {}); else pictures?.onOpen({ jpeg, name }); }}>
+        <Image
+          source={{ uri }} resizeMode="contain" onError={() => { setUri(''); setError(web ? '' : w.conv.pictureBroken); }}
+          onLoad={({ nativeEvent: { source } }) => { if (source?.width && source.height) setShape(source.width / source.height); }}
+          // A long page would push everything else away: the whole of it is one tap further.
+          style={{ width: '100%', aspectRatio: Math.max(shape, 0.7), borderRadius: 16, backgroundColor: C.p1 }}
+        />
         {alt ? <Txt size="xs" muted style={{ marginTop: 8 }}>{alt}</Txt> : null}
       </Pressable>
     );
   }
+  const can = web || !!pictures;
+  const note = error || (can ? w.conv.showPicture : w.conv.pictureThere);
   return (
-    <Pressable accessibilityRole={web ? 'button' : 'text'} accessibilityLabel={`${name}, ${web ? w.conv.showPicture : w.conv.pictureThere}`} disabled={!web} onPress={() => setShown(true)} style={s.picture}>
-      <Icon d={ICON.picture} size={24} color={C.muted} />
+    <Pressable accessibilityRole={can ? 'button' : 'text'} accessibilityLabel={`${name}, ${note}`} accessibilityState={{ busy, disabled: !can }} disabled={!can || busy} onPress={() => { void show(); }} style={s.picture}>
+      {busy ? <Spinner size={24} color={C.accent} /> : <Icon d={ICON.picture} size={24} color={C.muted} />}
       <View style={{ flex: 1, minWidth: 0 }}>
         <Txt strong one>{name}</Txt>
-        <Txt size="sm" muted>{web ? w.conv.showPicture : w.conv.pictureThere}</Txt>
+        <Txt size="sm" color={error ? C.minusText : C.muted}>{note}</Txt>
       </View>
     </Pressable>
   );

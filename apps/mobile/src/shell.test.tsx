@@ -32,6 +32,7 @@ vi.mock('react-native', () => ({
   Settings: { get: () => undefined },
   StyleSheet: { create: (a: unknown) => a },
   View: 'VIEW',
+  Dimensions: { get: () => ({ width: 412, height: 915 }) }, PixelRatio: { get: () => 2.625 },
   Alert: { alert: (...a: unknown[]) => env.alerts.push(a) },
   BackHandler: { addEventListener: (_: string, cb: () => boolean) => { env.back = cb; return { remove: () => {} }; } },
   AppState: env.app,
@@ -80,7 +81,8 @@ vi.mock('./desk/ui', () => ({ C: {}, ICON: {}, Segment: 'Segment' }));
 vi.mock('./desk/pickFile', () => ({
   pickFile: async () => ({ name: 'plan.txt', size: 5, read: async () => new TextEncoder().encode('hello'), close: () => {} }),
 }));
-vi.mock('./desk/CallScreen', () => names('CallScreen'));
+vi.mock('./desk/sharePicture', () => ({ sharePicture: async () => {} }));
+vi.mock('./desk/CallScreen',() => names('CallScreen'));
 vi.mock('./desk/ComputerScreens', () => ({ ...names('ComputerScreen', 'AsleepScreen', 'RemoteScreen'), computerState: () => 'state' }));
 vi.mock('./desk/FileScreens', () => names('FilesScreen', 'ChangesScreen', 'ReviewScreen'));
 vi.mock('./desk/Inbox', () => names('Bell', 'InboxScreen', 'NoticeSwitches'));
@@ -531,6 +533,55 @@ describe('conversation', () => {
     await pass(4000);
     expect(get('ChatScreen').chat.waiting).toEqual([]);
     expect(get('ChatScreen').chat.turns).toHaveLength(1);
+  });
+
+  it('asks only for the turns that it lacks, and for all of them when they do not fit', async () => {
+    const turn = (n: number, text = `Answer ${n}`) => ({ user: `Question ${n}`, started: n, ended: n, blocks: [{ kind: 'text', text }], files: [] });
+    let all: [string, ReturnType<typeof turn>][] = [['a', turn(1)], ['b', turn(2)]];
+    let lost = false;
+    const { get, actions, settle, pass } = await shell({
+      on: {
+        chat: (a) => ({ type: 'done', data: { ...chatOf(), rev: all.map(([rev]) => rev).join(), turns: all.filter(([rev]) => !a.have.includes(rev)).map(([, t]) => t).slice(lost && a.have.length ? 1 : 0), revs: all.map(([rev]) => rev) } }),
+      },
+    });
+    get('HomeScreen').onOpen(slug);
+    await settle();
+    const seen = () => get('ChatScreen').chat.turns;
+    expect(actions('chat')[0]).toMatchObject({ after: null, have: [] });
+    expect(seen().map((t: any) => t.user)).toEqual(['Question 1', 'Question 2']);
+    const first = seen()[0];
+    all = [all[0], ['b2', turn(2, 'More')], ['c', turn(3)]];
+    await pass(4000);
+    expect(actions('chat').at(-1)).toMatchObject({ after: 'a,b', have: ['a', 'b'] });
+    expect(seen().map((t: any) => t.blocks[0].text)).toEqual(['Answer 1', 'More', 'Answer 3']);
+    expect(seen()[0]).toBe(first);
+    lost = true;
+    all = [...all, ['d', turn(4)]];
+    await pass(4000);
+    expect(actions('chat').at(-1)).toMatchObject({ after: null, have: [] });
+    expect(seen()).toHaveLength(4);
+  });
+
+  it('reads the output of a command and a picture from the computer, when this Desk can send one', async () => {
+    let can: string[] | undefined = ['picture'];
+    const { get, actions, settle, pass } = await shell({
+      on: {
+        chat: () => ({ type: 'done', data: { ...chatOf(), rev: String(can), can } }),
+        step: () => ({ type: 'done', data: { text: 'ok', cut: false } }),
+        picture: (a) => (a.path === '/a b.png' ? { type: 'done', data: { data: a.offset ? 'BB' : 'AA', next: a.offset ? null : 2, size: 4 } } : { type: 'error', code: 'bad_request', message: 'no' }),
+      },
+    });
+    get('HomeScreen').onOpen(slug);
+    await settle();
+    const { load } = get('ChatScreen');
+    expect(await load.output(5, 'c1')).toEqual({ text: 'ok', cut: false });
+    expect(actions('step')[0]).toMatchObject({ slug, turn: 5, id: 'c1' });
+    expect(await load.picture('file:///a%20b.png')).toBe('AABB');
+    expect(actions('picture').map((a) => [a.width, a.offset])).toEqual([[1082, 0], [1082, 2]]);
+    await expect(load.picture('x.png')).rejects.toThrow('newer Desk');
+    can = undefined;
+    await pass(4000);
+    expect(get('ChatScreen').load.picture).toBeUndefined();
   });
 
   it('switching a tab sends to its slug and each session keeps its own draft', async () => {

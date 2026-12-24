@@ -22,7 +22,7 @@ import { BOT_AVATARS } from "@/lib/botPresets";
 import { botModelsForAgent, detectGeminiProgram, effortsForBotModel, findBotModelOption, installedBotAgentIds, isPersonalBot, resolveBotModelIdForEffort, resolveBotThreadModel } from "@/routes/automationsModel";
 import { branchRows, type SesModel } from "@/routes/sessionsModel";
 import { formOf, phoneAgents, phoneBot, phoneTemplates, specFromForm } from "./bots";
-import { chatState, dotChat, lastSaid, phoneAsk, teamChat, threadAgent, threadChat } from "./phoneChat";
+import { chatState, dotChat, lastSaid, phoneAsk, stepOutput, teamChat, threadAgent, threadChat } from "./phoneChat";
 
 /** What Desk's window knows now. Read again for each request. */
 export interface PhoneDesk {
@@ -101,6 +101,11 @@ export class PhoneBridge {
     switch (ask.kind) {
       case "overview": return this.overview();
       case "chat": return this.chat(ask.slug, ask.after);
+      case "step": {
+        const id = await this.thread(ask.slug);
+        const thread = id && this.p.store.get(id);
+        return thread ? stepOutput(thread.chat.turns, ask.turn, ask.id) : null;
+      }
       case "say": return this.say(ask.slug, ask.text, ask.files);
       case "interrupt": return this.interrupt(ask.slug);
       case "answer": return this.decide(ask);

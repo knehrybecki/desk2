@@ -67,6 +67,8 @@ struct DemoBridge {
     queue: Mutex<Option<Vec<serde_json::Value>>>,
     decided: Mutex<std::collections::HashMap<String, (serde_json::Value, String)>>,
     changes: AtomicU32,
+    /// When the work that never ends began, Unix ms.
+    began: u64,
 }
 
 /// DEMO_EMPTY=1: a computer where nothing has been done yet.
@@ -242,7 +244,7 @@ impl Bridge for DemoBridge {
                 turns.extend(said.iter().map(|text| turn("", text, &format!("Odpowiadam na: {text}"))));
                 let pending = match slug.as_str() {
                     "bot:2" => json!({ "id": "q", "title": "Pilnuje testów pyta", "text": "", "cut": false, "questions": [
-                        { "question": "Które testy uruchomić?", "header": "Testy", "options": ["Wszystkie", "Tylko koszyk"], "multi": false },
+                        { "question": "Które testy uruchomić?", "header": "Testy", "options": ["Wszystkie", "Tylko koszyk"], "details": ["Pełna próba, około 4 minut.", "Szybciej, bez płatności."], "multi": false },
                     ] }),
                     "talk:3" => json!({ "id": "p", "title": "Claude chce uruchomić polecenie", "text": "ls ~/Dokumenty", "cut": false, "questions": [], "always": "Zawsze zezwalaj na: ls ~/Dokumenty" }),
                     _ => json!(null),
@@ -272,40 +274,77 @@ impl Bridge for DemoBridge {
             }),
             Action::BotMemory { .. } => json!({ "text": "Raport ma mieć najwyżej 5 zdań." }),
             Action::SaveBot { bot, .. } => json!({ "id": "1", "form": bot }),
-            Action::Chat { slug, after } => {
+            Action::Chat { slug, after, have } => {
                 let said = self.said.lock().unwrap();
-                let rev = format!("{}.{}", said.len(), self.changes.load(Ordering::SeqCst));
                 let state = self.sessions().into_iter().find(|s| s.slug == slug).and_then(|s| s.state);
+                let rev = format!("{}.{}.{state:?}", said.len(), self.changes.load(Ordering::SeqCst));
                 if after.as_deref() == Some(&rev) {
                     return Ok(json!({ "rev": rev, "same": true, "state": state }));
                 }
                 let mut turns = vec![json!({
-                    "user": "Popraw pierwsze połączenie z telefonem. Trwa za długo.", "started": ms - 400_000, "ended": ms - 266_000,
+                    "user": "Popraw pierwsze połączenie z telefonem. Trwa za długo.", "started": self.began - 400_000, "ended": self.began - 266_000,
                     "blocks": [
                         { "kind": "text", "text": "Zaczynam od **pomiaru**. Potem sprawdzę `remote.rs`." },
-                        { "kind": "step", "name": "Read", "detail": "src/remote.rs", "failed": false },
-                        { "kind": "step", "name": "Bash", "detail": "cargo test --lib remote", "failed": false, "command": true, "state": "done", "ms": 8400 },
-                        { "kind": "text", "text": "## Przyczyna\n\nTelefon czekał na przekaźnik, zanim spróbował sieci lokalnej.\n\n- pierwsze połączenie: 3,1 s\n- po zmianie: 0,4 s\n\n```rust\nlet limit = Duration::from_millis(400);\n```\n\n| próba | przed | po |\n|---|---|---|\n| Wi-Fi | 3,1 s | 0,4 s |\n| LTE | 3,4 s | 1,2 s |" },
+                        { "kind": "step", "name": "Read", "detail": "src/remote.rs" }, { "kind": "step", "name": "Read", "detail": "src/stary.rs", "state": "failed" },
+                        { "kind": "step", "name": "Bash", "detail": "cargo test --lib remote", "command": true, "state": "done", "ms": 8400, "id": "c1" },
+                        { "kind": "text", "text": "Tak wygląda pomiar:\n\n![Pomiar przed i po](/Users/dev/projects/desk_2.0/pomiar.png)\n\n![Stary zrzut](stary.png)\n\n## Przyczyna\n\nTelefon czekał na przekaźnik, zanim spróbował sieci lokalnej.\n\n- pierwsze połączenie: 3,1 s\n- po zmianie: 0,4 s\n\n```rust\nlet limit = Duration::from_millis(400);\n```\n\n| próba | przed | po |\n|---|---|---|\n| Wi-Fi | 3,1 s | 0,4 s |\n| LTE | 3,4 s | 1,2 s |" },
                     ],
-                    "files": [{ "path": "/Users/dev/projects/desk_2.0/src/remote.rs", "added": 12, "removed": 4, "lines": ["-let limit = Duration::from_secs(3);", "+let limit = Duration::from_millis(400);"] }],
+                    "files": [{ "path": "/Users/dev/projects/desk_2.0/src/remote.rs", "added": 2, "removed": 1, "lines": [
+                        " fn connect(&self) -> Result<Link> {", "-    let limit = Duration::from_secs(3);", "+    let limit = Duration::from_millis(400);", " ", "     self.local().or_else(|_| self.relay())", "+    // Najpierw sieć lokalna, potem przekaźnik.",
+                    ], "parts": [{ "from": 0, "old": 118, "new": 118 }, { "from": 4, "old": 140, "new": 140 }] }],
                 })];
                 turns.extend(said.iter().map(|text| json!({
                     "user": text, "started": ms, "ended": ms, "files": [], "blocks": [{ "kind": "text", "text": format!("Robię: {text}") }],
                 })));
+                if slug == "desk-iroh-1" && state.as_deref() == Some("working") {
+                    turns.push(json!({
+                        "user": "Zmierz to jeszcze raz.", "started": self.began, "ended": 0, "files": [],
+                        "plan": [
+                            { "text": "Znaleźć pomiar czasu", "status": "done" }, { "text": "Poprawić stary test", "status": "done" },
+                            { "text": "Zmierzyć w sieci lokalnej", "status": "running" }, { "text": "Zmierzyć przez LTE", "status": "pending" },
+                        ],
+                        "helpers": [{ "id": "h1", "name": "Explore", "task": "Szuka innych limitów czasu", "status": "running" }, { "id": "h2", "name": "Explore", "task": "Znalazł stare testy", "status": "done" }],
+                        "blocks": [
+                            { "kind": "step", "name": "Read", "detail": "src/remote.rs" }, { "kind": "step", "name": "Grep", "detail": "Duration::from" },
+                            { "kind": "step", "name": "Bash", "detail": "cargo test --lib remote", "command": true, "state": "failed", "ms": 8400, "id": "c2" },
+                            { "kind": "text", "text": "Jeden test zakładał stary czas. Poprawiam go i mierzę od nowa." },
+                            { "kind": "step", "name": "Bash", "detail": "cargo test --lib remote", "command": true, "state": "running" },
+                        ],
+                    }));
+                }
                 let mut chat = json!({
                     "rev": rev, "state": state, "agent": "claude", "title": null, "found": true, "cut": false,
-                    "model": "claude-opus-5-6", "effort": "high", "permission": "auto", "turns": turns,
+                    "model": "claude-opus-5-6", "effort": "high", "permission": "auto", "turns": turns, "can": ["picture"],
                 });
                 // The first session is a chat of the window; the others work in a terminal.
                 if slug == "desk-iroh-1" {
                     chat["window"] = json!(true);
                     chat["pending"] = json!(null);
-                    chat["error"] = json!(null);
+                    // DEMO_ERROR=<file>: what went wrong with the last answer, for example a used up limit.
+                    chat["error"] = json!(std::env::var("DEMO_ERROR").ok().and_then(|p| std::fs::read_to_string(p).ok()));
                     chat["context"] = json!(19);
                     chat["permission"] = self.permission.lock().unwrap().clone().unwrap_or(json!("yolo"));
                     chat["queue"] = json!(self.queue.lock().unwrap().get_or_insert_with(demo_queue));
                 }
+                desk_lib::phone::only_new(&mut chat, have.as_ref());
                 chat
+            }
+            Action::Step { id, .. } => {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                let tests: String = (1..=60).map(|n| format!("test remote::tests::proba_numer_{n} ... ok\n")).collect();
+                let end = if id == "c2" { "test remote::tests::stary_limit ... FAILED\n\nassertion failed: limit == Duration::from_secs(3)\n\ntest result: FAILED. 60 passed; 1 failed" } else { "\ntest result: ok. 60 passed; 0 failed" };
+                json!({ "text": format!("   Compiling desk v2.0.11\n    Finished `test` profile in 6.12s\n{tests}{end}"), "cut": id == "c2" })
+            }
+            // DEMO_PICTURE=<file>: the picture in the first answer. The other one there is not in the folders of the phone.
+            Action::Picture { path, width, offset, .. } => {
+                let file = std::env::var_os("DEMO_PICTURE").filter(|_| path.ends_with("pomiar.png")).ok_or_else(desk_lib::phone::picture::missing)?;
+                desk_lib::phone::picture::piece(std::path::Path::new(&file), width, offset)?
+            }
+            // An agent that works gets it later, like in the window.
+            Action::Say { slug, text, .. } if slug == "desk-iroh-1" && self.sessions().first().is_some_and(|s| s.state.as_deref() == Some("working")) => {
+                let n = self.changes.fetch_add(1, Ordering::SeqCst);
+                self.queue.lock().unwrap().get_or_insert_with(demo_queue).push(json!({ "id": format!("s{n}"), "text": text, "mode": "during" }));
+                json!({})
             }
             Action::Say { text, .. } => {
                 self.said.lock().unwrap().push(text);
@@ -399,7 +438,7 @@ impl Bridge for DemoBridge {
 #[tokio::main]
 async fn main() {
     let dir = tempfile::tempdir().expect("temp dir");
-    let bridge = Arc::new(DemoBridge::default());
+    let bridge = Arc::new(DemoBridge { began: now() * 1000 - 130_000, ..Default::default() });
     {
         let project = dir.path().canonicalize().unwrap().join("demo");
         std::fs::create_dir(&project).unwrap();

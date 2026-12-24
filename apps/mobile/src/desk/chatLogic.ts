@@ -1,11 +1,11 @@
-import type { PhoneBlock, PhoneTurn, PhoneUsage } from '@desk2/protocol';
+import type { PhoneBlock, PhoneChat, PhoneTurn, PhoneUsage } from '@desk2/protocol';
 import { blocks, plain } from './blocks';
 import { big, folderName } from './logic';
 import type { Words } from './words';
 
 export type Step = Extract<PhoneBlock, { kind: 'step' }>;
 export const stepsOf = (turn: PhoneTurn): Step[] => turn.blocks.filter((b): b is Step => b.kind === 'step');
-/** Only a command tells that it failed. */
+/** An older Desk tells it only of commands. */
 export const failures = (steps: Step[]) => steps.filter((b) => b.state === 'failed').length;
 
 type StepKind = 'read' | 'search' | 'edit' | 'web' | 'task' | 'plan';
@@ -17,16 +17,17 @@ const KINDS: [StepKind, RegExp][] = [
 ];
 const kindOfStep = (name: string) => KINDS.find(([, names]) => names.test(name))?.[0];
 
-/** One command, or several other steps in a row told in one sentence. */
-export type StepRow = { command: Step } | { title: string; details: string[]; edit: boolean };
+/** One command, or several other steps in a row told in one sentence. One that failed stands by itself. */
+export type StepRow = { command: Step } | { title: string; details: string[]; edit: boolean; failed: boolean };
 
 export function stepRows(steps: Step[], w: Words): StepRow[] {
-  const out: ({ command: Step } | { steps: Step[] })[] = [];
+  const out: ({ command: Step } | { steps: Step[]; failed: boolean })[] = [];
   for (const b of steps) {
     const last = out[out.length - 1];
+    const failed = b.state === 'failed';
     if (b.command) out.push({ command: b });
-    else if (last && 'steps' in last) last.steps.push(b);
-    else out.push({ steps: [b] });
+    else if (last && 'steps' in last && !last.failed && !failed) last.steps.push(b);
+    else out.push({ steps: [b], failed });
   }
   return out.map((row) => {
     if ('command' in row) return row;
@@ -36,8 +37,43 @@ export function stepRows(steps: Step[], w: Words): StepRow[] {
       kinds.set(kind, [...(kinds.get(kind) ?? []), b]);
     }
     const title = [...kinds].map(([kind, all]) => (kind.startsWith(':') ? (all.length > 1 ? `${kind.slice(1)} ×${all.length}` : kind.slice(1)) : w.conv.did[kind as StepKind](all.length, folderName(all[0].detail)))).join(', ');
-    return { title: big(title), details: [...new Set(row.steps.map((b) => b.detail).filter(Boolean))], edit: [...kinds.keys()].every((kind) => kind === 'edit') };
+    return { title: big(title), details: [...new Set(row.steps.map((b) => b.detail).filter(Boolean))], edit: [...kinds.keys()].every((kind) => kind === 'edit'), failed: row.failed };
   });
+}
+
+/** Which step of its plan the agent is at, from 1; 0: it has no plan. */
+export function planStep(plan: PhoneTurn['plan']): number {
+  if (!plan?.length) return 0;
+  const at = plan.findIndex((p) => p.status === 'running');
+  return at >= 0 ? at + 1 : Math.min(plan.length, plan.filter((p) => p.status === 'done').length + 1);
+}
+
+/** The lines of a changed file with their numbers: of a removed one as it was, of the others as they are now. `gap`: another part begins. */
+export function numbered({ lines, parts }: PhoneTurn['files'][number]): { text: string; n?: number; gap?: boolean }[] {
+  const starts = new Map(parts?.map((p) => [p.from, p]));
+  let at: { old: number; new: number } | null = null;
+  return lines.map((text, i) => {
+    const part = starts.get(i);
+    if (part) at = { old: part.old, new: part.new };
+    const gap = part && i > 0 ? { gap: true } : {};
+    if (!at || !/^[ +-]/.test(text)) return { text, ...gap };
+    if (text[0] === '-') return { text, n: at.old++, ...gap };
+    if (text[0] === ' ') at.old++;
+    return { text, n: at.new++, ...gap };
+  });
+}
+
+type Whole = Extract<PhoneChat, { turns: PhoneTurn[] }>;
+/**
+ * The whole conversation from an answer with only the new turns and from what the phone had when it asked. A turn that did not
+ * change stays the same object, so it is not drawn again. Null: they do not fit, and the phone has to ask for everything.
+ */
+export function joined(next: Whole, before: Whole | undefined): Whole | null {
+  if (!next.revs) return next;
+  const kept = new Map(before?.revs?.map((rev, i) => [rev, before.turns[i]]));
+  const fresh = [...next.turns];
+  const turns = next.revs.map((rev) => kept.get(rev) ?? fresh.shift());
+  return fresh.length || turns.some((t) => !t) ? null : { ...next, turns: turns as PhoneTurn[] };
 }
 
 /** What the agent does at this moment, in one line, from the last thing that came. */
@@ -90,9 +126,10 @@ const LIMIT = /(?:usage|rate|session|weekly|daily|hour|plan|message|request|opus
 const OTHER = /context|kontekst|token limit|input length/i;
 const FULL = 99;
 
-/** The error of an answer as a used up limit of the account; null: something else went wrong. */
-export function limitOf(error: string | null | undefined, agent: string, accounts: PhoneUsage[] | null, now: number): Limit | null {
-  if (!error || !LIMIT.test(error) || OTHER.test(error)) return null;
+/** The error of an answer as a used up limit of the account; null: something else went wrong. The computer says which it is (`errorKind`), an older one does not. */
+export function limitOf(chat: { error?: string | null; errorKind?: string } | null, agent: string, accounts: PhoneUsage[] | null, now: number): Limit | null {
+  const error = chat?.error;
+  if (!error || (chat.errorKind !== 'limit' && (!LIMIT.test(error) || OTHER.test(error)))) return null;
   const mine = (accounts ?? []).filter((a) => a.agent === agent && a.windows.length);
   const used = (a: PhoneUsage) => a.windows.filter((v) => v.usedPercent >= FULL && v.resetsAt * 1000 > now);
   const full = mine.filter((a) => used(a).length);

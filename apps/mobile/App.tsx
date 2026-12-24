@@ -1,8 +1,8 @@
-import type { ChangeApplies, Notice as InboxNotice, NoticeAct, PhoneBot, PhoneBotChoices, PhoneBotForm, PhoneBots, PhoneChat, PhoneChoices, PhoneComputer, PhoneInbox, PhoneMockup, PhoneModels, PhoneOverview, PhonePermission, PhoneQueued, PhoneQueueMode, PhoneRights, PhoneSession, PhoneTalk, PhoneTurn, PhoneUsage, RemotePermissionRequest } from '@desk2/protocol';
+import type { ChangeApplies, Notice as InboxNotice, NoticeAct, PhoneBot, PhoneBotChoices, PhoneBotForm, PhoneBots, PhoneChat, PhoneChoices, PhoneComputer, PhoneInbox, PhoneMockup, PhoneModels, PhoneOutput, PhoneOverview, PhonePermission, PhoneQueued, PhoneQueueMode, PhoneRights, PhoneSession, PhoneTalk, PhoneTurn, PhoneUsage, RemotePermissionRequest } from '@desk2/protocol';
 import * as Clipboard from 'expo-clipboard';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BackHandler, Linking, View } from 'react-native';
+import { BackHandler, Dimensions, Linking, PixelRatio, View } from 'react-native';
 import { SafeAreaProvider, initialWindowMetrics } from 'react-native-safe-area-context';
 import { authenticateForApprovalAction, configureApprovalNotificationHandler } from './src/approvalNotificationService';
 import { Toast } from './src/components/Toast';
@@ -10,7 +10,7 @@ import { AsleepScreen, ComputerScreen, computerState, RemoteScreen, type Act } f
 import { ChangesScreen, FilesScreen, ReviewScreen } from './src/desk/FileScreens';
 import { BotFormSheet, NEW_BOT } from './src/desk/BotForm';
 import type { Ask } from './src/desk/AskCard';
-import { limitOf, quoteOf, withQuote, type Trace } from './src/desk/chatLogic';
+import { joined, limitOf, quoteOf, withQuote, type Trace } from './src/desk/chatLogic';
 import { ChatScreen } from './src/desk/ChatScreen';
 import { OptionsSheet, WhenSheet } from './src/desk/ChatSheets';
 import { Composer, QueueRow } from './src/desk/Composer';
@@ -25,10 +25,12 @@ import { MockupRow, MockupScreen, MockupsScreen } from './src/desk/Mockups';
 import type { ReadPart } from './src/desk/mockupPage';
 import { MoreScreen, NotificationsScreen, RemoteAccessScreen, SettingsScreen, type MorePlace, type Notice } from './src/desk/MoreScreens';
 import { pickFile, type Pick } from './src/desk/pickFile';
+import { pathOf, pictureOf, type OnDemand } from './src/desk/pictures';
 import { SessionDrawer, SessionsScreen, type TreeProps } from './src/desk/Sessions';
 import { ReportSheet } from './src/desk/ReportSheet';
 import { answerOf, type Answer } from './src/desk/reportText';
 import { TerminalScreen } from './src/desk/SessionScreens';
+import { sharePicture } from './src/desk/sharePicture';
 import { AskSheet, BotSheet, ClipboardSheet, ConfirmSheet, ListSheet, ModelSheet, NewSessionSheet, PermissionSheet, QueueSheet, TextSheet, UnlockSheet, type Item } from './src/desk/Sheets';
 import { AccessScreen, HelloScreen } from './src/desk/StartScreens';
 import { TalksScreen } from './src/desk/Talks';
@@ -263,7 +265,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   const state = chat?.window ? chat.state : current?.state ?? chat?.state;
   const inChat = top?.k === 'session' && !top.terminal;
   /** The account that answers here has nothing left: the screen counts the time till it is back. */
-  const limited = inChat && !!limitOf(chat?.error, '', null, 0);
+  const limited = inChat && !!limitOf(chat, '', null, 0);
   const now = useClock(inChat && (state === 'working' || limited));
   /** The screen that is seen, by one name. */
   const at = top?.k ?? tab;
@@ -381,12 +383,27 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     }
   }, 15_000, active && (!whole || at === 'mockup' || inChat));
   const readMockup = useCallback<ReadPart>((id, version, offset) => act({ kind: 'mockup', id, version, offset }), [act]);
+  /** What a conversation reads after a tap. Its errors go to the screen as they are, so they are put into words here. */
+  const loads = useMemo(() => {
+    const said = (e: unknown): never => { throw new Error(explain(e)); };
+    return (of: string, sends: boolean): OnDemand => ({
+      output: (turn, id) => act<PhoneOutput>({ kind: 'step', slug: of, turn, id }).catch(said),
+      picture: sends ? (path) => {
+        // Sharp also when it is brought closer, but no larger than what a phone shows at once.
+        const width = Math.min(2000, Math.round(Dimensions.get('window').width * PixelRatio.get()));
+        return pictureOf((offset) => act({ kind: 'picture', slug: of, path: pathOf(path), width, offset })).catch(said);
+      } : undefined,
+      share: sharePicture,
+    });
+  }, [act, explain]);
 
   const askChat = usePoll(async () => {
     if (!slug || slug === NEW_TALK) return;
     const asked = Date.now();
     try {
-      const next = await act<PhoneChat>({ kind: 'chat', slug, after: chats[slug]?.rev ?? null });
+      const before = chats[slug];
+      const read = await act<PhoneChat>({ kind: 'chat', slug, after: before?.rev ?? null, have: before?.revs ?? [] });
+      const next = read.same ? read : joined(read, before) ?? await act<Chat>({ kind: 'chat', slug, after: null, have: [] });
       setChats((all) => {
         if (!next.same) return { ...all, [slug]: next };
         return all[slug] && all[slug].state !== next.state ? { ...all, [slug]: { ...all[slug], state: next.state } } : all;
@@ -913,6 +930,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     return (
       <ChatScreen
         {...both} key={at1.slug} locale={locale} now={now} terminalHint={on && state === 'waiting' && !card && plain && !chat?.window} onTerminal={() => setStack((s) => [...s.slice(0, -1), { ...at1, terminal: true }])}
+        load={loads(at1.slug, !!chat?.can?.includes('picture') && myRights?.files !== false)}
         onStarter={(text) => setDraft(at1.slug, () => text)} onCopy={copy} onQuote={(text) => setQuote(at1.slug, quoteOf(text))}
         // The computer cannot stop Dot.
         onStop={kind === 'dot' ? undefined : () => { void attempt(() => act({ kind: 'interrupt', slug: at1.slug }), w.stopped).then(askChat); }}
@@ -922,7 +940,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
         chat={{
           agent: kind === 'bot' ? '' : kind === 'dot' ? 'dot' : kind === 'team' ? '' : answers, bot: bot ?? undefined,
           title, turns: chat?.turns ?? NONE, busy: on && state === 'working', cut: chat?.cut ?? false, from: where || undefined, model: modelName(setting('model')), effort, message, hello, error: chat?.error,
-          limit: on ? limitOf(chat?.error, answers, usage, now) : null, traces: traces[at1.slug] ?? NONE,
+          limit: on ? limitOf(chat, answers, usage, now) : null, traces: traces[at1.slug] ?? NONE,
           // An older Desk only tells what waits, not when each of it is sent.
           waiting: [...(chat?.queue ? NONE : chat?.queued ?? NONE), ...mine],
         }}

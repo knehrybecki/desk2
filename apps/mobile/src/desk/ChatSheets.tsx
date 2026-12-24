@@ -1,14 +1,14 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
-import type { PhoneQueueMode, PhoneTurn } from '@desk2/protocol';
-import { clock, stepRows, stepsOf, type Step } from './chatLogic';
-import { LowSheet, Meter, Minus, NUMBERS, Plus, Pos, Stack, TOUCH, Txt } from './chatKit';
+import type { PhoneOutput, PhoneQueueMode, PhoneTurn } from '@desk2/protocol';
+import { clock, numbered, stepRows, stepsOf, type Step } from './chatLogic';
+import { CopyAct, LowSheet, Meter, Minus, NUMBERS, Plus, Pos, Stack, TOUCH, Txt } from './chatKit';
 import { languageOf } from './highlight';
 import { changes, folderName, lasted } from './logic';
 import { Coloured } from './Markdown';
 import { permissionIcon } from './permissionIcon';
 import type { Pick } from './pickFile';
-import { AgentIcon, C, Icon, ICON, themed } from './ui';
+import { AgentIcon, C, Icon, ICON, Spinner, themed } from './ui';
 import type { Words } from './words';
 
 export interface Options {
@@ -61,42 +61,77 @@ export function WhenSheet({ w, value, onPick, onClose }: { w: Words; value: Phon
   );
 }
 
-function Command({ w, step }: { w: Words; step: Step }) {
+type Output = PhoneOutput | { error: string } | null;
+
+/** What a command wrote, read from the computer when it is opened. */
+function Written({ w, read, onCopy }: { w: Words; read: () => Promise<PhoneOutput>; onCopy: (text: string) => Promise<boolean> }) {
+  const [got, setGot] = useState<Output>(null);
+  useEffect(() => {
+    let here = true;
+    read().then((out) => { if (here) setGot(out); }, (e: unknown) => { if (here) setGot({ error: e instanceof Error ? e.message : String(e) }); });
+    return () => { here = false; };
+  }, []);
+  const text = got && 'text' in got ? got.text : '';
+  return (
+    <View style={s.written}>
+      {!got ? <Spinner size={20} color={C.accent} /> : 'error' in got ? <Txt size="sm" color={C.minusText}>{got.error}</Txt> : !text ? <Txt size="sm" muted>{w.conv.noOutput}</Txt> : (
+        <>
+          {got.cut ? <Txt size="xs" muted style={{ paddingBottom: 8 }}>{w.conv.outputCut}</Txt> : null}
+          <ScrollView nestedScrollEnabled style={{ maxHeight: 264, flexGrow: 0 }}>
+            <ScrollView horizontal nestedScrollEnabled showsHorizontalScrollIndicator={false}><Txt selectable mono size="sm" style={{ paddingRight: 16 }}>{text}</Txt></ScrollView>
+          </ScrollView>
+          <View style={{ alignSelf: 'flex-start', marginLeft: -12 }}><CopyAct icon label={w.conv.copyOutput} done={w.copied} text={text} onCopy={onCopy} /></View>
+        </>
+      )}
+    </View>
+  );
+}
+
+function Command({ w, step, read, onCopy }: { w: Words; step: Step; read?: (id: string) => Promise<PhoneOutput>; onCopy: (text: string) => Promise<boolean> }) {
   const [open, setOpen] = useState(false);
   const time = step.ms === undefined ? '' : lasted(step.ms, w);
   const failed = step.state === 'failed';
   const said = failed ? w.conv.failed : step.state ? w.commandStates[step.state] : '';
+  const { id } = step;
   return (
-    <Pos
-      d={ICON.terminal} title={step.name} label={[step.name, step.detail, said, time].filter(Boolean).join(', ')} onPress={() => setOpen(!open)}
-      note={<Txt mono size="sm" muted numberOfLines={open ? undefined : 2}>{[step.detail, !open && time].filter(Boolean).join(', ')}</Txt>}
-      right={failed ? <Txt size="sm" color={C.minusText}>{w.conv.failed}</Txt> : step.state === 'done' ? <Icon d={ICON.check} color={C.muted} /> : said ? <Txt size="sm" muted>{said}</Txt> : null}
-    />
+    <>
+      <Pos
+        d={ICON.terminal} title={step.name} label={[step.name, step.detail, said, time].filter(Boolean).join(', ')} onPress={() => setOpen(!open)}
+        note={<Txt mono size="sm" muted numberOfLines={open ? undefined : 2}>{[step.detail, time].filter(Boolean).join(', ')}</Txt>}
+        right={failed ? <Txt size="sm" color={C.minusText}>{w.conv.failed}</Txt> : step.state === 'done' ? <Icon d={ICON.check} color={C.muted} /> : said ? <Txt size="sm" muted>{said}</Txt> : null}
+      />
+      {open && id && read ? <Written w={w} read={() => read(id)} onCopy={onCopy} /> : null}
+    </>
   );
 }
 
-function Several({ title, details, edit }: { title: string; details: string[]; edit: boolean }) {
+function Several({ w, title, details, edit, failed }: { w: Words; title: string; details: string[]; edit: boolean; failed: boolean }) {
   const [open, setOpen] = useState(false);
   const names = details.map(folderName).join(', ');
   // One step says everything in its title.
   const more = details.length > 1 || (details.length === 1 && !title.includes(folderName(details[0])));
   return (
     <Pos
-      d={edit ? ICON.pencil : ICON.search} title={title} label={[title, more && names].filter(Boolean).join(', ')} onPress={details.length ? () => setOpen(!open) : undefined} right={null}
+      d={edit ? ICON.pencil : ICON.search} title={title} label={[title, more && names, failed && w.conv.failed].filter(Boolean).join(', ')} onPress={details.length ? () => setOpen(!open) : undefined}
+      right={failed ? <Txt size="sm" color={C.minusText}>{w.conv.failed}</Txt> : null}
       note={open ? <Txt selectable mono size="sm" muted>{details.join('\n')}</Txt> : more ? <Txt size="sm" muted numberOfLines={2}>{names}</Txt> : undefined}
     />
   );
 }
 
 /** What the agent did in one answer, and with which model. */
-export function StepsSheet({ w, turn, model, effort, onFiles, onClose }: { w: Words; turn: PhoneTurn; model: string; effort: string; onFiles: () => void; onClose: () => void }) {
+export function StepsSheet({ w, turn, model, effort, output, onCopy, onFiles, onClose }: {
+  w: Words; turn: PhoneTurn; model: string; effort: string;
+  /** What a command of this answer wrote. */
+  output?: (step: string) => Promise<PhoneOutput>; onCopy: (text: string) => Promise<boolean>; onFiles: () => void; onClose: () => void;
+}) {
   const rows = stepRows(stepsOf(turn), w);
   const paths = [...new Set(turn.files.map((f) => f.path))];
   const note = [model, model && effort ? w.conv.level(effort) : '', turn.started ? w.conv.since(clock(turn.started)) : ''].filter(Boolean).join(', ');
   return (
     <LowSheet title={w.conv.steps} note={note} closeLabel={w.close} resizeLabel={w.conv.resize} onClose={onClose}>
       <Stack>
-        {rows.map((row, i) => ('command' in row ? <Command key={i} w={w} step={row.command} /> : <Several key={i} {...row} />))}
+        {rows.map((row, i) => ('command' in row ? <Command key={i} w={w} step={row.command} read={output} onCopy={onCopy} /> : <Several key={i} w={w} {...row} />))}
         {paths.map((path) => {
           const one = changes(turn.files.filter((f) => f.path === path))!;
           return <Pos key={path} d={ICON.file} title={folderName(path)} label={`${folderName(path)}, +${one.added} −${one.removed}`} note={<View style={s.sums}><Plus n={one.added} /><Minus n={one.removed} /></View>} onPress={onFiles} />;
@@ -109,6 +144,9 @@ export function StepsSheet({ w, turn, model, effort, onFiles, onClose }: { w: Wo
 function Diff({ file: f, start }: { file: PhoneTurn['files'][number]; start: boolean }) {
   const [open, setOpen] = useState(start);
   const lang = languageOf(f.path);
+  const rows = open ? numbered(f) : [];
+  /** All numbers of a file take the same width; 0: an older Desk does not send them. */
+  const digits = String(Math.max(0, ...rows.map((r) => r.n ?? 0)) || '').length;
   return (
     <View style={s.diff}>
       <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} accessibilityLabel={`${f.path}, +${f.added} −${f.removed}`} onPress={() => setOpen(!open)} style={s.diffTop}>
@@ -121,12 +159,15 @@ function Diff({ file: f, start }: { file: PhoneTurn['files'][number]; start: boo
           <Txt selectable size="xs" muted style={{ paddingHorizontal: 16, paddingBottom: 8 }}>{f.path}</Txt>
           <ScrollView horizontal nestedScrollEnabled showsHorizontalScrollIndicator={false} contentContainerStyle={{ flexGrow: 1 }}>
             <View style={{ flexGrow: 1, paddingBottom: 12 }}>
-              {f.lines.map((l, i) => {
+              {rows.map(({ text: l, n, gap }, i) => {
                 const [plus, minus] = [l.startsWith('+'), l.startsWith('-')];
                 return (
-                  <Txt key={i} selectable mono size="sm" style={{ lineHeight: 24, paddingHorizontal: 16, backgroundColor: plus ? C.doneTint : minus ? C.minusTint : undefined }}>
-                    {plus || minus || l.startsWith(' ') ? <>{`${l[0]} `}<Coloured code={l.slice(1)} lang={lang} /></> : l || ' '}
-                  </Txt>
+                  <View key={i} style={{ flexDirection: 'row', gap: 8, paddingHorizontal: 16, marginTop: gap ? 12 : 0, backgroundColor: plus ? C.doneTint : minus ? C.minusTint : undefined }}>
+                    {digits ? <Txt mono size="sm" color={plus || minus ? C.text : C.muted} style={s.number}>{n === undefined ? ' '.repeat(digits) : String(n).padStart(digits)}</Txt> : null}
+                    <Txt selectable mono size="sm" style={{ lineHeight: 24 }}>
+                      {plus || minus || l.startsWith(' ') ? <>{`${l[0]} `}<Coloured code={l.slice(1)} lang={lang} /></> : l || ' '}
+                    </Txt>
+                  </View>
                 );
               })}
             </View>
@@ -153,6 +194,8 @@ export function ChangesSheet({ w, files, onClose }: { w: Words; files: PhoneTurn
 
 const s = themed(() => StyleSheet.create({
   tile: { flexGrow: 1, minHeight: 72, paddingVertical: 12, paddingHorizontal: 4, borderRadius: 16, backgroundColor: C.p2, alignItems: 'center', justifyContent: 'center', gap: 4 },
+  written: { paddingTop: 12, paddingRight: 4, paddingBottom: 4, paddingLeft: 16, borderRadius: 4, backgroundColor: C.p2 },
+  number: { lineHeight: 24, textAlign: 'right' },
   sums: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   diff: { borderRadius: 16, backgroundColor: C.p2, overflow: 'hidden' },
   diffTop: { minHeight: TOUCH, flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 12, paddingHorizontal: 16 },

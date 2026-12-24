@@ -10,7 +10,8 @@ vi.mock('react-native', () => ({
 }));
 vi.mock('react-native-svg', () => ({ default: 'Svg', ...env.names('Defs', 'LinearGradient', 'Rect', 'Stop') }));
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
-vi.mock('../theme', () => ({ FONTS: {} }));
+vi.mock('react-native-webview', () => env.names('WebView'));
+vi.mock('../theme',() => ({ FONTS: {} }));
 vi.mock('./BotFace', () => env.names('BotFace'));
 vi.mock('./ui', () => ({ C: {}, ICON: {}, FIELD: {}, STRONG: {}, MEDIUM: {}, themed: (make: () => unknown) => make(), ...env.names('AgentIcon', 'Icon', 'Keyboard', 'Page', 'Spinner') }));
 
@@ -73,11 +74,90 @@ describe('the conversation', () => {
     expect(chat({ turns, busy: true }, { ask: request }).labels()).not.toContain('Stop the agent');
   });
 
+  it('shows the plan and the sub-agents of the work after a tap', () => {
+    const plan = [{ text: 'Find the total', status: 'done' as const }, { text: 'Check the tests', status: 'running' as const }, { text: 'Take a picture', status: 'pending' as const }];
+    const helpers = [{ id: 'h', name: 'Explore', task: 'Reads the price list', status: 'running' as const }, { id: 'i', name: 'Explore', task: '', status: 'failed' as const }];
+    const turns = [turn({ ended: 0, blocks: [step({ state: 'running' })], plan, helpers })];
+    const { press, texts, all } = chat({ turns, busy: true });
+    expect(texts()).toContain('5 min, step 2 of 3');
+    expect(texts()).not.toContain('Check the tests');
+    press('Running: pnpm test, 5 min, step 2 of 3, Plan').onPress();
+    expect(texts()).toEqual(expect.arrayContaining(['Find the total', 'Check the tests', 'Take a picture', 'Sub-agents', 'Reads the price list']));
+    expect(all('View').map((v) => v.props.accessibilityLabel)).toEqual(expect.arrayContaining(['Find the total, done', 'Check the tests, in progress', 'Take a picture, waiting', 'Explore, failed']));
+    press('Running: pnpm test, 5 min, step 2 of 3, Plan').onPress();
+    expect(texts()).not.toContain('Check the tests');
+  });
+
+  it('numbers the lines of a change when the computer tells where they are', () => {
+    const file = { path: '/shop/cart.ts', added: 1, removed: 1, lines: ['-const a = 1', '+const a = 2', ' end'], parts: [{ from: 0, old: 9, new: 9 }] };
+    const { press, texts } = chat({ turns: [turn({ files: [file] })] });
+    press('See the changes').onPress();
+    expect(texts().filter((t) => /^[ \d]\d$/.test(t))).toEqual([' 9', ' 9', '10']);
+  });
+
   it('shows the changed files under the answer, each with its lines', () => {
     const { press, texts } = chat({ turns: [turn({ files: [{ path: '/shop/cart.ts', added: 1, removed: 1, lines: ['-const a = 1', '+const a = 2'] }] })] });
     expect(texts()).toEqual(expect.arrayContaining(['1 file changed', '+1', '−1']));
     press('See the changes').onPress();
     expect(texts()).toEqual(expect.arrayContaining(['Changes in 1 file', '/shop/cart.ts', '- const a = 1', '+ const a = 2']));
+  });
+
+  const load = (more: object = {}) => ({ output: vi.fn(async () => ({ text: 'All passed', cut: true })), picture: vi.fn(async (_: string) => 'AAAA'), share: vi.fn(async () => {}), ...more });
+
+  it('reads what a command wrote only when its step is opened', async () => {
+    const from = load();
+    const { press, texts, labels, on } = chat({ turns: [turn({ blocks: [step({ id: 'c1' }), step({ detail: 'ls' }), { kind: 'text', text: 'Answer' }] })] }, { load: from });
+    press(`${w.stepCount(2)}, 2 min, Work steps`).onPress();
+    expect(texts()).not.toContain('All passed');
+    expect(from.output).not.toHaveBeenCalled();
+    press('Shell, pnpm test').onPress();
+    labels();
+    await flush();
+    expect(from.output).toHaveBeenCalledExactlyOnceWith(at(12, 0), 'c1');
+    expect(texts()).toEqual(expect.arrayContaining(['All passed', w.conv.outputCut]));
+    press(w.conv.copyOutput).onPress();
+    expect(on.onCopy).toHaveBeenCalledWith('All passed');
+    // This one wrote nothing.
+    press('Shell, ls').onPress();
+    labels();
+    expect(from.output).toHaveBeenCalledTimes(1);
+  });
+
+  it('says why the output of a command did not come', async () => {
+    const { press, texts, labels } = chat({ turns: [turn({ blocks: [step({ id: 'c1' })] })] }, { load: load({ output: async () => { throw new Error('No connection'); } }) });
+    press(`${w.stepCount(1)}, 2 min, Work steps`).onPress();
+    press('Shell, pnpm test').onPress();
+    labels();
+    await flush();
+    expect(texts()).toContain('No connection');
+  });
+
+  it('brings a picture from the computer after a tap, opens it whole and gives it to the phone', async () => {
+    const from = load();
+    const { press, all } = chat({ turns: [turn({ blocks: [{ kind: 'text', text: '![Shot](/shop/cart.png)' }] })] }, { load: from });
+    expect(from.picture).not.toHaveBeenCalled();
+    press(`Shot, ${w.conv.showPicture}`).onPress();
+    expect(all('Spinner')).toHaveLength(1);
+    await flush();
+    expect(from.picture).toHaveBeenCalledExactlyOnceWith('/shop/cart.png');
+    expect(all('Image')[0].props.source).toEqual({ uri: 'data:image/jpeg;base64,AAAA' });
+    press('Shot').onPress();
+    expect(all('WebView')[0].props).toMatchObject({ javaScriptEnabled: false, source: { html: expect.stringContaining('base64,AAAA') } });
+    press(w.conv.share).onPress();
+    await flush();
+    expect(from.share).toHaveBeenCalledWith('AAAA', 'Shot');
+    press(w.close).onPress();
+    expect(all('WebView')).toHaveLength(0);
+  });
+
+  it('says why a picture did not come, and does not offer one that cannot come', async () => {
+    const turns = [turn({ blocks: [{ kind: 'text', text: '![Shot](a.png)' }] })];
+    const one = chat({ turns }, { load: load({ picture: async () => { throw new Error('Not in a project'); } }) });
+    one.press(`Shot, ${w.conv.showPicture}`).onPress();
+    await flush();
+    expect(one.texts()).toContain('Not in a project');
+    expect(one.press('Shot, Not in a project').disabled).toBe(false);
+    expect(chat({ turns }, { load: load({ picture: undefined }) }).press(`Shot, ${w.conv.pictureThere}`).disabled).toBe(true);
   });
 
   it('shows the time of a message after a tap, with its quote apart', () => {
@@ -146,10 +226,11 @@ describe('the card of a request', () => {
   });
 
   it('sends an answer only with "Answer": one tap on an option chooses it', async () => {
-    const questions = [{ question: 'Which colour?', header: '', options: ['Red', 'Green'], multi: false }];
-    const { press, onAnswer } = ask({ questions });
+    const questions = [{ question: 'Which colour?', header: '', options: ['Red', 'Green'], details: ['Loud.', ''], multi: false }];
+    const { press, texts, onAnswer } = ask({ questions });
     await vi.advanceTimersByTimeAsync(700);
-    expect(press('Red').accessibilityState).toEqual({ checked: true });
+    expect(texts()).toContain('Loud.');
+    expect(press('Red, Loud.').accessibilityState).toEqual({ checked: true });
     press('Green').onPress();
     expect(onAnswer).not.toHaveBeenCalled();
     press('Answer').onPress();

@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+pub mod picture;
+
 /// One switch per line of the phone's "full access" screen. All off unless the phone asked
 /// for them with the one-time code that the owner showed it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -120,7 +122,16 @@ pub enum Action {
     Overview,
     /// The conversation of a session. `after`: the revision the phone already shows.
     /// `slug` with a ":" is a conversation without a terminal: `talk:`, `bot:`, `team:`, `dot:` (see `in_window`).
-    Chat { slug: String, #[serde(default)] after: Option<String> },
+    /// `have`: the turns that the phone keeps (`only_new`); none from an older phone, which gets them all.
+    Chat {
+        slug: String, #[serde(default)] after: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")] have: Option<Vec<String>>,
+    },
+    /// What the command `id` wrote in the turn that began at `turn`.
+    Step { slug: String, turn: i64, id: String },
+    /// One piece of a picture from an answer, for a screen of this width. A `path` from the root of the disk, or from
+    /// the folder of the session.
+    Picture { slug: String, path: String, width: u32, #[serde(default)] offset: usize },
     /// A message to the agent, pasted as one piece also when it has many lines.
     /// `files`: what `Upload` put on the computer.
     Say { slug: String, text: String, #[serde(default)] files: Vec<String> },
@@ -199,7 +210,7 @@ impl Action {
     /// Only the page can do it: there is no terminal and no engine behind it.
     pub fn in_window(&self) -> bool {
         match self {
-            Self::Chat { slug, .. } | Self::Say { slug, .. } | Self::Interrupt { slug } => slug.contains(':'),
+            Self::Chat { slug, .. } | Self::Step { slug, .. } | Self::Say { slug, .. } | Self::Interrupt { slug } => slug.contains(':'),
             Self::Answer { .. } | Self::SetPermission { .. } | Self::Queue { .. } | Self::Models { .. } | Self::SetModel { .. } | Self::SetManager { .. } | Self::Talks | Self::NewTalk { .. } | Self::RenameTalk { .. }
             | Self::MoveTalk { .. } | Self::DeleteTalk { .. } | Self::Bots | Self::BotChoices | Self::SaveBot { .. } | Self::DeleteBot { .. }
             | Self::PauseBot { .. } | Self::BotMemory { .. } | Self::SaveBotMemory { .. } => true,
@@ -230,7 +241,7 @@ impl Action {
             // An agent that never asks has every approval given in advance.
             Self::NewTalk { permission: Some(Permission::Yolo), .. } => Right::Approvals,
             Self::SaveBot { bot, .. } if !matches!(bot["permission"].as_str(), Some("read" | "ask")) => Right::Approvals,
-            Self::Overview | Self::Chat { .. } | Self::Say { .. } | Self::Interrupt { .. } | Self::Key { .. } | Self::CloseSession { .. }
+            Self::Overview | Self::Chat { .. } | Self::Step { .. } | Self::Say { .. } | Self::Interrupt { .. } | Self::Key { .. } | Self::CloseSession { .. }
             | Self::Choices | Self::NewSession { .. } | Self::Bots | Self::RunBot { .. } | Self::Usage | Self::Models { .. } | Self::SetModel { .. }
             | Self::SetManager { .. } | Self::Talks | Self::NewTalk { .. } | Self::RenameTalk { .. } | Self::MoveTalk { .. } | Self::DeleteTalk { .. }
             | Self::BotChoices | Self::SaveBot { .. } | Self::DeleteBot { .. } | Self::PauseBot { .. } | Self::BotMemory { .. }
@@ -240,7 +251,7 @@ impl Action {
             Self::Unlock { .. } => Right::Unlock,
             Self::Screen { .. } | Self::Input { .. } => Right::Screen,
             Self::Clipboard | Self::SetClipboard { .. } | Self::Files { .. } | Self::ReadFile { .. }
-            | Self::Upload { .. } => Right::Files,
+            | Self::Picture { .. } | Self::Upload { .. } => Right::Files,
             Self::Inbox { act: Some(crate::inbox::Act::Answer { .. }) } => Right::Approvals,
             Self::Inbox { .. } => Right::Sessions,
         }
@@ -263,6 +274,9 @@ impl Action {
                     Input::Move { dx, dy } | Input::Scroll { dx, dy } => !dx.is_finite() || !dy.is_finite(),
                     _ => false,
                 }),
+            Self::Chat { have: Some(have), .. } => have.len() > MAX_TURNS || have.iter().any(|rev| rev.len() > 16),
+            Self::Step { id, .. } => id.is_empty() || id.len() > 200,
+            Self::Picture { path, width, .. } => path.is_empty() || path.len() > 4096 || !picture::WIDTHS.contains(width),
             Self::NewSession { task, .. } => task.as_ref().is_some_and(|t| t.len() > MAX_TEXT),
             Self::Say { text, files, .. } | Self::NewTalk { text, files, .. } => {
                 (text.trim().is_empty() && files.is_empty()) || text.len() > MAX_TEXT || files.len() > MAX_FILES
@@ -302,13 +316,31 @@ pub struct Turn {
     pub ended: i64,
     pub blocks: Vec<Block>,
     pub files: Vec<File>,
+    /// The steps that the agent works by, as it last wrote them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub plan: Vec<crate::chat::PlanStep>,
+}
+
+/// Of the turns in `chat` leaves only those that the phone does not keep, and says how all of them follow each other.
+/// While an answer is being written only its own turn changes, and the phone asks every two seconds.
+pub fn only_new(chat: &mut Value, have: Option<&Vec<String>>) {
+    use std::hash::{Hash, Hasher};
+    let (Some(have), Some(turns)) = (have, chat.get_mut("turns").and_then(Value::as_array_mut)) else { return };
+    let revs: Vec<String> = turns.iter().map(|turn| {
+        let mut hash = std::hash::DefaultHasher::new();
+        turn.to_string().hash(&mut hash);
+        format!("{:016x}", hash.finish())
+    }).collect();
+    let mut rev = revs.iter();
+    turns.retain(|_| rev.next().is_some_and(|rev| !have.contains(rev)));
+    chat["revs"] = json!(revs);
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Block {
     Text { text: String },
-    /// Of a command also how it went and how long it took.
+    /// Of a command also how it went and how long it took; of any other step only that it failed.
     Step {
         name: String,
         detail: String,
@@ -318,6 +350,9 @@ pub enum Block {
         state: Option<&'static str>,
         #[serde(skip_serializing_if = "Option::is_none")]
         ms: Option<u64>,
+        /// The command wrote something, which `Action::Step` gives.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
     },
     /// A message between two sessions. `who`: the other one; empty when its name is not known.
     Peer { sent: bool, who: String, text: String },
@@ -344,12 +379,22 @@ pub struct File {
     pub added: usize,
     pub removed: usize,
     pub lines: Vec<String>,
+    pub parts: Vec<Part>,
+}
+
+/// Where a changed part begins: in `File::lines`, and in the file before and after.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Part {
+    pub from: usize,
+    pub old: usize,
+    pub new: usize,
 }
 
 /// A conversation on a phone: the newest turns that fit one answer.
 const MAX_TURNS: usize = 30;
 const MAX_BYTES: usize = 600 * 1024;
 const MAX_FILE_LINES: usize = 200;
+const MAX_STEPS: usize = 50;
 
 fn head(text: &str, max: usize) -> String {
     match text.char_indices().nth(max) {
@@ -393,12 +438,15 @@ pub fn turns(past: Vec<crate::mirror::Past>) -> (Vec<Turn>, Option<String>, Opti
     // Where each running command is, and since when.
     let mut running: BTreeMap<String, (usize, usize, i64)> = BTreeMap::new();
     for crate::mirror::Past { at, event } in past {
-        if let E::ToolResult { id, ok, ms, .. } = &event
+        if let E::ToolResult { id, ok, ms, output, .. } = &event
             && let Some((turn, block, since)) = running.remove(id)
-            && let Some(Block::Step { state, ms: took, .. }) = out.get_mut(turn).and_then(|t| t.blocks.get_mut(block))
+            && let Some(Block::Step { state, ms: took, id: written, .. }) = out.get_mut(turn).and_then(|t| t.blocks.get_mut(block))
         {
-            *state = Some(if *ok { "done" } else { "failed" });
-            *took = ms.or_else(|| u64::try_from(at - since).ok());
+            if state.is_some() {
+                *took = ms.or_else(|| u64::try_from(at - since).ok());
+                *written = (!output.trim().is_empty()).then(|| id.clone());
+            }
+            *state = if !ok { Some("failed") } else { state.map(|_| "done") };
         }
         if let E::UserMessage { text } = event {
             out.push(Turn { user: text, started: at, ended: at, ..Turn::default() });
@@ -430,11 +478,9 @@ pub fn turns(past: Vec<crate::mirror::Past>) -> (Vec<Turn>, Option<String>, Opti
                 turn.ended = at;
                 paragraph = false;
                 let command = runs_command(&name);
-                if command {
-                    running.insert(id, (this, turn.blocks.len(), at));
-                }
+                running.insert(id, (this, turn.blocks.len(), at));
                 turn.blocks.push(sent(&name, &input).unwrap_or_else(|| Block::Step {
-                    detail: step_detail(&input, &file_paths), name, command, state: command.then_some("running"), ms: None,
+                    detail: step_detail(&input, &file_paths), name, command, state: command.then_some("running"), ms: None, id: None,
                 }));
             }
             E::PeerMessage { from, text, .. } => {
@@ -445,16 +491,21 @@ pub fn turns(past: Vec<crate::mirror::Past>) -> (Vec<Turn>, Option<String>, Opti
             E::ToolResult { ok: true, changes, .. } => {
                 turn.ended = at;
                 for change in changes {
-                    let lines: Vec<String> = change.hunks.into_iter().flat_map(|h| h.lines).collect();
-                    match turn.files.iter_mut().find(|f| f.path == change.path) {
-                        Some(file) => {
-                            file.added += change.added;
-                            file.removed += change.removed;
-                            file.lines.extend(lines);
-                        }
-                        None => turn.files.push(File { path: change.path, added: change.added, removed: change.removed, lines }),
+                    let known = turn.files.iter().position(|f| f.path == change.path).unwrap_or_else(|| {
+                        turn.files.push(File { path: change.path, added: 0, removed: 0, lines: vec![], parts: vec![] });
+                        turn.files.len() - 1
+                    });
+                    let file = &mut turn.files[known];
+                    file.added += change.added;
+                    file.removed += change.removed;
+                    for hunk in change.hunks {
+                        file.parts.push(Part { from: file.lines.len(), old: hunk.old, new: hunk.new });
+                        file.lines.extend(hunk.lines);
                     }
                 }
+            }
+            E::Plan { steps } => {
+                turn.plan = steps.into_iter().take(MAX_STEPS).map(|step| crate::chat::PlanStep { text: one_line(&step.text, 160), ..step }).collect();
             }
             _ => {}
         }
@@ -468,6 +519,7 @@ pub fn turns(past: Vec<crate::mirror::Past>) -> (Vec<Turn>, Option<String>, Opti
     }
     for file in out.iter_mut().flat_map(|t| &mut t.files) {
         file.lines.truncate(MAX_FILE_LINES);
+        file.parts.retain(|part| part.from < MAX_FILE_LINES);
         for line in &mut file.lines {
             *line = head(line, 400);
         }
@@ -479,6 +531,39 @@ pub fn turns(past: Vec<crate::mirror::Past>) -> (Vec<Turn>, Option<String>, Opti
         size <= MAX_BYTES
     }).count().max(1).min(out.len());
     (out.split_off(out.len() - keep), model, effort)
+}
+
+/// As `ending` in src/phone/phoneChat.ts.
+const OUTPUT_LINES: usize = 200;
+const OUTPUT_CHARS: usize = 60_000;
+
+/// The end of what the command `id` wrote in the turn that `turns` gives as begun at `started`. Codex uses the same
+/// ids again in later turns, so an id alone is not enough. Empty when it is not there any more.
+pub fn output(past: &[crate::mirror::Past], started: i64, id: &str) -> Value {
+    use crate::chat::ChatEvent as E;
+    let (mut begun, mut called) = (None, false);
+    for crate::mirror::Past { at, event } in past {
+        match event {
+            E::Configuration { .. } => continue,
+            E::UserMessage { .. } => begun = Some(*at),
+            _ => _ = begun.get_or_insert(*at),
+        }
+        match event {
+            // Never what another tool gave, such as a file that the agent read.
+            E::ToolCall { id: this, name, .. } if this == id => called = begun == Some(started) && runs_command(name),
+            // It belongs to the turn that started the command, also when it ends later.
+            E::ToolResult { id: this, output, .. } if this == id && called => return ending(output),
+            _ => {}
+        }
+    }
+    ending("")
+}
+
+fn ending(output: &str) -> Value {
+    let lines: Vec<&str> = output.trim_end().split('\n').collect();
+    let text = lines[lines.len().saturating_sub(OUTPUT_LINES)..].join("\n");
+    let from = text.char_indices().rev().nth(OUTPUT_CHARS - 1).map_or(0, |(at, _)| at);
+    json!({ "text": text[from..], "cut": lines.len() > OUTPUT_LINES || from > 0 })
 }
 
 // ------------------------------------------------------------------- files ----
@@ -581,7 +666,7 @@ mod tests {
         let only = |f: fn(&mut Rights)| { let mut r = Rights::default(); f(&mut r); r };
         let screen = Action::Screen { width: 800, after: None };
         let sleep = Action::Power { act: PowerAct::Sleep };
-        let chat = Action::Chat { slug: "a".into(), after: None };
+        let chat = Action::Chat { slug: "a".into(), after: None, have: None };
         assert!(only(|r| r.screen = true).allows(screen.right()));
         assert!(!only(|r| r.sessions = true).allows(screen.right()));
         assert!(!only(|r| r.screen = true).allows(sleep.right()));
@@ -676,17 +761,108 @@ mod tests {
             (8, call("2", "Read", r#"{"file_path":"/a/b.ts"}"#)),
             (9, E::TextDelta { text: "Go".into() }),
             (9, E::TextDelta { text: "towe".into() }),
+            (9, E::ToolResult { id: "2".into(), ok: true, output: String::new(), file_paths: vec![], changes: vec![], ms: None }),
         ];
         let (turns, ..) = turns(past.into_iter().map(|(at, event)| Past { at, event }).collect());
         assert_eq!(turns.len(), 1);
         assert_eq!((turns[0].user.as_str(), turns[0].started, turns[0].ended), ("napraw", 1, 9));
         assert_eq!(turns[0].blocks, vec![
             Block::Text { text: "Patrzę.".into() },
-            Block::Step { name: "Bash".into(), detail: "pnpm test".into(), command: true, state: Some("failed"), ms: Some(4) },
-            Block::Step { name: "Read".into(), detail: "/a/b.ts".into(), command: false, state: None, ms: None },
+            Block::Step { name: "Bash".into(), detail: "pnpm test".into(), command: true, state: Some("failed"), ms: Some(4), id: None },
+            Block::Step { name: "Read".into(), detail: "/a/b.ts".into(), command: false, state: None, ms: None, id: None },
             Block::Text { text: "Gotowe".into() },
         ]);
         assert_eq!(json!(turns[0].blocks[2]), json!({ "kind": "step", "name": "Read", "detail": "/a/b.ts" }));
+    }
+
+    #[test]
+    fn a_turn_tells_the_plan_what_failed_and_where_the_changes_are() {
+        use crate::chat::{PlanStep, StepStatus, changes::{ChangeKind, FileChange, Hunk}};
+        let edit = |id: &str| E::ToolCall {
+            id: id.into(), name: "Edit".into(), input: "{}".into(), file_paths: vec!["/a/b.ts".into()], recorded_at: None, parent: None, changes: vec![],
+        };
+        let result = |id: &str, ok: bool, hunks: Vec<Hunk>| E::ToolResult {
+            id: id.into(), ok, output: String::new(), file_paths: vec![], ms: None,
+            changes: vec![FileChange { path: "/a/b.ts".into(), kind: ChangeKind::Update, moved: None, added: 1, removed: 0, hunks, cut: false }],
+        };
+        let hunk = |old: usize, new: usize, lines: usize| Hunk { old, new, lines: vec!["+x".into(); lines] };
+        let step = |text: &str, status| PlanStep { text: text.into(), status };
+        let past = [
+            E::Plan { steps: vec![step("Stary", StepStatus::Running)] },
+            edit("1"), result("1", true, vec![hunk(3, 3, 2), hunk(9, 11, 1)]),
+            edit("2"), result("2", false, vec![hunk(1, 1, 1)]),
+            edit("3"), result("3", true, vec![hunk(40, 43, MAX_FILE_LINES), hunk(90, 93, 1)]),
+            E::Plan { steps: vec![step("Znaleźć\nbłąd", StepStatus::Done), step("Testy", StepStatus::Pending)] },
+        ];
+        let (turns, ..) = turns(past.into_iter().map(|event| Past { at: 1, event }).collect());
+        let turn = json!(turns[0]);
+        assert_eq!(turn["plan"], json!([{ "text": "Znaleźć błąd", "status": "done" }, { "text": "Testy", "status": "pending" }]));
+        let states: Vec<&Value> = turn["blocks"].as_array().unwrap().iter().map(|b| &b["state"]).collect();
+        assert_eq!(states, [&Value::Null, &json!("failed"), &Value::Null]);
+        let file = &turn["files"][0];
+        assert_eq!(file["parts"], json!([{ "from": 0, "old": 3, "new": 3 }, { "from": 2, "old": 9, "new": 11 }, { "from": 3, "old": 40, "new": 43 }]));
+        assert_eq!((file["added"].as_u64(), file["lines"].as_array().unwrap().len()), (Some(2), MAX_FILE_LINES));
+    }
+
+    #[test]
+    fn a_phone_gets_only_the_turns_that_it_does_not_keep() {
+        let whole = json!({ "rev": "1", "turns": [{ "user": "a" }, { "user": "b" }, { "user": "a" }] });
+        let read = |have: Option<Vec<String>>| { let mut chat = whole.clone(); only_new(&mut chat, have.as_ref()); chat };
+        assert_eq!(read(None), whole, "an older phone reads it all");
+        let first = read(Some(vec![]));
+        assert_eq!((&first["turns"], &first["rev"]), (&whole["turns"], &whole["rev"]));
+        let revs: Vec<String> = serde_json::from_value(first["revs"].clone()).unwrap();
+        assert!(revs.len() == 3 && revs[0] == revs[2] && revs[0] != revs[1]);
+        let next = read(Some(revs[..1].to_vec()));
+        assert_eq!((&next["turns"], &next["revs"]), (&json!([{ "user": "b" }]), &first["revs"]));
+        // The same conversation needs no answer with turns, and one without them is left as it is.
+        let mut same = json!({ "rev": "1", "same": true });
+        only_new(&mut same, Some(&revs));
+        assert_eq!(same, json!({ "rev": "1", "same": true }));
+        let ask = |have: Vec<String>| Action::Chat { slug: "a".into(), after: None, have: Some(have) }.check();
+        assert!(ask(revs.clone()).is_ok() && ask(vec!["a".repeat(17)]).is_err() && ask(vec![String::new(); MAX_TURNS + 1]).is_err());
+        assert_eq!(json!(Action::Chat { slug: "a".into(), after: None, have: None }), json!({ "kind": "chat", "slug": "a", "after": null }));
+    }
+
+    #[test]
+    fn a_command_gives_the_end_of_what_it_wrote_in_its_own_turn() {
+        let call = |id: &str, name: &str| E::ToolCall {
+            id: id.into(), name: name.into(), input: "{}".into(), file_paths: vec![], recorded_at: None, parent: None, changes: vec![],
+        };
+        let wrote = |id: &str, output: &str| E::ToolResult { id: id.into(), ok: true, output: output.into(), file_paths: vec![], changes: vec![], ms: None };
+        let long = (0..300).map(|n| format!("linia {n}\n")).collect::<String>();
+        let past: Vec<Past> = [
+            (1, E::UserMessage { text: "a".into() }), (2, call("item_1", "exec")), (3, wrote("item_1", "pierwszy\n")), (4, call("r", "Read")), (5, wrote("r", "tajny plik")),
+            (6, E::UserMessage { text: "b".into() }), (7, call("item_1", "exec")), (8, wrote("item_1", &long)), (9, call("item_2", "exec")), (9, wrote("item_2", " \n")),
+        ].into_iter().map(|(at, event)| Past { at, event }).collect();
+        assert_eq!(output(&past, 1, "item_1"), json!({ "text": "pierwszy", "cut": false }));
+        let second = output(&past, 6, "item_1");
+        let text = second["text"].as_str().unwrap();
+        assert!(second["cut"] == true && text.starts_with("linia 100\n") && text.ends_with("linia 299"));
+        for (turn, id) in [(5, "item_1"), (1, "r"), (1, "item_2")] {
+            assert_eq!(output(&past, turn, id), json!({ "text": "", "cut": false }));
+        }
+        let wide = ending(&"ż".repeat(OUTPUT_CHARS + 5));
+        assert!(wide["cut"] == true && wide["text"].as_str().unwrap().chars().count() == OUTPUT_CHARS);
+        assert_eq!(ending(&"x".repeat(OUTPUT_CHARS))["cut"], false);
+        // Only a command that wrote something can be opened.
+        let (turns, ..) = turns(past);
+        let ids: Vec<Value> = turns.iter().flat_map(|t| &t.blocks).map(|b| json!(b)["id"].clone()).collect();
+        assert_eq!(ids, [json!("item_1"), Value::Null, json!("item_1"), Value::Null]);
+    }
+
+    #[test]
+    fn a_picture_needs_the_right_to_files_and_what_a_command_wrote_the_one_to_sessions() {
+        let read = |v: Value| serde_json::from_value::<Action>(v).unwrap();
+        let picture = |path: &str, width: u32| read(json!({ "kind": "picture", "slug": "a", "path": path, "width": width, "offset": 0 }));
+        assert!(picture("a.png", 1080).right() == Right::Files && !picture("a.png", 1080).while_locked() && !picture("a.png", 1080).in_window());
+        assert!(picture("a.png", 1080).check().is_ok());
+        assert!(picture("", 1080).check().is_err() && picture("a.png", 0).check().is_err() && picture("a.png", 60_000).check().is_err());
+        assert!(picture(&"a".repeat(5000), 1080).check().is_err());
+        let step = |slug: &str, id: &str| read(json!({ "kind": "step", "slug": slug, "turn": 1, "id": id }));
+        assert!(step("a", "1").right() == Right::Sessions && !step("a", "1").while_locked() && step("talk:1", "1").in_window() && !step("a", "1").in_window());
+        assert!(step("a", "1").check().is_ok() && step("a", "").check().is_err() && step("a", &"1".repeat(201)).check().is_err());
+        assert_eq!(json!(step("a", "1")), json!({ "kind": "step", "slug": "a", "turn": 1, "id": "1" }), "the window reads the same words");
     }
 
     #[test]
@@ -762,6 +938,12 @@ mod tests {
         assert!(ok(&project) && ok(&project.join("a.txt")) && ok(&project.join(".gitignore")));
         assert!(secrets.iter().all(|s| !ok(&project.join(s))));
         assert!(!ok(&project.join("../other/b.txt")));
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(other.join("b.txt"), project.join("link.png")).unwrap();
+            assert!(!ok(&project.join("link.png")), "a link leads out of the project");
+            std::fs::remove_file(project.join("link.png")).unwrap();
+        }
         let listed = list_files(&project).unwrap()["entries"].as_array().unwrap().len();
         assert_eq!(listed, 2);
     }

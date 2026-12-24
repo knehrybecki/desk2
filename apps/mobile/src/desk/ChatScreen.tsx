@@ -4,11 +4,13 @@ import type { PhoneBot, PhoneTurn } from '@desk2/protocol';
 import { AskCard, type Ask, type OnAnswer } from './AskCard';
 import { BotFace } from './BotFace';
 import { Act, CopyAct, Fade, Kard, Meter, Minus, NARROW, NUMBERS, Pair, Plus, Tap, TOUCH, Txt } from './chatKit';
-import { apart, clock, doingNow, failures, stepsOf, tracesOf, whenBack, type Limit, type Trace } from './chatLogic';
+import { apart, clock, doingNow, failures, planStep, stepsOf, tracesOf, whenBack, type Limit, type Trace } from './chatLogic';
 import { ChangesSheet, StepsSheet } from './ChatSheets';
 import { ReportAct } from './Composer';
 import { agentName, changes, folderName, lasted } from './logic';
-import { Markdown } from './Markdown';
+import { Markdown, type Pictures } from './Markdown';
+import type { OnDemand } from './pictures';
+import { PictureView, type Seen } from './PictureView';
 import { answerOf } from './reportText';
 import { AgentIcon, C, Icon, ICON, Keyboard, Page, Spinner, STRONG, themed } from './ui';
 import type { Words } from './words';
@@ -88,17 +90,17 @@ function Quiet({ w, turn, agent, bot, model, busy, onSteps }: { w: Words; turn: 
 }
 
 /** What was written and answered, in the order in which it came. */
-const Turn = memo(function Turn({ w, turn, agent, bot, model, busy, onSteps, onCopy }: {
-  w: Words; turn: PhoneTurn; agent: string; bot?: PhoneBot; model: string; busy: boolean; onSteps: (turn: PhoneTurn) => void; onCopy: OnCopy;
+const Turn = memo(function Turn({ w, turn, agent, bot, model, busy, onSteps, onCopy, pictures }: {
+  w: Words; turn: PhoneTurn; agent: string; bot?: PhoneBot; model: string; busy: boolean; onSteps: (turn: PhoneTurn) => void; onCopy: OnCopy; pictures?: Pictures;
 }) {
   return (
     <>
       {turn.user ? <Mine text={turn.user} time={turn.started ? clock(turn.started) : undefined} /> : null}
       {turn.blocks.length || turn.files.length ? <Quiet w={w} turn={turn} agent={turn.by ? '' : agent} bot={turn.by ? undefined : bot} model={model} busy={busy} onSteps={() => onSteps(turn)} /> : null}
-      {turn.blocks.map((b, i) => (b.kind === 'text' ? <Markdown key={i} w={w} text={b.text} onCopy={onCopy} /> : b.kind === 'peer' ? (
+      {turn.blocks.map((b, i) => (b.kind === 'text' ? <Markdown key={i} w={w} text={b.text} onCopy={onCopy} pictures={pictures} /> : b.kind === 'peer' ? (
         <View key={i} style={s.peer}>
           <Txt size="xs" muted style={STRONG}>{b.sent ? w.sentTo(b.who) : w.gotFrom(b.who)}</Txt>
-          <Markdown w={w} text={b.text} onCopy={onCopy} />
+          <Markdown w={w} text={b.text} onCopy={onCopy} pictures={pictures} />
         </View>
       ) : null))}
     </>
@@ -133,27 +135,71 @@ function TurnEnd({ w, turn, reported, onReport, onChanges, onCopy, onQuote }: { 
   );
 }
 
-/** What the agent does now and since when. It never hides while a message is being written, so the work can always be stopped. */
+function PlanRow({ w, text, status }: { w: Words; text: string; status: 'pending' | 'running' | 'done' | 'failed' }) {
+  const on = status === 'running';
+  return (
+    <View accessible accessibilityLabel={`${text}, ${w.conv.planStates[status]}`} style={{ flexDirection: 'row', gap: 12 }}>
+      {on ? <Spinner size={20} color={C.accent} /> : <Icon d={status === 'done' ? ICON.check : status === 'failed' ? ICON.close : ICON.clock} color={status === 'done' ? C.done : status === 'failed' ? C.minusText : C.muted} />}
+      <Txt size="sm" muted={!on} strong={on} style={{ flex: 1 }}>{text}</Txt>
+    </View>
+  );
+}
+
+/** One line for each step of the plan; more than these do not fit beside each other. */
+const BARS = 12;
+
+/**
+ * What the agent does now and since when. It never hides while a message is being written, so the work can always be stopped.
+ * With a plan a tap shows its steps and the sub-agents; without one, what has been done so far.
+ */
 function Work({ w, turn, now, typing, onSteps, onStop }: { w: Words; turn?: PhoneTurn; now: number; typing: boolean; onSteps: () => void; onStop?: () => void }) {
-  const { width, fontScale } = useWindowDimensions();
+  const { width, height, fontScale } = useWindowDimensions();
+  const [wanted, setWanted] = useState(false);
   const steps = turn ? stepsOf(turn).length : 0;
-  const note = turn ? [turn.started ? lasted(now - turn.started, w) : '', steps ? w.stepCount(steps) : ''].filter(Boolean).join(', ') : '';
+  const [plan, helpers] = [turn?.plan ?? [], turn?.helpers ?? []];
+  const at = planStep(plan);
+  const more = plan.length + helpers.length > 0;
+  const open = more && wanted && !typing;
+  const note = turn ? [turn.started ? lasted(now - turn.started, w) : '', at ? w.conv.planStep(at, plan.length) : steps ? w.stepCount(steps) : ''].filter(Boolean).join(', ') : '';
   const title = doingNow(turn, w);
+  const press = () => {
+    if (!more) return onSteps();
+    // The keyboard takes the place of the plan.
+    if (typing) Keys.dismiss();
+    setWanted(!open);
+  };
   return (
     <View style={s.work}>
-      <Pressable accessibilityRole={steps ? 'button' : 'text'} accessibilityLabel={[title, note, steps ? w.conv.steps : ''].filter(Boolean).join(', ')} disabled={!steps} onPress={onSteps} style={[s.workText, { flexBasis: 168 * fontScale }]}>
-        <Spinner size={24} color={C.accent} />
-        <View style={{ flex: 1, minWidth: 0 }}>
-          <Txt strong one>{title}</Txt>
-          {note ? (
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-              <Txt size="sm" muted one style={[NUMBERS, { flexShrink: 1 }]}>{note}</Txt>
-              {steps ? <Icon d={ICON.right} size={16} color={C.muted} /> : null}
-            </View>
-          ) : null}
+      <View style={s.workTop}>
+        <Pressable
+          accessibilityRole={more || steps ? 'button' : 'text'} accessibilityLabel={[title, note, more ? w.conv.plan : steps ? w.conv.steps : ''].filter(Boolean).join(', ')} accessibilityState={more ? { expanded: open } : undefined}
+          disabled={!more && !steps} onPress={press} style={[s.workText, { flexBasis: 168 * fontScale }]}
+        >
+          <Spinner size={24} color={C.accent} />
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Txt strong one>{title}</Txt>
+            {note ? (
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                <Txt size="sm" muted one style={[NUMBERS, { flexShrink: 1 }]}>{note}</Txt>
+                {more || steps ? <Icon d={open ? ICON.down : ICON.right} size={16} color={C.muted} /> : null}
+              </View>
+            ) : null}
+          </View>
+        </Pressable>
+        {!onStop ? null : typing && fontScale > 1.2 && width < NARROW ? <Tap tone d={ICON.stop} size={16} label={w.stopAgent} onPress={onStop} /> : <Act label={w.conv.stop} say={w.stopAgent} onPress={onStop} />}
+      </View>
+      {!at || typing ? null : plan.length > BARS ? <Meter percent={((at - 0.5) / plan.length) * 100} style={{ width: '100%' }} /> : (
+        <View style={{ flexDirection: 'row', gap: 4, paddingHorizontal: 4 }}>
+          {plan.map((p, i) => <Meter key={i} percent={p.status === 'done' ? 100 : p.status === 'running' ? 50 : 0} style={{ flex: 1 }} />)}
         </View>
-      </Pressable>
-      {!onStop ? null : typing && fontScale > 1.2 && width < NARROW ? <Tap tone d={ICON.stop} size={16} label={w.stopAgent} onPress={onStop} /> : <Act label={w.conv.stop} say={w.stopAgent} onPress={onStop} />}
+      )}
+      {open ? (
+        <ScrollView nestedScrollEnabled style={{ maxHeight: Math.min(264, height * 0.33), flexGrow: 0 }} contentContainerStyle={{ gap: 8, paddingHorizontal: 4, paddingBottom: 4 }}>
+          {plan.map((p, i) => <PlanRow key={i} w={w} text={p.text} status={p.status} />)}
+          {helpers.length ? <Txt size="xs" muted accessibilityRole="header" style={{ marginTop: plan.length ? 8 : 0 }}>{w.conv.helpers}</Txt> : null}
+          {helpers.map((h) => <PlanRow key={h.id} w={w} text={h.task || h.name} status={h.status} />)}
+        </ScrollView>
+      ) : null}
     </View>
   );
 }
@@ -194,8 +240,10 @@ function useTyping(): boolean {
   return on;
 }
 
-export function ChatScreen({ w, locale, now, chat, made, ask, answering, terminalHint, onAnswer, onTerminal, onStarter, composer, reported, onReport, onCopy, onQuote, onStop, onRetry, onModel, onBack, onMenu, onTabs }: {
+export function ChatScreen({ w, locale, now, chat, made, ask, answering, terminalHint, onAnswer, onTerminal, onStarter, composer, reported, load, onReport, onCopy, onQuote, onStop, onRetry, onModel, onBack, onMenu, onTabs }: {
   w: Words; locale: string; now: number; chat: ChatView; ask: Ask | null; answering: boolean; terminalHint: boolean;
+  /** Missing where there is no computer to ask. */
+  load?: OnDemand;
   /** Mockups of this conversation that wait for a decision, under the last answer. */
   made?: ReactNode;
   onAnswer: OnAnswer; onTerminal: () => void; composer: ReactNode;
@@ -217,8 +265,11 @@ export function ChatScreen({ w, locale, now, chat, made, ask, answering, termina
   const [sheet, setSheet] = useState<{ k: 'steps' | 'changes'; started: number } | null>(null);
   const typing = useTyping();
   // The same functions every time, so an answer that did not change is not drawn again each second.
-  const live = useRef({ onCopy });
-  live.current = { onCopy };
+  const live = useRef({ onCopy, load });
+  live.current = { onCopy, load };
+  const [seen, setSeen] = useState<Seen | null>(null);
+  const canPicture = !!load?.picture;
+  const pictures = useMemo<Pictures | undefined>(() => (canPicture ? { read: (path) => live.current.load!.picture!(path), onOpen: setSeen } : undefined), [canPicture]);
   const copy = useMemo<OnCopy>(() => (text) => live.current.onCopy(text), []);
   const steps = useMemo(() => (turn: PhoneTurn) => setSheet({ k: 'steps', started: turn.started }), []);
 
@@ -260,7 +311,7 @@ export function ChatScreen({ w, locale, now, chat, made, ask, answering, termina
               const busy = chat.busy && end && !chat.waiting.length;
               return (
                 <View key={`${turn.started}:${chat.turns.length - turns.length + i}`} style={{ gap: 16 }}>
-                  <Turn w={w} turn={turn} agent={chat.agent} bot={chat.bot} model={model} busy={busy} onSteps={steps} onCopy={copy} />
+                  <Turn w={w} turn={turn} agent={chat.agent} bot={chat.bot} model={model} busy={busy} onSteps={steps} onCopy={copy} pictures={pictures} />
                   {tracesOf(chat.traces, turns, i).map((t) => (
                     <View key={t.at} style={{ flexDirection: 'row', gap: 8 }}>
                       <Icon d={t.allow ? ICON.check : ICON.close} color={C.muted} />
@@ -286,8 +337,9 @@ export function ChatScreen({ w, locale, now, chat, made, ask, answering, termina
           {composer}
         </View>
       </Keyboard>
-      {opened && sheet?.k === 'steps' ? <StepsSheet w={w} turn={opened} model={opened === last ? chat.model : ''} effort={chat.effort} onFiles={() => setSheet({ k: 'changes', started: opened.started })} onClose={() => setSheet(null)} /> : null}
+      {opened && sheet?.k === 'steps' ? <StepsSheet w={w} turn={opened} model={opened === last ? chat.model : ''} effort={chat.effort} output={load && ((step) => load.output(opened.started, step))} onCopy={copy} onFiles={() => setSheet({ k: 'changes', started: opened.started })} onClose={() => setSheet(null)} /> : null}
       {opened && sheet?.k === 'changes' ? <ChangesSheet w={w} files={opened.files} onClose={() => setSheet(null)} /> : null}
+      {seen && load ? <PictureView w={w} picture={seen} onShare={load.share} onClose={() => setSeen(null)} /> : null}
     </Page>
   );
 }
@@ -301,7 +353,8 @@ const s = themed(() => StyleSheet.create({
   quiet: { alignSelf: 'flex-start', maxWidth: '100%', minHeight: TOUCH, marginBottom: -12, flexDirection: 'row', alignItems: 'center', gap: 8 },
   peer: { gap: 8, padding: 16, borderRadius: 16, backgroundColor: C.p1 },
   acts: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', marginHorizontal: -12, marginBottom: -8 },
-  work: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, padding: 12, paddingLeft: 16, borderRadius: 28, backgroundColor: C.p1 },
+  work: { gap: 12, padding: 12, borderRadius: 28, backgroundColor: C.p1 },
+  workTop: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, paddingLeft: 4 },
   workText: { flexGrow: 1, flexShrink: 1, minWidth: 0, minHeight: TOUCH, flexDirection: 'row', alignItems: 'center', gap: 12 },
   toEnd: { position: 'absolute', bottom: 16, alignSelf: 'center', zIndex: 2 },
   dock: { gap: 8, paddingTop: 8, paddingHorizontal: 8, paddingBottom: 4 },

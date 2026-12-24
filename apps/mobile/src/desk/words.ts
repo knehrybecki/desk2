@@ -161,6 +161,7 @@ const pl = {
     writeTo: (who: string) => `Napisz do ${who}`, write: 'Napisz', ownAnswer: 'Albo napisz własną', stop: 'Zatrzymaj', toEnd: 'Na dół', switchTo: 'Przełącz sesję',
     quote: 'Cytuj', dropQuote: 'Usuń cytat', copyLabel: (what: string) => `Kopiuj: ${what}`, code: 'Kod',
     steps: 'Kroki pracy', since: (time: string) => `od ${time}`, level: (effort: string) => `poziom ${effort}`, errors: (n: number) => (n === 1 ? '1 błąd' : `${n} ${few(n) ? 'błędy' : 'błędów'}`), failed: 'Błąd', stepsOf: (n: number) => `Pokaż kroki: ${n}`,
+    planStep: (n: number, all: number) => `krok ${n} z ${all}`, plan: 'Plan', helpers: 'Podsesje', planStates: { pending: 'czeka', running: 'w toku', done: 'gotowe', failed: 'błąd' } as Record<'pending' | 'running' | 'done' | 'failed', string>,
     did: {
       read: (n: number, name: string) => (n === 1 ? `przeczytał ${name || 'plik'}` : `przeczytał ${n} ${plural(n)}`), search: (n: number) => (n === 1 ? 'szukał 1 raz' : `szukał ${n} razy`), edit: (n: number, name: string) => (n === 1 ? `zmienił ${name || 'plik'}` : `zmieniał pliki ${n} razy`),
       web: (n: number) => (n === 1 ? 'szukał w internecie' : `szukał w internecie ${n} razy`), task: (n: number) => (n === 1 ? 'zlecił pracę podsesji' : `zlecił pracę ${n} podsesjom`), plan: () => 'zaktualizował plan',
@@ -172,6 +173,8 @@ const pl = {
     changed: (n: number) => (n === 1 ? 'Zmieniony 1 plik' : few(n) ? `Zmienione ${n} pliki` : `Zmienionych ${n} plików`), seeChanges: 'Zobacz zmiany', changesIn: (n: number) => (n === 1 ? 'Zmiany w 1 pliku' : `Zmiany w ${n} plikach`), total: 'Razem',
     limitBack: (who: string, time: string) => `Limit ${who} wróci ${time}`, limit: (who: string) => `Skończył się limit ${who}`, at: (time: string) => `o ${time}`, limitNote: (left: string) => `Za ${left}. To, co zrobione, zostaje.`, limitStays: 'To, co zrobione, zostaje.',
     retry: 'Ponów', goOn: 'Kontynuuj', otherModel: 'Zmień model', mockupWaits: 'Makieta czeka na decyzję', pictureThere: 'Obraz jest na komputerze', showPicture: 'Dotknij, żeby pokazać obraz', picture: 'Obraz',
+    pinch: 'Rozsuń palce, żeby powiększyć', share: 'Zapisz lub udostępnij', shareFailed: 'Nie udało się otworzyć udostępniania.', enlarge: 'Powiększ obraz', pictureBroken: 'Nie udało się pokazać obrazu.',
+    copyOutput: 'Kopiuj wynik', output: 'Wynik', noOutput: 'Tego wyniku nie ma już na komputerze.', outputCut: 'Pokazujemy tylko koniec wyniku.',
   },
 
   privacy: 'Prywatność', policy: 'Polityka prywatności', policyNote: 'Otwiera się w przeglądarce', policyFailed: 'Nie udało się otworzyć przeglądarki.',
@@ -357,6 +360,7 @@ const en: Words = {
     writeTo: (who) => `Message ${who}`, write: 'Message', ownAnswer: 'Or write your own', stop: 'Stop', toEnd: 'To the bottom', switchTo: 'Switch session',
     quote: 'Quote', dropQuote: 'Remove the quote', copyLabel: (what) => `Copy: ${what}`, code: 'Code',
     steps: 'Work steps', since: (time) => `since ${time}`, level: (effort) => `${effort} level`, errors: (n) => (n === 1 ? '1 error' : `${n} errors`), failed: 'Failed', stepsOf: (n) => `Show the steps: ${n}`,
+    planStep: (n, all) => `step ${n} of ${all}`, plan: 'Plan', helpers: 'Sub-agents', planStates: { pending: 'waiting', running: 'in progress', done: 'done', failed: 'failed' },
     did: {
       read: (n, name) => (n === 1 ? `read ${name || 'a file'}` : `read ${n} files`), search: (n) => (n === 1 ? 'searched once' : `searched ${n} times`), edit: (n, name) => (n === 1 ? `changed ${name || 'a file'}` : `changed files ${n} times`),
       web: (n) => (n === 1 ? 'searched the web' : `searched the web ${n} times`), task: (n) => (n === 1 ? 'gave work to a sub-agent' : `gave work to ${n} sub-agents`), plan: () => 'updated the plan',
@@ -368,6 +372,8 @@ const en: Words = {
     changed: (n) => (n === 1 ? '1 file changed' : `${n} files changed`), seeChanges: 'See the changes', changesIn: (n) => (n === 1 ? 'Changes in 1 file' : `Changes in ${n} files`), total: 'Total',
     limitBack: (who, time) => `${who} limit is back ${time}`, limit: (who) => `${who} limit reached`, at: (time) => `at ${time}`, limitNote: (left) => `In ${left}. What is done stays.`, limitStays: 'What is done stays.',
     retry: 'Retry', goOn: 'Continue', otherModel: 'Change the model', mockupWaits: 'Mockup waits for a decision', pictureThere: 'The picture is on the computer', showPicture: 'Tap to show the picture', picture: 'Picture',
+    pinch: 'Pinch to zoom', share: 'Save or share', shareFailed: 'Sharing could not be opened.', enlarge: 'Enlarge the picture', pictureBroken: 'The picture could not be shown.',
+    copyOutput: 'Copy output', output: 'Output', noOutput: 'This output is no longer on the computer.', outputCut: 'Only the end of the output is shown.',
   },
 
   privacy: 'Privacy', policy: 'Privacy policy', policyNote: 'Opens in the browser', policyFailed: 'The browser could not be opened.',

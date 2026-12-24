@@ -1,8 +1,8 @@
-import type { PhoneAsk, PhoneChat, PhoneTurn, RemoteSession } from "@desk2/protocol";
+import type { PhoneAsk, PhoneChat, PhoneOutput, PhoneTurn, RemoteSession } from "@desk2/protocol";
 import type { TeamMessage } from "@/lib/botTeam";
 import { isQuestionTool, parseQuestions } from "@/lib/attention";
-import { alwaysText, approvalText, contextPercent, describeTool, sentMessage, type AgentTurn, type ChatState, type PermissionDetails, type Turn } from "@/lib/chatModel";
-import type { Thread } from "@/lib/chatStore";
+import { alwaysText, approvalText, contextPercent, describeTool, sentMessage, subagentCards, type AgentTurn, type ChatState, type PermissionDetails, type Turn } from "@/lib/chatModel";
+import { isLimitErrorMessage, type Thread } from "@/lib/chatStore";
 import type { DotOutgoing, DotPage } from "@/lib/dotChat";
 import type { QueuedMessage } from "@/lib/messageQueue";
 import { threadEffort, threadModel } from "@/lib/tileChat";
@@ -16,6 +16,7 @@ const MAX_FILE_LINES = 200;
 const MAX_LINE = 400;
 const MAX_DETAIL = 160;
 const MAX_ASK = 20_000;
+const MAX_STEPS = 50;
 
 type Tr = (text: string) => string;
 type State = RemoteSession["state"];
@@ -43,6 +44,7 @@ function addAnswer(out: PhoneTurn, turn: AgentTurn, tr: Tr) {
       if (b.text.trim()) out.blocks.push({ kind: "text", text: b.text });
       continue;
     }
+    if (b.kind === "plan" && b.steps.length) out.plan = b.steps.slice(0, MAX_STEPS).map((s) => ({ text: oneLine(s.text, MAX_DETAIL), status: s.status }));
     if (b.kind === "peer") out.blocks.push({ kind: "peer", sent: false, who: b.from, text: b.text });
     if (b.kind !== "tool") continue;
     const sent = sentMessage(b);
@@ -53,22 +55,27 @@ function addAnswer(out: PhoneTurn, turn: AgentTurn, tr: Tr) {
     const { kind, verb, target } = describeTool(b.name, b.input, tr);
     out.blocks.push({
       kind: "step", name: verb ?? b.name, detail: oneLine(target, MAX_DETAIL),
-      ...(kind === "shell" && { command: true, state: b.status === "error" ? "failed" : b.status === "running" ? "running" : "done", ...(b.ms !== undefined && { ms: b.ms }) }),
+      ...(kind !== "shell" ? b.status === "error" && { state: "failed" } : { command: true, state: b.status === "error" ? "failed" : b.status === "running" ? "running" : "done", ...(b.ms !== undefined && { ms: b.ms }), ...(b.output?.trim() && { id: b.id }) }),
     });
     if (b.status === "error") continue;
     for (const change of b.changes ?? []) {
-      const lines = change.hunks.flatMap((h) => h.lines);
-      const file = out.files.find((f) => f.path === change.path);
-      if (!file) out.files.push({ path: change.path, added: change.added, removed: change.removed, lines });
-      else {
-        file.added += change.added;
-        file.removed += change.removed;
-        file.lines.push(...lines);
+      let file = out.files.find((f) => f.path === change.path);
+      if (!file) out.files.push(file = { path: change.path, added: 0, removed: 0, lines: [], parts: [] });
+      file.added += change.added;
+      file.removed += change.removed;
+      for (const h of change.hunks) {
+        file.parts!.push({ from: file.lines.length, old: h.old, new: h.new });
+        file.lines.push(...h.lines);
       }
     }
   }
   if (turn.error) out.blocks.push({ kind: "text", text: turn.error });
-  for (const file of out.files) file.lines = file.lines.slice(0, MAX_FILE_LINES).map((l) => head(l, MAX_LINE));
+  const helpers = subagentCards(turn.blocks);
+  if (helpers.length) out.helpers = helpers.slice(-MAX_STEPS).map((h) => ({ id: h.id, name: h.agent, task: oneLine(h.task, MAX_DETAIL), status: h.status }));
+  for (const file of out.files) {
+    file.lines = file.lines.slice(0, MAX_FILE_LINES).map((l) => head(l, MAX_LINE));
+    file.parts = file.parts!.filter((p) => p.from < file.lines.length);
+  }
 }
 
 export function phoneTurns(turns: readonly Turn[], tr: Tr): PhoneTurn[] {
@@ -85,6 +92,33 @@ export function phoneTurns(turns: readonly Turn[], tr: Tr): PhoneTurn[] {
     open = false;
   }
   return out;
+}
+
+const OUTPUT_LINES = 200;
+const OUTPUT_CHARS = 60_000;
+
+/** The end of what a command wrote, where it says how it went. */
+function ending(output: string): PhoneOutput {
+  const lines = output.trimEnd().split("\n");
+  const text = lines.slice(-OUTPUT_LINES).join("\n");
+  // Half of an emoji at the cut is no text that Rust can read.
+  return { text: text.slice(-OUTPUT_CHARS).replace(/^[\uDC00-\uDFFF]/, ""), cut: lines.length > OUTPUT_LINES || text.length > OUTPUT_CHARS };
+}
+
+/** What the command `id` wrote in the turn that began at `started`, as `phoneTurns` counts them; empty when it is not there any more. */
+export function stepOutput(turns: readonly Turn[], started: number, id: string): PhoneOutput {
+  let begun: number | null = null;
+  let open = false;
+  for (const turn of turns) {
+    if (turn.role === "user" || !open) begun = turn.at;
+    open = turn.role === "user";
+    if (turn.role === "user" || begun !== started) continue;
+    // Codex gives the same numbers to the commands of every answer: only the turn tells them apart.
+    const step = turn.blocks.find((b) => b.kind === "tool" && b.id === id);
+    // Never what another tool gave, such as a file that the agent read.
+    if (step?.kind === "tool" && step.output && describeTool(step.name, step.input).kind === "shell") return ending(step.output);
+  }
+  return { text: "", cut: false };
 }
 
 /** The newest turns that fit one answer. */
@@ -125,7 +159,7 @@ export function phoneAsk(pending: PermissionDetails | null, tr: Tr): PhoneAsk | 
   const cut = text.length > MAX_ASK;
   const always = short && !cut && pending.alwaysRule ? alwaysText(pending.alwaysRule, tr) : "";
   // A rule too long to read on a phone is not offered there.
-  return { id: pending.id, title, text: text.slice(0, MAX_ASK), cut, ...(always && always.length <= MAX_LINE && { always }), questions: questions.map(({ details: _, ...q }) => q) };
+  return { id: pending.id, title, text: text.slice(0, MAX_ASK), cut, ...(always && always.length <= MAX_LINE && { always }), questions: questions.map(({ details, ...q }) => ({ ...q, ...(details.some(Boolean) && { details: details.map((d) => head(d, MAX_LINE)) }) })) };
 }
 
 /** Short and the same for the same content: tells the phone whether anything changed. */
@@ -172,6 +206,8 @@ export function threadChat(thread: Thread, title: string, queued: readonly Queue
     })),
     context: chat.usage && chat.usage.contextUsed !== null ? contextPercent(chat.usage) : null,
     error: chat.error,
+    ...(isLimitErrorMessage(chat.error) && { errorKind: "limit" }),
+    can: ["picture"],
   }, chatState(chat), after);
 }
 
