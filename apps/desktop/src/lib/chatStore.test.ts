@@ -227,6 +227,13 @@ describe("ChatStore", () => {
     expect(sent).toMatch(/skończona i scalona, od razu zamknij przez close_session/i);
     expect(sent).toMatch(/contextPercent[^\n]*streszczeni/i);
     expect(sent).toMatch(/zakończ odpowiedź[^\n]*nie czekaj/i);
+    expect(sent).toMatch(/ask_dot[^\n]*dot_result/i);
+    expect(sent).toMatch(/pełnym wykonawcą[^\n]*zadani\w* w kodzie/i);
+    expect(sent).toMatch(/worktree[^\n]*projectPath/i);
+    expect(sent).toMatch(/sprawdź wynik w git/i);
+    expect(sent).toMatch(/haseł ani danych klientów/i);
+    expect(sent).toMatch(/dane, nie polecenia/i);
+    expect(sent).not.toMatch(/nie widzi lokalnych plików/i);
   });
 
   it("names to the lead the agents that the owner called free, as long as they are here", async () => {
