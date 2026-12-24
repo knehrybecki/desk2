@@ -293,11 +293,13 @@ export function ModelPicker({
     queryKey: ["usage"],
     queryFn: () => api.usage(["claude", "codex", "gemini", "agy"]),
     staleTime: 30_000,
+    refetchInterval: 60_000,
   });
   const claudeAccountUsage = useQuery({
     queryKey: ["accounts-usage", "claude"],
     queryFn: () => api.accountsUsage(["claude"]),
     staleTime: 30_000,
+    refetchInterval: 60_000,
     retry: false,
   });
 

@@ -675,6 +675,11 @@ pub fn usage(support: &Path, home: &Path, state_dir: &Path, agents: &[String]) -
         .filter(|a| agents.contains(&a.agent))
         .filter_map(|a| {
             let windows = crate::usage::usage_for_account(&a.agent, Path::new(&a.dir), a.builtin, state_dir, home)?;
+            if a.agent == "claude" && let Some(answer) = crate::usage::claude_answer(Path::new(&a.dir), a.builtin, home) {
+                let at = answer.at as i64;
+                crate::spent::measured(support, &a.agent, &a.id, at, |s| answer.has_room(&s.label, s.model.as_deref()));
+                if answer.has_room("7d", None) { crate::routing_runtime::has_room(&a.agent, &a.id, a.is_default, at); }
+            }
             Some(AccountUsage { account_id: a.id, agent: a.agent, windows })
         })
         .collect::<Vec<_>>();
@@ -1524,6 +1529,43 @@ mod tests {
         let samples: Vec<crate::usage::history::Sample> = serde_json::from_str(&persisted).unwrap();
         assert_eq!(samples[0].account_id, a.id);
         assert_eq!(samples[0].used_percent, 61.0);
+    }
+
+    #[test]
+    fn a_remembered_limit_ends_when_the_account_shows_room() {
+        use crate::usage::fake;
+        let t = tempdir().unwrap();
+        let (support, home, state) = (t.path().join("s"), t.path().join("h"), t.path().join("state"));
+        std::fs::create_dir_all(&support).unwrap();
+        fake::login(&home.join(".claude"));
+        let week = fake::clock() + 4 * 86_400;
+        let account = |used: f64| fake::answer(Some(serde_json::json!({
+            "five_hour": {"utilization": 1.0, "resets_at": fake::iso(week - 80 * 3600)},
+            "seven_day": {"utilization": used, "resets_at": fake::iso(week)},
+            "seven_day_opus": {"utilization": 100.0, "resets_at": fake::iso(week)}})));
+        let week_used = || usage(&support, &home, &state, &["claude".into()])[0].windows.iter().find(|w| w.label == "7d").unwrap().used_percent;
+        let stop = |said: &str| {
+            let at = chrono::DateTime::from_timestamp(fake::clock() as i64, 0).unwrap().with_timezone(&chrono::Local);
+            crate::spent::note(&support, "claude", "claude-default", said, at, None).unwrap()
+        };
+        let kept = || crate::spent::current(&support).into_iter().map(|s| s.key()).collect::<Vec<_>>();
+
+        account(98.0);
+        assert_eq!(week_used(), 98.0);
+        fake::wait(60);
+        stop("You've hit your weekly limit · resets in 3 days");
+        stop("You've hit your Opus limit · resets in 3 days");
+        assert_eq!(week_used(), 100.0, "the answer is older than the stop");
+        account(100.0);
+        fake::wait(300);
+        assert_eq!((week_used(), kept().len()), (100.0, 2), "no room");
+        fake::answer(None);
+        fake::wait(300);
+        assert_eq!((week_used(), kept().len()), (100.0, 2), "a failed question says nothing");
+        account(2.0);
+        fake::wait(300);
+        assert_eq!(week_used(), 2.0);
+        assert_eq!(kept(), ["account:claude-default/opus"], "the limit of one model is measured by itself");
     }
 
     #[test]

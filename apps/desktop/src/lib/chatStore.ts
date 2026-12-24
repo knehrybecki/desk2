@@ -116,7 +116,8 @@ const NO_CONVERSATION = /No conversation found with session ID|no rollout found 
 /** So much of the end of a lost conversation goes to its new agent. */
 const LOST_CONTEXT = 60_000;
 const NOT_RESUMED = "**Desk nie mógł wznowić tej rozmowy**, bo agent nie ma już jej zapisu na tym koncie. Od tego miejsca pracuje nowy agent. Dostał od Deska treść tego, co widać wyżej, ale nie zna swoich wcześniejszych kroków.";
-const AUTO_EXCLUDE_TTL_MS = 15 * 60 * 1000;
+/** The core asks an account about its limit every 5 minutes. After that it knows better than the refusal. */
+const AUTO_EXCLUDE_TTL_MS = 5 * 60 * 1000;
 const AUTO_NOBODY = "Auto nie ma teraz wolnego modelu.";
 const AUTO_NOBODY_HELP = "Wybierz model ręcznie albo wyślij wiadomość jeszcze raz, gdy limit wróci.";
 const AUTO_TRIED = "Auto próbowało kolejnych kont i każde trafiło na limit. Wybierz model ręcznie albo wyślij wiadomość jeszcze raz, gdy limit wróci.";

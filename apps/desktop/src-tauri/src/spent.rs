@@ -204,6 +204,16 @@ pub fn worked(support: &Path, account: &str, since: i64) {
     }
 }
 
+/// The account itself was asked at `at`. A limit that stopped a session before that and has room now was reset early.
+pub fn measured(support: &Path, agent: &str, account: &str, at: i64, has_room: impl Fn(&Spent) -> bool) {
+    let over = |s: &Spent| s.agent == agent && s.account == account && s.at < at && has_room(s);
+    if load(support).values().any(over)
+        && let Err(e) = change(support, Local::now().timestamp(), |all| all.retain(|_, s| !over(s)))
+    {
+        eprintln!("spent: the limit of {account} was not cleared: {e}");
+    }
+}
+
 pub fn current(support: &Path) -> Vec<Spent> {
     let now = Local::now().timestamp();
     load(support).into_values().filter(|s| s.until > now).collect()
