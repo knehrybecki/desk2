@@ -47,15 +47,11 @@ Desk is not an alarm or calling app. An AI agent on the user's own paired comput
 
 ### Rysowanie nad innymi aplikacjami: SYSTEM_ALERT_WINDOW
 
-- **Po co:** po nic. Dodaje je szablon Expo, a kod aplikacji z niego nie korzysta.
-- **Formularz:** nie znalazłem osobnego formularza. Recenzent może jednak zapytać o powód.
-- **Ryzyko: małe lub średnie.** Zalecenie: usunąć w następnej wersji (`android.blockedPermissions` w `app.json`).
+Usunięte w kodzie po 2.0.10 (`android.blockedPermissions` w `app.json`). Dodawał je szablon Expo dla menu deweloperskiego, którego wydanie nie ma. Tekst niżej przyda się tylko wtedy, gdy recenzent zapyta o plik 364:
 
 ```text
-This permission comes from the framework template. The app never requests it and never draws over other apps. It will be removed in the next version.
+This permission comes from the framework template. The app never requests it and never draws over other apps. It is removed in the next version.
 ```
-
-Ostatniego zdania użyj tylko wtedy, gdy zdecydujesz się je usunąć.
 
 ### Pozostałe
 
@@ -69,7 +65,7 @@ Ostatniego zdania użyj tylko wtedy, gdy zdecydujesz się je usunąć.
 | READ/WRITE_EXTERNAL_STORAGE | wybór plików, tylko do Androida 12L | nie | małe |
 | USE_BIOMETRIC, USE_FINGERPRINT | potwierdzenie, że to właściciel telefonu | nie | małe |
 
-**Bateria.** Przy włączonych powiadomieniach i działającym połączeniu usługa nie pozwala procesorowi zasnąć (`NoticeLoop.kt:82`). Google uznaje za nadmierne 2 godziny takiej blokady w ciągu doby. Jeśli przekracza to ponad 5% sesji użytkowników w 28 dni, sklep może pokazać ostrzeżenie przy aplikacji i przestać ją polecać ([opis Google](https://developer.android.com/google/play/vitals/excessive-wakelock)). Desk prawie na pewno przekroczy ten próg. To zmiana na później.
+**Bateria.** Przy włączonych powiadomieniach i działającym połączeniu usługa nie pozwala procesorowi zasnąć (`NoticeLoop.kt:82`). Google uznaje za nadmierne 2 godziny takiej blokady w ciągu doby. Jeśli przekracza to ponad 5% sesji użytkowników w 28 dni, sklep może pokazać ostrzeżenie przy aplikacji i przestać ją polecać ([opis Google](https://developer.android.com/google/play/vitals/excessive-wakelock)). Desk prawie na pewno przekroczy ten próg. Możliwe zmiany i ich skutki są w [plan-budowy.md](plan-budowy.md#bateria-stałe-połączenie-w-tle).
 
 Aplikacja nie prosi o lokalizację, kontakty, SMS, dziennik połączeń, stały dostęp do zdjęć, listę aplikacji, dokładne alarmy ani identyfikator reklamowy.
 
@@ -103,6 +99,10 @@ To ostrożna wersja. „Udostępniane” przy identyfikatorach można zmienić n
 Wiadomości, zdjęcia, pliki i obraz ekranu idą zaszyfrowane między telefonem a komputerem użytkownika. Google nie każe zgłaszać danych szyfrowanych na całej drodze, których nikt poza nadawcą i odbiorcą nie odczyta. Dalej do usług AI wysyła je komputer, nie aplikacja na telefon.
 
 Formularz obejmuje tylko Androida, więc serwer powiadomień dla iPhone’a się nie liczy.
+
+### Po zbudowaniu zgłaszania
+
+Gdy zgłoszenia zaczną trafiać na serwer Deska, zaznacz dodatkowo **Aktywność w aplikacji → Inne treści użytkownika**: zbierane tak, udostępniane nie, opcjonalne, cel: działanie aplikacji oraz bezpieczeństwo. Dane nie są przetwarzane tylko chwilowo, bo leżą 90 dni. Tryb pokazowy niczego tu nie zmienia: nie wysyła danych.
 
 ## 3. Pozostała „Treść aplikacji”
 
@@ -140,8 +140,10 @@ Desk is a companion app for the Desk program on the user's own computer. There a
 
 To review the app without a computer:
 1. Open the app.
-2. On the first screen tap "Try the demo".
-3. The app opens sample sessions, approval requests and bots. All screens are available and no data leaves the phone.
+2. On the first screen tap "Try the demo without a computer".
+3. The app opens sample projects, sessions, an approval request, bots, account limits and the screen of the computer. The data is made up and nothing leaves the phone. Functions that need a computer say so when tapped.
+4. To see how AI answers are reported, open the session "Rain chart" and tap "Report" under the answer. In the demo nothing is sent.
+5. "Exit" in the bar at the top ends the demo.
 
 Video of the app paired with a real computer: [LINK]
 ```
@@ -164,7 +166,9 @@ Video of the whole process: [LINK]
 
 Google wymaga, żeby aplikacja z rozmową z AI miała w środku zgłaszanie obraźliwych treści, bez wychodzenia z niej. Desk 2.0.10 tego nie ma. Można argumentować, że to pilot do programów na własnym komputerze, ale rozmowa z AI jest tu główną funkcją. Ryzyko odrzucenia jest **duże**.
 
-Najprostsza poprawka: „Zgłoś odpowiedź” w menu wiadomości. Trzeba też ustalić, dokąd trafia zgłoszenie, i dopisać to do polityki prywatności.
+Dosłownie: aplikacje „must contain in-app user reporting or flagging features that allow users to report or flag offensive content to developers without needing to exit the app”. Otwarcie poczty wyprowadza z aplikacji, więc nie wystarczy. Google nie narzuca, dokąd trafia zgłoszenie.
+
+Rozwiązanie z makiety: „Zgłoś” pod każdą odpowiedzią, podgląd całego tekstu i wysłanie na serwer Deska. Warianty i zalecenie są w [plan-budowy.md](plan-budowy.md#3-zgłaszanie-odpowiedzi-ai).
 
 ## Źródła
 

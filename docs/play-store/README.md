@@ -9,6 +9,7 @@ Szkice do wydania aplikacji na Androida, wersja 2.0.10. Nic z tego katalogu nie 
 | [privacy-policy.pl.md](privacy-policy.pl.md), [privacy-policy.en.md](privacy-policy.en.md) | polityka prywatności |
 | [declarations.md](declarations.md) | uprawnienia, bezpieczeństwo danych, dostęp dla recenzenta |
 | [graphics.md](graphics.md) | lista grafik i wymiary |
+| [plan-budowy.md](plan-budowy.md) | plan zmian przed testem zamkniętym i opis zużycia baterii |
 | [evidence.md](evidence.md) | dowody z kodu i otwarte pytania |
 
 ## Co może zablokować przyjęcie
@@ -20,9 +21,11 @@ Test wewnętrzny można zacząć od razu: Google zwykle nie sprawdza go według 
 3. **Brak zgłaszania treści AI.** Google wymaga tej funkcji w aplikacjach z rozmową z AI.
 4. **Stałe połączenie w tle.** Typ usługi tylko częściowo pasuje do opisu Google, a użytkownik może ją zatrzymać dopiero przez „Rozłącz”. Potrzebny jest też film.
 
-Punkty 1–3 wymagają zmian w kodzie i nowego pliku `.aab`. Punkt 4 można najpierw spróbować obronić opisem i filmem.
+Punkty 1–3 wymagają zmian w kodzie i nowego pliku `.aab`. Makieta czeka na akceptację właściciela, a plan jest w [plan-budowy.md](plan-budowy.md). Punkt 4 można najpierw spróbować obronić opisem i filmem, ale lepiej dodać możliwość zatrzymania usługi.
 
-Mniej pilne: niepotrzebne uprawnienie `SYSTEM_ALERT_WINDOW`, pełny ekran przy połączeniach i zużycie baterii. Szczegóły są w [declarations.md](declarations.md).
+**Zrobione w kodzie:** niepotrzebne uprawnienie `SYSTEM_ALERT_WINDOW` jest usunięte i zniknie w następnym pliku. Pilnują tego test i skrypt wydania. Plik 364 opisany niżej jeszcze je ma.
+
+Mniej pilne: pełny ekran przy połączeniach i zużycie baterii. Szczegóły są w [declarations.md](declarations.md).
 
 ## Co uzupełnia właściciel
 
@@ -64,7 +67,7 @@ Android:
 - `READ_EXTERNAL_STORAGE` (do API 32)
 - `RECEIVE_BOOT_COMPLETED`
 - `RECORD_AUDIO`
-- `SYSTEM_ALERT_WINDOW`
+- `SYSTEM_ALERT_WINDOW` (w następnym pliku już go nie będzie)
 - `USE_BIOMETRIC`
 - `USE_FINGERPRINT`
 - `USE_FULL_SCREEN_INTENT`
