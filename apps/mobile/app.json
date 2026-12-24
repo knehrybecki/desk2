@@ -53,7 +53,8 @@
       },
       "predictiveBackGestureEnabled": false,
       "package": "app.desk2.mobile",
-      "allowBackup": false
+      "allowBackup": false,
+      "blockedPermissions": ["android.permission.SYSTEM_ALERT_WINDOW"]
     },
     "web": {
       "favicon": "./assets/favicon.png"

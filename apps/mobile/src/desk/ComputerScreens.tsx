@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Image, PanResponder, Pressable, StyleSheet, TextInput, View, useWindowDimensions, type GestureResponderEvent } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import type { PhoneComputer, PhoneInput } from '@desk2/protocol';
@@ -35,8 +35,10 @@ export function computerState(computer: PhoneComputer, w: Words): string {
   return [w.connectedState, battery, computer.celsius === null ? null : `${Math.round(computer.celsius)}°C`].filter(Boolean).join(' · ');
 }
 
-export function ComputerScreen({ w, computer, frame, screenNote, onControl, onAct, onAwake, onAccess, onBack }: {
+export function ComputerScreen({ w, computer, frame, drawn, screenNote, onControl, onAct, onAwake, onAccess, onBack }: {
   w: Words; computer: PhoneComputer; frame: Frame | null;
+  /** Stands in place of the live picture: the demo has no computer to look at. */
+  drawn?: ReactNode;
   /** Why there is no picture. */
   screenNote: string | null;
   onControl: () => void; onAct: (act: Act) => void; onAwake: () => void; onAccess: () => void; onBack: () => void;
@@ -52,7 +54,7 @@ export function ComputerScreen({ w, computer, frame, screenNote, onControl, onAc
       <Scroll>
         <Top title={computer.name} note={computerState(computer, w)} onBack={onBack} backLabel={w.back} />
         <Pressable accessibilityRole="button" accessibilityLabel={shut ? w.unlock : w.openScreen} disabled={off} onPress={shut ? () => onAct('unlock') : onControl} style={({ pressed }) => [s.preview, pressed && { opacity: 0.8 }]}>
-          <View style={s.picture}>{screenNote ? <T look="sm" muted style={{ padding: 24, textAlign: 'center' }}>{screenNote}</T> : <Picture frame={frame} cover />}</View>
+          <View style={s.picture}>{screenNote ? <T look="sm" muted style={{ padding: 24, textAlign: 'center' }}>{screenNote}</T> : drawn ?? <Picture frame={frame} cover />}</View>
           {off ? null : <View style={s.control}><Icon d={shut ? ICON.unlock : ICON.monitor} /><T style={STRONG}>{shut ? w.unlock : w.control}</T></View>}
         </Pressable>
         <View style={s.tiles}>
@@ -186,8 +188,12 @@ export function usePad({ turned, onMove, onSend, onPinch }: {
   }, []);
 }
 
-export function RemoteScreen({ w, frame, pointer, error, onMove, onSend, onSharp, onClipboard, onClose, dictating, onDictate, dictated }: {
+export function RemoteScreen({ w, frame, drawn, note, pointer, error, onMove, onSend, onSharp, onClipboard, onFull, onClose, dictating, onDictate, dictated }: {
   w: Words; frame: Frame | null; pointer: { x: number; y: number } | null; error: string;
+  /** In place of the live picture, and what is said about it. */
+  drawn?: ReactNode; note?: string;
+  /** Instead of filling the phone with the picture. */
+  onFull?: () => void;
   onMove: (dx: number, dy: number) => void; onSend: (...events: PhoneInput[]) => void; onClipboard: () => void; onClose: () => void;
   /** Zoomed in, the picture needs more detail. */
   onSharp: (on: boolean) => void;
@@ -234,7 +240,7 @@ export function RemoteScreen({ w, frame, pointer, error, onMove, onSend, onSharp
   const picture = (
     <View style={{ width: area.w, height: area.h, backgroundColor: C.stage, overflow: 'hidden' }}>
       <View style={{ position: 'absolute', left: -view.current.x * all.w, top: -view.current.y * all.h, width: all.w, height: all.h }}>
-        <Picture frame={frame} />
+        {drawn ?? <Picture frame={frame} />}
         {frame && pointer ? <Pointer x={(pointer.x / frame.screen.w) * all.w} y={(pointer.y / frame.screen.h) * all.h} /> : null}
       </View>
       {error ? <View style={s.error}><T look="sm" color="#FFFFFF" style={{ textAlign: 'center' }}>{error}</T></View> : null}
@@ -265,8 +271,8 @@ export function RemoteScreen({ w, frame, pointer, error, onMove, onSend, onSharp
     <Page bottom color={C.canvas}>
       <View style={s.top}>
         <IconButton d={ICON.back} label={w.endControl} onPress={onClose} />
-        <View style={{ flex: 1, minWidth: 0 }}><T accessibilityRole="header" one style={{ lineHeight: 19, ...STRONG }}>{w.computerScreen}</T><T look="xs" muted one>{w.dragHint}</T></View>
-        <IconButton d={ICON.full} label={w.fullScreen} onPress={() => setFull(true)} />
+        <View style={{ flex: 1, minWidth: 0 }}><T accessibilityRole="header" one style={{ lineHeight: 19, ...STRONG }}>{w.computerScreen}</T><T look="xs" muted one>{note ?? w.dragHint}</T></View>
+        <IconButton d={ICON.full} label={w.fullScreen} onPress={onFull ?? (() => setFull(true))} />
       </View>
       <Keyboard>
         <View style={{ borderBottomWidth: 1, borderBottomColor: C.line }}>

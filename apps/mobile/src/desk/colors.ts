@@ -7,7 +7,7 @@ const OBSIDIAN = {
   card: '#17171A', raised: '#1E1E22',
   line: 'rgba(255,255,255,0.07)', edge: 'rgba(255,255,255,0.12)',
   text: '#ECECEE', muted: '#A1A1AA', subtle: '#82828C',
-  accent: '#8EA3C4', tint: 'rgba(142,163,196,0.17)',
+  accent: '#8EA3C4', tint: 'rgba(142,163,196,0.17)', demo: 'rgba(142,163,196,0.12)',
   /** The one main thing to do on a screen. */
   cta: '#ECECEE', ink: '#0A0A0B',
   waiting: '#D6A54A', waitingTint: 'rgba(214,165,74,0.11)', waitingEdge: 'rgba(214,165,74,0.32)', waitingLine: 'rgba(214,165,74,0.55)', waitingRing: 'rgba(214,165,74,0.22)',
@@ -23,7 +23,7 @@ const PAPER: typeof OBSIDIAN = {
   card: '#FFFFFF', raised: '#F4F4F6',
   line: 'rgba(0,0,0,0.08)', edge: 'rgba(0,0,0,0.15)',
   text: '#111113', muted: '#55555F', subtle: '#6C6C76',
-  accent: '#3E5C9A', tint: 'rgba(62,92,154,0.17)',
+  accent: '#3E5C9A', tint: 'rgba(62,92,154,0.17)', demo: 'rgba(62,92,154,0.12)',
   cta: '#111113', ink: '#FFFFFF',
   waiting: '#A16207', waitingTint: 'rgba(161,98,7,0.11)', waitingEdge: 'rgba(161,98,7,0.32)', waitingLine: 'rgba(161,98,7,0.55)', waitingRing: 'rgba(161,98,7,0.22)',
   done: '#2F855A', doneTint: 'rgba(47,133,90,0.13)', doneEdge: 'rgba(47,133,90,0.32)',

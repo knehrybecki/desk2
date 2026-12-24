@@ -21,6 +21,8 @@ import type { ReadPart } from './src/desk/mockupPage';
 import { MoreScreen, NotificationsScreen, RemoteAccessScreen, SettingsScreen, type MorePlace, type Notice } from './src/desk/MoreScreens';
 import { pickFile, type Pick } from './src/desk/pickFile';
 import { SessionDrawer, SessionsScreen, type TreeProps } from './src/desk/Sessions';
+import { ReportSheet } from './src/desk/ReportSheet';
+import { answerOf, type Answer } from './src/desk/reportText';
 import { ChatScreen, Composer, QueueRow, TerminalScreen, type Ask } from './src/desk/SessionScreens';
 import { AskSheet, BotSheet, ClipboardSheet, ConfirmSheet, ListSheet, ModelSheet, NewSessionSheet, PermissionSheet, QueueSheet, TextSheet, UnlockSheet, type Item } from './src/desk/Sheets';
 import { AccessScreen, HelloScreen } from './src/desk/StartScreens';
@@ -35,7 +37,10 @@ import { I18nProvider, formatString, useI18n } from './src/i18n';
 import { DeskRemoteError, type IrohTransport } from './src/irohTransport';
 import { liveTexts } from './src/liveTexts';
 import { noticeText } from './src/ntfy';
+import { DemoShell } from './src/demo/DemoShell';
 import { approvalBlock, describePermission } from './src/permissionView';
+import { policyUrl } from './src/privacyPolicy';
+import { reporter } from './src/report';
 import { CallScreen } from './src/desk/CallScreen';
 import { ThemeProvider, useTheme } from './src/theme';
 import { useDeskTransport, type DeskTransportState } from './src/useDeskTransport';
@@ -61,6 +66,7 @@ type Sheet =
   | { k: 'project'; place: Place }
   | { k: 'queue'; id: string }
   | { k: 'confirm'; title: string; text: string; yes: string; bad: boolean; run: () => void }
+  | { k: 'report'; id: string; answer: Answer; send: (text: string) => Promise<void> }
   | { k: 'menu' | 'rename' | 'move' | 'routines' | 'memory'; slug: string }
   | { k: 'model' | 'permission' | 'clipboard' | 'attach' | 'unlock' | 'theme' };
 interface Attached { id: string; name: string; path: string | null }
@@ -83,9 +89,10 @@ const unreachable = (e: unknown) => e instanceof DeskRemoteError && (e.code === 
 export interface ShellProps extends Omit<DeskTransportState, 'epoch' | 'transport' | 'pairFromUrl'> {
   transport: IrohTransport;
   onPair: DeskTransportState['pairFromUrl'];
+  onDemo?: () => void;
 }
 
-export function DeskMobileShell({ transport, starting, ask: link, askFor, cancelAsk, onPair, disconnect, notice: deskNotice }: ShellProps) {
+export function DeskMobileShell({ transport, starting, ask: link, askFor, cancelAsk, onPair, onDemo, disconnect, notice: deskNotice }: ShellProps) {
   const { t, locale, setLocale } = useI18n();
   const { look, setLook } = useTheme();
   const w = words(locale);
@@ -143,6 +150,8 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   /** It keeps no list: the phone shows its own notices, as before. */
   const [noInbox, setNoInbox] = useState(false);
   const [settling, setSettling] = useState(false);
+  /** Answers of an AI that were reported here, till the app is closed. */
+  const [reported, setReported] = useState<ReadonlySet<string>>(() => new Set<string>());
 
   const [chats, setChats] = useState<Record<string, Chat>>({});
   const [chatErrors, setChatErrors] = useState<Record<string, string>>({});
@@ -166,6 +175,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   }, []);
   useEffect(() => () => clearTimeout(toastTimer.current), []);
   useEffect(() => { if (deskNotice) notify(deskNotice.text); }, [deskNotice, notify]);
+  const openPolicy = () => { void Linking.openURL(policyUrl(locale)).catch(() => notify(w.policyFailed)); };
 
   const explain = useCallback((e: unknown): string => {
     if (unreachable(e)) return w.noConnection;
@@ -834,10 +844,13 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     const effort = first ? talkWith?.effort ?? '' : setting('effort');
     const answers = first ? talkWith?.agent ?? '' : (chat?.window && chat.agent) || agent;
     const mine = (written[at1.slug] ?? NONE).map((m) => m.text);
+    // Only what kind of AI it was: a name that the user gave to a bot stays here.
+    const report = (id: string, text: string, model: string) => setSheet({ k: 'report', id, answer: { text, agent: kind === 'dot' ? 'Dot' : kind === 'team' ? w.tabBots : agentName(answers, w), model }, send: reporter() });
     return (
       <ChatScreen
         {...both} key={at1.slug} now={now} terminalHint={on && state === 'waiting' && !card && plain && !chat?.window} onTerminal={() => setStack((s) => [...s.slice(0, -1), { ...at1, terminal: true }])}
         onFiles={(f) => open({ k: 'changes', files: f, title })} onStarter={(text) => setDraft(at1.slug, () => text)}
+        reported={(started) => reported.has(`${at1.slug}:${started}`)} onReport={(turn, model) => report(`${at1.slug}:${turn.started}`, answerOf(turn), model)}
         chat={{
           agent: kind === 'bot' ? '' : kind === 'dot' ? 'dot' : answers, d: kind === 'team' ? ICON.team : first && !answers ? ICON.chat : undefined, bot: bot ?? undefined,
           title, note, state: badge, manager: plain && !!current?.manager, turns: chat?.turns ?? NONE, busy: on && state === 'working', cut: chat?.cut ?? false, from: where || undefined, model: modelName(setting('model')), message, hello, error: chat?.error,
@@ -853,7 +866,16 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
             dictating={dictation.recording} interim={dictation.interim} onDictate={() => { void dictation.toggle(); }} onCall={() => openCall.current()}
             sending={sending || files.some((f) => !f.path)} busy={state === 'working'} onSend={submit}
             onStop={() => { void attempt(() => act({ kind: 'interrupt', slug: at1.slug }), w.stopped).then(askChat); }}
-            queue={queue.length ? <View style={{ gap: 8 }}>{queue.map((q) => <QueueRow key={q.id} w={w} item={q} busy={busy} onOpen={() => setSheet({ k: 'queue', id: q.id })} onRemove={() => { void requeue(q, 'remove'); }} />)}</View> : undefined}
+            queue={queue.length ? (
+              <View style={{ gap: 8 }}>
+                {queue.map((q) => (
+                  <QueueRow
+                    key={q.id} w={w} item={q} busy={busy} onOpen={() => setSheet({ k: 'queue', id: q.id })} onRemove={() => { void requeue(q, 'remove'); }}
+                    reported={reported.has(`${at1.slug}:${q.id}`)} onReport={() => report(`${at1.slug}:${q.id}`, q.answer ?? '', '')}
+                  />
+                ))}
+              </View>
+            ) : undefined}
             where={[name, where || (kind === 'talk' ? w.noProjectSmall : '')].filter(Boolean).join(' · ')} onSessions={() => setTree(true)}
           />
         )}
@@ -907,7 +929,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
       case 'settings': return (
         <SettingsScreen
           w={w} locale={locale} onLocale={setLocale} look={look} onTheme={() => setSheet({ k: 'theme' })} notices={approvals.enabled} onNotices={() => { void approvals.setNotices(!approvals.enabled); }} ntfy={applePush ? null : ntfy} computer={name}
-          onRemote={() => open({ k: 'access' })} onBack={back}
+          onRemote={() => open({ k: 'access' })} onPolicy={openPolicy} onBack={back}
           noticeOptions={inbox && !inbox.locked ? <NoticeSwitches i={i} off={inbox.off} disabled={!on || !approvals.enabled} onChange={(what, tell) => { void attempt(() => tellInbox({ act: 'phone', what, on: tell })); }} /> : undefined}
         />
       );
@@ -996,7 +1018,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
         />
       );
     }
-    if (!node) return <HelloScreen w={w} onCode={askFor} />;
+    if (!node) return <HelloScreen w={w} onCode={askFor} onDemo={onDemo} onPolicy={openPolicy} />;
     return (
       <>
         <View style={{ flex: 1 }}>{screen()}</View>
@@ -1108,6 +1130,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
         />
       );
       case 'confirm': return <ConfirmSheet w={w} title={sheet.title} text={sheet.text} yes={sheet.yes} bad={sheet.bad} onClose={close} onYes={() => { close(); sheet.run(); }} />;
+      case 'report': return <ReportSheet w={w} answer={sheet.answer} send={sheet.send} onSent={() => setReported((all) => new Set([...all, sheet.id]))} onClose={close} />;
       case 'ask': return asked && <AskSheet w={w} agent={asked.agent || 'desk'} ask={askOf(asked)} busy={approvals.answering} onAnswer={(allow) => { void approvals.answer(asked, allow); }} onClose={close} />;
       case 'project': {
         const { place } = sheet;
@@ -1230,7 +1253,19 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
 function Connected() {
   const { locale } = useI18n();
   const { transport, epoch, pairFromUrl, ...rest } = useDeskTransport(locale);
-  return <DeskMobileShell key={epoch} transport={transport} onPair={pairFromUrl} {...rest} />;
+  const [demo, setDemo] = useState(false);
+  /** The last message that was there before the demo: it is not said again after it. */
+  const [said, setSaid] = useState(0);
+  // A pairing link and a computer both end the demo: made-up and real things never stand side by side.
+  const real = !!rest.ask || !!transport.host;
+  useEffect(() => { if (real) setDemo(false); }, [real]);
+  if (demo && !real) return <DemoShell onExit={() => setDemo(false)} />;
+  return (
+    <DeskMobileShell
+      key={epoch} transport={transport} onPair={pairFromUrl} {...rest} notice={rest.notice && rest.notice.id > said ? rest.notice : null}
+      onDemo={() => { setSaid(rest.notice?.id ?? 0); setDemo(true); }}
+    />
+  );
 }
 
 export default function App() {

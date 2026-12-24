@@ -1,6 +1,6 @@
 // The whole server in the Workers runtime, with a pretend Apple on this computer and a key made here.
 import assert from "node:assert/strict";
-import { createHash, createVerify, generateKeyPairSync, randomBytes } from "node:crypto";
+import { createHash, createVerify, generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import http2 from "node:http2";
 import { after, before, beforeEach, test } from "node:test";
@@ -12,6 +12,7 @@ const pair = generateKeyPairSync("ec", { namedCurve: "P-256" });
 const pem = pair.privateKey.export({ type: "pkcs8", format: "pem" });
 const hex = () => randomBytes(32).toString("hex");
 const sha = (v) => createHash("sha256").update(v).digest("hex");
+const reportsKey = hex();
 
 const seen = [];
 let reply = () => [200, ""];
@@ -38,7 +39,7 @@ before(async () => {
   await new Promise((done) => apple.listen(0, "127.0.0.1", done));
   options = (secrets, port = apple.address().port) => ({
     root,
-    workers: [{ configPath: "./wrangler.jsonc", vars: { TEST_APPLE: String(port) }, secrets: { APNS_KEY: pem, APNS_KEY_ID: "ABC1234567", ...secrets } }],
+    workers: [{ configPath: "./wrangler.jsonc", vars: { TEST_APPLE: String(port) }, secrets: { APNS_KEY: pem, APNS_KEY_ID: "ABC1234567", REPORTS_KEY: reportsKey, ...secrets } }],
   });
   server = wrangler.createTestHarness(options());
   await server.listen();
@@ -188,6 +189,102 @@ test("says when its own key is wrong", async () => {
   const p = await phone();
   assert.equal((await send(p)).code, "SERVER_KEY");
   assert.ok(!JSON.stringify(server.getLogs()).includes("not a key"));
+  await server.update(options());
+});
+
+// Another address for each call: only one test here is about the limit of an address.
+let stranger = 0;
+const report = (body) => post("/v1/report", body, `10.9.${(stranger += 1) >> 8}.${stranger & 255}`);
+const readAll = (more = {}) => post("/v1/reports", { key: reportsKey, ...more }, `10.9.${(stranger += 1) >> 8}.${stranger & 255}`);
+const store = async () => (await server.getWorker().getEnv()).REPORTS.getByName("all");
+
+test("keeps a report as it was sent, once, and shows it only to the owner of the key", async () => {
+  const id = randomUUID();
+  const text = `Zgłoszenie odpowiedzi AI w Desk\nPowód: Inny powód\nTreść odpowiedzi:\n${"ż".repeat(4000)}`;
+  assert.deepEqual(await report({ id, text, phone: "x", ip: "y" }), { status: 200, code: "OK" });
+  // The answer got lost and the phone sent it again, in the meantime corrected.
+  assert.equal((await report({ id: id.toUpperCase(), text: `${text}!` })).code, "OK");
+  await report({ id: randomUUID(), text: "second" });
+  const { reports } = await readAll();
+  assert.deepEqual(reports.map((r) => r.text), ["second", `${text}!`]);
+  assert.deepEqual(Object.keys(reports[0]).sort(), ["at", "n", "text"]);
+  assert.deepEqual((await readAll({ before: reports[0].n })).reports.map((r) => r.text), [`${text}!`]);
+  assert.deepEqual((await readAll({ before: reports[1].n })).reports, []);
+  assert.deepEqual(await readAll({ key: hex() }), { status: 403, code: "WRONG_KEY" });
+  for (const key of ["", undefined, reportsKey.slice(1), [reportsKey]]) assert.equal((await readAll({ key })).code, "BAD_REQUEST");
+  assert.equal((await server.fetch("/v1/reports")).status, 405);
+  const logs = JSON.stringify(server.getLogs());
+  for (const hidden of ["second", "żżż", reportsKey]) assert.ok(!logs.includes(hidden));
+});
+
+test("refuses a report that is empty, too long or without its number", async () => {
+  const id = randomUUID();
+  for (const body of [{ id }, { text: "x" }, { id: "1", text: "x" }, { id, text: " \n" }, { id, text: 7 }, { id, text: "x".repeat(6001) }, { id, text: "x", pad: "x".repeat(33000) }, "{", "null"]) {
+    assert.equal((await report(body)).code, "BAD_REQUEST");
+  }
+});
+
+test("one address sends at most 10 reports a minute and 50 a day, and does not take the place of others", async () => {
+  // Not across the change of a minute.
+  const left = 60000 - (Date.now() % 60000);
+  if (left < 10000) await new Promise((done) => setTimeout(done, left + 100));
+  const codes = await Promise.all(Array.from({ length: 12 }, () => post("/v1/report", { id: randomUUID(), text: "x" }, "10.8.0.1")));
+  assert.equal(codes.filter((r) => r.code === "OK").length, 10);
+  assert.equal(codes.filter((r) => r.code === "LIMIT").length, 2);
+  const reports = await store();
+  const id = randomUUID();
+  await reports.add(id, "x", "10.7.0.1");
+  const more = await Promise.all(Array.from({ length: 60 }, () => reports.add(randomUUID(), "x", "10.7.0.1")));
+  assert.equal(more.filter(Boolean).length, 49, "also when they come at once");
+  assert.equal((await post("/v1/report", { id: randomUUID(), text: "x" }, "10.7.0.1")).code, "LIMIT");
+  assert.equal((await post("/v1/report", { id, text: "again" }, "10.7.0.1")).code, "OK", "one that is already here can be sent again");
+  assert.equal((await report({ id: randomUUID(), text: "x" })).code, "OK", "another address is not held up");
+});
+
+test("all addresses together send at most 2000 a day", async () => {
+  const reports = await store();
+  await report({ id: randomUUID(), text: "x" });
+  await reports.counted(1998);
+  const last = await Promise.all(Array.from({ length: 5 }, () => report({ id: randomUUID(), text: "x" })));
+  assert.deepEqual(last.map((r) => r.code).sort(), ["LIMIT", "LIMIT", "LIMIT", "OK", "OK"]);
+  await reports.clean(Math.floor(Date.now() / 1000) + 86400); // the next day
+  assert.equal((await report({ id: randomUUID(), text: "x" })).code, "OK");
+});
+
+test("the owner reads all pages, each report once", async () => {
+  const reports = await store();
+  const before = [];
+  const read = async (into) => {
+    for (let from; ;) {
+      const page = (await readAll({ before: from })).reports;
+      if (!page.length) return into;
+      into.push(...page.map((r) => r.n));
+      from = page.at(-1).n;
+    }
+  };
+  await read(before);
+  await Promise.all(Array.from({ length: 230 }, (_, n) => reports.add(randomUUID(), "x", `reader-${n}`)));
+  const all = await read([]);
+  assert.equal(all.length, before.length + 230);
+  assert.equal(new Set(all).size, all.length);
+});
+
+test("a report goes away by itself after 90 days, and the counters of addresses after a day", async () => {
+  const reports = await store();
+  const day = 86400, now = Math.floor(Date.now() / 1000);
+  assert.ok((await reports.counted()) > 0);
+  await reports.clean(now + day);
+  assert.equal(await reports.counted(), 0);
+  await reports.clean(now + 89 * day);
+  assert.ok((await readAll()).reports.length > 0);
+  await reports.clean(now + 90 * day + 60); // what the alarm does
+  assert.deepEqual((await readAll()).reports, []);
+  assert.equal((await report({ id: randomUUID(), text: "x" })).code, "OK");
+});
+
+test("nobody reads the reports while the server has no good key for them", async () => {
+  await server.update(options({ REPORTS_KEY: "short" }));
+  assert.equal((await readAll({ key: "short" })).code, "SERVER_KEY");
   await server.update(options());
 });
 

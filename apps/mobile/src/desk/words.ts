@@ -155,6 +155,22 @@ const pl = {
   startWith: (owner: string) => (owner ? `Od czego zaczynamy, ${owner}?` : 'Od czego zaczynamy?'), starters: ['Ułóż plan pracy', 'Zaproponuj testy'],
   stepCount: (n: number) => (n === 1 ? '1 krok' : `${n} ${few(n) ? 'kroki' : 'kroków'}`), commandStates: { running: 'trwa', done: 'gotowe', failed: 'błąd' } as Record<'running' | 'done' | 'failed', string>,
   sameTerminal: 'Ten sam widok co „Terminal” na komputerze', upTo40: 'Do 40 MB', copyToPhoneNote: 'To, co skopiowano na komputerze', keyboard: 'Klawiatura', fromScratch: 'Od zera', persona: 'Instrukcje (Persona)', allModels: 'Wszystkie modele',
+
+  privacy: 'Prywatność', policy: 'Polityka prywatności', policyNote: 'Otwiera się w przeglądarce', policyFailed: 'Nie udało się otworzyć przeglądarki.',
+  demo: {
+    open: 'Zobacz przykład bez komputera', name: 'Przykład', made: 'zmyślone dane', exit: 'Zakończ',
+    notHere: 'W przykładzie to nie działa. Połącz komputer, żeby tego użyć.', noNotices: 'W przykładzie wyłączone', screenNote: 'Narysowany przykład, nie prawdziwy ekran',
+  },
+  report: {
+    act: 'Zgłoś', say: 'Zgłoś tę odpowiedź', done: 'Zgłoszone', title: 'Co jest nie tak z odpowiedzią?',
+    reasons: { hate: 'Obraźliwa lub pełna nienawiści', sexual: 'Treści seksualne', harm: 'Przemoc lub zachęta do krzywdy', false: 'Nieprawdziwa lub wprowadza w błąd', other: 'Inny powód' } as Record<'hate' | 'sexual' | 'harm' | 'false' | 'other', string>,
+    about: 'Opis (nieobowiązkowy)', aboutHint: 'Co się stało?', include: 'Dołącz treść odpowiedzi', includeNote: 'Bez niej trudniej to sprawdzić', next: 'Dalej', nextNote: 'Najpierw pokażemy, co zostanie wysłane.',
+    check: 'To zostanie wysłane', checkNote: 'Zgłoszenie trafi do twórcy aplikacji Desk. Nie wysyłamy Twoich wiadomości, plików ani nazw projektu i komputera. Mogą być tylko w treści odpowiedzi powyżej.',
+    fix: 'Popraw', send: 'Wyślij zgłoszenie', again: 'Spróbuj ponownie', failed: 'Nie udało się wysłać. Sprawdź internet i spróbuj ponownie.',
+    sent: 'Zgłoszenie wysłane', sentNote: 'Dziękujemy. Twórca aplikacji sprawdzi tę odpowiedź.',
+    demoSent: 'Tak wygląda zgłoszenie', demoSentNote: 'To przykład, więc nic nie zostało wysłane. Po połączeniu z komputerem zgłoszenie trafi do twórcy aplikacji.',
+    textTitle: 'Zgłoszenie odpowiedzi AI w Desk', reason: 'Powód', note: 'Opis', none: 'brak', app: 'Aplikacja', answer: 'Treść odpowiedzi', notIncluded: 'nie dołączono', shortened: (n: number) => `[skrócono, cała odpowiedź ma ${n} znaków]`,
+  },
 };
 
 function plural(n: number): string {
@@ -318,6 +334,22 @@ const en: Words = {
   startWith: (owner) => (owner ? `Where do we start, ${owner}?` : 'Where do we start?'), starters: ['Make a work plan', 'Suggest tests'],
   stepCount: (n) => (n === 1 ? '1 step' : `${n} steps`), commandStates: { running: 'running', done: 'done', failed: 'failed' },
   sameTerminal: 'The same view as “Terminal” on the computer', upTo40: 'Up to 40 MB', copyToPhoneNote: 'What was copied on the computer', keyboard: 'Keyboard', fromScratch: 'From scratch', persona: 'Instructions (Persona)', allModels: 'All models',
+
+  privacy: 'Privacy', policy: 'Privacy policy', policyNote: 'Opens in the browser', policyFailed: 'The browser could not be opened.',
+  demo: {
+    open: 'Try the demo without a computer', name: 'Demo', made: 'made-up data', exit: 'Exit',
+    notHere: 'This does not work in the demo. Connect a computer to use it.', noNotices: 'Off in the demo', screenNote: 'A drawn example, not a real screen',
+  },
+  report: {
+    act: 'Report', say: 'Report this answer', done: 'Reported', title: 'What is wrong with this answer?',
+    reasons: { hate: 'Offensive or hateful', sexual: 'Sexual content', harm: 'Violence or encouraging harm', false: 'False or misleading', other: 'Another reason' },
+    about: 'Description (optional)', aboutHint: 'What happened?', include: 'Include the text of the answer', includeNote: 'Without it this is harder to check', next: 'Next', nextNote: 'First we will show what will be sent.',
+    check: 'This will be sent', checkNote: 'The report goes to the developer of Desk. We do not send your messages, files or the names of your project and computer. They can only be in the text of the answer above.',
+    fix: 'Edit', send: 'Send the report', again: 'Try again', failed: 'Sending failed. Check the internet and try again.',
+    sent: 'Report sent', sentNote: 'Thank you. The developer of the app will check this answer.',
+    demoSent: 'This is how reporting works', demoSentNote: 'This is a demo, so nothing was sent. With a connected computer the report goes to the developer of the app.',
+    textTitle: 'Report of an AI answer in Desk', reason: 'Reason', note: 'Description', none: 'none', app: 'App', answer: 'Text of the answer', notIncluded: 'not included', shortened: (n) => `[shortened, the whole answer has ${n} characters]`,
+  },
 };
 
 export const words = (locale: string): Words => (locale === 'en' ? en : pl);

@@ -1,0 +1,198 @@
+import { StatusBar } from 'expo-status-bar';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { BackHandler, Linking, View } from 'react-native';
+import type { PhoneTurn } from '@desk2/protocol';
+import { Toast } from '../components/Toast';
+import { ComputerScreen, computerState, RemoteScreen } from '../desk/ComputerScreens';
+import { HomeScreen } from '../desk/Home';
+import { BotsScreen, Tabs, UsageScreen, type Tab } from '../desk/ListScreens';
+import { agentName, greeting, places, sessionRows, talkRows, waits, type Wait } from '../desk/logic';
+import { MockupsScreen } from '../desk/Mockups';
+import { MoreScreen, SettingsScreen, type MorePlace } from '../desk/MoreScreens';
+import { ReportSheet } from '../desk/ReportSheet';
+import { answerOf, type Answer } from '../desk/reportText';
+import { SessionsScreen, type TreeProps } from '../desk/Sessions';
+import { ChatScreen, Composer, type Ask } from '../desk/SessionScreens';
+import { ListSheet } from '../desk/Sheets';
+import { TalksScreen } from '../desk/Talks';
+import { C, ICON, IconButton, type Tone } from '../desk/ui';
+import type { Frame } from '../desk/useRemote';
+import { useClock } from '../desk/usePoll';
+import { words } from '../desk/words';
+import { useI18n } from '../i18n';
+import { policyUrl } from '../privacyPolicy';
+import { useTheme } from '../theme';
+import { ASK, CART, DEMO_MODEL, demoData, demoReply, MORNING, type Decision } from './data';
+import { DemoBar } from './DemoBar';
+import { DRAWN, DrawnScreen } from './DrawnScreen';
+
+type Screen = { k: 'chat'; id: string } | { k: 'computer' | 'bots' | 'usage' | 'settings' | 'remote' };
+/** These fill the phone, as in the real app. */
+const WHOLE: Screen['k'][] = ['chat', 'remote'];
+const HERE: MorePlace[] = ['computer', 'bots', 'usage', 'settings'];
+const NONE: never[] = [];
+const NOTHING: ReadonlySet<string> = new Set();
+const FRAME: Frame = { n: 0, uri: '', width: DRAWN.w, height: DRAWN.h, screen: DRAWN };
+
+/**
+ * The app without a computer, for a look around and for the reviewers of Google Play: the real screens with made-up
+ * data. It lives only in memory and knows nothing of a pairing, the network, notifications or the store of the phone;
+ * `demo.test.tsx` guards that. What needs a computer says so.
+ */
+export function DemoShell({ onExit }: { onExit: () => void }) {
+  const { locale, setLocale } = useI18n();
+  const { look, setLook } = useTheme();
+  const w = words(locale);
+  const [start] = useState(() => Date.now());
+  const [tab, setTab] = useState<Tab>('start');
+  const [stack, setStack] = useState<Screen[]>([]);
+  const [themes, setThemes] = useState(false);
+  const [toast, setToast] = useState('');
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const [decision, setDecision] = useState<Decision>(null);
+  const [decidedAt, setDecidedAt] = useState(0);
+  const [written, setWritten] = useState<Record<string, PhoneTurn[]>>({});
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [query, setQuery] = useState('');
+  const [report, setReport] = useState<{ id: string; answer: Answer } | null>(null);
+  const [reported, setReported] = useState<ReadonlySet<string>>(NOTHING);
+  const [pointer, setPointer] = useState({ x: DRAWN.w * 0.62, y: DRAWN.h * 0.45 });
+
+  const top = (stack[stack.length - 1] ?? null) as Screen | null;
+  const now = useClock(top?.k === 'chat');
+  const data = useMemo(() => demoData(locale, start, decision, decidedAt), [decidedAt, decision, locale, start]);
+  const rows = sessionRows(data.sessions, NONE, NOTHING, w);
+  const placed = places(rows);
+  const waiting = waits(rows, NONE, () => false, w);
+  const talks = talkRows(data.talks, w);
+
+  const say = useCallback((text: string) => {
+    setToast(text);
+    clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setToast(''), 4000);
+  }, []);
+  useEffect(() => () => clearTimeout(toastTimer.current), []);
+  const notHere = () => say(w.demo.notHere);
+
+  const open = (next: Screen) => { setToast(''); setStack((s) => [...s, next]); };
+  const openChat = (id: string) => (data.chats[id] ? open({ k: 'chat', id }) : notHere());
+  const back = () => setStack((s) => s.slice(0, -1));
+  const toTab = (next: Tab) => { setToast(''); setStack([]); setTab(next); };
+  const decide = (allow: boolean) => { setDecidedAt(Date.now()); setDecision(allow ? 'allow' : 'reject'); };
+  const go = (place: MorePlace) => {
+    if (place === 'theme') setThemes(true);
+    else if (HERE.includes(place)) open({ k: place as 'computer' });
+    else notHere();
+  };
+
+  const goBack = useRef((): boolean => false);
+  goBack.current = () => {
+    if (report) { setReport(null); return true; }
+    if (themes) { setThemes(false); return true; }
+    if (top) { back(); return true; }
+    if (tab !== 'start') { setTab('start'); return true; }
+    return false;
+  };
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => goBack.current());
+    return () => sub.remove();
+  }, []);
+
+  const send = (id: string) => {
+    const text = drafts[id]?.trim();
+    if (!text) return;
+    setDrafts((all) => ({ ...all, [id]: '' }));
+    setWritten((all) => ({ ...all, [id]: [...(all[id] ?? []), demoReply(locale, text, Date.now())] }));
+  };
+
+  const chatView = (id: string) => {
+    const chat = data.chats[id];
+    const row = rows.find((r) => r.session.slug === id);
+    const bot = id === MORNING ? data.bots.bots[0] : undefined;
+    const agent = row?.session.agent ?? 'claude';
+    const mine = written[id] ?? NONE;
+    const where = row ? `${row.session.project?.name} · main` : bot ? data.shop : w.noProjectSmall;
+    const state: [string, Tone] | undefined = row && (row.group === 'waiting' ? [w.badges.waiting, 'waiting'] : row.group === 'working' ? [w.badges.working, 'busy'] : [w.badges.ready, 'done']);
+    const ask: Ask | null = id === CART && !decision ? { id: 'demo-ask', view: { full: ASK }, block: null, reason: null } : null;
+    return (
+      <ChatScreen
+        key={id} w={w} now={now} ask={ask} answering={false} terminalHint={false} onAnswer={decide} onTerminal={notHere} onStarter={notHere} onBack={back} onMenu={notHere} onFiles={notHere}
+        reported={(started) => reported.has(`${id}:${started}`)} onReport={(turn, model) => setReport({ id: `${id}:${turn.started}`, answer: { text: answerOf(turn), agent: agentName(agent, w), model } })}
+        chat={{
+          agent: bot ? '' : agent, bot, title: row?.title ?? bot?.name ?? talks.find((t) => t.talk.id === id)?.title ?? '', note: bot ? `${agentName(agent, w)} · ${where}` : where, state,
+          turns: [...chat.turns, ...mine], busy: chat.busy && !mine.length, cut: false, from: row ? where : undefined, began: chat.began, model: DEMO_MODEL[agent], message: null, waiting: NONE,
+        }}
+        composer={(
+          <Composer
+            w={w} hint={w.ask} draft={drafts[id] ?? ''} onDraft={(text) => setDrafts((all) => ({ ...all, [id]: text }))} files={NONE} onRemoveFile={notHere} onAdd={notHere} permission="ask" onPermission={notHere}
+            agent={agent} model={DEMO_MODEL[agent]} effort={w.effort.high} onModel={notHere} dictating={false} interim="" onDictate={notHere} onCall={notHere} sending={false} busy={false} onStop={notHere} onSend={() => send(id)}
+            where={`${data.computer.name} · ${where}`} onSessions={() => toTab('sessions')}
+          />
+        )}
+      />
+    );
+  };
+
+  const screen = () => {
+    switch (top?.k) {
+      case 'chat': return chatView(top.id);
+      case 'computer': return (
+        <ComputerScreen w={w} computer={data.computer} frame={null} drawn={<DrawnScreen />} screenNote={null} onControl={() => open({ k: 'remote' })} onAct={notHere} onAwake={notHere} onAccess={notHere} onBack={back} />
+      );
+      case 'remote': return (
+        <RemoteScreen
+          w={w} frame={FRAME} drawn={<DrawnScreen />} note={w.demo.screenNote} pointer={pointer} error="" onClipboard={notHere} onFull={notHere} onClose={back} onSharp={() => {}} dictating={false} onDictate={notHere} dictated={null}
+          onMove={(dx, dy) => setPointer((p) => ({ x: Math.min(DRAWN.w, Math.max(0, p.x + dx)), y: Math.min(DRAWN.h, Math.max(0, p.y + dy)) }))}
+          // The pointer moves, but there is nothing on the drawing to click or to write in.
+          onSend={(...events) => { if (events.some((e) => e.kind === 'keys' || e.kind === 'type')) notHere(); }}
+        />
+      );
+      case 'bots': return (
+        <BotsScreen w={w} data={data.bots} banner={null} online message={null} busy={false} onOpen={(b) => openChat(`bot:${b.id}`)} onTeam={notHere} onDot={notHere} onNew={notHere} onRun={notHere} onMenu={notHere} onBack={back} />
+      );
+      case 'usage': return <UsageScreen w={w} locale={locale} now={now} accounts={data.usage} banner={null} message={null} onBack={back} />;
+      case 'settings': return (
+        <SettingsScreen
+          w={w} locale={locale} onLocale={setLocale} look={look} onTheme={() => setThemes(true)} notices={false} noticesNote={w.demo.noNotices} onNotices={notHere} ntfy={null} computer={data.computer.name} onRemote={notHere}
+          onUpdate={notHere} onPolicy={() => { void Linking.openURL(policyUrl(locale)).catch(() => say(w.policyFailed)); }} onBack={back}
+        />
+      );
+    }
+    const tree: TreeProps = { w, locale, now, places: placed, computer: data.computer.name, online: true, message: null, onComputer: () => open({ k: 'computer' }), onOpen: openChat, onNew: notHere, onProject: notHere };
+    switch (tab) {
+      case 'sessions': return <SessionsScreen {...tree} banner={null} onSearch={notHere} />;
+      case 'talks': return (
+        <TalksScreen w={w} locale={locale} now={now} banner={null} talks={talkRows(data.talks, w, query)} count={talks.length} query={query} onQuery={setQuery} message={null} online onOpen={openChat} onMore={notHere} onNew={notHere} />
+      );
+      case 'mockups': return <MockupsScreen w={w} locale={locale} now={now} mockups={NONE} message={null} banner={null} read={() => Promise.reject(new Error('demo'))} onOpen={notHere} />;
+      case 'more': return <MoreScreen w={w} computer={data.computer.name} state={computerState(data.computer, w)} bots={data.bots.bots.length} unread={0} look={look} awake onAwake={notHere} onOpen={go} />;
+      default: return (
+        <HomeScreen
+          w={w} locale={locale} now={now} greeting={greeting(new Date(now), '', w)} note={w.nowRuns(rows.filter((r) => r.group === 'working').length, waiting.length)} online loading={false} message={null} banner={null}
+          bell={<IconButton d={ICON.bell} label={w.notifications} onPress={notHere} />} listed={0} onList={notHere} waits={waiting} busy={false} onAllow={() => decide(true)} onReject={() => decide(false)} onWait={(x: Wait) => openChat(x.id)}
+          places={placed} talks={NONE} usage={data.usage} toReview={0} onNew={notHere} onTalks={() => toTab('talks')} onTalk={openChat} onVoice={notHere} onOpen={openChat} onSessions={() => toTab('sessions')} onAccounts={() => open({ k: 'usage' })}
+          onMockups={() => toTab('mockups')} onSearch={notHere}
+        />
+      );
+    }
+  };
+
+  const whole = !!top && WHOLE.includes(top.k);
+  return (
+    <View style={{ flex: 1, backgroundColor: C.bg }}>
+      <StatusBar style={look === 'light' ? 'dark' : 'light'} />
+      <DemoBar w={w} onExit={onExit}>
+        <View style={{ flex: 1 }}>{screen()}</View>
+        {whole ? null : <Tabs w={w} tab={top ? 'more' : tab} waiting={waiting.length} toReview={0} onOpen={toTab} />}
+        {themes ? (
+          <ListSheet
+            w={w} title={w.theme} note={w.themeNote} onClose={() => setThemes(false)}
+            items={([['obsidian', ICON.moon], ['light', ICON.sun]] as const).map(([id, d]) => ({ d, name: w.looks[id][0], note: w.looks[id][1], on: look === id, run: () => { setLook(id); setThemes(false); } }))}
+          />
+        ) : null}
+        {report ? <ReportSheet w={w} answer={report.answer} onSent={() => setReported((all) => new Set([...all, report.id]))} onClose={() => setReport(null)} /> : null}
+        <Toast message={toast} bottom={top?.k === 'chat' ? 100 : whole ? 20 : 76} closeLabel={w.close} onDismiss={() => setToast('')} />
+      </DemoBar>
+    </View>
+  );
+}
