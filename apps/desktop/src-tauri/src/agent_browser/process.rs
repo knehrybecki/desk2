@@ -342,6 +342,22 @@ impl Running {
         Self::spawn(browser, cmd, Some(port), true)
     }
 
+    /// A hidden start on a copy of the person's own profile, only to read its cookies. No network at all: with their
+    /// sign-ins it must not visit a site or sign anyone out there.
+    pub fn start_copy(browser: Browser, profile: &Path, port: u16) -> Result<Self, String> {
+        let mut cmd = command_with_mode(&browser, profile, "Default", Some(port), true, "about:blank");
+        cmd.args([
+            "--restore-last-session",
+            "--disable-extensions",
+            "--disable-sync",
+            "--disable-background-networking",
+            "--proxy-server=http://127.0.0.1:9",
+            "--proxy-bypass-list=<-loopback>",
+            "--host-resolver-rules=MAP * ~NOTFOUND",
+        ]);
+        Self::spawn(browser, cmd, Some(port), true)
+    }
+
     fn start_with_mode(
         browser: Browser,
         profile: &Path,

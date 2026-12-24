@@ -2,6 +2,7 @@
 //! Chromium browsers) and stable local DevTools ports bound only to 127.0.0.1.
 //! The webview never supplies paths, executable names or URLs.
 
+pub(crate) mod bring;
 pub(crate) mod cdp;
 pub(crate) mod login;
 mod process;

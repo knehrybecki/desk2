@@ -10,6 +10,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 - A conversation in the list of Rozmowy, saved ones too, shows what it is doing as a session does: working, waiting for your answer or your yes, stopped by an error, or finished with an answer you have not read.
+- The built-in browser takes the sign-ins of a Chrome, Brave or Edge profile (on a Mac). Pick the profile on the empty page or with the new button on the bar, and the sites you are signed in to there are signed in here too, without a password. Chrome may stay open. Desk copies the sign-ins only, on this Mac only; the same place refreshes them or signs Desk out of all sites.
+
+### Fixed
+- "Continue with Google" and other sign-in windows no longer end on an empty page: the window can answer the page that opened it, and closes by itself (on a Mac).
+- A page that opens a window no longer ends Desk when its own window is on no screen.
 
 ## [2.0.10] - 2026-12-24
 

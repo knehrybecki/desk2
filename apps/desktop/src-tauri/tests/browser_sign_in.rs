@@ -16,12 +16,14 @@ fn main() {
 #[cfg(target_os = "macos")]
 mod mac {
     use desk_lib::{native_browser as pages, preview::Bounds};
-    use std::io::{BufRead, BufReader, Read, Write};
+    use std::io::{BufRead, BufReader, Write};
     use std::net::{TcpListener, TcpStream};
     use std::path::Path;
     use std::process::{Child, Command, Stdio};
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
+    use tauri::AppHandle;
+    use tauri::webview::cookie::{Cookie, time::OffsetDateTime};
 
     pub const ADDRESS: &str = "DESK_TEST_ADDRESS";
     const SESSION: &str = "sign-in-test";
@@ -46,11 +48,15 @@ mod mac {
         let handle = app.handle().clone();
         std::thread::spawn(move || {
             pages::stand(&handle, Some(Bounds { x: 0.0, y: 0.0, width: 900.0, height: 700.0 }));
-            pages::native_browser_open_tab(handle.clone(), Some(SESSION.into()), Some(address), Some(true)).unwrap();
-            let quit = handle.clone();
+            if !address.is_empty() {
+                open(&handle, &address);
+            }
+            let orders = handle.clone();
             std::thread::spawn(move || {
-                let _ = std::io::stdin().read(&mut [0]);
-                quit.exit(0);
+                for line in std::io::stdin().lines().map_while(Result::ok) {
+                    obey(&orders, &line);
+                }
+                orders.exit(0);
             });
             let mut last = String::new();
             loop {
@@ -64,6 +70,30 @@ mod mac {
             }
         });
         app.run(|_, _| {});
+    }
+
+    fn open(app: &AppHandle, address: &str) {
+        pages::native_browser_open_tab(app.clone(), Some(SESSION.into()), Some(address.into()), Some(true)).unwrap();
+    }
+
+    /// What a case tells its app to do.
+    fn obey(app: &AppHandle, line: &str) {
+        let cookie = |name: &str| {
+            let end = OffsetDateTime::now_utc() + Duration::from_secs(9999);
+            Cookie::build((name.to_string(), "1")).domain("127.0.0.1").path("/").expires(end).http_only(true).build()
+        };
+        match line.split_once(' ').unwrap_or((line, "")) {
+            ("open", address) => open(app, address),
+            ("close", _) => pages::native_browser_state().tabs.into_iter().for_each(|tab| drop(pages::native_browser_close_tab(app.clone(), tab.id))),
+            // The sign-ins of a profile. One cookie has no name, which macOS does not accept.
+            ("add", _) => pages::fill_session(app, SESSION, false, vec![cookie(""), cookie("signed")]).unwrap(),
+            // Another profile, which is not signed in to the shop.
+            ("switch", _) => {
+                pages::fill_session(app, SESSION, true, vec![cookie("undated")]).unwrap();
+                pages::reload_session(app, SESSION);
+            }
+            other => panic!("{other:?}"),
+        }
     }
 
     // ── The two sites ───────────────────────────────────────────────────────
@@ -157,7 +187,11 @@ mod mac {
 
     impl Running {
         fn start(home: &Path, address: &str, log: &Log) -> Self {
-            let mut child = Command::new(std::env::current_exe().unwrap())
+            Self::start_file(&std::env::current_exe().unwrap(), home, address, log)
+        }
+
+        fn start_file(file: &Path, home: &Path, address: &str, log: &Log) -> Self {
+            let mut child = Command::new(file)
                 .env(ADDRESS, address)
                 // Where WebKit keeps the data of the pages: never the folder of the person.
                 .env("CFFIXED_USER_HOME", home)
@@ -169,6 +203,10 @@ mod mac {
             let (out, log) = (child.stdout.take().unwrap(), log.clone());
             std::thread::spawn(move || BufReader::new(out).lines().map_while(Result::ok).for_each(|line| log.add(line)));
             Self(child)
+        }
+
+        fn tell(&mut self, order: &str) {
+            writeln!(self.0.stdin.as_mut().unwrap(), "{order}").unwrap();
         }
 
         /// The way a person quits, so WebKit saves what it has.
@@ -238,8 +276,59 @@ mod mac {
         app.quit();
     }
 
+    /// Orders the app something and waits for the next visit to the page of the shop.
+    fn visit(app: &mut Running, log: &Log, orders: &[&str], expected: &str) {
+        let seen = log.all().len();
+        orders.iter().for_each(|order| app.tell(order));
+        log.wait(&format!("{orders:?}: {expected}"), |all| all[seen..].iter().any(|l| l == expected));
+    }
+
+    /// The sign-ins of a Chrome profile: put in before any page is open, they last over a closed tab and a new
+    /// start, and another profile replaces them.
+    fn a_profile_signs_in() {
+        const IN: &str = "home, signed in: true, undated: false";
+        let home = tempfile::tempdir().unwrap();
+        let (port, log) = site();
+        let open = format!("open http://127.0.0.1:{port}/home");
+        let mut app = Running::start(home.path(), "", &log);
+        visit(&mut app, &log, &[&open], "home, signed in: false, undated: false");
+        visit(&mut app, &log, &["close", "add", &open], IN);
+        visit(&mut app, &log, &["close", &open], IN);
+        app.quit();
+        let mut app = Running::start(home.path(), "", &log);
+        visit(&mut app, &log, &[&open], IN);
+        visit(&mut app, &log, &["switch"], "home, signed in: false, undated: true");
+        app.quit();
+    }
+
+    /// An update puts a new version of the app in the place of the old one.
+    fn an_update_keeps_the_sign_in() {
+        let home = tempfile::tempdir().unwrap();
+        let (port, log) = site();
+        let open = format!("open http://127.0.0.1:{port}/home");
+        let bundle = home.path().join("Trial.app/Contents");
+        for (version, orders) in [("1.0.0", vec!["add", &open]), ("1.0.1", vec![&open])] {
+            let _ = std::fs::remove_dir_all(&bundle);
+            std::fs::create_dir_all(bundle.join("MacOS")).unwrap();
+            let file = bundle.join("MacOS/trial");
+            std::fs::copy(std::env::current_exe().unwrap(), &file).unwrap();
+            let info = format!(
+                "<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>CFBundleIdentifier</key><string>app.desk.trial</string>\
+                 <key>CFBundleExecutable</key><string>trial</string><key>CFBundlePackageType</key><string>APPL</string>\
+                 <key>CFBundleShortVersionString</key><string>{version}</string><key>CFBundleVersion</key><string>{version}</string></dict></plist>"
+            );
+            std::fs::write(bundle.join("Info.plist"), info).unwrap();
+            let mut app = Running::start_file(&file, home.path(), "", &log);
+            visit(&mut app, &log, &orders, "home, signed in: true, undated: false");
+            app.quit();
+        }
+        assert!(home.path().join("Library/WebKit/app.desk.trial").exists(), "WebKit did not take it for an app");
+    }
+
     pub fn run() {
-        let cases: [(&str, fn()); 5] = [
+        let cases: [(&str, fn()); 7] = [
+            ("the sign-ins of a profile", a_profile_signs_in),
+            ("an update of the app", an_update_keeps_the_sign_in),
             ("a Desk window on no screen", || signs_in("away")),
             ("a window with a size", || signs_in("window")),
             ("an empty window that gets its address later", || signs_in("blank")),

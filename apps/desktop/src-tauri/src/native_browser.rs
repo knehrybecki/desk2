@@ -691,6 +691,29 @@ pub(crate) fn add_cookies(app: &AppHandle, tab_id: &str, cookies: Vec<tauri::web
     cookies.into_iter().try_for_each(|cookie| view.set_cookie(cookie)).map_err(|e| e.to_string())
 }
 
+/// Puts cookies into a session, also one without an open page. `fresh`: first goes everything that the sites of
+/// this session saved. Not on the main thread.
+pub fn fill_session(app: &AppHandle, session: &str, fresh: bool, cookies: Vec<tauri::webview::Cookie<'static>>) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        mac::fill(app, store_id_for_session(session), fresh, cookies)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, session, fresh, cookies);
+        Err(tr!("Profile przeglądarek działają na razie tylko na Macu.", "Browser profiles work only on a Mac for now.").into())
+    }
+}
+
+/// Loads the open pages of a session again, for example after its sign-ins changed.
+pub fn reload_session(app: &AppHandle, session: &str) {
+    let open: Vec<_> = lock().tabs.iter().filter(|t| t.session_id == session && t.url.starts_with("http")).map(|t| (t.id.clone(), t.url.clone())).collect();
+    for (id, url) in open {
+        let _ = go(app, &id, &url);
+    }
+    emit_snapshot(app);
+}
+
 // ── For the agents (browser_tool.rs) ────────────────────────────────────────
 
 #[derive(Debug, Clone)]
@@ -860,7 +883,8 @@ mod mac {
     use objc2::rc::Retained;
     use objc2::runtime::{AnyObject, Bool, NSObject, Sel};
     use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, class, define_class, msg_send, sel};
-    use objc2_foundation::{NSData, NSRect, NSString, NSURL};
+    use objc2_foundation::{NSData, NSDate, NSHTTPCookie, NSMutableDictionary, NSRect, NSString, NSURL, NSUUID};
+    use tauri::webview::cookie::{Cookie, SameSite};
 
     /// The `WKWebViewConfiguration` of a window that a page opens.
     pub struct WindowConfig(Retained<AnyObject>);
@@ -977,6 +1001,94 @@ mod mac {
                 let _: () = msg_send![view, setUIDelegate: &*ours];
             }
         });
+    }
+
+    /// None for a cookie that macOS does not accept.
+    fn native_cookie(cookie: &Cookie<'_>) -> Option<Retained<NSHTTPCookie>> {
+        let all = NSMutableDictionary::<NSString, AnyObject>::new();
+        let put = |key: &str, value: &AnyObject| all.insert(&*NSString::from_str(key), value);
+        let text = |key: &str, value: &str| put(key, &NSString::from_str(value));
+        text("Name", cookie.name());
+        text("Value", cookie.value());
+        text("Domain", cookie.domain()?);
+        text("Path", cookie.path()?);
+        if let Some(at) = cookie.expires_datetime() {
+            put("Expires", &NSDate::dateWithTimeIntervalSince1970(at.unix_timestamp() as f64));
+        }
+        // On a Mac even "secure: no" makes a cookie secure, so a flag is set only when it is on.
+        if cookie.secure() == Some(true) {
+            text("Secure", "TRUE");
+        }
+        if cookie.http_only() == Some(true) {
+            text("HttpOnly", "TRUE");
+        }
+        match cookie.same_site() {
+            Some(SameSite::Lax) => text("SameSite", "lax"),
+            Some(SameSite::Strict) => text("SameSite", "strict"),
+            _ => {}
+        }
+        // SAFETY: the documented keys, each with a value of its type.
+        unsafe { NSHTTPCookie::cookieWithProperties(&all) }
+    }
+
+    thread_local! {
+        /// The stores that `fill` wrote to, one for a session at most. Only on the main thread.
+        static HELD: std::cell::RefCell<Vec<Retained<AnyObject>>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    /// See `fill_session`. Goes to the store itself, so it needs no page, and a cookie that macOS refuses is
+    /// left out (the way over the page would end the whole app).
+    pub fn fill(app: &AppHandle, store: [u8; 16], fresh: bool, cookies: Vec<Cookie<'static>>) -> Result<(), String> {
+        // Some: how many cookies go in. None: one of them is in.
+        let (tx, rx) = mpsc::channel::<Option<usize>>();
+        app.run_on_main_thread(move || {
+            // SAFETY: on the main thread; documented calls of WKWebsiteDataStore and WKHTTPCookieStore. WebKit copies the blocks.
+            unsafe {
+                let of_id: Bool = msg_send![class!(WKWebsiteDataStore), respondsToSelector: sel!(dataStoreForIdentifier:)];
+                // The same choice as wry makes for the pages.
+                let store: Retained<AnyObject> = if of_id.as_bool() {
+                    msg_send![class!(WKWebsiteDataStore), dataStoreForIdentifier: &*NSUUID::from_bytes(store)]
+                } else {
+                    msg_send![class!(WKWebsiteDataStore), defaultDataStore]
+                };
+                let jar: Retained<AnyObject> = msg_send![&*store, httpCookieStore];
+                // Without a page nobody else holds the store, and WebKit drops new cookies together with it.
+                HELD.with_borrow_mut(|held| {
+                    if !held.iter().any(|one| Retained::as_ptr(one) == Retained::as_ptr(&store)) {
+                        held.push(store.clone());
+                    }
+                });
+                let put = RcBlock::new(move || {
+                    let native: Vec<_> = cookies.iter().filter_map(native_cookie).collect();
+                    let _ = tx.send(Some(native.len()));
+                    for cookie in native {
+                        let tx = tx.clone();
+                        let done = RcBlock::new(move || {
+                            let _ = tx.send(None);
+                        });
+                        let _: () = msg_send![&*jar, setCookie: &*cookie, completionHandler: &*done];
+                    }
+                });
+                if fresh {
+                    let all: Retained<AnyObject> = msg_send![class!(WKWebsiteDataStore), allWebsiteDataTypes];
+                    let start = NSDate::dateWithTimeIntervalSince1970(0.0);
+                    let _: () = msg_send![&*store, removeDataOfTypes: &*all, modifiedSince: &*start, completionHandler: &*put];
+                } else {
+                    put.call(());
+                }
+            }
+        })
+        .map_err(|e| e.to_string())?;
+        let end = Instant::now() + Duration::from_secs(60);
+        let (mut left, mut told) = (0isize, false);
+        while !told || left > 0 {
+            match rx.recv_timeout(end.saturating_duration_since(Instant::now())) {
+                Ok(Some(count)) => (left, told) = (left + count as isize, true),
+                Ok(None) => left -= 1,
+                Err(_) => return Err(tr!("Przeglądarka nie zapisała logowań na czas.", "The browser did not save the sign-ins in time.").into()),
+            }
+        }
+        Ok(())
     }
 
     /// Runs `f` with the page's WKWebView on the main thread and waits for what it sends.
