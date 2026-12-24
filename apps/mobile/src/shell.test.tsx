@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { PRIVACY_POLICY } from './privacyPolicy';
 import { createRuntime, findProps, flush, type Runtime } from './testing/hookRuntime';
 
 const env = vi.hoisted(() => ({
@@ -19,6 +20,8 @@ const env = vi.hoisted(() => ({
   wakes: [] as any[],
   clipboard: '',
   known: true,
+  opened: [] as string[],
+  desk: {} as any,
 }));
 vi.mock('./pushServer', () => ({ allowSending: async () => ({ key: null, registered: Promise.resolve(true) }), stopSending: async () => true, finishStopping: async () => true }));
 vi.mock('./callAlerts', () => ({ startCallAlert: () => () => {} }));
@@ -31,7 +34,7 @@ vi.mock('react-native', () => ({
   Alert: { alert: (...a: unknown[]) => env.alerts.push(a) },
   BackHandler: { addEventListener: (_: string, cb: () => boolean) => { env.back = cb; return { remove: () => {} }; } },
   AppState: env.app,
-  Linking: { openSettings: async () => { env.settingsOpened += 1; }, getInitialURL: async () => null, addEventListener: () => ({ remove: () => {} }) },
+  Linking: { openURL: async (url: string) => { if (env.failSubstr === url) throw new Error('no browser'); env.opened.push(url); }, openSettings: async () => { env.settingsOpened += 1; }, getInitialURL: async () => null, addEventListener: () => ({ remove: () => {} }) },
 }));
 vi.mock('expo-secure-store', () => ({
   WHEN_UNLOCKED_THIS_DEVICE_ONLY: 'x',
@@ -68,7 +71,8 @@ vi.mock('./i18n', () => ({
   formatString: (s: string) => s,
 }));
 vi.mock('./theme', () => ({ ThemeProvider: 'ThemeProvider', useTheme: () => ({ look: 'obsidian', setLook: (id: string) => env.looks.push(id), reducedMotion: false }) }));
-vi.mock('./useDeskTransport', () => ({ useDeskTransport: () => ({}) }));
+vi.mock('./useDeskTransport', () => ({ useDeskTransport: () => env.desk }));
+vi.mock('./demo/DemoShell', () => ({ DemoShell: 'DemoShell' }));
 const names = (...all: string[]) => Object.fromEntries(all.map((n) => [n, n]));
 vi.mock('./components/Toast', () => ({ Toast: 'Toast' }));
 vi.mock('./desk/ui', () => ({ C: {}, ICON: {}, Segment: 'Segment' }));
@@ -1166,6 +1170,43 @@ describe('first start', () => {
     expect(requests).toEqual([]);
     get('HelloScreen').onCode('desk://pair/x');
     expect(all.askFor).toHaveBeenCalledWith('desk://pair/x');
+  });
+
+  it('opens the privacy policy from the pairing screen and from the options, and says when it cannot', async () => {
+    env.opened.length = 0;
+    const first = await shell({}, { host: null });
+    first.get('HelloScreen').onPolicy();
+    const { get, more, settle } = await shell();
+    await more('settings');
+    get('SettingsScreen').onPolicy();
+    expect(env.opened).toEqual([PRIVACY_POLICY.en, PRIVACY_POLICY.en]);
+    env.failSubstr = PRIVACY_POLICY.en;
+    get('SettingsScreen').onPolicy();
+    await settle();
+    expect(get('Toast').message).toBe('The browser could not be opened.');
+  });
+
+  it('shows the demo or the real app, never both, and only without a computer', async () => {
+    const { default: App } = await import('../App');
+    const find = (node: any): any => (!node || typeof node !== 'object' ? undefined : typeof node.type === 'function' ? node.type : [node.props?.children ?? []].flat(Infinity).map(find).find(Boolean));
+    const Connected = find(App());
+    const desk = (more = {}) => { env.desk = { transport: { host: null }, epoch: 0, starting: false, ask: null, notice: null, ...more }; return rt.render(() => Connected({})); };
+    const demo = () => desk().type === 'DemoShell';
+    expect(demo()).toBe(false);
+    desk({ notice: { id: 3, text: 'old' } }).props.onDemo();
+    expect(demo()).toBe(true);
+    desk().props.onExit();
+    // What was said before the demo is not said again.
+    expect(desk({ notice: { id: 3, text: 'old' } }).props.notice).toBeNull();
+    expect(desk({ notice: { id: 4, text: 'new' } }).props.notice).toMatchObject({ text: 'new' });
+
+    for (const real of [{ ask: { url: 'desk://pair/x', name: null } }, { transport: { host: { node: 'n' } } }]) {
+      desk().props.onDemo();
+      expect(demo()).toBe(true);
+      expect(desk(real).type).not.toBe('DemoShell');
+      // It has ended: a pairing that was called off leads to the pairing screen.
+      expect(demo()).toBe(false);
+    }
   });
 
   it('a link asks first, with every right on, and connects with what was left on', async () => {

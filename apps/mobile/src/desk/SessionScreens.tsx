@@ -279,8 +279,8 @@ export interface ChatView {
   /** A sign other than the one of the agent. */
   d?: string;
   turns: PhoneTurn[]; busy: boolean; cut: boolean;
-  /** Where it began: the project and its branch. */
-  from?: string; model: string;
+  /** Where it began: the project and its branch. `began`: the whole line, when it says something else. */
+  from?: string; began?: string; model: string;
   /** Shown instead of an empty conversation. */
   message: string | null;
   /** The same, for a conversation that has not begun. */
@@ -317,7 +317,7 @@ export function ChatScreen({ w, now, chat, ask, answering, terminalHint, onAnswe
         >
           {turns.length < chat.turns.length ? <Button kind="quiet" label={w.earlier} onPress={() => { atEnd.current = false; setAll(true); }} />
             : chat.cut ? <T look="sm" color={C.subtle} style={{ textAlign: 'center' }}>{w.cut}</T>
-              : chat.from && chat.turns.length ? <T look="sm" color={C.subtle} style={{ textAlign: 'center' }}>{w.startedIn(chat.from)}</T> : null}
+              : (chat.began || chat.from) && chat.turns.length ? <T look="sm" color={C.subtle} style={{ textAlign: 'center' }}>{chat.began ?? w.startedIn(chat.from ?? '')}</T> : null}
           {none && chat.bot ? <View style={{ alignItems: 'center', paddingTop: 36 }}><BotFace bot={chat.bot} big busy={chat.busy} /></View> : null}
           {none && chat.hello ? (
             <Empty title={chat.hello.title} text={chat.hello.text}>{w.starters.map((text) => <Button key={text} label={text} onPress={() => onStarter(text)} />)}</Empty>

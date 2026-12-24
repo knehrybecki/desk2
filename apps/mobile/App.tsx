@@ -35,6 +35,7 @@ import { I18nProvider, formatString, useI18n } from './src/i18n';
 import { DeskRemoteError, type IrohTransport } from './src/irohTransport';
 import { liveTexts } from './src/liveTexts';
 import { noticeText } from './src/ntfy';
+import { DemoShell } from './src/demo/DemoShell';
 import { approvalBlock, describePermission } from './src/permissionView';
 import { policyUrl } from './src/privacyPolicy';
 import { CallScreen } from './src/desk/CallScreen';
@@ -84,9 +85,10 @@ const unreachable = (e: unknown) => e instanceof DeskRemoteError && (e.code === 
 export interface ShellProps extends Omit<DeskTransportState, 'epoch' | 'transport' | 'pairFromUrl'> {
   transport: IrohTransport;
   onPair: DeskTransportState['pairFromUrl'];
+  onDemo?: () => void;
 }
 
-export function DeskMobileShell({ transport, starting, ask: link, askFor, cancelAsk, onPair, disconnect, notice: deskNotice }: ShellProps) {
+export function DeskMobileShell({ transport, starting, ask: link, askFor, cancelAsk, onPair, onDemo, disconnect, notice: deskNotice }: ShellProps) {
   const { t, locale, setLocale } = useI18n();
   const { look, setLook } = useTheme();
   const w = words(locale);
@@ -998,7 +1000,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
         />
       );
     }
-    if (!node) return <HelloScreen w={w} onCode={askFor} onPolicy={openPolicy} />;
+    if (!node) return <HelloScreen w={w} onCode={askFor} onDemo={onDemo} onPolicy={openPolicy} />;
     return (
       <>
         <View style={{ flex: 1 }}>{screen()}</View>
@@ -1232,7 +1234,19 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
 function Connected() {
   const { locale } = useI18n();
   const { transport, epoch, pairFromUrl, ...rest } = useDeskTransport(locale);
-  return <DeskMobileShell key={epoch} transport={transport} onPair={pairFromUrl} {...rest} />;
+  const [demo, setDemo] = useState(false);
+  /** The last message that was there before the demo: it is not said again after it. */
+  const [said, setSaid] = useState(0);
+  // A pairing link and a computer both end the demo: made-up and real things never stand side by side.
+  const real = !!rest.ask || !!transport.host;
+  useEffect(() => { if (real) setDemo(false); }, [real]);
+  if (demo && !real) return <DemoShell onExit={() => setDemo(false)} />;
+  return (
+    <DeskMobileShell
+      key={epoch} transport={transport} onPair={pairFromUrl} {...rest} notice={rest.notice && rest.notice.id > said ? rest.notice : null}
+      onDemo={() => { setSaid(rest.notice?.id ?? 0); setDemo(true); }}
+    />
+  );
 }
 
 export default function App() {
