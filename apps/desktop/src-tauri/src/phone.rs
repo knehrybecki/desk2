@@ -588,6 +588,10 @@ fn secret(name: &str) -> bool {
 /// `path` with links resolved, only when it lies in one of `roots`. The phone reads projects:
 /// a session opened in the home folder (or above it) does not make the whole account one.
 pub fn allowed_path(path: &str, roots: &[std::path::PathBuf], home: &std::path::Path) -> Result<std::path::PathBuf, String> {
+    // Before the disk is touched: on Windows only looking at `\\host\share` sends the password hash of the owner there.
+    if !crate::preview::local_path(std::path::Path::new(path)) {
+        return Err("this folder is not a project in Desk".into());
+    }
     let real = std::path::Path::new(path).canonicalize().map_err(|e| e.to_string())?;
     let home = home.canonicalize().map_err(|e| e.to_string())?;
     let inside: Vec<_> = roots.iter().filter_map(|r| r.canonicalize().ok()).filter(|r| !home.starts_with(r))
@@ -946,6 +950,17 @@ mod tests {
         }
         let listed = list_files(&project).unwrap()["entries"].as_array().unwrap().len();
         assert_eq!(listed, 2);
+    }
+
+    #[test]
+    fn a_place_on_another_computer_is_refused_before_it_is_touched() {
+        let tmp = tempfile::tempdir().unwrap();
+        let refused = |path: &str| allowed_path(path, &[tmp.path().to_path_buf()], tmp.path()).is_err_and(|e| e == "this folder is not a project in Desk");
+        assert!(refused("//host.invalid/share/a.png"));
+        #[cfg(windows)]
+        for path in [r"\\host.invalid\share\a.png", r"\\?\UNC\host.invalid\share\a.png", r"\\.\pipe\a", r"\\.\PhysicalDrive0"] {
+            assert!(refused(path), "{path}");
+        }
     }
 
     #[test]
