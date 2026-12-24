@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-cloud-runs"
+description = "Enables the cloud_runs command without any pre-configured scope."
+commands.allow = ["cloud_runs"]
+
+[[permission]]
+identifier = "deny-cloud-runs"
+description = "Denies the cloud_runs command without any pre-configured scope."
+commands.deny = ["cloud_runs"]

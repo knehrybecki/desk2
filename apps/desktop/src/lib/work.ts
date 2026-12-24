@@ -121,7 +121,7 @@ export interface WorkState {
 }
 
 /** One sentence for everything Desk does about the load: the bar, the panel and Options say the same. */
-export function workState(work: WorkStatus, heat: ThermalStatus | null, tr: Tr): WorkState {
+export function workState(work: WorkStatus, heat: ThermalStatus | null, tr: Tr, inCloud = 0): WorkState {
   if (heat?.halted) return { lead: tr("Praca zatrzymana"), dot: "rose", lines: stateLines(heat, tr) };
   if (!work.on) return { lead: "", lines: [tr("Zadania ruszają bez kolejki. Straż temperatury działa dalej, jak dotąd.")] };
   if (heat?.standby) return { lead: "", lines: stateLines(heat, tr) };
@@ -147,6 +147,7 @@ export function workState(work: WorkStatus, heat: ThermalStatus | null, tr: Tr):
       lines: [tr("Pracujesz przy komputerze, a procesor ma za dużo pracy. Zadania przyspieszą, gdy odejdziesz albo zrobi się luźniej."), ...lowered],
     };
   }
+  const cloudMore = inCloud > 0 ? fill(tr("w chmurze {n}"), { n: inCloud }) : undefined;
   const n = work.waiting.length;
   if (n) {
     return {
@@ -154,8 +155,15 @@ export function workState(work: WorkStatus, heat: ThermalStatus | null, tr: Tr):
       lines: [tr("Miejsca na ciężkie zadania są zajęte. Następne ruszą same, po kolei."), ...lowered],
     };
   }
-  if ((work.cpu ?? 0) >= BUSY) return { lead: tr("Dużo pracy"), dot: "accent", lines: [tr("Procesor jest mocno zajęty, ale nic nie czeka.")] };
-  return { lead: tr("Płynnie"), dot: "emerald", lines: [tr("Wszystko działa od razu. Nic nie czeka.")] };
+  if ((work.cpu ?? 0) >= BUSY) {
+    return {
+      lead: tr("Dużo pracy"),
+      more: cloudMore,
+      dot: "accent",
+      lines: [tr(inCloud > 0 ? "Miejsca na Macu są zajęte. Zadania, które mogą, idą do chmury." : "Procesor jest mocno zajęty, ale nic nie czeka.")],
+    };
+  }
+  return { lead: tr("Płynnie"), more: cloudMore, dot: "emerald", lines: [tr("Wszystko działa od razu. Nic nie czeka.")] };
 }
 
 export type Tone = "" | "warm" | "hot";

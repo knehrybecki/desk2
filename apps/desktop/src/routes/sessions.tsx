@@ -63,6 +63,9 @@ import { buildSesModel, type ChatPendingEntry, type WorkflowLoadStatus } from ".
 import { useProgramStatuses } from "@/lib/programStatus";
 import { Component } from "./dc/sessions.logic";
 import { useQueued } from "@/components/workStatus";
+import { useCloudRuns, useCloudStatus } from "@/components/cloudStatus";
+import { CLOUD_RUNS_KEY, cloudApi, type CloudRunAction, type CloudWish } from "@/lib/cloud";
+import "@/components/cloud.css";
 import template from "./dc/sessions.tpl.html?raw";
 
 /** Sesje (Sesje.dc.html): tiles of live agent terminals on the real tmux/pty sessions. */
@@ -105,6 +108,9 @@ export function SessionsView() {
   const bots: Bot[] = botsQuery.data ?? [];
   const [fromChat, setFromChat] = useState<{ title: string; fromChat: string } | null>(null);
   const queued = useQueued(tauri && !locked);
+  const mainProjectPaths = useMemo(() => projects.filter((p) => !p.worktreeOf).map((p) => p.path), [projects]);
+  const { data: cloudStatus } = useCloudStatus(mainProjectPaths, tauri && !locked);
+  const { data: cloudRuns } = useCloudRuns(tauri && !locked);
   const workflowsQuery = useQuery({
     queryKey: ["workflows"],
     queryFn: () => api.workflowList(),
@@ -183,8 +189,8 @@ export function SessionsView() {
   // Marked by hand, or something came that was not opened yet, here or on a phone.
   const listed = useMemo(() => layout && { ...layout, unread: [...(layout.unread ?? []), ...dots] }, [layout, dots]);
   const model = useMemo(
-    () => (listed ? buildSesModel({ projects, sessions, hidden: hiddenSessions, states, branches, dirtyCounts, layout: listed, now, accounts, programs, threadOverrides, flows, chatDir, disks: disk.disks, tr }) : null),
-    [listed, projects, sessions, hiddenSessions, states, branches, dirtyCounts, now, accounts, programs, threadOverrides, flows, chatDir, disk, tr],
+    () => (listed ? buildSesModel({ projects, sessions, hidden: hiddenSessions, states, branches, dirtyCounts, layout: listed, now, accounts, programs, threadOverrides, flows, chatDir, disks: disk.disks, cloudRuns, tr }) : null),
+    [listed, projects, sessions, hiddenSessions, states, branches, dirtyCounts, now, accounts, programs, threadOverrides, flows, chatDir, disk, cloudRuns, tr],
   );
 
   // The mockup renders an empty `.se-xterm[data-xterm=slug]` per pane; the real xterm is portalled into it.
@@ -394,9 +400,22 @@ export function SessionsView() {
     launch: (path: string, agent: string) => {
       void openUnifiedSession(path, agent).catch((e) => toast(String(e)));
     },
-    open: async (path: string, agent: string) => {
-      await openProjectSession(path, agent);
+    open: async (path: string, agent: string, place?: CloudWish, command?: string) => {
+      const slug = place !== undefined || command !== undefined
+        ? await openProjectSession(path, agent, { place, command })
+        : await openProjectSession(path, agent);
+      if (slug?.startsWith("cloud:")) await qc.invalidateQueries({ queryKey: CLOUD_RUNS_KEY });
+      return slug;
     },
+    cloudDecide: (path: string, agent: string, wish: CloudWish, needsComputer = false) =>
+      cloudApi.decide(path, agent, wish, needsComputer),
+    cloudAct: async (id: string, action: CloudRunAction) => {
+      const updated = await cloudApi.act(id, action);
+      await qc.invalidateQueries({ queryKey: CLOUD_RUNS_KEY });
+      if (action === "merge" || action === "discard") await qc.invalidateQueries({ queryKey: ["branches"] });
+      return updated;
+    },
+    openCloudConsent: () => void navigate({ to: SCREEN_ROUTE.opcje, search: { tab: "smooth" } as never }),
     reopen: async (path: string) => {
       await openUnifiedSession(path);
     },
@@ -636,6 +655,7 @@ export function SessionsView() {
           openRun: () => setRunOpen(true),
           openHelper: (slug: string, id: string) => setHelper({ slug, id }),
           queued,
+          cloudStatus,
           openHistory: () => openHistory(pathOf(activeSlug ?? "") ?? ""),
           changesOpen,
           toggleChanges: activeSlug && chatHosts[activeSlug] && activeThread ? () => toggleChanges(activeChat) : undefined,

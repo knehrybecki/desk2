@@ -34,6 +34,8 @@ export interface OpenOptions {
   command?: string;
   /** Conversation (agent session id) the terminal goes on with. */
   resume?: string;
+  /** Where to run: Desk decides, this Mac, or cloud (never skips project consent). */
+  place?: "auto" | "here" | "cloud";
 }
 
 export interface AccountAsk {
@@ -452,7 +454,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
           false,
           account,
           "term", // Tile chat mirrors the terminal; the backend always starts a PTY.
-          opts.model, opts.effort,
+          opts.model, opts.effort, opts.place,
         );
         forgetTileChat(slug);
         if (keepAccount) await persistLayout(keepAccount).catch(console.warn);

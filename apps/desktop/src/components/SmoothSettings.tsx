@@ -10,6 +10,7 @@ import { SCREEN_ROUTE } from "@/lib/nav";
 import { heatOf, slows } from "@/lib/thermal";
 import { MOST_AT_ONCE, SHARED_LIMIT_MAX, SHARED_LIMIT_MIN, SHARED_LIMIT_STEP, WORK_MODES, WORK_KEY, fill, formatGb, smoothOf, withLimit, workApi, workState } from "@/lib/work";
 import { useDesk } from "@/state/deskContext";
+import { CloudSettings } from "./CloudSettings";
 import { useThermal } from "./thermalStatus";
 import { PowerButton, usePowerHint, useWork } from "./workStatus";
 import "./work.css";
@@ -166,6 +167,7 @@ export function SmoothSettings() {
           </div>
         </section>
       )}
+      <CloudSettings />
     </div>
   );
 }

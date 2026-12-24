@@ -450,7 +450,7 @@ mod tests {
         d.host.installed_agents.lock().unwrap().insert("api:fixture".into());
         assert!(matches!(d.engine.manager_rule(&d.lead, &WriteAction::OpenSession(OpenSessionRequest {
             nesting_depth: 1, project_path: d.project.clone(), agent: "api:fixture".into(), instance: 1, account: None, resume: None, model: None, effort: None,
-            suggestion: None, account_why: None, task: Some("x".into()), parent: Some("acme-1".into()),
+            suggestion: None, account_why: None, task: Some("x".into()), place: None, parent: Some("acme-1".into()),
         }), &json!({})), Rule::Ask { over: false, .. }));
         // A session whose chat somebody moved to the paid account gets no work unasked, but it may be closed.
         d.child_at("acme-2", &d.project, "claude", Some("klucz"));

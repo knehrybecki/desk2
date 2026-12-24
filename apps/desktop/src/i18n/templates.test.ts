@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { decodeEntities, parseTemplate, type DcNode } from "@/dc/parse";
 import { TRANSLATED_ATTRS } from "@/dc/render";
+import { cloudEn } from "./cloud";
 import { screensEn } from "./screens.en";
 import { tplEn } from "./tpl.en";
 import { tplPl } from "./tpl.pl";
@@ -10,7 +11,7 @@ const sources = import.meta.glob<string>(
   ["../components/chat/{AnswerParts,ChangesPane,DiffLines,RichMarkdown}.tsx", "../components/chat/chat.logic.ts", "../components/bots/*.tsx", "../routes/*.{ts,tsx}", "!../routes/*.test.*", "../routes/dc/*.logic.ts", "../lib/{answerParts,chatModel,notices}.ts", "../components/notices/*.tsx", "!../components/notices/*.test.tsx", "../state/notices.tsx"],
   { query: "?raw", import: "default", eager: true },
 );
-const known = new Set<string>([...Object.values(tplPl), ...Object.keys(screensEn)]);
+const known = new Set<string>([...Object.values(tplPl), ...Object.keys(screensEn), ...Object.keys(cloudEn)]);
 /** Not words of a language, or the same in both: they need no translation. */
 const SAME = new Set([
   // Names, terms and units
@@ -62,4 +63,5 @@ it("keeps the placeholders of a phrase in both languages", () => {
   const en = tplEn as Record<string, string>;
   expect(Object.entries(tplPl as Record<string, string>).filter(([key, text]) => key in en && holes(text) !== holes(en[key])).map(([key]) => key)).toEqual([]);
   expect(Object.entries(screensEn).filter(([pl, text]) => holes(pl) !== holes(text)).map(([pl]) => pl)).toEqual([]);
+  expect(Object.entries(cloudEn).filter(([pl, text]) => holes(pl) !== holes(text)).map(([pl]) => pl)).toEqual([]);
 });

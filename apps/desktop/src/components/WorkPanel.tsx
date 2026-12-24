@@ -1,14 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useNavigate } from "@tanstack/react-router";
 import { Settings2 } from "lucide-react";
 import { useTr } from "@/dc/useTr";
+import { SCREEN_ROUTE } from "@/lib/nav";
 import { LEVEL_COLOR, actionText, colorsOf, heatOf, levelOf, type ThermalStatus } from "@/lib/thermal";
 import { cpuWord, fill, heatWord, kindName, memoryWord, onOpenWorkPanel, reasonText, smoothOf, timeText, workState, type Tone, type WorkStatus, type WorkTask } from "@/lib/work";
 import { useDesk } from "@/state/deskContext";
 import { useToast } from "@/components/ui/toast";
 import { BarPanel, CpuPanel, Ring, useOwner } from "./CpuPanel";
+import { useCloudRuns } from "./cloudStatus";
+import { serviceInfo, type CloudRun } from "@/lib/cloud";
 import { ResumeButton } from "./thermalStatus";
 import { PowerButton, usePower, usePowerHint, useWork, useWorkSettings } from "./workStatus";
+import "./cloud.css";
 import "./cpu.css";
 import "./work.css";
 
@@ -21,7 +26,9 @@ export function WorkChip({ work, heat }: { work: WorkStatus; heat: ThermalStatus
   const [open, setOpen] = useState<"work" | "cpu" | null>(null);
   const close = useCallback(() => setOpen(null), []);
   useEffect(() => onOpenWorkPanel(() => setOpen("work")), []);
-  const state = workState(work, heat, tr);
+  const { data: cloudRuns } = useCloudRuns();
+  const runningCloud = (cloudRuns ?? []).filter((r) => r.state.kind === "running");
+  const state = workState(work, heat, tr, runningCloud.length);
   const celsius = heat?.celsius ?? null;
   // Turned off, the bar says what it said before.
   const doing = !state.lead && heat ? actionText(heat, tr) : "";
@@ -47,23 +54,24 @@ export function WorkChip({ work, heat }: { work: WorkStatus; heat: ThermalStatus
         <button type="button" className="pp-back" aria-label={tr("Przywróć zwykłą pracę")} title={tr("Przywróć zwykłą pracę")} onClick={() => void power(false)}>{tr("Cofnij")}</button>
       )}
       {heat?.halted && <ResumeButton />}
-      {open === "work" && chip.current && createPortal(<WorkPanel anchor={chip.current} last={work} heat={heat} onClose={close} onCpu={() => setOpen("cpu")} />, document.body)}
+      {open === "work" && chip.current && createPortal(<WorkPanel anchor={chip.current} last={work} heat={heat} cloudRuns={runningCloud} onClose={close} onCpu={() => setOpen("cpu")} />, document.body)}
       {open === "cpu" && chip.current && heat && createPortal(<CpuPanel anchor={chip.current} status={heat} onClose={close} />, document.body)}
     </>
   );
 }
 
-function WorkPanel({ anchor, last, heat, onClose, onCpu }: { anchor: HTMLElement; last: WorkStatus; heat: ThermalStatus | null; onClose: () => void; onCpu: () => void }) {
+function WorkPanel({ anchor, last, heat, cloudRuns, onClose, onCpu }: { anchor: HTMLElement; last: WorkStatus; heat: ThermalStatus | null; cloudRuns: CloudRun[]; onClose: () => void; onCpu: () => void }) {
   const tr = useTr();
   const toast = useToast();
-  const { layout, updateLayout } = useDesk();
+  const navigate = useNavigate();
+  const { layout, projects, setActiveSlug, updateLayout } = useDesk();
   const openSettings = useWorkSettings();
   const owner = useOwner(onClose);
   const { data } = useWork(true, true);
   const work = data ?? last;
   const hint = usePowerHint(work);
   const { saved, mode } = smoothOf(layout);
-  const state = workState(work, heat, tr);
+  const state = workState(work, heat, tr, cloudRuns.length);
   const slower = work.slowed > 0;
 
   const word = ([text, tone]: [string, Tone]) => <span className="pp-word" style={{ color: LEVEL_COLOR[tone] }}>{tr(text)}</span>;
@@ -114,6 +122,37 @@ function WorkPanel({ anchor, last, heat, onClose, onCpu }: { anchor: HTMLElement
         <section>
           <h3>{tr("Działa")}: {work.running.length}</h3>
           {work.running.length ? rows(work.running, slower) : <p>{tr("Teraz nie ma ciężkich zadań. Pokażą się tu, gdy agent uruchomi testy.")}</p>}
+        </section>
+      )}
+      {cloudRuns.length > 0 && (
+        <section className="ch-sec">
+          <h3>{tr("W chmurze")}: {cloudRuns.length}</h3>
+          <ol>
+            {cloudRuns.map((run) => {
+              const proj = projects.find((p) => p.path === run.projectRoot)?.name ?? run.projectRoot.split(/[\\/]/).filter(Boolean).pop() ?? "";
+              const label = [proj, run.task].filter(Boolean).join(" · ");
+              return (
+                <li key={run.id} className="cpu-row">
+                  <span>{tr(serviceInfo(run.service).name)}</span>
+                  {owner(run.slug) ?? (
+                    <button
+                      type="button"
+                      className="cpu-owner"
+                      title={label}
+                      onClick={() => {
+                        onClose();
+                        setActiveSlug(run.slug);
+                        void navigate({ to: SCREEN_ROUTE.sesje });
+                      }}
+                    >
+                      {label}
+                    </button>
+                  )}
+                  <b>{timeText(run.elapsedSecs)}</b>
+                </li>
+              );
+            })}
+          </ol>
         </section>
       )}
       {work.waiting.length > 0 && (

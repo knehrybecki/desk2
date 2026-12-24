@@ -1,6 +1,8 @@
 import type { ProgramStatus, TabStatus } from "@/lib/programStatus";
 import type { Account, Layout, Project, SessionInfo, SessionState } from "@desk2/protocol";
 import { effortLabel } from "@/lib/chatChoices";
+import { cloudRunStatus, serviceInfo, type CloudRun } from "@/lib/cloud";
+import { timeText } from "@/lib/work";
 import { agentName, projectColor } from "@/lib/projectView";
 import { projectOnDisk, type KnownDisk } from "@/lib/worktreeDisk";
 import { legacySessionKey, parseStoredSession, projectTitleKey, storedSessionKey } from "@/state/sessionParity";
@@ -36,6 +38,8 @@ export interface SesSession {
   why?: string;
   /** Agents working inside this session's chat, which have no tile of their own. */
   helpers?: SesHelper[];
+  /** Cloud run metadata when this session runs in the cloud. */
+  cloud?: CloudRun;
 }
 export interface SesHelper { id: string; name: string; task: string; status: "running" | "done" | "failed" }
 export interface SesModel{ projects: SesProject[]; sessions: SesSession[] }
@@ -159,6 +163,8 @@ export interface SesInput {
   chatDir?: string;
   /** Disks with worktrees: a session on one belongs to its project also while the disk is away. */
   disks?: KnownDisk[];
+  /** Active/recent cloud runs shown in the tree and tiles. */
+  cloudRuns?: CloudRun[];
   tr?: Tr;
 }
 type Tr = (text: string) => string;
@@ -248,6 +254,8 @@ export function buildSesModel(input: SesInput): SesModel {
     return parsed ? [rootPathOf(parsed.path, i.projects)] : [];
   }));
   for (const s of all) wanted.add(rootPathOf(s.path, i.projects));
+  const activeCloud = (i.cloudRuns ?? []).filter((r) => !["cancelled", "discarded", "movedLocal"].includes(r.state.kind) && !inHiddenProject(r.projectRoot));
+  for (const r of activeCloud) wanted.add(rootPathOf(r.projectRoot, i.projects));
   for (const path of [...wanted]) if (hiddenProjects.has(path)) wanted.delete(path);
   const pinned = new Set(i.layout.pinned ?? []);
   const unread = new Set(i.layout.unread ?? []);
@@ -276,6 +284,7 @@ export function buildSesModel(input: SesInput): SesModel {
     const first = (wt: SesWorktree) => Math.min(...mine.filter((s) => s.path === wt.path).map((s) => sessionPlace(s.slug)), Number.MAX_SAFE_INTEGER);
     worktrees.sort((a, b) => first(a) - first(b));
     const live = mine.filter((s) => visible.has(s.slug));
+    const mineCloud = activeCloud.filter((r) => rootPathOf(r.projectRoot, i.projects) === path);
     const laneCount = gridColumns(i.layout);
     // `lanes` keep every new session in the first column; once columns are chosen, a new project takes the next one in turn.
     const lane = Object.keys(i.layout.projectLanes ?? {}).length ? -1 : i.layout.lanes.findIndex((l) => l.some((key) => {
@@ -300,8 +309,8 @@ export function buildSesModel(input: SesInput): SesModel {
       dirtyCount,
       auto: i.layout.autostart.includes(path),
       lane: Math.min(laneCount - 1, i.layout.projectLanes?.[path] ?? (lane >= 0 ? lane : idx % laneCount)),
-      inGrid: live.length > 0,
-      empty: live.length === 0,
+      inGrid: live.length > 0 || mineCloud.length > 0,
+      empty: live.length === 0 && mineCloud.length === 0,
       collapsed: false,
       approvalPending: false,
       weight: 1,
@@ -357,6 +366,34 @@ export function buildSesModel(input: SesInput): SesModel {
       sessionStatus: i.layout.statuses?.[s.slug] ?? i.layout.statuses?.[rootPathOf(s.path, i.projects)] ?? null,
     };
   });
+  for (const run of activeCloud) {
+    const projId = rootPathOf(run.projectRoot, i.projects);
+    const model = run.model || serviceInfo(run.service).name;
+    sessions.push({
+      id: run.slug,
+      slug: run.slug,
+      projId,
+      wtId: projId,
+      agent: run.service === "colab" ? "claude" : run.service,
+      name: model,
+      model,
+      shortModel: model,
+      accountName: null,
+      title: run.task,
+      named: true,
+      status: cloudRunStatus(run),
+      age: timeText(run.elapsedSecs),
+      cacheCountdown: "",
+      elapsed: run.elapsedSecs,
+      pinned: pinned.has(run.slug),
+      unread: unread.has(run.slug),
+      muted: muted.has(run.slug),
+      slept: false,
+      workflow: false,
+      sessionStatus: null,
+      cloud: run,
+    });
+  }
   return { projects, sessions };
 }
 

@@ -8,6 +8,12 @@ import { fmtKey, hasDeskModifier } from "@/lib/platform";
 import { readFolds, storeFolds, withFolds } from "@/lib/treeFolds";
 import { classifyFile, isNativePreviewKind, normalizePreviewUrl, parseDelimitedRows } from "../filesModel";
 import { answerFrameApproval, branchRows, foldedUnder, frameApproval, gridColumns, MAX_COLUMNS, nestSessions, orderedSessions, pickPreviewFile, resolveProjectRoleAccess, worktreeBranchInput, worktreePathPreview } from "../sessionsModel";
+import { cloudBanner, cloudNote, cloudTreeHint, isCloudAvailable, serviceForAgent } from "@/lib/cloud";
+
+const IC_CLOUD = 'M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z';
+const IC_SHIELD = 'M12 2c3 2 5 3 8 3v6q0 7-8 11-8-4-8-11V5q3 0 8-3zM12 8v4m0 4h.01';
+const IC_ERR = 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M12 7v6m0 3h.01';
+const IC_BACK = 'M12 4v11m-5-5 5 5 5-5M4 20h16';
 
 const IC_LAPTOP = 'M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16';
 const IC_SERVER = 'M2 6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2zM2 14a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2zM6 8h.01M6 16h.01';
@@ -175,11 +181,14 @@ export class Component extends DCLogic {
       wtAdv: false,
       wtBase: '',
       wtAnother: false,
+      wtAssessment: null,
+      cloudWhyById: {},
       askOpen: {},
       localToast: null
     };
     this.timers = [];
     this.alive = true;
+    this.wtAssessSeq = 0;
     this.pvSeq = 0;
     this.pvListSeq = 0;
     this.pvSavingKeys = new Set();
@@ -643,13 +652,79 @@ export class Component extends DCLogic {
     }
   }
 
+  cloudEnabled() {
+    return isCloudAvailable(this.props.cloudStatus);
+  }
+
+  refreshCloudAssessment(projId, host, agent) {
+    if (!this.cloudEnabled() || !this.props.actions?.cloudDecide) {
+      this.setState({ wtAssessment: null });
+      return;
+    }
+    const proj = this.state.projects.find((p) => p.id === projId) || this.state.projects[0];
+    if (!proj || !serviceForAgent(agent)) {
+      this.setState({ wtAssessment: null });
+      return;
+    }
+    const wish = host === 'cloud' || host === 'here' ? host : 'auto';
+    const seq = ++this.wtAssessSeq;
+    void this.props.actions.cloudDecide(proj.path, agent, wish, false)
+      .then((res) => {
+        if (this.alive && seq === this.wtAssessSeq) this.setState({ wtAssessment: res });
+      })
+      .catch(() => {
+        if (this.alive && seq === this.wtAssessSeq) this.setState({ wtAssessment: null });
+      });
+  }
+
+  async runCloudAction(run, actionId) {
+    if (actionId === 'keep') {
+      this.setState((prev) => ({ cloudWhyById: { ...prev.cloudWhyById, [run.id]: false } }));
+      return;
+    }
+    if (actionId === 'review') {
+      this.goTo('przeglad', 'Przegląd diffu dostępny w zakładce Przegląd i git.');
+      return;
+    }
+    if (actionId === 'handoff') {
+      const other = run.service === 'claude' ? 'codex' : 'claude';
+      try {
+        await this.props.actions.open(run.projectRoot, other, 'here', run.task);
+        this.notify(this.tr('Przekazano zadanie do {other}.', { other: other === 'codex' ? 'Codex' : 'Claude' }));
+      } catch (e) {
+        this.notify(String(e));
+      }
+      return;
+    }
+    if (!this.props.actions?.cloudAct) return;
+    try {
+      await this.props.actions.cloudAct(run.id, actionId);
+      if (actionId === 'merge') this.notify(this.tr('Wynik scalony do {base}.', { base: run.baseBranch }));
+      else if (actionId === 'discard') this.notify(this.tr('Wynik odrzucony. Gałąź główna bez zmian.'));
+      else if (actionId === 'moveLocal') {
+        this.setState((prev) => ({ cloudWhyById: { ...prev.cloudWhyById, [run.id]: false } }));
+        await this.props.actions.open(run.workDir, run.service === 'colab' ? 'claude' : run.service, 'here');
+        this.notify(this.tr('Sesja przeniesiona na tego Maca.'));
+      } else if (actionId === 'retry') {
+        this.notify(this.tr('Zadanie wysłane do chmury.'));
+      }
+    } catch (e) {
+      this.notify(String(e));
+    }
+  }
+
   async createWorktree() {
     const s = this.state;
     if (s.wtBusy) return;
     const proj = s.projects.find((p) => p.id === s.wtProj) || s.projects[0];
     if (!proj) return;
-    if (s.wtHost !== 'local') {
+    const cloudOn = this.cloudEnabled();
+    const wish = cloudOn && (s.wtHost === 'auto' || s.wtHost === 'here' || s.wtHost === 'cloud') ? s.wtHost : undefined;
+    if (!cloudOn && s.wtHost !== 'local') {
       this.notify(this.tr('Tworzenie worktree na zdalnym hoście nie jest jeszcze obsługiwane.'));
+      return;
+    }
+    if (cloudOn && s.wtAssessment?.refused && wish === 'cloud') {
       return;
     }
     const branchInput = worktreeBranchInput(s.wtQuery, s.wtSource);
@@ -657,9 +732,17 @@ export class Component extends DCLogic {
       this.notify(this.tr('Podaj nazwę gałęzi dla nowego worktree.'));
       return;
     }
+    const goesCloud = cloudOn && (wish === 'cloud' || (wish === 'auto' && s.wtAssessment?.place === 'cloud'));
     const base = s.wtBase.trim() || undefined;
     this.setState({ wtBusy: true });
     try {
+      if (goesCloud) {
+        await this.props.actions.open(proj.path, s.wtAgent === 'shell' ? 'claude' : s.wtAgent, wish, branchInput);
+        if (!this.alive) return;
+        this.setState((prev) => ({ wtBusy: false, wtModal: prev.wtAnother, wtQuery: '' }));
+        this.notify(this.tr('Zadanie wysłane do chmury.'));
+        return;
+      }
       const created = await this.props.actions.createWorktree(proj.path, branchInput, base, s.wtAgent);
       if (created.waiting) {
         if (!this.alive) return;
@@ -667,7 +750,7 @@ export class Component extends DCLogic {
         this.notify(this.tr('Czeka na dysk „{disk}”. Sesja na gałęzi {branch} otworzy się sama, gdy go podłączysz.', { disk: created.waiting, branch: created.branch }));
         return;
       }
-      await this.props.actions.open(created.path, s.wtAgent === 'shell' ? 'shell' : s.wtAgent);
+      await this.props.actions.open(created.path, s.wtAgent === 'shell' ? 'shell' : s.wtAgent, wish);
       if (!this.alive) return;
       this.setState((prev) => ({ wtBusy: false, wtModal: prev.wtAnother, wtQuery: '' }));
       this.notify(this.tr('Utworzono worktree {branch} i uruchomiono sesję w {name}.', { branch: created.branch, name: proj.name }));
@@ -984,9 +1067,14 @@ export class Component extends DCLogic {
       showAccount: !!sess.accountName,
       accountTitle: this.tr('Zmień konto Claude'),
       switchAccount: () => this.props.actions.switchAccount?.(sess.slug),
-      canChat,
-      chat: isChat,
-      terminal: !isChat,
+      canChat: canChat && !sess.cloud,
+      chat: isChat && !sess.cloud,
+      terminal: !isChat && !sess.cloud,
+      isCloud: !!sess.cloud,
+      cloudLogs: sess.cloud ? (sess.cloud.logs || []).map((text) => ({
+        ink: text.startsWith('✓') ? 'good' : text.startsWith('✗') ? 'warn' : text.startsWith('Desk:') ? 'note' : '',
+        text
+      })) : [],
       asChat: () => this.setSessionView(sess.id, 'chat'),
       asTerm: () => this.setSessionView(sess.id, 'term'),
       worker: !!sess.isWorker,
@@ -1142,6 +1230,15 @@ export class Component extends DCLogic {
         toggleApprovalRaw: () => {},
         approvalHasAlways: false,
         approvalAlways: '',
+        isCloud: false,
+        cloudWhyOpen: false,
+        toggleCloudWhy: () => {},
+        hasCloudBar: false,
+        cloudBarTone: 'info',
+        cloudBarIcon: IC_CLOUD,
+        cloudBarTitle: '',
+        cloudBarDetail: '',
+        cloudBarActions: [],
         leadDisabled: true,
         workerDisabled: true,
         leadTitle: '',
@@ -1197,6 +1294,11 @@ export class Component extends DCLogic {
     const leadReason = roleAccess.lead.reason ? this.tr(roleAccess.lead.reason) : '';
     const workerReason = roleAccess.worker.reason ? this.tr(roleAccess.worker.reason) : '';
     const roleReason = !roleAccess.lead.enabled ? leadReason : (!roleAccess.worker.enabled ? workerReason : '');
+    const cloudSess = pSessions.find((x) => x.id === s.focusedSess && x.cloud) || pSessions.find((x) => x.cloud);
+    const cloudRun = cloudSess ? cloudSess.cloud : null;
+    const cloudWhyOpen = !!(cloudRun && s.cloudWhyById[cloudRun.id]);
+    const bar = cloudRun ? cloudBanner(cloudRun, cloudWhyOpen, (t) => this.tr(t)) : null;
+    const barIcon = bar ? (bar.tone === 'ok' ? IC_BACK : bar.tone === 'zle' ? IC_ERR : bar.tone === 'info' ? IC_CLOUD : IC_CLOCK) : IC_CLOUD;
 
     return {
       empty: false,
@@ -1220,10 +1322,23 @@ export class Component extends DCLogic {
         this.focusSession(first.id);
       },
       rename: () => this.setState({ renamingId: proj.id, rename: proj.name, moreMenuId: null }),
-      branch: proj.branch,
-      hasBranch: !!proj.branch,
+      branch: cloudRun ? cloudRun.targetBranch : proj.branch,
+      hasBranch: !!(cloudRun ? cloudRun.targetBranch : proj.branch),
       // In Chat mode the interactive branch switcher lives in the bottom composer meta bar.
-      showHeadBranch: !!proj.branch && !(panes.length === 1 && !!panes[0].chat),
+      showHeadBranch: !!(cloudRun ? cloudRun.targetBranch : proj.branch) && !(panes.length === 1 && !!panes[0].chat),
+      isCloud: !!cloudRun,
+      cloudWhyOpen,
+      toggleCloudWhy: () => cloudRun && this.setState((prev) => ({ cloudWhyById: { ...prev.cloudWhyById, [cloudRun.id]: !prev.cloudWhyById[cloudRun.id] } })),
+      hasCloudBar: !!bar,
+      cloudBarTone: bar ? bar.tone : 'info',
+      cloudBarIcon: barIcon,
+      cloudBarTitle: bar ? bar.title : '',
+      cloudBarDetail: bar ? bar.detail : '',
+      cloudBarActions: bar ? bar.actions.map((a) => ({
+        cls: (a.primary ? 'btn-primary' : 'btn-ghost') + ' btn-sm',
+        label: a.label,
+        run: () => void this.runCloudAction(cloudRun, a.id),
+      })) : [],
       branches: (e) => {
         const pos = this.menuPos(e, 'left');
         this.setState((prev) => ({ branchMenuId: prev.branchMenuId === proj.id ? null : proj.id, branchMenuPos: pos, moreMenuId: null }));
@@ -1354,6 +1469,7 @@ export class Component extends DCLogic {
                 const queue = this.queueOf(en);
                 const status = queue ? 'queued' : en.status;
                 const tm = treeStatusMeta(status);
+                const cloudHint = en.cloud ? cloudTreeHint(en.cloud, (t) => this.tr(t)) : '';
                 const helpers = (closed ? [] : en.helpers || []).map((h) => ({
                   name: h.name,
                   task: h.task,
@@ -1390,6 +1506,9 @@ export class Component extends DCLogic {
                   hasCacheTimer: !!en.cacheCountdown,
                   queue: queue || {},
                   queued: !!queue,
+                  isCloud: !!en.cloud,
+                  hasCloudHint: !!cloudHint,
+                  cloudHint,
                   status,
                   stateText: tm.stateText,
                   icon: tm.icon,
@@ -1675,6 +1794,16 @@ export class Component extends DCLogic {
     };
     const wtBranchPreview = worktreeBranchInput(s.wtQuery, s.wtSource);
     const wtPathStr = worktreePathPreview(wtSelProj ? wtSelProj.path : '', wtBranchPreview, this.props.worktreesOnDisk?.(wtSelProj ? wtSelProj.path : ''));
+    const cloudOn = this.cloudEnabled();
+    const wtHostOpts = cloudOn
+      ? [
+          { id: 'auto', label: this.tr('Desk wybierze'), hostId: 'local' },
+          { id: 'here', label: this.tr('Ten Mac'), hostId: 'local' },
+          { id: 'cloud', label: this.tr('Chmura'), hostId: 'local' },
+        ]
+      : WT_HOST_OPTS;
+    const wtCloudNote = cloudOn && s.wtAssessment ? cloudNote(s.wtAssessment, wtSelProj ? wtSelProj.name : '', (t) => this.tr(t)) : null;
+    const wtCloudIcon = wtCloudNote ? (wtCloudNote.icon === 'cloud' ? IC_CLOUD : wtCloudNote.icon === 'shield' ? IC_SHIELD : IC_LAPTOP) : IC_LAPTOP;
 
     return {
       screenRef: (el) => { this.rootEl = el; },
@@ -1688,7 +1817,12 @@ export class Component extends DCLogic {
       // In a narrow window the tree is a drawer over the board; a wide one ignores `drawer`.
       unhideTree: () => this.setState({ showTree: true, drawer: true }),
       hosts,
-      newWorktree: () => this.setState({ wtModal: true, wtProj: curProj ? curProj.id : (s.projects[0] ? s.projects[0].id : ''), wtHost: 'local', wtQuery: '', wtBase: '', branchMenuId: null, moreMenuId: null }),
+      newWorktree: () => {
+        const projId = curProj ? curProj.id : (s.projects[0] ? s.projects[0].id : '');
+        const host = this.cloudEnabled() ? 'auto' : 'local';
+        this.setState({ wtModal: true, wtProj: projId, wtHost: host, wtQuery: '', wtBase: '', branchMenuId: null, moreMenuId: null });
+        this.refreshCloudAssessment(projId, host, s.wtAgent);
+      },
       font: s.font,
       fontMin: s.font <= 10,
       fontMax: s.font >= 18,
@@ -1937,12 +2071,35 @@ export class Component extends DCLogic {
       wtProj: s.wtProj,
       wtProjColor: wtSelProj ? wtSelProj.color : 'var(--accent)',
       wtProjects,
-      pickWtProj: (e) => this.setState({ wtProj: e.target.value }),
-      wtHost: s.wtHost,
-      wtHosts: WT_HOST_OPTS,
-      pickWtHost: () => {
-        this.setState({ wtHost: 'local' });
+      pickWtProj: (e) => {
+        const projId = e.target.value;
+        this.setState({ wtProj: projId });
+        this.refreshCloudAssessment(projId, s.wtHost, s.wtAgent);
       },
+      wtHostLabel: cloudOn ? this.tr('Uruchom na (tylko ta sesja)') : this.tr('Uruchom na'),
+      wtHost: s.wtHost,
+      wtHosts: wtHostOpts,
+      pickWtHost: (e) => {
+        const host = cloudOn ? e.target.value : 'local';
+        this.setState({ wtHost: host });
+        this.refreshCloudAssessment(s.wtProj, host, s.wtAgent);
+      },
+      wtHasCloudNote: !!wtCloudNote,
+      wtCloudNoteTon: wtCloudNote && (wtCloudNote.tone === 'stop' || wtCloudNote.tone === 'warn') ? 'brak' : '',
+      wtCloudNoteIcon: wtCloudIcon,
+      wtCloudNoteTitle: wtCloudNote ? wtCloudNote.title : '',
+      wtCloudNoteDetail: wtCloudNote ? wtCloudNote.detail : '',
+      wtCloudHasEstimate: !!(wtCloudNote && wtCloudNote.estimateLabel),
+      wtCloudEstLabel: wtCloudNote ? wtCloudNote.estimateLabel : '',
+      wtCloudEstHere: wtCloudNote ? wtCloudNote.hereText : '',
+      wtCloudEstCloud: wtCloudNote ? wtCloudNote.cloudText : '',
+      wtCloudCanConsent: !!(wtCloudNote && wtCloudNote.canOpenConsent),
+      openCloudConsent: () => {
+        this.setState({ wtModal: false });
+        if (this.props.actions?.openCloudConsent) this.props.actions.openCloudConsent();
+        else this.goTo('opcje');
+      },
+      wtSubmitDisabled: !!(s.wtBusy || (wtCloudNote && wtCloudNote.blocked)),
       wtSources,
       wtQuery: s.wtQuery,
       wtPlaceholder: wtPhMap[s.wtSource] || wtPhMap.branch,
@@ -1961,7 +2118,11 @@ export class Component extends DCLogic {
       wtAgent: s.wtAgent,
       wtAgentClass: wtSelAgent.id,
       wtAgents: WT_AGENTS,
-      pickWtAgent: (e) => this.setState({ wtAgent: e.target.value }),
+      pickWtAgent: (e) => {
+        const agent = e.target.value;
+        this.setState({ wtAgent: agent });
+        this.refreshCloudAssessment(s.wtProj, s.wtHost, agent);
+      },
       wtAdv: s.wtAdv,
       toggleWtAdv: () => this.setState((prev) => ({ wtAdv: !prev.wtAdv })),
       wtBase: s.wtBase,

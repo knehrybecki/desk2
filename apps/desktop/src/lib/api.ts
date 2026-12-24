@@ -1147,6 +1147,7 @@ export const api = {
     account?: string,
     view: TileView = launchView(agent),
     model?:string, effort?:string,
+    place?: "auto" | "here" | "cloud",
   ): Promise<string> => {
     if (!isTauriRuntime()) return `${agent}-${instance}`;
     return invoke<string>("open_session", {
@@ -1158,6 +1159,7 @@ export const api = {
       restore,
       account: account ?? null,
       view, model:model??null,effort:effort??null,
+      place: place ?? null,
     });
   },
   setTileView: async (slug: string, view: TileView): Promise<void> => {

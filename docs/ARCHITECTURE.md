@@ -430,6 +430,14 @@ Wersja deweloperska nie dotyka Cargo użytkownika. Próby na własnym folderze: 
 Na Windows nie ma bramki ani kolejki kompilatorów, działa tylko „Potrzebuję mocy”.
 Komendy Tauri: `work_status`, `work_power`, `work_shared_clear`.
 
+**`cloud/`** (`mod.rs`, `measure.rs`, `runner.rs`) — Zgoda na chmurę, pomiar zużycia limitów, wybór miejsca dla sesji oraz cykl życia zadań w chmurze.
+Zgody i zasady leżą w `cloud.json`, osobno dla głównego folderu projektu (worktree używa zgody swojego projektu przez `discovery::project_of`) i usługi. Brak pliku albo uszkodzony plik to brak zgody.
+Zgodę daje tylko właściciel w oknie. `cloud_consent` nie może trafić do narzędzi agentów w `mcp.rs`.
+`decide` / `assess` domyślnie zostawia pracę na komputerze. Chmurę wybiera, gdy `heavy::View.full` (odczyt z `fresh = true`) pokazuje zajętego Maca, zadanie się nadaje, jest zgoda i zapas limitu z `accounts::usage`, a zmierzony w `cloud-meter.json` koszt jest najwyżej o 10% większy.
+Bez pomiaru albo bez zarejestrowanego zweryfikowanego dostawcy sesja zostaje na komputerze, a opcje uruchamiania w chmurze pozostają ukryte w UI.
+`runner.rs` definiuje granicę `Provider` (z odbiorem wyniku jako gałęzi `chmura/…`, maks. jedną automatyczną ponowną próbą po błędzie oraz obsługą stanów: wynik do scalenia, błąd, brak limitu, przeniesienie na Maca).
+Komendy Tauri: `cloud_status`, `cloud_rules`, `cloud_consent`, `cloud_decide`, `cloud_runs`, `cloud_run_action` oraz parametr `place` w `open_session`.
+
 **`memory.rs`** — Zajęta pamięć komputera (macOS, Linux, Windows).
 
 **`fans.rs`, `fan_control.rs`, `smc.rs`, `core_temps.rs`** — Wiatraki i czujniki na macOS.
