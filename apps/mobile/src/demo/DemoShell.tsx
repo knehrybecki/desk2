@@ -12,10 +12,14 @@ import { MoreScreen, SettingsScreen, type MorePlace } from '../desk/MoreScreens'
 import { ReportSheet } from '../desk/ReportSheet';
 import { answerOf, type Answer } from '../desk/reportText';
 import { SessionsScreen, type TreeProps } from '../desk/Sessions';
-import { ChatScreen, Composer, type Ask } from '../desk/SessionScreens';
+import type { Ask } from '../desk/AskCard';
+import { quoteOf, withQuote, type Trace } from '../desk/chatLogic';
+import { ChatScreen } from '../desk/ChatScreen';
+import { OptionsSheet } from '../desk/ChatSheets';
+import { Composer } from '../desk/Composer';
 import { ListSheet } from '../desk/Sheets';
 import { TalksScreen } from '../desk/Talks';
-import { C, ICON, IconButton, type Tone } from '../desk/ui';
+import { C, ICON, IconButton } from '../desk/ui';
 import type { Frame } from '../desk/useRemote';
 import { useClock } from '../desk/usePoll';
 import { words } from '../desk/words';
@@ -53,6 +57,9 @@ export function DemoShell({ onExit }: { onExit: () => void }) {
   const [decidedAt, setDecidedAt] = useState(0);
   const [written, setWritten] = useState<Record<string, PhoneTurn[]>>({});
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [quotes, setQuotes] = useState<Record<string, string>>({});
+  /** The sheet with what can be added to a message. */
+  const [adding, setAdding] = useState(false);
   const [query, setQuery] = useState('');
   const [report, setReport] = useState<{ id: string; answer: Answer } | null>(null);
   const [reported, setReported] = useState<ReadonlySet<string>>(NOTHING);
@@ -88,6 +95,7 @@ export function DemoShell({ onExit }: { onExit: () => void }) {
   const goBack = useRef((): boolean => false);
   goBack.current = () => {
     if (report) { setReport(null); return true; }
+    if (adding) { setAdding(false); return true; }
     if (themes) { setThemes(false); return true; }
     if (top) { back(); return true; }
     if (tab !== 'start') { setTab('start'); return true; }
@@ -102,31 +110,47 @@ export function DemoShell({ onExit }: { onExit: () => void }) {
     const text = drafts[id]?.trim();
     if (!text) return;
     setDrafts((all) => ({ ...all, [id]: '' }));
-    setWritten((all) => ({ ...all, [id]: [...(all[id] ?? []), demoReply(locale, text, Date.now())] }));
+    setQuotes((all) => ({ ...all, [id]: '' }));
+    setWritten((all) => ({ ...all, [id]: [...(all[id] ?? []), demoReply(locale, withQuote(quotes[id], text), Date.now())] }));
+  };
+
+  /** Who answers in a conversation and where it runs. */
+  const factsOf = (id: string) => {
+    const row = rows.find((r) => r.session.slug === id);
+    const bot = id === MORNING ? data.bots.bots[0] : undefined;
+    return { row, bot, agent: row?.session.agent ?? 'claude', where: row ? `${row.session.project?.name}, ${w.conv.branch('main')}` : bot ? data.shop : w.noProjectSmall };
+  };
+  const options = (id: string) => {
+    const { agent, bot, where } = factsOf(id);
+    const later = () => { setAdding(false); notHere(); };
+    return (
+      <OptionsSheet
+        w={w} onClose={() => setAdding(false)} onAttach={later} onCall={later} model={{ agent, name: DEMO_MODEL[agent], effort: w.effort.high, onPress: later }} permission={{ value: 'ask', onPress: later }}
+        schedule={bot?.schedule ?? undefined} computer={data.computer.name} where={where}
+      />
+    );
   };
 
   const chatView = (id: string) => {
     const chat = data.chats[id];
-    const row = rows.find((r) => r.session.slug === id);
-    const bot = id === MORNING ? data.bots.bots[0] : undefined;
-    const agent = row?.session.agent ?? 'claude';
+    const { row, bot, agent, where } = factsOf(id);
     const mine = written[id] ?? NONE;
-    const where = row ? `${row.session.project?.name} · main` : bot ? data.shop : w.noProjectSmall;
-    const state: [string, Tone] | undefined = row && (row.group === 'waiting' ? [w.badges.waiting, 'waiting'] : row.group === 'working' ? [w.badges.working, 'busy'] : [w.badges.ready, 'done']);
-    const ask: Ask | null = id === CART && !decision ? { id: 'demo-ask', view: { full: ASK }, block: null, reason: null } : null;
+    const ask: Ask | null = id === CART && !decision ? { id: 'demo-ask', view: { full: ASK }, block: null, reason: null, where } : null;
+    const traces: Trace[] = id === CART && decision ? [{ allow: decision === 'allow', what: ASK, at: decidedAt }] : NONE;
     return (
       <ChatScreen
-        key={id} w={w} now={now} ask={ask} answering={false} terminalHint={false} onAnswer={decide} onTerminal={notHere} onStarter={notHere} onBack={back} onMenu={notHere} onFiles={notHere}
+        key={`${id}:${look}`} w={w} locale={locale} now={now} ask={ask} answering={false} terminalHint={false} onAnswer={decide} onTerminal={notHere} onStarter={notHere} onBack={back} onMenu={notHere} onTabs={() => toTab('sessions')}
+        // The clipboard of the phone is not touched here either.
+        onCopy={async () => { notHere(); return false; }} onQuote={(text) => setQuotes((all) => ({ ...all, [id]: quoteOf(text) }))} onStop={notHere} onRetry={notHere} onModel={notHere}
         reported={(started) => reported.has(`${id}:${started}`)} onReport={(turn, model) => setReport({ id: `${id}:${turn.started}`, answer: { text: answerOf(turn), agent: agentName(agent, w), model } })}
         chat={{
-          agent: bot ? '' : agent, bot, title: row?.title ?? bot?.name ?? talks.find((t) => t.talk.id === id)?.title ?? '', note: bot ? `${agentName(agent, w)} · ${where}` : where, state,
-          turns: [...chat.turns, ...mine], busy: chat.busy && !mine.length, cut: false, from: row ? where : undefined, began: chat.began, model: DEMO_MODEL[agent], message: null, waiting: NONE,
+          agent: bot ? '' : agent, bot, title: row?.title ?? bot?.name ?? talks.find((t) => t.talk.id === id)?.title ?? '',
+          turns: [...chat.turns, ...mine], busy: chat.busy && !mine.length, cut: false, from: row ? where : undefined, began: chat.began, model: DEMO_MODEL[agent], effort: w.effort.high, message: null, waiting: NONE, traces,
         }}
         composer={(
           <Composer
-            w={w} hint={w.ask} draft={drafts[id] ?? ''} onDraft={(text) => setDrafts((all) => ({ ...all, [id]: text }))} files={NONE} onRemoveFile={notHere} onAdd={notHere} permission="ask" onPermission={notHere}
-            agent={agent} model={DEMO_MODEL[agent]} effort={w.effort.high} onModel={notHere} dictating={false} interim="" onDictate={notHere} onCall={notHere} sending={false} busy={false} onStop={notHere} onSend={() => send(id)}
-            where={`${data.computer.name} · ${where}`} onSessions={() => toTab('sessions')}
+            w={w} hint={bot ? w.botHint : w.conv.writeTo(agentName(agent, w))} draft={drafts[id] ?? ''} onDraft={(text) => setDrafts((all) => ({ ...all, [id]: text }))} files={NONE} onRemoveFile={notHere} onAdd={() => setAdding(true)}
+            quote={quotes[id] || undefined} onDropQuote={() => setQuotes((all) => ({ ...all, [id]: '' }))} dictating={false} interim="" onDictate={notHere} sending={false} onSend={() => send(id)}
           />
         )}
       />
@@ -190,6 +214,7 @@ export function DemoShell({ onExit }: { onExit: () => void }) {
             items={([['obsidian', ICON.moon], ['light', ICON.sun]] as const).map(([id, d]) => ({ d, name: w.looks[id][0], note: w.looks[id][1], on: look === id, run: () => { setLook(id); setThemes(false); } }))}
           />
         ) : null}
+        {adding && top?.k === 'chat' ? options(top.id) : null}
         {report ? <ReportSheet w={w} answer={report.answer} onSent={() => setReported((all) => new Set([...all, report.id]))} onClose={() => setReport(null)} /> : null}
         <Toast message={toast} bottom={top?.k === 'chat' ? 100 : whole ? 20 : 76} closeLabel={w.close} onDismiss={() => setToast('')} />
       </DemoBar>

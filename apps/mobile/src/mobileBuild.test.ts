@@ -94,6 +94,8 @@ describe('mobile distribution contracts', () => {
     // What the plugins write to Info.plist is the text for every other language.
     const asked = config.plugins.flatMap((p: unknown) => (Array.isArray(p) ? Object.entries(p[1]) : []))
       .filter(([key]: [string]) => key.endsWith('Permission')).map(([, text]: [string, string]) => text);
+    // No plugin asks for this one: the sheet that saves a picture does.
+    asked.push(config.ios.infoPlist.NSPhotoLibraryAddUsageDescription);
     expect(new Set(asked)).toEqual(new Set(Object.values(en.ios)));
     for (const text of Object.values(en.ios)) expect(text).not.toMatch(/[ąćęłńóśźż]/i);
   });

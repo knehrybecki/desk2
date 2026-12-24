@@ -24,8 +24,10 @@ export async function pickFile(kind: Pick): Promise<PhoneFileSource | null | 'de
   }
   const file = new File(uri);
   const handle = file.open();
+  const called = name || uri.split('/').pop() || 'plik';
   return {
-    name: name || uri.split('/').pop() || 'plik',
+    name: called,
+    ...((kind !== 'document' || /\.(jpe?g|png|webp|gif)$/i.test(called)) && { image: uri }),
     size: file.size ?? handle.size ?? 0,
     read: (length) => handle.readBytes(length),
     close: () => handle.close(),

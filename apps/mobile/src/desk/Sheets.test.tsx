@@ -6,8 +6,9 @@ vi.mock('react', async () => (await import('../testing/hookRuntime')).reactMock)
 vi.mock('react-native', () => ({ StyleSheet: { create: (s: unknown) => s }, TextInput: 'TextInput', View: 'View' }));
 vi.mock('../theme', () => ({ FONTS: {} }));
 vi.mock('./ListScreens', () => ({}));
-vi.mock('./SessionScreens', () => ({ AskCard: 'AskCard', permissionIcon: (p: string) => p }));
-vi.mock('./BotFace', () => ({ BotFace: 'BotFace' }));
+vi.mock('./AskCard', () => ({ AskCard: 'AskCard' }));
+vi.mock('./chatKit', () => Object.fromEntries(['Act', 'LowSheet', 'Pos', 'Stack', 'Txt'].map((n) => [n, n])));
+vi.mock('./BotFace',() => ({ BotFace: 'BotFace' }));
 vi.mock('./ui', () => ({
   C: {}, ICON: {}, FIELD: {}, themed: (make: () => unknown) => make(),
   ...Object.fromEntries(['Button', 'Card', 'Crown', 'Empty', 'Icon', 'Mark', 'Option', 'Row', 'Segment', 'Sheet', 'SwitchRow', 'T'].map((n) => [n, n])),
@@ -200,10 +201,11 @@ describe('permissions and the queue', () => {
     const item: PhoneQueued = { id: 'q', text: 'Potem testy', mode: 'after' };
     const onPick = vi.fn();
     const on = { onPick, onFix: vi.fn(), onRemove: vi.fn(), onClose: vi.fn() };
-    const mine = options(QueueSheet({ w, item, busy: false, ...on }));
-    expect(mine.map((o) => [o.title, o.on])).toEqual([['Odpowiedz teraz', false], ['W trakcie', false], ['Po skończeniu', true], ['Na później', false]]);
-    mine[0].onPress();
+    const moments = (busy: boolean) => all(QueueSheet({ w, item, busy, ...on }), 'Pos');
+    expect(moments(false).map((o) => [o.title, o.on])).toEqual([['W trakcie', false], ['Po skończeniu', true], ['Odpowiedz teraz', false], ['Na później', false]]);
+    moments(false)[2].onPress();
     expect(onPick).toHaveBeenCalledWith('now');
-    expect(options(QueueSheet({ w, item, busy: true, ...on })).every((o) => !o.onPress)).toBe(true);
+    expect(moments(true).every((o) => !o.onPress)).toBe(true);
+    expect(all(QueueSheet({ w, item, busy: false, ...on }), 'Act').map((a) => a.label)).toEqual([w.fixMessage, w.unqueue]);
   });
 });

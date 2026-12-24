@@ -84,6 +84,71 @@ describe("sessions", () => {
     expect(await chat("a", read.rev)).toEqual({ rev: read.rev, same: true, state: "working" });
   });
 
+  it("tells the plan, the sub-agents, a step that failed and where the changes are", async () => {
+    const { bridge, backend, store, chat } = setup();
+    await bridge.answer({ kind: "say", slug: "a", text: "Popraw" });
+    await vi.waitFor(() => expect(backend.send).toHaveBeenCalled());
+    const change = (hunks: object[]) => ({ path: "/b/x.ts", kind: "update", added: 1, removed: 0, hunks });
+    for (const event of [
+      { type: "plan", steps: [{ text: "Znaleźć\nbłąd", status: "done" }, { text: "Sprawdzić", status: "running" }] },
+      { type: "tool_call", id: "r", name: "Read", input: JSON.stringify({ file_path: "/b/brak.ts" }) }, { type: "tool_result", id: "r", ok: false, output: "nie ma" },
+      { type: "tool_call", id: "e", name: "Edit", input: JSON.stringify({ file_path: "/b/x.ts" }) },
+      { type: "tool_result", id: "e", ok: true, output: "", changes: [change([{ old: 3, new: 3, lines: [" a", "+b"] }, { old: 9, new: 10, lines: ["+c"] }])] },
+      { type: "tool_call", id: "h", name: "Agent", input: JSON.stringify({ description: "Szuka testów" }) }, { type: "subagent_start", parentToolId: "h", agent: "Explore" },
+    ]) store.handleEvent({ chatId: "seschat:a", ...event } as never);
+    store.flush();
+    const [turn] = (await chat("a")).turns;
+    expect(turn.plan).toEqual([{ text: "Znaleźć błąd", status: "done" }, { text: "Sprawdzić", status: "running" }]);
+    expect(turn.helpers).toEqual([{ id: "h", name: "Explore", task: "Szuka testów", status: "running" }]);
+    expect(turn.blocks[0]).toMatchObject({ kind: "step", state: "failed" });
+    expect(turn.blocks[0]).not.toHaveProperty("command");
+    expect(turn.blocks[1]).not.toHaveProperty("state");
+    expect(turn.files).toEqual([{ path: "/b/x.ts", added: 1, removed: 0, lines: [" a", "+b", "+c"], parts: [{ from: 0, old: 3, new: 3 }, { from: 2, old: 9, new: 10 }] }]);
+  });
+
+  it("gives the end of what a command wrote, and nothing of any other step", async () => {
+    const { bridge, backend, store, chat } = setup();
+    await bridge.answer({ kind: "say", slug: "a", text: "Sprawdź" });
+    await vi.waitFor(() => expect(backend.send).toHaveBeenCalled());
+    const ran = (id: string, name: string, input: object, output: string) => {
+      store.handleEvent({ chatId: "seschat:a", type: "tool_call", id, name, input: JSON.stringify(input) } as never);
+      store.handleEvent({ chatId: "seschat:a", type: "tool_result", id, ok: true, output } as never);
+    };
+    ran("c", "Bash", { command: "pnpm test" }, Array.from({ length: 300 }, (_, n) => `linia ${n}`).join("\n"));
+    ran("e", "Bash", { command: "true" }, "");
+    ran("r", "Read", { file_path: "/b/x.ts" }, "treść pliku");
+    store.flush();
+    const read = await chat("a");
+    expect(read.can).toEqual(["picture"]);
+    const [turn] = read.turns;
+    expect(turn.blocks.map((b) => b.kind === "step" && b.id)).toEqual(["c", undefined, undefined]);
+    const step = (over: object = {}) => bridge.answer({ kind: "step", slug: "a", turn: turn.started, id: "c", ...over });
+    const got = await step() as { text: string; cut: boolean };
+    expect([got.cut, got.text.split("\n").length, got.text.endsWith("linia 299")]).toEqual([true, 200, true]);
+    for (const other of [{ turn: turn.started + 1 }, { id: "r" }]) expect(await step(other)).toEqual({ text: "", cut: false });
+    // Another session works in its terminal: Rust reads it from there.
+    sessionTileViews.set("t", "term");
+    expect(await step({ slug: "t" })).toBeNull();
+  });
+
+  it("says what the agent says about each option, and that a limit is used up", async () => {
+    const { bridge, backend, store, chat } = setup();
+    await bridge.answer({ kind: "say", slug: "a", text: "Wybierz" });
+    await vi.waitFor(() => expect(backend.send).toHaveBeenCalled());
+    const ask = (id: string, options: object[]) =>
+      store.handleEvent({ chatId: "seschat:a", type: "permission_request", id, tool: "AskUserQuestion", summary: JSON.stringify({ questions: [{ question: "Który?", header: "", options }] }), cwd: "/b" } as never);
+    ask("q1", [{ label: "A", description: "Szybszy." }, { label: "B" }]);
+    expect((await chat("a")).pending?.questions).toEqual([{ question: "Który?", header: "", options: ["A", "B"], details: ["Szybszy.", ""], multi: false }]);
+    await bridge.answer({ kind: "answer", slug: "a", request: "q1", allow: false });
+    ask("q2", [{ label: "A" }]);
+    expect((await chat("a")).pending?.questions[0]).not.toHaveProperty("details");
+    const error = (message: string) => { store.handleEvent({ chatId: "seschat:a", type: "error", message } as never); store.flush(); };
+    error("Połączenie zerwane");
+    expect(await chat("a")).not.toHaveProperty("errorKind");
+    error("You have hit your weekly limit");
+    expect((await chat("a")).errorKind).toBe("limit");
+  });
+
   it("leaves a tile that shows its terminal, and a workflow's session, to the terminal", async () => {
     const { bridge, store, now } = setup();
     sessionTileViews.set("a", "term");

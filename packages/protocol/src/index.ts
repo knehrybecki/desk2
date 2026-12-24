@@ -1405,7 +1405,15 @@ export type PhoneAction =
   | { kind: "computer" }
   | { kind: "overview" }
   /** `slug` with a ":" is a conversation without a terminal: `talk:`, `bot:`, `dot:` with an id, or `team:`. */
-  | { kind: "chat"; slug: string; after?: string | null }
+  /** `have`: the turns that the phone already keeps, by `PhoneChat.revs`. They are left out of the answer. */
+  | { kind: "chat"; slug: string; after?: string | null; have?: string[] }
+  /** What a command wrote: `turn` is the `started` of its turn, `id` the one of the step. Answers `PhoneOutput`. */
+  | { kind: "step"; slug: string; turn: number; id: string }
+  /**
+   * One piece of a picture that an answer shows by its place on the computer, as a JPEG no wider than `width`, base64.
+   * Only from the folders whose files the phone may read. Answers `PhoneMockupPart`; `offset` is the `next` of the piece before.
+   */
+  | { kind: "picture"; slug: string; path: string; width: number; offset: number }
   | { kind: "say"; slug: string; text: string; files?: string[] }
   | { kind: "interrupt"; slug: string }
   /**
@@ -1513,6 +1521,8 @@ export interface PhoneMockup {
 }
 /** `next`: where the following piece begins; null: this was the last one. `size`: bytes of the whole page. */
 export interface PhoneMockupPart { data: string; next: number | null; size: number }
+/** The end of what a command wrote. `cut`: its beginning stayed on the computer. */
+export interface PhoneOutput { text: string; cut: boolean }
 
 export interface PhoneSession extends RemoteSession {
   title: string;
@@ -1546,7 +1556,8 @@ export interface PhoneAsk {
   /** The agent can be allowed the same thing from now on: what exactly, in words to show before that is chosen. */
   always?: string;
   /** Questions with ready answers; empty for a yes or no. */
-  questions: { question: string; header: string; options: string[]; multi: boolean }[];
+  /** `details`: what the agent says about each option, in the same order; empty where it says nothing. */
+  questions: { question: string; header: string; options: string[]; details?: string[]; multi: boolean }[];
 }
 
 export interface PhoneModel {
@@ -1577,8 +1588,8 @@ export interface PhoneTalk {
 
 export type PhoneBlock =
   | { kind: "text"; text: string }
-  /** `ms`: how long a command took. */
-  | { kind: "step"; name: string; detail: string; command?: boolean; state?: "running" | "done" | "failed"; ms?: number }
+  /** `ms`: how long a command took. `state` of a step that is no command: only "failed". `id`: the command wrote something, which `step` gives. */
+  | { kind: "step"; name: string; detail: string; command?: boolean; state?: "running" | "done" | "failed"; ms?: number; id?: string }
   /** A message between two sessions. `who`: the other one; empty when its name is not known. */
   | { kind: "peer"; sent: boolean; who: string; text: string };
 
@@ -1590,7 +1601,15 @@ export interface PhoneTurn {
   started: number;
   ended: number;
   blocks: PhoneBlock[];
-  files: { path: string; added: number; removed: number; lines: string[] }[];
+  files: {
+    path: string; added: number; removed: number; lines: string[];
+    /** Where each changed part begins: in `lines`, and in the file before and after. */
+    parts?: { from: number; old: number; new: number }[];
+  }[];
+  /** The steps that the agent works by, as it last wrote them. */
+  plan?: { text: string; status: "pending" | "running" | "done" }[];
+  /** The sub-agents that it started. */
+  helpers?: PhoneHelper[];
 }
 
 export type PhoneChat =
@@ -1610,6 +1629,8 @@ export type PhoneChat =
       /** "ask" | "edits" | "auto" | "yolo": how Desk starts this agent. */
       permission: string;
       turns: PhoneTurn[];
+      /** One for each turn, in order, when the phone asked with `have`; `turns` then has only the ones it lacks. */
+      revs?: string[];
       /** The conversation runs in the window of Desk, not in a terminal: `answer`, `models` and `setModel` work. */
       window?: boolean;
       pending?: PhoneAsk | null;
@@ -1620,6 +1641,10 @@ export type PhoneChat =
       /** How much of the agent's context is used, in percent; null: not known yet. */
       context?: number | null;
       error?: string | null;
+      /** The account has nothing left. */
+      errorKind?: "limit";
+      /** What this Desk can do here that an older one cannot. */
+      can?: "picture"[];
     };
 
 export interface PhoneChoices {

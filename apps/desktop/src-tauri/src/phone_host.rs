@@ -31,13 +31,17 @@ pub(crate) fn run(app: &AppHandle, action: Action) -> Result<Value, String> {
             return Err("not a file from this phone".into());
         }
     }
+    if let Action::Chat { slug, after, have } = &action {
+        let mut read = if action.in_window() { phone_window::ask(app, &json!(action), WRITE)? } else { chat(app, slug, after.as_deref(), false)? };
+        phone::only_new(&mut read, have.as_ref());
+        return Ok(read);
+    }
     if action.in_window() {
         return Ok(phone_window::ask(app, &with_pictures(&action)?, WRITE)?);
     }
     match action {
         Action::Computer => Ok(computer(app)),
         Action::Overview => Ok(overview(app)),
-        Action::Chat { slug, after } => chat(app, &slug, after.as_deref(), false),
         Action::Say { .. } | Action::Interrupt { .. } => {
             // A tile that shows the chat has a conversation of its own, apart from its terminal: the phone writes
             // where the owner looks. No answer is an error, never a second delivery to the terminal.
@@ -51,6 +55,23 @@ pub(crate) fn run(app: &AppHandle, action: Action) -> Result<Value, String> {
                 _ => {}
             }
             done()
+        }
+        Action::Step { ref slug, turn, ref id } => {
+            // As `chat`: the window has it, or the terminal.
+            if let Some(found) = in_window(phone_window::ask(app, &json!(action), READ), false)? {
+                return Ok(found);
+            }
+            let state = app.state::<App>();
+            let talk = mirror::conversation(state.sessions.chat_tmux()?, &state.hooks.state_dir, slug, None, CHAT_BYTES)?;
+            Ok(phone::output(&talk.past.unwrap_or_default(), turn, id))
+        }
+        Action::Picture { slug, path, width, offset } => {
+            let place = in_session(&path, &slug, &crate::build_remote_sessions(app)).ok_or_else(phone::picture::missing)?;
+            let mut open = folders(app);
+            // What the phone itself sent.
+            open.push(uploads());
+            let real = phone::allowed_path(&place, &open, &env::home()).map_err(|_| phone::picture::missing())?;
+            phone::picture::piece(&real, width, offset)
         }
         Action::Key { slug, key } => {
             app.state::<App>().sessions.chat_tmux()?.send_key(&slug, &key)?;
@@ -133,6 +154,16 @@ fn done() -> Result<Value, String> {
 
 fn uploads() -> PathBuf {
     env::support_dir().join("phone-files")
+}
+
+/// The place that an answer names; a short one begins in the folder of its session. Whether the phone may read it is
+/// decided later, for the result.
+fn in_session(path: &str, slug: &str, sessions: &[crate::remote::RemoteSession]) -> Option<String> {
+    if Path::new(path).is_absolute() {
+        return Some(path.into());
+    }
+    let folder = &sessions.iter().find(|s| s.slug == slug)?.path;
+    Path::new(folder).join(path).into_os_string().into_string().ok()
 }
 
 /// Projects that Desk knows and the folders of open sessions.
@@ -498,7 +529,7 @@ fn in_window(answer: Result<Value, phone_window::Miss>, sure: bool) -> Result<Op
 }
 
 fn chat(app: &AppHandle, slug: &str, after: Option<&str>, sure: bool) -> Result<Value, String> {
-    let ask = json!(Action::Chat { slug: slug.into(), after: after.map(Into::into) });
+    let ask = json!(Action::Chat { slug: slug.into(), after: after.map(Into::into), have: None });
     if let Some(chat) = in_window(phone_window::ask(app, &ask, if sure { WRITE } else { READ }), sure)? {
         return Ok(chat);
     }
@@ -522,6 +553,7 @@ fn chat(app: &AppHandle, slug: &str, after: Option<&str>, sure: bool) -> Result<
         "model": model.or(talk.model),
         "effort": effort.or(talk.effort),
         "turns": turns,
+        "can": ["picture"],
     }))
 }
 
@@ -560,7 +592,7 @@ fn listed(sessions: &Value, talks: &Value, bots: &Value) -> Value {
 }
 
 pub(crate) fn conversation(app: &AppHandle, id: &str) -> Result<Value, String> {
-    let ask = Action::Chat { slug: id.into(), after: None };
+    let ask = Action::Chat { slug: id.into(), after: None, have: None };
     ask.check()?;
     if ["talk:", "bot:", "team:", "dot:"].iter().any(|kind| id.starts_with(kind)) {
         // Only the window has these.
@@ -698,6 +730,18 @@ mod tests {
         let states = |window: &Value| chat_states(vec![session("term"), session("chat")], window).into_iter().map(|s| s.state.unwrap()).collect::<Vec<_>>();
         assert_eq!(states(&window), ["idle", "working"]);
         assert_eq!(states(&json!([])), ["idle", "idle"]);
+    }
+
+    #[test]
+    fn a_short_place_begins_in_the_folder_of_its_session() {
+        let sessions = [crate::remote::RemoteSession {
+            slug: "a".into(), path: "/p/shop".into(), agent: "claude".into(), instance: 1, state: None, branch: None, last_active_ts: None,
+        }];
+        assert_eq!(in_session("shots/a.png", "a", &sessions).map(PathBuf::from), Some(Path::new("/p/shop").join("shots/a.png")));
+        // A conversation without a terminal has no folder here.
+        assert_eq!(in_session("shots/a.png", "talk:1", &sessions), None);
+        #[cfg(unix)]
+        assert_eq!(in_session("/tmp/a.png", "talk:1", &sessions).as_deref(), Some("/tmp/a.png"));
     }
 
     #[test]

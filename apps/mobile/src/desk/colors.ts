@@ -16,6 +16,10 @@ const OBSIDIAN = {
   /** An empty part of a meter; what the user wrote; the field for writing. */
   track: '#1E1E22', mine: '#1E1E22', field: '#1E1E22',
   scrim: 'rgba(0,0,0,0.55)',
+  /** The surfaces of a conversation, which has no frames: the page, a card, a thing inside of it, a second button; what the user wrote. */
+  p0: '#17171A', p1: '#242428', p2: '#2E2E32', p3: '#3D3D41', said: '#404653',
+  /** Green, red and the accent as small letters on those surfaces. */
+  plusText: '#8ECBAE', minusText: '#E4A2A0', accentText: '#AFBDD3',
 };
 
 const PAPER: typeof OBSIDIAN = {
@@ -30,6 +34,8 @@ const PAPER: typeof OBSIDIAN = {
   minus: '#C53030', minusTint: 'rgba(197,48,48,0.13)', minusEdge: 'rgba(197,48,48,0.32)',
   track: '#E2E2E6', mine: '#FFFFFF', field: '#FFFFFF',
   scrim: 'rgba(17,17,19,0.35)',
+  p0: '#FFFFFF', p1: '#F3F3F3', p2: '#E7E7E7', p3: '#DBDBDC', said: '#E0E5EF',
+  plusText: '#255C41', minusText: '#862526', accentText: '#2E426B',
 };
 
 export const LOOKS: Record<LookId, typeof OBSIDIAN> = { obsidian: OBSIDIAN, light: PAPER };

@@ -145,9 +145,9 @@ const pl = {
   view: 'Widok', chat: 'Czat', fileChangesNote: 'Co agent zmienił w plikach', startedIn: (where: string) => `Start w ${where}`, orOwn: 'Możesz też napisać własną odpowiedź poniżej.', allowCommand: 'Zezwolić na polecenie?', alwaysAllow: 'Zawsze',
   live: 'Rozmowa na żywo', permissions: 'Uprawnienia agenta', permissionOf: (name: string) => `Uprawnienia: ${name}`,
   permissionNotes: { ask: 'Agent pyta przed każdą zmianą pliku i poleceniem.', read: 'Agent czyta i planuje, niczego nie zmienia.', yolo: 'Domyślnie. Zmienia pliki i uruchamia polecenia bez pytania.' }, permissionDone: (name: string) => `Uprawnienia: ${name}`,
-  queueTitle: 'Kiedy agent ma to dostać?', fixMessage: 'Popraw wiadomość', unqueue: 'Usuń z kolejki',
+  queueTitle: 'Kiedy agent to dostanie', fixMessage: 'Popraw wiadomość', unqueue: 'Usuń z kolejki',
   queue: { now: 'Odpowiedz teraz', during: 'W trakcie', after: 'Po skończeniu', later: 'Na później' },
-  queueNotes: { now: 'Osobna odpowiedź obok. Agent pracuje dalej bez przerwy.', during: 'Agent dostanie to, jak tylko będzie mógł: Claude przy następnym kroku, inni po skończeniu obecnej pracy.', after: 'Agent weźmie to, gdy skończy obecną pracę.', later: 'Zapisz. Wyślesz, kiedy zechcesz.' },
+  queueNotes: { now: 'Odpowiedź obok, praca idzie dalej.', during: 'Claude przeczyta przy następnym kroku, inni po skończeniu pracy.', after: 'Wyśle się samo, gdy agent skończy.', later: 'Czeka, aż wyślesz ręcznie.' },
   besideAnswering: 'Odpowiada obok…', besideFailed: 'Nie udało się odpowiedzieć.', contextUsed: (n: number) => `Kontekst: ${n}% zajęte`,
   mockups: { none: 'Nie ma jeszcze makiet', noneText: 'Tu zobaczysz ekrany, które agenci zaproponują przed budową.', all: 'Wszystkie', open: 'Do oceny', changes: 'Do poprawy', accepted: 'Zaakceptowane', acceptedOne: 'Zaakceptowana', done: 'Wszystko ocenione', nothing: 'Nic tu nie ma.', version: (n: number) => `wersja ${n}`, versionTab: (n: number) => `Wersja ${n}`, newest: 'najnowsza', zoom: 'Rozsuń palcami, żeby powiększyć.', waits: 'Agent czeka z budową na Twoją decyzję.', mayBuild: 'Agent może budować według tej wersji.', accept: 'Akceptuję', fix: 'Do poprawy', undo: 'Cofnij decyzję', what: 'Co poprawić?', hint: 'Napisz agentowi, co ma zmienić.', saveNote: 'Zapisz uwagę', openChat: 'Otwórz rozmowę z agentem', old: 'To starsza wersja. Oceniasz najnowszą.', failed: 'Nie udało się pokazać makiety.', large: 'Ta makieta jest za duża na telefon. Otwórz ją na komputerze.' },
   onlyComputer: 'Tylko na komputerze', onlyComputerNote: 'Te ekrany otworzysz z telefonu przez ekran komputera.', computerScreens: ['Przeglądarka agenta', 'Workflow', 'Automatyzacje', 'Skille i MCP', 'Serwery i połączenia', 'Docker i kontenery'],
@@ -158,6 +158,27 @@ const pl = {
   startWith: (owner: string) => (owner ? `Od czego zaczynamy, ${owner}?` : 'Od czego zaczynamy?'), starters: ['Ułóż plan pracy', 'Zaproponuj testy'],
   stepCount: (n: number) => (n === 1 ? '1 krok' : `${n} ${few(n) ? 'kroki' : 'kroków'}`), commandStates: { running: 'trwa', done: 'gotowe', failed: 'błąd' } as Record<'running' | 'done' | 'failed', string>,
   sameTerminal: 'Ten sam widok co „Terminal” na komputerze', upTo40: 'Do 40 MB', copyToPhoneNote: 'To, co skopiowano na komputerze', keyboard: 'Klawiatura', fromScratch: 'Od zera', persona: 'Instrukcje (Persona)', allModels: 'Wszystkie modele',
+
+  /** The screen of a conversation. */
+  conv: {
+    writeTo: (who: string) => `Napisz do ${who}`, write: 'Napisz', ownAnswer: 'Albo napisz własną', stop: 'Zatrzymaj', toEnd: 'Na dół', switchTo: 'Przełącz sesję',
+    quote: 'Cytuj', dropQuote: 'Usuń cytat', copyLabel: (what: string) => `Kopiuj: ${what}`, code: 'Kod',
+    steps: 'Kroki pracy', since: (time: string) => `od ${time}`, level: (effort: string) => `poziom ${effort}`, errors: (n: number) => (n === 1 ? '1 błąd' : `${n} ${few(n) ? 'błędy' : 'błędów'}`), failed: 'Błąd', stepsOf: (n: number) => `Pokaż kroki: ${n}`,
+    planStep: (n: number, all: number) => `krok ${n} z ${all}`, plan: 'Plan', helpers: 'Podsesje', planStates: { pending: 'czeka', running: 'w toku', done: 'gotowe', failed: 'błąd' } as Record<'pending' | 'running' | 'done' | 'failed', string>,
+    did: {
+      read: (n: number, name: string) => (n === 1 ? `przeczytał ${name || 'plik'}` : `przeczytał ${n} ${plural(n)}`), search: (n: number) => (n === 1 ? 'szukał 1 raz' : `szukał ${n} razy`), edit: (n: number, name: string) => (n === 1 ? `zmienił ${name || 'plik'}` : `zmieniał pliki ${n} razy`),
+      web: (n: number) => (n === 1 ? 'szukał w internecie' : `szukał w internecie ${n} razy`), task: (n: number) => (n === 1 ? 'zlecił pracę podsesji' : `zlecił pracę ${n} podsesjom`), plan: () => 'zaktualizował plan',
+    } as Record<'read' | 'search' | 'edit' | 'web' | 'task' | 'plan', (n: number, name: string) => string>,
+    doing: { read: 'Czyta', search: 'Szuka', edit: 'Zmienia', web: 'Szuka w internecie', task: 'Zleca pracę podsesji', plan: 'Układa plan', shell: 'Uruchamia', other: 'Pracuje', text: 'Pisze odpowiedź', none: 'Myśli' },
+    options: 'Dodaj i opcje', optionsLabel: 'Dodaj i opcje: model, zgody, rozmowa głosem', photo: 'Zdjęcie', camera: 'Aparat', file: 'Plik', voice: 'Rozmowa', thinking: (effort: string) => `Poziom myślenia: ${effort}`,
+    botAlone: 'Kiedy bot pracuje sam', branch: (name: string) => `gałąź ${name}`, context: (n: number) => `Kontekst zajęty w ${n}%`, tip: 'W polu pisania @ wskazuje plik, a / otwiera polecenia.', resize: 'Zmień wysokość', uploading: 'wysyła się',
+    allowAlways: 'Zawsze zezwalaj', allowedAt: (time: string, what: string) => `Zezwolono o ${time}: ${what}`, rejectedAt: (time: string, what: string) => `Odrzucono o ${time}: ${what}`,
+    changed: (n: number) => (n === 1 ? 'Zmieniony 1 plik' : few(n) ? `Zmienione ${n} pliki` : `Zmienionych ${n} plików`), seeChanges: 'Zobacz zmiany', changesIn: (n: number) => (n === 1 ? 'Zmiany w 1 pliku' : `Zmiany w ${n} plikach`), total: 'Razem',
+    limitBack: (who: string, time: string) => `Limit ${who} wróci ${time}`, limit: (who: string) => `Skończył się limit ${who}`, at: (time: string) => `o ${time}`, limitNote: (left: string) => `Za ${left}. To, co zrobione, zostaje.`, limitStays: 'To, co zrobione, zostaje.',
+    retry: 'Ponów', goOn: 'Kontynuuj', otherModel: 'Zmień model', mockupWaits: 'Makieta czeka na decyzję', pictureThere: 'Obraz jest na komputerze', showPicture: 'Dotknij, żeby pokazać obraz', picture: 'Obraz',
+    pinch: 'Rozsuń palce, żeby powiększyć', share: 'Zapisz lub udostępnij', shareFailed: 'Nie udało się otworzyć udostępniania.', enlarge: 'Powiększ obraz', pictureBroken: 'Nie udało się pokazać obrazu.',
+    copyOutput: 'Kopiuj wynik', output: 'Wynik', noOutput: 'Tego wyniku nie ma już na komputerze.', outputCut: 'Pokazujemy tylko koniec wyniku.',
+  },
 
   privacy: 'Prywatność', policy: 'Polityka prywatności', policyNote: 'Otwiera się w przeglądarce', policyFailed: 'Nie udało się otworzyć przeglądarki.',
   demo: {
@@ -327,9 +348,9 @@ const en: Words = {
   view: 'View', chat: 'Chat', fileChangesNote: 'What the agent changed in files', startedIn: (where) => `Started in ${where}`, orOwn: 'You can also write your own answer below.', allowCommand: 'Allow this command?', alwaysAllow: 'Always',
   live: 'Live talk', permissions: 'Permissions of the agent', permissionOf: (name) => `Permissions: ${name}`,
   permissionNotes: { ask: 'The agent asks before each file change and command.', read: 'The agent reads and plans, and changes nothing.', yolo: 'Default. Changes files and runs commands without asking.' }, permissionDone: (name) => `Permissions: ${name}`,
-  queueTitle: 'When should the agent get it?', fixMessage: 'Edit the message', unqueue: 'Remove from the queue',
+  queueTitle: 'When the agent gets it', fixMessage: 'Edit the message', unqueue: 'Remove from the queue',
   queue: { now: 'Answer now', during: 'During work', after: 'When done', later: 'For later' },
-  queueNotes: { now: 'A separate answer beside. The agent works on without a break.', during: 'The agent gets it as soon as it can: Claude at the next step, others after the present work.', after: 'The agent takes it when it is done with the present work.', later: 'Keep it. You send it when you want.' },
+  queueNotes: { now: 'An answer beside, the work goes on.', during: 'Claude reads it at the next step, others when they are done.', after: 'Sent by itself when the agent is done.', later: 'Waits until you send it yourself.' },
   besideAnswering: 'Answering beside…', besideFailed: 'The answer failed.', contextUsed: (n) => `Context: ${n}% used`,
   mockups: { none: 'No mockups yet', noneText: 'Here you will see the screens that agents propose before they build.', all: 'All', open: 'To review', changes: 'To fix', accepted: 'Accepted', acceptedOne: 'Accepted', done: 'All reviewed', nothing: 'Nothing here.', version: (n) => `version ${n}`, versionTab: (n) => `Version ${n}`, newest: 'newest', zoom: 'Spread your fingers to zoom in.', waits: 'The agent waits for your decision before it builds.', mayBuild: 'The agent may build after this version.', accept: 'Accept', fix: 'To fix', undo: 'Take back', what: 'What should be fixed?', hint: 'Tell the agent what to change.', saveNote: 'Save the note', openChat: 'Open the chat with the agent', old: 'This is an older version. You review the newest.', failed: 'The mockup could not be shown.', large: 'This mockup is too large for the phone. Open it on the computer.' },
   onlyComputer: 'Only on the computer', onlyComputerNote: 'Open these screens from the phone through the screen of the computer.', computerScreens: ['Agent browser', 'Workflow', 'Automations', 'Skills and MCP', 'Servers and connections', 'Docker and containers'],
@@ -340,6 +361,26 @@ const en: Words = {
   startWith: (owner) => (owner ? `Where do we start, ${owner}?` : 'Where do we start?'), starters: ['Make a work plan', 'Suggest tests'],
   stepCount: (n) => (n === 1 ? '1 step' : `${n} steps`), commandStates: { running: 'running', done: 'done', failed: 'failed' },
   sameTerminal: 'The same view as “Terminal” on the computer', upTo40: 'Up to 40 MB', copyToPhoneNote: 'What was copied on the computer', keyboard: 'Keyboard', fromScratch: 'From scratch', persona: 'Instructions (Persona)', allModels: 'All models',
+
+  conv: {
+    writeTo: (who) => `Message ${who}`, write: 'Message', ownAnswer: 'Or write your own', stop: 'Stop', toEnd: 'To the bottom', switchTo: 'Switch session',
+    quote: 'Quote', dropQuote: 'Remove the quote', copyLabel: (what) => `Copy: ${what}`, code: 'Code',
+    steps: 'Work steps', since: (time) => `since ${time}`, level: (effort) => `${effort} level`, errors: (n) => (n === 1 ? '1 error' : `${n} errors`), failed: 'Failed', stepsOf: (n) => `Show the steps: ${n}`,
+    planStep: (n, all) => `step ${n} of ${all}`, plan: 'Plan', helpers: 'Sub-agents', planStates: { pending: 'waiting', running: 'in progress', done: 'done', failed: 'failed' },
+    did: {
+      read: (n, name) => (n === 1 ? `read ${name || 'a file'}` : `read ${n} files`), search: (n) => (n === 1 ? 'searched once' : `searched ${n} times`), edit: (n, name) => (n === 1 ? `changed ${name || 'a file'}` : `changed files ${n} times`),
+      web: (n) => (n === 1 ? 'searched the web' : `searched the web ${n} times`), task: (n) => (n === 1 ? 'gave work to a sub-agent' : `gave work to ${n} sub-agents`), plan: () => 'updated the plan',
+    },
+    doing: { read: 'Reading', search: 'Searching', edit: 'Changing', web: 'Searching the web', task: 'Giving work to a sub-agent', plan: 'Making a plan', shell: 'Running', other: 'Working', text: 'Writing the answer', none: 'Thinking' },
+    options: 'Add and options', optionsLabel: 'Add and options: model, permissions, voice call', photo: 'Photo', camera: 'Camera', file: 'File', voice: 'Voice', thinking: (effort) => `Thinking level: ${effort}`,
+    botAlone: 'When the bot works by itself', branch: (name) => `branch ${name}`, context: (n) => `Context ${n}% full`, tip: 'In the message field @ picks a file and / opens commands.', resize: 'Change the height', uploading: 'uploading',
+    allowAlways: 'Always allow', allowedAt: (time, what) => `Allowed at ${time}: ${what}`, rejectedAt: (time, what) => `Rejected at ${time}: ${what}`,
+    changed: (n) => (n === 1 ? '1 file changed' : `${n} files changed`), seeChanges: 'See the changes', changesIn: (n) => (n === 1 ? 'Changes in 1 file' : `Changes in ${n} files`), total: 'Total',
+    limitBack: (who, time) => `${who} limit is back ${time}`, limit: (who) => `${who} limit reached`, at: (time) => `at ${time}`, limitNote: (left) => `In ${left}. What is done stays.`, limitStays: 'What is done stays.',
+    retry: 'Retry', goOn: 'Continue', otherModel: 'Change the model', mockupWaits: 'Mockup waits for a decision', pictureThere: 'The picture is on the computer', showPicture: 'Tap to show the picture', picture: 'Picture',
+    pinch: 'Pinch to zoom', share: 'Save or share', shareFailed: 'Sharing could not be opened.', enlarge: 'Enlarge the picture', pictureBroken: 'The picture could not be shown.',
+    copyOutput: 'Copy output', output: 'Output', noOutput: 'This output is no longer on the computer.', outputCut: 'Only the end of the output is shown.',
+  },
 
   privacy: 'Privacy', policy: 'Privacy policy', policyNote: 'Opens in the browser', policyFailed: 'The browser could not be opened.',
   demo: {

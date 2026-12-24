@@ -161,7 +161,7 @@ const LIMIT_ERROR_PATTERNS = [
   "resets",
 ];
 
-function isLimitErrorMessage(msg: string | null | undefined): boolean {
+export function isLimitErrorMessage(msg: string | null | undefined): boolean {
   if (!msg) return false;
   const lower = msg.toLowerCase();
   return LIMIT_ERROR_PATTERNS.some((p) => lower.includes(p));

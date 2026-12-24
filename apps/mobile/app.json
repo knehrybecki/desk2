@@ -13,6 +13,7 @@
           "NSCameraUsageDescription": "Desk uses the camera to scan the QR code on your computer and to take photos for the agent.",
           "NSFaceIDUsageDescription": "Desk checks that it is you before it answers an agent's request or unlocks the computer.",
           "NSMicrophoneUsageDescription": "Desk uses the microphone for voice calls with the agent.",
+          "NSPhotoLibraryAddUsageDescription": "Desk saves pictures from your conversations when you ask for it.",
           "NSPhotoLibraryUsageDescription": "Desk lets you choose photos to send to the agent.",
           "NSSpeechRecognitionUsageDescription": "Desk recognizes your speech during a call with the agent."
         }
@@ -22,6 +23,7 @@
           "NSCameraUsageDescription": "Desk używa aparatu do zeskanowania kodu QR z komputera i do zdjęć dla agenta.",
           "NSFaceIDUsageDescription": "Desk sprawdza, że to Ty, zanim odpowie agentowi na prośbę o zgodę albo odblokuje komputer.",
           "NSMicrophoneUsageDescription": "Desk używa mikrofonu do rozmów głosowych z agentem.",
+          "NSPhotoLibraryAddUsageDescription": "Desk zapisuje obrazy z Twoich rozmów, gdy o to poprosisz.",
           "NSPhotoLibraryUsageDescription": "Desk pozwala wybrać zdjęcia, które chcesz wysłać agentowi.",
           "NSSpeechRecognitionUsageDescription": "Desk rozpoznaje Twoją mowę podczas rozmowy z agentem."
         }
@@ -35,6 +37,7 @@
           "pl",
           "en"
         ],
+        "NSPhotoLibraryAddUsageDescription": "Desk saves pictures from your conversations when you ask for it.",
         "UIBackgroundModes": [
           "remote-notification",
           "voip"

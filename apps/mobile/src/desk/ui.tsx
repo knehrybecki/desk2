@@ -35,11 +35,11 @@ function useLoop(on: boolean, duration: number, back?: boolean): Animated.Value 
   return value;
 }
 
-export function Spinner({ size = 18 }: { size?: number }) {
+export function Spinner({ size = 18, color }: { size?: number; color?: string }) {
   const turn = useLoop(true, 1100);
   return (
     <Animated.View style={{ width: size, height: size, transform: [{ rotate: turn.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '360deg'] }) }] }}>
-      <Icon d={ICON.spin} size={size} color={C.waiting} />
+      <Icon d={ICON.spin} size={size} color={color ?? C.waiting} />
     </Animated.View>
   );
 }
@@ -288,11 +288,11 @@ export function Link({ label, onPress }: { label: string; onPress: () => void })
   return <Pressable accessibilityRole="button" hitSlop={12} onPress={onPress}><T look="sm" muted style={MEDIUM}>{label}</T></Pressable>;
 }
 
-/** The page under the status bar. `bottom` keeps the system bar free where there is no bar of tabs. */
-export function Page({ children, bottom, color }: { children: ReactNode; bottom?: boolean; color?: string }) {
+/** The page under the status bar. `bottom` keeps the system bar free where there is no bar of tabs. `edge`: behind both system bars. */
+export function Page({ children, bottom, color, edge }: { children: ReactNode; bottom?: boolean; color?: string; edge?: string }) {
   const insets = useSafeAreaInsets();
   return (
-    <View style={{ flex: 1, backgroundColor: C.bg }}>
+    <View style={{ flex: 1, backgroundColor: edge ?? C.bg }}>
       <View style={{ height: insets.top }} />
       <View style={{ flex: 1, backgroundColor: color ?? C.bg, paddingLeft: insets.left, paddingRight: insets.right }}>{children}</View>
       {bottom ? <View style={{ height: insets.bottom }} /> : null}

@@ -5,7 +5,11 @@ export const MAX_UPLOAD = 40 * 1024 * 1024;
 /** With base64 and JSON around it this stays well under the 1 MiB of one request. */
 const PIECE = 480 * 1024;
 
-export interface PhoneFileSource { name: string; size: number; read: (length: number) => Promise<Uint8Array>; close: () => void }
+export interface PhoneFileSource {
+  name: string; size: number; read: (length: number) => Promise<Uint8Array>; close: () => void;
+  /** Where the picture lies on the phone, to show it small; missing: not a picture. */
+  image?: string;
+}
 
 /** Sends a file piece by piece and returns where it is on the computer. */
 export async function upload(act: <R>(action: PhoneAction) => Promise<R>, id: string, file: PhoneFileSource): Promise<string> {
