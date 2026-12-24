@@ -5,6 +5,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+- Phone: "Accounts and limits" shows every account of that screen on the computer, with every limit: the 5-hour and weekly window, the limit of one model and both groups of models of Antigravity. An account without a reading says why, old numbers say from when they are, and a lost connection no longer looks like having no limits. Before, the computer left out accounts without a reading, and since 2.0.11 also the limits of single models and one group of Antigravity. Needs the new phone app and the new Desk; an older one of either still works and shows what it showed before.
+
 ## [2.0.11] - 2026-12-24
 
 ### Changed

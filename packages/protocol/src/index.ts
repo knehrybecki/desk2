@@ -1717,11 +1717,30 @@ export interface PhoneBotChoices {
   templates: { id: string; note: string; form: PhoneBotForm }[];
 }
 
+export interface PhoneUsageWindow {
+  label: string;
+  usedPercent: number;
+  /** Unix seconds */
+  resetsAt: number;
+  /** Set when the limit is one group of models' only. */
+  group?: string;
+}
+
+/** One account of the screen "Accounts and limits". What is optional is missing from an older Desk. */
 export interface PhoneUsage {
   agent: string;
   account: string;
   name: string | null;
-  windows: { label: string; usedPercent: number; resetsAt: number }[];
+  /** The limits that decide whether the account can work, all that an older phone shows. Empty without a reading. */
+  windows: PhoneUsageWindow[];
+  /** Every limit, also of single models and groups of models. */
+  all?: PhoneUsageWindow[];
+  /** When the numbers were read, Unix seconds. */
+  checkedAt?: number;
+  /** Why there is no current reading. */
+  problem?: AccountUsageProblem;
+  /** An account with an API key: its provider gives no limit. */
+  api?: boolean;
 }
 
 export interface PhoneScreen {

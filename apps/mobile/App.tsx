@@ -1097,7 +1097,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
           listed={on && !waiting.length ? asking : 0} onList={() => go('notifications')}
           w={w} locale={locale} now={now} greeting={greeting(new Date(now), overview?.owner ?? '', w)} online={on} loading={sessions === null} message={homeError ?? silent} banner={banner}
           note={online === false ? (last?.seen ? w.lastKnown(when(last.seen)) : '') : sessions ? w.nowRuns(rows.filter((r) => r.group === 'working').length, asking) : ''}
-          waits={on ? waiting : NONE} busy={approvals.answering || deciding} onAllow={(x) => onWaitAnswer(x, true)} onReject={(x) => onWaitAnswer(x, false)} onWait={onWait} places={placed} talks={talked} usage={usage ?? NONE} toReview={toReview}
+          waits={on ? waiting : NONE} busy={approvals.answering || deciding} onAllow={(x) => onWaitAnswer(x, true)} onReject={(x) => onWaitAnswer(x, false)} onWait={onWait} places={placed} talks={talked} usage={usage ?? NONE} usageLost={usageError} toReview={toReview}
           onNew={() => setSheet({ k: 'new' })} onTalks={() => toTab('talks')} onTalk={(id) => openSession(id)} onVoice={() => openCall.current()} onOpen={(id) => openSession(id, agentOf(id))} onSessions={() => toTab('sessions')} onAccounts={() => open({ k: 'usage' })} onMockups={() => toTab('mockups')} onSearch={() => go('search')}
         />
       );

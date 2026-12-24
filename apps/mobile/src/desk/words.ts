@@ -65,7 +65,12 @@ const pl = {
   runNow: 'Uruchom teraz', botStarted: 'Bot zaczyna pracę',
 
   hours5: '5 godzin', week: 'Tydzień', resets: (when: string) => `odnowi się ${when}`, resetsIn: (when: string) => `odnowi się za ${when}`, noUsage: 'Nie ma jeszcze danych o zużyciu. Pojawią się, gdy agent popracuje.',
-  account: 'Konto główne',
+  account: 'Konto główne', noReading: 'brak odczytu', apiNoLimit: 'Dostawca nie podaje limitu dla klucza API.', asOf: (when: string) => `Stan z ${when}.`, claudeGpt: 'Claude i GPT',
+  usageProblems: {
+    signedOut: 'Konto nie jest zalogowane.', expired: 'Logowanie wygasło, Desk nie odczyta limitu.', unavailable: 'Nie udało się teraz odczytać limitu. Jeśli tak zostaje, zaloguj ponownie na komputerze.',
+    noReading: 'Brak odczytu. Pojawi się po pierwszej pracy w sesji; jeśli konto jest wylogowane, zaloguj je na komputerze.', notShared: 'Gemini CLI nie podaje limitu poza rozmową. Sprawdź /stats w sesji Gemini.',
+    noCli: 'Nie znaleziono programu tego agenta na komputerze.', oldCli: 'Zaktualizuj agy: ta wersja nie podaje limitu.',
+  } as Record<string, string>,
 
   control: 'Steruj ekranem', openScreen: 'Otwórz ekran komputera', on: 'Włączony', battery: (n: number) => `${n}% baterii`, charging: (n: number) => `${n}% baterii, ładuje się`,
   deskLocked: 'Desk jest zablokowany. Odblokuj go na komputerze, aby zobaczyć sesje i ekran.',
@@ -268,7 +273,12 @@ const en: Words = {
   runNow: 'Run now', botStarted: 'The bot is starting',
 
   hours5: '5 hours', week: 'Week', resets: (when) => `resets ${when}`, resetsIn: (when) => `resets in ${when}`, noUsage: 'No usage data yet. It appears once an agent has worked.',
-  account: 'Main account',
+  account: 'Main account', noReading: 'No reading', apiNoLimit: 'The provider gives no limit for an API key.', asOf: (when) => `As of ${when}.`, claudeGpt: 'Claude and GPT',
+  usageProblems: {
+    signedOut: 'The account is not signed in.', expired: 'The sign-in has expired, so Desk cannot read the limit.', unavailable: 'The limit could not be read now. If this stays, sign in again on the computer.',
+    noReading: 'No reading. It appears after the first work in a session; if the account is signed out, sign it in on the computer.', notShared: 'Gemini CLI gives no limit outside a conversation. Check /stats in a Gemini session.',
+    noCli: 'This agent\'s program was not found on the computer.', oldCli: 'Update agy: this version gives no limit.',
+  },
 
   control: 'Control the screen', openScreen: 'Open the screen of the computer', on: 'On', battery: (n) => `battery ${n}%`, charging: (n) => `battery ${n}%, charging`,
   deskLocked: 'Desk is locked. Unlock it on the computer to see sessions and the screen.',

@@ -694,15 +694,30 @@ pub(crate) fn start_in(app: &AppHandle, path: String, agent: String, task: Optio
 // ------------------------------------------------------------------ usage ----
 
 fn usage(app: &AppHandle) -> Value {
-    let (support, home) = (env::support_dir(), env::home());
-    let named = accounts::list(&support, &home);
-    let agents: Vec<String> = ["claude", "codex", "gemini", "agy"].map(String::from).into();
-    let rows: Vec<Value> = accounts::usage(&support, &home, &app.state::<App>().hooks.state_dir, &agents)
+    usage_in(&env::support_dir(), &env::home(), &app.state::<App>().hooks.state_dir)
+}
+
+/// The accounts and readings of the screen "Accounts and limits", also of an account without a reading.
+fn usage_in(support: &Path, home: &Path, state_dir: &Path) -> Value {
+    let agents: Vec<String> = accounts::AGENTS.map(String::from).into();
+    let mut reports = accounts::report(support, home, state_dir, &agents);
+    let rows: Vec<Value> = accounts::list(support, home)
         .into_iter()
-        .map(|u| {
-            let name = named.iter().find(|a| a.id == u.account_id && a.agent == u.agent).map(|a| a.name.clone());
-            // The phone names no model groups, so it gets the windows that decide.
-            json!({ "agent": u.agent, "account": u.account_id, "name": name, "windows": crate::usage::deciding(&u.windows) })
+        .map(|a| {
+            let read = reports.iter().position(|r| r.usage.account_id == a.id && r.usage.agent == a.agent).map(|i| reports.swap_remove(i));
+            let all = read.as_ref().map_or(&[][..], |r| &r.usage.windows);
+            // `windows` is all that an older phone reads, and it names no groups of models.
+            let mut row = json!({ "agent": a.agent, "account": a.id, "name": a.name, "windows": crate::usage::deciding(all), "all": all });
+            if a.api_provider.is_some() {
+                row["api"] = json!(true);
+            }
+            if let Some(at) = read.as_ref().and_then(|r| r.checked_at) {
+                row["checkedAt"] = json!(at);
+            }
+            if let Some(problem) = read.as_ref().and_then(|r| r.problem) {
+                row["problem"] = json!(problem);
+            }
+            row
         })
         .collect();
     json!({ "accounts": rows })
@@ -711,6 +726,46 @@ fn usage(app: &AppHandle) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_phone_gets_every_account_and_every_limit_of_the_accounts_screen() {
+        use crate::usage::fake;
+        let t = tempfile::tempdir().unwrap();
+        let (support, home, state) = (t.path().join("s"), t.path().join("h"), t.path().join("state"));
+        std::fs::create_dir_all(&support).unwrap();
+        fake::login(&home.join(".claude"));
+        let week = fake::clock() + 4 * 86_400;
+        fake::answer(Some(json!({
+            "five_hour": {"utilization": 3.0, "resets_at": fake::iso(week - 80 * 3600)},
+            "seven_day": {"utilization": 54.0, "resets_at": fake::iso(week)},
+            "limits": [{"kind": "weekly_scoped", "percent": 95, "resets_at": fake::iso(week), "scope": {"model": {"display_name": "Fable"}}}],
+        })));
+        let bucket = |window: &str, left: f64| json!({"window": window, "remaining_fraction": left, "reset_time": fake::iso(week)});
+        fake::AGY.set(Some(json!({"command": {"data": {"groups": [
+            {"name": "Gemini Models", "buckets": [bucket("5h", 0.4), bucket("weekly", 0.3)]},
+            {"name": "Claude and GPT models", "buckets": [bucket("5h", 1.0), bucket("weekly", 1.0)]},
+        ]}}})));
+        let got = usage_in(&support, &home, &state);
+        let row = |id: &str| got["accounts"].as_array().unwrap().iter().find(|r| r["account"] == id).unwrap_or_else(|| panic!("no {id} in {got}")).clone();
+        let windows = |r: &Value, key: &str| r[key].as_array().unwrap().iter()
+            .map(|w| format!("{} {} {}", w["group"].as_str().unwrap_or("-"), w["label"].as_str().unwrap(), w["usedPercent"].as_f64().unwrap().round()))
+            .collect::<Vec<_>>();
+
+        let ids: Vec<&str> = got["accounts"].as_array().unwrap().iter().map(|r| r["account"].as_str().unwrap()).collect();
+        assert_eq!(ids, accounts::list(&support, &home).iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), "the accounts and the order of the screen");
+
+        let claude = row("claude-default");
+        assert_eq!(windows(&claude, "all"), ["- 5h 3", "- 7d 54", "Fable 7d 95"]);
+        assert_eq!(windows(&claude, "windows"), ["- 5h 3", "- 7d 54"], "what an older phone shows and counts with");
+        assert!(claude["checkedAt"].is_u64() && claude.get("problem").is_none());
+
+        let agy = row("agy-default");
+        assert_eq!(windows(&agy, "all"), ["Gemini 5h 60", "Gemini 7d 70", "Claude and GPT 5h 0", "Claude and GPT 7d 0"]);
+        assert_eq!(windows(&agy, "windows"), ["Claude and GPT 5h 0", "Claude and GPT 7d 0"]);
+
+        let codex = row("codex-default");
+        assert_eq!((codex["problem"].as_str(), windows(&codex, "all").len(), windows(&codex, "windows").len()), (Some("noReading"), 0, 0));
+    }
 
     #[test]
     fn the_list_follows_the_window_and_loses_no_session() {

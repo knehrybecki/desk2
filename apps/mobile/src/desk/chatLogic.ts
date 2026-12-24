@@ -126,16 +126,28 @@ const LIMIT = /(?:usage|rate|session|weekly|daily|hour|plan|message|request|opus
 const OTHER = /context|kontekst|token limit|input length/i;
 const FULL = 99;
 
+/**
+ * The limits that decide whether an account can work: the general ones, or, without any, those of the group of models
+ * with the most room. A full limit of one model does not stop the account. As on the computer.
+ */
+export function deciding(windows: PhoneUsage['windows']): PhoneUsage['windows'] {
+  const general = windows.filter((v) => !v.group);
+  if (general.length) return general;
+  const peak = (group?: string) => Math.max(...windows.filter((v) => v.group === group).map((v) => v.usedPercent));
+  const freest = [...windows].sort((a, b) => peak(a.group) - peak(b.group))[0];
+  return windows.filter((v) => v.group === freest?.group);
+}
+
 /** The error of an answer as a used up limit of the account; null: something else went wrong. The computer says which it is (`errorKind`), an older one does not. */
 export function limitOf(chat: { error?: string | null; errorKind?: string } | null, agent: string, accounts: PhoneUsage[] | null, now: number): Limit | null {
   const error = chat?.error;
   if (!error || (chat.errorKind !== 'limit' && (!LIMIT.test(error) || OTHER.test(error)))) return null;
   const mine = (accounts ?? []).filter((a) => a.agent === agent && a.windows.length);
-  const used = (a: PhoneUsage) => a.windows.filter((v) => v.usedPercent >= FULL && v.resetsAt * 1000 > now);
+  const used = (a: PhoneUsage) => deciding(a.windows).filter((v) => v.usedPercent >= FULL && v.resetsAt * 1000 > now);
   const full = mine.filter((a) => used(a).length);
   const account = full.length === 1 ? full[0] : !full.length && mine.length === 1 ? mine[0] : null;
   const until = account ? Math.max(0, ...used(account).map((v) => v.resetsAt * 1000)) : 0;
-  return { agent, windows: account?.windows ?? [], ...(until && { until }) };
+  return { agent, windows: account ? deciding(account.windows) : [], ...(until && { until }) };
 }
 
 /** "o 18:40", or with the day when it is not today. */
