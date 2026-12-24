@@ -29,6 +29,7 @@ mod persistent_tools;
 pub mod claude_import;
 pub mod claude_projects;
 mod admin;
+pub mod cloud;
 pub mod coffee;
 pub mod context_open;
 pub mod conversations;
