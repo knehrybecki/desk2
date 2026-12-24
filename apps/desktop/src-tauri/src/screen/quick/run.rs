@@ -6,6 +6,7 @@ use super::{
     judge::{self, Choice, Intent, MenuItem, Refusal, Seen, Value, View, Way},
     tree::{self, Held, Tree},
     volume::Sound,
+    windows::{self, Put, Side},
 };
 use crate::screen::{ax::Node, frame::Rect};
 use core_foundation::{base::TCFType, boolean::CFBoolean, string::CFString};
@@ -106,6 +107,9 @@ pub struct Plan {
     target: Option<usize>,
     tree: Option<Tree>,
     app: Option<PathBuf>,
+    /// Which applications go to which half, and of what.
+    pub sides: Vec<Put>,
+    pub area: Option<Rect>,
 }
 pub enum Found {
     Plan(Box<Plan>),
@@ -138,7 +142,30 @@ const BACK: &[&str] = &["wstecz", "back"];
 const FORWARD: &[&str] = &["do przodu", "dalej", "forward"];
 
 fn plan(intent: &Intent, label: String) -> Plan {
-    Plan { intent: intent.clone(), label, risk: None,at: None, window: String::new(), target: None, tree: None, app: None }
+    let (target, tree, app, at, area) = (None, None, None, None, None);
+    Plan { intent: intent.clone(), label, risk: None, at, window: String::new(), target, tree, app, sides: vec![], area }
+}
+fn sides(left: Option<&str>, right: Option<&str>) -> Option<Vec<Put>> {
+    let mut sides = Vec::new();
+    for (side, said) in [(Side::Left, left), (Side::Right, right)] {
+        let Some(said) = said else { continue };
+        let app = apps::find(said)?;
+        let name = app.file_stem()?.to_string_lossy().into_owned();
+        sides.push(Put { side, app, name });
+    }
+    // One application cannot take both halves.
+    let twice = sides.len() == 2 && sides[0].app == sides[1].app;
+    (!sides.is_empty() && !twice).then_some(sides)
+}
+fn placed(sides: &[Put]) -> String {
+    let said: Vec<String> = sides
+        .iter()
+        .map(|one| match one.side {
+            Side::Left => tr!(format!("{} po lewej", one.name), format!("{} on the left", one.name)),
+            Side::Right => tr!(format!("{} po prawej", one.name), format!("{} on the right", one.name)),
+        })
+        .collect();
+    said.join(", ")
 }
 fn found(plan: Plan) -> Option<Found> {
     Some(Found::Plan(Box::new(plan)))
@@ -159,6 +186,10 @@ pub fn find(app: Option<&App>, intent: &Intent, speaker: &dyn Speaker) -> Option
             let path = apps::find(app)?;
             let name = path.file_stem()?.to_string_lossy().into_owned();
             found(Plan { app: Some(path), ..plan(intent, name) })
+        }
+        Intent::Arrange { left, right } => {
+            let sides = sides(left.as_deref(), right.as_deref())?;
+            found(Plan { sides: sides.clone(), ..plan(intent, placed(&sides)) })
         }
         Intent::Scroll { .. } => {
             let tree = app?.read();
@@ -269,6 +300,17 @@ pub fn run(plan: Plan, app: Option<&App>, speaker: &dyn Speaker, check: Check) -
                 }
                 None => (Report::unsure(&what), vec![did(what, Back::Never)]),
             })
+        }
+        Intent::Arrange { .. } => {
+            let Some(area) = plan.area else { return gone() };
+            let failed = windows::arrange(&plan.sides, area, check)?;
+            let report = if failed.is_empty() {
+                Report::new(State::Done, plan.label)
+            } else {
+                let names = failed.join(", ");
+                Report::new(State::Unsure, tr!(format!("Nie udało się przesunąć okna: {names}."), format!("Could not move the window: {names}.")))
+            };
+            Ok((report, vec![]))
         }
         Intent::Scroll { to } => {
             let app = app.ok_or("No application")?;

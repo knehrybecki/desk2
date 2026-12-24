@@ -189,6 +189,32 @@ impl Node {
                 && AXUIElementSetAttributeValue(self.0.as_CFTypeRef(), key.as_concrete_TypeRef(), value.as_CFTypeRef()) == 0
         }
     }
+    /// Takes a window out of full screen or of the Dock; true when it was there.
+    pub(super) fn full_screen(&self, on: bool) -> bool {
+        self.turn("AXFullScreen", on)
+    }
+    pub(super) fn minimised(&self, on: bool) -> bool {
+        self.turn("AXMinimized", on)
+    }
+    /// Sets a yes or no; true when it was the other one and could be set.
+    fn turn(&self, key: &str, on: bool) -> bool {
+        let now = self.get(key).and_then(|v| v.downcast::<CFBoolean>()).map(bool::from);
+        now == Some(!on) && self.set(key, CFBoolean::from(on).as_CFType())
+    }
+    /// Puts a window there. A size is only taken where it fits, so the place is set before and after it.
+    pub(super) fn place(&self, rect: Rect) -> bool {
+        let value = |kind: u32, pair: [f64; 2]| {
+            // SAFETY: a CGPoint and a CGSize are two doubles; Create returns an owned value or null.
+            unsafe {
+                let made = AXValueCreate(kind, pair.as_ptr().cast());
+                (!made.is_null()).then(|| CFType::wrap_under_create_rule(made))
+            }
+        };
+        let (Some(at), Some(size)) = (value(POINT, [rect.x, rect.y]), value(SIZE, [rect.w, rect.h])) else { return false };
+        self.set("AXPosition", at.clone());
+        let sized = self.set("AXSize", size);
+        self.set("AXPosition", at) && sized
+    }
     pub(super) fn selection(&self) -> Option<(usize, usize)> {
         let value = self.get("AXSelectedTextRange")?;
         let mut range = [0isize; 2];

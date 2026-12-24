@@ -42,6 +42,8 @@ pub enum Intent {
     Tab { step: Option<Step>, name: Option<String> },
     Menu { item: MenuItem },
     Volume { level: Option<u8>, step: Option<i8>, mute: Option<bool> },
+    /// Names of applications for the halves of the screen.
+    Arrange { left: Option<String>, right: Option<String> },
 }
 
 #[derive(Clone, Debug, PartialEq)]

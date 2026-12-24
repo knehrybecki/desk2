@@ -19,6 +19,8 @@ mod risk;
 mod tree;
 #[cfg(target_os = "macos")]
 mod volume;
+#[cfg(target_os = "macos")]
+mod windows;
 
 use serde_json::Value as Json;
 use tauri::AppHandle;
@@ -31,8 +33,9 @@ mod desk {
         risk,
         run::{self, App, Found, Plan, Report, Speaker, State},
         volume::{self, Sound},
+        windows,
     };
-    use crate::screen::{begin_unlocked, input, input_target};
+    use crate::screen::{begin_unlocked, frame::Rect, input, input_target, on_main};
     use serde_json::{Value as Json, json};
     use std::{
         sync::Mutex,
@@ -107,21 +110,35 @@ mod desk {
     pub fn plan(app: &AppHandle, intent: &Intent) -> Result<Json, String> {
         let epoch = begin_unlocked(app)?;
         crate::computer::require_not_paused(app)?;
-        let needs_window = !matches!(intent, Intent::Volume { .. } | Intent::Open { .. });
-        if needs_window {
+        let needs_window = !matches!(intent, Intent::Volume { .. } | Intent::Open { .. } | Intent::Arrange { .. });
+        if needs_window || matches!(intent, Intent::Arrange { .. }) {
             input::require_access()?;
         }
         let front = if needs_window { front() } else { None };
         if needs_window && front.is_none() {
             return Ok(Json::Null);
         }
-        let plan = match run::find(front.as_ref().map(|(app, _)| app), intent, &Mac) {
+        let mut plan = match run::find(front.as_ref().map(|(app, _)| app), intent, &Mac) {
             None => return Ok(Json::Null),
             Some(Found::Refused(why)) => return Ok(json!({ "refused": why })),
             Some(Found::Plan(plan)) => *plan,
         };
+        if matches!(intent, Intent::Arrange { .. }) {
+            plan.area = Some(free_area(app)?);
+        }
         app.state::<crate::lock::Lock>().still_unlocked(epoch)?;
         Ok(keep(epoch, intent, plan, front))
+    }
+
+    /// What the menu bar and the Dock leave free of the screen with the keyboard.
+    fn free_area(app: &AppHandle) -> Result<Rect, String> {
+        on_main(app, |main| {
+            let screens = objc2_app_kit::NSScreen::screens(main);
+            let height = screens.iter().next()?.frame().size.height;
+            let free = objc2_app_kit::NSScreen::mainScreen(main)?.visibleFrame();
+            Some(windows::from_top(free.origin.x, free.origin.y, free.size.width, free.size.height, height))
+        })?
+        .ok_or_else(|| "No screen".into())
     }
 
     /// Why Desk must ask before this step of an agent. An error counts as "nobody can tell".
