@@ -12,6 +12,8 @@ function thisSystem() {
   return /Mac/.test(ua) ? "mac" : /Windows/.test(ua) ? "win" : /Linux/.test(ua) ? "linux" : null;
 }
 const mine = thisSystem();
+/** A phone gets no file: it joins a test. */
+const phone = mine === "ios" || mine === "android";
 
 /** The big button: where this visitor gets Desk, or that it is not ready yet. */
 function offer(url) {
@@ -23,7 +25,7 @@ function offer(url) {
 }
 
 function show({ version, found }) {
-  for (const row of document.querySelectorAll("[data-system]:not([data-system=ios])")) {
+  for (const row of document.querySelectorAll("[data-system]:not([data-system=ios], [data-system=android])")) {
     const file = found[row.dataset.system], item = document.createElement(file ? "a" : "span");
     if (file) {
       item.href = file.url;
@@ -33,20 +35,20 @@ function show({ version, found }) {
       item.className = "soon";
       item.textContent = text.soon;
     }
-    // Right after the name: the Android row can have the test form below.
-    row.children[1].replaceWith(item);
+    row.lastElementChild.replaceWith(item);
   }
   $("#version").textContent = version ? text.version.replace("{v}", version) : "";
-  if (mine && mine !== "ios") offer(found[mine]?.url);
+  if (mine && !phone) offer(found[mine]?.url);
 }
 
-// The iPhone does not wait for GitHub: its testers join at Apple, by the link the page was built with.
-if (mine === "ios") {
-  offer($("[data-system=ios] a")?.href);
-  $("#note").textContent = text.iosNote;
+// A phone does not wait for GitHub: it joins by the link the page was built with, the one in its row of the list.
+if (phone) {
+  const link = $(`[data-system=${mine}] a`), get = $("#get");
+  offer(link?.href);
+  if (link) [get.target, get.rel] = [link.target, link.rel];
 }
-
-// The page has it only when it was built with the form.
+if (mine === "ios") $("#note").textContent = text.iosNote;
+// The page has the sentence only when it was built with the form.
 if (mine === "android") $("#test")?.removeAttribute("hidden");
 
 $("#all").addEventListener("click", (e) => {

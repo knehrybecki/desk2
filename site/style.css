@@ -23,12 +23,8 @@ main{position:relative;display:grid;min-height:100svh;overflow:hidden}
 .get{display:inline-flex;align-items:center;min-height:62px;margin-top:34px;padding:0 34px;border-radius:16px;background:var(--slab);color:var(--ink);font-weight:600;font-size:20px;letter-spacing:-.01em;text-decoration:none}
 .get[href]:hover{background:#fff}
 .get.wait{background:#222833;color:var(--fg)}
-/* The Android test: a second, quieter button and one sentence under it. */
-.test{display:flex;flex-direction:column;align-items:center}
-.test[hidden]{display:none}
-.get.alt{margin-top:8px;background:#222833;color:var(--fg)}
-.get.alt[href]:hover{background:#2A3140}
-.test .note{margin-top:8px}
+/* What an Android phone reads under its button. */
+#test{margin-top:8px}
 .more{margin-top:8px}
 .more a{display:inline-flex;align-items:center;min-height:44px;padding:0 10px}
 .note{max-width:34em;color:var(--muted);font-size:15px}
@@ -152,11 +148,8 @@ dialog li div span,.soon{color:var(--muted);font-size:15px}
 .soon{white-space:nowrap}
 dialog li a{display:inline-flex;align-items:center;min-height:44px;padding:0 16px;border-radius:12px;background:#2A3140;font-weight:600;font-size:15px;text-decoration:none;white-space:nowrap}
 dialog li a:hover{background:#384154}
-/* The test form takes its own line of the Android row, under the file. */
-dialog li:is([data-system=android],[data-system=ios]){flex-wrap:wrap}
-/* The name gives way, so the file stays on the right as in the other rows. */
+/* The phones' rows: what happens after joining stands under the button, on its own line. */
+dialog li:is([data-system=android],[data-system=ios]){flex-wrap:wrap;row-gap:8px}
+/* The name gives way, so the button stays on the right as in the other rows. */
 dialog li:is([data-system=android],[data-system=ios])>div:first-child{flex:1}
-dialog li .test{width:100%;align-items:flex-end;text-align:right}
-/* The sentence about TestFlight stands under its button. */
-dialog li[data-system=ios]{row-gap:8px}
 dialog li>.note{width:100%;text-align:right}

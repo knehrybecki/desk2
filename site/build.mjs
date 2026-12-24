@@ -22,15 +22,15 @@ const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, 
 
 /** Each word on its own, so that the film can say them one by one. */
 const words = (text) => text.split(" ").map((w) => `<span>${esc(w)}</span>`).join(" ");
-/** The iPhone has no file to download: testers join at Apple. */
-const action = (system, t) =>
-  system !== "ios" ? `<a href="${repo}/releases">${t.download}</a>`
-  : testflight ? `<a href="${testflight}">${t.join}</a>`
-  : `<span class="soon">${t.joinSoon}</span>`;
-/** The form and what happens after it: under the big button on an Android phone, and in the Android row of the list. */
-const android = (t, box, link) => androidTest
-  ? `<div ${box}><a ${link}href="${esc(androidTest)}" target="_blank" rel="noopener">${t.test}</a><span class="note">${t.testNote}</span></div>`
-  : "";
+/** The phones have no file to download: their testers join at Apple, and by the owner's form for Google Play. */
+const tests = { ios: { url: testflight, tip: "iosNote", tab: "" }, android: { url: androidTest, tip: "testNote", tab: ' target="_blank" rel="noopener"' } };
+const action = (system, t) => {
+  const test = tests[system];
+  if (!test) return `<a href="${repo}/releases">${t.download}</a>`;
+  return test.url ? `<a href="${esc(test.url)}"${test.tab}>${t.join}</a>` : `<span class="soon">${t.joinSoon}</span>`;
+};
+/** What happens after joining: under the button in the list. */
+const tip = (system, t) => tests[system]?.url ? `<p class="note">${t[tests[system].tip]}</p>` : "";
 
 /** The quick tour of the film: what the window shows (one per caption), and what the camera and the phone beside it show. */
 const desktop = (t) => `<i class="w a"></i><i class="w b"></i><i class="w c"></i><b class="ok">${t.approve}</b>`;
@@ -75,7 +75,7 @@ const page = (lang, t) => `<!doctype html>
 <link rel="modulepreload" href="/releases.mjs">
 <script type="module" src="/app.js"></script>
 </head>
-<body data-text="${esc(JSON.stringify({ version: t.version, download: t.download, soon: t.soon, getFor: t.getFor, soonFor: { ...t.soonFor, ...(testflight && { ios: undefined }) }, iosNote: t.iosNote, files, names: Object.fromEntries(Object.entries(t.systems).map(([k, v]) => [k, v[0]])) }))}">
+<body data-text="${esc(JSON.stringify({ version: t.version, download: t.download, soon: t.soon, getFor: t.getFor, soonFor: { ...t.soonFor, ...(testflight && { ios: undefined }), ...(androidTest && { android: undefined }) }, iosNote: t.iosNote, files, names: Object.fromEntries(Object.entries(t.systems).map(([k, v]) => [k, v[0]])) }))}">
 <main>
   <div class="film" aria-hidden="true">
     <div class="plate"></div>
@@ -97,7 +97,7 @@ const page = (lang, t) => `<!doctype html>
     <img class="logo" src="/assets/logo.png" width="256" height="256" alt="">
     <h1>${t.name}</h1>
     <p class="lead">${t.lead}</p>
-    <a class="get" id="get" href="${repo}/releases">${t.get}</a>${android(t, `class="test" id="test" hidden`, `class="get alt" `)}
+    <a class="get" id="get" href="${repo}/releases">${t.get}</a>${androidTest ? `\n    <p class="note" id="test" hidden>${t.testNote}</p>` : ""}
     <p class="more"><a id="all" href="${repo}/releases">${t.all}</a></p>
     <p class="note" id="note">${t.note}</p>
   </div>
@@ -108,7 +108,7 @@ const page = (lang, t) => `<!doctype html>
   <header><h2 id="files-title">${t.all}</h2><form method="dialog"><button aria-label="${t.close}">×</button></form></header>
   <p id="version" role="status"></p>
   <ul>
-${Object.entries(t.systems).map(([k, [name, note]]) => `    <li data-system="${k}"><div><b>${name}</b><span>${note}</span></div>${action(k, t)}${k === "android" ? android(t, `class="test"`, "") : ""}${k === "ios" && testflight ? `<p class="note">${t.iosNote}</p>` : ""}</li>`).join("\n")}
+${Object.entries(t.systems).map(([k, [name, note]]) => `    <li data-system="${k}"><div><b>${name}</b><span>${note}</span></div>${action(k, t)}${tip(k, t)}</li>`).join("\n")}
   </ul>
 </dialog>
 </body>
