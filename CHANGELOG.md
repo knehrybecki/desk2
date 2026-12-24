@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+- The list in Rozmowy is split into Today, Yesterday, Last 7 days and Older, by calendar day, in place of one list of recent conversations. It moves on by itself after midnight. Yesterday's conversations show the hour, older ones the date.
+
+### Added
+- A conversation in the list of Rozmowy, saved ones too, shows what it is doing as a session does: working, waiting for your answer or your yes, stopped by an error, or finished with an answer you have not read.
+
 ## [2.0.10] - 2026-12-24
 
 Coming from 2.0.8 or older, install it when no conversation is working: conversations go on by themselves only from the update after 2.0.9.
