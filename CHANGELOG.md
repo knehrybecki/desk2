@@ -5,6 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [2.0.11] - 2026-12-24
+
 ### Changed
 - Before a press that sends, publishes, buys or deletes, and before one on a button without a name, Desk asks, also with "Bez pytania". The rules are in Desk itself, not in what it tells the AI, and hold for short commands and for the bar that controls the screen. A yes holds for that window with those texts and for half a minute: if anything differs, nothing is pressed and Desk asks again.
 - Desk never types into a password field: not from a short command, not from the bar and not from dictation.

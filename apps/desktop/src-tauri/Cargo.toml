@@ -1,6 +1,6 @@
 [package]
 name = "desk"
-version = "2.0.10"
+version = "2.0.11"
 description = "Grid of Claude Code sessions, one per project"
 authors = ["Adam"]
 edition = "2024"
