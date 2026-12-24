@@ -2,7 +2,7 @@
 
 Strona `hejdesk.pages.dev` po polsku i angielsku. Teksty są w `strings.mjs`, a linki do plików skrypt `app.js` bierze z najnowszego wydania na GitHubie, więc nowa wersja Deska nie wymaga zmian na stronie. GitHub odpowiada jednej sieci tylko 60 razy na godzinę, dlatego strona ma też wbudowaną listę plików z dnia publikacji: po wydaniu nowej wersji zbuduj ją i opublikuj jeszcze raz.
 
-iPhone nie ma pliku do pobrania: testerzy zapisują się w TestFlight. Publiczny link (`https://testflight.apple.com/join/...`, App Store Connect → TestFlight → grupa zewnętrzna) wpisz do stałej `testflight` w `build.mjs` i opublikuj stronę jeszcze raz. Dopóki jest pusta, strona pokazuje „Zapisy wkrótce”.
+iPhone nie ma pliku do pobrania: testerzy zapisują się w TestFlight. Publiczny link (`https://testflight.apple.com/join/...`, App Store Connect → TestFlight → grupa zewnętrzna) wpisz do stałej `testflight` w `build.mjs` i opublikuj stronę jeszcze raz. Dopóki jest pusta, strona pokazuje „Zapisy wkrótce”. Adresy obu testów sprawdza też `build.test.mjs`: po zmianie któregoś popraw go i tam.
 
 Test na Androidzie: chętni zgłaszają adres Gmail w Formularzu Google, a właściciel dopisuje go do testu wewnętrznego w Google Play. Link do formularza (`https://forms.gle/...` albo `https://docs.google.com/forms/.../viewform`, przycisk „Wyślij” → link; nie adres edycji `/edit`) wpisz do stałej `androidTest` w `build.mjs` i opublikuj stronę jeszcze raz. Dopóki jest pusta, strona o teście nie wspomina. Formularz ma być otwarty dla osób spoza firmy. Linku do testu w Google Play ani adresów e-mail na stronę nie wpisujemy.
 

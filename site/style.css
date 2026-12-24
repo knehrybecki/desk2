@@ -153,7 +153,10 @@ dialog li div span,.soon{color:var(--muted);font-size:15px}
 dialog li a{display:inline-flex;align-items:center;min-height:44px;padding:0 16px;border-radius:12px;background:#2A3140;font-weight:600;font-size:15px;text-decoration:none;white-space:nowrap}
 dialog li a:hover{background:#384154}
 /* The test form takes its own line of the Android row, under the file. */
-dialog li[data-system=android]{flex-wrap:wrap}
+dialog li:is([data-system=android],[data-system=ios]){flex-wrap:wrap}
 /* The name gives way, so the file stays on the right as in the other rows. */
-dialog li[data-system=android]>div:first-child{flex:1}
+dialog li:is([data-system=android],[data-system=ios])>div:first-child{flex:1}
 dialog li .test{width:100%;align-items:flex-end;text-align:right}
+/* The sentence about TestFlight stands under its button. */
+dialog li[data-system=ios]{row-gap:8px}
+dialog li>.note{width:100%;text-align:right}

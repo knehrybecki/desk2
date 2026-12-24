@@ -20,12 +20,30 @@ function build(t, address) {
   const script = path.join(site, "build.mjs");
   const source = fs.readFileSync(script, "utf8");
   assert.match(source, LINE, "build.mjs has no androidTest constant");
-  fs.writeFileSync(script, source.replace(LINE, () => `const androidTest = ${JSON.stringify(address)};`));
+  if (address !== undefined) fs.writeFileSync(script, source.replace(LINE, () => `const androidTest = ${JSON.stringify(address)};`));
   fs.writeFileSync(path.join(dir, "gh"), `#!/bin/sh\ncat <<'END'\n${JSON.stringify(releases)}\nEND\n`, { mode: 0o755 });
   const run = spawnSync(process.execPath, [script], { encoding: "utf8", env: { ...process.env, PATH: `${dir}${path.delimiter}${process.env.PATH}` } });
   const read = (file) => fs.readFileSync(path.join(site, "dist", file), "utf8").replaceAll("\u00a0", " ");
   return { ...run, read };
 }
+
+const FORM = "https://docs.google.com/forms/d/e/1FAIpQLSdSScRXTV8kPioTWm8qEga2eeVVqXhB7Z3CURa8LJrd6Rrxew/viewform";
+const TESTFLIGHT = "https://testflight.apple.com/join/TkKX8mEb";
+
+test("the page as it is in the repository leads to the form and to TestFlight", (t) => {
+  const { status, stderr, read } = build(t);
+  assert.equal(status, 0, stderr);
+  for (const [file, join, tip] of [
+    ["index.html", "Zapisz się", "Potrzebna jest darmowa aplikacja TestFlight od Apple, w której można włączyć automatyczne aktualizacje."],
+    ["en/index.html", "Join the test", "You need Apple’s free TestFlight app, where you can turn on automatic updates."],
+  ]) {
+    const html = read(file);
+    assert.equal(html.split(`href="${FORM}"`).length - 1, 2, `${file}: the form`);
+    assert.ok(html.includes(`<a href="${TESTFLIGHT}">${join}</a>`), `${file}: TestFlight`);
+    assert.ok(html.includes(`<p class="note">${tip}</p></li>`), `${file}: the sentence in the iPhone row`);
+    assert.doesNotMatch(html, /Zapisy (już )?wkrótce|opens soon/i, file);
+  }
+});
 
 test("without an address there is no button and no sentence, in both languages", (t) => {
   const { status, stderr, read } = build(t, "");

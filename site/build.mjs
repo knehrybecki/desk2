@@ -11,7 +11,7 @@ const dist = path.join(here, "dist");
 const origin = "https://hejdesk.pages.dev";
 const repo = "https://github.com/knehrybecki/desk2";
 /** Where people join the iPhone test: the public link of TestFlight. While it is empty, the page says that it opens soon. */
-const testflight = "";
+const testflight = "https://testflight.apple.com/join/TkKX8mEb";
 if (testflight && !/^https:\/\/testflight\.apple\.com\/join\/\w+$/.test(testflight)) throw new Error(`Not a public TestFlight link: ${testflight}`);
 /** Where people ask to join the Android test: the owner's Google Form. While it is empty, the page does not mention the test. */
 const androidTest = "https://docs.google.com/forms/d/e/1FAIpQLSdSScRXTV8kPioTWm8qEga2eeVVqXhB7Z3CURa8LJrd6Rrxew/viewform";
@@ -75,7 +75,7 @@ const page = (lang, t) => `<!doctype html>
 <link rel="modulepreload" href="/releases.mjs">
 <script type="module" src="/app.js"></script>
 </head>
-<body data-text="${esc(JSON.stringify({ version: t.version, download: t.download, soon: t.soon, getFor: t.getFor, soonFor: t.soonFor, iosNote: t.iosNote, files, names: Object.fromEntries(Object.entries(t.systems).map(([k, v]) => [k, v[0]])) }))}">
+<body data-text="${esc(JSON.stringify({ version: t.version, download: t.download, soon: t.soon, getFor: t.getFor, soonFor: { ...t.soonFor, ...(testflight && { ios: undefined }) }, iosNote: t.iosNote, files, names: Object.fromEntries(Object.entries(t.systems).map(([k, v]) => [k, v[0]])) }))}">
 <main>
   <div class="film" aria-hidden="true">
     <div class="plate"></div>
@@ -108,7 +108,7 @@ const page = (lang, t) => `<!doctype html>
   <header><h2 id="files-title">${t.all}</h2><form method="dialog"><button aria-label="${t.close}">×</button></form></header>
   <p id="version" role="status"></p>
   <ul>
-${Object.entries(t.systems).map(([k, [name, note]]) => `    <li data-system="${k}"><div><b>${name}</b><span>${note}</span></div>${action(k, t)}${k === "android" ? android(t, `class="test"`, "") : ""}</li>`).join("\n")}
+${Object.entries(t.systems).map(([k, [name, note]]) => `    <li data-system="${k}"><div><b>${name}</b><span>${note}</span></div>${action(k, t)}${k === "android" ? android(t, `class="test"`, "") : ""}${k === "ios" && testflight ? `<p class="note">${t.iosNote}</p>` : ""}</li>`).join("\n")}
   </ul>
 </dialog>
 </body>
