@@ -1,23 +1,58 @@
-import type { Account, AccountUsage, AgentInfo, Bot, BotRun, Conversation, HookState, McpPendingApproval, McpPlanItem, Project, SessionInfo, SessionState } from "@desk2/protocol";
+import type { Account, AccountUsage, Bot, BotRun, HookState, McpPlanItem, Project, SessionInfo, SessionState } from "@desk2/protocol";
+import type { SesModel, SesSession } from "./sessionsModel";
+import { isToday } from "./startText";
 
 export interface StartInput {
   projects: Project[];
   sessions: SessionInfo[];
   states: SessionState[];
-  agents: AgentInfo[];
   accounts: Account[];
   usage: AccountUsage[];
-  approvals: McpPendingApproval[];
   tasks: McpPlanItem[];
   bots: Bot[];
   runs: BotRun[];
-  conversations: (Conversation & { path: string; project: string })[];
-  branches: Map<string, string | null>;
 }
 export function emptyStartInput(): StartInput {
-  return { projects: [], sessions: [], states: [], agents: [], accounts: [], usage: [], approvals: [], tasks: [], bots: [], runs: [], conversations: [], branches: new Map() };
+  return { projects: [], sessions: [], states: [], accounts: [], usage: [], tasks: [], bots: [], runs: [] };
 }
 const rank: Record<HookState, number> = { waiting: 0, working: 1, idle: 2, exited: 3 };
+
+/** What is left of one account in its tightest window, in percent. */
+export interface Limit { id: string; agent: string; name: string; label: string; left: number; resetsAt: number; other?: { label: string; left: number } }
+/** From here down an account is said to run out. */
+export const LOW = 20;
+
+/** The account that runs out first is first. */
+export function limitsOf(usage: readonly AccountUsage[], accounts: readonly Account[]): Limit[] {
+  return usage.flatMap((u): Limit[] => {
+    const [tight, other] = u.windows.filter((w) => Number.isFinite(w.usedPercent))
+      .map((w) => ({ label: w.label, resetsAt: w.resetsAt, left: Math.min(100, Math.max(0, Math.round(100 - w.usedPercent))) }))
+      .sort((a, b) => a.left - b.left);
+    if (!tight) return [];
+    return [{ id: u.accountId, agent: u.agent, name: accounts.find((a) => a.id === u.accountId)?.name ?? u.accountId, ...tight, ...(other && { other: { label: other.label, left: other.left } }) }];
+  }).sort((a, b) => a.left - b.left);
+}
+
+export interface BotDay { bot: Bot; run: BotRun }
+/** The last run of today of every bot, what went wrong first. */
+export function botsToday(bots: readonly Bot[], runs: readonly BotRun[], now: number): BotDay[] {
+  const bad = (r: BotRun) => Number(r.status === "failed" || r.status === "skipped");
+  return bots.flatMap((bot): BotDay[] => {
+    const [run] = runs.filter((r) => r.botId === bot.id && isToday(r.startedMs, now)).sort((a, b) => b.startedMs - a.startedMs);
+    return run ? [{ bot, run }] : [];
+  }).sort((a, b) => bad(b.run) - bad(a.run) || b.run.startedMs - a.run.startedMs);
+}
+
+export interface WorkRow { slug: string; agent: string; title: string; place: string; since: number; helper: boolean; helpers: number }
+/** Who works now, the longest first; a session that another working one started stands after them. */
+export function workRows(model: SesModel | null, since: ReadonlyMap<string, number>, now: number): WorkRow[] {
+  const busy = (model?.sessions ?? []).filter((s) => s.status === "working");
+  const row = (s: SesSession): WorkRow => ({
+    slug: s.slug, agent: s.agent, title: s.title, place: model?.projects.find((p) => p.id === s.projId)?.name ?? "", since: since.get(s.slug) ?? now,
+    helper: busy.some((x) => x.slug === s.parent), helpers: busy.filter((x) => x.parent === s.slug).length,
+  });
+  return busy.map(row).sort((a, b) => Number(a.helper) - Number(b.helper) || a.since - b.since);
+}
 
 /** No synthetic totals, utilization curves or fallback provider percentages. */
 export function buildStartSnapshot(input: StartInput) {
@@ -27,22 +62,14 @@ export function buildStartSnapshot(input: StartInput) {
     const current = sessions.map(s => states.get(s.slug)).filter((s): s is SessionState => !!s)
       .sort((a, b) => rank[a.state] - rank[b.state] || b.ts - a.ts);
     return { ...project, sessions: sessions.length, slug: sessions[0]?.slug,
-      state: current[0]?.state ?? null, detail: current[0]?.message ?? "",
-      branch: input.branches.get(project.path) ?? null };
+      state: current[0]?.state ?? null, detail: current[0]?.message ?? "" };
   }).sort((a, b) => b.sessions - a.sessions || b.lastActiveMs - a.lastActiveMs);
-  const quotas = input.usage.flatMap(usage => usage.windows
-    .filter(w => Number.isFinite(w.usedPercent))
-    .map(w => ({ id: usage.accountId + ":" + w.label,
-      name: input.accounts.find(a => a.id === usage.accountId)?.name ?? usage.accountId,
-      agent: usage.agent, label: w.label, value: w.usedPercent, resetsAt: w.resetsAt })));
-  const fleet = input.agents.map(agent => ({ ...agent, sessions: input.sessions.filter(s => s.agent === agent.id).length }));
   return {
-    projects, quotas, fleet,
-    approvals: [...input.approvals].sort((a, b) => b.ts - a.ts),
+    projects,
+    limits: limitsOf(input.usage, input.accounts),
     tasks: [...input.tasks].sort((a, b) => b.createdMs - a.createdMs),
     bots: input.bots,
-    runs: [...input.runs].sort((a, b) => b.startedMs - a.startedMs),
-    conversations: [...input.conversations].sort((a, b) => b.modifiedMs - a.modifiedMs),
+    runs: input.runs,
     totalSessions: input.sessions.length,
   };
 }

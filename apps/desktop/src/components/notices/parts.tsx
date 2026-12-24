@@ -23,12 +23,12 @@ export function Age({ at }: { at: number }) {
 }
 
 /** Whose notice it is: the agent, the bot with its own face, or a mockup. */
-export function Face({ n }: { n: Pick<Notice, "chat" | "agent"> }) {
+export function Face({ n, size = 28 }: { n: Pick<Notice, "chat" | "agent">; size?: number }) {
   const bot = n.chat.startsWith("bot:");
   const { data } = useQuery({ queryKey: ["automations"], queryFn: api.automationsList, enabled: bot, staleTime: 60_000, retry: false });
   if (n.chat.startsWith("mockup:")) return <span className="nz-face" aria-hidden="true"><IconMockup width={16} height={16} /></span>;
   const face = bot ? data?.find((b) => `bot:${b.id}` === n.chat)?.avatar || (n.agent.startsWith("bot-") ? n.agent : "bot-blob-yellow") : n.agent || "claude";
-  return <span className="nz-face-agent" aria-hidden="true"><AgentAvatar id={face} size={28} /></span>;
+  return <span className="nz-face-agent" aria-hidden="true"><AgentAvatar id={face} size={size} /></span>;
 }
 
 export function KindLine({ n }: { n: Notice }) {
@@ -57,36 +57,57 @@ export function useSettled(list: readonly Notice[], shown = true): boolean {
   return now !== "" && still === now;
 }
 
-/** What it is about, its command, and the buttons. `actions`: false where the row itself opens. `ready`: from `useSettled`. */
-export function Body({ n, actions = true, ready }: { n: Notice; actions?: boolean; ready: boolean }) {
+export interface NoticeButton { text: string; does: "allow" | "deny" | "ready" | "run" | "open"; disabled: boolean; press: () => void }
+
+/** The buttons of a notice; the last one opens its conversation. `ready`: from `useSettled`. */
+export function useNoticeButtons(n: Notice, ready: boolean): NoticeButton[] {
   const tr = useTr();
   const { open, answer } = useNotices();
   const [busy, setBusy] = useState(false);
   const can = answersOf(n);
+  const disabled = busy || !ready;
   const say = (how: Parameters<typeof answer>[1]) => {
     setBusy(true);
     void answer(n, how).finally(() => setBusy(false));
   };
-  const asks = can.allow || can.deny || can.ready.length > 0;
   // A routine that failed or was skipped is started again from here (the same rule as the banner of macOS).
   const bot = n.kind === "failed" && n.id.startsWith("bot:run-") ? n.chat.slice("bot:".length) : null;
   const run = () => {
     setBusy(true);
     void api.automationsRunNow(bot!).then(() => open(n.chat)).finally(() => setBusy(false));
   };
+  return [
+    ...(can.allow ? [{ text: tr("Zezwól"), does: "allow" as const, disabled, press: () => say({ allow: true }) }] : []),
+    ...(can.deny ? [{ text: tr("Odrzuć"), does: "deny" as const, disabled, press: () => say({ allow: false }) }] : []),
+    ...can.ready.map((text) => ({ text, does: "ready" as const, disabled, press: () => say({ text }) })),
+    ...(bot ? [{ text: tr("Uruchom teraz"), does: "run" as const, disabled, press: run }] : []),
+    { text: tr(bot ? "Otwórz" : OPEN_TEXT[n.kind]), does: "open", disabled: false, press: () => open(n.chat) },
+  ];
+}
+
+/** Why the whole request cannot be read here; null: all of it is here. */
+export function useCutText(n: Notice): string | null {
+  const tr = useTr();
+  const can = answersOf(n);
+  if (!can.cut) return null;
+  return can.allow ? tr("Nie widać całej treści: jest za długa albo ukryto w niej klucz.") : tr("Nie widać tu całej prośby. Otwórz, żeby się zgodzić.");
+}
+
+/** What it is about, its command, and the buttons. `actions`: false where the row itself opens. `ready`: from `useSettled`. */
+export function Body({ n, actions = true, ready }: { n: Notice; actions?: boolean; ready: boolean }) {
+  const tr = useTr();
+  const buttons = useNoticeButtons(n, ready);
+  const cut = useCutText(n);
+  const primary = (b: NoticeButton) => b.does === "allow" || b.does === "run" || (b.does === "open" && buttons.length === 1 && n.kind !== "approval" && n.kind !== "question");
   return (
     <>
       <KindLine n={n} />
       <p>{n.text}</p>
       {n.command && <pre className="mono" tabIndex={0} aria-label={tr("Treść prośby")}>{n.command}</pre>}
-      {can.cut && <p className="t-amber" role="note">{can.allow ? tr("Nie widać całej treści: jest za długa albo ukryto w niej klucz.") : tr("Nie widać tu całej prośby. Otwórz, żeby się zgodzić.")}</p>}
+      {cut && <p className="t-amber" role="note">{cut}</p>}
       {actions && (
         <div className="row nz-acts">
-          {can.allow && <button type="button" className="btn-primary btn-sm" disabled={busy || !ready} onClick={() => say({ allow: true })}>{tr("Zezwól")}</button>}
-          {can.deny && <button type="button" className="btn-ghost btn-sm" disabled={busy || !ready} onClick={() => say({ allow: false })}>{tr("Odrzuć")}</button>}
-          {can.ready.map((text) => <button key={text} type="button" className="btn-ghost btn-sm" disabled={busy || !ready} onClick={() => say({ text })}>{text}</button>)}
-          {bot && <button type="button" className="btn-primary btn-sm" disabled={busy || !ready} onClick={run}>{tr("Uruchom teraz")}</button>}
-          <button type="button" className={asks || bot || n.kind === "approval" || n.kind === "question" ? "btn-ghost btn-sm" : "btn-primary btn-sm"} onClick={() => open(n.chat)}>{tr(bot ? "Otwórz" : OPEN_TEXT[n.kind])}</button>
+          {buttons.map((b) => <button key={b.does + b.text} type="button" className={`${primary(b) ? "btn-primary" : "btn-ghost"} btn-sm`} disabled={b.disabled} onClick={b.press}>{b.text}</button>)}
         </div>
       )}
     </>
@@ -152,7 +173,7 @@ export function MutedMark() {
   return <span className="nz-muted" role="img" aria-label={tr("Powiadomienia wyciszone")} title={tr("Powiadomienia wyciszone")}><BellOff size={13} aria-hidden="true" /></span>;
 }
 
-/** A row of the list: under the bell and on Start. */
+/** A row of the list under the bell. */
 export function NoticeRow({ n, ready, onSettings }: { n: Notice; ready: boolean; onSettings: () => void }) {
   const tr = useTr();
   const { open } = useNotices();

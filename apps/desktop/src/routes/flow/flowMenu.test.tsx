@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ChatLauncher } from "@/components/chat/ChatLauncher";
 import { translate, type MessageKey } from "@/i18n";
 import { api } from "@/lib/api";
-import { NativeStartContent } from "../startData";
+import { NativeStartContent } from "../startView";
 import { buildStartSnapshot, emptyStartInput } from "../startModel";
 
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn() }));

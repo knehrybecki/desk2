@@ -70,9 +70,6 @@
 .ns-empty { display: flex; flex-direction: column; align-items: center; gap: var(--space-1\.5); padding: 48px 40px; text-align: center; font-size: 13px; line-height: 20px; }
 .ns-empty .nz-face { width: 40px; height: 40px; border-radius: var(--radius-xl); margin-bottom: var(--space-1\.5); }
 .ns-empty p { margin: 0; }
-.ns-start { padding: var(--space-3) var(--space-4); }
-.ns-start :is(.ns, .ns-title) { padding-left: 0; }
-.ns-start > p { margin: var(--space-1) 0 var(--space-1); font-size: 13px; }
 
 /* The number at the bell */
 .dk .nz-count { position: absolute; top: 1px; right: 0; min-width: 17px; height: 17px; padding: 0 var(--space-1); border-radius: 9px; display: flex; align-items: center; justify-content: center; font: 600 10px/1 var(--font-sans); background: var(--fg-muted); color: var(--rail); }
