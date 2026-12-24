@@ -12,6 +12,9 @@ mod reverb_session;
 pub mod model;
 mod playback;
 pub mod shortcuts;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg(any(target_os = "macos", test))]
+mod quick_key;
 mod stt;
 mod tools;
 mod system_audio;
