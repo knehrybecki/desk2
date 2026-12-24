@@ -228,7 +228,7 @@ function QuestionForm({ threadId, pending, mirror, leaving, onAnswer, onReject }
             );
           }
           const consent = isConsent(q);
-          const options = q.options.map((value, n) => ({ value, ...recommended(value), detail: q.details[n] ?? "", yes: consent && !isRefusal(value) }));
+          const options = q.options.map((value, n) => ({ value, ...recommended(value), detail: q.details[n] ?? "", yes: consent && !isRefusal(value, q.details[n]) }));
           // What the consent does is said above the buttons, not inside one of them.
           const effect = options.find((o) => o.yes && o.detail);
           const rest = options.filter((o) => o !== effect && o.detail);

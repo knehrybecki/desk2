@@ -66,6 +66,7 @@ describe("consent gate", () => {
     expect(isRefusal("Nie czekaj: wyślij")).toBe(false);
     expect(isRefusal("Nie teraz (Zalecane)")).toBe(true);
     expect(isRefusal("Nie, poczekaj")).toBe(true);
+    expect(isRefusal("Nie", "Opublikuję od razu, bez podglądu")).toBe(false);
   });
 });
 

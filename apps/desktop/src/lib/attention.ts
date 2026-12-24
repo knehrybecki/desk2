@@ -55,8 +55,8 @@ export const isConsent = (q: Question): boolean =>
   /^(zgoda|consent)$/i.test(q.header.trim()) || [q.question, ...q.options, ...q.details].some((text) => OUTWARD.test(text));
 
 const REFUSAL = /^(nie( teraz)?|no|not now|anuluj|cancel|wstrzymaj|poczekaj|później|later)\s*([,.:;(–-].*)?$/i;
-/** "Nie, opublikuj od razu" starts like a no and is none. */
-export const isRefusal = (option: string): boolean => REFUSAL.test(option.trim()) && !OUTWARD.test(option);
+/** "Nie, opublikuj od razu" starts like a no and is none; nor is a "Nie" whose description says it goes out. */
+export const isRefusal = (option: string, detail = ""): boolean => REFUSAL.test(option.trim()) && !OUTWARD.test(option) && !OUTWARD.test(detail);
 
 const RECOMMENDED = /\s*\((recommended|zalecane|polecane)\)\s*$/i;
 /** The name to show for an option, and whether the agent recommends it. The answer keeps the name the agent gave. */
