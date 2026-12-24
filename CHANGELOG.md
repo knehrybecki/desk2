@@ -34,6 +34,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - "Continue with Google" and other sign-in windows no longer end on an empty page: the window can answer the page that opened it, and closes by itself (on a Mac).
 - A page that opens a window no longer ends Desk when its own window is on no screen.
 - When Claude Code waits on its first screens or is not signed in, the bar says so and what to do, instead of "Łączę z Claude" for a long time. Desk no longer presses Enter on those screens for you.
+- Linux: a session paused because its disk went away always says so. With tmux 3.4 the note could be missing.
 
 ## [2.0.10] - 2026-12-24
 
