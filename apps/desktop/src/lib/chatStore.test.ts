@@ -229,6 +229,7 @@ describe("ChatStore", () => {
     expect(sent).toMatch(/zakończ odpowiedź[^\n]*nie czekaj/i);
     expect(sent).toMatch(/ask_dot[^\n]*dot_result/i);
     expect(sent).toMatch(/pełnym wykonawcą[^\n]*zadani\w* w kodzie/i);
+    expect(sent).toMatch(/completed[^\n]*odpisał, a nie że skończył[^\n]*potwierdzeniem[^\n]*tym samym id/i);
     expect(sent).toMatch(/worktree[^\n]*projectPath/i);
     expect(sent).toMatch(/sprawdź wynik w git/i);
     expect(sent).toMatch(/haseł ani danych klientów/i);
