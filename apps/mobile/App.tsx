@@ -36,6 +36,7 @@ import { DeskRemoteError, type IrohTransport } from './src/irohTransport';
 import { liveTexts } from './src/liveTexts';
 import { noticeText } from './src/ntfy';
 import { approvalBlock, describePermission } from './src/permissionView';
+import { policyUrl } from './src/privacyPolicy';
 import { CallScreen } from './src/desk/CallScreen';
 import { ThemeProvider, useTheme } from './src/theme';
 import { useDeskTransport, type DeskTransportState } from './src/useDeskTransport';
@@ -166,6 +167,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   }, []);
   useEffect(() => () => clearTimeout(toastTimer.current), []);
   useEffect(() => { if (deskNotice) notify(deskNotice.text); }, [deskNotice, notify]);
+  const openPolicy = () => { void Linking.openURL(policyUrl(locale)).catch(() => notify(w.policyFailed)); };
 
   const explain = useCallback((e: unknown): string => {
     if (unreachable(e)) return w.noConnection;
@@ -907,7 +909,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
       case 'settings': return (
         <SettingsScreen
           w={w} locale={locale} onLocale={setLocale} look={look} onTheme={() => setSheet({ k: 'theme' })} notices={approvals.enabled} onNotices={() => { void approvals.setNotices(!approvals.enabled); }} ntfy={applePush ? null : ntfy} computer={name}
-          onRemote={() => open({ k: 'access' })} onBack={back}
+          onRemote={() => open({ k: 'access' })} onPolicy={openPolicy} onBack={back}
           noticeOptions={inbox && !inbox.locked ? <NoticeSwitches i={i} off={inbox.off} disabled={!on || !approvals.enabled} onChange={(what, tell) => { void attempt(() => tellInbox({ act: 'phone', what, on: tell })); }} /> : undefined}
         />
       );
@@ -996,7 +998,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
         />
       );
     }
-    if (!node) return <HelloScreen w={w} onCode={askFor} />;
+    if (!node) return <HelloScreen w={w} onCode={askFor} onPolicy={openPolicy} />;
     return (
       <>
         <View style={{ flex: 1 }}>{screen()}</View>

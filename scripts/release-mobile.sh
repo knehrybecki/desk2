@@ -71,6 +71,8 @@ number_build() {
 play() {
   number_build
   export EXPO_PUBLIC_DESK_CHANNEL=play
+  # Before the long build: Google checks that the policy the app links to is there.
+  node scripts/verify-privacy-policy.mjs
   local store="${DESK_ANDROID_KEYSTORE:-$HOME/desk-android.p12}" out="$STORE/desk-$VERSION-$DESK_BUILD_NUMBER.aab"
   export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
   export JAVA_HOME="${JAVA_HOME:-/Applications/Android Studio.app/Contents/jbr/Contents/Home}"

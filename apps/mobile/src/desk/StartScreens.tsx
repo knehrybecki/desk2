@@ -8,7 +8,11 @@ import { Button, C, FIELD, Group, Keyboard, Page, Scroll, STRONG, SwitchRow, T, 
 import type { Words } from './words';
 
 /** Before the first computer, and when another one is to be connected. */
-export function HelloScreen({ w, onCode, onBack }: { w: Words; onCode: (code: string) => void; onBack?: () => void }) {
+export function HelloScreen({ w, onCode, onDemo, onPolicy, onBack }: {
+  w: Words; onCode: (code: string) => void;
+  /** Both only before the first computer. */
+  onDemo?: () => void; onPolicy?: () => void; onBack?: () => void;
+}) {
   const [link, setLink] = useState<string | null>(null);
   return (
     <Page bottom>
@@ -27,7 +31,11 @@ export function HelloScreen({ w, onCode, onBack }: { w: Words; onCode: (code: st
             {link === null ? (
               <>
                 <QrScanner busy={false} onCode={onCode} />
-                <Button kind="quiet" label={w.pasteLink} onPress={() => setLink('')} />
+                {onDemo ? <Button label={w.demo.open} onPress={onDemo} /> : null}
+                <View style={{ flexDirection: 'row', gap: 8 }}>
+                  <Button kind="quiet" label={w.pasteLink} onPress={() => setLink('')} style={{ flexGrow: 1, flexShrink: 1 }} />
+                  {onPolicy ? <Button kind="quiet" label={w.policy} onPress={onPolicy} style={{ flexGrow: 1, flexShrink: 1 }} /> : null}
+                </View>
               </>
             ) : (
               <>
