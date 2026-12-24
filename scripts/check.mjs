@@ -149,7 +149,7 @@ export function plan({ changed, files, graph, includes, platform = process.platf
   if (!changed.length) return steps;
 
   add("versions", "always");
-  add("test:scripts", "always");
+  add("test:scripts", "always", { quick: true });
   const touched = reach(changed, graph.importers);
   for (const app of Object.keys(APPS)) {
     const typed = changed.filter((f) => CODE.test(f) || f.endsWith(".json"));
@@ -278,7 +278,8 @@ function command(step, { full, workers }) {
   }
   if (step.id === "build:web") return { ...pnpm(".", "build:web"), lane: "build" };
   if (step.id === "test:scripts") {
-    const files = ["scripts", "site"].flatMap((d) => fs.readdirSync(path.join(ROOT, d)).filter((f) => f.endsWith(".test.mjs")).map((f) => `${d}/${f}`));
+    const files = ["scripts", "site"].flatMap((d) => fs.readdirSync(path.join(ROOT, d)).filter((f) => f.endsWith(".test.mjs")).map((f) => `${d}/${f}`))
+      .filter((f) => !step.quick || f !== "scripts/check.test.mjs"); // only this script can break it
     return { cmd: "node", args: ["--test", "scripts/check-manager.mjs", ...files], dir: ".", lane: "types", memory: false };
   }
   if (step.id === "test:push-server") {
