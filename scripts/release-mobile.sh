@@ -27,6 +27,11 @@ check_manifest() {
     "$MOBILE/android/app/build/intermediates/merged_manifests/release/processReleaseManifest/AndroidManifest.xml"
 }
 
+# Before a long build: who reports an answer of an AI must not see an error.
+check_reports() {
+  node scripts/verify-report-server.mjs
+}
+
 sum() { (cd "$OUT" && shasum -a 256 "$1" > "$1.sha256"); }
 
 android() {
@@ -40,6 +45,7 @@ android() {
   # Before the long build: without the key there is nothing to release.
   test -f "$store"
   security find-generic-password -s desk-android -a desk > /dev/null
+  check_reports
   (cd "$MOBILE" && pnpm exec expo prebuild --platform android --no-install)
   # Gradle does not see the channel: without --rerun it could reuse the code of a build for another place.
   (cd "$MOBILE/android" && ./gradlew :desk-iroh:testDebugUnitTest :app:createBundleReleaseJsAndAssets --rerun :app:assembleRelease \
@@ -105,8 +111,7 @@ play() {
   export EXPO_PUBLIC_DESK_CHANNEL=play
   # Before the long build: Google checks that the policy the app links to is there.
   node scripts/verify-privacy-policy.mjs
-  # And a reviewer who reports an answer must not see an error.
-  node scripts/verify-report-server.mjs
+  check_reports
   local store="${DESK_ANDROID_KEYSTORE:-$HOME/desk-android.p12}" out="$STORE/desk-$VERSION-$DESK_BUILD_NUMBER.aab"
   export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
   export JAVA_HOME="${JAVA_HOME:-/Applications/Android Studio.app/Contents/jbr/Contents/Home}"
@@ -144,6 +149,7 @@ apple_team() {
 archive_ios() {
   number_build
   export EXPO_PUBLIC_DESK_CHANNEL=testflight
+  check_reports
   local archive="$STORE/desk-$VERSION-$DESK_BUILD_NUMBER.xcarchive" work source
   source="$(build_source)"
   work="$(mktemp -d)"

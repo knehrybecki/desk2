@@ -157,8 +157,10 @@ export function Send({ d = ICON.up, label, onPress, disabled }: { d?: string; la
 }
 
 /** `main`: the one thing to do here. `quiet`: without a frame. `bad`: takes something away. */
-export function Button({ label, d, onPress, kind, color: own, disabled, style }: {
-  label: string; d?: string; onPress: () => void; kind?: 'main' | 'quiet' | 'bad'; color?: string; disabled?: boolean; style?: StyleProp<ViewStyle>;
+export function Button({ label, d, onPress, kind, color: own, disabled, wrap, style }: {
+  label: string; d?: string; onPress: () => void; kind?: 'main' | 'quiet' | 'bad'; color?: string; disabled?: boolean;
+  /** Long words with large letters: a second line instead of a cut. */
+  wrap?: boolean; style?: StyleProp<ViewStyle>;
 }) {
   const color = own ?? (kind === 'main' ? C.ink : kind === 'bad' ? C.minus : kind === 'quiet' ? C.muted : C.text);
   return (
@@ -168,12 +170,13 @@ export function Button({ label, d, onPress, kind, color: own, disabled, style }:
         styles.button,
         kind === 'main' && { backgroundColor: C.cta, borderColor: 'transparent' },
         kind === 'quiet' && { borderColor: 'transparent', paddingHorizontal: 8 },
+        wrap && { paddingVertical: 8 },
         { opacity: disabled ? 0.42 : pressed ? 0.8 : 1 },
         style,
       ]}
     >
       {d ? <Icon d={d} size={17} color={color} /> : null}
-      <T one color={color} style={{ flexShrink: 1, fontSize: 14, lineHeight: 20, ...(kind === 'main' ? STRONG : MEDIUM) }}>{label}</T>
+      <T one={!wrap} color={color} style={{ flexShrink: 1, fontSize: 14, lineHeight: 20, ...(wrap && { textAlign: 'center' }), ...(kind === 'main' ? STRONG : MEDIUM) }}>{label}</T>
     </Pressable>
   );
 }

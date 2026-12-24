@@ -12,6 +12,8 @@ class NoticeTest {
     override fun show(notice: Notice): Boolean = shows.also { if (it) shown += notice.id }
     override fun hide(group: String) {}
     override fun state(loop: NoticeLoop, state: LinkState) {}
+    override fun told(shows: Boolean) {}
+    override fun done(loop: NoticeLoop) {}
     override fun stayAwake(loop: NoticeLoop, on: Boolean) {}
     override fun wakeLater(delay: Long) {}
   }
@@ -30,6 +32,22 @@ class NoticeTest {
     assertEquals("something of it still waits", listOf("desk-finished"), settledGroups(2, 0, emptyList()))
     assertEquals("a new one has just come", listOf("desk-approval"), settledGroups(0, 0, listOf(Notice("1", "desk-finished", "text"))))
     assertEquals(emptyList<String>(), settledGroups(1, 1, emptyList()))
+  }
+
+  @Test fun theServiceRunsOnlyWithSomethingToShow() {
+    val on = LinkSettings(Link("secret", "node", null, emptyList()), notices = true, english = false)
+    for (notices in listOf(true, false)) for (stopped in listOf(true, false)) for (canShow in listOf(true, false)) {
+      assertEquals("$notices $stopped $canShow", notices && !stopped && canShow, mayRun(on.copy(notices = notices), stopped, canShow))
+    }
+    assertFalse("not paired", mayRun(null, stopped = false, canShow = true))
+  }
+
+  @Test fun theGoodbyeIsSaidOnceAndDoesNotWaitForASilentComputer() {
+    assertFalse("Desk still counts on the phone", isOver(true, 0))
+    assertFalse("nothing has been said yet", isOver(null, 0))
+    assertTrue(isOver(false, 1))
+    assertFalse("one more try", isOver(null, 1))
+    assertTrue(isOver(null, 2))
   }
 
   @Test fun aNoticeIsShownOnceAndOneNotShownIsNotConfirmed() {

@@ -49,6 +49,8 @@ export function useApprovals({ transport, off, t, w, locale, notify, onOpen }: {
   const [enabled, setEnabled] = useState(false);
   /** The switch has been read, or the user is being asked; until then `enabled` says nothing. */
   const [known, setKnown] = useState(false);
+  /** Not allowed in the settings of the phone, and only there it can change. */
+  const [blocked, setBlocked] = useState(false);
   const [answering, setAnswering] = useState(false);
   const [appState, setAppState] = useState<string | null | undefined>(() => AppState.currentState);
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
@@ -245,6 +247,8 @@ export function useApprovals({ transport, off, t, w, locale, notify, onOpen }: {
       }
       const granted = on && await requestApprovalNotificationPermission();
       setEnabled(granted);
+      // A second refusal is final, and Android then asks no more.
+      if (on) setBlocked(!granted && (await notificationPermission()) === 'blocked');
       if (!granted) dismissAllApprovalNotifications().catch(() => {});
       if (on && !granted) live.current.notify(live.current.t.settingsApprovalNotifsDenied);
       await saveNotices(granted);
@@ -252,6 +256,11 @@ export function useApprovals({ transport, off, t, w, locale, notify, onOpen }: {
       toggling.current = false;
       setKnown(true);
     }
+  }, []);
+
+  const allowInPhone = useCallback(() => {
+    inSettings.current = true;
+    Linking.openSettings().catch(() => { inSettings.current = false; });
   }, []);
 
   // The permission may have changed in the settings of the phone, also without a word from here.
@@ -263,6 +272,7 @@ export function useApprovals({ transport, off, t, w, locale, notify, onOpen }: {
     void (async () => {
       const [now, saved] = await Promise.all([notificationPermission(), loadNotices()]);
       if (!active || toggling.current) return;
+      setBlocked(now === 'blocked');
       if (now === 'granted') {
         if (!live.current.enabled && (asked || saved !== false)) await setNotices(true);
       } else if (asked) await saveNotices(false);
@@ -280,5 +290,5 @@ export function useApprovals({ transport, off, t, w, locale, notify, onOpen }: {
     return () => { active = false; };
   }, [node, setNotices]);
 
-  return { requests, replies, enabled, known, setNotices, answer, answering, active: appState === 'active' };
+  return { requests, replies, enabled, known, blocked, setNotices, allowInPhone, answer, answering, active: appState === 'active' };
 }

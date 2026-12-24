@@ -42,6 +42,8 @@ bash scripts/release-mobile.sh ios
 bash scripts/release-mobile.sh draft
 ```
 
+`android`, `play` i `testflight` (także z `-upload`) przed buildem sprawdzają, czy serwer przyjmuje zgłoszenia odpowiedzi AI. Bez wdrożonego `push-server` nie budują.
+
 Powstaje APK i niepodpisany plik IPA z sumami SHA-256 w **szkicu** wydania `mobile-vX.Y.Z`. Publikuje właściciel. Podpisanego IPA nie dodawaj: zawiera identyfikatory zarejestrowanych telefonów.
 Podpis Androida: `~/desk-android.p12` i hasło w pęku kluczy, wpisane raz przez `security add-generic-password -s desk-android -a desk -w`.
 Bez tego Maca to samo robi `.github/workflows/mobile-release.yml` po ręcznym „Run workflow”.

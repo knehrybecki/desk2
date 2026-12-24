@@ -13,6 +13,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The list in Rozmowy is split into Today, Yesterday, Last 7 days and Older, by calendar day, in place of one list of recent conversations. It moves on by itself after midnight. Yesterday's conversations show the hour, older ones the date.
 
 ### Added
+- Phone, Android: the ongoing notification has a "Stop" button. Desk then does not run in the background, also after a restart of the phone, until you resume it from the notification, on Start or in Options. With notifications turned off, or blocked by the phone, it does not run in the background at all.
 - A conversation in the list of Rozmowy, saved ones too, shows what it is doing as a session does: working, waiting for your answer or your yes, stopped by an error, or finished with an answer you have not read.
 - Mistral Vibe is in the model picker when it is installed, with its models, thinking levels and permissions (ask or YOLO). A Manager can give it work, and a session opened for it starts as a chat.
 - Options → Orchestration can mark an agent as free (Mistral Vibe, OpenCode), for a model of your own or your company's. A Manager then uses it without asking about the cost, and gives it tasks first.

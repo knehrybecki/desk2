@@ -28,6 +28,8 @@ export interface IrohNative {
   startKeepAlive?(secretKeyHex: string, node: string, relay: string | null, addrs: string[], notices: boolean, english: boolean): Promise<boolean>;
   clearNotices?(): Promise<void>;
   setOpenChat?(chat: string | null): void;
+  noticesStopped?(): boolean;
+  clearStop?(): void;
 }
 
 /** Where the desktop is; what the phone remembers after pairing. */
@@ -189,6 +191,16 @@ export class IrohTransport implements DeskTransport {
 
   async clearNotices(): Promise<void> {
     await this.native.clearNotices?.();
+  }
+
+  /** Android: "Stop" was tapped in the ongoing notification. */
+  noticesStopped(): boolean {
+    return this.native.noticesStopped?.() ?? false;
+  }
+
+  /** The user has decided what happens after the stop; the next `keepAlive` counts again. */
+  clearStop(): void {
+    this.native.clearStop?.();
   }
 
   /** Which conversation is on the screen: only this one needs no notice while the app is in front. */

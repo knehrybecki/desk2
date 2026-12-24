@@ -15,6 +15,9 @@ import org.json.JSONObject
 /** What the background service needs to work without the app: `notices` and `english` as set in the app. */
 internal data class LinkSettings(val link: Link, val notices: Boolean, val english: Boolean)
 
+/** The only rule for the service in the background: without a notice to show it has no reason to run. */
+internal fun mayRun(settings: LinkSettings?, stopped: Boolean, canShow: Boolean): Boolean = settings?.notices == true && !stopped && canShow
+
 /** Kept for the time after a restart of the phone or of the process. A key in Android Keystore encrypts it. */
 internal class LinkStore(context: Context) {
   private val prefs = context.applicationContext.getSharedPreferences("desk-link", Context.MODE_PRIVATE)
@@ -43,6 +46,16 @@ internal class LinkStore(context: Context) {
   } catch (_: Exception) {
     null
   }
+
+  /** "Stop" was tapped in the notification. Only the user starts the service again; the link stays. */
+  var stopped: Boolean
+    get() = prefs.getBoolean("stopped", false)
+    set(value) = prefs.edit().putBoolean("stopped", value).apply()
+
+  /** Desk still counts on this phone to show its notices, so it has to hear when that ends. */
+  var expected: Boolean
+    get() = prefs.getBoolean("expected", false)
+    set(value) = prefs.edit().putBoolean("expected", value).apply()
 
   fun clear() = prefs.edit().clear().apply()
 

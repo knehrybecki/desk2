@@ -6,7 +6,7 @@ import { createRuntime, flush, type Runtime } from './testing/hookRuntime';
 
 const env = vi.hoisted(() => ({ ids: 0, url: 'https://push.example' }));
 vi.mock('react', async () => (await import('./testing/hookRuntime')).reactMock);
-vi.mock('react-native', () => ({ Platform: { OS: 'android' }, StyleSheet: { create: (s: unknown) => s }, ScrollView: 'ScrollView', TextInput: 'TextInput', View: 'View' }));
+vi.mock('react-native', () => ({ Platform: { OS: 'android' }, StyleSheet: { create: (s: unknown) => s }, ScrollView: 'ScrollView', TextInput: 'TextInput', View: 'View', useWindowDimensions: () => ({ fontScale: 1.5 }) }));
 vi.mock('expo-crypto', () => ({ randomUUID: () => `id-${(env.ids += 1)}` }));
 vi.mock('@desk2/protocol/push-server.json', () => ({ default: { get url() { return env.url; } } }));
 vi.mock('./desk/ui', () => ({ C: {}, FIELD: {}, MEDIUM: {}, Button: 'Button', Option: 'Option', Sheet: 'Sheet', SwitchRow: 'SwitchRow', T: 'T', themed: (f: () => unknown) => f() }));
@@ -78,6 +78,8 @@ describe('the sheet', () => {
     expect(all(view(), 'TextInput')[0].maxLength).toBe(MAX_NOTE);
     button('Dalej').onPress();
     expect(title()).toBe('To zostanie wysłane');
+    // Large letters take a second line and a wider button instead of being cut.
+    expect(button('Wyślij zgłoszenie')).toMatchObject({ wrap: true, style: { minWidth: 165 } });
     const shown = said()[0];
     expect(shown).toBe(reportText(pl, { ...base, reason: 'false', note: 'Zmyśla', app: `Desk ${app.expo.version}, Android` }));
     expect(send).not.toHaveBeenCalled();
@@ -176,8 +178,14 @@ describe('a build for Google Play', () => {
     await expect(verifyReportServer('https://x', server(200))).rejects.toThrow('does not take them');
     await expect(verifyReportServer('')).rejects.toThrow('no address');
     const script = read('scripts/release-mobile.sh');
-    const play = script.slice(script.indexOf('\nplay() {')).split('\n}')[0];
-    expect(play).toContain('verify-report-server.mjs');
-    for (const later of ['find-generic-password', './gradlew']) expect(play.indexOf('verify-report-server.mjs')).toBeLessThan(play.indexOf(later));
+    const step = (name: string) => script.slice(script.indexOf(`\n${name}() {`)).split('\n}')[0];
+    expect(step('check_reports')).toContain('node scripts/verify-report-server.mjs');
+    // Every build that people get: the APK, Google Play and TestFlight.
+    for (const [name, long] of [['android', './gradlew'], ['play', './gradlew'], ['archive_ios', 'build-ios.sh']]) {
+      expect(step(name), name).toMatch(/^ {2}check_reports$/m);
+      for (const later of ['expo prebuild', long]) expect(step(name).indexOf('check_reports'), name).toBeLessThan(step(name).indexOf(later));
+    }
+    expect(step('testflight')).toMatch(/^ {2}archive_ios$/m);
+    expect(step('testflight_upload')).toContain('archive_ios');
   });
 });

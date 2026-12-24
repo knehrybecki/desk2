@@ -8,7 +8,7 @@ import android.content.Intent
 class DeskWakeReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
     if (intent.action == ACTION_POKE && DeskKeepAliveService.poke()) return
-    if (LinkStore(context).load() != null) DeskKeepAliveService.launch(context)
+    if (DeskKeepAliveService.mayRun(context)) DeskKeepAliveService.launch(context)
   }
 
   companion object {
