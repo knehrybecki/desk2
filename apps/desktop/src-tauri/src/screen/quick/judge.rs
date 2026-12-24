@@ -406,11 +406,13 @@ pub struct Focused {
     pub around: Option<Vec<String>>,
     /// Return here only looks something up or starts a new line.
     pub plain_return: bool,
+    /// Inside a web page, whose names for its own fields prove nothing.
+    pub web: bool,
 }
 
 /// A field whose Return sends what is in it.
 const COMPOSER: &[&str] = &["wiadomo", "message", "napisz", "odpowi", "reply", "komentarz", "comment", "czat", "chat"];
-/// How the name of a field starts when its Return only looks something up.
+/// The first words of a field of the program itself whose Return only looks something up.
 const SEARCH: &[&str] = &["szukaj", "wyszukaj", "search", "pasek adresu", "adres i pasek", "address and search"];
 
 /// A key of an agent. `key`: its name without the modifiers, lowercase.
@@ -446,7 +448,11 @@ pub fn risk_key(key: &str, cmd: bool, shift: bool, focused: Option<&Focused>) ->
     }
     // Without a button that Return is known to press, nobody can tell what it
     // does: it submits forms and runs commands.
-    let searches = focused.field && focused.names.iter().any(|name| SEARCH.iter().any(|start| norm(name).starts_with(start)));
+    let begins = |name: &String| {
+        let name = format!("{} ", norm(name));
+        SEARCH.iter().any(|words| name.starts_with(&format!("{words} ")))
+    };
+    let searches = focused.field && !focused.web && focused.names.iter().any(begins);
     match &focused.default_button {
         Some(names) => of_button(names, around),
         None => (!focused.plain_return && !searches).then_some(Kind::Unnamed),
@@ -802,6 +808,8 @@ mod tests {
         assert_eq!(enter(field("Aa")), Some(Kind::Unnamed), "a chat or a form nobody named");
         assert_eq!(enter(field("Adres dostawy")), Some(Kind::Unnamed), "Return submits the form");
         assert_eq!(enter(field("Adres i pasek wyszukiwania")), None);
+        assert_eq!(enter(Focused { web: true, ..field("Szukaj") }), Some(Kind::Unnamed), "a page names its own fields");
+        assert_eq!(enter(field("Searchable comment")), Some(Kind::Send), "a whole word, not its beginning");
         assert_eq!(enter(Focused { plain_return: true, ..field("") }), None, "a new line in a note");
         assert_eq!(risk_text("ls\n", Some(&field(""))), Some(Kind::Unnamed), "a terminal runs the line");
         assert_eq!(key("return", Some(&message)), Some(Kind::Send));

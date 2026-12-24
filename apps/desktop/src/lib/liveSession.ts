@@ -38,8 +38,8 @@ export interface LiveRisk {
   kind: "send" | "publish" | "buy" | "delete" | "other" | "unnamed";
   /** The name the program gives what it presses; empty when it gives none. */
   label: string;
-  /** What the window says that made a plain "OK" risky. */
-  about?: string;
+  /** What the window says that made a plain "OK" risky; otherwise empty. */
+  about: string;
 }
 
 /** Whether Esc Esc is watched: not at all, while Desk waits for a task, or while it works on one. */
@@ -457,7 +457,7 @@ export class LiveSession {
         frame: shot.path,
         display: `${shot.screenWidth}x${shot.screenHeight}`,
         target: target && { ...target, app: oneLine(target.app, MAX_NAME_CHARS), window: oneLine(target.window, MAX_NAME_CHARS) },
-        risk: risk && { kind: risk.kind, label: oneLine(risk.label, MAX_NAME_CHARS) },
+        risk: risk && { kind: risk.kind, label: oneLine(risk.label, MAX_NAME_CHARS), about: oneLine(risk.about, 120) },
       },
       cursor: marker,
     });
@@ -602,7 +602,7 @@ export class LiveSession {
           // What may send, publish, buy or delete is asked about in every mode.
           let risk: LiveRisk | null = null;
           if (needsConsent(action) && action.type !== "open" && !this.opts.preview && this.deps.risk) {
-            risk = await this.deps.risk(action, shot).catch((): LiveRisk => ({ kind: "unnamed", label: "" }));
+            risk = await this.deps.risk(action, shot).catch((): LiveRisk => ({ kind: "unnamed", label: "", about: "" }));
             if (!this.alive(id)) return;
             if (!this.current(id, epoch)) {
               interrupted = true;

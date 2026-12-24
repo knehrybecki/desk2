@@ -34,9 +34,11 @@ fn answered(node: &Node, key: &str) -> Option<String> {
 /// The names of an element, and whether all of them were read.
 fn names(node: &Node) -> (Vec<String>, bool) {
     let mut read: Vec<Option<String>> = ["AXTitle", "AXDescription", "AXHelp"].iter().map(|key| answered(node, key)).collect();
-    if node.text("AXRole") == "AXStaticText" {
+    let role = answered(node, "AXRole");
+    if role.as_deref() == Some("AXStaticText") {
         read.insert(0, answered(node, "AXValue"));
     }
+    read.push(role.map(|_| String::new()));
     let all = read.iter().all(Option::is_some);
     (read.into_iter().flatten().filter(|name| !name.is_empty()).collect(), all)
 }
@@ -105,7 +107,6 @@ fn app_of(pid: i32) -> Option<Node> {
 pub fn click(pid: i32, (x, y): (f64, f64)) -> Option<Risk> {
     let until = Instant::now() + Duration::from_millis(900);
     let mut chain = Vec::new();
-    let mut texts = Vec::new();
     let mut window = None;
     let mut next = app_of(pid).and_then(|app| app.at(x, y));
     while let Some(node) = next.take().filter(|_| chain.len() < 7 && Instant::now() < until) {
@@ -117,7 +118,6 @@ pub fn click(pid: i32, (x, y): (f64, f64)) -> Option<Risk> {
             names = written_in(&node, 40).0;
         }
         window = window.or_else(|| node.node("AXWindow"));
-        texts.push(names.first().cloned().unwrap_or_default());
         next = node.node("AXParent").filter(|_| !matches!(role.as_str(), "AXWindow" | "AXApplication"));
         chain.push(Under { role, names, press });
     }
@@ -125,28 +125,47 @@ pub fn click(pid: i32, (x, y): (f64, f64)) -> Option<Risk> {
     let kind = judge::risk_under(&chain, around.as_deref())?;
     // Names up to what takes the press: further out stands the window, not the button.
     let pressed = chain.iter().position(judge::takes_press).unwrap_or(0);
-    texts.truncate(pressed + 1);
-    let label = texts
-        .iter()
-        .find(|t| judge::words_risk(t).is_some())
-        .or_else(|| texts.iter().find(|t| !t.is_empty()))
-        .cloned()
-        .unwrap_or_default();
+    let label = label_of(chain.iter().take(pressed + 1).flat_map(|under| &under.names));
     let about = reason(&label, around.as_deref());
     Some(Risk { kind, label, about })
 }
 
-/// Applications in which Return in a large text field only starts a new line.
-const EDITORS: &[&str] = &["Notes", "TextEdit", "Pages", "Microsoft Word", "Obsidian"];
+/// The name that made it risky, and only without one the first name there is.
+fn label_of<'a>(names: impl Iterator<Item = &'a String> + Clone) -> String {
+    names.clone().find(|name| judge::words_risk(name).is_some()).or_else(|| names.clone().next()).cloned().unwrap_or_default()
+}
 
-fn focused(pid: i32, app_name: &str) -> Option<Focused> {
+/// Applications (bundle identifiers) in which Return in a large text field only starts a new line.
+const EDITORS: &[&str] = &["com.apple.Notes", "com.apple.TextEdit", "com.apple.iWork.Pages", "com.microsoft.Word"];
+
+/// Inside a web page, where the page itself names its fields; also when that was not read.
+fn in_page(node: &Node) -> bool {
+    let mut next = Some(node.clone());
+    for _ in 0..40 {
+        let Some(node) = next else { return false };
+        match answered(&node, "AXRole").as_deref() {
+            Some("AXWindow" | "AXApplication") => return false,
+            Some("AXWebArea") | None => return true,
+            _ => {}
+        }
+        match node.read("AXParent") {
+            Ok(parent) => next = parent.and_then(Node::from),
+            Err(_) => return true,
+        }
+    }
+    true
+}
+
+fn focused(pid: i32, app_id: &str) -> Option<Focused> {
     let app = app_of(pid)?;
     let node = app.node("AXFocusedUIElement")?.answer_within(0.3);
     let role = answered(&node, "AXRole").filter(|role| !role.is_empty())?;
     let field = matches!(role.as_str(), "AXTextField" | "AXTextArea" | "AXComboBox" | "AXSearchField");
-    let plain_return = role == "AXSearchField"
-        || (field && node.text("AXSubrole") == "AXSearchField")
-        || (role == "AXTextArea" && EDITORS.contains(&app_name));
+    let web = in_page(&node);
+    let plain_return = !web
+        && (role == "AXSearchField"
+            || (field && node.text("AXSubrole") == "AXSearchField")
+            || (role == "AXTextArea" && EDITORS.contains(&app_id)));
     let mut names = names_of(&node);
     if field {
         names.extend([node.text("AXPlaceholderValue")]);
@@ -163,21 +182,19 @@ fn focused(pid: i32, app_name: &str) -> Option<Focused> {
         names = written_in(&node, 40).0;
     }
     let around = window.and_then(|window| about(&window));
-    Some(Focused { field, press, names, default_button, around, plain_return })
+    Some(Focused { field, press, names, default_button, around, plain_return, web })
 }
 
 fn pressed(kind: Kind, focused: Option<&Focused>) -> Risk {
-    let label = focused
-        .and_then(|f| if f.press { f.names.first() } else { f.default_button.as_ref().and_then(|names| names.first()) })
-        .cloned()
-        .unwrap_or_default();
+    let names = focused.and_then(|f| if f.press { Some(&f.names) } else { f.default_button.as_ref() });
+    let label = label_of(names.into_iter().flatten());
     let about = reason(&label, focused.and_then(|f| f.around.as_deref()));
     Risk { kind, label, about }
 }
 
-/// A key or a text in the application in front. `app_name`: of its bundle.
-pub fn typed(pid: i32, app_name: &str, act: &Act) -> Result<Option<Risk>, String> {
-    let focused = focused(pid, app_name);
+/// A key or a text in the application in front. `app_id`: its bundle identifier.
+pub fn typed(pid: i32, app_id: &str, act: &Act) -> Result<Option<Risk>, String> {
+    let focused = focused(pid, app_id);
     let kind = match act {
         Act::Key { key } => {
             let (_, mods) = keys::parse_combo(key)?;

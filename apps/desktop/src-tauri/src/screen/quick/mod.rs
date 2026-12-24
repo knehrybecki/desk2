@@ -135,8 +135,7 @@ mod desk {
             }
             _ => {
                 let front = apps::front().ok_or("No frontmost application")?;
-                let name = front.path.file_stem().and_then(|name| name.to_str()).unwrap_or_default();
-                risk::typed(front.pid, name, act)?
+                risk::typed(front.pid, &front.id, act)?
             }
         };
         app.state::<crate::lock::Lock>().still_unlocked(epoch)?;

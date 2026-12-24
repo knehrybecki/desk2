@@ -422,13 +422,13 @@ describe("LiveSession", () => {
 
   it("asks about what may send, buy or delete even when nothing else is asked, and only for that step", async () => {
     const t = setup([reply([click(40, 60, "tutaj")]), reply([], true, "Gotowe")], {
-      risk: async () => ({ kind: "send", label: "Wyślij" }),
+      risk: async () => ({ kind: "send", label: "Wyślij", about: "Wyślesz\ndo wszystkich" }),
     });
     await t.session.start({ ...opts, ask: false, free: true, freeClicks: true });
     t.session.say("zrób to");
     await until(() => t.session.getState().consent !== null);
     expect(t.executed).toEqual([]);
-    expect(t.session.getState().consent?.risk).toEqual({ kind: "send", label: "Wyślij" });
+    expect(t.session.getState().consent?.risk).toEqual({ kind: "send", label: "Wyślij", about: "Wyślesz do wszystkich" });
     t.session.allow(true);
     expect(t.session.getState().trusted).toBe(false);
     await until(() => t.executed.length === 1);
@@ -444,7 +444,7 @@ describe("LiveSession", () => {
     await t.session.start({ ...opts, ask: false });
     t.session.say("kliknij");
     await until(() => t.session.getState().consent !== null);
-    expect(t.session.getState().consent?.risk).toEqual({ kind: "unnamed", label: "" });
+    expect(t.session.getState().consent?.risk).toEqual({ kind: "unnamed", label: "", about: "" });
     t.session.deny();
     await until(() => t.prompts.length === 2);
     expect(t.executed).toEqual([]);
