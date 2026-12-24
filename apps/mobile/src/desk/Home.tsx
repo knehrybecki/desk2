@@ -22,6 +22,22 @@ export function Offline({ w, name, note, waking, canWake, onWake, flat }: { w: W
   );
 }
 
+/** After "Stop" in the notification of Android: what does not come now, and the way back. */
+export function StoppedCard({ w, onResume, onLeave }: { w: Words; onResume: () => void; onLeave: () => void }) {
+  return (
+    <Group>
+      <View style={{ paddingTop: 14, paddingHorizontal: 16, paddingBottom: 12 }}>
+        <T accessibilityRole="header" style={STRONG}>{w.stoppedTitle}</T>
+        <T muted style={{ marginTop: 4, fontSize: 14, lineHeight: 20 }}>{w.stoppedText}</T>
+        <View style={s.buttons}>
+          <Button wrap kind="main" label={w.resumeNotices} onPress={onResume} />
+          <Button wrap label={w.leaveOff} onPress={onLeave} />
+        </View>
+      </View>
+    </Group>
+  );
+}
+
 export const badgeOf = (row: SessionRow, w: Words): [string, Tone] =>
   (row.group === 'waiting' ? [w.badges.waiting, 'waiting'] : row.group === 'working' ? [w.badges.working, 'busy'] : [w.badges.ready, 'done']);
 
@@ -52,8 +68,10 @@ function WaitCard({ w, wait, busy, onAllow, onReject, onOpen }: { w: Words; wait
   );
 }
 
-export function HomeScreen({ w, locale, now, greeting, note, online, loading, message, banner, bell, listed, onList, waits, busy, onAllow, onReject, onWait, places, talks, usage, toReview, onNew, onTalks, onTalk, onVoice, onOpen, onSessions, onAccounts, onMockups, onSearch }: {
+export function HomeScreen({ w, locale, now, greeting, note, online, loading, message, banner, stopped, bell, listed, onList, waits, busy, onAllow, onReject, onWait, places, talks, usage, toReview, onNew, onTalks, onTalk, onVoice, onOpen, onSessions, onAccounts, onMockups, onSearch }: {
   w: Words; locale: string; now: number; greeting: string; note: string; online: boolean; loading: boolean; message: string | null; banner: ReactNode;
+  /** The card about stopped notifications. */
+  stopped?: ReactNode;
   /** The way to the inbox, next to the search. */
   bell?: ReactNode;
   /** How much waits only in the inbox, when no card here says it. */
@@ -70,6 +88,7 @@ export function HomeScreen({ w, locale, now, greeting, note, online, loading, me
       <Scroll middle={empty}>
         {banner}
         <Top title={greeting} note={empty && !message && !loading ? w.startNote : note}>{bell}<IconButton d={ICON.search} label={w.search} onPress={onSearch} /></Top>
+        {stopped ? <View style={{ marginTop: -4, marginBottom: 14 }}>{stopped}</View> : null}
         <View style={s.actions}>
           <Button kind="main" d={ICON.plus} label={w.newSession} disabled={!online} onPress={onNew} style={s.action} />
           <Button d={ICON.chat} label={w.talk1} onPress={onTalks} style={s.action} />

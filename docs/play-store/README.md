@@ -18,11 +18,11 @@ Test wewnętrzny można zacząć od razu plikiem 364: Google zwykle nie sprawdza
 
 1. **Polityka prywatności musi być w internecie**, po polsku pod `https://hejdesk.pages.dev/prywatnosc/` i po angielsku pod `https://hejdesk.pages.dev/en/privacy/`. Tam prowadzą linki w aplikacji. Inny adres wpisuje się w `apps/mobile/src/privacyPolicy.ts`.
 2. **Serwer musi przyjmować zgłoszenia odpowiedzi AI**, czyli trzeba go wdrożyć według [push-server/README.md](../../push-server/README.md).
-3. **Stałe połączenie w tle.** Typ usługi tylko częściowo pasuje do opisu Google, a użytkownik może ją zatrzymać dopiero przez „Rozłącz”. Potrzebny jest też film. Można najpierw spróbować obronić to opisem i filmem, ale lepiej dodać możliwość zatrzymania usługi.
+3. **Stałe połączenie w tle.** Typ usługi tylko częściowo pasuje do opisu Google, więc potrzebny jest dobry opis i film. Użytkownik może już zatrzymać usługę z powiadomienia, a przy wyłączonych powiadomieniach ona nie działa.
 
 `bash scripts/release-mobile.sh play` sprawdza punkty 1 i 2 na początku i bez nich nie buduje pliku.
 
-**Zrobione w kodzie, wejdzie do następnego pliku:** przykład bez komputera dla recenzenta, linki do polityki prywatności, zgłaszanie odpowiedzi AI i usunięcie uprawnienia `SYSTEM_ALERT_WINDOW`. Plik 364 opisany niżej tego nie ma.
+**Zrobione w kodzie, wejdzie do następnego pliku:** przykład bez komputera dla recenzenta, linki do polityki prywatności, zgłaszanie odpowiedzi AI, „Zatrzymaj” w stałym powiadomieniu i usunięcie uprawnienia `SYSTEM_ALERT_WINDOW`. Plik 364 opisany niżej tego nie ma.
 
 Mniej pilne: pełny ekran przy połączeniach i zużycie baterii. Szczegóły są w [declarations.md](declarations.md).
 

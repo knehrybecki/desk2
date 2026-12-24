@@ -74,8 +74,10 @@ export function NotificationsScreen({ w, items, onOpen, onBack }: { w: Words; it
   );
 }
 
-export function SettingsScreen({ w, locale, onLocale, look, onTheme, notices, noticesNote, onNotices, ntfy, computer, onRemote, noticeOptions, onUpdate, onPolicy, onBack }: {
+export function SettingsScreen({ w, locale, onLocale, look, onTheme, notices, noticesNote, onNotices, onAllowNotices, ntfy, computer, onRemote, noticeOptions, onUpdate, onPolicy, onBack }: {
   w: Words; locale: string; onLocale: (next: 'pl' | 'en') => void; look: LookId; onTheme: () => void; notices: boolean; noticesNote?: string; onNotices: () => void;
+  /** The phone blocks them: the way to its settings. */
+  onAllowNotices?: () => void;
   /** Instead of looking for a newer version. */
   onUpdate?: () => void; onPolicy: () => void;
   /** Null when notifications come from Apple: a second way would only confuse. */
@@ -93,7 +95,10 @@ export function SettingsScreen({ w, locale, onLocale, look, onTheme, notices, no
             <Row key={id} d={ICON.globe} title={name} onPress={() => onLocale(id)} right={locale === id ? <Icon d={ICON.check} size={18} /> : null} />
           ))}
         </Group>
-        <Group name={w.notifications}><SwitchRow d={ICON.bell} title={w.phoneNotifications} note={noticesNote ?? w.phoneNotificationsNote} on={notices} onChange={onNotices} /></Group>
+        <Group name={w.notifications}>
+          <SwitchRow d={ICON.bell} title={w.phoneNotifications} note={noticesNote ?? w.phoneNotificationsNote} on={notices} onChange={onNotices} />
+          {onAllowNotices ? <View style={{ flexDirection: 'row', paddingVertical: 8, paddingHorizontal: 14 }}><Button wrap label={w.openPhoneSettings} onPress={onAllowNotices} /></View> : null}
+        </Group>
         {noticeOptions}
         {ntfy ? <View style={{ paddingTop: 10, paddingHorizontal: 16 }}><NtfySettings locale={locale} ntfy={ntfy} /></View> : null}
         <Group name={w.remote}><Row d={ICON.laptop} title={w.connectedComputer} note={computer} onPress={onRemote} /></Group>

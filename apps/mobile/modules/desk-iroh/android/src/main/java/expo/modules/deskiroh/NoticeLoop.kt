@@ -20,6 +20,9 @@ internal fun settledGroups(waiting: Int, finished: Int, arrived: List<Notice>): 
 
 internal enum class LinkState { ON, OFF, OLD_DESK, AWAY }
 
+/** With notices off: Desk knows it, or does not answer the second time either. */
+internal fun isOver(told: Boolean?, tries: Int): Boolean = told == false || tries >= 2
+
 /** How long to wait after so many failures in a row. */
 internal fun retryDelay(failures: Int): Long = when {
   failures <= 1 -> 1_000L
@@ -46,6 +49,10 @@ internal class NoticeLoop(val settings: LinkSettings, private val host: Host) : 
     /** Takes the notice of this group away, when there is one. */
     fun hide(group: String)
     fun state(loop: NoticeLoop, state: LinkState)
+    /** Desk has heard whether this phone shows its notices. */
+    fun told(shows: Boolean)
+    /** Nothing may be shown any more, so there is nothing left to do. */
+    fun done(loop: NoticeLoop)
     /** The processor must stay awake, or the connection dies while the screen is off. */
     fun stayAwake(loop: NoticeLoop, on: Boolean)
     fun wakeLater(delay: Long)
@@ -70,14 +77,14 @@ internal class NoticeLoop(val settings: LinkSettings, private val host: Host) : 
     var pointer = 0L
     var failures = 0
     var told: Boolean? = null
+    var goodbyes = 0
     var ack = emptyList<String>()
     try {
       while (!stopped) {
         val allowed = settings.notices && host.canShow()
-        if (!allowed && told == false) {
-          host.stayAwake(this, false)
-          pause(60_000)
-          continue
+        if (allowed) goodbyes = 0 else if (isOver(told, goodbyes++)) {
+          host.done(this)
+          return
         }
         host.stayAwake(this, true)
         try {
@@ -92,6 +99,7 @@ internal class NoticeLoop(val settings: LinkSettings, private val host: Host) : 
           val data = ask(pointer, ack, allowed, told == allowed)
           if (stopped) return
           failures = 0
+          if (told != allowed) host.told(allowed)
           told = allowed
           host.state(this, if (allowed && data.optBoolean("on", true)) LinkState.ON else LinkState.OFF)
           val list = data.getJSONArray("notices")
@@ -101,6 +109,13 @@ internal class NoticeLoop(val settings: LinkSettings, private val host: Host) : 
           ack = arrived.filter { showOnce(it, host) }.map { it.id }
         } catch (e: Exception) {
           if (stopped) return
+          if (!allowed) {
+            // Only a goodbye: one more try on a new client, not the long wait for a computer that is off.
+            if (pointer != 0L) DeskClients.shared.release(pointer)
+            pointer = 0L
+            pause(1_000)
+            continue
+          }
           val code = (e as? Refused)?.code
           if (code == "bad_request" || code == "unauthorized") {
             host.state(this, if (code == "bad_request") LinkState.OLD_DESK else LinkState.AWAY)

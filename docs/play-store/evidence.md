@@ -37,7 +37,7 @@ Stan kodu: tag `v2.0.10`. Ścieżki bez początku są w `apps/mobile/`. To notat
 | Własny serwer pośredniczący ustawia się na komputerze | `apps/desktop/src-tauri/src/remote.rs:1851-1858` |
 | Android bierze powiadomienia z komputera, bez Firebase i serwera Deska | `DeskKeepAliveService.kt:19-22`; `src/useApplePush.ts:24`, `:43`; `src/approvalNotificationService.ts:128-129` |
 | Usługa startuje po włączeniu telefonu | `modules/desk-iroh/android/src/main/AndroidManifest.xml:13-18` |
-| Usługa działa także z wyłączonymi powiadomieniami | `src/useBackgroundNotices.ts:23-25`; `DeskKeepAliveService.kt:220-226` |
+| Usługa działa tylko z włączonymi powiadomieniami i nie po „Zatrzymaj” (w 364 działała zawsze) | `mayRun` w `LinkStore.kt`; `DeskWakeReceiver.kt`; test na urządzeniu `KeepAliveTest.kt` |
 | Powiadomienie o połączeniu ma tytuł i powód | `src/useLiveCall.ts:286-292`; `DeskCallsModule.kt:67-70` |
 | Serwer dla iPhone’a: skróty SHA-256, liczniki, 180 dni | `push-server/src/index.js:14`, `:27-37`, `:51`, `:108-112`; `push-server/README.md:5-9` |
 | ntfy działa tylko po włączeniu i przy otwartej aplikacji | `src/useNtfy.ts:31-35`; `src/ntfy.ts:56-59` |

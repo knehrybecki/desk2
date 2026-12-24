@@ -8,14 +8,14 @@ Stan: wersja 2.0.10, zasady Google sprawdzone 24.12.2026. Nazwy pól w formularz
 
 - **Po co:** trzyma połączenie ze sparowanym komputerem i pokazuje powiadomienia od agentów. Bez niej Android zatrzyma aplikację w tle i prośba o zgodę nie dojdzie.
 - **Formularz:** tak, razem z linkiem do filmu.
-- **Ryzyko odrzucenia: duże.** Google opisuje ten typ jako przekazywanie wiadomości tekstowych między urządzeniami. Desk robi to częściowo, ale usługa służy głównie powiadomieniom. Działa bez przerwy, startuje z telefonem i zostaje włączona także przy wyłączonych powiadomieniach. Zasady wymagają, żeby użytkownik mógł ją zatrzymać. Dziś kończy ją dopiero „Rozłącz”.
-- **Co zmniejszy ryzyko (zmiana w kodzie, osobna decyzja):** zatrzymywać usługę, gdy powiadomienia są wyłączone, i dodać przycisk „Zatrzymaj” do stałego powiadomienia. Pewniejsza droga to powiadomienia przez Firebase, ale wymaga serwera.
+- **Ryzyko odrzucenia: duże.** Google opisuje ten typ jako przekazywanie wiadomości tekstowych między urządzeniami. Desk robi to częściowo, ale usługa służy głównie powiadomieniom. Działa bez przerwy i startuje z telefonem.
+- **Co już zmniejsza ryzyko (od następnego pliku, w 364 tego nie ma):** stałe powiadomienie ma „Zatrzymaj”, a przy wyłączonych powiadomieniach usługa nie działa wcale. Pewniejsza droga to powiadomienia przez Firebase, ale wymaga serwera.
 
 Wybierz przypadek użycia: **Relay text communication to another device**. Odpowiedzi do wklejenia:
 
 ```text
 What the feature does:
-Desk is a companion app for the Desk program on the user's own computer. The user pairs the phone with the computer by scanning a one-time QR code. The app then relays text conversations between the phone and the computer: the user reads and writes messages in sessions that run on the computer. The foreground service keeps this device-to-device connection open so that new messages, questions and approval requests from the computer reach the phone. A permanent notification shows the state of the connection. The user ends the service with More > Remote and phone > Disconnect.
+Desk is a companion app for the Desk program on the user's own computer. The user pairs the phone with the computer by scanning a one-time QR code. The app then relays text conversations between the phone and the computer: the user reads and writes messages in sessions that run on the computer. The foreground service keeps this device-to-device connection open so that new messages, questions and approval requests from the computer reach the phone. An ongoing notification shows the state of the connection. The user stops the service at any time with the "Stop" button in that notification, or with the "Notifications from Desk" switch in Options. It then stays stopped, also after a restart of the phone, until the user resumes it. The service does not run when notifications are turned off.
 
 Impact if the task is deferred:
 Messages from the computer arrive late. An approval request can expire before the user sees it, and the work on the computer stops.
@@ -30,7 +30,8 @@ Scenariusz filmu (około minuty, może być niepubliczny link na YouTube):
 2. Widać stałe powiadomienie o połączeniu.
 3. Użytkownik wysyła wiadomość z telefonu. Pojawia się ona na komputerze.
 4. Ekran telefonu gaśnie. Komputer odpowiada i telefon pokazuje powiadomienie.
-5. Użytkownik wybiera Więcej → Zdalnie i telefon → Rozłącz. Stałe powiadomienie znika.
+5. Użytkownik dotyka „Zatrzymaj” w stałym powiadomieniu. Znika ono, a w jego miejscu jest zwykłe z „Wznów”.
+6. Użytkownik otwiera Desk i na Starcie dotyka „Wznów”. Stałe powiadomienie wraca.
 
 Nagraj to na danych przykładowych.
 
