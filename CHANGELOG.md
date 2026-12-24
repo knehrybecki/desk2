@@ -6,6 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Changed
+- Desk always asks before it removes a bot on the Boty screen, also with full access, and says what goes with it: the conversation, memory, routines and run history. When a bot cannot be removed, the question stays open and says why.
 - The list in Rozmowy is split into Today, Yesterday, Last 7 days and Older, by calendar day, in place of one list of recent conversations. It moves on by itself after midnight. Yesterday's conversations show the hour, older ones the date.
 
 ### Added

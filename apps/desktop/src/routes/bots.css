@@ -87,6 +87,11 @@
   color: var(--fg);
   background: var(--elevated-2);
 }
+/* The question before a bot is removed: under its row, or under the header of the open bot. */
+.bots-ask {
+  flex: none;
+  padding: var(--space-2) var(--space-3);
+}
 
 .bots-main-head {
   padding: 0 var(--space-3) !important;
