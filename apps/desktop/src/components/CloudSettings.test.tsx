@@ -21,6 +21,7 @@ let root: Root;
 let host: HTMLDivElement;
 let given: Record<string, string[]>;
 let rules: { auto: boolean; reserve: number; atOnce: number };
+let available: string[];
 const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 5))));
 const byLabel = (label: string) => document.querySelector<HTMLElement>(`[aria-label="${label}"]:not([role="group"])`)!;
 const button = (text: string) => [...document.querySelectorAll("button")].find((b) => b.textContent === text)!;
@@ -34,9 +35,10 @@ beforeEach(async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   setPrefs({ lang: "pl" });
   given = {};
+  available = ["claude"];
   rules = { auto: true, reserve: 20, atOnce: 2 };
   fake.invoke.mockImplementation(async (name: string, args: never) => {
-    if (name === "cloud_status") return { ...rules, projects: (args as { paths: string[] }).paths.map((p) => given[p] ?? []) };
+    if (name === "cloud_status") return { ...rules, available, projects: (args as { paths: string[] }).paths.map((p) => given[p] ?? []) };
     if (name === "cloud_consent") given[(args as { path: string }).path] = (args as { services: string[] }).services;
     if (name === "cloud_rules") rules = args;
   });
@@ -63,6 +65,9 @@ describe("Options → Płynna praca → Chmura", () => {
     await click(byLabel("Zgoda na chmurę: firm"));
     expect(document.body.textContent).toContain("Wysyłać „firm” do chmury?");
     expect((button("Zgadzam się") as HTMLButtonElement).disabled).toBe(true);
+    // Only a service that works, and what Desk will answer in the owner's name.
+    expect(document.querySelectorAll(".cl-consent input")).toHaveLength(1);
+    expect(document.querySelector(".cl-consent")!.textContent).toContain("Dwa pytania Claude’a");
     await click(button("Anuluj"));
     expect(sent("cloud_consent")).toEqual([]);
 
@@ -72,6 +77,14 @@ describe("Options → Płynna praca → Chmura", () => {
     expect(sent("cloud_consent")).toEqual([{ path: "/work/firm", services: ["claude"] }]);
     expect(byLabel("Zgoda na chmurę: firm").getAttribute("aria-checked")).toBe("true");
     expect(byLabel("Zgoda na chmurę: shop").getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("is not there when no service works on this computer", async () => {
+    available = [];
+    // The key opens the screen anew, as after a restart.
+    await act(async () => root.render(<QueryClientProvider key="again" client={new QueryClient()}><CloudSettings /></QueryClientProvider>));
+    await settle();
+    expect(host.textContent).toBe("");
   });
 
   it("takes a consent back at once", async () => {

@@ -5,6 +5,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- Claude in the cloud: a new session can run on Anthropic's machines instead of this computer. Write the task, choose "Cloud" and Desk sends it there. The options are visible only when Claude Code on this computer can do it, and only for projects you gave consent for in Options → Smooth work → Cloud. An agent cannot give that consent.
+- Only the last commit leaves the computer, as one snapshot without history. Unsaved changes, files git ignores and files with secrets, such as `.env`, stay here, also when somebody committed them.
+- Claude Code asks two questions before it sends a project: whether you trust the folder and whether the repository may be uploaded. The consent window shows both in plain words, and Desk answers them only for a project with your consent. Any other question stops the start and is shown to you.
+- The result comes back by itself, without GitHub, as a new branch `chmura/…`. Desk does not touch your current branch or unsaved files and never merges on its own. "Show changes" opens the branch in Review and git before you merge or discard it.
+- The bar of a cloud session says whether it is starting, works, waits for your answer, has finished, ended without changes or failed, and why. A lost connection, a used up limit or a result that cannot be applied does not lose the work: Desk tries again or leads to the session in Claude.
+
+### Changed
+- Consents for the cloud given in 2.0.11 have to be given again, because the question now says exactly what is sent and what Desk answers for you.
+
 ## [2.0.11] - 2026-12-24
 
 ### Changed

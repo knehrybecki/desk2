@@ -22,7 +22,9 @@ export function CloudSettings() {
   const paths = projects.map((p) => p.path);
   const { data } = useQuery({ queryKey: [...CLOUD_KEY, ...paths], queryFn: () => cloudApi.status(paths), retry: false });
   const [asked, setAsked] = useState<Project | null>(null);
-  if (!data) return null;
+  // Nothing about the cloud until a service really works on this computer.
+  const ready = data?.available ?? [];
+  if (!data || !ready.length) return null;
 
   const change = async (work: Promise<void>) => {
     try {
@@ -60,7 +62,7 @@ export function CloudSettings() {
           {row(tr("Zadania w chmurze naraz"), "Każde zużywa limit tego samego konta co praca na Macu.",
             stepper("Zadania w chmurze naraz", String(atOnce), atOnce > 1 ? { atOnce: atOnce - 1 } : null, atOnce < MOST_IN_CLOUD ? { atOnce: atOnce + 1 } : null))}
         </div>
-        <p className="opt-hint">{tr("Chmura zastępuje pracę na Macu, nie dokłada jej. Jedno zadanie to jeden agent w jednym miejscu, a po błędzie Desk próbuje najwyżej raz. Same testy, bez agenta, idą na Colab i nie zużywają limitu.")}</p>
+        <p className="opt-hint">{tr("Chmura zastępuje pracę na Macu, nie dokłada jej. Jedno zadanie to jeden agent w jednym miejscu, a po błędzie Desk próbuje najwyżej raz.")}</p>
       </section>
 
       {projects.length > 0 && (
@@ -74,17 +76,18 @@ export function CloudSettings() {
                 <div key={p.path} className="cl-project" title={p.path}>
                   {row(p.name, on ? "Desk może wysyłać zatwierdzony kod tego projektu do zaznaczonych usług." : "Kod nie wychodzi z tego Maca.",
                     <Switch label={fill(tr("Zgoda na chmurę: {name}"), { name: p.name })} checked={on} onChange={(yes) => (yes ? setAsked(p) : void change(cloudApi.consent(p.path, [])))} />)}
-                  {on && <Services name={p.name} given={given} onChange={(next) => void change(cloudApi.consent(p.path, next))} />}
+                  {on && <Services name={p.name} ready={ready} given={given} onChange={(next) => void change(cloudApi.consent(p.path, next))} />}
                 </div>
               );
             })}
           </div>
-          <p className="opt-hint">{tr("Nowe projekty, także firmowe, zaczynają bez zgody. Włączasz ją tylko Ty: Kierownik i agenci nie mogą. Antigravity potrzebuje jeszcze podłączonego GitHuba, jeśli kod jest prywatny.")}</p>
+          <p className="opt-hint">{tr("Nowe projekty, także firmowe, zaczynają bez zgody. Włączasz ją tylko Ty: Kierownik i agenci nie mogą.")}</p>
         </section>
       )}
       {asked && (
         <ConsentDialog
           name={asked.name}
+          ready={ready}
           onClose={() => setAsked(null)}
           onAgree={(services) => {
             setAsked(null);
@@ -96,11 +99,12 @@ export function CloudSettings() {
   );
 }
 
-function Services({ name, given, onChange }: { name: string; given: CloudService[]; onChange: (next: CloudService[]) => void }) {
+/** The services that work here, and one with a consent that does not work now, to take it back. */
+function Services({ name, ready, given, onChange }: { name: string; ready: CloudService[]; given: CloudService[]; onChange: (next: CloudService[]) => void }) {
   const tr = useTr();
   return (
     <div className="cl-services" role="group" aria-label={fill(tr("Zgoda na chmurę: {name}"), { name })}>
-      {CLOUD_SERVICES.map((s) => (
+      {CLOUD_SERVICES.filter((s) => ready.includes(s.id) || given.includes(s.id)).map((s) => (
         <label key={s.id} title={s.company}>
           <input type="checkbox" checked={given.includes(s.id)} onChange={(e) => onChange(e.target.checked ? [...given, s.id] : given.filter((g) => g !== s.id))} />
           {tr(s.name)}
@@ -111,7 +115,7 @@ function Services({ name, given, onChange }: { name: string; given: CloudService
 }
 
 /** Says what leaves the computer. The owner picks the services here: nothing is chosen for them. */
-function ConsentDialog({ name, onClose, onAgree }: { name: string; onClose: () => void; onAgree: (services: CloudService[]) => void }) {
+function ConsentDialog({ name, ready, onClose, onAgree }: { name: string; ready: CloudService[]; onClose: () => void; onAgree: (services: CloudService[]) => void }) {
   const tr = useTr();
   const [services, setServices] = useState<CloudService[]>([]);
   const title = fill(tr("Wysyłać „{name}” do chmury?"), { name });
@@ -124,9 +128,15 @@ function ConsentDialog({ name, onClose, onAgree }: { name: string; onClose: () =
   return createPortal(
     <Dialog onClose={onClose} label={title} className="stack cl-consent">
       <div className="subheading">{title}</div>
-      <Services name={name} given={services} onChange={setServices} />
-      {list("Wychodzi z Maca", ["zatwierdzony kod gałęzi, na której pracuje agent", "treść zadania i odpowiedzi agenta"])}
-      {list("Zostaje na Macu", ["pliki .env, hasła i klucze", "niezatwierdzone zmiany", "pamięć i ustawienia Deska"])}
+      <Services name={name} ready={ready} given={services} onChange={setServices} />
+      {list("Wychodzi z Maca", ["pliki z ostatniego commita gałęzi, na której pracuje agent", "treść zadania i odpowiedzi agenta"])}
+      {list("Zostaje na Macu", ["niezatwierdzone zmiany i pliki ignorowane przez git", "pliki .env i pliki z kluczami, także zatwierdzone", "historia commitów i inne gałęzie", "pamięć i ustawienia Deska"])}
+      {ready.includes("claude") && (
+        <div>
+          <span className="ui-strong">{tr("Dwa pytania Claude’a")}</span>
+          <p className="muted cl-ask">{tr("Przed każdą wysyłką Claude pyta, czy ufasz folderowi z kopią kodu i czy wysłać ją do Anthropic. Tą zgodą pozwalasz Deskowi odpowiadać „tak” na te dwa pytania w tym projekcie. Przy każdym innym pytaniu Desk przerywa i pokazuje je Tobie.")}</p>
+        </div>
+      )}
       <p className="opt-hint">{tr("Usługa może przechować kod i rozmowę według własnych zasad. Cofnięcie zgody zatrzymuje następne wysyłki, ale nie kasuje tego, co już wysłano.")}</p>
       <div className="row cl-end">
         <button type="button" className="btn-ghost" onClick={onClose}>{tr("Anuluj")}</button>

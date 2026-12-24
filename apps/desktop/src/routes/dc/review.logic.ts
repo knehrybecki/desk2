@@ -43,7 +43,7 @@ export class Component extends DCLogic {
     super(props);
     this.state = {
       tab: "changes",
-      /** "local" | "pr" once chosen; null shows the PR only when there are no local changes. */
+      /** "local" | "pr" | "result" once chosen; null shows the result of a cloud session when it was opened for one, and the PR only when there are no local changes. */
       view: null,
       diffMode: null,
       selectedFile: "",
@@ -118,15 +118,22 @@ export class Component extends DCLogic {
 
     const localFiles = status ? status.files : [];
     const hasPr = selectedPrNumber !== null && prsRaw.some((p) => p.number === selectedPrNumber);
-    const showsPr = hasPr && (s.view === "pr" || (s.view === null && !!status && localFiles.length === 0));
-    const viewPr = showsPr ? selectedPrNumber : null;
-    const prDiffs = this.props.prDiffs || [];
-    const statusError = showsPr ? ghErrText(tr, this.props.prDiffError || null) : this.props.statusError || "";
-    const statusFiles = showsPr ? prDiffs.map(prFile) : localFiles;
-    const unstagedDiffs = showsPr ? prDiffs : this.props.unstagedDiffs || [];
-    const stagedDiffs = showsPr ? [] : this.props.stagedDiffs || [];
-    const loadingFiles = showsPr ? !!this.props.prDiffLoading : !!this.props.isLoading;
-    const emptyFilesText = showsPr
+    const resultBranch = this.props.resultBranch || "";
+    const showsResult = !!resultBranch && (s.view === null || s.view === "result");
+    const showsPr = !showsResult && hasPr && (s.view === "pr" || (s.view === null && !!status && localFiles.length === 0));
+    // Both are only read: nothing in them is in the working tree.
+    const readOnly = showsPr || showsResult;
+    const viewPr = showsResult ? resultBranch : showsPr ? selectedPrNumber : null;
+    const readDiffs = (showsResult ? this.props.resultDiffs : this.props.prDiffs) || [];
+    const statusError = showsResult ? this.props.resultError || ""
+      : showsPr ? ghErrText(tr, this.props.prDiffError || null) : this.props.statusError || "";
+    const statusFiles = readOnly ? readDiffs.map(prFile) : localFiles;
+    const unstagedDiffs = readOnly ? readDiffs : this.props.unstagedDiffs || [];
+    const stagedDiffs = readOnly ? [] : this.props.stagedDiffs || [];
+    const loadingFiles = showsResult ? !!this.props.resultLoading : showsPr ? !!this.props.prDiffLoading : !!this.props.isLoading;
+    const emptyFilesText = showsResult
+      ? loadingFiles ? tr("Wczytuję wynik z chmury…") : tr("Bieżąca gałąź ma już wszystko z tego wyniku.")
+      : showsPr
       ? loadingFiles ? tr("Wczytuję zmiany z PR…") : tr("Ten PR nie zmienia żadnych plików.")
       : loadingFiles ? tr("Wczytuję zmiany git…") : tr("Czyste drzewo robocze.");
 
@@ -163,13 +170,13 @@ export class Component extends DCLogic {
         active: !!activeStatus && activeStatus.path === f.path,
         open: () => {
           const nextMode = !f.unstaged && f.staged ? "staged" : "unstaged";
-          if (!showsPr) actions.pickFile(f.path);
+          if (!readOnly) actions.pickFile(f.path);
           this.setState({ selectedFile: f.path, diffMode: nextMode, editId: "", noteText: "" });
         },
       };
     });
 
-    const isStagedMode = !showsPr && (s.diffMode === "staged" || (s.diffMode === null && activeStatus?.staged && !activeStatus.unstaged));
+    const isStagedMode = !readOnly && (s.diffMode === "staged" || (s.diffMode === null && activeStatus?.staged && !activeStatus.unstaged));
     const diffList = isStagedMode ? stagedDiffs : unstagedDiffs;
     const activeDiff = activeStatus ? diffList.find((d) => d.path === activeStatus.path) || null : null;
     const activePathLabel = activeStatus
@@ -187,9 +194,9 @@ export class Component extends DCLogic {
       diffNotice = statusFiles.length ? tr("Wybierz plik z listy po lewej.") : statusError ? "" : emptyFilesText;
     } else if (activeDiff && activeDiff.isBinary) {
       diffNotice = tr("Plik binarny — brak podglądu tekstowego.");
-    } else if (!showsPr && !isStagedMode && this.props.activeDiffError) {
+    } else if (!readOnly && !isStagedMode && this.props.activeDiffError) {
       diffNotice = this.props.activeDiffError;
-    } else if (!showsPr && !isStagedMode && this.props.activeDiffLoading) {
+    } else if (!readOnly && !isStagedMode && this.props.activeDiffLoading) {
       diffNotice = tr("Wczytuję zmiany git…");
     } else if (!activeDiff || activeDiff.hunks.length === 0) {
       diffNotice = tr("Brak różnic w tym widoku.");
@@ -199,7 +206,7 @@ export class Component extends DCLogic {
       activeStatus && activeDiff && !activeDiff.isBinary
         ? activeDiff.hunks.map((hunk) => ({
             header: hunk.header,
-            canStage: !showsPr && !isStagedMode && !activeStatus.conflicted && activeDiff.status !== "typeChanged",
+            canStage: !readOnly && !isStagedMode && !activeStatus.conflicted && activeDiff.status !== "typeChanged",
             stage: () => {
               void this.runAction(
                 () => actions.stageHunk(activeStatus.path, hunk),
@@ -221,7 +228,7 @@ export class Component extends DCLogic {
                 number: lineNum,
                 removed: isDel,
                 noteFile: isDel ? activeDiff.oldPath || activeStatus.path : activeStatus.path,
-                canStageLine: !showsPr && !isStagedMode && !activeStatus.conflicted && activeDiff.status !== "typeChanged" && line.kind !== "context",
+                canStageLine: !readOnly && !isStagedMode && !activeStatus.conflicted && activeDiff.status !== "typeChanged" && line.kind !== "context",
                 stageLine: () => void this.runAction(
                   () => actions.stageHunk(activeStatus.path, hunk, li), tr("Dodano linię do stage."),
                 ),
@@ -443,7 +450,12 @@ export class Component extends DCLogic {
       undo: () => void this.runAction(actions.undo),
       hasPr,
       showsPr,
-      showsLocal: !showsPr,
+      showsLocal: !readOnly,
+      hasResult: !!resultBranch,
+      showsResult,
+      resultBranch,
+      showResult: () => this.setState({ view: "result", selectedFile: "", diffMode: null, editId: "", noteText: "" }),
+      hasViews: hasPr || !!resultBranch,
       localLabel: tr("Lokalne ({n})", { n: localFiles.length }),
       prViewLabel: hasPr ? `PR #${selectedPrNumber}` : "",
       showLocal: () => this.setState({ view: "local", selectedFile: "", diffMode: null, editId: "", noteText: "" }),
@@ -456,7 +468,7 @@ export class Component extends DCLogic {
       checksEmpty: !checksError && checks.length === 0,
       checksSummary,
       hasActiveFile: !!activeStatus,
-      showModes: !!activeStatus && !showsPr,
+      showModes: !!activeStatus && !readOnly,
       activePathLabel,
       activeAdd: activeDiff ? activeDiff.added : 0,
       activeDel: activeDiff ? activeDiff.removed : 0,

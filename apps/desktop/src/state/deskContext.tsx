@@ -5,6 +5,7 @@ import { api, isTauriRuntime } from "@/lib/api";
 import { focusShortcutIndex, matchesKeyEvent } from "@/lib/keys";
 import { hasDeskModifier } from "@/lib/platform";
 import { sessionTileViews } from "@/lib/chatUi";
+import { CLOUD_RUNS_KEY, isCloudSlug, stillActive } from "@/lib/cloud";
 import { forgetTileChat } from "@/lib/keptChats";
 import { type TileView } from "@/lib/tileChat";
 import { keepSince } from "@/lib/workSince";
@@ -36,6 +37,10 @@ export interface OpenOptions {
   resume?: string;
   /** Where to run: Desk decides, this Mac, or cloud (never skips project consent). */
   place?: "auto" | "here" | "cloud";
+  /** The first message of the agent. */
+  task?: string;
+  /** What to call the branch with a result from the cloud. */
+  branch?: string;
 }
 
 export interface AccountAsk {
@@ -291,11 +296,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
   }, [bootstrap, locked, qc]);
 
   // Select another tab if the active session closed or ended.
-  useEffect(() => {
-    if (!sessions.some((s) => s.slug === activeSlug)) {
-      setActiveSlug(sessions[0]?.slug ?? null);
-    }
-  }, [activeSlug, sessions]);
+  useEffect(() => setActiveSlug(stillActive(activeSlug, sessions)), [activeSlug, sessions]);
 
   // Listen to Rust hook state changes
   useEffect(() => {
@@ -454,7 +455,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
           false,
           account,
           "term", // Tile chat mirrors the terminal; the backend always starts a PTY.
-          opts.model, opts.effort, opts.place,
+          opts.model, opts.effort, opts.place, opts.task, opts.branch,
         );
         forgetTileChat(slug);
         if (keepAccount) await persistLayout(keepAccount).catch(console.warn);
@@ -470,7 +471,8 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
           next.delete(slug);
           return next;
         });
-        await qc.refetchQueries({ queryKey: ["sessions"] });
+        // Known to the screen before it is selected.
+        await qc.refetchQueries({ queryKey: isCloudSlug(slug) ? CLOUD_RUNS_KEY : ["sessions"] });
         const started = qc.getQueryData<SessionInfo[]>(["sessions"])?.find((s) => s.slug === slug);
         if (started) await persistLayout((layout) => rememberTile(layout, started, true, opts.command)).catch(console.warn);
         setActiveSlug(slug);

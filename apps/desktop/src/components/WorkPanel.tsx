@@ -10,7 +10,7 @@ import { useDesk } from "@/state/deskContext";
 import { useToast } from "@/components/ui/toast";
 import { BarPanel, CpuPanel, Ring, useOwner } from "./CpuPanel";
 import { useCloudRuns } from "./cloudStatus";
-import { serviceInfo, type CloudRun } from "@/lib/cloud";
+import { isCloudActive, serviceInfo, type CloudRun } from "@/lib/cloud";
 import { ResumeButton } from "./thermalStatus";
 import { PowerButton, usePower, usePowerHint, useWork, useWorkSettings } from "./workStatus";
 import "./cloud.css";
@@ -27,7 +27,7 @@ export function WorkChip({ work, heat }: { work: WorkStatus; heat: ThermalStatus
   const close = useCallback(() => setOpen(null), []);
   useEffect(() => onOpenWorkPanel(() => setOpen("work")), []);
   const { data: cloudRuns } = useCloudRuns();
-  const runningCloud = (cloudRuns ?? []).filter((r) => r.state.kind === "running");
+  const runningCloud = (cloudRuns ?? []).filter(isCloudActive);
   const state = workState(work, heat, tr, runningCloud.length);
   const celsius = heat?.celsius ?? null;
   // Turned off, the bar says what it said before.

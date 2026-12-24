@@ -430,12 +430,15 @@ Wersja deweloperska nie dotyka Cargo użytkownika. Próby na własnym folderze: 
 Na Windows nie ma bramki ani kolejki kompilatorów, działa tylko „Potrzebuję mocy”.
 Komendy Tauri: `work_status`, `work_power`, `work_shared_clear`.
 
-**`cloud/`** (`mod.rs`, `measure.rs`, `runner.rs`) — Zgoda na chmurę, pomiar zużycia limitów, wybór miejsca dla sesji oraz cykl życia zadań w chmurze.
+**`cloud/`** (`mod.rs`, `measure.rs`, `runner.rs`, `runs.rs`, `claude.rs`, `result.sh`) — Zgoda na chmurę, pomiar zużycia limitów, wybór miejsca dla sesji oraz cykl życia zadań w chmurze.
 Zgody i zasady leżą w `cloud.json`, osobno dla głównego folderu projektu (worktree używa zgody swojego projektu przez `discovery::project_of`) i usługi. Brak pliku albo uszkodzony plik to brak zgody.
 Zgodę daje tylko właściciel w oknie. `cloud_consent` nie może trafić do narzędzi agentów w `mcp.rs`.
 `decide` / `assess` domyślnie zostawia pracę na komputerze. Chmurę wybiera, gdy `heavy::View.full` (odczyt z `fresh = true`) pokazuje zajętego Maca, zadanie się nadaje, jest zgoda i zapas limitu z `accounts::usage`, a zmierzony w `cloud-meter.json` koszt jest najwyżej o 10% większy.
-Bez pomiaru albo bez zarejestrowanego zweryfikowanego dostawcy sesja zostaje na komputerze, a opcje uruchamiania w chmurze pozostają ukryte w UI.
-`runner.rs` definiuje granicę `Provider` (z odbiorem wyniku jako gałęzi `chmura/…`, maks. jedną automatyczną ponowną próbą po błędzie oraz obsługą stanów: wynik do scalenia, błąd, brak limitu, przeniesienie na Maca).
+Bez pomiaru albo bez zadania „Auto” zostawia sesję na komputerze. Opcje chmury widać tylko dla dostawcy, którego `ready` potwierdził na tym komputerze (sprawdzane w tle co 10 minut).
+`runner.rs` definiuje granicę `Provider`, stany zadania i odbiór wyniku: `receive_branch` tworzy nową gałąź `chmura/…` przez tymczasowy indeks, bez ruszania bieżącej gałęzi i plików. Scala tylko właściciel przyciskiem, do czystego folderu. „Pokaż zmiany” otwiera „Przegląd i git” z tą gałęzią tylko do odczytu (`review_diff` z parametrem `branch`).
+`runs.rs` prowadzi zadania w tle (`watch`): start, odpytywanie, wznowienie po odnowieniu limitu, najwyżej jedna automatyczna ponowna próba. Stan przeżywa restart w `cloud-runs.json`. Zgoda jest sprawdzana jeszcze raz tuż przed wysłaniem.
+`claude.rs` to dostawca Claude. Wysyła jednorazową kopię samego HEAD (bez historii, zdalnych, niezapisanych zmian i plików z sekretami, także tych zatwierdzonych), uruchamia `claude --cloud` w ukrytym terminalu i odpowiada tylko na dwa znane pytania o tę kopię; każde inne kończy start komunikatem.
+Wynik wraca bez GitHuba: kopia ma hak `.claude/settings.json`, który po każdej turze wypisuje zmiany (`result.sh`) do zapisu rozmowy. Desk pobiera zapis przez `claude --teleport` w pustym folderze i przerywa przed zapytaniem modelu, więc odbiór nie zużywa limitu. Zmiany większe niż mieści hak dają stan błędu z linkiem do sesji.
 Komendy Tauri: `cloud_status`, `cloud_rules`, `cloud_consent`, `cloud_decide`, `cloud_runs`, `cloud_run_action` oraz parametr `place` w `open_session`.
 
 **`memory.rs`** — Zajęta pamięć komputera (macOS, Linux, Windows).

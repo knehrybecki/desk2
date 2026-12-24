@@ -64,10 +64,15 @@
               <span class="overline">Zmienione pliki</span>
               <span class="mono muted caption">{{count}}</span>
             </div>
-            <sc-if value="{{hasPr}}" hint-placeholder-val="{{false}}">
-              <div class="rv-seg" role="group" aria-label="Które zmiany pokazać" style="margin:0 6px;align-self:flex-start">
+            <sc-if value="{{hasViews}}" hint-placeholder-val="{{false}}">
+              <div class="rv-seg" role="group" aria-label="Które zmiany pokazać" style="margin:0 6px;align-self:flex-start;max-width:100%">
+                <sc-if value="{{hasResult}}" hint-placeholder-val="{{false}}">
+                  <button type="button" title="{{resultBranch}}" aria-pressed="{{showsResult}}" onClick="{{showResult}}">Chmura</button>
+                </sc-if>
                 <button type="button" aria-pressed="{{showsLocal}}" onClick="{{showLocal}}">{{localLabel}}</button>
-                <button type="button" aria-pressed="{{showsPr}}" onClick="{{showPr}}">{{prViewLabel}}</button>
+                <sc-if value="{{hasPr}}" hint-placeholder-val="{{false}}">
+                  <button type="button" aria-pressed="{{showsPr}}" onClick="{{showPr}}">{{prViewLabel}}</button>
+                </sc-if>
               </div>
             </sc-if>
             <sc-if value="{{statusError}}" hint-placeholder-val="{{false}}">

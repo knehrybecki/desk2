@@ -86,6 +86,28 @@ describe("pull request changes", () => {
   });
 });
 
+describe("the result of a cloud session", () => {
+  const result = { resultBranch: "chmura/rabaty", resultDiffs: [{ ...patch, path: "src/cart.ts", added: 7 }] };
+
+  it("comes first, only to read, also with local changes and a pull request", () => {
+    const { component } = withPr([file], result);
+    let v = component.renderVals();
+    expect([v.showsResult, v.showsLocal, v.showsPr, v.hasViews]).toEqual([true, false, false, true]);
+    expect([v.files.map((f: { path: string }) => f.path), v.added]).toEqual([["src/cart.ts"], 7]);
+    expect([v.canStageActive, v.canDiscardActive, v.showModes, v.hunks[0].canStage]).toEqual([false, false, false, false]);
+    v.showLocal();
+    expect(component.renderVals().files[0].path).toBe("src/edit.ts");
+    v = component.renderVals();
+    v.showResult();
+    expect(component.renderVals().files[0].path).toBe("src/cart.ts");
+  });
+
+  it("says when it is loading or cannot be read", () => {
+    expect(withPr([], { ...result, resultDiffs: [], resultLoading: true }).component.renderVals().diffNotice).toBe("Wczytuję wynik z chmury…");
+    expect(withPr([], { ...result, resultDiffs: [], resultError: "no such branch" }).component.renderVals().statusError).toBe("no such branch");
+  });
+});
+
 describe("GitHub Actions runs", () => {
   it("shows how long ago a run started", () => {
     const createdAt = new Date(Date.now() - 5 * 60_000).toISOString();

@@ -1004,6 +1004,8 @@ export const screensEn: Record<string, string> = {
   "Checki PR z GitHub": "PR checks from GitHub",
   "Checki": "Checks",
   "Lokalne ({n})": "Local ({n})",
+  "Wczytuję wynik z chmury…": "Loading the result from the cloud…",
+  "Bieżąca gałąź ma już wszystko z tego wyniku.": "The current branch already has everything from this result.",
   "Wczytuję zmiany z PR…": "Loading PR changes…",
   "Ten PR nie zmienia żadnych plików.": "This PR changes no files.",
   "Które zmiany pokazać": "Which changes to show",

@@ -492,6 +492,11 @@
 </sc-if>
 </div>
 </sc-if>
+<sc-if value="{{wtAsksTask}}" hint-placeholder-val="{{false}}">
+<label class="lbl">{{wtTaskLabel}}
+<textarea class="field ch-zadanie" rows="3" value="{{wtTask}}" onChange="{{typeWtTask}}" onKeyDown="{{wtInputKey}}" placeholder="Co agent ma zrobić? W chmurze pracuje sam, więc napisz wszystko, co ważne." aria-label="{{wtTaskLabel}}"></textarea>
+</label>
+</sc-if>
 <div class="stack" style="gap: 8px">
 <span class="muted se-small">Utwórz z</span>
 <div class="tabs" role="group" aria-label="Źródło worktree">
@@ -511,6 +516,7 @@
 </select>
 </span>
 </label>
+<sc-if value="{{wtHere}}" hint-placeholder-val="{{true}}">
 <div class="stack" style="gap: 8px">
 <button class="row muted se-small" type="button" onClick="{{toggleWtAdv}}" aria-expanded="{{wtAdv}}" style="align-self: flex-start; gap: 6px">
 <span>Zaawansowane</span>
@@ -524,6 +530,7 @@
 </div>
 </sc-if>
 </div>
+</sc-if>
 <div class="between wrap" style="gap: 12px; padding-top: 4px; border-top: 1px solid var(--hairline)">
 <div class="row" style="gap: 8px">
 <button class="switch" type="button" role="switch" aria-checked="{{wtAnother}}" onClick="{{toggleWtAnother}}" aria-label="Utwórz kolejny"></button>
@@ -531,7 +538,7 @@
 </div>
 <div class="row" style="gap: 8px">
 <button class="btn-ghost" type="button" onClick="{{closeWtModal}}">Anuluj</button>
-<button class="btn-primary" type="button" disabled="{{wtSubmitDisabled}}" onClick="{{createWorktree}}">Utwórz worktree <span class="se-key">⌘↵</span></button>
+<button class="btn-primary" type="button" disabled="{{wtSubmitDisabled}}" onClick="{{createWorktree}}">{{wtSubmitLabel}} <span class="se-key">⌘↵</span></button>
 </div>
 </div>
 </div>

@@ -314,6 +314,13 @@ fn diff_with(cmd: Command, work_tree: &Path, staged: bool, path: Option<&str>) -
     Ok(parse_diff(&out))
 }
 
+/// What `branch` changes since it left the current one, read without touching the working tree.
+pub fn branch_diff(work_tree: &Path, branch: &str) -> Result<Vec<DiffFile>, String> {
+    let range = format!("HEAD...refs/heads/{branch}");
+    let out = git(work_tree, &["diff", "--no-color", "--no-ext-diff", "--no-textconv", "-U3", &range, "--"])?;
+    Ok(parse_diff(&out))
+}
+
 /// A new file has no index entry yet. Use the same line numbering as a Git
 /// addition, without changing the index merely to display the file.
 pub fn untracked_diff(root: &Path, path: &str) -> Result<Option<DiffFile>, String> {

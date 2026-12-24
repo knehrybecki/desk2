@@ -34,7 +34,8 @@ fn not_started(term: &Terminal, reason: String) -> Failed {
     }
 }
 
-struct Terminal {
+/// Claude Code in a terminal nobody sees: also `cloud::claude` starts its sessions in one.
+pub(crate) struct Terminal {
     screen: Arc<Mutex<String>>,
     writer: Arc<Mutex<Box<dyn Write + Send>>>,
     child: Box<dyn portable_pty::Child + Send + Sync>,
@@ -42,19 +43,19 @@ struct Terminal {
 }
 
 impl Terminal {
-    fn open(cmd: CommandBuilder) -> Result<Self, String> {
-        let size = PtySize { rows: ROWS, cols: COLS, pixel_width: 0, pixel_height: 0 };
-        let pair = native_pty_system().openpty(size).map_err(|e| format!("Nie udało się utworzyć PTY dla głosu: {e}"))?;
-        let child = pair.slave.spawn_command(cmd).map_err(|e| format!("Nie udało się uruchomić procesu głosowego: {e}"))?;
+    pub(crate) fn open(cmd: CommandBuilder, rows: u16, cols: u16) -> Result<Self, String> {
+        let size = PtySize { rows, cols, pixel_width: 0, pixel_height: 0 };
+        let pair = native_pty_system().openpty(size).map_err(|e| format!("Nie udało się utworzyć ukrytego terminala: {e}"))?;
+        let child = pair.slave.spawn_command(cmd).map_err(|e| format!("Nie udało się uruchomić Claude Code: {e}"))?;
         drop(pair.slave);
-        let mut reader = pair.master.try_clone_reader().map_err(|e| format!("Błąd odczytu PTY głosu: {e}"))?;
-        let writer = Arc::new(Mutex::new(pair.master.take_writer().map_err(|e| format!("Błąd zapisu PTY głosu: {e}"))?));
+        let mut reader = pair.master.try_clone_reader().map_err(|e| format!("Błąd odczytu ukrytego terminala: {e}"))?;
+        let writer = Arc::new(Mutex::new(pair.master.take_writer().map_err(|e| format!("Błąd zapisu ukrytego terminala: {e}"))?));
         let screen = Arc::new(Mutex::new(String::new()));
         let (shown, answers) = (screen.clone(), writer.clone());
         std::thread::Builder::new()
             .name("claude-call-screen".into())
             .spawn(move || {
-                let mut vt = VtScreen::new(ROWS as usize, COLS as usize);
+                let mut vt = VtScreen::new(rows as usize, cols as usize);
                 let mut buf = [0u8; 4096];
                 while let Ok(n @ 1..) = reader.read(&mut buf) {
                     vt.feed(&buf[..n]);
@@ -71,11 +72,15 @@ impl Terminal {
         Ok(Self { screen, writer, child, _master: pair.master })
     }
 
-    fn screen(&self) -> String {
+    pub(crate) fn screen(&self) -> String {
         self.screen.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    fn press(&self, keys: &[u8]) {
+    pub(crate) fn ended(&mut self) -> bool {
+        !matches!(self.child.try_wait(), Ok(None))
+    }
+
+    pub(crate) fn press(&self, keys: &[u8]) {
         let mut w = self.writer.lock().unwrap_or_else(|e| e.into_inner());
         let _ = w.write_all(keys).and_then(|()| w.flush());
     }
@@ -184,7 +189,7 @@ pub fn run(
         "--settings",
         r#"{"permissions":{"allow":["mcp__desk__look_at_screen"]},"language":"polish","prefersReducedMotion":true}"#,
     ]);
-    let mut term = Terminal::open(cmd).map_err(Failed::NotStarted)?;
+    let mut term = Terminal::open(cmd, ROWS, COLS).map_err(Failed::NotStarted)?;
 
     // The composer first, then the call.
     let mut trusted: Option<Instant> = None;

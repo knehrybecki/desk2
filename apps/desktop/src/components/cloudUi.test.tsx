@@ -39,6 +39,7 @@ vi.mock("@/components/TerminalTile", () => ({ TerminalTile: () => null }));
 
 import { WorkChip } from "./WorkPanel";
 import { SessionsView } from "@/routes/sessions";
+import { api } from "@/lib/api";
 
 const heat: ThermalStatus = {
   celsius: 68, limit: 75, fanSteps: [], fanStep: null, fanMargin: 7, slowed: false, processes: 0, cannotSlow: null, fans: null,
@@ -68,6 +69,8 @@ function makeRun(over: Partial<CloudRun> = {}): CloudRun {
     attempts: 1,
     usedPercent: 6,
     state: { kind: "running" },
+    url: "https://claude.ai/code/session_1",
+    trouble: null,
     logs: ["Desk: wysłano do chmury (claude)."],
     ...over,
   };
@@ -86,8 +89,8 @@ const render = async (node: React.ReactNode) => {
   await act(async () => root.render(<QueryClientProvider client={qc}>{node}</QueryClientProvider>));
   await settle();
 };
-const typeInput = async (el: HTMLInputElement, value: string) => {
-  const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+const typeInput = async (el: HTMLInputElement | HTMLTextAreaElement, value: string) => {
+  const set = Object.getOwnPropertyDescriptor(el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, "value")!.set!;
   await act(async () => {
     set.call(el, value);
     el.dispatchEvent(new Event("input", { bubbles: true }));
@@ -211,14 +214,20 @@ describe("New Worktree place picker with a stubbed provider", () => {
 
     const select = host.querySelector<HTMLSelectElement>('select[aria-label="Uruchom na"]')!;
     expect([...select.options].map((o) => o.value)).toEqual(["auto", "here", "cloud"]);
+    // Nobody is in the cloud to say what to do: without a task Desk keeps the session here.
+    const task = () => host.querySelector<HTMLTextAreaElement>(".se-modal textarea")!;
+    expect(host.querySelector(".ch-nota")!.textContent).toContain("tylko sesje z zadaniem");
+    await typeInput(task(), "Popraw rabaty");
     expect(host.querySelector(".ch-nota")!.textContent).toContain("Desk wybrał: chmura");
+    expect(host.querySelector(".ch-nota")!.textContent).toContain("ostatni commit gałęzi main");
     expect(host.querySelector(".ch-szac")!.textContent).toContain("ok. 11%");
+    await typeInput(task(), "");
 
     // Refused cloud choice without consent blocks submit and offers "Otwórz zgody".
     assessmentData = { ...assessmentData, project: "/work/firm", allowed: false, place: null, why: "noConsent", refused: true };
     await changeSelect(select, "cloud");
     expect(host.querySelector(".ch-nota")!.textContent).toContain("brak zgody na Claude");
-    const submit = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Utwórz worktree")) as HTMLButtonElement;
+    const submit = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Wyślij do chmury")) as HTMLButtonElement;
     expect(submit.disabled).toBe(true);
     expect(buttonByText("Otwórz zgody", host)).toBeTruthy();
 
@@ -228,8 +237,22 @@ describe("New Worktree place picker with a stubbed provider", () => {
     await changeSelect(select, "cloud");
     const input = host.querySelector<HTMLInputElement>(".se-modal input.field")!;
     await typeInput(input, "testy-koszyka");
+    expect(submit.disabled).toBe(true);
+    await typeInput(task(), "Popraw rabaty\nI dodaj testy");
+    expect(submit.disabled).toBe(false);
     await click(submit);
-    expect(mock.desk.openProjectSession).toHaveBeenCalledWith("/work/shop", "claude", { place: "cloud", command: "testy-koszyka" });
+    expect(mock.desk.openProjectSession).toHaveBeenCalledWith("/work/shop", "claude", { place: "cloud", task: "Popraw rabaty\nI dodaj testy", branch: "testy-koszyka" });
+    expect(host.querySelector(".se-modal")).toBeNull();
+  });
+
+  it("refuses an agent without a cloud", async () => {
+    statusData = { auto: true, reserve: 20, atOnce: 2, available: ["claude"], projects: [["claude"], []] };
+    await render(<SessionsView />);
+    await click(buttonByText("Nowy worktree", host));
+    await changeSelect(host.querySelector<HTMLSelectElement>('select[aria-label="Uruchom na"]')!, "cloud");
+    await changeSelect(host.querySelector<HTMLSelectElement>('select[aria-label="Agent"]')!, "gemini");
+    expect(host.querySelector(".ch-nota")!.textContent).toContain("Gemini nie działa teraz w chmurze");
+    expect(([...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Wyślij do chmury")) as HTMLButtonElement).disabled).toBe(true);
   });
 });
 
@@ -251,6 +274,8 @@ describe("cloud runs in tree, tile, and Smooth Work panel", () => {
     expect(host.querySelector(".ch-bar")!.textContent).toContain("Dlaczego w chmurze?");
     await click(buttonByText("Przenieś na tego Maca", host));
     expect(actionsCalled).toContainEqual({ id: "cloud-1", action: "moveLocal" });
+    // The task goes along as a message, never as a command of the terminal.
+    expect(mock.desk.openProjectSession).toHaveBeenCalledWith("/work/shop", "claude", { place: "here", task: "Testy koszyka" });
 
     // Ready to merge state
     runsData = [makeRun({ state: { kind: "readyToMerge", branch: "chmura/testy-koszyka", files: 3, insertions: 48, deletions: 12, summary: "Gotowe" } })];
@@ -258,11 +283,13 @@ describe("cloud runs in tree, tile, and Smooth Work panel", () => {
     await settle();
     expect(host.textContent).toContain("Wynik czeka na scalenie");
     expect(host.querySelector(".ch-bar")!.textContent).toContain("3 pliki, +48 −12");
+    await click(buttonByText("Pokaż zmiany", host));
+    expect(mock.navigate).toHaveBeenCalledWith({ to: "/przeglad", search: { cloud: "cloud-1" } });
     await click(buttonByText("Scal do main", host));
     expect(actionsCalled).toContainEqual({ id: "cloud-1", action: "merge" });
 
     // Failed state
-    runsData = [makeRun({ state: { kind: "failed", message: "Brak odpowiedzi serwera", usedPercent: 2, attempts: 2, canRetry: true } })];
+    runsData = [makeRun({ state: { kind: "failed", message: "Brak odpowiedzi serwera", usedPercent: 2, attempts: 2, canRetry: true, canFetch: true } })];
     await act(async () => void (await qc.invalidateQueries({ queryKey: ["cloud-runs"] })));
     await settle();
     expect(host.textContent).toContain("Chmura przerwała zadanie");
@@ -278,6 +305,56 @@ describe("cloud runs in tree, tile, and Smooth Work panel", () => {
     expect(host.querySelector(".ch-bar")!.textContent).toContain("Claude nie ma już limitu");
     await click(buttonByText("Poczekaj i wznów", host));
     expect(actionsCalled).toContainEqual({ id: "cloud-1", action: "waitResume" });
+  });
+
+  it("says when the agent asks, ended without changes, or cannot be reached", async () => {
+    const open = vi.spyOn(api, "openExternal").mockResolvedValue();
+    mock.desk.activeSlug = "cloud:cloud-1";
+    const show = async (over: Partial<CloudRun>) => {
+      runsData = [makeRun(over)];
+      await act(async () => void (await qc.invalidateQueries({ queryKey: ["cloud-runs"] })));
+      await settle();
+    };
+    runsData = [makeRun({ state: { kind: "starting" }, url: null })];
+    await render(<SessionsView />);
+    expect(host.textContent).toContain("Wysyłam kod do chmury");
+
+    await show({ state: { kind: "waiting", question: "Która baza?" } });
+    expect(host.textContent).toContain("Agent pyta i czeka");
+    expect(host.querySelector(".ch-bar")!.textContent).toContain("Która baza?");
+    await click(buttonByText("Odpowiedz w Claude", host));
+    expect(open).toHaveBeenCalledWith("https://claude.ai/code/session_1");
+
+    await show({ trouble: "Nie ma połączenia z chmurą Claude" });
+    expect(host.querySelector(".ch-bar")!.textContent).toContain("Agent pracuje dalej");
+    await click(buttonByText("Sprawdź teraz", host));
+    expect(actionsCalled).toContainEqual({ id: "cloud-1", action: "fetch" });
+
+    await show({ state: { kind: "empty", summary: "Wszystko już działa." } });
+    expect(host.querySelector(".ch-bar")!.textContent).toContain("Wszystko już działa.");
+
+    await show({ state: { kind: "failed", message: "Zmiany są za duże", usedPercent: null, attempts: 1, canRetry: false, canFetch: true } });
+    expect(buttonByText("Spróbuj ponownie", host)).toBeUndefined();
+    expect(buttonByText("Pobierz ponownie", host)).toBeTruthy();
+    expect(host.querySelector(".ch-bar")!.textContent).toContain("Praca agenta jest nadal w jego sesji");
+  });
+
+  it("closes a finished task at once and one that runs only from its bar", async () => {
+    mock.desk.sessions = [];
+    mock.desk.activeSlug = "cloud:cloud-1";
+    runsData = [makeRun()];
+    await render(<SessionsView />);
+    const close = () => host.querySelector('button[aria-label="Zamknij projekt"]');
+    await click(close());
+    expect(actionsCalled).toEqual([]);
+    await click(buttonByText("Zatrzymaj i zamknij", host));
+    expect(actionsCalled).toEqual([{ id: "cloud-1", action: "close" }]);
+
+    runsData = [makeRun({ state: { kind: "merged", branch: "chmura/testy-koszyka" } })];
+    await act(async () => void (await qc.invalidateQueries({ queryKey: ["cloud-runs"] })));
+    await settle();
+    await click(close());
+    expect(actionsCalled).toHaveLength(2);
   });
 
   it("shows running cloud tasks in the Smooth Work status chip and panel", async () => {

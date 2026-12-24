@@ -131,7 +131,7 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
 /// Coffee state lives in its own managed value so the guard thread can reach it.
 pub struct AppCoffee(pub coffee::Coffee);
 /// Cloud consents, usage-cost measurement, providers, and active cloud runs.
-pub struct AppCloud(pub cloud::Runtime);
+pub struct AppCloud(pub Arc<cloud::Runtime>);
 
 /// Active `docker logs -f` streams, stopped on demand and on app exit.
 #[derive(Default)]
@@ -1203,17 +1203,46 @@ fn set_tile_view(handle: AppHandle, slug: String, view: tiles::View) -> Result<(
     }
 }
 
-/// Launch the terminal shared by both tile views.
+/// The limits of the account a cloud task uses.
+fn cloud_limits(handle: &AppHandle, service: cloud::Service, account: Option<&str>) -> Vec<usage::Window> {
+    let state_dir = &handle.state::<App>().hooks.state_dir;
+    let readings = accounts::usage(&env::support_dir(), &env::home(), state_dir, &[service.usage_agent().to_string()]);
+    cloud::windows_for(&readings, service, account)
+}
+
+fn cloud_verdict(handle: &AppHandle, wish: cloud::Wish, path: &Path, service: cloud::Service, needs_computer: bool, windows: &[usage::Window]) -> cloud::Assessment {
+    let (app, chats) = (handle.state::<App>(), handle.state::<chat::Chats>());
+    let work = handle.state::<thermal::Guard>().work_view(true, handle.state::<cpu::Monitor>().busy(), || work_roots(&app, &chats));
+    handle.state::<AppCloud>().0.assess_for(wish, path, service, needs_computer, &work, windows)
+}
+
+/// Starts the session in the cloud when that is its place. None: it opens here.
+fn open_in_cloud(handle: &AppHandle, wish: Option<cloud::Wish>, agent: &str, ask: cloud::runs::Ask) -> Result<Option<String>, String> {
+    let Some(wish) = wish.filter(|w| *w != cloud::Wish::Here) else { return Ok(None) };
+    let cloud = handle.state::<AppCloud>();
+    let service = cloud::Service::from_agent(agent);
+    // Nobody is there to say what to do, so by itself Desk sends only a session that has a task.
+    if wish == cloud::Wish::Auto && (service.is_none_or(|s| !cloud.0.available().contains(&s)) || ask.task.trim().is_empty()) {
+        return Ok(None);
+    }
+    let service = service.ok_or_else(|| tr!("Ten agent nie pracuje w chmurze", "This agent does not work in the cloud"))?;
+    let windows = cloud_limits(handle, service, ask.account.as_deref());
+    let verdict = cloud_verdict(handle, wish, &ask.folder, service, false, &windows);
+    if verdict.refused {
+        return Err(cloud::refusal_message(verdict.why));
+    }
+    if verdict.place != Some(cloud::Place::Cloud) {
+        return Ok(None);
+    }
+    cloud.0.start_run(&verdict, ask, &windows).map(|run| Some(run.slug))
+}
+
+/// Launch the terminal shared by both tile views. `task`: what the agent gets as its first message.
 #[tauri::command(async)]
 #[allow(clippy::too_many_arguments)]
 fn open_session(
     handle: AppHandle,
     lock: State<lock::Lock>,
-    app: State<App>,
-    chats: State<chat::Chats>,
-    cpu: State<cpu::Monitor>,
-    guard: State<thermal::Guard>,
-    cloud: State<AppCloud>,
     path: String,
     agent: String,
     instance: u32,
@@ -1224,44 +1253,24 @@ fn open_session(
     view: Option<tiles::View>,
     model:Option<String>,effort:Option<String>,
     place: Option<cloud::Wish>,
+    task: Option<String>,
+    branch: Option<String>,
 ) -> Result<String, String> {
     unlocked(&lock)?;
-    if let Some(wish) = place
-        && wish != cloud::Wish::Here
-        && let Some(service) = cloud::Service::from_agent(&agent)
-    {
-        if wish == cloud::Wish::Cloud || !cloud.0.available().is_empty() {
-            let work = guard.work_view(true, cpu.busy(), || work_roots(&app, &chats));
-            let readings = accounts::usage(
-                &env::support_dir(),
-                &env::home(),
-                &app.hooks.state_dir,
-                &[service.usage_agent().to_string()],
-            );
-            let windows = cloud::windows_for(&readings, service, account.as_deref());
-            let assessment = cloud.0.assess_for(wish, Path::new(&path), service, false, &work, &windows);
-            if assessment.refused {
-                return Err(cloud::refusal_message(assessment.why));
-            }
-            if assessment.place == Some(cloud::Place::Cloud) {
-                let task = command.clone().unwrap_or_else(|| "Sesja w chmurze".into());
-                let run = cloud.0.start_run(
-                    wish,
-                    Path::new(&path),
-                    service,
-                    false,
-                    &work,
-                    &windows,
-                    task,
-                    model.clone(),
-                    account.clone(),
-                    None,
-                )?;
-                return Ok(run.slug);
-            }
-        }
+    let task = task.filter(|t| !t.trim().is_empty());
+    let ask = cloud::runs::Ask {
+        folder: PathBuf::from(&path),
+        task: task.clone().unwrap_or_default(),
+        model: model.clone(),
+        effort: effort.clone(),
+        account: account.clone(),
+        branch_hint: branch,
+    };
+    if let Some(slug) = open_in_cloud(&handle, place, &agent, ask)? {
+        return Ok(slug);
     }
-    open_session_selected(&handle, path, agent, instance, command, resume, restore, account, 0, view.unwrap_or(tiles::View::Term), model, effort, &[], lock::Permit::Unlocked)
+    let first = task.map(|t| agents::prompt_args(&agent, t)).transpose()?.unwrap_or_default();
+    open_session_selected(&handle, path, agent, instance, command, resume, restore, account, 0, view.unwrap_or(tiles::View::Term), model, effort, &first, lock::Permit::Unlocked)
 }
 
 /// Opens a session the person closed, as it was: `resume` is the conversation of its terminal, `depth` its place in
@@ -1781,29 +1790,10 @@ fn cloud_consent(lock: State<lock::Lock>, cloud: State<AppCloud>, path: PathBuf,
 
 /// Pre-launch evaluation of `decide`: fresh `heavy::View.full`, account limits, measured cost, main project of worktrees.
 #[tauri::command(async)]
-#[allow(clippy::too_many_arguments)]
-fn cloud_decide(
-    app: State<App>,
-    chats: State<chat::Chats>,
-    cpu: State<cpu::Monitor>,
-    guard: State<thermal::Guard>,
-    cloud: State<AppCloud>,
-    path: PathBuf,
-    agent: String,
-    wish: cloud::Wish,
-    needs_computer: bool,
-    account: Option<String>,
-) -> Result<cloud::Assessment, String> {
-    let service = cloud::Service::from_agent(&agent).ok_or("Ten agent nie obsługuje pracy w chmurze.")?;
-    let work = guard.work_view(true, cpu.busy(), || work_roots(&app, &chats));
-    let readings = accounts::usage(
-        &env::support_dir(),
-        &env::home(),
-        &app.hooks.state_dir,
-        &[service.usage_agent().to_string()],
-    );
-    let windows = cloud::windows_for(&readings, service, account.as_deref());
-    Ok(cloud.0.assess_for(wish, &path, service, needs_computer, &work, &windows))
+fn cloud_decide(handle: AppHandle, path: PathBuf, agent: String, wish: cloud::Wish, needs_computer: bool, account: Option<String>) -> Result<cloud::Assessment, String> {
+    let service = cloud::Service::from_agent(&agent).ok_or_else(|| tr!("Ten agent nie pracuje w chmurze", "This agent does not work in the cloud"))?;
+    let windows = cloud_limits(&handle, service, account.as_deref());
+    Ok(cloud_verdict(&handle, wish, &path, service, needs_computer, &windows))
 }
 
 #[tauri::command]
@@ -1812,27 +1802,9 @@ fn cloud_runs(cloud: State<AppCloud>) -> Vec<cloud::runner::RunView> {
 }
 
 #[tauri::command(async)]
-fn cloud_run_action(
-    lock: State<lock::Lock>,
-    app: State<App>,
-    cloud: State<AppCloud>,
-    id: String,
-    action: cloud::runner::Action,
-) -> Result<cloud::runner::RunView, String> {
+fn cloud_run_action(lock: State<lock::Lock>, cloud: State<AppCloud>, id: String, action: cloud::runner::Action) -> Result<cloud::runner::RunView, String> {
     unlocked(&lock)?;
-    let (service, account) = {
-        let store = cloud.0.store.lock().unwrap();
-        let rec = store.get(&id).ok_or("Nie ma takiego zadania w chmurze.")?;
-        (rec.spec.service, rec.spec.account.clone())
-    };
-    let readings = accounts::usage(
-        &env::support_dir(),
-        &env::home(),
-        &app.hooks.state_dir,
-        &[service.usage_agent().to_string()],
-    );
-    let windows = cloud::windows_for(&readings, service, account.as_deref());
-    cloud.0.act(&id, action, &windows)
+    cloud.0.act(&id, action)
 }
 
 /// "Resume" after an emergency stop. Refused, with the reason, until the processor has cooled down.
@@ -2760,9 +2732,11 @@ async fn review_diff(
     path: String,
     staged: bool,
     file: Option<String>,
+    branch: Option<String>,
 ) -> Result<Vec<review::DiffFile>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        review::diff(Path::new(&path), staged, file.as_deref())
+    tauri::async_runtime::spawn_blocking(move || match branch {
+        Some(branch) => review::branch_diff(Path::new(&path), &branch),
+        None => review::diff(Path::new(&path), staged, file.as_deref()),
     })
     .await
     .map_err(|e| e.to_string())?
@@ -3159,45 +3133,16 @@ impl mcp::McpHost for DesktopMcpHost {
         if self.is_locked() {
             return Err("desk is locked".into());
         }
-        if let Some(wish) = req.place
-            && wish != cloud::Wish::Here
-            && let Some(service) = cloud::Service::from_agent(&req.agent)
-        {
-            let cloud = self.app.state::<AppCloud>();
-            if wish == cloud::Wish::Cloud || !cloud.0.available().is_empty() {
-                let app = self.app.state::<App>();
-                let chats = self.app.state::<chat::Chats>();
-                let cpu = self.app.state::<cpu::Monitor>();
-                let guard = self.app.state::<thermal::Guard>();
-                let work = guard.work_view(true, cpu.busy(), || work_roots(&app, &chats));
-                let readings = accounts::usage(
-                    &env::support_dir(),
-                    &env::home(),
-                    &app.hooks.state_dir,
-                    &[service.usage_agent().to_string()],
-                );
-                let windows = cloud::windows_for(&readings, service, req.account.as_deref());
-                let assessment = cloud.0.assess_for(wish, Path::new(&req.project_path), service, false, &work, &windows);
-                if assessment.refused {
-                    return Err(cloud::refusal_message(assessment.why));
-                }
-                if assessment.place == Some(cloud::Place::Cloud) {
-                    let task = req.task.clone().unwrap_or_else(|| "Sesja w chmurze".into());
-                    let run = cloud.0.start_run(
-                        wish,
-                        Path::new(&req.project_path),
-                        service,
-                        false,
-                        &work,
-                        &windows,
-                        task,
-                        req.model.clone(),
-                        req.account.clone(),
-                        None,
-                    )?;
-                    return Ok(run.slug);
-                }
-            }
+        let ask = cloud::runs::Ask {
+            folder: PathBuf::from(&req.project_path),
+            task: req.task.clone().unwrap_or_default(),
+            model: req.model.clone(),
+            effort: req.effort.clone(),
+            account: req.account.clone(),
+            branch_hint: None,
+        };
+        if let Some(slug) = open_in_cloud(&self.app, req.place, &req.agent, ask)? {
+            return Ok(slug);
         }
         let mut instance = req.instance;
         if req.resume.is_none() {
@@ -3927,7 +3872,9 @@ pub fn run() {
                 }
             }
             app.manage(AppCoffee(coffee::Coffee::new(&support)));
-            app.manage(AppCloud(cloud::Runtime::load(support.clone())));
+            let cloud = Arc::new(cloud::Runtime::load(support.clone()));
+            cloud.register_provider(Arc::new(cloud::claude::ClaudeCloud::new(support.clone(), env::home())));
+            app.manage(AppCloud(cloud));
             app.manage(cpu::Monitor::default());
             app.manage(thermal::Guard::new(
                 thermal::Mode::parse(&saved.thermal_mode),
@@ -3953,6 +3900,8 @@ pub fn run() {
                 _watcher: Mutex::new(watcher),
             });
             terminal_state::watch(app.handle().clone());
+            let own = app.handle().clone();
+            app.state::<AppCloud>().0.watch(Arc::new(move |service, account| cloud_limits(&own, service, account)));
             // Snapshots of every live session, for a restart that takes tmux.
             let snapshotter = app.handle().clone();
             std::thread::spawn(move || {
