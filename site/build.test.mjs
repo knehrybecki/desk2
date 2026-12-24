@@ -65,8 +65,8 @@ for (const address of [
   "http://docs.google.com/forms/d/e/abc/viewform",
   "https://docs.google.com.example.com/forms/abc",
   "https://docs.google.com/document/d/abc",
-  "https://play.google.com/apps/internaltest/123456",
-  "mailto:someone@example.com",
+  "https://play.google.com/store/apps/details?id=example",
+  "mailto:someone",
   " https://forms.gle/abc123",
 ]) {
   test(`refuses ${address}`, (t) => {

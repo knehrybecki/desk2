@@ -14,7 +14,7 @@ const repo = "https://github.com/knehrybecki/desk2";
 const testflight = "";
 if (testflight && !/^https:\/\/testflight\.apple\.com\/join\/\w+$/.test(testflight)) throw new Error(`Not a public TestFlight link: ${testflight}`);
 /** Where people ask to join the Android test: the owner's Google Form. While it is empty, the page does not mention the test. */
-const androidTest = "";
+const androidTest = "https://docs.google.com/forms/d/e/1FAIpQLSdSScRXTV8kPioTWm8qEga2eeVVqXhB7Z3CURa8LJrd6Rrxew/viewform";
 if (androidTest && !/^https:\/\/(docs\.google\.com\/forms\/|forms\.gle\/)\S+$/.test(androidTest)) throw new Error(`Not a Google Form link: ${androidTest}`);
 /** Today's files, shown until GitHub answers the visitor, or when it does not. */
 const files = pick(JSON.parse(execFileSync("gh", ["api", RELEASES], { encoding: "utf8", maxBuffer: 1 << 26 })));
