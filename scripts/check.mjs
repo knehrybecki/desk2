@@ -22,6 +22,8 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+/** Started as a command, not imported by its test. */
+const RUNS = Boolean(process.argv[1]) && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href;
 /** Raise it when a step changes in a way that its command line does not show. */
 const MEMORY_VERSION = 1;
 /** Some tests look at the clock, so a pass does not count for ever. */
@@ -115,10 +117,10 @@ export function rustIncludes(files, read) {
     if (!crate) continue;
     const text = read(file);
     changelog += text.split("CHANGELOG.md").length - 1;
-    for (const m of text.matchAll(/include(?:_str|_bytes)?!\(\s*"([^"]+)"/g)) {
-      const to = path.posix.join(path.posix.dirname(file), m[1]);
-      if (crateOf(to) !== crate) out[crate].add(to);
-    }
+    const near = [...text.matchAll(/include(?:_str|_bytes)?!\(\s*"([^"]+)"/g)].map((m) => path.posix.join(path.posix.dirname(file), m[1]));
+    // Paths from the folder of the crate, also those that a test opens while it runs.
+    const own = [...text.matchAll(/(?:CARGO_MANIFEST_DIR"\)\s*,\s*"\/|\.join\(\s*")(\.\.\/[^"]+)"/g)].map((m) => path.posix.join(CRATES[crate].dir, m[1]));
+    for (const to of [...near, ...own]) if (crateOf(to) !== crate) out[crate].add(to);
   }
   if (changelog === 1) out["rust:desktop"].delete("CHANGELOG.md");
   return out;
@@ -222,6 +224,9 @@ const version = (cmd, ...args) => { try { return execFileSync(cmd, args, { cwd: 
 const memoryDir = () => path.join(path.resolve(ROOT, git(["rev-parse", "--git-common-dir"]).trim()), "desk-check");
 
 const ENV = /^(CARGO_(?!TARGET_DIR$|HOME$|MAKEFLAGS$)|RUST|NODE_OPTIONS$|NODE_ENV$|CI$|TZ$|LANG$|LC_|VITE|DESK_|CC$|CFLAGS$|LDFLAGS$|SDKROOT$|MACOSX_DEPLOYMENT_TARGET$)/;
+/** What Desk tells the session that it runs differs from session to session, and no check may depend on it. */
+const SESSION = /^DESK_(MCP_\w+|SLUG|STATE_DIR|(API_)?ACCOUNT|MIRROR_ID|STATUSLINE|PROMPT_EDITOR|ORIG_VISUAL)$/;
+for (const name of Object.keys(process.env)) if (RUNS && SESSION.test(name)) delete process.env[name];
 const environment = () => Object.keys(process.env).filter((k) => ENV.test(k)).sort().map((k) => `${k}=${sha(process.env[k] ?? "")}`).join("\n");
 
 function keyOf(step, tree, includes) {
@@ -276,25 +281,32 @@ function command(step, { full, workers }) {
     const info = `../../node_modules/.cache/desk-check/${name}.tsbuildinfo`;
     return pnpm(dir, "exec", "tsc", "--noEmit", ...(full ? [] : ["--incremental", "--tsBuildInfoFile", info]));
   }
-  if (step.id === "build:web") return { ...pnpm(".", "build:web"), lane: "build" };
+  // Vite reads these by itself. They are not in git, so nothing would tell that they changed.
+  const dotenv = (app) => fs.readdirSync(path.join(ROOT, APPS[app])).some((f) => /^\.env(?!.*example)/.test(f)) && { memory: false };
+  if (step.id === "build:web") return { ...pnpm(".", "build:web"), lane: "build", ...dotenv("desktop") };
   if (step.id === "test:scripts") {
     const files = ["scripts", "site"].flatMap((d) => fs.readdirSync(path.join(ROOT, d)).filter((f) => f.endsWith(".test.mjs")).map((f) => `${d}/${f}`))
       .filter((f) => !step.quick || f !== "scripts/check.test.mjs"); // only this script can break it
-    return { cmd: "node", args: ["--test", "scripts/check-manager.mjs", ...files], dir: ".", lane: "types", memory: false };
+    return { cmd: "node", args: ["--test", "scripts/check-manager.mjs", ...files], dir: ".", lane: "types" };
   }
   if (step.id === "test:push-server") {
     if (!fs.existsSync(path.join(ROOT, "push-server/node_modules"))) return { missing: "install its packages first: npm ci --prefix push-server" };
     return { cmd: "npm", args: ["test"], dir: "push-server", lane: "tests", memory: false };
   }
+  if (step.id === "test:eval" && version("python3", "--version") === "none") return { missing: "python3 is not installed" };
   if (step.id === "test:eval") return { cmd: "python3", args: ["-B", "-m", "unittest", "test_guardian_eval"], dir: "eval", lane: "types", memory: false };
   if (kind === "test") {
-    const dotenv = fs.readdirSync(path.join(ROOT, APPS[name])).some((f) => /^\.env(?!.*example)/.test(f));
-    return { ...pnpm(APPS[name], "exec", "vitest", "run", `--maxWorkers=${workers}`, ...(step.tests ?? []).map((t) => t.slice(APPS[name].length + 1))), ...(dotenv && { memory: false }) };
+    return { ...pnpm(APPS[name], "exec", "vitest", "run", `--maxWorkers=${workers}`, ...(step.tests ?? []).map((t) => t.slice(APPS[name].length + 1))), ...dotenv(name) };
   }
   if (step.id === "gradle") {
     const dir = "apps/mobile/android";
     if (!fs.existsSync(path.join(ROOT, dir, "gradlew"))) return { missing: "the Android project is not generated here, see docs/ANDROID.md; then ./gradlew :desk-iroh:testDebugUnitTest" };
-    return { cmd: "./gradlew", args: [":desk-iroh:testDebugUnitTest"], dir, lane: "rust", memory: false };
+    // The tests run on this computer, so one processor type of the phones is enough.
+    const args = [":desk-iroh:testDebugUnitTest", "-PreactNativeArchitectures=arm64-v8a", "--max-workers=4"];
+    // Where Android Studio puts them on a Mac.
+    const usual = { JAVA_HOME: "/Applications/Android Studio.app/Contents/jbr/Contents/Home", ANDROID_HOME: path.join(os.homedir(), "Library/Android/sdk") };
+    const env = Object.fromEntries(Object.entries(usual).filter(([k, v]) => !process.env[k] && fs.existsSync(v)));
+    return { cmd: "./gradlew", args, dir, env, lane: "rust", memory: false };
   }
   const crate = CRATES[step.id];
   return { cmd: "cargo", args: full ? crate.fullArgs ?? crate.args : crate.args, dir: crate.dir, lane: "rust" };
@@ -425,7 +437,7 @@ async function main() {
   return failed.length ? 1 : 0;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href) {
+if (RUNS) {
   for (const s of ["SIGINT", "SIGTERM"]) process.on(s, () => { for (const c of children) c.kill(s); process.exit(130); });
   main().then((code) => { process.exitCode = code; }, (e) => { console.error(`check: ${e.message}`); process.exitCode = 2; });
 }

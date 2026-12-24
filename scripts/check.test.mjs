@@ -30,7 +30,7 @@ const code = {
   "scripts/upload.mjs": "export const upload = 1;",
   "scripts/upload.d.mts": "export const upload: number;",
   "packages/protocol/src/index.ts": "export interface Pair {}",
-  [`${RUST}/src/lib.rs`]: 'include_str!("../../../../CHANGELOG.md"); include_str!("../../../../eval/cases.jsonl"); include_str!("own.txt");',
+  [`${RUST}/src/lib.rs`]: 'include_str!("../../../../CHANGELOG.md"); include_str!("../../../../eval/cases.jsonl"); include_str!("own.txt"); concat!(env!("CARGO_MANIFEST_DIR"), "/../../../scripts/upload.mjs"); dir.join("../../../docs/play.md")',
   [`${RUST}/src/own.txt`]: "",
   [`${RUST}/fans-helper/main.rs`]: "",
   "apps/serve/src/main.rs": "",
@@ -62,7 +62,7 @@ test("Rust runs only for Rust and for what is compiled into it", () => {
   assert.deepEqual(rust([`${D}/lib/money.ts`]), []);
   assert.deepEqual(rust(["CHANGELOG.md", "docs/a.md"]), []);
   assert.deepEqual(rust([`${RUST}/src/lib.rs`]), ["rust:desktop"]);
-  assert.deepEqual(rust(["eval/cases.jsonl"]), ["rust:desktop"]);
+  for (const file of ["eval/cases.jsonl", "scripts/upload.mjs", "docs/play.md"]) assert.deepEqual(rust([file]), ["rust:desktop"], file);
   assert.deepEqual(rust([`${RUST}/fans-helper/main.rs`]), ["rust:fans"]);
   assert.deepEqual(rust(["apps/serve/src/main.rs"]), ["rust:serve"]);
   // The interface tests that read files look at the Rust sources too.
@@ -134,9 +134,10 @@ test("what passed is not repeated on the same code, in any worktree; a failure i
     git(one, "checkout", "-qb", "feat/x");
     git(one, "worktree", "add", "-q", "-b", "feat/y", two);
     for (const dir of [one, two]) fs.symlinkSync(path.join(ROOT, "node_modules"), path.join(dir, "node_modules"));
+    let session = 0;
     const check = (dir, ...args) => {
       fs.writeFileSync(log, "");
-      const r = spawnSync("node", ["scripts/check.mjs", ...args], { cwd: dir, encoding: "utf8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
+      const r = spawnSync("node", ["scripts/check.mjs", ...args], { cwd: dir, encoding: "utf8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, DESK_SLUG: `session-${session++}` } });
       return { code: r.status, out: r.stdout + r.stderr, ran: fs.readFileSync(log, "utf8").trim().split("\n").filter(Boolean).sort() };
     };
 
