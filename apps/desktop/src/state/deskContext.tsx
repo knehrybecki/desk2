@@ -7,6 +7,7 @@ import { hasDeskModifier } from "@/lib/platform";
 import { sessionTileViews } from "@/lib/chatUi";
 import { forgetTileChat } from "@/lib/keptChats";
 import { type TileView } from "@/lib/tileChat";
+import { keepSince } from "@/lib/workSince";
 import { themeById } from "@/lib/themes";
 import { applyPrefs, hasStored, setPrefs } from "@/state/prefs";
 import { createAutostartScheduler } from "@/state/autostart";
@@ -300,7 +301,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
     void listen<SessionState>("session-state", (ev) => {
       setStates((prev) => {
         const next = prev.filter((s) => s.slug !== ev.payload.slug);
-        next.push(ev.payload);
+        next.push(keepSince(prev.find((s) => s.slug === ev.payload.slug), ev.payload));
         return next;
       });
     }).then((fn) => {

@@ -1,0 +1,12 @@
+type Run = (command: string, args: string[], options?: any) => any;
+type Env = Record<string, string | undefined>;
+export const SENT_BEFORE: { play: number; testflight: number };
+export function readOptions(args: string[]): { store: string; file: string; dryRun: boolean; beforeBuild: boolean; draft: boolean };
+export function cleanCommit(run: Run): string;
+export function lastSent(store: string, env: Env): number;
+export function recordSent(store: string, number: number, env: Env): void;
+export function checkNumber(number: number, sent: number, where: string): void;
+export function readBundleManifest(bytes: Uint8Array): { id: string; version: string; number: number };
+export function playKey(env: Env, run: Run): { email: string; privateKey: string };
+export function sendToPlay(build: { key: { email: string; privateKey: string }; id: string; number: number; bundle?: Uint8Array; dryRun?: boolean; draft?: boolean; request?: (url: any, init?: any) => Promise<any> }): Promise<{ track: string }>;
+export function upload(args: string[], tools?: { env?: Env; run?: Run; request?: (url: any, init?: any) => Promise<any>; log?: (line: string) => void }): Promise<void>;

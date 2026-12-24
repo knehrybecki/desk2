@@ -95,5 +95,5 @@ export class ProgramStatusStore {
 export const programStatuses = new ProgramStatusStore();
 
 export function useProgramStatuses(): Record<string, ProgramStatus> {
-  return useSyncExternalStore(programStatuses.subscribe, programStatuses.getSnapshot);
+  return useSyncExternalStore(programStatuses.subscribe, programStatuses.getSnapshot, programStatuses.getSnapshot);
 }

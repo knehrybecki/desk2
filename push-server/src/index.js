@@ -3,6 +3,8 @@
 // A phone registers its Apple token here with a secret of its own (`owner`) and with a key for
 // its computer. It gives that key to the computer over their paired connection. Only who has the
 // key can send to the phone, and a new key ends the old one.
+//
+// It also takes reports of AI answers from the phone app and keeps them for 90 days for the owner of Desk.
 import { DurableObject } from "cloudflare:workers";
 import { deliver, sign } from "./apple.js";
 import { NOTICES } from "./notices.js";
@@ -15,6 +17,16 @@ const FORGET = 180 * DAY;
 /** Apple refuses a signature older than an hour and one renewed more often than every 20 minutes. */
 const SIGNATURE_LIVES = 50 * 60;
 const MAX_BODY = 2048;
+/** The text of a report: at most 4000 characters of an answer, 500 of the user and a few lines around them. */
+const MAX_REPORT = 6000;
+const MAX_REPORT_BODY = 32 * 1024;
+/** From one address, so that one sender cannot take the place of the others. */
+const REPORTS_PER_ORIGIN = 50;
+/** From everyone: it only keeps the storage from filling up. */
+const REPORTS_PER_DAY = 2000;
+/** The privacy policy of the app promises this. */
+const KEEP_REPORT = 90 * DAY;
+const REPORTS_PAGE = 200;
 
 const seconds = () => Math.floor(Date.now() / 1000);
 const secret = (v) => typeof v === "string" && /^[0-9a-f]{64}$/.test(v);
@@ -84,6 +96,83 @@ export class Signer extends DurableObject {
   }
 }
 
+/** Reports of AI answers from the phone app: the text that the user saw and sent, and nothing about who sent it. */
+export class Reports extends DurableObject {
+  #sql = this.ctx.storage.sql;
+
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.#sql.exec("CREATE TABLE IF NOT EXISTS report (n INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, at INTEGER NOT NULL, text TEXT NOT NULL)");
+    this.#sql.exec("CREATE INDEX IF NOT EXISTS report_at ON report (at)");
+    // How many reports each address sent today, apart from the reports. Only digests with a salt of the day, gone after it.
+    this.#sql.exec("CREATE TABLE IF NOT EXISTS today (day INTEGER PRIMARY KEY, salt TEXT NOT NULL, sent INTEGER NOT NULL DEFAULT 0)");
+    this.#sql.exec("CREATE TABLE IF NOT EXISTS origin (who TEXT PRIMARY KEY, sent INTEGER NOT NULL)");
+  }
+
+  /** The same `id` again is the same report, sent once more because its answer got lost. False: too many today. */
+  async add(id, text, from) {
+    const now = seconds();
+    // The only wait before the end: what is counted below cannot change halfway.
+    const who = await digest(`${this.#salt(Math.floor(now / DAY))}|${from}`);
+    const known = this.#sql.exec("SELECT n FROM report WHERE id = ?", id).toArray().length > 0;
+    if (!known) {
+      const sent = this.#sql.exec("SELECT sent FROM origin WHERE who = ?", who).toArray()[0]?.sent ?? 0;
+      if (sent >= REPORTS_PER_ORIGIN) return false;
+      if (this.#sql.exec("UPDATE today SET sent = sent + 1 WHERE sent < ?", REPORTS_PER_DAY).rowsWritten === 0) {
+        console.error(JSON.stringify({ event: "reports_full" }));
+        return false;
+      }
+      this.#sql.exec("INSERT INTO origin (who, sent) VALUES (?, 1) ON CONFLICT (who) DO UPDATE SET sent = sent + 1", who);
+    }
+    this.#sql.exec("INSERT INTO report (id, at, text) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET text = excluded.text", id, now, text);
+    await this.#wake();
+    return true;
+  }
+
+  #salt(day) {
+    const [today] = this.#sql.exec("SELECT salt FROM today WHERE day = ?", day).toArray();
+    if (today) return today.salt;
+    this.#forgetOrigins();
+    const salt = crypto.randomUUID();
+    this.#sql.exec("INSERT INTO today (day, salt) VALUES (?, ?)", day, salt);
+    return salt;
+  }
+
+  #forgetOrigins() {
+    this.#sql.exec("DELETE FROM today");
+    this.#sql.exec("DELETE FROM origin");
+  }
+
+  /** At the end of the day of the counters, or when the oldest report is due, whichever comes first. */
+  async #wake() {
+    const { day } = this.#sql.exec("SELECT max(day) AS day FROM today").one();
+    const { oldest } = this.#sql.exec("SELECT min(at) AS oldest FROM report").one();
+    const due = [day === null ? Infinity : (day + 1) * DAY, oldest === null ? Infinity : oldest + KEEP_REPORT];
+    if (Number.isFinite(Math.min(...due))) await this.ctx.storage.setAlarm(Math.min(...due) * 1000);
+  }
+
+  /** The newest first, a page at a time. */
+  list(before) {
+    return this.#sql.exec("SELECT n, at, text FROM report WHERE n < ? ORDER BY n DESC LIMIT ?", before, REPORTS_PAGE).toArray();
+  }
+
+  async alarm() {
+    await this.clean(seconds());
+  }
+
+  async clean(now) {
+    this.#sql.exec("DELETE FROM report WHERE at <= ?", now - KEEP_REPORT);
+    if (this.#sql.exec("SELECT day FROM today WHERE day < ?", Math.floor(now / DAY)).toArray().length) this.#forgetOrigins();
+    await this.#wake();
+  }
+
+  /** For the tests: how many addresses are counted now, and a day that already had `sent` reports. */
+  counted(sent) {
+    if (sent !== undefined) this.#sql.exec("UPDATE today SET sent = ?", sent);
+    return this.#sql.exec("SELECT count(*) AS n FROM origin").one().n;
+  }
+}
+
 const answer = (status, code, more) => Response.json({ code, ...more }, { status, headers: { "cache-control": "no-store" } });
 
 /** Who the limit counts. One IPv6 connection has a whole /64 of addresses, so it is counted as one. */
@@ -94,9 +183,9 @@ function origin(ip) {
   return all.slice(0, 4).map((part) => parseInt(part, 16).toString(16)).join(":");
 }
 
-async function read(request) {
+async function read(request, max) {
   const size = Number(request.headers.get("content-length"));
-  if (!(size > 0 && size <= MAX_BODY)) return null;
+  if (!(size > 0 && size <= max)) return null;
   try {
     const value = await request.json();
     return value && typeof value === "object" ? value : null;
@@ -140,19 +229,43 @@ async function send(env, body) {
   return answer(200, "OK", { sandbox: sent.sandbox });
 }
 
-const ROUTES = { "/v1/phone": [register, "REGISTER_LIMIT"], "/v1/send": [send, "SEND_LIMIT"] };
+const reports = (env) => env.REPORTS.getByName("all");
+
+async function report(env, { id, text }, from) {
+  const good = typeof id === "string" && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id) && typeof text === "string" && text.trim() && text.length <= MAX_REPORT;
+  if (!good) return answer(400, "BAD_REQUEST");
+  return (await reports(env).add(id.toLowerCase(), text, from)) ? answer(200, "OK") : answer(429, "LIMIT");
+}
+
+/** For the owner of the server only: `reports.mjs`. */
+async function readReports(env, { key, before = Number.MAX_SAFE_INTEGER }) {
+  const own = env.REPORTS_KEY?.trim();
+  if (!secret(own)) return answer(503, "SERVER_KEY");
+  if (!secret(key) || !Number.isSafeInteger(before)) return answer(400, "BAD_REQUEST");
+  // Digests: how long the comparison takes says nothing about the key.
+  if ((await digest(key)) !== (await digest(own))) return answer(403, "WRONG_KEY");
+  return answer(200, "OK", { reports: await reports(env).list(before) });
+}
+
+const ROUTES = {
+  "/v1/phone": [register, "REGISTER_LIMIT", MAX_BODY],
+  "/v1/send": [send, "SEND_LIMIT", MAX_BODY],
+  "/v1/report": [report, "REPORT_LIMIT", MAX_REPORT_BODY],
+  "/v1/reports": [readReports, "REPORT_LIMIT", MAX_BODY],
+};
 
 export default {
   async fetch(request, env) {
     const path = new URL(request.url).pathname;
     if (!Object.hasOwn(ROUTES, path)) return answer(404, "NOT_FOUND");
     if (request.method !== "POST") return answer(405, "METHOD");
-    const [run, limit] = ROUTES[path];
+    const [run, limit, max] = ROUTES[path];
     try {
-      const { success } = await env[limit].limit({ key: origin(request.headers.get("cf-connecting-ip")) });
+      const from = origin(request.headers.get("cf-connecting-ip"));
+      const { success } = await env[limit].limit({ key: from });
       if (!success) return answer(429, "LIMIT");
-      const body = await read(request);
-      return body ? await run(env, body) : answer(400, "BAD_REQUEST");
+      const body = await read(request, max);
+      return body ? await run(env, body, from) : answer(400, "BAD_REQUEST");
     } catch (e) {
       console.error(JSON.stringify({ event: "error", path, error: String(e).slice(0, 200) }));
       return answer(500, "ERROR");

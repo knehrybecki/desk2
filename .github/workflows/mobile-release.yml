@@ -108,6 +108,8 @@ jobs:
           ./gradlew :desk-iroh:testDebugUnitTest :desk-iroh:assembleDebugAndroidTest :app:assembleRelease \
             -PreactNativeArchitectures=arm64-v8a,x86_64 --no-daemon \
             -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g"
+      - name: No permission that Desk does not use
+        run: node scripts/verify-android-manifest.mjs apps/mobile/android/app/build/intermediates/merged_manifests/release/processReleaseManifest/AndroidManifest.xml
       - name: Sign the APK with the private key, when there is one
         # Without the secrets the APK keeps the public debug key of the Expo template, and its name says so.
         env:

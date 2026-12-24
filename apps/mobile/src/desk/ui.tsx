@@ -1,4 +1,4 @@
-import { Children, useEffect, useState, type ReactNode } from 'react';
+import { Children, createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import {
   Animated, Easing, KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
   type StyleProp, type TextProps, type TextStyle, type ViewStyle,
@@ -157,10 +157,10 @@ export function Send({ d = ICON.up, label, onPress, disabled }: { d?: string; la
 }
 
 /** `main`: the one thing to do here. `quiet`: without a frame. `bad`: takes something away. */
-export function Button({ label, d, onPress, kind, disabled, style }: {
-  label: string; d?: string; onPress: () => void; kind?: 'main' | 'quiet' | 'bad'; disabled?: boolean; style?: StyleProp<ViewStyle>;
+export function Button({ label, d, onPress, kind, color: own, disabled, style }: {
+  label: string; d?: string; onPress: () => void; kind?: 'main' | 'quiet' | 'bad'; color?: string; disabled?: boolean; style?: StyleProp<ViewStyle>;
 }) {
-  const color = kind === 'main' ? C.ink : kind === 'bad' ? C.minus : kind === 'quiet' ? C.muted : C.text;
+  const color = own ?? (kind === 'main' ? C.ink : kind === 'bad' ? C.minus : kind === 'quiet' ? C.muted : C.text);
   return (
     <Pressable
       accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: !!disabled }} disabled={disabled} onPress={onPress}
@@ -460,8 +460,12 @@ const styles = themed(() => StyleSheet.create({
   grab: { width: 36, height: 4, borderRadius: 2, backgroundColor: C.edge, alignSelf: 'center', marginTop: 8 },
 }));
 
+/** How high something stands above every `Page`, status bar included: the bar of the demo. */
+export const Above = createContext(0);
+
 /** Room for the keyboard and what stands above it. Only inside of a `Page`: it measures from under the status bar. */
 export function Keyboard({ children }: { children: ReactNode }) {
   const { top } = useSafeAreaInsets();
-  return <KeyboardAvoidingView behavior="padding" keyboardVerticalOffset={top} style={{ flex: 1 }}>{children}</KeyboardAvoidingView>;
+  const above = useContext(Above);
+  return <KeyboardAvoidingView behavior="padding" keyboardVerticalOffset={above + top}style={{ flex: 1 }}>{children}</KeyboardAvoidingView>;
 }
