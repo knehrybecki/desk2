@@ -44,6 +44,13 @@ impl Meter {
             }
         } else if kind == "item.completed" && v.pointer("/item/type").and_then(Value::as_str) == Some("agent_message") {
             if let Some(t) = v.pointer("/item/text").and_then(Value::as_str) { self.append(t); }
+        } else if let (true, Some(content)) = (kind == "message", v.get("content").and_then(Value::as_array)) {
+            // Mistral Vibe: whole messages, the user's own among them. Only the last one is the answer,
+            // those before it say what the agent is about to do.
+            if v.get("role").and_then(Value::as_str) == Some("assistant") {
+                self.text.clear();
+                for block in content { if let Some(t) = block.get("text").and_then(Value::as_str) { self.append(t); } }
+            }
         } else if matches!(kind, "message" | "text" | "text_delta") {
             if let Some(t) = v.get("content").or_else(|| v.get("text")).or_else(|| v.pointer("/part/text")).and_then(Value::as_str) { self.append(t); }
         } else if self.text.is_empty() {
@@ -80,6 +87,19 @@ mod tests {
         let mut m = Meter::default();
         m.line(r#"{"type":"error","sessionID":"ses_x","error":{"name":"APIError","data":{"message":"429 usage limit reached"}}}"#);
         assert!(crate::router::is_limit_error(m.error.as_deref().unwrap()));
+    }
+    #[test]
+    fn vibe_answers_with_its_last_message_without_the_steps_before_it() {
+        // Shapes captured from a real `vibe -p --output streaming` 3.2.8 (ids shortened).
+        let mut m = Meter::default();
+        m.line(r#"{"id":"message-1","type":"message","role":"user","content":[{"type":"text","text":"the task"}],"source":"turn_start","outcome":null}"#);
+        m.line(r#"{"id":"reasoning-1","type":"reasoning","text":"I need to open the page"}"#);
+        m.line(r#"{"id":"assistant-1","type":"message","role":"assistant","content":[{"type":"text","text":"I will open the page."}],"source":"harness","outcome":{"type":"committed"}}"#);
+        m.line(r#"{"id":"effect-1","type":"effect","title":"vibe.web_fetch","state":{"status":"completed","outputText":"page"}}"#);
+        assert_eq!(m.text, "I will open the page.");
+        m.line(r#"{"id":"assistant-2","type":"message","role":"assistant","content":[{"type":"text","text":"[NO_ACTION] "},{"type":"text","text":"nothing new"}],"source":"harness","outcome":{"type":"committed"}}"#);
+        assert_eq!(m.text, "[NO_ACTION] nothing new");
+        assert!(m.error.is_none());
     }
     #[test]
     fn codex_usage_and_final_text_are_read_once() {

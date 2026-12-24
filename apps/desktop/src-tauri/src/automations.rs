@@ -445,6 +445,12 @@ pub fn cli_command(bot: &Bot) -> Result<(String, Vec<String>), String> {
             a.extend(["run".into(), "--format".into(), "json".into(), "--pure".into(), "--auto".into()]);
             Ok(("opencode".into(), a))
         }
+        "mistral-vibe" => {
+            // Without a person "ask" refuses what needs a yes, and the run goes on to its answer.
+            let policy = if p.mode == PermissionMode::Yolo { "auto-approve" } else { "ask" };
+            a.extend(["-p", "--output", "streaming", "--approval-policy", policy].map(String::from));
+            Ok(("vibe".into(), a))
+        }
         other => Err(format!("agent \"{other}\" has no headless mode yet")),
     }?;
     if !s.model.is_empty() { args.extend(["--model".into(), s.model.clone()]); }
@@ -453,10 +459,21 @@ pub fn cli_command(bot: &Bot) -> Result<(String, Vec<String>), String> {
             "codex" => args.extend(["-c".into(), format!("model_reasoning_effort=\"{}\"", s.effort)]),
             "claude" | "agy" => args.extend(["--effort".into(), s.effort.clone()]),
             "opencode" => args.extend(["--variant".into(), s.effort.clone()]),
+            "mistral-vibe" => args.extend(["--thinking".into(), s.effort.clone()]),
             _ => return Err("Ten CLI nie udostępnia parametru effort".into()),
         }
     }
     Ok((program, args))
+}
+
+/// Asks the agent for one JSON record per line, which `run_meter` reads.
+fn stream_output(agent: &str, args: &mut Vec<String>) {
+    match agent {
+        "codex" => args.insert(1, "--json".into()),
+        "claude" => args.extend(["--output-format".into(), "stream-json".into(), "--verbose".into()]),
+        "opencode" | "mistral-vibe" => {} // already in the arguments of `cli_command`
+        _ => args.extend(["--output-format".into(), "stream-json".into()]),
+    }
 }
 
 /// The bot's own words. Before them `execute_with_progress` writes the chosen model ("agent / model / effort: why")
@@ -1018,12 +1035,7 @@ pub(crate) fn run_cli_attempt_cancel(req: &RunRequest, remaining: Option<u64>, p
             return Err("Budżet tokenów nie wystarcza na treść polecenia. Nie uruchomiono agenta.".into());
         }
         let (program, mut args) = cli_command(&req.bot)?;
-        match s.agent.as_str() {
-            "codex" => args.insert(1, "--json".into()),
-            "claude" => args.extend(["--output-format".into(), "stream-json".into(), "--verbose".into()]),
-            "opencode" => {} // `--format json` is already in its arguments
-            _ => args.extend(["--output-format".into(), "stream-json".into()]),
-        }
+        stream_output(&s.agent, &mut args);
         if let Some(computer) = computer {
             let at = args.iter().position(|arg| arg == "-").unwrap_or(args.len());
             args.splice(at..at, computer.arguments());
@@ -2837,6 +2849,30 @@ mod tests {
         let (program, args) = cli_command(&bot).unwrap();
         assert_eq!(program, "opencode");
         assert_eq!(args, ["run", "--format", "json", "--pure", "--auto"]);
+    }
+
+    #[test]
+    fn vibe_runs_headless_and_approves_its_tools_only_with_full_access() {
+        let mut bot = cli_bot("mistral-vibe", PermissionMode::Yolo);
+        bot.spec.model = "spark".into();
+        bot.spec.effort = "high".into();
+        let (program, mut args) = cli_command(&bot).unwrap();
+        assert_eq!(program, "vibe");
+        let full = ["-p", "--output", "streaming", "--approval-policy", "auto-approve", "--model", "spark", "--thinking", "high"];
+        assert_eq!(args, full);
+        // Vibe has its own name for the stream: Claude's flag would stop it before it starts.
+        stream_output("mistral-vibe", &mut args);
+        assert_eq!(args, full);
+        for mode in [PermissionMode::Ask, PermissionMode::Read] {
+            let (_, args) = cli_command(&cli_bot("mistral-vibe", mode)).unwrap();
+            assert_eq!(args, ["-p", "--output", "streaming", "--approval-policy", "ask"], "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn a_bot_on_vibe_can_be_saved() {
+        assert_eq!(validate(&cli_bot("mistral-vibe", PermissionMode::Yolo).spec), Ok(()));
+        assert!(validate(&cli_bot("aider", PermissionMode::Yolo).spec).is_err());
     }
 
     use std::sync::atomic::AtomicUsize;

@@ -1690,6 +1690,17 @@ export function BotsView() {
               </label>
             )}
 
+            <label className="bots-check-row">
+              <input
+                type="checkbox"
+                checked={quietWhenNoAction}
+                onChange={(e) => setQuietWhenNoAction(e.target.checked)}
+              />
+              <span>
+                {tr("Cisza, gdy nie ma nic nowego — bot nie wysyła wtedy powiadomienia")}
+              </span>
+            </label>
+
             <div>
               {!showProject ? (
                 <div className="between" style={{ gap: 8 }}>
