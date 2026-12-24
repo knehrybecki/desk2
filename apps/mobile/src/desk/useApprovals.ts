@@ -156,18 +156,18 @@ export function useApprovals({ transport, off, t, w, locale, notify, onOpen }: {
     await transport.listPermissions().then(take).catch(() => {});
   }, [take, transport]);
 
-  /** `seen` is the request as it was on the screen: only that one may be allowed. */
-  const answer = useCallback(async (seen: RemotePermissionRequest, allow: boolean) => {
-    if (busy.current) return;
+  /** `seen` is the request as it was on the screen: only that one may be allowed. Resolves to whether the computer took the answer. */
+  const answer = useCallback(async (seen: RemotePermissionRequest, allow: boolean): Promise<boolean> => {
+    if (busy.current) return false;
     const { t: text, w: words, notify: tell } = live.current;
     if (allow) {
       const now = requestsRef.current.find((r) => r.id === seen.id);
       const block = now && approvalBlock(now, Math.floor(Date.now() / 1000));
       if (!now || block) {
         tell(!now || block === 'stale' ? text.approvalStale : block === 'truncated' ? text.approvalTruncated : text.approvalDetailsMissing);
-        return;
+        return false;
       }
-      if (describePermission(now).full !== describePermission(seen).full) { tell(words.stale); return; }
+      if (describePermission(now).full !== describePermission(seen).full) { tell(words.stale); return false; }
     }
     busy.current = true;
     setAnswering(true);
@@ -175,12 +175,14 @@ export function useApprovals({ transport, off, t, w, locale, notify, onOpen }: {
       await transport.answerPermission(seen.id, allow);
       tell(allow ? words.allowed : words.rejected);
       await settle(seen.id);
+      return true;
     } catch (e) {
       // Answered on the computer, lapsed, or the agent went away: nothing was done, and the card goes.
       if (e instanceof DeskRemoteError && e.code === 'stale') {
         tell(text.approvalStale);
         await settle(seen.id);
       } else tell(words.failed(e instanceof Error ? e.message : String(e)));
+      return false;
     } finally {
       busy.current = false;
       setAnswering(false);

@@ -54,11 +54,14 @@ function makeHooks() {
   const rt = {
     hooks,
     render<T>(fn: () => T): T {
+      const outer = active;
+      active = rt;
       i = 0;
       const result = fn();
       const queue = work;
       work = [];
       queue.forEach((f) => f());
+      active = outer;
       return result;
     },
     unmount() {
@@ -82,6 +85,7 @@ const api = {
   useMemo: d('useMemo'),
   useCallback: d('useCallback'),
   useEffect: d('useEffect'),
+  memo: (component: unknown) => component,
   createContext: () => ({ Provider: 'Provider' }),
   createElement: (type: unknown, props: unknown, ...children: unknown[]) => ({ type, props, children }),
 };
@@ -100,6 +104,45 @@ export function deferred<T = void>() {
     reject = no;
   });
   return { promise, resolve, reject };
+}
+
+export interface Host { type: string; props: any; children: (Host | string)[] }
+
+/** Draws the whole tree of an element down to the mocked parts of React Native. Each component keeps its own state by its place. */
+export function mount(make: () => any) {
+  const parts = new Map<string, Runtime>();
+  const walk = (node: any, place: string, seen: Set<string>): (Host | string)[] => {
+    if (node === null || node === undefined || typeof node === 'boolean') return [];
+    if (Array.isArray(node)) return node.flatMap((n, k) => walk(n, `${place}/${n?.key ?? k}`, seen));
+    if (typeof node !== 'object') return [String(node)];
+    const props = { ...node.props, ...(node.children?.length && { children: node.children }) };
+    if (typeof node.type === 'function') {
+      const here = `${place}:${node.type.name}`;
+      seen.add(here);
+      if (!parts.has(here)) parts.set(here, makeHooks());
+      return walk(parts.get(here)!.render(() => node.type(props)), here, seen);
+    }
+    const children = walk(props.children, `${place}.`, seen);
+    // A fragment has no name of its own.
+    return typeof node.type === 'string' ? [{ type: node.type, props, children }] : children;
+  };
+  const view = () => {
+    const seen = new Set<string>();
+    const tree = walk(make(), '', seen);
+    for (const [place, part] of parts) if (!seen.has(place)) { part.unmount(); parts.delete(place); }
+    return tree;
+  };
+  const flat = (nodes: (Host | string)[]): Host[] => nodes.flatMap((n) => (typeof n === 'string' ? [] : [n, ...flat(n.children)]));
+  const words = (nodes: (Host | string)[]): string => nodes.map((n) => (typeof n === 'string' ? n : words(n.children))).join('');
+  const all = (type: string) => flat(view()).filter((n) => n.type === type);
+  return {
+    all,
+    /** What can be tapped, by the name that a screen reader says. */
+    press: (label: string) => all('Pressable').find((n) => n.props.accessibilityLabel === label)?.props,
+    labels: () => all('Pressable').map((n) => n.props.accessibilityLabel as string),
+    texts: () => all('Text').map((n) => words([n])),
+    unmount: () => { for (const part of parts.values()) part.unmount(); parts.clear(); },
+  };
 }
 
 /** Finds the first element of this component type in a rendered tree and returns its props. */

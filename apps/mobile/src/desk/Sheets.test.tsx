@@ -6,7 +6,7 @@ vi.mock('react', async () => (await import('../testing/hookRuntime')).reactMock)
 vi.mock('react-native', () => ({ StyleSheet: { create: (s: unknown) => s }, TextInput: 'TextInput', View: 'View' }));
 vi.mock('../theme', () => ({ FONTS: {} }));
 vi.mock('./ListScreens', () => ({}));
-vi.mock('./SessionScreens', () => ({ AskCard: 'AskCard', permissionIcon: (p: string) => p }));
+vi.mock('./AskCard', () => ({ AskCard: 'AskCard' }));
 vi.mock('./BotFace', () => ({ BotFace: 'BotFace' }));
 vi.mock('./ui', () => ({
   C: {}, ICON: {}, FIELD: {}, themed: (make: () => unknown) => make(),

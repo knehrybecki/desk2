@@ -1,0 +1,197 @@
+import type { PhoneTurn } from '@desk2/protocol';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { flush, mount } from '../testing/hookRuntime';
+
+const env = vi.hoisted(() => ({ names: (...all: string[]) => Object.fromEntries(all.map((n) => [n, n])), window: { width: 412, height: 915, fontScale: 1 } }));
+vi.mock('react', async () => (await import('../testing/hookRuntime')).reactMock);
+vi.mock('react-native', () => ({
+  ...env.names('Image', 'Modal', 'Pressable', 'ScrollView', 'Text', 'TextInput', 'View'),
+  StyleSheet: { create: (s: unknown) => s, hairlineWidth: 1 }, Platform: { OS: 'android' }, useWindowDimensions: () => env.window, Keyboard: { addListener: () => ({ remove: () => {} }) }, Linking: { openURL: async () => {} },
+}));
+vi.mock('react-native-svg', () => ({ default: 'Svg', ...env.names('Defs', 'LinearGradient', 'Rect', 'Stop') }));
+vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
+vi.mock('../theme', () => ({ FONTS: {} }));
+vi.mock('./BotFace', () => env.names('BotFace'));
+vi.mock('./ui', () => ({ C: {}, ICON: {}, FIELD: {}, STRONG: {}, MEDIUM: {}, themed: (make: () => unknown) => make(), ...env.names('AgentIcon', 'Icon', 'Keyboard', 'Page', 'Spinner') }));
+
+import { AskCard, type Ask } from './AskCard';
+import { ChatScreen, type ChatView } from './ChatScreen';
+import { Composer } from './Composer';
+import { words } from './words';
+
+const w = words('en');
+const at = (h: number, m: number) => new Date(2026, 11, 24, h, m).getTime();
+const now = at(12, 5);
+const turn = (more: Partial<PhoneTurn> = {}): PhoneTurn => ({ user: 'Question', started: at(12, 0), ended: at(12, 2), blocks: [{ kind: 'text', text: 'Answer' }], files: [], ...more });
+const step = (more: object) => ({ kind: 'step', name: 'Shell', detail: 'pnpm test', command: true, ...more }) as PhoneTurn['blocks'][number];
+
+let shown: ReturnType<typeof mount>;
+beforeEach(() => { vi.useFakeTimers(); env.window = { width: 412, height: 915, fontScale: 1 }; });
+afterEach(() => { shown?.unmount(); vi.useRealTimers(); });
+
+const spies = () => ({
+  onAnswer: vi.fn(), onTerminal: vi.fn(), onStarter: vi.fn(), onReport: vi.fn(), onCopy: vi.fn(async (_: string) => true), onQuote: vi.fn(), onStop: vi.fn(), onRetry: vi.fn(), onModel: vi.fn(), onBack: vi.fn(), onMenu: vi.fn(), onTabs: vi.fn(),
+});
+function chat(more: Partial<ChatView> = {}, props: Partial<Parameters<typeof ChatScreen>[0]> = {}) {
+  const on = spies();
+  const view: ChatView = { agent: 'claude', title: 'Cart', turns: [], busy: false, cut: false, model: 'Opus 5.6', effort: 'high', message: null, waiting: [], traces: [], ...more };
+  shown = mount(() => <ChatScreen w={w} locale="en" now={now} chat={view} ask={null} answering={false} terminalHint={false} composer={null} reported={() => false} {...on} {...props} />);
+  return { ...shown, on };
+}
+
+describe('the conversation', () => {
+  it('tells above an answer how many steps it took and how many failed, and opens them', () => {
+    const { press, texts } = chat({ turns: [turn({ blocks: [step({ state: 'failed' }), step({ state: 'done' }), { kind: 'text', text: 'Answer' }] })] });
+    const line = `${w.stepCount(2)}, 2 min, 1 error, Work steps`;
+    expect(texts()).toContain('1 error');
+    press(line).onPress();
+    expect(texts()).toEqual(expect.arrayContaining(['Work steps', 'Opus 5.6, high level, since 12:00']));
+    expect(texts().filter((t) => t.startsWith('pnpm test'))).toHaveLength(2);
+  });
+
+  it('copies, quotes and reports an answer, but not one that is still being written', async () => {
+    const { press, labels, on } = chat({ turns: [turn()] });
+    press('Copy').onPress();
+    await flush();
+    expect(on.onCopy).toHaveBeenCalledWith('Answer');
+    expect(labels()).toContain('Copied');
+    press('Quote').onPress();
+    expect(on.onQuote).toHaveBeenCalledWith('Answer');
+    press(w.report.say).onPress();
+    expect(on.onReport).toHaveBeenCalledWith(expect.objectContaining({ started: at(12, 0) }), 'Opus 5.6');
+    expect(chat({ turns: [turn({ ended: 0 })], busy: true }).labels()).not.toContain('Quote');
+  });
+
+  it('says what the agent does now, and can stop it whatever stands in the field', () => {
+    const turns = [turn({ ended: 0, blocks: [step({ state: 'running' })] })];
+    const busy = chat({ turns, busy: true }, { composer: <Composer {...field} draft="Half a message" /> });
+    expect(busy.texts()).toEqual(expect.arrayContaining(['Running: pnpm test', '5 min, 1 step']));
+    busy.press('Stop the agent').onPress();
+    expect(busy.on.onStop).toHaveBeenCalledTimes(1);
+    // Nothing can stop Dot; and a request takes the place of the work.
+    expect(chat({ turns, busy: true }, { onStop: undefined }).labels()).not.toContain('Stop the agent');
+    expect(chat({ turns, busy: true }, { ask: request }).labels()).not.toContain('Stop the agent');
+  });
+
+  it('shows the changed files under the answer, each with its lines', () => {
+    const { press, texts } = chat({ turns: [turn({ files: [{ path: '/shop/cart.ts', added: 1, removed: 1, lines: ['-const a = 1', '+const a = 2'] }] })] });
+    expect(texts()).toEqual(expect.arrayContaining(['1 file changed', '+1', '−1']));
+    press('See the changes').onPress();
+    expect(texts()).toEqual(expect.arrayContaining(['Changes in 1 file', '/shop/cart.ts', '- const a = 1', '+ const a = 2']));
+  });
+
+  it('shows the time of a message after a tap, with its quote apart', () => {
+    const { press, texts } = chat({ turns: [turn({ user: '> Done.\n\nWhy?' })] });
+    expect(texts()).toEqual(expect.arrayContaining(['Done.', 'Why?']));
+    expect(texts()).not.toContain('12:00');
+    press('> Done.\n\nWhy?').onPress();
+    expect(texts()).toContain('12:00');
+  });
+
+  it('keeps what was allowed, and shows a limit with a way out instead of the error', () => {
+    const { texts, press, on } = chat({ turns: [turn()], traces: [{ allow: true, what: 'pnpm add x', at: at(12, 1) }], error: 'usage limit', limit: { agent: 'claude', until: at(14, 0), windows: [] } });
+    expect(texts()).toEqual(expect.arrayContaining(['Allowed at 12:01: pnpm add x', 'Claude limit is back at 14:00']));
+    expect(texts()).not.toContain('usage limit');
+    press('Retry').onPress();
+    press('Change the model').onPress();
+    expect([on.onRetry, on.onModel].map((f) => f.mock.calls.length)).toEqual([1, 1]);
+    expect(chat({ turns: [turn()], error: 'Broken' }).texts()).toContain('Broken');
+  });
+
+  it('is not broken by a block, a step or a field that it does not know', () => {
+    const odd = { kind: 'hologram', deep: { a: 1 } } as unknown as PhoneTurn['blocks'][number];
+    const { texts } = chat({ turns: [{ ...turn({ blocks: [odd, step({ state: 'paused', name: '', detail: '', command: false }), { kind: 'text', text: 'Answer' }] }), extra: [1] } as PhoneTurn] });
+    expect(texts()).toContain('Answer');
+  });
+
+  it('begins with ready questions, and switches the session from its name', () => {
+    const { press, texts, on } = chat({ hello: { title: 'Where do we start?', text: 'Mac, no project' } });
+    expect(texts()).toEqual(expect.arrayContaining(['Where do we start?', 'Mac, no project']));
+    press(w.starters[0]).onPress();
+    expect(on.onStarter).toHaveBeenCalledWith(w.starters[0]);
+    press('Cart').onPress();
+    expect(on.onTabs).toHaveBeenCalled();
+  });
+});
+
+const request: Ask = { id: 'p1', view: { full: 'pnpm add dinero.js' }, block: null, reason: null, where: 'shop, branch cart' };
+function ask(more: Partial<Ask> = {}, busy = false) {
+  const onAnswer = vi.fn();
+  shown = mount(() => <AskCard w={w} agent="claude" ask={{ ...request, ...more }} busy={busy} onAnswer={onAnswer} />);
+  shown.labels();
+  return { ...shown, onAnswer };
+}
+
+describe('the card of a request', () => {
+  it('shows the whole request and allows it only a moment after it came', async () => {
+    const { press, texts, onAnswer } = ask({ always: 'Bash(pnpm add)' });
+    expect(texts()).toEqual(expect.arrayContaining(['Claude asks for approval', 'shop, branch cart', 'pnpm add dinero.js', 'Bash(pnpm add)']));
+    expect([press('Allow').disabled, press('Always allow. Bash(pnpm add)').disabled, press('Reject').disabled]).toEqual([true, true, false]);
+    await vi.advanceTimersByTimeAsync(700);
+    expect(press('Allow').disabled).toBe(false);
+    press('Allow').onPress();
+    press('Always allow. Bash(pnpm add)').onPress();
+    press('Reject').onPress();
+    expect(onAnswer.mock.calls).toEqual([[true], [true, undefined, true], [false]]);
+  });
+
+  it('has no "Allow" for a request that was cut, is old or tells nothing', async () => {
+    for (const block of ['truncated', 'stale', 'missing'] as const) {
+      const { labels, texts } = ask({ block, reason: 'Why not', always: 'x' });
+      await vi.advanceTimersByTimeAsync(700);
+      expect(labels(), block).toEqual(['Reject']);
+      expect(texts()).toContain('Why not');
+      shown.unmount();
+    }
+  });
+
+  it('sends an answer only with "Answer": one tap on an option chooses it', async () => {
+    const questions = [{ question: 'Which colour?', header: '', options: ['Red', 'Green'], multi: false }];
+    const { press, onAnswer } = ask({ questions });
+    await vi.advanceTimersByTimeAsync(700);
+    expect(press('Red').accessibilityState).toEqual({ checked: true });
+    press('Green').onPress();
+    expect(onAnswer).not.toHaveBeenCalled();
+    press('Answer').onPress();
+    expect(onAnswer).toHaveBeenCalledWith(true, { 'Which colour?': 'Green' });
+  });
+
+  it('waits for an answer to each of several questions', async () => {
+    const questions = [{ question: 'Which?', header: '', options: ['A', 'B'], multi: true }, { question: 'Name?', header: '', options: [], multi: false }];
+    const { press, all, onAnswer } = ask({ questions });
+    await vi.advanceTimersByTimeAsync(700);
+    press('A').onPress();
+    press('B').onPress();
+    expect(press('Answer').disabled).toBe(true);
+    all('TextInput').at(-1)!.props.onChangeText('Ola');
+    expect(press('Answer').disabled).toBe(false);
+    press('Answer').onPress();
+    expect(onAnswer).toHaveBeenCalledWith(true, { 'Which?': 'A, B', 'Name?': 'Ola' });
+  });
+});
+
+const field = {
+  w, hint: 'Message Claude', draft: '', onDraft: () => {}, files: [], onRemoveFile: () => {}, onDropQuote: () => {}, onAdd: () => {}, dictating: false, interim: '', onDictate: () => {}, sending: false, onSend: () => {},
+};
+describe('the message field', () => {
+  const show = (more: Partial<Parameters<typeof Composer>[0]> = {}) => { shown = mount(() => <Composer {...field} {...more} />); return shown; };
+
+  it('sends only when there is something to send and nothing is on its way', () => {
+    const off = (more: Partial<Parameters<typeof Composer>[0]>) => show(more).press('Send')?.disabled;
+    expect([off({}), off({ draft: '  ' }), off({ quote: 'Done.' }), off({ draft: 'x' }), off({ draft: 'x', dictating: true }), off({ files: [{ name: 'a.txt', busy: false }] })]).toEqual([true, true, true, false, true, false]);
+    expect(show({ draft: 'x', sending: true }).press(w.sending).disabled).toBe(true);
+  });
+
+  it('shows what is added, and says it when it is still being sent', () => {
+    const { all, texts, labels } = show({ files: [{ name: 'photo.jpg', busy: true, image: 'file:///photo.jpg' }, { name: 'plan.txt', busy: false }], quote: 'Done.' });
+    expect(all('Image')[0].props).toMatchObject({ source: { uri: 'file:///photo.jpg' }, accessibilityLabel: 'photo.jpg' });
+    expect(all('Spinner')).toHaveLength(1);
+    expect(texts()).toEqual(expect.arrayContaining(['plan.txt', 'Done.']));
+    expect(labels()).toEqual(expect.arrayContaining(['Remove photo.jpg', 'Remove plan.txt', 'Remove the quote']));
+  });
+
+  it('says less in the empty field when the letters are large and the phone small', () => {
+    env.window = { width: 360, height: 640, fontScale: 1.6 };
+    expect(show().all('TextInput')[0].props.placeholder).toBe('Message');
+  });
+});

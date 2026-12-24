@@ -32,7 +32,9 @@ vi.mock('../desk/ListScreens', () => env.names('BotsScreen', 'UsageScreen', 'Tab
 vi.mock('../desk/Mockups', () => env.names('MockupsScreen'));
 vi.mock('../desk/MoreScreens', () => env.names('MoreScreen', 'SettingsScreen'));
 vi.mock('../desk/Sessions', () => env.names('SessionsScreen'));
-vi.mock('../desk/SessionScreens', () => env.names('ChatScreen', 'Composer'));
+vi.mock('../desk/ChatScreen', () => env.names('ChatScreen'));
+vi.mock('../desk/ChatSheets', () => env.names('OptionsSheet'));
+vi.mock('../desk/Composer', () => env.names('Composer'));
 vi.mock('../desk/ReportSheet', () => env.names('ReportSheet'));
 vi.mock('../desk/Sheets',() => env.names('ListSheet'));
 vi.mock('../desk/Talks', () => env.names('TalksScreen'));
@@ -115,9 +117,9 @@ describe('the demo', () => {
   it('answers an approval in both ways', () => {
     const { get } = demo();
     get('HomeScreen').onWait(get('HomeScreen').waits[0]);
-    expect(get('ChatScreen')).toMatchObject({ ask: { view: { full: 'npm run deploy:preview' }, block: null }, chat: { state: ['waiting', 'waiting'], busy: false } });
+    expect(get('ChatScreen')).toMatchObject({ ask: { view: { full: 'npm run deploy:preview' }, block: null, where: 'flower-shop, branch main' }, chat: { busy: false, traces: [] } });
     get('ChatScreen').onAnswer(true);
-    expect(get('ChatScreen')).toMatchObject({ ask: null, chat: { state: ['working', 'busy'], busy: true } });
+    expect(get('ChatScreen')).toMatchObject({ ask: null, chat: { busy: true, traces: [{ allow: true, what: 'npm run deploy:preview' }] } });
     expect(get('ChatScreen').chat.turns.at(-1).blocks).toMatchObject([{ command: true, detail: 'npm run deploy:preview', state: 'running' }]);
     rt.unmount();
     rt = createRuntime();
@@ -184,9 +186,33 @@ describe('the demo', () => {
     get('RemoteScreen').onClose();
     get('Tabs').onOpen('sessions');
     get('SessionsScreen').onOpen(BOUQUETS);
-    for (const press of ['onAdd', 'onPermission', 'onModel', 'onDictate', 'onCall']) no(() => composer()[press]());
-    composer().onSessions();
+    no(() => composer().onDictate());
+    for (const press of ['onStop', 'onRetry', 'onModel', 'onMenu']) no(() => get('ChatScreen')[press]());
+    for (const press of [(o: any) => o.onAttach('photo'), (o: any) => o.onCall(), (o: any) => o.model.onPress(), (o: any) => o.permission.onPress()]) {
+      composer().onAdd();
+      expect(get('OptionsSheet')).toMatchObject({ computer: 'Demo computer', where: 'flower-shop, branch main' });
+      no(() => press(get('OptionsSheet')));
+      expect(!!get('OptionsSheet')).toBe(false);
+    }
+    composer().onAdd();
+    expect(!!get('OptionsSheet')).toBe(true);
+    expect(env.back!()).toBe(true);
+    expect(!!get('OptionsSheet')).toBe(false);
+    get('ChatScreen').onTabs();
     expect(get('Tabs').tab).toBe('sessions');
+  });
+
+  it('quotes an answer, and copies nothing to the clipboard of the phone', async () => {
+    const { get, composer, toast } = demo();
+    get('HomeScreen').onOpen(RAIN);
+    expect(await get('ChatScreen').onCopy('text')).toBe(false);
+    expect(toast()).toBe(words('en').demo.notHere);
+    get('ChatScreen').onQuote('**Done.** The chart is ready.');
+    expect(composer().quote).toBe('Done. The chart is ready.');
+    composer().onDraft('Thanks');
+    composer().onSend();
+    expect(get('ChatScreen').chat.turns.at(-1).user).toBe('> Done. The chart is ready.\n\nThanks');
+    expect(composer().quote).toBeUndefined();
   });
 
   it('goes back with the button of Android, and leaves the app only from the first screen', () => {
@@ -284,7 +310,7 @@ describe('what the demo is made of', () => {
 
   it('has no way to a pairing, the store, the server or the notifications', () => {
     const { files, packages } = reached();
-    expect(files).toEqual(expect.arrayContaining(['demo/data.ts', 'desk/SessionScreens.tsx', 'desk/Sheets.tsx', 'theme.ts', 'i18n/index.ts']));
+    expect(files).toEqual(expect.arrayContaining(['demo/data.ts', 'desk/ChatScreen.tsx', 'desk/ChatSheets.tsx', 'desk/Composer.tsx','desk/Sheets.tsx', 'theme.ts', 'i18n/index.ts']));
     const real = [
       'pairingStore', 'pairingPayload', 'desk/memory', 'botReplyStore', 'ntfyStore', 'pushServer', 'report', 'irohTransport', 'useDeskTransport', 'useNtfy', 'useApplePush', 'useBackgroundNotices', 'useLiveCall', 'useDictation',
       'approvalNotificationService', 'callNotifications', 'desk/useApprovals', 'desk/upload', 'desk/pickFile',

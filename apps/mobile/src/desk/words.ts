@@ -156,6 +156,24 @@ const pl = {
   stepCount: (n: number) => (n === 1 ? '1 krok' : `${n} ${few(n) ? 'kroki' : 'kroków'}`), commandStates: { running: 'trwa', done: 'gotowe', failed: 'błąd' } as Record<'running' | 'done' | 'failed', string>,
   sameTerminal: 'Ten sam widok co „Terminal” na komputerze', upTo40: 'Do 40 MB', copyToPhoneNote: 'To, co skopiowano na komputerze', keyboard: 'Klawiatura', fromScratch: 'Od zera', persona: 'Instrukcje (Persona)', allModels: 'Wszystkie modele',
 
+  /** The screen of a conversation. */
+  conv: {
+    writeTo: (who: string) => `Napisz do ${who}`, write: 'Napisz', ownAnswer: 'Albo napisz własną', stop: 'Zatrzymaj', toEnd: 'Na dół', switchTo: 'Przełącz sesję',
+    quote: 'Cytuj', dropQuote: 'Usuń cytat', copyLabel: (what: string) => `Kopiuj: ${what}`, code: 'Kod',
+    steps: 'Kroki pracy', since: (time: string) => `od ${time}`, level: (effort: string) => `poziom ${effort}`, errors: (n: number) => (n === 1 ? '1 błąd' : `${n} ${few(n) ? 'błędy' : 'błędów'}`), failed: 'Błąd', stepsOf: (n: number) => `Pokaż kroki: ${n}`,
+    did: {
+      read: (n: number, name: string) => (n === 1 ? `przeczytał ${name || 'plik'}` : `przeczytał ${n} ${plural(n)}`), search: (n: number) => (n === 1 ? 'szukał 1 raz' : `szukał ${n} razy`), edit: (n: number, name: string) => (n === 1 ? `zmienił ${name || 'plik'}` : `zmieniał pliki ${n} razy`),
+      web: (n: number) => (n === 1 ? 'szukał w internecie' : `szukał w internecie ${n} razy`), task: (n: number) => (n === 1 ? 'zlecił pracę podsesji' : `zlecił pracę ${n} podsesjom`), plan: () => 'zaktualizował plan',
+    } as Record<'read' | 'search' | 'edit' | 'web' | 'task' | 'plan', (n: number, name: string) => string>,
+    doing: { read: 'Czyta', search: 'Szuka', edit: 'Zmienia', web: 'Szuka w internecie', task: 'Zleca pracę podsesji', plan: 'Układa plan', shell: 'Uruchamia', other: 'Pracuje', text: 'Pisze odpowiedź', none: 'Myśli' },
+    options: 'Dodaj i opcje', optionsLabel: 'Dodaj i opcje: model, zgody, rozmowa głosem', photo: 'Zdjęcie', camera: 'Aparat', file: 'Plik', voice: 'Rozmowa', thinking: (effort: string) => `Poziom myślenia: ${effort}`,
+    botAlone: 'Kiedy bot pracuje sam', branch: (name: string) => `gałąź ${name}`, context: (n: number) => `Kontekst zajęty w ${n}%`, tip: 'W polu pisania @ wskazuje plik, a / otwiera polecenia.', resize: 'Zmień wysokość', uploading: 'wysyła się',
+    allowAlways: 'Zawsze zezwalaj', allowedAt: (time: string, what: string) => `Zezwolono o ${time}: ${what}`, rejectedAt: (time: string, what: string) => `Odrzucono o ${time}: ${what}`,
+    changed: (n: number) => (n === 1 ? 'Zmieniony 1 plik' : few(n) ? `Zmienione ${n} pliki` : `Zmienionych ${n} plików`), seeChanges: 'Zobacz zmiany', changesIn: (n: number) => (n === 1 ? 'Zmiany w 1 pliku' : `Zmiany w ${n} plikach`), total: 'Razem',
+    limitBack: (who: string, time: string) => `Limit ${who} wróci ${time}`, limit: (who: string) => `Skończył się limit ${who}`, at: (time: string) => `o ${time}`, limitNote: (left: string) => `Za ${left}. To, co zrobione, zostaje.`, limitStays: 'To, co zrobione, zostaje.',
+    retry: 'Ponów', goOn: 'Kontynuuj', otherModel: 'Zmień model', mockupWaits: 'Makieta czeka na decyzję', pictureThere: 'Obraz jest na komputerze', showPicture: 'Dotknij, żeby pokazać obraz', picture: 'Obraz',
+  },
+
   privacy: 'Prywatność', policy: 'Polityka prywatności', policyNote: 'Otwiera się w przeglądarce', policyFailed: 'Nie udało się otworzyć przeglądarki.',
   demo: {
     open: 'Zobacz przykład bez komputera', name: 'Przykład', made: 'zmyślone dane', exit: 'Zakończ',
@@ -334,6 +352,23 @@ const en: Words = {
   startWith: (owner) => (owner ? `Where do we start, ${owner}?` : 'Where do we start?'), starters: ['Make a work plan', 'Suggest tests'],
   stepCount: (n) => (n === 1 ? '1 step' : `${n} steps`), commandStates: { running: 'running', done: 'done', failed: 'failed' },
   sameTerminal: 'The same view as “Terminal” on the computer', upTo40: 'Up to 40 MB', copyToPhoneNote: 'What was copied on the computer', keyboard: 'Keyboard', fromScratch: 'From scratch', persona: 'Instructions (Persona)', allModels: 'All models',
+
+  conv: {
+    writeTo: (who) => `Message ${who}`, write: 'Message', ownAnswer: 'Or write your own', stop: 'Stop', toEnd: 'To the bottom', switchTo: 'Switch session',
+    quote: 'Quote', dropQuote: 'Remove the quote', copyLabel: (what) => `Copy: ${what}`, code: 'Code',
+    steps: 'Work steps', since: (time) => `since ${time}`, level: (effort) => `${effort} level`, errors: (n) => (n === 1 ? '1 error' : `${n} errors`), failed: 'Failed', stepsOf: (n) => `Show the steps: ${n}`,
+    did: {
+      read: (n, name) => (n === 1 ? `read ${name || 'a file'}` : `read ${n} files`), search: (n) => (n === 1 ? 'searched once' : `searched ${n} times`), edit: (n, name) => (n === 1 ? `changed ${name || 'a file'}` : `changed files ${n} times`),
+      web: (n) => (n === 1 ? 'searched the web' : `searched the web ${n} times`), task: (n) => (n === 1 ? 'gave work to a sub-agent' : `gave work to ${n} sub-agents`), plan: () => 'updated the plan',
+    },
+    doing: { read: 'Reading', search: 'Searching', edit: 'Changing', web: 'Searching the web', task: 'Giving work to a sub-agent', plan: 'Making a plan', shell: 'Running', other: 'Working', text: 'Writing the answer', none: 'Thinking' },
+    options: 'Add and options', optionsLabel: 'Add and options: model, permissions, voice call', photo: 'Photo', camera: 'Camera', file: 'File', voice: 'Voice', thinking: (effort) => `Thinking level: ${effort}`,
+    botAlone: 'When the bot works by itself', branch: (name) => `branch ${name}`, context: (n) => `Context ${n}% full`, tip: 'In the message field @ picks a file and / opens commands.', resize: 'Change the height', uploading: 'uploading',
+    allowAlways: 'Always allow', allowedAt: (time, what) => `Allowed at ${time}: ${what}`, rejectedAt: (time, what) => `Rejected at ${time}: ${what}`,
+    changed: (n) => (n === 1 ? '1 file changed' : `${n} files changed`), seeChanges: 'See the changes', changesIn: (n) => (n === 1 ? 'Changes in 1 file' : `Changes in ${n} files`), total: 'Total',
+    limitBack: (who, time) => `${who} limit is back ${time}`, limit: (who) => `${who} limit reached`, at: (time) => `at ${time}`, limitNote: (left) => `In ${left}. What is done stays.`, limitStays: 'What is done stays.',
+    retry: 'Retry', goOn: 'Continue', otherModel: 'Change the model', mockupWaits: 'Mockup waits for a decision', pictureThere: 'The picture is on the computer', showPicture: 'Tap to show the picture', picture: 'Picture',
+  },
 
   privacy: 'Privacy', policy: 'Privacy policy', policyNote: 'Opens in the browser', policyFailed: 'The browser could not be opened.',
   demo: {

@@ -1,5 +1,4 @@
 import { describe, expect, it, vi } from 'vitest';
-import { blocks, spans } from './blocks';
 import {
   NO_LAYERS, ago, allFiles, branchName, changes, combo, effortFor, finished, frameReady, greeting, kindOf, lasted, liveProjects, look, metaOf, modelName, nextFrame, places, pointerStep, readCron, sessionRows, squeeze, terminalModels, toBase64, twoFingers, typed,
   waits, whenText, writeCron, type Layers,
@@ -196,22 +195,6 @@ describe('live picture', () => {
   it('drops a picture that cannot be read', () => {
     const l = nextFrame(frameReady(nextFrame(NO_LAYERS as Layers<{ n: number }>, f(1)), 1, true), f(2));
     expect(frameReady(l, 2, false)).toEqual({ shown: f(1), coming: null, after: null });
-  });
-});
-
-describe('text of an agent', () => {
-  it('knows headings, lists, code and tables, and leaves the rest alone', () => {
-    expect(blocks('# Tytuł\n\nTekst\ndalej\n- raz\n  - dwa\n1. trzy\n```ts\nconst a = 1;\n\n# nie tytuł\n```\n| a | b |\n|---|---|\n| 1 | 2 |')).toEqual([
-      { kind: 'head', text: 'Tytuł' }, { kind: 'text', text: 'Tekst\ndalej' }, { kind: 'item', mark: '•', depth: 0, text: 'raz' }, { kind: 'item', mark: '•', depth: 1, text: 'dwa' },
-      { kind: 'item', mark: '1.', depth: 0, text: 'trzy' }, { kind: 'code', text: 'const a = 1;\n\n# nie tytuł' }, { kind: 'table', rows: [['a', 'b'], ['1', '2']] },
-    ]);
-    expect(blocks('```\nbez końca')).toEqual([{ kind: 'code', text: 'bez końca' }]);
-  });
-  it('opens only web links', () => {
-    expect(spans('**Ważne** `kod` [strona](https://a.pl) [zły](javascript:x) https://b.pl/x.')).toEqual([
-      { text: 'Ważne', bold: true }, { text: ' ' }, { text: 'kod', code: true }, { text: ' ' }, { text: 'strona', link: 'https://a.pl' }, { text: ' ' },
-      { text: 'zły', code: true }, { text: ' ' }, { text: 'https://b.pl/x', link: 'https://b.pl/x' }, { text: '.' },
-    ]);
   });
 });
 

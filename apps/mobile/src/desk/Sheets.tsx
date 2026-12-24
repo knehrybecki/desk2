@@ -4,7 +4,8 @@ import type { PhoneAction, PhoneAgent, PhoneBot, PhoneChoices, PhoneModel, Phone
 import { big, branchName, effortFor, modelName } from './logic';
 import { BotFace } from './BotFace';
 import { botLine, botWorks } from './ListScreens';
-import { AskCard, permissionIcon, type Ask } from './SessionScreens';
+import { AskCard, type Ask } from './AskCard';
+import { permissionIcon } from './permissionIcon';
 import { Button, C, Card, Crown, Empty, FIELD, Icon, ICON, Mark, Option, Row, Segment, Sheet, SwitchRow, T, themed } from './ui';
 import type { Words } from './words';
 
