@@ -67,9 +67,11 @@ pub fn field_text(node: &Node) -> Option<String> {
     if node.secret() || node.get("AXNumberOfCharacters").as_ref().and_then(number).is_some_and(|n| n > LONG) {
         return None;
     }
-    match node.get("AXValue") {
-        Some(v) => v.downcast::<CFString>().map(|s| s.to_string()),
-        None => Some(String::new()),
+    match node.read("AXValue") {
+        Ok(Some(v)) => v.downcast::<CFString>().map(|s| s.to_string()),
+        Ok(None) => Some(String::new()),
+        // Not the same as empty: nobody knows what stands there.
+        Err(_) => None,
     }
 }
 
@@ -186,9 +188,14 @@ pub fn read(app: &Node, most: Duration) -> Tree {
             if names.is_empty() {
                 names.extend([text(4)].into_iter().filter(|n| !n.is_empty()));
             }
-            // What a person reads and could not be read now: the view is not what they see.
-            if !secure && (field || role == "AXStaticText") && node.read("AXValue").is_err() {
-                tree.view.complete = false;
+            // What a person reads or has chosen, read once. When it cannot be read, the view is not what they see.
+            let chosen = matches!(role.as_str(), "AXCheckBox" | "AXRadioButton" | "AXSwitch" | "AXTab" | "AXDisclosureTriangle");
+            let mut said = None;
+            if !secure && (chosen || matches!(role.as_str(), "AXStaticText" | "AXPopUpButton")) {
+                match node.read("AXValue") {
+                    Ok(value) => said = value,
+                    Err(_) => tree.view.complete = false,
+                }
             }
             let value = if secure {
                 Value::None
@@ -207,16 +214,14 @@ pub fn read(app: &Node, most: Duration) -> Tree {
             } else {
                 match role.as_str() {
                     "AXStaticText" => {
-                        let text = node.text("AXValue");
+                        let text = said.as_ref().and_then(string).unwrap_or_default();
                         if !text.is_empty() {
                             names.insert(0, text);
                         }
                         Value::None
                     }
-                    "AXCheckBox" | "AXRadioButton" | "AXSwitch" | "AXTab" | "AXDisclosureTriangle" => {
-                        Value::State(node.get("AXValue").as_ref().and_then(number).or_else(|| flag(14)).unwrap_or(0))
-                    }
-                    "AXPopUpButton" => Value::Text(node.text("AXValue")),
+                    _ if chosen => Value::State(said.as_ref().and_then(number).or_else(|| flag(14)).unwrap_or(0)),
+                    "AXPopUpButton" => Value::Text(said.as_ref().and_then(string).unwrap_or_default()),
                     "AXRow" => Value::State(flag(14).unwrap_or(0)),
                     _ => Value::None,
                 }

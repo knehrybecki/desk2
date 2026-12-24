@@ -418,14 +418,17 @@ fn read_in(view: &View, window: usize) -> impl Iterator<Item = String> {
             Value::Field { hash, len } => Some(format!("{name}={hash}:{len}")),
             Value::State(state) => Some(format!("{name}={state}")),
             Value::Text(text) => Some(format!("{name}={text}")),
-            _ => matches!(t.role.as_str(), "AXStaticText" | "AXHeading" | "AXImage").then(|| name.to_string()),
+            // A button with a menu shows what is chosen in it, such as who sends.
+            _ => matches!(t.role.as_str(), "AXStaticText" | "AXHeading" | "AXImage" | "AXMenuButton").then(|| name.to_string()),
         }
     })
 }
 
-/// None when not everything was read: nobody can say what was there.
+/// None when not everything was read, or a field does not tell what stands in it: nobody can say what was there.
 pub fn asked(view: &View, window: usize) -> Option<Asked> {
-    view.complete.then(|| {
+    let looked_at = |i: usize| i == window || view.windows[i].modal;
+    let blind = view.things.iter().any(|t| looked_at(t.window) && matches!(t.value, Value::Field { hash: 0, .. }));
+    (view.complete && !blind).then(|| {
         let mut texts: Vec<String> = read_in(view, window).collect();
         for (i, other) in view.windows.iter().enumerate().filter(|(i, other)| *i != window && other.modal) {
             texts.push(other.title.clone());
@@ -808,6 +811,7 @@ mod tests {
         };
         assert_eq!(still(filled(typed(4)).as_ref(), filled(typed(9)).as_ref(), Duration::ZERO), Still::Changed);
         assert_eq!(still(filled(Value::State(0)).as_ref(), filled(Value::State(1)).as_ref(), Duration::ZERO), Still::Changed);
+        assert_eq!(filled(Value::Field { hash: 0, len: 7 }), None, "a field that does not tell what stands in it");
         // A button that shows itself under the pointer changes nothing.
         let mut hover = shown("Zapisać?");
         hover.things.push(thing(5, "AXButton", "Więcej"));
