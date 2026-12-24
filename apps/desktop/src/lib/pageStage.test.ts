@@ -275,6 +275,7 @@ describe("speaking for a native page", () => {
 
     // Stream text, animate, and let several beats pass while hidden.
     const main = document.querySelector("main")!;
+    const beforeWords = words().length;
     for (let i = 0; i < 5; i += 1) {
       const span = document.createElement("span");
       span.textContent = `hidden ${i}`;
@@ -282,6 +283,9 @@ describe("speaking for a native page", () => {
       await vi.advanceTimersByTimeAsync(1_000);
     }
     expect(measures).toBe(0);
+    // stage.rs hides, and so stops, a page nobody speaks for in 4 s.
+    expect(words().length - beforeWords).toBeGreaterThanOrEqual(4);
+    expect(last().area).toEqual(PAGE);
 
     // A dialog opened while hidden must hide the page the moment the window becomes visible.
     document.body.insertAdjacentHTML("beforeend", layer("600 200 1100 600"));

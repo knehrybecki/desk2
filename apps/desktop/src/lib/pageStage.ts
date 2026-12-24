@@ -89,6 +89,7 @@ export function holdStage(surface: Surface, find: () => Element | null): () => v
   const owner = nextOwner();
   let turn = 0;
   let said = "";
+  let lastArea: Bounds | null = null;
   let frame = 0;
   let settled = 0;
   let stageEl: Element | null = null;
@@ -137,6 +138,7 @@ export function holdStage(surface: Surface, find: () => Element | null): () => v
     // A page out of sight stays so without a word.
     if (next === said && (!always || !area)) return;
     said = next;
+    lastArea = area;
     say(area);
   };
   const look = () => {
@@ -198,8 +200,11 @@ export function holdStage(surface: Surface, find: () => Element | null): () => v
 
   const resizeObserver = typeof ResizeObserver === "function" ? new ResizeObserver(() => look()) : null;
   const floaters = watchFloaters(look, hint);
+  // A covered window keeps its page where it was, without measuring: a page nobody speaks for is hidden, and a hidden
+  // page stops, with its music, its sign-in and the work of an agent.
   const beat = window.setInterval(() => {
     if (!document.hidden) speak(true);
+    else if (lastArea) say(lastArea);
   }, BEAT);
   EVENTS.forEach((name) => document.addEventListener(name, onEvent, true));
   window.addEventListener("resize", onResize);
