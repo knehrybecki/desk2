@@ -1446,8 +1446,15 @@ export type PhoneAction =
   | { kind: "setModel"; slug: string; agent: string; model: string; effort: string }
   /** Only where `PhoneModels.manager` is given. */
   | { kind: "setManager"; slug: string; on: boolean }
+  /** `PhoneAccount`, or null: this conversation has no account to choose. Only where `PhoneOverview.accounts` is given. */
+  | { kind: "chatAccount"; slug: string }
+  /**
+   * Another account for a conversation. Answers `{ slug, waits }`: a session starts again and has another slug;
+   * `waits`: the agent finishes its answer first.
+   */
+  | { kind: "setChatAccount"; slug: string; account: string }
   | { kind: "talks" }
-  | { kind: "newTalk"; text: string; files?: string[]; agent?: string; model?: string; effort?: string; permission?: PhonePermission }
+  | { kind: "newTalk"; text: string; files?: string[]; agent?: string; model?: string; effort?: string; permission?: PhonePermission; account?: string }
   | { kind: "renameTalk"; id: string; title: string }
   | { kind: "moveTalk"; id: string; project: string }
   | { kind: "deleteTalk"; id: string }
@@ -1460,7 +1467,8 @@ export type PhoneAction =
   | { kind: "key"; slug: string; key: string }
   | { kind: "closeSession"; slug: string }
   | { kind: "choices" }
-  | { kind: "newSession"; project: string; agent: string; branch?: string | null; task?: string | null }
+  /** `account`: a Claude account, which becomes the project's one, as on the computer. */
+  | { kind: "newSession"; project: string; agent: string; branch?: string | null; task?: string | null; account?: string }
   | { kind: "bots" }
   | { kind: "runBot"; id: string }
   | { kind: "usage" }
@@ -1511,6 +1519,15 @@ export interface PhoneOverview {
   places?: PhonePlace[];
   /** What a new conversation starts with. Missing: this Desk takes no other choice from a phone. */
   permission?: PhonePermission;
+  /** The account of a conversation can be chosen from a phone. Missing: this Desk is older. */
+  accounts?: true;
+}
+
+/** The account that a Claude conversation works on. */
+export interface PhoneAccount {
+  id: string;
+  /** A change ends the program of the session and starts it again on the new account. */
+  restarts?: boolean;
 }
 
 export interface PhonePlace extends PhoneProject { branches: { name: string; main: boolean }[] }
@@ -1556,6 +1573,8 @@ export interface PhoneSession extends RemoteSession {
   ask?: PhoneAsk;
   /** The sub-agents that work inside this session now. */
   helpers?: PhoneHelper[];
+  /** The slugs it had before its account was changed: a phone that shows one of them goes on with this session. */
+  was?: string[];
 }
 
 export interface PhoneHelper { id: string; name: string; task: string; status: "running" | "done" | "failed" }
@@ -1664,7 +1683,8 @@ export type PhoneChat =
     };
 
 export interface PhoneChoices {
-  projects: { path: string; name: string; git: boolean; active: number }[];
+  /** `account`: the Claude account that a new session of this project starts with, unless another is chosen. */
+  projects: { path: string; name: string; git: boolean; active: number; account?: string }[];
   agents: { id: string; name: string }[];
 }
 

@@ -98,7 +98,7 @@ export function BotsScreen({ w, data, news, banner, online, message, busy, onOpe
 const DAY = 86_400_000;
 
 /** In how long, and from a day on: when. */
-function renewed(then: number, now: number, w: Words, locale: string): string {
+export function renewed(then: number, now: number, w: Words, locale: string): string {
   if (then <= now) return '';
   if (then - now < DAY) return w.resetsIn(lasted(Math.max(60_000, Math.ceil((then - now) / 60_000) * 60_000), w));
   return w.resets(new Date(then).toLocaleString(locale === 'en' ? 'en-GB' : 'pl-PL', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }));

@@ -97,7 +97,7 @@ vi.mock('./desk/SessionScreens', () => names('TerminalScreen'));
 vi.mock('./desk/ChatScreen', () => names('ChatScreen'));
 vi.mock('./desk/ChatSheets', () => names('OptionsSheet', 'WhenSheet'));
 vi.mock('./desk/Composer', () => names('Composer', 'QueueRow'));
-vi.mock('./desk/Sheets', () => names('AskSheet', 'BotSheet', 'ClipboardSheet', 'ConfirmSheet', 'ListSheet', 'ModelSheet', 'NewSessionSheet', 'PermissionSheet', 'QueueSheet', 'TextSheet', 'UnlockSheet'));
+vi.mock('./desk/Sheets', () => names('AccountSheet', 'AskSheet', 'BotSheet', 'ClipboardSheet', 'ConfirmSheet', 'ListSheet', 'ModelSheet', 'NewSessionSheet', 'PermissionSheet', 'QueueSheet', 'TextSheet', 'UnlockSheet'));
 vi.mock('./desk/ReportSheet', () => names('ReportSheet'));
 vi.mock('./report', () => ({ reporter: () => async (text: string) => { env.reports.push(text); } }));
 vi.mock('./desk/Talks',() => names('TalksScreen'));
@@ -1262,6 +1262,99 @@ describe('conversations without a project, bots and Dot', () => {
     await more('bots');
     get('BotsScreen').onOpen(get('BotsScreen').data.bots[0]);
     expect(get('BotSheet').bot.id).toBe('b1');
+  });
+});
+
+describe('the account of a conversation', () => {
+  const accounts = [{ agent: 'claude', account: 'work', name: 'Work', windows: [] }, { agent: 'claude', account: 'spare', name: 'Spare', windows: [] }, { agent: 'codex', account: 'c', name: 'Codex', windows: [] }];
+  const desk = (sessions: () => unknown[], more: World['on'] = {}): World['on'] => ({
+    overview: () => ({ type: 'done', data: { sessions: sessions(), accounts: true, permission: 'ask' } }),
+    usage: () => ({ type: 'done', data: { accounts } }),
+    chatAccount: () => ({ type: 'done', data: { id: 'work', restarts: true } }),
+    ...more,
+  });
+  const openFirst = async (s: Awaited<ReturnType<typeof shell>>) => {
+    s.get('HomeScreen').onOpen(slug);
+    await s.settle();
+    s.get('ChatScreen').onMenu();
+  };
+
+  it('changes it from the menu of a session and goes on in the session that starts', async () => {
+    let now = [session(slug)];
+    const s = await shell({ on: desk(() => now, { setChatAccount: () => { now = [session('moved', { was: [slug] })]; return { type: 'done', data: { slug: 'moved' } }; } }) });
+    await s.settle();
+    s.get('HomeScreen').onOpen(slug);
+    await s.settle();
+    s.composer().onDraft('Half a sentence');
+    s.get('ChatScreen').onMenu();
+    item(s.get, 'Account').run();
+    await s.settle();
+    const sheet = s.get('AccountSheet');
+    expect(await sheet.load()).toEqual({ accounts: accounts.slice(0, 2), current: { id: 'work', restarts: true } });
+    await sheet.change(accounts[1]);
+    await s.settle();
+    expect(s.actions('setChatAccount')).toEqual([{ kind: 'setChatAccount', slug, account: 'spare' }]);
+    expect(s.get('AccountSheet')).toBeUndefined();
+    expect(s.actions('chat').at(-1).slug).toBe('moved');
+    // What was being written goes along.
+    expect(s.composer().draft).toBe('Half a sentence');
+  });
+
+  it('keeps the sheet and the session when the computer refuses', async () => {
+    const s = await shell({ on: desk(() => [session(slug)], { setChatAccount: () => refuse('The agent is still working.') }) });
+    await s.settle();
+    await openFirst(s);
+    item(s.get, 'Account').run();
+    await s.settle();
+    await expect(s.get('AccountSheet').change(accounts[1])).rejects.toThrow('The agent is still working.');
+    await s.settle();
+    expect(s.get('AccountSheet')).toBeTruthy();
+    expect(s.actions('chat').at(-1).slug).toBe(slug);
+  });
+
+  it('follows a session whose account was changed on the computer', async () => {
+    let now = [session(slug)];
+    const s = await shell({ on: desk(() => now) });
+    await s.settle();
+    s.get('HomeScreen').onOpen(slug);
+    await s.settle();
+    now = [session('moved', { was: [slug] })];
+    await s.pass(5000);
+    expect(s.actions('chat').at(-1).slug).toBe('moved');
+  });
+
+  it('has no account to choose for another agent or with an older Desk', async () => {
+    for (const on of [desk(() => [session(slug, { agent: 'codex' })]), {}]) {
+      const s = await shell({ on });
+      await s.settle();
+      await openFirst(s);
+      expect(s.get('ListSheet').items.map((i: any) => i.name)).not.toContain('Account');
+      rt.unmount();
+      rt = createRuntime();
+    }
+  });
+
+  it('starts a new conversation on the account chosen beside the model', async () => {
+    const s = await shell({ on: desk(() => [], { newTalk: () => ({ type: 'done', data: { id: 'talk:2' } }), chatAccount: () => ({ type: 'done', data: { id: 'work' } }) }) });
+    await s.settle();
+    s.get('HomeScreen').onTalks();
+    await s.settle();
+    s.get('TalksScreen').onNew();
+    await s.settle();
+    s.options().model.onPress();
+    expect(await s.get('ModelSheet').account.read()).toBe('Work');
+    s.get('ModelSheet').account.open();
+    await s.settle();
+    await s.get('AccountSheet').change(accounts[1]);
+    await s.settle();
+    s.options().model.onPress();
+    expect(await s.get('ModelSheet').account.read()).toBe('Spare');
+    s.get('ModelSheet').onClose();
+    s.composer().onDraft('Hi');
+    s.composer().onSend();
+    await s.settle();
+    expect(s.actions('setChatAccount')).toEqual([]);
+    expect(s.actions('newTalk')).toEqual([{ kind: 'newTalk', text: 'Hi', files: [], account: 'spare' }]);
   });
 });
 

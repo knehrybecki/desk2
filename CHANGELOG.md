@@ -5,7 +5,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- Phone: the Claude account of a conversation can be changed, and chosen for a new one. It is in the menu of a session, a conversation and a bot, beside the model, and in "New session". The list has the accounts of the computer with their limits, marks the one in use, and marks an account that is signed out or has used up its limit. A session starts again on the new account after a yes and its conversation stays; while the agent works or waits for an answer it is not restarted and the phone says why. A conversation without a session lets a running answer finish first. A change shows on the computer at once, and an open session on the phone follows a change made on the computer. Needs the new phone app and the new Desk; an older one of either works as before, without the choice.
+
 ### Fixed
+- Changing the account keeps the conversation and its context in more places: the "Profile" choice in a conversation of Rozmowy and of a bot no longer starts the agent with no memory of it, in a session it now opens the account switch instead of doing nothing, a session switched to another account no longer shows an empty chat, and switching back brings what was said on the other account.
 - Phone: "Accounts and limits" shows every account of that screen on the computer, with every limit: the 5-hour and weekly window, the limit of one model and both groups of models of Antigravity. An account without a reading says why, old numbers say from when they are, and a lost connection no longer looks like having no limits. Before, the computer left out accounts without a reading, and since 2.0.11 also the limits of single models and one group of Antigravity. Needs the new phone app and the new Desk; an older one of either still works and shows what it showed before.
 
 ## [2.0.11] - 2026-12-24

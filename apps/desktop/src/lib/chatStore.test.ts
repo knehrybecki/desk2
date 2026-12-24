@@ -1106,3 +1106,72 @@ describe("ChatStore botContext and autoFailover", () => {
     expect(s.get(busyId)!.meta.account).toBeUndefined();
   });
 });
+
+describe("another account for a conversation", () => {
+  // What Claude knows of a conversation lies in the folder of the account it worked on.
+  const talked = async (carried: boolean, account?: string) => {
+    const all = mk();
+    all.b.carry = vi.fn(async () => carried);
+    if (account) await all.s.configure(all.id, { account });
+    await all.s.send(all.id, "pierwsze pytanie");
+    for (const e of [{ type: "turn_start" }, { type: "text_delta", text: "pierwsza odpowiedź" }, { type: "turn_end", sessionId: "sess-1", interrupted: false }]) all.s.handleEvent(ev(all.id, e));
+    all.s.flush();
+    return all;
+  };
+  const lastStart = (calls: string[]) => calls.filter((c) => c.startsWith("start")).at(-1)!;
+  const lastSend = (calls: string[]) => calls.filter((c) => c.startsWith("send")).at(-1)!;
+  const said = (s: ChatStore, id: string) => JSON.stringify(s.get(id)!.chat.turns);
+
+  it("takes the agent's own record to the new account and goes on with it", async () => {
+    const { s, id, b, calls } = await talked(true);
+    expect(await s.configure(id, { account: "claude-work" })).toBe(true);
+    await s.send(id, "drugie");
+    expect(b.carry).toHaveBeenCalledExactlyOnceWith("/p", undefined, "claude-work", "sess-1");
+    expect(lastStart(calls)).toMatch(/ resume sess-1$/);
+    expect(lastSend(calls)).toBe("send c1 drugie");
+    expect(said(s, id)).not.toContain("nie mógł wznowić");
+  });
+
+  it("gives the new agent the words and says so when the record cannot be taken", async () => {
+    const { s, id, calls } = await talked(false);
+    await s.configure(id, { account: "claude-work" });
+    await s.send(id, "drugie");
+    expect(lastStart(calls)).not.toContain("resume");
+    expect(lastSend(calls)).toContain("pierwsze pytanie");
+    expect(lastSend(calls)).toContain("pierwsza odpowiedź");
+    expect(said(s, id)).toContain("nie mógł wznowić");
+  });
+
+  it("takes the record from the account that has it, after changes without a message between", async () => {
+    const { s, id, b } = await talked(true);
+    await s.configure(id, { account: "claude-work" });
+    await s.configure(id, { account: "claude-third" });
+    await s.send(id, "drugie");
+    expect(b.carry).toHaveBeenCalledExactlyOnceWith("/p", undefined, "claude-third", "sess-1");
+  });
+
+  it("copies nothing when the account is changed back before the next message", async () => {
+    const { s, id, b, calls } = await talked(true, "claude-home");
+    await s.configure(id, { account: "claude-work" });
+    await s.configure(id, { account: "claude-home" });
+    await s.send(id, "drugie");
+    expect(b.carry).not.toHaveBeenCalled();
+    expect(lastStart(calls)).toMatch(/ resume sess-1$/);
+  });
+
+  it("lets the answer finish and changes the account after it", async () => {
+    const { s, id, b, calls } = await talked(true);
+    await s.send(id, "drugie");
+    s.handleEvent(ev(id, { type: "turn_start" }));
+    s.flush();
+    await s.configure(id, { account: "claude-work" });
+    expect(s.waits(id)).toBe(true);
+    expect(calls).not.toContain("close c1");
+    for (const e of [{ type: "text_delta", text: "cała druga odpowiedź" }, { type: "turn_end", sessionId: "sess-1", interrupted: false }]) s.handleEvent(ev(id, e));
+    s.flush();
+    await s.send(id, "trzecie");
+    expect(said(s, id)).toContain("cała druga odpowiedź");
+    expect(b.carry).toHaveBeenCalledExactlyOnceWith("/p", undefined, "claude-work", "sess-1");
+    expect(lastStart(calls)).toMatch(/ resume sess-1$/);
+  });
+});

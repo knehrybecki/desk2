@@ -239,6 +239,7 @@
     "allow-chat-steer",
     "allow-chat-unsteer",
     "allow-chat-known-session",
+    "allow-chat-carry-session",
     "allow-chat-adjust",
     "allow-chat-title",
     "allow-chat-answer-permission",

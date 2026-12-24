@@ -67,7 +67,7 @@ export function ChatPane({
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { store, threads, queue } = useChats();
-  const { projects, layout, updateLayout, ownerFirstName, agents, accounts, dirtyCounts } = useDesk();
+  const { projects, layout, updateLayout, ownerFirstName, agents, accounts, dirtyCounts, setAccountSwitchSlug } = useDesk();
   const callCtx = useOptionalCall();
   const view = useChatView();
   const { artifacts } = useArtifacts();
@@ -226,6 +226,7 @@ export function ChatPane({
           return done;
         },
         changeApplies: (before) => store.applies(id, before),
+        switchSessionAccount: thread.meta.tile ? () => setAccountSwitchSlug(thread.meta.tile!) : undefined,
         setMcp: (name, enabled) => store.setMcp(id, name, enabled),
         setFolder: (path) => {
           const p = roots.find((r) => r.path === path);

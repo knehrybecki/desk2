@@ -99,6 +99,17 @@ export function forgetTileChat(slug: string) {
   try { localStorage.removeItem(PREFIX + tileChatId(slug)); } catch { /* no storage: nothing is kept */ }
 }
 
+const movers = new Set<(from: string, to: string, account: string) => void>();
+const earlier = new Map<string, string[]>();
+/** The slugs a session had before its account was changed, oldest first, while this window runs. */
+export const earlierSlugs = (slug: string): string[] => earlier.get(slug) ?? [];
+/** A tile's session goes on under another slug, at another account: what its chat showed goes with it. */
+export function moveTileChat(from: string, to: string, account: string) {
+  earlier.set(to, [...earlierSlugs(from), from].filter((s) => s !== to));
+  earlier.delete(from);
+  movers.forEach((move) => move(from, to, account));
+}
+
 /**
  * Keeps the conversations of Rozmowy and of the chats in Sesje tiles across a restart or a page reload: the last turns,
  * the settings and the agent session, so the next message continues the same conversation. Temporary conversations are
@@ -121,8 +132,21 @@ export class KeptChats {
       for (const id of this.openIds()) this.open(id);
     }
     this.onStore();
-    return this.store.subscribe(this.onStore);
+    movers.add(this.move);
+    const unsubscribe = this.store.subscribe(this.onStore);
+    return () => {
+      movers.delete(this.move);
+      unsubscribe();
+    };
   }
+
+  private move = (from: string, to: string, account: string) => {
+    const raw = this.pack(from);
+    if (!raw) return;
+    if (from !== to) this.remove(tileChatId(from));
+    const stored = JSON.parse(raw) as Stored;
+    this.seed(tileChatId(to), { ...stored, meta: { ...stored.meta, tile: to, account } });
+  };
 
   subscribe = (l: () => void) => {
     this.listeners.add(l);

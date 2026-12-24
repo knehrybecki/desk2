@@ -141,7 +141,14 @@ pub enum Action {
     CloseSession { slug: String },
     /// What a new session can be: projects and agents.
     Choices,
-    NewSession { project: String, agent: String, #[serde(default)] branch: Option<String>, #[serde(default)] task: Option<String> },
+    NewSession {
+        project: String, agent: String, #[serde(default)] branch: Option<String>, #[serde(default)] task: Option<String>,
+        /// A Claude account; none: the one of the project.
+        #[serde(default)] account: Option<String>,
+    },
+    /// Which account a Claude conversation works on, and another one for it.
+    ChatAccount { slug: String },
+    SetChatAccount { slug: String, account: String },
     /// What the agent in a chat asks: yes or no, or the answers to its questions.
     /// `always`: also the next requests of this kind, where the agent offers that.
     Answer { slug: String, request: String, allow: bool, #[serde(default)] always: bool, #[serde(default)] answers: BTreeMap<String, String> },
@@ -159,6 +166,7 @@ pub enum Action {
         #[serde(default)] agent: String, #[serde(default)] model: String, #[serde(default)] effort: String,
         /// None: as the owner set it for new conversations.
         #[serde(default, skip_serializing_if = "Option::is_none")] permission: Option<Permission>,
+        #[serde(default, skip_serializing_if = "Option::is_none")] account: Option<String>,
     },
     RenameTalk { id: String, title: String },
     MoveTalk { id: String, project: String },
@@ -213,7 +221,7 @@ impl Action {
             Self::Chat { slug, .. } | Self::Step { slug, .. } | Self::Say { slug, .. } | Self::Interrupt { slug } => slug.contains(':'),
             Self::Answer { .. } | Self::SetPermission { .. } | Self::Queue { .. } | Self::Models { .. } | Self::SetModel { .. } | Self::SetManager { .. } | Self::Talks | Self::NewTalk { .. } | Self::RenameTalk { .. }
             | Self::MoveTalk { .. } | Self::DeleteTalk { .. } | Self::Bots | Self::BotChoices | Self::SaveBot { .. } | Self::DeleteBot { .. }
-            | Self::PauseBot { .. } | Self::BotMemory { .. } | Self::SaveBotMemory { .. } => true,
+            | Self::PauseBot { .. } | Self::BotMemory { .. } | Self::SaveBotMemory { .. } | Self::ChatAccount { .. } | Self::SetChatAccount { .. } => true,
             _ => false,
         }
     }
@@ -245,7 +253,7 @@ impl Action {
             | Self::Choices | Self::NewSession { .. } | Self::Bots | Self::RunBot { .. } | Self::Usage | Self::Models { .. } | Self::SetModel { .. }
             | Self::SetManager { .. } | Self::Talks | Self::NewTalk { .. } | Self::RenameTalk { .. } | Self::MoveTalk { .. } | Self::DeleteTalk { .. }
             | Self::BotChoices | Self::SaveBot { .. } | Self::DeleteBot { .. } | Self::PauseBot { .. } | Self::BotMemory { .. }
-            | Self::SaveBotMemory { .. } | Self::Queue { .. } | Self::Mockups | Self::Mockup { .. } => Right::Sessions,
+            | Self::SaveBotMemory { .. } | Self::Queue { .. } | Self::Mockups | Self::Mockup { .. } | Self::ChatAccount { .. } | Self::SetChatAccount { .. } => Right::Sessions,
             Self::Answer { .. } | Self::SetPermission { .. } | Self::DecideMockup { .. } => Right::Approvals,
             Self::Power { .. } | Self::KeepAwake { .. } => Right::Power,
             Self::Unlock { .. } => Right::Unlock,
@@ -726,6 +734,20 @@ mod tests {
         let ok = |p: &str| Action::Unlock { password: Secret(p.into()) }.check().is_ok();
         assert!(ok("zażółć 1!"));
         assert!(!ok("") && !ok("a\nb") && !ok(&"a".repeat(257)));
+    }
+
+    #[test]
+    fn the_window_chooses_accounts_and_an_older_phone_names_none() {
+        let read = |v: Value| serde_json::from_value::<Action>(v).unwrap();
+        for action in [read(json!({ "kind": "chatAccount", "slug": "desk-claude-1" })), read(json!({ "kind": "setChatAccount", "slug": "talk:c1", "account": "claude-biuro" }))] {
+            assert!(action.in_window() && matches!(action.right(), Right::Sessions) && !action.while_locked());
+        }
+        let old = read(json!({ "kind": "newSession", "project": "/p", "agent": "claude" }));
+        assert!(matches!(old, Action::NewSession { account: None, .. }));
+        // The window gets the action as it was read, the account too.
+        let talk = read(json!({ "kind": "newTalk", "text": "Hej", "account": "claude-biuro" }));
+        assert_eq!(json!(talk)["account"], "claude-biuro");
+        assert!(json!(read(json!({ "kind": "newTalk", "text": "Hej" }))).get("account").is_none());
     }
 
     #[test]

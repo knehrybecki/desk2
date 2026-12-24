@@ -64,6 +64,8 @@ struct DemoBridge {
     mcp: OnceLock<Arc<McpEngine>>,
     /// What the phone changed in the first session and in the mockups. `changes` counts it all.
     permission: Mutex<Option<serde_json::Value>>,
+    /// The Claude account that the phone chose; none: the first one of `Usage`.
+    account: Mutex<Option<String>>,
     queue: Mutex<Option<Vec<serde_json::Value>>>,
     decided: Mutex<std::collections::HashMap<String, (serde_json::Value, String)>>,
     changes: AtomicU32,
@@ -194,7 +196,7 @@ impl Bridge for DemoBridge {
                         place
                     }).collect()
                 };
-                json!({ "sessions": rows, "owner": "Ala", "places": places, "permission": "yolo" })
+                json!({ "sessions": rows, "owner": "Ala", "places": places, "permission": "yolo", "accounts": true })
             }
             Action::SetPermission { permission, .. } => {
                 *self.permission.lock().unwrap() = Some(json!(permission));
@@ -351,7 +353,7 @@ impl Bridge for DemoBridge {
                 json!({})
             }
             Action::Choices => json!({
-                "projects": [{ "path": "/Users/dev/projects/desk_2.0", "name": "desk_2.0", "git": true, "active": true }, { "path": "/Users/dev/projects/shop-api", "name": "shop-api", "git": true, "active": false }],
+                "projects": [{ "path": "/Users/dev/projects/desk_2.0", "name": "desk_2.0", "git": true, "active": true, "account": "work" }, { "path": "/Users/dev/projects/shop-api", "name": "shop-api", "git": true, "active": false, "account": "study" }],
                 "agents": [{ "id": "claude", "name": "Claude Code" }, { "id": "codex", "name": "Codex" }, { "id": "shell", "name": "Terminal" }],
             }),
             Action::NewSession { .. } => json!({ "slug": "desk-iroh-1" }),
@@ -361,9 +363,22 @@ impl Bridge for DemoBridge {
                 { "id": "2", "name": "Pilnuje testów", "avatar": "bot-blob-blue", "agent": "codex", "schedule": "Ręcznie", "paused": false, "state": "waiting",
                   "routines": [], "form": demo_form("Pilnuje testów", "Uruchamiaj testy."), "last": null },
             ], "dot": { "id": "dot-1", "name": "Dot", "connected": true } }),
-            Action::Usage => json!({ "accounts": [
-                { "agent": "claude", "account": "default", "name": null, "windows": [{ "label": "5h", "usedPercent": 42.0, "resetsAt": now() + 6000 }, { "label": "7d", "usedPercent": 81.0, "resetsAt": now() + 260_000 }] },
-            ] }),
+            Action::Usage => {
+                let used = |five: f64, week: f64| json!([{ "label": "5h", "usedPercent": five, "resetsAt": now() + 6000 }, { "label": "7d", "usedPercent": week, "resetsAt": now() + 260_000 }]);
+                json!({ "accounts": [
+                    { "agent": "claude", "account": "work", "name": "Praca", "windows": used(42.0, 81.0) },
+                    { "agent": "claude", "account": "spare", "name": "Zapas", "windows": used(100.0, 63.0) },
+                    { "agent": "claude", "account": "home", "name": "Domowe", "windows": [], "problem": "signedOut" },
+                    { "agent": "claude", "account": "study", "name": "Nauka", "windows": used(0.0, 7.0) },
+                ] })
+            }
+            Action::ChatAccount { slug } => json!({ "id": self.account.lock().unwrap().clone().unwrap_or("work".into()), "restarts": !slug.contains(':') }),
+            // The signed-out one does not take a conversation, to show a change that failed.
+            Action::SetChatAccount { account, .. } if account == "home" => return Err("To konto jest wylogowane. Zaloguj je na komputerze.".into()),
+            Action::SetChatAccount { slug, account } => {
+                *self.account.lock().unwrap() = Some(account);
+                json!({ "slug": slug })
+            }
             Action::Screen { width, .. } => {
                 let jpeg = std::env::var("DEMO_SCREEN").ok().and_then(|p| std::fs::read(p).ok()).ok_or("DEMO_SCREEN is not set")?;
                 json!({

@@ -15,6 +15,7 @@ import { flowSessions } from "@/routes/flow/flowModel";
 import { buildSesModel, type SessionThreadOverride } from "@/routes/sessionsModel";
 import { sessionOverrides } from "@/lib/sessionOverrides";
 import { useDesk } from "@/state/deskContext";
+import { currentClaudeAccount, pickedAccountLayout } from "@/state/accountPick";
 import { useOnboardingStatus } from "@/state/onboarding";
 import { useWorktreeDisk } from "@/lib/worktreeDisk";
 import { PhoneBridge, type PhoneAskAction, type PhoneDesk } from "./bridge";
@@ -34,6 +35,11 @@ export function usePhone(parts: { store: ChatStore; kept: KeptChats; queue: Mess
     const flows = flowSessions(runs ?? []);
     return {
       sessions, hiddenSessions, layout, agents, accounts, projects, home, flows, tr, owner: named || desk.ownerFirstName,
+      switchAccount: desk.switchAccount,
+      keepAccount: async (path, account) => {
+        const picked = pickedAccountLayout(layout ?? {}, path, account, currentClaudeAccount(layout ?? {}, path, accounts));
+        if (picked) await desk.updateLayout(picked);
+      },
       model: () => {
         const threads: Thread[] = store.getSnapshot();
         const threadOverrides: Map<string, SessionThreadOverride> = sessionOverrides(threads, agents);

@@ -78,6 +78,19 @@ pub fn prepare_account_switch(
     })
 }
 
+/// The same copy for a chat without a session. No account named: the default one, which may be the other of the two.
+/// True: the conversation can go on there.
+pub fn carry_session(support: &Path, home: &Path, path: &Path, from: Option<&str>, to: Option<&str>, session: &str) -> Result<bool, String> {
+    let named = |account: Option<&str>| {
+        super::resolve_env(support, home, "claude", account).map(|(id, _)| id.unwrap_or_default())
+    };
+    let (from, to) = (named(from)?, named(to)?);
+    if from == to {
+        return Ok(true);
+    }
+    prepare_account_switch(support, home, path, &from, &to, Some(session)).map(|taken| taken.is_some())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -211,6 +224,41 @@ mod tests {
                 .count(),
             1
         );
+    }
+
+    #[test]
+    fn switching_back_brings_what_was_said_on_the_other_account() {
+        let f = Fixture::new();
+        let first = f.write(&f.from, OLDER, &f.cwd, "Pierwsze pytanie", 10);
+        f.prepare(Some(OLDER)).unwrap();
+        // The conversation goes on at the second account: Claude appends to its transcript.
+        let longer = format!("{first}{}\n", json!({ "type": "assistant", "sessionId": OLDER }));
+        fs::write(f.transcript(&f.to, OLDER), &longer).unwrap();
+        let back = prepare_account_switch(&f.support, &f.home, &f.cwd, &f.to_id, "claude-default", Some(OLDER));
+        assert_eq!(back.unwrap().as_deref(), Some(OLDER));
+        assert_eq!(fs::read_to_string(f.transcript(&f.from, OLDER)).unwrap(), longer);
+        assert_eq!(fs::read_dir(f.transcript(&f.from, OLDER).parent().unwrap()).unwrap().count(), 1, "no temporary file stays");
+    }
+
+    #[test]
+    fn a_chat_is_carried_from_the_default_account_that_has_no_name() {
+        let f = Fixture::new();
+        let said = f.write(&f.from, OLDER, &f.cwd, "Rozmowa bez sesji", 10);
+        let carry = |from, to| carry_session(&f.support, &f.home, &f.cwd, from, to, OLDER);
+        assert_eq!(carry(None, Some("claude-default")), Ok(true), "one account under two names: nothing to copy");
+        assert!(!f.to.join("projects").exists());
+        assert_eq!(carry(None, Some(&f.to_id)), Ok(true));
+        assert_eq!(fs::read_to_string(f.transcript(&f.to, OLDER)).unwrap(), said);
+        assert!(carry(None, Some("nie-ma-takiego")).is_err());
+    }
+
+    #[test]
+    fn a_longer_conversation_that_went_another_way_replaces_nothing() {
+        let f = Fixture::new();
+        f.write(&f.from, OLDER, &f.cwd, "Długa rozmowa, która poszła własną drogą i nie zawiera tamtej", 10);
+        let other = f.write(&f.to, OLDER, &f.cwd, "Inna", 20);
+        f.prepare(Some(OLDER)).unwrap();
+        assert_eq!(fs::read_to_string(f.transcript(&f.to, OLDER)).unwrap(), other);
     }
 
     #[test]
