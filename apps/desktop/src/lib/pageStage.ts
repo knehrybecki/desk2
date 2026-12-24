@@ -1,7 +1,18 @@
 import { useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { isTauriRuntime } from "@/lib/api";
-import { layersOver, visibleBox, watchFloaters, type Box, type Layer } from "@/lib/floaters";
+import {
+  couldOverlapStage,
+  layersOver,
+  meets,
+  SEALED,
+  TOUCH,
+  visibleBox,
+  watchFloaters,
+  type Box,
+  type Layer,
+  type StageHint,
+} from "@/lib/floaters";
 
 /**
  * Where a native page may stand (src-tauri/src/stage.rs). It is a view above the DOM and covers all of it, so Desk
@@ -46,6 +57,32 @@ let lastOwner = 0;
 const nextOwner = () => (lastOwner = Math.max(lastOwner + 1, Date.now() * 1_000));
 
 const EVENTS = ["animationstart", "animationend", "transitionrun", "transitionend", "pointerover", "focusin", "toggle", "scroll", "fullscreenchange", "visibilitychange"];
+/** Transitions that never move, resize, show or hide a layer. */
+const QUIET_TRANSITIONS = new Set([
+  "color",
+  "fill",
+  "stroke",
+  "outline",
+  "outline-color",
+  "outline-offset",
+  "text-decoration-color",
+  "caret-color",
+  "background-position",
+]);
+
+const isInfiniteAnimation = (el: Element, e: Event): boolean => {
+  const style = getComputedStyle(el);
+  const counts = style.animationIterationCount?.split(",").map((s) => s.trim()) ?? [];
+  const name = (e as AnimationEvent).animationName;
+  if (name && style.animationName) {
+    const names = style.animationName.split(",").map((s) => s.trim());
+    const idx = names.indexOf(name);
+    if (idx >= 0) return counts[idx % counts.length] === "infinite";
+  }
+  if (counts.some((c) => c === "infinite")) return true;
+  // Shorthand fallback (also covers happy-dom, which keeps `animation` without splitting longhands).
+  return /\binfinite\b/.test(style.animation || (el as HTMLElement).style?.animation || "");
+};
 
 /** Keeps the page of `surface` on the element until the returned function is called. */
 export function holdStage(surface: Surface, find: () => Element | null): () => void {
@@ -54,18 +91,42 @@ export function holdStage(surface: Surface, find: () => Element | null): () => v
   let said = "";
   let frame = 0;
   let settled = 0;
+  let stageEl: Element | null = null;
+  let stageBox: Box | null = null;
+  let observedStage: Element | null = null;
+  let active = new Set<Element>();
+
+  const hint = (): StageHint => ({ el: stageEl, box: stageBox, active });
 
   const say = (area: Bounds | null, last = false) => {
     turn += 1;
     void invoke("native_place", { word: { surface, owner, turn, area, view: [window.innerWidth, window.innerHeight], last } }).catch(() => {});
   };
+  const syncResizeTarget = (next: Element | null) => {
+    if (!resizeObserver || next === observedStage) return;
+    if (observedStage) resizeObserver.unobserve(observedStage);
+    observedStage = next;
+    if (observedStage) resizeObserver.observe(observedStage);
+  };
   const measure = (): Bounds | null => {
     try {
       const stage = find();
+      stageEl = stage;
+      syncResizeTarget(stage);
       const box = stage && visibleBox(stage);
-      return box ? pageArea(box, layersOver(stage, box, floaters.all())) : null;
+      stageBox = box;
+      if (!stage || !box) {
+        active = new Set();
+        return null;
+      }
+      const layers = layersOver(stage, box, floaters.all());
+      active = new Set(layers.map((layer) => layer.el));
+      return pageArea(box, layers);
     } catch (e) {
       // Better no page than a page over Desk.
+      stageEl = null;
+      stageBox = null;
+      active = new Set();
       console.error("page stage", e);
       return null;
     }
@@ -79,32 +140,74 @@ export function holdStage(surface: Surface, find: () => Element | null): () => v
     say(area);
   };
   const look = () => {
-    if (frame) return;
+    if (document.hidden || frame) return;
     frame = requestAnimationFrame(() => {
       frame = 0;
+      if (document.hidden) return;
       speak(false);
       if (performance.now() < settled) look();
     });
   };
+  const eventMayAffect = (target: Element): boolean => {
+    const current = hint();
+    if (current.el && (target === current.el || target.contains(current.el) || current.el.contains(target))) return true;
+    for (const el of current.active) {
+      if (el.contains(target) || target.contains(el)) return true;
+    }
+    if (couldOverlapStage(target, current, undefined, true)) return true;
+    for (let node: Element | null = target.parentElement; node && node !== document.body && node !== document.documentElement; node = node.parentElement) {
+      if (floaters.has(node) && couldOverlapStage(node, current, undefined, true)) return true;
+    }
+    return false;
+  };
   const onEvent = (e: Event) => {
-    if (e.type === "animationstart" || e.type === "transitionrun") {
-      // A spinner turns for ever: only a layer that moves in is worth following.
-      if ((e.target as Element | null)?.closest?.(".xterm, svg")) return;
-      settled = performance.now() + SETTLE;
+    if (e.type === "visibilitychange") {
+      if (document.hidden) {
+        cancelAnimationFrame(frame);
+        frame = 0;
+        settled = 0;
+      } else {
+        floaters.sync();
+        speak(true);
+      }
+      return;
+    }
+    if (document.hidden) return;
+    const target = e.target instanceof Element ? e.target : null;
+    if (e.type === "animationstart" || e.type === "animationend") {
+      if (!target || target.closest(SEALED) || isInfiniteAnimation(target, e) || !eventMayAffect(target)) return;
+      if (e.type === "animationstart") settled = performance.now() + SETTLE;
+    } else if (e.type === "transitionrun" || e.type === "transitionend") {
+      const prop = (e as TransitionEvent).propertyName;
+      if (!target || target.closest(SEALED) || (prop && QUIET_TRANSITIONS.has(prop)) || !eventMayAffect(target)) return;
+      if (e.type === "transitionrun") settled = performance.now() + SETTLE;
+    } else if (e.type === "scroll") {
+      if (target) {
+        if (target.closest(SEALED)) return;
+        if (stageEl && stageBox && !target.contains(stageEl) && !meets(stageBox, target.getBoundingClientRect(), TOUCH)) return;
+      }
+    } else if (e.type === "pointerover" || e.type === "focusin") {
+      if (target?.closest(".xterm")) return;
     }
     look();
   };
   // Not only in a frame: an unseen window draws none.
-  const onResize = () => speak(true);
+  const onResize = () => {
+    if (!document.hidden) speak(true);
+  };
 
-  const floaters = watchFloaters(look);
-  const beat = window.setInterval(() => speak(true), BEAT);
+  const resizeObserver = typeof ResizeObserver === "function" ? new ResizeObserver(() => look()) : null;
+  const floaters = watchFloaters(look, hint);
+  const beat = window.setInterval(() => {
+    if (!document.hidden) speak(true);
+  }, BEAT);
   EVENTS.forEach((name) => document.addEventListener(name, onEvent, true));
   window.addEventListener("resize", onResize);
-  speak(true);
+  if (!document.hidden) speak(true);
   return () => {
     cancelAnimationFrame(frame);
     window.clearInterval(beat);
+    resizeObserver?.disconnect();
     floaters.stop();
     EVENTS.forEach((name) => document.removeEventListener(name, onEvent, true));
     window.removeEventListener("resize", onResize);
