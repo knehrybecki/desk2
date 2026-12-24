@@ -58,9 +58,91 @@ pub fn parse_combo(text: &str) -> Result<(u16, Modifiers), String> {
     key.map(|k| (k, mods)).ok_or_else(|| "No key in combination".into())
 }
 
+/// Where the keyboard goes, as far as the application tells.
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub enum Focus {
+    /// A password field.
+    Secret,
+    /// An ordinary field for text.
+    Field,
+    /// Something else, or it does not say.
+    Unknown,
+}
+
+/// Desk writes nothing there. `secure_input`: macOS says that a password is
+/// being typed somewhere, which is all there is to go by when the application
+/// does not tell.
+pub fn password_field(focus: Focus, secure_input: bool) -> bool {
+    match focus {
+        Focus::Secret => true,
+        Focus::Field => false,
+        Focus::Unknown => secure_input,
+    }
+}
+
+/// This key puts characters into a field: a letter, a digit, the space, or paste.
+pub fn writes(code: u16, mods: Modifiers) -> bool {
+    let paste = mods.cmd && Some(code) == keycode("v");
+    let printed = !mods.cmd
+        && !mods.ctrl
+        && (Some(code) == keycode("space")
+            || "abcdefghijklmnopqrstuvwxyz0123456789".chars().any(|c| keycode(c.encode_utf8(&mut [0; 4])) == Some(code)));
+    paste || printed
+}
+
+/// A text in parts that one keyboard event carries: at most 16 UTF-16 units,
+/// and a tab or a new line ends a part, because it may move to another field.
+pub fn parts(text: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut part = String::new();
+    let mut units = 0;
+    for c in text.chars() {
+        if units + c.len_utf16() > 16 {
+            parts.push(std::mem::take(&mut part));
+            units = 0;
+        }
+        part.push(c);
+        units += c.len_utf16();
+        if matches!(c, '\t' | '\n' | '\r') {
+            parts.push(std::mem::take(&mut part));
+            units = 0;
+        }
+    }
+    if !part.is_empty() {
+        parts.push(part);
+    }
+    parts
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nothing_is_written_into_a_password_field() {
+        assert!(password_field(Focus::Secret, false), "the application says so");
+        assert!(password_field(Focus::Unknown, true), "only macOS knows");
+        assert!(!password_field(Focus::Field, true), "another application holds secure input");
+        assert!(!password_field(Focus::Field, false));
+        assert!(!password_field(Focus::Unknown, false));
+        for combo in ["a", "shift+b", "alt+a", "7", "space", "cmd+v", "cmd+shift+v"] {
+            let (code, mods) = parse_combo(combo).unwrap();
+            assert!(writes(code, mods), "{combo}");
+        }
+        for combo in ["return", "tab", "escape", "backspace", "cmd+a", "cmd+c", "ctrl+a", "down"] {
+            let (code, mods) = parse_combo(combo).unwrap();
+            assert!(!writes(code, mods), "{combo}");
+        }
+    }
+
+    #[test]
+    fn a_text_is_typed_in_parts_that_end_where_the_field_may_change() {
+        assert_eq!(parts("ala\tma\nkota"), ["ala\t", "ma\n", "kota"]);
+        assert_eq!(parts(&"x".repeat(33)).iter().map(String::len).collect::<Vec<_>>(), [16, 16, 1]);
+        // Never half of a surrogate pair.
+        assert_eq!(parts("abcdefghijklmno😀"), ["abcdefghijklmno", "😀"]);
+        assert!(parts("").is_empty());
+    }
 
     #[test]
     fn combos_parse_with_modifiers_and_reject_unknown_or_double_keys() {

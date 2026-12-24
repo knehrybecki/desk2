@@ -9,6 +9,7 @@ import { quickAction } from "@/lib/fastCommands";
 import { FnQuestion } from "@/lib/fnQuestion";
 import { LiveMic } from "@/lib/liveMic";
 import { micLease } from "@/lib/micLease";
+import { isPasswordInput, isPasswordRefusal } from "@/lib/passwords";
 import { LiveBlocked, LiveSession, type LiveDeps, type LiveOptions, type LiveState, type StopReason } from "@/lib/liveSession";
 import { liveFixtureAsk } from "@/lib/liveFixture";
 import { addHistory, fnThreadOptions, isInDisplay, liveThreadOptions, LIVE_PERMISSION, loadHistory, newAgentReply, toScreenPoint, type LiveAction, type LiveHistoryEntry } from "@/lib/screenLive";
@@ -37,7 +38,7 @@ function insertIntoActiveDeskInput(text: string): boolean {
     return true;
   }
   if (active instanceof HTMLTextAreaElement || active instanceof HTMLInputElement) {
-    if (active.disabled || active.readOnly) return false;
+    if (active.disabled || active.readOnly || isPasswordInput(active)) return false;
     const start = active.selectionStart ?? active.value.length;
     const end = active.selectionEnd ?? active.value.length;
     const before = active.value.slice(0, start);
@@ -374,6 +375,11 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
           toast(`Wpisano: „${previewSnippet(cleaned)}”`);
           return;
         }
+        // A password is neither typed nor left in the clipboard.
+        if (isPasswordInput(document.activeElement)) {
+          toast("To pole hasła. Desk nic w nim nie wpisuje.");
+          return;
+        }
         if (insertIntoActiveDeskInput(toInsert)) {
           toast(`Wpisano: „${previewSnippet(cleaned)}”`);
           return;
@@ -382,7 +388,11 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
           await navigator.clipboard.writeText(cleaned).catch(() => {});
           toast(`Skopiowano dyktowanie: „${previewSnippet(cleaned)}”`);
         }
-      } catch {
+      } catch (e) {
+        if (isPasswordRefusal(e)) {
+          toast("To pole hasła. Desk nic w nim nie wpisuje.");
+          return;
+        }
         if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
           await navigator.clipboard.writeText(cleaned).catch(() => {});
         }

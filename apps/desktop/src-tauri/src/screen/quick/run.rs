@@ -177,9 +177,7 @@ pub fn find(app: Option<&App>, intent: &Intent, speaker: &dyn Speaker) -> Option
             let i = match judge::choose(&tree.view, intent)? {
                 Choice::Do(i) => i,
                 Choice::Refuse(Refusal::Password) => {
-                    return Some(Found::Refused(
-                        tr!("To pole hasła. Desk nic w nim nie wpisuje.", "This is a password field. Desk types nothing into it.").into(),
-                    ));
+                    return Some(Found::Refused(crate::screen::input::password_refusal()));
                 }
             };
             let thing = &tree.view.things[i];

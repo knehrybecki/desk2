@@ -86,6 +86,20 @@ pub struct Front {
     id: Option<i64>,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GroundedTarget {
+    pub app: String,
+    pub window: String,
+    pub label: String,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub source: &'static str,
+    pub ms: u64,
+}
+
 #[derive(Deserialize, Clone, Copy, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum Button {
@@ -577,6 +591,154 @@ pub async fn screen_open_app(app: AppHandle, name: String) -> Result<String, Str
     }
 }
 
+fn match_ax_element<'a>(elements: &'a [Element], query: &str) -> Option<&'a Element> {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return None;
+    }
+    let q_words: Vec<&str> = q.split_whitespace().filter(|w| w.chars().count() >= 2).collect();
+    let mut best: Option<(i32, &'a Element)> = None;
+    for el in elements {
+        let title = el.title.trim().to_lowercase();
+        if title.is_empty() {
+            continue;
+        }
+        let mut score = if title == q {
+            100
+        } else if title.starts_with(&q) || q.starts_with(&title) {
+            80
+        } else if title.contains(&q) {
+            65
+        } else if !q_words.is_empty() {
+            let hits = q_words.iter().filter(|w| title.contains(*w)).count();
+            if hits == q_words.len() {
+                60
+            } else if hits > 0 {
+                (hits as i32 * 45) / (q_words.len() as i32)
+            } else {
+                0
+            }
+        } else {
+            0
+        };
+        if score == 0 {
+            continue;
+        }
+        // Prefer clickable controls over passive static labels.
+        if matches!(
+            el.role.as_str(),
+            "AXButton" | "AXLink" | "AXMenuItem" | "AXTab" | "AXTextField" | "AXTextArea" | "AXCheckBox"
+        ) {
+            score += 12;
+        }
+        if best.is_none_or(|(b, _)| score > b) {
+            best = Some((score, el));
+        }
+    }
+    best.and_then(|(score, el)| (score >= 45).then_some(el))
+}
+
+/// Hybrid OpenSky + Freefall target grounder:
+/// 1) Native macOS AX Tree first (<20 ms, zero AI).
+/// 2) Falls back to Desk's built-in local Qwen3-VL-2B vision grounder (~150 ms) when enabled.
+#[tauri::command]
+pub async fn screen_ground_target(
+    app: AppHandle,
+    target: String,
+    prefer_local: Option<bool>,
+) -> Result<Option<GroundedTarget>, String> {
+    let epoch = begin_unlocked(&app)?;
+    let target = target.trim().to_string();
+    if target.is_empty() {
+        return Ok(None);
+    }
+    let use_local = prefer_local.unwrap_or(true);
+    #[cfg(target_os = "macos")]
+    {
+        let handle = app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let started = std::time::Instant::now();
+            handle.state::<crate::lock::Lock>().still_unlocked(epoch)?;
+            let mut active_app = String::new();
+            let mut active_win = String::new();
+            if let Ok(snap) = ax::snapshot() {
+                active_app = snap.app.clone();
+                active_win = snap.window.clone();
+                if let Some(el) = match_ax_element(&snap.elements, &target) {
+                    return Ok(Some(GroundedTarget {
+                        app: snap.app,
+                        window: snap.window,
+                        label: if el.title.trim().is_empty() {
+                            target
+                        } else {
+                            el.title.clone()
+                        },
+                        x: (el.x + el.w / 2.0).round(),
+                        y: (el.y + el.h / 2.0).round(),
+                        width: el.w.max(24.0),
+                        height: el.h.max(24.0),
+                        source: "ax",
+                        ms: started.elapsed().as_millis() as u64,
+                    }));
+                }
+            }
+            if !use_local {
+                return Ok(None);
+            }
+            let perms = permissions_status();
+            if !perms.screen_recording {
+                return Ok(None);
+            }
+            let grounder = handle.state::<crate::local_grounder::LocalGrounder>();
+            if !grounder.status().available {
+                return Ok(None);
+            }
+            let check = || handle.state::<crate::lock::Lock>().still_unlocked(epoch);
+            let hidden = crate::freefall::own_windows();
+            let Ok(cap) =
+                capture::capture_with_fence(&crate::env::support_dir(), &hidden, false, check)
+            else {
+                return Ok(None);
+            };
+            let refined = grounder.refine(
+                std::path::Path::new(&cap.path),
+                &target,
+                cap.width,
+                cap.height,
+                None,
+            )?;
+            let Some(pt) = refined else {
+                return Ok(None);
+            };
+            let (gx, gy) = cap.to_desktop(pt.x as f64, pt.y as f64);
+            Ok(Some(GroundedTarget {
+                app: cap
+                    .target_app
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(active_app),
+                window: cap
+                    .target_window
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(active_win),
+                label: target,
+                x: gx.round(),
+                y: gy.round(),
+                width: 44.0,
+                height: 32.0,
+                source: "local-2b",
+                ms: started.elapsed().as_millis() as u64,
+            }))
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (epoch, target, use_local);
+        Ok(None)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -636,10 +798,16 @@ mod tests {
     }
 
     #[test]
-    fn resolves_polish_app_aliases() {
+    fn resolves_polish_app_aliases_and_matches_ax_elements() {
         assert_eq!(resolve_app_alias("przeglądarka").as_deref(), Some("Safari"));
         assert_eq!(resolve_app_alias("notatki!").as_deref(), Some("Notes"));
         assert_eq!(resolve_app_alias("vs code").as_deref(), Some("Visual Studio Code"));
         assert_eq!(resolve_app_alias("--evil"), None);
+        let elements = vec![
+            Element { id: "1".into(), role: "AXStaticText".into(), title: "Wyślij wiadomość".into(), x: 10., y: 10., w: 100., h: 20. },
+            Element { id: "2".into(), role: "AXButton".into(), title: "Wyślij".into(), x: 200., y: 300., w: 80., h: 32. },
+        ];
+        let hit = match_ax_element(&elements, "wyślij").expect("button match");
+        assert_eq!(hit.id, "2");
     }
 }

@@ -467,38 +467,6 @@ pub fn changed_part(before: &str, after: &str) -> (usize, Vec<u16>, Vec<u16>) {
     (start, a[start..a.len() - end].to_vec(), b[start..b.len() - end].to_vec())
 }
 
-/// Places of a small grey picture that differ, outside of `skip`.
-pub fn picture_changed(before: &[u8], again: &[u8], after: &[u8], width: usize, skip: Option<(usize, usize)>) -> bool {
-    const BLOCK: usize = 8;
-    if before.len() != after.len() || again.len() != after.len() || width == 0 {
-        return false;
-    }
-    let height = after.len() / width;
-    let differs = |a: &[u8], b: &[u8], bx: usize, by: usize| {
-        let mut sum = 0u32;
-        let mut n = 0u32;
-        for y in by * BLOCK..((by + 1) * BLOCK).min(height) {
-            for x in bx * BLOCK..((bx + 1) * BLOCK).min(width) {
-                sum += u32::from(a[y * width + x].abs_diff(b[y * width + x]));
-                n += 1;
-            }
-        }
-        n > 0 && sum / n >= 6
-    };
-    let mut changed = 0;
-    for by in 0..height.div_ceil(BLOCK) {
-        for bx in 0..width.div_ceil(BLOCK) {
-            // The button itself lights up under the pointer.
-            let near = skip.is_some_and(|(x, y)| (x / BLOCK).abs_diff(bx) <= 3 && (y / BLOCK).abs_diff(by) <= 2);
-            if !near && !differs(before, again, bx, by) && differs(again, after, bx, by) {
-                changed += 1;
-            }
-        }
-    }
-    // One place may be the blinking caret.
-    changed >= 3
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -659,21 +627,5 @@ mod tests {
         assert_eq!(part("", "abc"), (0, String::new(), "abc".into()));
         assert_eq!(part("aa", "aaa"), (2, String::new(), "a".into()));
         assert_eq!(part("x😀y", "x😁y"), (1, "😀".into(), "😁".into()));
-    }
-
-    #[test]
-    fn a_picture_counts_only_where_it_was_still_and_away_from_the_pointer() {
-        let still = vec![0u8; 64 * 64];
-        let mut now = still.clone();
-        now[..64 * 16].fill(200);
-        assert!(picture_changed(&still, &still, &now, 64, None));
-        assert!(!picture_changed(&still, &now, &now, 64, None));
-        // It was already moving there.
-        assert!(!picture_changed(&now, &still, &now, 64, None));
-        let mut spot = still.clone();
-        for y in 24..40 {
-            spot[y * 64 + 24..y * 64 + 40].fill(200);
-        }
-        assert!(!picture_changed(&still, &still, &spot, 64, Some((32, 32))));
     }
 }

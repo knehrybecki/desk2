@@ -261,31 +261,48 @@ pub(super) fn type_text(text: &str, check: Check) -> Result<(), String> {
     }
     let pid = foreground_pid()?;
     let src = source()?;
-    let units: Vec<u16> = text.encode_utf16().collect();
-    let mut at = 0;
-    while at < units.len() {
-        // Never split a surrogate pair.
-        let mut end = (at + 16).min(units.len());
-        if end < units.len() && (0xDC00..0xE000).contains(&units[end]) {
-            end -= 1;
-        }
-        let chunk = String::from_utf16(&units[at..end]).map_err(|e| e.to_string())?;
+    for part in keys::parts(text) {
         let make =
             |down| CGEvent::new_keyboard_event(src.clone(), 0, down).map_err(|_| EVENT_ERROR);
         let (down, up) = (make(true)?, make(false)?);
-        down.set_string(&chunk);
-        up.set_string(&chunk);
+        down.set_string(&part);
+        up.set_string(&part);
         check()?;
         if foreground_pid()? != pid {
             return Err(WINDOW_ERROR.into());
         }
+        refuse_password(pid)?;
         for event in [down, up] {
             tagged(&event);
             event.post_to_pid(pid);
         }
-        at = end;
+        // The application moves to the next field in its own time.
+        if part.ends_with(['\t', '\n', '\r']) {
+            sleep(MOVES_ON);
+        }
     }
     Ok(())
+}
+
+const MOVES_ON: Duration = Duration::from_millis(150);
+
+#[link(name = "Carbon", kind = "framework")]
+unsafe extern "C" {
+    fn IsSecureEventInputEnabled() -> u8;
+}
+
+fn refuse_password(pid: i32) -> Result<(), String> {
+    // SAFETY: takes no arguments and only reads.
+    let secure = unsafe { IsSecureEventInputEnabled() } != 0;
+    if keys::password_field(ax::focus(pid), secure) {
+        return Err(password_refusal());
+    }
+    Ok(())
+}
+
+/// The interface recognizes it by these words (`isPasswordRefusal` in api.ts).
+pub(super) fn password_refusal() -> String {
+    tr!("To pole hasła. Desk nic w nim nie wpisuje.", "This is a password field. Desk types nothing into it.").into()
 }
 
 /// Presses one key combination such as `return` or `cmd+t`.
@@ -312,6 +329,9 @@ pub(super) fn press_key(combo: &str, check: Check) -> Result<(), String> {
     check()?;
     if foreground_pid()? != pid {
         return Err(WINDOW_ERROR.into());
+    }
+    if keys::writes(code, mods) {
+        refuse_password(pid)?;
     }
     for event in [down, up] {
         tagged(&event);

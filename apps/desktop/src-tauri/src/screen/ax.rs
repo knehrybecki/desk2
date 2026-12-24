@@ -1,6 +1,6 @@
 //! Read a single frontmost window on a blocking worker. All retained AX
 //! references stay on that worker and expire with this snapshot.
-use super::{Element, Snapshot, frame::Rect, input};
+use super::{Element, Snapshot, frame::Rect, input, keys};
 use core_foundation::{
     array::{CFArray, CFArrayRef},
     base::{CFType, CFTypeID, CFTypeRef, TCFType},
@@ -236,6 +236,20 @@ fn frontmost_window() -> Result<(String, String, Node, i32), String> {
         .and_then(string)
         .unwrap_or_default();
     Ok((app, window, focused, pid))
+}
+
+/// Where the keyboard goes in this application.
+pub(super) fn focus(pid: i32) -> keys::Focus {
+    let node = Node::application(pid)
+        .and_then(|app| app.answer_within(0.3).node("AXFocusedUIElement"))
+        .map(|node| node.answer_within(0.3));
+    match node {
+        Some(node) if node.secret() => keys::Focus::Secret,
+        Some(node) if matches!(node.text("AXRole").as_str(), "AXTextField" | "AXTextArea" | "AXComboBox" | "AXSearchField") => {
+            keys::Focus::Field
+        }
+        _ => keys::Focus::Unknown,
+    }
 }
 
 /// Frontmost application name and focused window title, without scanning the element tree.
