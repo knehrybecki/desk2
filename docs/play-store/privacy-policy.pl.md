@@ -22,7 +22,7 @@ Kontakt w sprawach prywatności: [E-MAIL KONTAKTOWY]
 
 **Aparat.** Służy do zeskanowania kodu QR z komputera i do zrobienia zdjęcia, które chcesz wysłać agentowi. Kod QR jest odczytywany na telefonie. Obraz z aparatu przy skanowaniu nie jest zapisywany ani wysyłany.
 
-**Mikrofon i rozpoznawanie mowy.** Działają podczas dyktowania i rozmowy na żywo, po Twoim dotknięciu. Mowę zamienia na tekst usługa rozpoznawania mowy ustawiona w Twoim telefonie, na przykład usługa Google. Może ona wysyłać dźwięk na serwery swojego dostawcy, na jego zasadach. Aplikacja dostaje od niej tekst i wysyła go na Twój komputer. Desk nie zapisuje nagrań. Odpowiedzi agenta czyta na głos syntezator mowy z Twojego telefonu.
+**Mikrofon i rozpoznawanie mowy.** Działają podczas dyktowania i rozmowy na żywo, po Twoim dotknięciu. Mowę zamienia na tekst usługa rozpoznawania mowy ustawiona w Twoim telefonie, na przykład usługa Google. Może ona wysyłać dźwięk na serwery swojego dostawcy, na jego zasadach. Aplikacja dostaje od niej tekst. W rozmowie na żywo i przy sterowaniu ekranem od razu wysyła go na Twój komputer, a przy dyktowaniu wiadomości dopiero wtedy, gdy ją wyślesz. Desk nie zapisuje nagrań. Odpowiedzi agenta czyta na głos syntezator mowy z Twojego telefonu. Dostaje on tekst odpowiedzi i działa na zasadach swojego dostawcy.
 
 **Zdjęcia i pliki.** Aplikacja widzi tylko te, które sam wybierzesz. Wysyła je na Twój komputer, gdzie są zapisywane w folderze Deska. Robocza kopia może zostać w pamięci podręcznej aplikacji na telefonie.
 
@@ -53,6 +53,8 @@ Te dane są zaszyfrowane kluczem z systemowego magazynu Androida i nie wchodzą 
 **Usługa mowy w Twoim telefonie.** Opis jest w punkcie 3.
 
 **Serwer ntfy.** Tylko jeśli sam go ustawisz. Aplikacja pobiera z niego ogólne powiadomienia, a jego operator widzi adres IP telefonu.
+
+**GitHub.** Tylko w aplikacji pobranej z GitHuba, nie ze Sklepu Play. Gdy wybierzesz „Sprawdź aktualizacje”, aplikacja pyta GitHuba o najnowszą wersję, a GitHub widzi adres IP telefonu.
 
 **Usługi AI.** Treść, którą wysyłasz agentom, Twój komputer przekazuje usługom AI skonfigurowanym w Desku. Obowiązują zasady tych usług.
 
@@ -86,3 +88,17 @@ Aplikacja jest przeznaczona dla osób dorosłych.
 ## 10. Zmiany
 
 Nową wersję polityki opublikujemy na tej stronie z nową datą.
+
+---
+
+> **Po zbudowaniu.** Poniższych zdań nie ma jeszcze w polityce, bo wersja 2.0.10 nie ma tych funkcji. Wstaw je we wskazane miejsca dopiero razem z wersją, która ma tryb pokazowy i zgłaszanie, a tę część usuń. Zdania o zgłoszeniach zakładają wariant A (serwer Deska, 90 dni); przy innym wyborze trzeba je zmienić.
+>
+> **Do punktu 2, po zdaniu o rozmowach i plikach.** Wyjątkiem jest odpowiedź AI, którą sam zgłosisz (punkt 5).
+>
+> **Do punktu 3, nowy akapit.** **Przykład bez komputera.** Możesz obejrzeć aplikację na zmyślonych danych. Przykład działa tylko na telefonie: nie łączy się z siecią i nie zapisuje tego, co w nim zrobisz. Jeśli zmienisz w nim język lub motyw, ustawienie zostaje w aplikacji.
+>
+> **Do punktu 5, nowy akapit.** **Zgłoszenie odpowiedzi AI.** Gdy zgłosisz odpowiedź, na nasz serwer trafiają: powód, Twój opis, nazwa agenta i modelu, wersja aplikacji i system telefonu oraz treść odpowiedzi, jeśli jej nie wyłączysz. Przed wysłaniem widzisz cały tekst i bez Twojego potwierdzenia nic nie wychodzi. Zgłoszenia czytamy, żeby sprawdzić i ograniczać niewłaściwe odpowiedzi. Nie dołączamy identyfikatora telefonu. Dostawca serwera, Cloudflare, przez kilka dni przechowuje dzienniki zapytań z adresami IP.
+>
+> **W punkcie 5, akapit „iPhone”.** Ostatnie zdanie zmień na: Android używa tego serwera tylko do zgłoszeń odpowiedzi AI.
+>
+> **Do punktu 6, zamiast „Nie przechowujemy treści Twoich rozmów”.** Nie przechowujemy treści Twoich rozmów poza odpowiedziami, które sam zgłosisz. Zgłoszenia usuwamy po 90 dniach.

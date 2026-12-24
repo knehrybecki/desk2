@@ -22,7 +22,7 @@ Privacy contact: [CONTACT E-MAIL]
 
 **Camera.** It scans the QR code on your computer and takes a photo that you want to send to an agent. The QR code is read on the phone. The camera picture used for scanning is not saved or sent.
 
-**Microphone and speech recognition.** They work during dictation and live calls, after you tap. The speech recognition service set on your phone, for example the one from Google, turns speech into text. It may send the sound to the servers of its provider, under that provider's terms. The app receives the text from it and sends the text to your computer. Desk does not save recordings. The text-to-speech engine of your phone reads the agent's answers aloud.
+**Microphone and speech recognition.** They work during dictation and live calls, after you tap. The speech recognition service set on your phone, for example the one from Google, turns speech into text. It may send the sound to the servers of its provider, under that provider's terms. The app receives the text from it. In a live call and while you control the screen, it sends the text to your computer at once; when you dictate a message, only after you send it. Desk does not save recordings. The text-to-speech engine of your phone reads the agent's answers aloud. It receives the text of the answers and works under the terms of its provider.
 
 **Photos and files.** The app sees only those you pick. It sends them to your computer, where they are saved in the Desk folder. A working copy may stay in the cache of the app on the phone.
 
@@ -53,6 +53,8 @@ This data is encrypted with a key from the Android system keystore and does not 
 **The speech service of your phone.** See section 3.
 
 **An ntfy server.** Only if you set one up yourself. The app downloads general notifications from it, and its operator sees the IP address of the phone.
+
+**GitHub.** Only in the app downloaded from GitHub, not from the Play Store. When you choose “Check for updates”, the app asks GitHub for the newest version, and GitHub sees the IP address of the phone.
 
 **AI services.** Your computer passes what you send to agents to the AI services set up in Desk. The terms of those services apply.
 
@@ -86,3 +88,17 @@ The app is meant for adults.
 ## 10. Changes
 
 We will publish a new version of this policy on this page with a new date.
+
+---
+
+> **Once built.** The sentences below are not part of the policy yet, because version 2.0.10 does not have these features. Put them in the places named here only together with the version that has the demo and reporting, and remove this part. The sentences about reports assume option A (the Desk server, 90 days); another choice changes them.
+>
+> **To section 2, after the sentence about chats and files.** The exception is an AI answer that you report yourself (section 5).
+>
+> **To section 3, a new paragraph.** **The demo without a computer.** You can look at the app with made-up data. The demo works only on the phone: it does not connect to the network and does not save what you do in it. If you change the language or the theme in it, that setting stays in the app.
+>
+> **To section 5, a new paragraph.** **Reporting an AI answer.** When you report an answer, our server receives: the reason, your description, the name of the agent and the model, the version of the app and the system of the phone, and the text of the answer unless you turn it off. You see the whole text before it is sent, and nothing leaves without your confirmation. We read reports to check and limit improper answers. We do not attach an identifier of the phone. The provider of the server, Cloudflare, keeps request logs with IP addresses for a few days.
+>
+> **In section 5, the paragraph “iPhone”.** Change the last sentence to: Android uses this server only for reports of AI answers.
+>
+> **To section 6, instead of “We do not store the content of your chats”.** We do not store the content of your chats, except for the answers that you report yourself. We delete reports after 90 days.

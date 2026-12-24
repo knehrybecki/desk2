@@ -15,7 +15,8 @@ Stan kodu: tag `v2.0.10`. Ścieżki bez początku są w `apps/mobile/`. To notat
 | Rozmowa na żywo pyta o mikrofon, na komputer idzie tekst | `src/useLiveCall.ts:181-189`, `:114-125`; `src/irohTransport.ts:247-250` |
 | W czasie rozmowy mikrofon słucha tylko przy otwartej aplikacji | `src/useLiveCall.ts:342` |
 | Mowę rozpoznaje usługa z telefonu, bez wymogu pracy na urządzeniu; język zawsze polski | `src/callVoice.ts:5`, `:69-81` |
-| Odpowiedź czyta syntezator z telefonu | `src/callVoice.ts:98-110` |
+| Tekst z dyktowania: w wiadomości trafia do szkicu, przy sterowaniu ekranem od razu na komputer | `App.tsx:578-581`; `src/desk/ComputerScreens.tsx` (`RemoteScreen`, `dictated`) |
+| Odpowiedź czyta syntezator z telefonu i dostaje jej tekst | `src/callVoice.ts:98-110` |
 | Schowek telefonu jest czytany po wybraniu „Wyślij na komputer” | `App.tsx:1207-1209`; `src/desk/Sheets.tsx:405` |
 | Hasło do komputera: najpierw blokada telefonu, potem wysłanie; w tym miejscu nie ma zapisu | `App.tsx:454-457` |
 | Odrzucenie z powiadomienia wymaga blokady telefonu | `src/desk/useApprovals.ts:202`; `src/approvalNotificationService.ts:107-125` |
@@ -41,6 +42,9 @@ Stan kodu: tag `v2.0.10`. Ścieżki bez początku są w `apps/mobile/`. To notat
 | Serwer dla iPhone’a: skróty SHA-256, liczniki, 180 dni | `push-server/src/index.js:14`, `:27-37`, `:51`, `:108-112`; `push-server/README.md:5-9` |
 | ntfy działa tylko po włączeniu i przy otwartej aplikacji | `src/useNtfy.ts:31-35`; `src/ntfy.ts:56-59` |
 | Wersja ze Sklepu Play nie pyta GitHuba o aktualizacje | `src/components/UpdateRow.tsx:8`, `:17-21`; `scripts/release-mobile.sh:66` |
+| Wersja z GitHuba pyta o aktualizacje po dotknięciu wiersza | `src/components/UpdateRow.tsx:17-30`; `src/appUpdate.ts:45` |
+| Powiadomienia o agentach na Androidzie mają stałe, ogólne teksty | `DeskKeepAliveService.kt:187-194`; teksty: `push-server/src/notices.js`, te same w `apps/desktop/src-tauri/src/remote_delivery.rs` |
+| Poza tym aplikacja sama nie łączy się z internetem | wyszukanie `fetch(` w `App.tsx` i `src/`: ntfy, GitHub, serwer dla iPhone’a i test `127.0.0.1` tylko w wersji deweloperskiej (`src/useLiveCall.ts:389`) |
 | Agenci na komputerze to programy innych firm | `README.md:3` |
 | Makiety w aplikacji nie mogą łączyć się z siecią | `src/desk/mockupPage.ts:40-46`, `:63-65` |
 
