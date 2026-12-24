@@ -336,6 +336,8 @@ export interface SessionState {
   state: HookState;
   event: string;
   ts: number;
+  /** When this stretch of work began; the window keeps it, the hooks write only the last event. */
+  since?: number;
   message: string | null;
   sessionId: string | null;
   /** Until when Claude keeps the conversation in its prompt cache, Unix ms; null when it is not known. */

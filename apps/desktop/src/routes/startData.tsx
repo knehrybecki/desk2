@@ -1,70 +1,94 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { listen } from "@tauri-apps/api/event";
-import { AlertTriangle, ArrowRight, AudioLines, ChevronRight, Folder, Globe, MessageSquare, Plus, SlidersHorizontal, Sparkles, Terminal } from "lucide-react";
 import { AUTOMATIONS_RUN_EVENT, type BotRun } from "@desk2/protocol";
 import { api } from "@/lib/api";
+import { onboardingProgress } from "@/lib/onboarding";
+import { useProgramStatuses } from "@/lib/programStatus";
+import { isTauriRuntime } from "@/lib/runtime";
+import { sessionOverrides } from "@/lib/sessionOverrides";
+import { workSince } from "@/lib/workSince";
+import { useWorktreeDisk } from "@/lib/worktreeDisk";
+import { useTr } from "@/dc/useTr";
+import { useChats } from "@/state/chats";
 import { useDesk } from "@/state/deskContext";
 import { useGestures } from "@/state/gestures";
 import { useBarButton } from "@/state/bar";
-import { useOnboardingStatus } from "@/state/onboarding";
 import { useNotices } from "@/state/notices";
-import { StartNotices } from "@/components/notices/NoticeBox";
+import { useOnboardingStatus } from "@/state/onboarding";
+import { useResumeSession } from "@/state/resume";
 import { useToast } from "@/components/ui/toast";
-import { startGreeting } from "@/lib/greeting";
-import { useT } from "@/state/prefs";
-import { SCREEN_ROUTE, type Screen } from "@/lib/nav";
-import { displayCombo, type KeyMap } from "@/lib/keys";
-import { CLICK_MODEL_OPTIONS, useVoiceDefaults, VOICE_AGENT_OPTIONS, VOICE_PRESETS } from "@/lib/voiceDefaults";
-import { buildStartSnapshot, emptyStartInput, type StartSnapshot } from "./startModel";
+import { SCREEN_ROUTE } from "@/lib/nav";
+import { useFlowRuns } from "./flow/flowData";
+import { flowSessions } from "./flow/flowModel";
+import { buildSesModel } from "./sessionsModel";
+import type { StartFeatureToggle } from "./startFunctions";
+import { buildStartSnapshot, workRows } from "./startModel";
+import { NativeStartContent } from "./startView";
 
-export interface StartFeatureToggle {
-  id: string;
-  label: string;
-  hint: string;
-  on: boolean;
-  toggle: () => void;
-}
+/** Conversations to go back to: the last one large, the rest below it. */
+const RECENT = 5;
 
 export function NativeStartView() {
   const desk = useDesk();
   const gestures = useGestures();
   const bar = useBarButton();
   const toast = useToast();
+  const tr = useTr();
   const qc = useQueryClient();
   const navigate = useNavigate();
+  const { threads } = useChats();
+  const { parts } = useNotices();
+  const resume = useResumeSession();
   const bots = useQuery({ queryKey: ["automations"], queryFn: api.automationsList, refetchInterval: 30_000 });
-  const approvals = useQuery({ queryKey: ["mcp-pending"], queryFn: api.mcpPendingApprovals, refetchInterval: 5_000 });
   const tasks = useQuery({ queryKey: ["mcp-plan"], queryFn: () => api.mcpPlan(), refetchInterval: 15_000 });
   const browserStatus = useQuery({ queryKey: ["agent-browser-status"], queryFn: () => api.agentBrowserStatus(), staleTime: 30_000, retry: false });
   const accountAgents = [...new Set(desk.accounts.map(a => a.agent))].sort();
   const usage = useQuery({ queryKey: ["accounts-usage", accountAgents], queryFn: () => api.accountsUsage(accountAgents), enabled: accountAgents.length > 0, refetchInterval: 60_000 });
   const runs = useQueries({ queries: (bots.data ?? []).map(b => ({ queryKey: ["automation-runs", b.id], queryFn: () => api.automationsRuns(b.id) })) });
-  const recentProjects = [...desk.projects].sort((a, b) => b.lastActiveMs - a.lastActiveMs).slice(0, 10);
-  const recent = useQueries({ queries: recentProjects.map(p => ({
-    queryKey: ["recent-conversations", p.path], queryFn: () => api.recentConversations(p.path), refetchInterval: 30_000,
-  })) });
   useEffect(() => {
     const listeners = [
-      api.onMcpApproval(list => qc.setQueryData(["mcp-pending"], list)),
       api.onMcpActionLog(() => { void qc.invalidateQueries({ queryKey: ["mcp-plan"] }); }),
-      listen<BotRun>(AUTOMATIONS_RUN_EVENT, ({ payload }) => { void qc.invalidateQueries({ queryKey: ["automation-runs", payload.botId] }); }),
-      listen("automations://changed", () => { void qc.invalidateQueries({ queryKey: ["automations"] }); }),
+      ...(isTauriRuntime() ? [
+        listen<BotRun>(AUTOMATIONS_RUN_EVENT, ({ payload }) => { void qc.invalidateQueries({ queryKey: ["automation-runs", payload.botId] }); }),
+        listen("automations://changed", () => { void qc.invalidateQueries({ queryKey: ["automations"] }); }),
+      ] : []),
     ];
     return () => listeners.forEach(p => void p.then(off => off()).catch(() => {}));
   }, [qc]);
-  const queries = [bots, approvals, tasks, usage, ...runs, ...recent];
+
+  // The names and states are those of the Sessions screen, so the two never say different things.
+  const { layout, projects, sessions, hiddenSessions, states, branches, agents, accounts } = desk;
+  const programs = useProgramStatuses();
+  const { data: flowRuns } = useFlowRuns();
+  const { data: chatDir } = useQuery({ queryKey: ["chat-dir"], queryFn: () => api.chatDir(), staleTime: Infinity });
+  const { disks } = useWorktreeDisk();
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), 20_000);
+    return () => window.clearInterval(id);
+  }, []);
+  const work = useMemo(() => {
+    const model = layout ? buildSesModel({
+      projects, sessions, hidden: hiddenSessions, states, branches, layout, now, accounts, programs,
+      threadOverrides: sessionOverrides(threads, agents), flows: flowSessions(flowRuns ?? []), chatDir, disks, tr,
+    }) : null;
+    return workRows(model, workSince(states, threads), now);
+  }, [layout, projects, sessions, hiddenSessions, states, branches, now, accounts, programs, threads, agents, flowRuns, chatDir, disks, tr]);
+
+  const quiet = !parts.waiting.length && !work.length;
+  const history = useQuery({ queryKey: ["session-history"], queryFn: () => api.sessionHistory(false), enabled: quiet });
+  const recent = useMemo(() => [...(history.data ?? [])].filter(s => !s.lead).sort((a, b) => b.modifiedMs - a.modifiedMs).slice(0, RECENT), [history.data]);
+
+  const queries = [bots, tasks, usage, ...runs];
   const snapshot = buildStartSnapshot({
-    projects: desk.projects, sessions: [...desk.sessions, ...desk.hiddenSessions], states: desk.states,
-    agents: desk.agents, accounts: desk.accounts, branches: desk.branches,
-    bots: bots.data ?? [], approvals: approvals.data ?? [], tasks: tasks.data ?? [], usage: usage.data ?? [],
+    projects, sessions: [...sessions, ...hiddenSessions], states, accounts,
+    bots: bots.data ?? [], tasks: tasks.data ?? [], usage: usage.data ?? [],
     runs: runs.flatMap(q => q.data ?? []),
-    conversations: recent.flatMap((q, i) => (q.data ?? []).map(c => ({ ...c, path: recentProjects[i].path, project: recentProjects[i].name }))),
   });
-  const ownerName = useOnboardingStatus().data?.state.ownerName?.trim() || desk.ownerFirstName;
-  const keys = desk.layout?.keys;
-  const layout = desk.layout;
+  const setup = useOnboardingStatus().data;
+  const ownerName = setup?.state.ownerName?.trim() || desk.ownerFirstName;
   const browserOn = Boolean(browserStatus.data?.browserUse);
   const patch = (p: Parameters<typeof desk.updateLayout>[0]) =>
     void desk.updateLayout(p).catch(e => toast(String(e)));
@@ -149,17 +173,21 @@ export function NativeStartView() {
   return (
     <NativeStartContent
       ownerName={ownerName}
-      keys={keys}
+      keys={layout?.keys}
       features={features}
       onEnableAllFeatures={enableAllFeatures}
       bar={bar}
       onNewProject={() => desk.setNewProjectOpen(true)}
       snapshot={snapshot}
-      loading={queries.some(q => q.isLoading)}
-      failed={queries.some(q => q.isError)}
+      work={work}
+      recent={recent}
+      steps={setup && onboardingProgress(setup).steps}
+      loading={queries.some(q => q.isLoading) || (quiet && history.isLoading)}
+      failed={{ limits: usage.isError, bots: bots.isError || runs.some(q => q.isError), tasks: tasks.isError }}
       refresh={() => { queries.forEach(q => void q.refetch()); }}
+      resume={session => void resume(session, "chat").catch(e => toast(String(e)))}
       openProject={path => {
-        const session = [...desk.sessions, ...desk.hiddenSessions].find(s => s.path === path);
+        const session = [...sessions, ...hiddenSessions].find(s => s.path === path);
         if (session) {
           desk.setActiveSlug(session.slug);
           void desk.restoreSessionTiles([session.slug]);
@@ -167,295 +195,5 @@ export function NativeStartView() {
         void navigate({ to: SCREEN_ROUTE.sesje });
       }}
     />
-  );
-}
-
-const emptySnapshot = buildStartSnapshot(emptyStartInput());
-
-function projectDotClass(state: string | null): string {
-  if (state === "working") return "landing-dot is-working";
-  if (state === "waiting") return "landing-dot is-waiting";
-  return "landing-dot";
-}
-
-export function NativeStartContent({
-  onNewProject,
-  ownerName,
-  keys,
-  features = [],
-  onEnableAllFeatures,
-  bar,
-  snapshot = emptySnapshot,
-  loading = false,
-  failed = false,
-  refresh,
-  openProject,
-}: {
-  onNewProject: () => void;
-  ownerName?: string;
-  keys?: KeyMap;
-  features?: StartFeatureToggle[];
-  onEnableAllFeatures?: () => void;
-  bar?: { keys: string; open: () => void };
-  snapshot?: StartSnapshot;
-  loading?: boolean;
-  failed?: boolean;
-  refresh?: () => void;
-  openProject?: (path: string) => void;
-}) {
-  const t = useT();
-  const navigate = useNavigate();
-  const { preset, applyPreset, voiceAgent, setVoiceAgent, clickModelIdx, setClickModelIdx } = useVoiceDefaults();
-  const go = (screen: Screen) => void navigate({ to: SCREEN_ROUTE[screen] });
-  const { parts } = useNotices();
-  const [waits, ended] = [parts.waiting.length, parts.finished.length];
-  const hasProjects = snapshot.projects.length > 0;
-  const recentProjects = snapshot.projects.slice(0, 5);
-  const [allTasks, setAllTasks] = useState(false);
-  const openTasks = allTasks ? snapshot.tasks : snapshot.tasks.slice(0, 4);
-
-  const kNew = displayCombo("newProject", keys);
-  const kSessions = displayCombo("second", keys);
-  const kChat = displayCombo("chat", keys);
-  const kPalette = displayCombo("palette", keys);
-
-  return (
-    <div className="scr desk-landing">
-      <div className="landing-glow" aria-hidden="true" />
-      <div className="landing-center">
-        <div className="landing-brand">
-          <div className="landing-logo-box" aria-hidden="true">
-            <img src="/logo.png" alt="Desk" className="landing-logo-img" />
-          </div>
-          <h1 className="landing-title">{startGreeting(t, ownerName)}</h1>
-          <p className="landing-subtitle" aria-live="polite">
-            {waits + ended > 0 ? t("start.notices", { waits, ended }) : hasProjects || snapshot.totalSessions > 0
-              ? t("data.summary", { projects: snapshot.projects.length, sessions: snapshot.totalSessions })
-              : t("native.summary")}
-          </p>
-        </div>
-
-        <div className="landing-actions">
-          <button type="button" className="landing-action-btn" onClick={onNewProject}>
-            <Plus size={15} className="landing-action-icon" aria-hidden="true" />
-            <span>{t("start.newProject")}</span>
-            <span className="landing-action-kbd">{kNew}</span>
-          </button>
-          <button type="button" className="landing-action-btn" onClick={() => go("sesje")}>
-            <Terminal size={14} className="landing-action-icon" aria-hidden="true" />
-            <span>{t("start.allSessions")}</span>
-            <span className="landing-action-kbd">{kSessions}</span>
-          </button>
-          <button type="button" className="landing-action-btn" onClick={() => go("rozmowa")}>
-            <MessageSquare size={14} className="landing-action-icon" aria-hidden="true" />
-            <span>{t("start.chat")}</span>
-            <span className="landing-action-kbd">{kChat}</span>
-          </button>
-          <button type="button" className="landing-action-btn" onClick={() => go("przegladarka")} title="Otwórz wbudowaną przeglądarkę agenta (CDP + MCP)">
-            <Globe size={14} className="landing-action-icon" aria-hidden="true" />
-            <span>Przeglądarka</span>
-          </button>
-          {bar && (
-            <button type="button" className="landing-action-btn" onClick={bar.open} title={t("start.barHint")}>
-              <AudioLines size={14} className="landing-action-icon" aria-hidden="true" />
-              <span>{t("nav.bar")}</span>
-              {bar.keys && <span className="landing-action-kbd">{bar.keys}</span>}
-            </button>
-          )}
-        </div>
-
-        <StartNotices onSettings={() => void navigate({ to: SCREEN_ROUTE.opcje, search: { tab: "notices" } as never })} />
-
-        {failed && (
-          <div className="landing-banner" role="alert">
-            <AlertTriangle size={15} className="landing-banner-icon" aria-hidden="true" />
-            <div className="landing-banner-body">
-              <p className="landing-banner-title">{t("data.failed")}</p>
-            </div>
-            <button type="button" className="btn-ghost btn-sm" onClick={refresh}>
-              {t("data.retry")}
-            </button>
-          </div>
-        )}
-
-        {features.length > 0 && (
-          <section className="landing-card" aria-label="Funkcje Desk">
-            <header className="landing-card-head">
-              <span className="landing-card-title">
-                <SlidersHorizontal size={14} aria-hidden="true" />
-                <span>Funkcje Desk</span>
-              </span>
-              <div className="row" style={{ gap: 10 }}>
-                {onEnableAllFeatures && features.some(f => !f.on) && (
-                  <button type="button" className="landing-link landing-enable-all" onClick={onEnableAllFeatures}>
-                    <Sparkles size={12} aria-hidden="true" /> Włącz wszystkie
-                  </button>
-                )}
-                <button type="button" className="landing-link" onClick={() => go("opcje")}>
-                  Opcje
-                </button>
-              </div>
-            </header>
-            <div className="landing-features-grid">
-              {features.map(feat => (
-                <button
-                  key={feat.id}
-                  type="button"
-                  className="landing-feat-pill"
-                  aria-pressed={feat.on}
-                  title={feat.hint}
-                  onClick={feat.toggle}
-                >
-                  <span className={`landing-feat-dot${feat.on ? " is-on" : ""}`} aria-hidden="true" />
-                  <span className="landing-feat-text">
-                    <span className="landing-feat-name clip">{feat.label}</span>
-                    <span className="landing-feat-hint clip">{feat.hint}</span>
-                  </span>
-                </button>
-              ))}
-            </div>
-          </section>
-        )}
-
-        <section className="landing-card" aria-label="Domyślne modele głosu i klikania">
-          <header className="landing-card-head">
-            <span className="landing-card-title">
-              <AudioLines size={14} aria-hidden="true" />
-              <span>Domyślny głos i klikanie</span>
-            </span>
-            <div className="row" style={{ gap: 10 }}>
-              <button type="button" className="landing-link" onClick={() => go("opcje")}>
-                4 sloty
-              </button>
-              <button type="button" className="landing-link" onClick={() => go("glos")}>
-                Głos
-              </button>
-            </div>
-          </header>
-          <div className="landing-defaults-rows">
-            <div className="landing-default-row">
-              <span className="landing-default-label">Tryb (preset)</span>
-              <div className="landing-default-pills" role="group" aria-label="Preset głosu i klikania">
-                {VOICE_PRESETS.map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    className="landing-default-pill"
-                    aria-pressed={preset === p.id}
-                    title={p.desc}
-                    onClick={() => applyPreset(p.id)}
-                  >
-                    {p.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <div className="landing-default-row">
-              <span className="landing-default-label">Rozmowa na żywo</span>
-              <div className="landing-default-pills" role="group" aria-label="Domyślny model rozmowy na żywo">
-                {VOICE_AGENT_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    className="landing-default-pill"
-                    aria-pressed={voiceAgent === opt.id}
-                    title={opt.hint}
-                    onClick={() => setVoiceAgent(opt.id)}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <div className="landing-default-row">
-              <span className="landing-default-label">Klikanie ekranu</span>
-              <div className="landing-default-pills" role="group" aria-label="Domyślny model do klikania">
-                {CLICK_MODEL_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.idx}
-                    type="button"
-                    className="landing-default-pill"
-                    aria-pressed={clickModelIdx === opt.idx}
-                    title={opt.fullName}
-                    onClick={() => setClickModelIdx(opt.idx)}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {recentProjects.length > 0 && (
-          <section className="landing-card" aria-label={t("start.live")}>
-            <header className="landing-card-head">
-              <span className="landing-card-title">
-                <Folder size={14} aria-hidden="true" />
-                <span>{t("start.live")}</span>
-              </span>
-              <button type="button" className="landing-link" onClick={() => go("sesje")}>
-                {t("start.allSessions")}
-              </button>
-            </header>
-            <div className="landing-card-list">
-              {recentProjects.map(p => (
-                <button
-                  key={p.path}
-                  type="button"
-                  className="landing-project-row"
-                  title={p.path}
-                  onClick={() => (openProject ? openProject(p.path) : go("sesje"))}
-                >
-                  <span className="landing-project-name clip">{p.name}</span>
-                  {p.branch && <span className="landing-branch-pill mono clip">{p.branch}</span>}
-                  <span className="grow" />
-                  <span className={projectDotClass(p.state)} aria-hidden="true" />
-                  <ChevronRight size={14} className="landing-row-chev" aria-hidden="true" />
-                </button>
-              ))}
-            </div>
-          </section>
-        )}
-
-        {openTasks.length > 0 && (
-          <section className="landing-card" aria-label={t("start.tasks")}>
-            <header className="landing-card-head">
-              <span className="landing-card-title">
-                <span>{t("start.tasks")}</span>
-              </span>
-              {openTasks.length < snapshot.tasks.length && (
-                <button type="button" className="landing-link" onClick={() => setAllTasks(true)}>
-                  {t("start.tasksAll", { n: snapshot.tasks.length })}
-                </button>
-              )}
-            </header>
-            <div className="landing-card-list">
-              {openTasks.map(task => (
-                <button
-                  key={task.id}
-                  type="button"
-                  className="landing-project-row"
-                  onClick={() => (openProject ? openProject(task.projectPath) : go("sesje"))}
-                >
-                  <span className="landing-branch-pill mono">{task.createdBy || "MCP"}</span>
-                  <span className="landing-project-name clip">{task.title}</span>
-                  <ChevronRight size={14} className="landing-row-chev" aria-hidden="true" />
-                </button>
-              ))}
-            </div>
-          </section>
-        )}
-
-        {loading && <p role="status" className="caption muted">{t("data.loading")}</p>}
-
-        <div className="landing-hints" aria-label={t("opt.t.shortcuts")}>
-          <span><kbd>{kNew}</kbd> {t("start.newProject")}</span>
-          <span><kbd>{kSessions}</kbd> {t("nav.sesje")}</span>
-          <span><kbd>{kChat}</kbd> {t("start.chat")}</span>
-          <span><kbd>{kPalette}</kbd> {t("nav.search")}</span>
-        </div>
-      </div>
-    </div>
   );
 }
