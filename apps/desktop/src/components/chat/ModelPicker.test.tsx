@@ -374,4 +374,58 @@ describe("ModelPicker (Auto, Kierownik, installed brand rail, Claude profiles, T
 
     await act(async () => root.unmount());
   });
+
+  it("stages Claude profile clicks while another provider is active instead of mutating the current thread", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const onPick = vi.fn();
+    const onAccountChange = vi.fn();
+    const onClose = vi.fn();
+    const root = createRoot(host);
+
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={qc}>
+          <ModelPicker
+            cwd="/project"
+            selected={{ agent: "gemini", program: "agy", id: "gemini-4-neon", name: "Gemini Neon", efforts: ["high"], effort: "high" }}
+            onPick={onPick}
+            onAccountChange={onAccountChange}
+            onClose={onClose}
+          />
+        </QueryClientProvider>,
+      );
+    });
+
+    await vi.waitFor(() => {
+      expect(host.querySelectorAll(".model-provider-icon").length).toBe(3);
+    });
+
+    // Switch the left rail to Claude while the thread itself is still Antigravity (Gemini Neon).
+    const railButtons = [...host.querySelectorAll<HTMLButtonElement>(".model-provider-icon")];
+    await act(async () => {
+      railButtons[0].click();
+    });
+
+    await vi.waitFor(() => {
+      expect(host.querySelectorAll(".model-profile-pill").length).toBe(2);
+    });
+
+    // Clicking "Firma 2" previews that profile locally without calling onAccountChange on the Antigravity thread.
+    const profiles = [...host.querySelectorAll<HTMLButtonElement>(".model-profile-pill")];
+    await act(async () => {
+      profiles[1].click();
+    });
+    expect(onAccountChange).not.toHaveBeenCalled();
+
+    // Picking a Claude model passes the staged Claude account atomically with the model.
+    const opusBtn = [...host.querySelectorAll<HTMLButtonElement>(".model-row")].find((b) => b.textContent?.includes("Opus 5.6"))!;
+    expect(opusBtn.disabled).toBe(false);
+    await act(async () => {
+      opusBtn.click();
+    });
+    expect(onPick).toHaveBeenCalledWith(expect.objectContaining({ agent: "claude", id: "opus" }), "claude-firma2");
+    expect(onAccountChange).not.toHaveBeenCalled();
+
+    await act(async () => root.unmount());
+  });
 });

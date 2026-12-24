@@ -210,7 +210,7 @@ export function ModelPicker({
   fastActive?: boolean;
   ultracodeActive?: boolean;
   persistentActive?: boolean;
-  onPick: (m: SelectedModel | null) => void;
+  onPick: (m: SelectedModel | null, account?: string) => void;
   onAccountChange?: (accountId: string) => void;
   /** `model` is the one in use, resolved for this level; none when the list does not have it: then only the level changes. */
   onEffortChange?: (effort: string, model?: DiscoveredModel) => void;
@@ -225,6 +225,8 @@ export function ModelPicker({
   const queryClient = useQueryClient();
   const [query, setQuery] = useState("");
   const [provider, setProvider] = useState<string>(agent ?? selected?.agent ?? "claude");
+  const isClaudeActive = !autoActive && (selected ? selected.agent === "claude" : (agent ?? "claude") === "claude");
+  const [stagedClaudeAccount, setStagedClaudeAccount] = useState("");
   const [sortMode, setSortMode] = useState<ModelSortMode>(() => loadModelSortMode());
   const [refreshingBenchmarks, setRefreshingBenchmarks] = useState(false);
   const [refreshingCatalog, setRefreshingCatalog] = useState(false);
@@ -363,7 +365,10 @@ export function ModelPicker({
     () => (accountsQuery.data ?? []).filter((a) => a.agent === "claude"),
     [accountsQuery.data],
   );
-  const effectiveClaudeAccount = account || claudeAccounts.find((a) => a.isDefault)?.id || claudeAccounts[0]?.id || "";
+  const effectiveClaudeAccount = (isClaudeActive ? account : stagedClaudeAccount)
+    || claudeAccounts.find((a) => a.isDefault)?.id
+    || claudeAccounts[0]?.id
+    || "";
 
   const searching = query.trim().length > 0;
   const effectiveProviderFilter = searching ? "all" : provider;
@@ -406,7 +411,9 @@ export function ModelPicker({
   const pickModel = (m: GroupedModel) => {
     if (rows.find((r) => modelChoiceKey(r) === modelChoiceKey(m))?.disabled) return;
     const nextEffort = m.efforts.includes(effort) ? effort : m.efforts.at(-1) ?? null;
-    onPick({ ...resolveVariantModel(m, nextEffort), effort: nextEffort });
+    const resolved = { ...resolveVariantModel(m, nextEffort), effort: nextEffort };
+    if (m.agent === "claude" && !isClaudeActive && stagedClaudeAccount) onPick(resolved, stagedClaudeAccount);
+    else onPick(resolved);
     onClose();
   };
 
@@ -629,7 +636,10 @@ export function ModelPicker({
                       className={`model-profile-pill${q.exhausted ? " is-exhausted" : ""}`}
                       aria-pressed={activeProfile}
                       title={statusTitle}
-                      onClick={() => onAccountChange?.(acc.id)}
+                      onClick={() => {
+                        if (isClaudeActive) onAccountChange?.(acc.id);
+                        else setStagedClaudeAccount(acc.id);
+                      }}
                     >
                       <span className={`model-profile-dot${q.exhausted ? " is-limit" : ""}`} aria-hidden="true" />
                       <span className="clip">{acc.name}</span>
