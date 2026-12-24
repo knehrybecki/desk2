@@ -11,6 +11,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 /// The cloud may cost this much more of the limit than the same work here.
 pub const MOST_EXTRA: f32 = 0.10;
@@ -45,6 +46,30 @@ impl Default for Consents {
     }
 }
 
+pub fn file(support: &Path) -> PathBuf {
+    support.join("cloud.json")
+}
+
+/// The rules and the services each of the asked projects allows, in the same order.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct View {
+    pub auto: bool,
+    pub reserve: u8,
+    pub at_once: u8,
+    pub projects: Vec<BTreeSet<Service>>,
+}
+
+/// A change counts only once it is on the disk: a consent taken back must not return after a restart.
+pub fn change(kept: &Mutex<Consents>, file: &Path, edit: impl FnOnce(&mut Consents) -> Result<(), String>) -> Result<(), String> {
+    let mut kept = kept.lock().unwrap();
+    let mut next = kept.clone();
+    edit(&mut next)?;
+    next.save(file)?;
+    *kept = next;
+    Ok(())
+}
+
 /// One folder, one consent, however its path is written. A folder that is not there has none.
 fn key(project: &Path) -> Option<PathBuf> {
     project.canonicalize().ok()
@@ -54,9 +79,17 @@ impl Consents {
     /// A missing or unreadable file means no consent.
     pub fn load(file: &Path) -> Self {
         let mut read: Self = std::fs::read(file).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
-        read.reserve = read.reserve.clamp(10, 50);
-        read.at_once = read.at_once.clamp(1, 8);
+        read.rules(read.auto, read.reserve, read.at_once);
         read
+    }
+
+    pub fn rules(&mut self, auto: bool, reserve: u8, at_once: u8) {
+        (self.auto, self.reserve, self.at_once) = (auto, reserve.clamp(10, 50), at_once.clamp(1, 8));
+    }
+
+    pub fn view(&self, projects: &[PathBuf]) -> View {
+        let of = |p: &PathBuf| key(p).and_then(|k| self.projects.get(&k)).cloned().unwrap_or_default();
+        View { auto: self.auto, reserve: self.reserve, at_once: self.at_once, projects: projects.iter().map(of).collect() }
     }
 
     pub fn save(&self, file: &Path) -> Result<(), String> {
@@ -271,6 +304,20 @@ mod tests {
         c.set(&shop, BTreeSet::new()).unwrap();
         assert!(!c.allows(&shop, Service::Claude));
         assert!(c.set(&dir.path().join("gone"), BTreeSet::from([Service::Claude])).is_err());
+    }
+
+    #[test]
+    fn a_change_that_cannot_be_saved_does_not_count() {
+        let dir = tempfile::tempdir().unwrap();
+        let kept = Mutex::new(Consents::default());
+        let yes = |c: &mut Consents| c.set(dir.path(), BTreeSet::from([Service::Codex]));
+        std::fs::write(dir.path().join("plain"), "").unwrap();
+        assert!(change(&kept, &dir.path().join("plain/cloud.json"), yes).is_err());
+        assert!(!kept.lock().unwrap().allows(dir.path(), Service::Codex));
+        change(&kept, &file(dir.path()), yes).unwrap();
+        let view = kept.lock().unwrap().view(&[dir.path().join("gone"), dir.path().to_path_buf()]);
+        assert_eq!(view.projects, [BTreeSet::new(), BTreeSet::from([Service::Codex])]);
+        assert_eq!(Consents::load(&file(dir.path())), *kept.lock().unwrap());
     }
 
     #[test]

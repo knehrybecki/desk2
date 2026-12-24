@@ -130,6 +130,8 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
 
 /// Coffee state lives in its own managed value so the guard thread can reach it.
 pub struct AppCoffee(pub coffee::Coffee);
+/// The owner's consent to the cloud, per project.
+pub struct AppCloud(pub Mutex<cloud::Consents>);
 
 /// Active `docker logs -f` streams, stopped on demand and on app exit.
 #[derive(Default)]
@@ -1704,6 +1706,28 @@ fn work_power(lock: State<lock::Lock>, guard: State<thermal::Guard>, on: bool) -
     unlocked(&lock)?;
     guard.need_power(on);
     Ok(())
+}
+
+/// Options → Płynna praca → Chmura. `paths`: the projects on the screen.
+#[tauri::command]
+fn cloud_status(cloud: State<AppCloud>, paths: Vec<PathBuf>) -> cloud::View {
+    cloud.0.lock().unwrap().view(&paths)
+}
+
+#[tauri::command]
+fn cloud_rules(lock: State<lock::Lock>, cloud: State<AppCloud>, auto: bool, reserve: u8, at_once: u8) -> Result<(), String> {
+    unlocked(&lock)?;
+    cloud::change(&cloud.0, &cloud::file(&env::support_dir()), |c| {
+        c.rules(auto, reserve, at_once);
+        Ok(())
+    })
+}
+
+/// The owner's yes for one project, only from the window: agents have no way to call it.
+#[tauri::command]
+fn cloud_consent(lock: State<lock::Lock>, cloud: State<AppCloud>, path: PathBuf, services: std::collections::BTreeSet<cloud::Service>) -> Result<(), String> {
+    unlocked(&lock)?;
+    cloud::change(&cloud.0, &cloud::file(&env::support_dir()), |c| c.set(&path, services))
 }
 
 /// "Resume" after an emergency stop. Refused, with the reason, until the processor has cooled down.
@@ -3747,6 +3771,7 @@ pub fn run() {
                 }
             }
             app.manage(AppCoffee(coffee::Coffee::new(&support)));
+            app.manage(AppCloud(Mutex::new(cloud::Consents::load(&cloud::file(&support)))));
             app.manage(cpu::Monitor::default());
             app.manage(thermal::Guard::new(
                 thermal::Mode::parse(&saved.thermal_mode),
@@ -4279,7 +4304,7 @@ pub fn run() {
             list_agents,
             claude_discover_all,
             routing_get, routing_save, routing_resolve, routing_limited, routing_status,
-            cpu_details, work_status, work_power, thermal_status, thermal_resume, fans_info, fans_install, fans_uninstall,
+            cpu_details, work_status, work_power, cloud_status, cloud_rules, cloud_consent, thermal_status, thermal_resume, fans_info, fans_install, fans_uninstall,
             accounts_list,
             prepare_account_switch,
             account_add,

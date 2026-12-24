@@ -420,6 +420,13 @@ Wersja deweloperska nie dotyka Cargo użytkownika. Próby na własnym folderze: 
 Na Windows nie ma bramki ani kolejki kompilatorów, działa tylko „Potrzebuję mocy”.
 Komendy Tauri: `work_status`, `work_power`.
 
+**`cloud.rs`** — Zgoda na chmurę i wybór miejsca dla sesji: ten komputer albo chmura dostawcy.
+Zgody i zasady leżą w `cloud.json`, osobno dla folderu projektu i usługi. Brak pliku albo uszkodzony plik to brak zgody.
+Zgodę daje tylko właściciel w oknie. `cloud_consent` nie może trafić do narzędzi agentów w `mcp.rs`.
+`decide` domyślnie zostawia pracę na komputerze. Chmurę wybiera, gdy miejsca są zajęte, zadanie się nadaje, jest zgoda i zapas limitu, a zmierzony koszt jest najwyżej o 10% większy.
+Bez pomiaru sesja zostaje na komputerze. Uruchamianie w chmurze nie jest jeszcze podłączone.
+Komendy Tauri: `cloud_status`, `cloud_rules`, `cloud_consent`.
+
 **`memory.rs`** — Zajęta pamięć komputera (macOS, Linux, Windows).
 
 **`fans.rs`, `fan_control.rs`, `smc.rs`, `core_temps.rs`** — Wiatraki i czujniki na macOS.

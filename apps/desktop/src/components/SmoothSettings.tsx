@@ -9,6 +9,7 @@ import { SCREEN_ROUTE } from "@/lib/nav";
 import { heatOf, slows } from "@/lib/thermal";
 import { MOST_AT_ONCE, WORK_MODES, fill, smoothOf, withLimit, workState } from "@/lib/work";
 import { useDesk } from "@/state/deskContext";
+import { CloudSettings } from "./CloudSettings";
 import { useThermal } from "./thermalStatus";
 import { PowerButton, usePowerHint, useWork } from "./workStatus";
 import "./work.css";
@@ -90,6 +91,7 @@ export function SmoothSettings() {
           {queue && ` ${tr("Przed startem czekają polecenia Claude. Codex i inni agenci zaczynają od razu, a ich kompilacje pilnuje kolejka.")}`}
         </p>
       </section>
+      <CloudSettings />
     </div>
   );
 }
