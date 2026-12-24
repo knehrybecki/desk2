@@ -27,9 +27,13 @@ describe('the privacy policy', () => {
     expect(() => verifyPolicy('en', '<title>Desk</title><script>"privacy policy"</script>')).toThrow('no "Privacy policy"');
   });
 
-  it('is not finished while the drafts still have gaps', () => {
-    expect(() => verifyPolicy('pl', read('docs/play-store/privacy-policy.pl.md'))).toThrow('[DATA]');
-    expect(() => verifyPolicy('en', read('docs/play-store/privacy-policy.en.md'))).toThrow('[DATE]');
+  it('is not finished until the site fills in the controller, who is not named in the repository', () => {
+    const [pl, en] = ['pl', 'en'].map((lang) => read(`docs/play-store/privacy-policy.${lang}.md`));
+    expect(() => verifyPolicy('pl', pl)).toThrow('[NAZWA ADMINISTRATORA]');
+    expect(() => verifyPolicy('en', en)).toThrow('[NAME OF THE CONTROLLER]');
+    const filled = (text: string) => text.replace(/\[(NAZWA ADMINISTRATORA|NAME OF THE CONTROLLER|E-MAIL KONTAKTOWY|CONTACT E-MAIL)\]/g, 'Example');
+    expect(() => verifyPolicy('pl', filled(pl))).not.toThrow();
+    expect(() => verifyPolicy('en', filled(en))).not.toThrow();
   });
 
   it('is checked before Gradle and before the private key', () => {
