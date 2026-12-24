@@ -97,7 +97,8 @@ function statusMeta(st) {
   return { icon: IC_CHECK, stateText: 'bezczynny', working: false, badge: 'badge se-status', dot: 'dot' };
 }
 
-function treeStatusMeta(st) {
+/** The state icon of a session in the list; Rozmowy draws the same one. */
+export function treeStatusMeta(st) {
   if (st === 'working') return { icon: IC_SPIN, stateText: 'pracuje', working: true };
   if (st === 'waiting') return { icon: IC_DOT, stateText: 'czeka na Ciebie', working: false };
   if (st === 'error') return { icon: IC_DOT, stateText: 'błąd', working: false };

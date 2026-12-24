@@ -15,19 +15,14 @@ import { threadModel } from "@/lib/tileChat";
 import { useDesk } from "@/state/deskContext";
 import { useChats } from "@/state/chats";
 import { useResumeSession } from "@/state/resume";
+import { useNotices } from "@/state/notices";
+import { taskWaits } from "@/lib/childReports";
+import { conversationState, conversationTime, dayGroup, useToday } from "@/lib/conversationList";
+import "@/components/notices/notices.css";
 import { useToast } from "@/components/ui/toast";
 import { ChatPane } from "@/components/chat/ChatPane";
 import { Component, type RzConversation, type RzSaved } from "./dc/rozmowa.logic";
 import template from "./dc/rozmowa.tpl.html?raw";
-
-const stamp = (ms: number) => {
-  const d = new Date(ms);
-  const today = new Date();
-  if (d.toDateString() === today.toDateString()) return d.toTimeString().slice(0, 5);
-  const y = new Date(today.getTime() - 86_400_000);
-  if (d.toDateString() === y.toDateString()) return "wczoraj";
-  return `${String(d.getDate()).padStart(2, "0")}.${String(d.getMonth() + 1).padStart(2, "0")}`;
-};
 
 /** Rozmowy (Rozmowa.dc.html) on the chat backend: every conversation that is not a Sesje tile or a bot. */
 export function ConversationsView() {
@@ -35,7 +30,9 @@ export function ConversationsView() {
   const toast = useToast();
   const navigate = useNavigate();
   const resume = useResumeSession();
-  const { store, threads: all, kept } = useChats();
+  const { store, threads: all, kept, queue } = useChats();
+  const { view: notices } = useNotices();
+  const today = useToday();
   const { accounts, layout, updateLayout, home, openProjectSession } = useDesk();
   const list = useSideList();
   const [activeId, setActiveId] = useState("");
@@ -43,6 +40,8 @@ export function ConversationsView() {
   const [host, setHost] = useState<HTMLElement | null>(null);
   const [handoff, setHandoff] = useState<{ projectName: string; slug: string } | null>(null);
   const threads = useMemo(() => all.filter(isLoose), [all]);
+  // Chats that go on by themselves with a queued task, as one string: the queue has its own changes.
+  const queued = useSyncExternalStore(queue.subscribe, () => threads.filter((t) => taskWaits(queue, t.meta.id)).map((t) => t.meta.id).join("\n"));
   const records = useSyncExternalStore(kept.subscribe, kept.loose);
   const { data: cleanDir = "" } = useQuery({ queryKey: ["chat-dir"], queryFn: () => api.chatDir(), staleTime: Infinity });
   const { data: history } = useQuery({ queryKey: ["session-history"], queryFn: () => api.sessionHistory(false) });
@@ -131,10 +130,16 @@ export function ConversationsView() {
 
   const rows = useMemo(() => looseRows(threads, records, transcripts), [threads, records, transcripts]);
   const rz = useMemo(() => {
-    const list: RzConversation[] = rows.map((r) => ({ ...r, time: stamp(r.at) }));
+    const now = Date.now();
+    const byId = new Map(threads.map((t) => [t.meta.id, t]));
+    const goingOn = new Set(queued.split("\n"));
+    const list: RzConversation[] = rows.map((r) => ({
+      ...r, ...conversationState(r.id, byId.get(r.id), goingOn.has(r.id), notices), time: conversationTime(r.at, now), group: dayGroup(r.at, now),
+    }));
     const saved: RzSaved[] = [...savedNames].map(([id, { name }]) => ({ id, name, description: rows.find((r) => r.sessionId === id)?.title ?? name }));
     return { rows: list, saved };
-  }, [rows, savedNames]);
+    // `today`: after midnight the same conversations fall into other days.
+  }, [rows, savedNames, threads, queued, notices, today]);
 
   /** The conversation from the list, in its tab. One known only from its transcript goes on in a new chat. */
   const open = (id: string) => {

@@ -84,7 +84,6 @@ export const tplPl = {
   "rz.049": "Zapisz nazwę",
   "rz.050": "Anuluj zmianę nazwy",
   "rz.051": "Zapisz rozmowę {{r.title}}",
-  "rz.052": "Ostatnie",
   "rz.053": "Usuń rozmowę {{r.title}}",
   "rz.054": "Usuń rozmowę",
   "rz.138": "Usunięto rozmowę",

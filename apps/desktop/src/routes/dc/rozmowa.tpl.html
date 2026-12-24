@@ -9,9 +9,10 @@
   <div class="between thread-group"><span class="overline row"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 3 7 7-3 1-5 5-1 4-8-8 4-1 5-5zM8 16l-5 5"/></svg> Zapisane</span><span class="mono muted">{{savedCount}}</span></div>
   <div class="stagger">
     <sc-for list="{{saved}}" as="pin" hint-placeholder-count="2">
-      <div class="saved" data-active="{{pin.active}}">
+      <div class="saved" data-active="{{pin.active}}" data-unread="{{pin.unread}}">
         <sc-if value="{{pin.named}}" hint-placeholder-val="{{true}}">
           <button class="grow row" style="padding:4px 2px" title="{{pin.description}}" onClick="{{pin.pick}}"><span class="t-accent row"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16l-6-4z"/></svg></span><span class="clip">{{pin.name}}</span></button>
+          <sc-if value="{{pin.status}}" hint-placeholder-val="{{false}}"><span class="se-state" data-status="{{pin.status}}" role="img" aria-label="{{pin.stateText}}" title="{{pin.stateText}}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{pin.icon}}"/></svg></span></sc-if>
           <button class="icon-btn" onClick="{{pin.rename}}" aria-label="Zmień nazwę {{pin.name}}" title="Zmień nazwę"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 4 4M4 20l5-1L21 7a2 2 0 0 0 0-3l-1-1a2 2 0 0 0-3 0L5 15z"/></svg></button>
           <button class="icon-btn" onClick="{{pin.remove}}" aria-label="Usuń z zapisanych {{pin.name}}" title="Usuń z zapisanych"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
         </sc-if>
@@ -24,15 +25,17 @@
     </sc-for>
     <sc-if value="{{noSaved}}" hint-placeholder-val="{{false}}"><div class="muted" style="padding:8px">{{savedHint}}</div></sc-if>
   </div>
-  <div class="overline thread-group">Ostatnie</div>
+  <sc-for list="{{groups}}" as="g" hint-placeholder-count="2">
+  <div class="overline thread-group">{{g.label}}</div>
   <div class="stack" style="gap:2px">
-    <sc-for list="{{list}}" as="r" hint-placeholder-count="6">
-      <div class="conv" data-active="{{r.active}}">
+    <sc-for list="{{g.rows}}" as="r" hint-placeholder-count="3">
+      <div class="conv" data-active="{{r.active}}" data-status="{{r.status}}" data-unread="{{r.unread}}">
         <button class="conv-main" aria-current="{{r.active}}" title="{{r.title}}" onClick="{{r.pick}}">
           <span class="ui-strong clip">{{r.title}}</span>
           <sc-if value="{{r.project}}" hint-placeholder-val="{{false}}"><span class="mono muted clip">{{r.project}}</span></sc-if>
         </button>
         <sc-if value="{{r.temporary}}" hint-placeholder-val="{{false}}"><span class="badge">tymczasowa</span></sc-if>
+        <sc-if value="{{r.status}}" hint-placeholder-val="{{false}}"><span class="se-state" data-status="{{r.status}}" role="img" aria-label="{{r.stateText}}" title="{{r.stateText}}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{r.icon}}"/></svg></span></sc-if>
         <span class="mono muted conv-time">{{r.time}}</span>
         <span class="conv-tools">
           <sc-if value="{{r.canSave}}" hint-placeholder-val="{{true}}"><button class="icon-btn" onClick="{{r.save}}" aria-label="Zapisz rozmowę {{r.title}}" title="Zapisz rozmowę"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16l-6-4z"/></svg></button></sc-if>
@@ -40,8 +43,9 @@
         </span>
       </div>
     </sc-for>
-    <sc-if value="{{noList}}" hint-placeholder-val="{{false}}"><div class="muted" style="padding:8px">{{listHint}}</div></sc-if>
   </div>
+  </sc-for>
+  <sc-if value="{{noList}}" hint-placeholder-val="{{false}}"><div class="muted thread-group">{{listHint}}</div></sc-if>
 </aside>
 <section class="sheet grow" aria-label="Aktywna rozmowa" style="--chat-zoom: {{chatZoom}}; --chat-w: {{chatW}}">
   <header class="pane-bar row">

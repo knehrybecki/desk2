@@ -27,6 +27,9 @@
 .dc-talk .conv-tools { display:flex; opacity:0; position:absolute; right:6px; pointer-events:none }
 .dc-talk .conv:hover .conv-tools,.dc-talk .conv:focus-within .conv-tools { opacity:1; pointer-events:auto; background:var(--elevated-2); border-radius:var(--radius-md) }
 .dc-talk .conv:hover .conv-time,.dc-talk .conv:focus-within .conv-time { visibility:hidden }
+/* The buttons that come over the time are wider than it: the state stays beside them. */
+.dc-talk .conv[data-status]:not([data-status=""]):hover .conv-time,.dc-talk .conv[data-status]:not([data-status=""]):focus-within .conv-time { min-width:44px }
+@media (prefers-reduced-motion:reduce) { .dc-talk .se-state svg { animation:none!important } }
 .dc-talk .conv:hover,.dc-talk .saved:hover { background:var(--elevated) }
 .dc-talk .conv[data-active="true"],.dc-talk .saved[data-active="true"] { border-color:var(--hairline-strong); background:var(--elevated-2); box-shadow:var(--specular) }
 .dc-talk .clip { overflow:hidden; white-space:nowrap; text-overflow:ellipsis }

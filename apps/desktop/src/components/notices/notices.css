@@ -78,11 +78,11 @@
 .dk .nz-count { position: absolute; top: 1px; right: 0; min-width: 17px; height: 17px; padding: 0 var(--space-1); border-radius: 9px; display: flex; align-items: center; justify-content: center; font: 600 10px/1 var(--font-sans); background: var(--fg-muted); color: var(--rail); }
 .dk .nz-count[data-waits] { background: var(--amber); }
 
-/* Something new in a session or with a bot */
-.se-item-row, .bots-row { position: relative; }
-.se-item-row:has(> .se-item[data-unread=true])::before, .bots-row[data-unread=true]::before { content: ""; position: absolute; left: 0; top: calc(50% - 3px); width: 6px; height: 6px; border-radius: 50%; background: var(--fg); z-index: 2; pointer-events: none; }
+/* Something new in a session, with a bot or in a conversation */
+.se-item-row, .bots-row, .dc-talk .saved { position: relative; }
+.se-item-row:has(> .se-item[data-unread=true])::before, .bots-row[data-unread=true]::before, .dc-talk .conv[data-unread=true]::before, .dc-talk .saved[data-unread=true]::before { content: ""; position: absolute; left: 0; top: calc(50% - 3px); width: 6px; height: 6px; border-radius: 50%; background: var(--fg); z-index: 2; pointer-events: none; }
 .bots-row[data-unread=true]::before { left: 2px; }
-.bots-row[data-unread=true] .ui-strong { font-weight: 700; }
+.bots-row[data-unread=true] .ui-strong, .dc-talk .conv[data-unread=true] .ui-strong, .dc-talk .saved[data-unread=true] .clip { font-weight: 700; }
 
 /* Settings: a kind in a row, a place in a column */
 .no-row { display: grid; grid-template-columns: minmax(0, 1fr) 64px 64px 64px; align-items: center; justify-items: center; }

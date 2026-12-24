@@ -89,13 +89,45 @@ describe("rozmowa.logic shortcut registry integration", () => {
 
 describe("the list of conversations", () => {
   const row = (over: Partial<RozmowaProps["rows"][number]>): RozmowaProps["rows"][number] => ({
-    id: "c1", title: "Plan urlopu", projectName: "", sessionId: "s1", at: 1, open: false, temporary: false, time: "12:00", ...over,
+    id: "c1", title: "Plan urlopu", projectName: "", sessionId: "s1", at: 1, open: false, temporary: false, time: "12:00", group: "today", status: "", unread: false, ...over,
   });
+  interface Shown { title: string; temporary: boolean; canSave: boolean; canRemove: boolean; status: string; stateText: string; icon: string; unread: boolean; pick: () => void; save: () => void; remove: () => void }
   interface Vals {
-    list: { title: string; temporary: boolean; canSave: boolean; canRemove: boolean; pick: () => void; save: () => void; remove: () => void }[];
+    groups: { label: string; rows: Shown[] }[];
+    saved: { status: string; stateText: string; unread: boolean }[];
+    noList: boolean;
     search: (e: { target: { value: string } }) => void;
   }
-  const vals = (c: Component) => c.renderVals() as unknown as Vals;
+  const vals = (c: Component) => {
+    const v = c.renderVals() as unknown as Vals;
+    return { ...v, list: v.groups.flatMap((g) => g.rows) };
+  };
+
+  it("puts the conversations under their days, newest first, without empty days", () => {
+    const rows = [row({ id: "a", title: "A" }), row({ id: "b", title: "B", sessionId: "s2" }), row({ id: "c", title: "C", sessionId: "s3", group: "week" }), row({ id: "d", title: "D", sessionId: "s4", group: "older" })];
+    const { groups } = vals(new Component(makeProps({ rows })));
+    expect(groups.map((g) => [g.label, g.rows.map((r) => r.title)])).toEqual([["Dzisiaj", ["A", "B"]], ["Ostatnie 7 dni", ["C"]], ["Starsze", ["D"]]]);
+    expect(vals(new Component(makeProps({ rows: [row({ group: "yesterday" })] }))).groups.map((g) => g.label)).toEqual(["Wczoraj"]);
+    const none = vals(new Component(makeProps()));
+    expect([none.groups, none.noList]).toEqual([[], true]);
+  });
+
+  it("drops a day that the search or the saved list empties", () => {
+    const rows = [row({}), row({ id: "c2", title: "Faktura", sessionId: "s2", group: "older" })];
+    const c = new Component(makeProps({ rows }));
+    vals(c).search({ target: { value: "faktura" } });
+    expect(vals(c).groups.map((g) => g.label)).toEqual(["Starsze"]);
+    expect(vals(new Component(makeProps({ rows, saved: [{ id: "s2", name: "Faktura", description: "" }] }))).groups.map((g) => g.label)).toEqual(["Dzisiaj"]);
+  });
+
+  it("shows the state of a conversation as a session in Sesje shows it, also of a saved one", () => {
+    const rows = [row({ status: "working" }), row({ id: "c2", sessionId: "s2", status: "waiting", unread: true }), row({ id: "c3", sessionId: "s3", status: "error" }), row({ id: "c4", sessionId: "s4", status: "finished", unread: true }), row({ id: "c5", sessionId: "s5" })];
+    const { list } = vals(new Component(makeProps({ rows })));
+    expect(list.map((r) => [r.status, r.stateText, r.unread])).toEqual([["working", "pracuje", false], ["waiting", "czeka na Ciebie", true], ["error", "błąd", false], ["finished", "zakończony", true], ["", "", false]]);
+    expect(list.slice(0, 4).every((r) => r.icon)).toBe(true);
+    const { saved } = vals(new Component(makeProps({ rows, saved: [{ id: "s4", name: "Urlop", description: "" }, { id: "gone", name: "Stara", description: "" }] })));
+    expect(saved.map((p) => [p.status, p.stateText, p.unread])).toEqual([["finished", "zakończony", true], ["", "", false]]);
+  });
 
   it("shows open and closed conversations and opens, saves or removes the one that was clicked", () => {
     const props = makeProps({ rows: [row({ id: "c2", title: "", sessionId: null, open: true }), row({})], activeId: "c2" });

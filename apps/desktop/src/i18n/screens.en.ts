@@ -1476,4 +1476,8 @@ export const screensEn: Record<string, string> = {
   "Monitoring rynku, konkurencji i newsów": "Watches the market, competitors and news",
   "Przegląd zmian, ryzyk i testów": "Reviews changes, risks and tests",
   "Zadania, notatki, CRM i follow-upy": "Tasks, notes, CRM and follow-ups",
+  "Dzisiaj": "Today",
+  "Ostatnie 7 dni": "Last 7 days",
+  "Starsze": "Older",
+  "czeka na Ciebie": "waiting for you",
 };

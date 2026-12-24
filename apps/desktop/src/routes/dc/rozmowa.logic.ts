@@ -6,8 +6,10 @@ import { displayCombo, matchesKeyEvent, type KeyMap } from "@/lib/keys";
 import { hasDeskModifier } from "@/lib/platform";
 import type { Thread } from "@/lib/chatStore";
 import { TRANSCRIPT_ROW, type LooseRow } from "@/lib/keptChats";
+import type { ConversationState, DayGroup } from "@/lib/conversationList";
+import { treeStatusMeta } from "./sessions.logic";
 
-export type RzConversation = LooseRow & { time: string };
+export type RzConversation = LooseRow & ConversationState & { time: string; group: DayGroup };
 export interface RzSaved { id: string; name: string; description: string }
 
 export interface RozmowaProps {
@@ -52,6 +54,7 @@ export interface RozmowaProps {
 interface RzState { query: string; menu: string; editing: string; newName: string; fs: number; width: number }
 
 const widthsPx = ["780px", "1040px", "100%"];
+const DAYS: [DayGroup, string][] = [["today", "Dzisiaj"], ["yesterday", "Wczoraj"], ["week", "Ostatnie 7 dni"], ["older", "Starsze"]];
 
 /** Rozmowy sidebar and header (Rozmowa.dc.html); the conversation itself is the shared ChatPane portalled into `.chat-host`. */
 export class Component extends DCLogic<RozmowaProps, RzState> {
@@ -69,10 +72,16 @@ export class Component extends DCLogic<RozmowaProps, RzState> {
     const model = (t: Thread) => CHAT_MODELS[t.meta.modelIdx] ?? CHAT_MODELS[0];
     const hhmm = (ms: number) => new Date(ms).toTimeString().slice(0, 5);
     const savedIds = new Set(saved.map((p) => p.id));
+    const state = (r?: ConversationState) => {
+      const meta = r?.status ? treeStatusMeta(r.status) : null;
+      return { status: r?.status ?? "", stateText: meta ? this.tr(meta.stateText) : "", icon: meta?.icon ?? "", unread: !!r?.unread };
+    };
     // Saved conversations have their own place above. Temporary ones stay out of the search.
-    const list = rows
-      .filter((r) => !(r.sessionId && savedIds.has(r.sessionId)) && (!r.temporary || !q) && match(r.title, r.projectName))
+    const shown = rows.filter((r) => !(r.sessionId && savedIds.has(r.sessionId)) && (!r.temporary || !q) && match(r.title, r.projectName));
+    const list = shown
       .map((r) => ({
+        ...state(r),
+        group: r.group,
         title: r.title || this.tr("Nowa rozmowa"),
         time: r.time,
         project: r.projectName,
@@ -92,6 +101,7 @@ export class Component extends DCLogic<RozmowaProps, RzState> {
         this.setState({ editing: "", newName: "" });
       };
       return {
+        ...state(rows.find((r) => r.sessionId === p.id)),
         name: p.name, description: p.description, editing: s.editing === p.id, named: s.editing !== p.id, active: !!active && active.chat.sessionId === p.id,
         pick: () => actions.openSaved(p.id), rename: () => this.setState({ editing: p.id, newName: p.name }), remove: () => actions.removeSaved(p.id), save: commit,
         key: (e: KeyboardEvent) => { if (e.key === "Enter") { e.preventDefault(); commit(); } else if (e.key === "Escape") this.setState({ editing: "", newName: "" }); },
@@ -133,7 +143,8 @@ export class Component extends DCLogic<RozmowaProps, RzState> {
       query: s.query, search: (e: { target: { value: string } }) => this.setState({ query: e.target.value }),
       savedCount: pins.length, saved: pins, noSaved: !pins.length, savedHint: q ? this.tr("Brak pasujących nazw.") : this.tr("Użyj zakładki przy tytule rozmowy."),
       newName: s.newName, typeName: (e: { target: { value: string } }) => this.setState({ newName: e.target.value }), cancelRename: () => this.setState({ editing: "", newName: "" }),
-      list, noList: !list.length, listHint: q ? this.tr("Brak pasujących rozmów.") : this.tr("Tu pojawią się Twoje rozmowy."),
+      groups: DAYS.map(([day, label]) => ({ label: this.tr(label), rows: list.filter((r) => r.group === day) })).filter((g) => g.rows.length),
+      noList: !list.length, listHint: q ? this.tr("Brak pasujących rozmów.") : this.tr("Tu pojawią się Twoje rozmowy."),
       tabs, hasActive: !!active, noActive: !active,
       withoutProject: !!active && !active.meta.projectPath,
       changesOpen: !!this.props.changesOpen, toggleChanges: this.props.toggleChanges,

@@ -84,7 +84,6 @@ export const tplEn = {
   "rz.049": "Save name",
   "rz.050": "Cancel rename",
   "rz.051": "Save conversation {{r.title}}",
-  "rz.052": "Recent",
   "rz.053": "Delete conversation {{r.title}}",
   "rz.054": "Delete conversation",
   "rz.138": "Conversation deleted",
