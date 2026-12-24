@@ -56,7 +56,8 @@
 .st-hero .st-who { align-items: flex-start; }
 .desk-landing .st-hero .st-who :is(h2, .st-dim) { display: block; overflow-wrap: anywhere; }
 .st-ask { font-size: 18px; line-height: 28px; font-weight: 500; padding: 16px 0 0; text-wrap: pretty; max-width: 60ch; overflow-wrap: anywhere; }
-.st-cmd { font-family: var(--font-mono); font-size: 14px; line-height: 20px; color: var(--fg-muted); padding: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-variant-ligatures: none; max-height: 184px; overflow: auto; }
+.st-cmd { font-family: var(--font-mono); font-size: 14px; line-height: 20px; color: var(--fg-muted); padding: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-variant-ligatures: none; }
+.st-cmd.is-short { max-height: 184px; overflow: auto; }
 .st-note { padding-top: 8px; }
 .st-hero .st-acts { padding-top: 24px; }
 
@@ -65,8 +66,10 @@
 .st-item > .st-grow { flex: 1 1 280px; }
 .st-item h3 { overflow-wrap: anywhere; }
 .st-item h3 .st-s { font-weight: 400; margin-left: 4px; display: inline-block; }
-.st-item p.st-dim { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
-.st-item .st-cmd { max-height: 64px; }
+.st-item p.st-dim { overflow-wrap: anywhere; }
+/* Only what cannot be answered here is shortened: a request beside its "Allow" is always whole. */
+.st-item p.st-dim.is-short { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
+.st-item .st-cmd.is-short { max-height: 64px; }
 
 /* Work: one scale of time, every bar ends at "now" */
 .st-head { display: flex; align-items: center; gap: 8px; min-height: 24px; }
