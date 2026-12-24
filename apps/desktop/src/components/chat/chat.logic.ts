@@ -14,7 +14,7 @@ import { DCLogic } from "@/dc/logic";
 import type { Vals } from "@/dc/render";
 import type { Lang } from "@/i18n";
 import { isQuestionTool } from "@/lib/attention";
-import { isAcp, threadModel } from "@/lib/tileChat";
+import { asksOnly, isAcp, isGenericAcp, threadModel } from "@/lib/tileChat";
 import { CHAT_EFFORTS, CHAT_MODELS, CHAT_PERMS, effortArg } from "@/lib/chatCatalog";
 import { brandAvatarId, effortLabel, effortTier, type DiscoveredModel, type SelectedModel } from "@/lib/chatChoices";
 import { BROWSER_TOOL } from "@/lib/browserSteps";
@@ -850,14 +850,14 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       })), noConnectors: !mcp.length,
       rewrite: () => void this.rewrite(),
       workflow: actions.workflow,
-      canConfigure: !meta.mirror && (!acp || effectiveProgram === "agy"),
+      canConfigure: !meta.mirror && !asksOnly(model.agent, effectiveProgram),
       canConfigureModel: !meta.mirror || claudeMirror,
       canConfigureEffort: (!acp || !!meta.selectedModel?.effort) && (!meta.mirror || claudeMirror) && (!meta.autoModel || !!meta.autoDecision && !!meta.selectedModel?.effort),
       routeReason: meta.autoDecision?.reason ?? meta.routeReason ?? "",
       modelLabel: acp && !meta.selectedModel?.effort ? this.tr("Model {n}", { n: modelName }) : this.tr("Model {n}, wysiłek {e}", { n: modelName, e: this.tr(effortName) }),
       mirrored: !!meta.mirror, mirrorNote: this.tr("Ta sama rozmowa co w terminalu"),
       perm: meta.perm === "yolo" ? "full" : meta.perm, permName: this.tr(perm.name), showPerm: s.menu === "perm", permMenu: menu("perm"),
-      perms: CHAT_PERMS.filter((p) => !(model.agent === "codex" && p.id === "ask")).map((p) => ({ name: this.tr(p.name), note: this.tr(p.note), on: p.id === meta.perm, pick: () => set({ perm: p.id as ChatPermission }, this.tr("Uprawnienia: {n}", { n: this.tr(p.name) })) })),
+      perms: CHAT_PERMS.filter((p) => !(model.agent === "codex" && p.id === "ask") && !(isGenericAcp(model.agent) && p.id === "read")).map((p) => ({ name: this.tr(p.name), note: this.tr(p.note), on: p.id === meta.perm, pick: () => set({ perm: p.id as ChatPermission }, this.tr("Uprawnienia: {n}", { n: this.tr(p.name) })) })),
       picker: s.menu === "model"
         ? meta.mirror
           ? createElement(ModelPicker, {
@@ -943,7 +943,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
                 }, nextUltra ? "Tryb: Ultracode (Max)" : "Wyłączono tryb Ultracode", true);
               },
               known: acp ? chat.models.map((m) => ({ ...m, agent: model.agent, ...(effectiveProgram ? { program: effectiveProgram } : {}), efforts: m.efforts ?? [] })) : [],
-              onPick: (m) => set(m ? { selectedModel: m, autoModel: false, ...(!meta.tile && isAcp(m.agent) && m.program !== "agy" ? { perm: "ask" as ChatPermission } : {}) } : { autoModel: !meta.autoModel }),
+              onPick: (m) => set(m ? { selectedModel: m, autoModel: false, ...((!meta.tile && asksOnly(m.agent, m.program)) || (meta.perm === "read" && isGenericAcp(m.agent)) ? { perm: "ask" as ChatPermission } : {}) } : { autoModel: !meta.autoModel }),
               onEffortChange: (level, m) => {
                 if (m) {
                   void set({ selectedModel: { ...m, effort: level }, autoModel: false, fastMode: false, ultracode: false }, undefined, true);

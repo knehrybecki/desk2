@@ -1,7 +1,7 @@
 import { isTauriRuntime } from "./runtime";
 import type { BarMarks } from "./bar";
 import type { ChatAttachment } from "./chatStore";
-import { launchView, setAcpAgents, type TileView } from "./tileChat";
+import { launchView, setAcpAgents, setFreeAgents, type TileView } from "./tileChat";
 import type { ResumeItem, ResumePlan } from "./updateResume";
 import { getLiveModel } from "./voiceDefaults";
 import { Channel, invoke } from "@tauri-apps/api/core";
@@ -462,6 +462,7 @@ const FALLBACK_LAYOUT: Layout = {
   delegatedEffort: "low",
   autoCloseWorkers: false,
   managerYolo: true,
+  freeAgents: [],
   coordApprove: false,
   lastSeenVersion: "",
   guardian: {
@@ -1107,7 +1108,9 @@ export const api = {
         tmuxSocket: "desk-dev",
       };
     }
-    return invoke<Bootstrap>("bootstrap");
+    const boot = await invoke<Bootstrap>("bootstrap");
+    setFreeAgents(boot.layout.freeAgents);
+    return boot;
   },
   claudeDiscoverAll: async (extraProjects: string[] = []): Promise<ClaudeImportSummary> => {
     if (!isTauriRuntime()) return FALLBACK_IMPORT;
@@ -1233,6 +1236,7 @@ export const api = {
   },
   saveLayout: async (layout: Layout): Promise<void> => {
     if (isTauriRuntime()) await invoke("save_layout", { layout });
+    setFreeAgents(layout.freeAgents);
   },
   tileInfo: async (paths: string[]): Promise<TileInfo[]> =>
     isTauriRuntime()

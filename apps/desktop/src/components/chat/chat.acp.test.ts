@@ -5,7 +5,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { compile } from "@/dc/logic";
 import { renderTemplate } from "@/dc/render";
 import { makeTr } from "@/i18n/tpl";
+import type { ChatPermission } from "@desk2/protocol";
+import type { SelectedModel } from "@/lib/chatChoices";
 import { ChatStore, type ChatBackend } from "@/lib/chatStore";
+import { setAcpAgents } from "@/lib/tileChat";
 import { Component, type ChatPaneProps } from "./chat.logic";
 import template from "./chat.tpl.html?raw";
 
@@ -28,7 +31,7 @@ function pane() {
   return new Component({ thread: store.get(id)!, actions, files: [], skills: [], mcp: [],
     projects: [], cleanDir: "", branch: null, tile: true, tr: makeTr("en"), lang: "en", toast: vi.fn() });
 }
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); setAcpAgents([]); });
 
 describe("ACP composer rendering", () => {
   it("has a CLI catalog picker but no invented models or ACP effort before discovery", () => {
@@ -59,6 +62,28 @@ describe("ACP composer rendering", () => {
     expect(html).toContain('aria-label="Wysiłek modelu"');
     expect(html).not.toContain('class="eff"');
     expect(html).not.toContain("Uprawnienia agenta");
+  });
+
+  it("offers the permissions an agent has, and asks when it gets a chat that only reads", async () => {
+    setAcpAgents([{ id: "goose", acp: true, installed: true }, { id: "mistral-vibe", acp: true, acpModes: true, installed: true }]);
+    const pick = async (agent: string, perm: ChatPermission) => {
+      const logic = pane();
+      Object.assign(logic.props.thread.meta, { tile: null, tileAgent: undefined, modelIdx: 0, perm });
+      logic.setState({ menu: "model" });
+      const picker = logic.renderVals().picker as { props: { onPick: (m: SelectedModel) => Promise<void> } };
+      await picker.props.onPick({ agent, id: "", name: agent, efforts: [], effort: null });
+      return vi.mocked(logic.props.actions.configure).mock.lastCall![0].perm;
+    };
+    expect(await pick("mistral-vibe", "yolo")).toBeUndefined();
+    expect(await pick("mistral-vibe", "read")).toBe("ask");
+    expect(await pick("goose", "yolo")).toBe("ask");
+    const vals = (agent: string) => {
+      const logic = pane();
+      logic.props.thread.meta.selectedModel = { agent, id: "", name: agent, efforts: [], effort: null };
+      return logic.renderVals() as { canConfigure: boolean; perms: unknown[] };
+    };
+    expect(vals("goose").canConfigure).toBe(false);
+    expect(vals("mistral-vibe")).toMatchObject({ canConfigure: true, perms: { length: 2 } });
   });
 
   it("shows Auto before routing and names the routed agent and CLI-reported model afterward", () => {

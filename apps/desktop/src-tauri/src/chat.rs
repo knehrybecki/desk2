@@ -389,7 +389,9 @@ impl Config {
             return Err("Nie można zastosować konta Gemini CLI do Antigravity. Wybierz konto zalogowane w Antigravity.".into());
         }
         let agy_gemini = self.agent == Agent::Gemini && is_agy(&self.program);
-        if self.agent.acp() && !agy_gemini && self.permission != Permission::Ask {
+        let has_mode = self.permission == Permission::Ask
+            || (self.permission != Permission::Read && policy::acp_modes(self).is_some());
+        if self.agent.acp() && !agy_gemini && !has_mode {
             return Err(policy::unavailable());
         }
         if let Some(model) = &self.model

@@ -14,9 +14,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 - A conversation in the list of Rozmowy, saved ones too, shows what it is doing as a session does: working, waiting for your answer or your yes, stopped by an error, or finished with an answer you have not read.
+- Mistral Vibe is in the model picker when it is installed, with its models, thinking levels and permissions (ask or YOLO). A Manager can give it work, and a session opened for it starts as a chat.
+- Options → Orchestration can mark an agent as free (Mistral Vibe, OpenCode), for a model of your own or your company's. A Manager then uses it without asking about the cost, and gives it tasks first.
 
 ### Fixed
 - A Claude limit reset before its time shows in Desk within minutes, without a restart. Before, an open session that did nothing kept repeating its old number, and the higher number won over the fresh one from the account. The account is still asked at most every 5 minutes, and a question that fails keeps the last answer. A limit that had stopped a session is forgotten once the account shows room again, so Auto takes that account back too. An open model picker and the limits shown in Manager mode refresh by themselves.
+- The chat of a Mistral Vibe tile starts Mistral Vibe, not Claude.
 
 ## [2.0.10] - 2026-12-24
 

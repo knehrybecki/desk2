@@ -235,6 +235,8 @@ export interface Layout {
   autoCloseWorkers?: boolean;
   /** A Manager with YOLO looks after its own sessions without a question. On when it is not set. */
   managerYolo?: boolean;
+  /** Agents whose work costs nothing here, by the owner's word: a Manager gives them work first, without a question about money. */
+  freeAgents?: string[];
   coordApprove?: boolean;
   lastSeenVersion?: string;
   guardian?: GuardianSettings;
@@ -283,6 +285,8 @@ export interface AgentInfo {
   builtin: boolean;
   /** Speaks ACP, so its chat can open in desk. */
   acp: boolean;
+  /** Its ACP chat has all the permission modes, so it is a choice in the model picker. */
+  acpModes?: boolean;
   /** How to install a missing agent: the command, or the page to read. */
   installHint: string;
 }

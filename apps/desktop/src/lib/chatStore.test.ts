@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ChatEvent } from "@desk2/protocol";
 import { ChatStore, type ChatBackend } from "./chatStore";
+import { setAcpAgents, setFreeAgents } from "./tileChat";
 
 const backend = (fileBases: string[] = []) => {
   const calls: string[] = [];
@@ -226,6 +227,26 @@ describe("ChatStore", () => {
     expect(sent).toMatch(/skończona i scalona, od razu zamknij przez close_session/i);
     expect(sent).toMatch(/contextPercent[^\n]*streszczeni/i);
     expect(sent).toMatch(/zakończ odpowiedź[^\n]*nie czekaj/i);
+  });
+
+  it("names to the lead the agents that the owner called free, as long as they are here", async () => {
+    const told = async () => {
+      const { s, id, b } = mk();
+      await s.configure(id, { managerMode: true, availableAgents: ["claude", "mistral-vibe"] });
+      await s.send(id, "popraw nagłówek");
+      return vi.mocked(b.send).mock.lastCall![1];
+    };
+    try {
+      setAcpAgents([{ id: "mistral-vibe", acp: true, acpModes: true, installed: true }]);
+      expect(await told()).not.toContain("darmowa");
+      setFreeAgents(["mistral-vibe", "goose", "opencode"]);
+      expect(await told()).toMatch(/darmowa: mistral-vibe\.[^\n]*w pierwszej kolejności/);
+      setAcpAgents([]);
+      expect(await told()).not.toContain("darmowa");
+    } finally {
+      setAcpAgents([]);
+      setFreeAgents([]);
+    }
   });
 
   it("sends a command as it is written and gives the note with the next message", async () => {

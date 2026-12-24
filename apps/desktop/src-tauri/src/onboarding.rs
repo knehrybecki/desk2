@@ -237,7 +237,7 @@ mod tests {
     use super::*;
 
     fn agent() -> crate::agents::AgentInfo {
-        crate::agents::AgentInfo { id: "claude".into(), name: "Claude Code".into(), command: "claude".into(), installed: true, installable: false, builtin: true, acp: false, install_hint: String::new() }
+        crate::agents::AgentInfo { id: "claude".into(), name: "Claude Code".into(), command: "claude".into(), installed: true, installable: false, builtin: true, acp: false, acp_modes: false, install_hint: String::new() }
     }
 
     #[test]

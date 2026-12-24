@@ -18,7 +18,7 @@ import { useToast } from "@/components/ui/toast";
 import { useChangesPane, useChatView } from "@/lib/chatView";
 import { copyText } from "@/lib/clipboard";
 import { isLoose } from "@/lib/keptChats";
-import { isAcp, threadModel } from "@/lib/tileChat";
+import { chatPeers, isAcp, threadModel } from "@/lib/tileChat";
 import { openHistory } from "@/lib/sessionHistory";
 import { watchVisibleChat } from "@/lib/visibleChats";
 import { getDefaultVoiceAgent } from "@/lib/voiceDefaults";
@@ -156,16 +156,7 @@ export function ChatPane({
     () => agents.some((a) => a.installed && (a.id === "antigravity" || a.command === "agy")),
     [agents],
   );
-  const availableAgents = useMemo(
-    () => [
-      ...new Set(
-        agents
-          .filter((a) => a.installed && ["claude", "codex", "gemini", "antigravity", "opencode"].includes(a.id))
-          .map((a) => (a.id === "antigravity" || (a.id === "gemini" && a.command === "agy") ? "agy" : a.id)),
-      ),
-    ],
-    [agents],
-  );
+  const availableAgents = useMemo(() => chatPeers(agents), [agents]);
   const claudeAccounts = useMemo(
     () => accounts.filter((a) => a.agent === "claude"),
     [accounts],

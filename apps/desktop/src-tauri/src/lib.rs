@@ -3150,7 +3150,8 @@ impl mcp::McpHost for DesktopMcpHost {
         let of_lead = accounts_for_task(&self.app, Some(lead), project_path)(agent).map(|(id, _)| id);
         let of_project = accounts_for_task(&self.app, None, project_path)(agent).filter(|(_, whose)| *whose == accounts::Whose::Project).map(|(id, _)| id);
         let allowed: Vec<&str> = of_lead.iter().chain(&of_project).map(String::as_str).collect();
-        delegation::why_ask(&accounts::list(&env::support_dir(), &env::home()), agent, account, named, &allowed)
+        let free = layout::load(&self.app.state::<App>().layout_path).free_agents;
+        delegation::why_ask(&accounts::list(&env::support_dir(), &env::home()), agent, account, named, &allowed, &free)
     }
 
     fn send_child_task(&self, parent: &str, slug: &str, task: &str) -> Result<usize, String> {
