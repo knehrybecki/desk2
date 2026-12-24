@@ -363,6 +363,12 @@ pub struct Under {
     pub press: bool,
 }
 
+/// The element that the click presses, rather than a text or picture on it.
+pub fn takes_press(under: &Under) -> bool {
+    let role = under.role.as_str();
+    PRESSED.contains(&role) || (under.press && !matches!(role, "AXStaticText" | "AXImage" | "AXWindow" | "AXApplication"))
+}
+
 /// A click of an agent at a place. `chain`: what is there, the deepest first; `around`: as in `of_button`.
 pub fn risk_under(chain: &[Under], around: Option<&[String]>) -> Option<Kind> {
     let words = |under: &Under| any_risk(under.names.iter().map(String::as_str));
@@ -372,7 +378,7 @@ pub fn risk_under(chain: &[Under], around: Option<&[String]>) -> Option<Kind> {
         if FIELDS.contains(&role) {
             return None;
         }
-        if PRESSED.contains(&role) || (under.press && !matches!(role, "AXStaticText" | "AXImage" | "AXWindow" | "AXApplication")) {
+        if takes_press(under) {
             return of_button(&under.names, around);
         }
     }
@@ -398,10 +404,14 @@ pub struct Focused {
     pub default_button: Option<Vec<String>>,
     /// The texts of the window; None when they were not all read.
     pub around: Option<Vec<String>>,
+    /// Return here only looks something up or starts a new line.
+    pub plain_return: bool,
 }
 
 /// A field whose Return sends what is in it.
 const COMPOSER: &[&str] = &["wiadomo", "message", "napisz", "odpowi", "reply", "komentarz", "comment", "czat", "chat"];
+/// How the name of a field starts when its Return only looks something up.
+const SEARCH: &[&str] = &["szukaj", "wyszukaj", "search", "pasek adresu", "adres i pasek", "address and search"];
 
 /// A key of an agent. `key`: its name without the modifiers, lowercase.
 pub fn risk_key(key: &str, cmd: bool, shift: bool, focused: Option<&Focused>) -> Option<Kind> {
@@ -434,7 +444,13 @@ pub fn risk_key(key: &str, cmd: bool, shift: bool, focused: Option<&Focused>) ->
     if composer {
         return Some(Kind::Send);
     }
-    focused.default_button.as_ref().and_then(|names| of_button(names, around))
+    // Without a button that Return is known to press, nobody can tell what it
+    // does: it submits forms and runs commands.
+    let searches = focused.field && focused.names.iter().any(|name| SEARCH.iter().any(|start| norm(name).starts_with(start)));
+    match &focused.default_button {
+        Some(names) => of_button(names, around),
+        None => (!focused.plain_return && !searches).then_some(Kind::Unnamed),
+    }
 }
 
 /// A text of an agent: a new line in it presses Return, a space presses the
@@ -782,6 +798,12 @@ mod tests {
         assert_eq!(risk_text("dwa słowa", None), Some(Kind::Unnamed));
         assert_eq!(risk_text("słowo", None), None);
         let key = |k: &str, focused| risk_key(k, false, false, focused);
+        let enter = |focused: Focused| risk_key("return", false, false, Some(&focused));
+        assert_eq!(enter(field("Aa")), Some(Kind::Unnamed), "a chat or a form nobody named");
+        assert_eq!(enter(field("Adres dostawy")), Some(Kind::Unnamed), "Return submits the form");
+        assert_eq!(enter(field("Adres i pasek wyszukiwania")), None);
+        assert_eq!(enter(Focused { plain_return: true, ..field("") }), None, "a new line in a note");
+        assert_eq!(risk_text("ls\n", Some(&field(""))), Some(Kind::Unnamed), "a terminal runs the line");
         assert_eq!(key("return", Some(&message)), Some(Kind::Send));
         assert_eq!(key("return", Some(&search)), None);
         assert_eq!(key("return", Some(&dialog)), Some(Kind::Delete));

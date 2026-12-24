@@ -133,7 +133,11 @@ mod desk {
                 let (pid, at) = input::receiver_of(app, *x, *y)?;
                 risk::click(pid, at)
             }
-            _ => risk::typed(apps::front().ok_or("No frontmost application")?.pid, act)?,
+            _ => {
+                let front = apps::front().ok_or("No frontmost application")?;
+                let name = front.path.file_stem().and_then(|name| name.to_str()).unwrap_or_default();
+                risk::typed(front.pid, name, act)?
+            }
         };
         app.state::<crate::lock::Lock>().still_unlocked(epoch)?;
         Ok(found)

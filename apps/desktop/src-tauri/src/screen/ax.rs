@@ -103,14 +103,27 @@ impl Node {
         found.and_then(Self::from)
     }
     pub(super) fn get(&self, key: &str) -> Option<CFType> {
+        self.read(key).ok().flatten()
+    }
+    /// An attribute the element does not have is Ok(None); an application that
+    /// did not answer is an error, and nothing may be concluded from it.
+    pub(super) fn read(&self, key: &str) -> Result<Option<CFType>, i32> {
+        const UNSUPPORTED: i32 = -25205;
+        const NOT_IMPLEMENTED: i32 = -25208;
+        const NO_VALUE: i32 = -25212;
         let mut out = ptr::null();
+        // SAFETY: Copy returns an owned value or an error code.
         unsafe {
             let code = AXUIElementCopyAttributeValue(
                 self.0.as_CFTypeRef(),
                 CFString::new(key).as_concrete_TypeRef(),
                 &mut out,
             );
-            (code == 0 && !out.is_null()).then(|| CFType::wrap_under_create_rule(out))
+            match code {
+                0 => Ok((!out.is_null()).then(|| CFType::wrap_under_create_rule(out))),
+                UNSUPPORTED | NOT_IMPLEMENTED | NO_VALUE => Ok(None),
+                _ => Err(code),
+            }
         }
     }
     pub(super) fn attributes(&self, keys: &CFArray<CFString>) -> Option<CFArray<CFType>> {

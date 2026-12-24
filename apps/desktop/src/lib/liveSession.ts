@@ -36,8 +36,10 @@ export interface LiveConsent {
 /** Why a step is asked about whatever the person has chosen (`judge::Kind` in the core). */
 export interface LiveRisk {
   kind: "send" | "publish" | "buy" | "delete" | "other" | "unnamed";
-  /** The name of what it presses; empty when nobody can tell. */
+  /** The name the program gives what it presses; empty when it gives none. */
   label: string;
+  /** What the window says that made a plain "OK" risky. */
+  about?: string;
 }
 
 /** Whether Esc Esc is watched: not at all, while Desk waits for a task, or while it works on one. */

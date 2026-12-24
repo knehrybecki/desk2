@@ -53,12 +53,32 @@ const RISK_REASON: Record<LiveRisk["kind"], string> = {
   unnamed: "Program nie podaje, do czego służy.",
 };
 
-/** The question about a press that Desk asks about in every mode. */
-export function riskQuestion(risk: LiveRisk, name: string, window: string, tr: Tr): Pick<BarView, "text" | "detail" | "yes" | "no" | "once"> {
-  const label = risk.label || name;
+/** What comes of the press: what the window says about it, then why Desk asks. */
+const riskLines = (risk: LiveRisk, tr: Tr) => [risk.about && tr("Program pisze: „{x}”", { x: risk.about }), tr(RISK_REASON[risk.kind])];
+
+/**
+ * The question about a press that Desk asks about in every mode. The button is
+ * named as the program names it: an agent's own words would let it call "OK"
+ * under "delete everything" whatever it likes, so they only stand marked as its own.
+ */
+export function riskQuestion(
+  risk: LiveRisk,
+  window: string,
+  tr: Tr,
+  click: { double?: boolean; right?: boolean; why?: string } = {},
+): Pick<BarView, "text" | "detail" | "yes" | "no" | "once"> {
+  const x = risk.label;
+  const text = !x
+    ? tr("Kliknąć przycisk bez nazwy?")
+    : click.double
+      ? tr("Kliknąć dwa razy „{x}”?", { x })
+      : click.right
+        ? tr("Kliknąć prawym przyciskiem „{x}”?", { x })
+        : tr("Kliknąć „{x}”?", { x });
+  const claimed = !x && click.why ? tr("Claude opisuje to jako „{x}”", { x: click.why }) : "";
   return {
-    text: risk.kind === "unnamed" || !label ? tr("Kliknąć przycisk bez nazwy?") : tr("Kliknąć „{x}”?", { x: label }),
-    detail: [window && tr("Okno „{x}”", { x: window }), tr(RISK_REASON[risk.kind])].filter(Boolean).join("\n"),
+    text,
+    detail: [window && tr("Okno „{x}”", { x: window }), claimed, ...riskLines(risk, tr)].filter(Boolean).join("\n"),
     yes: tr("Kliknij"),
     no: tr("Nie klikaj"),
     once: true,
@@ -221,9 +241,11 @@ export function barView(s: BarState, tr: Tr): BarView {
     const { action, target, frame, risk } = live.consent;
     const window = target?.window ?? "";
     let asked: Partial<BarView> = question(action, window, tr);
-    if (risk && action.type === "click") asked = riskQuestion(risk, action.why, window, tr);
+    if (risk && action.type === "click") {
+      asked = riskQuestion(risk, window, tr, { double: action.double, right: action.button === "right", why: action.why });
+    }
     // A key or a text keeps its question, with what comes of it below.
-    else if (risk) asked = { ...asked, detail: [asked.detail, tr(RISK_REASON[risk.kind])].filter(Boolean).join("\n"), once: true };
+    else if (risk) asked = { ...asked, detail: [asked.detail, ...riskLines(risk, tr)].filter(Boolean).join("\n"), once: true };
     return show("consent", { ...asked, frame, app: target?.app ?? "" });
   }
   if (live.phase === "paused") return show("paused");
