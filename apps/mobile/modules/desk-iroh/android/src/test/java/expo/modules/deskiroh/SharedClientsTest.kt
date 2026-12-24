@@ -80,6 +80,8 @@ class SharedClientsTest {
       override fun show(notice: Notice) = allowed.also { if (it) seen += notice.id }
       override fun hide(group: String) {}
       override fun state(loop: NoticeLoop, state: LinkState) {}
+      override fun told(shows: Boolean) {}
+      override fun done(loop: NoticeLoop) {}
       override fun stayAwake(loop: NoticeLoop, on: Boolean) {}
       override fun wakeLater(delay: Long) {}
     }

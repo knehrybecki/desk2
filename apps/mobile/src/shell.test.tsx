@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { words } from './desk/words';
 import { PRIVACY_POLICY } from './privacyPolicy';
 import { createRuntime, findProps, flush, type Runtime } from './testing/hookRuntime';
 
@@ -10,6 +11,7 @@ const env = vi.hoisted(() => ({
   },
   permission: 'granted' as 'granted' | 'ask' | 'blocked',
   settingsOpened: 0,
+  os: 'ios',
   store: new Map<string, string>(),
   failSubstr: null as string | null,
   botNotifs: [] as Array<[string, string]>,
@@ -28,7 +30,7 @@ vi.mock('./pushServer', () => ({ allowSending: async () => ({ key: null, registe
 vi.mock('./callAlerts', () => ({ startCallAlert: () => () => {} }));
 vi.mock('react', async () => (await import('./testing/hookRuntime')).reactMock);
 vi.mock('react-native', () => ({
-  Platform: { OS: 'ios', select: (o: any) => o.ios },
+  Platform: { get OS() { return env.os; }, select: (o: any) => o[env.os] },
   Settings: { get: () => undefined },
   StyleSheet: { create: (a: unknown) => a },
   View: 'VIEW',
@@ -86,7 +88,7 @@ vi.mock('./desk/CallScreen',() => names('CallScreen'));
 vi.mock('./desk/ComputerScreens', () => ({ ...names('ComputerScreen', 'AsleepScreen', 'RemoteScreen'), computerState: () => 'state' }));
 vi.mock('./desk/FileScreens', () => names('FilesScreen', 'ChangesScreen', 'ReviewScreen'));
 vi.mock('./desk/Inbox', () => names('Bell', 'InboxScreen', 'NoticeSwitches'));
-vi.mock('./desk/Home',() => names('HomeScreen', 'Offline', 'SearchScreen'));
+vi.mock('./desk/Home',() => names('HomeScreen', 'Offline', 'SearchScreen', 'StoppedCard'));
 vi.mock('./desk/ListScreens', () => names('BotsScreen', 'UsageScreen', 'Tabs'));
 vi.mock('./desk/Mockups', () => names('MockupsScreen', 'MockupScreen', 'MockupRow'));
 vi.mock('./desk/MoreScreens', () => names('MoreScreen', 'NotificationsScreen', 'SettingsScreen', 'RemoteAccessScreen'));
@@ -164,6 +166,7 @@ async function shell(change: Partial<World> = {}, props: Record<string, unknown>
       };
       return JSON.stringify(await answers[r.type]());
     },
+    ...(props.native as object | undefined),
   };
   const transport = new IrohTransport(native as any, 'key', 'host' in props ? null : { node: 'fixture', relay: null, addrs: [] });
   const all = {
@@ -192,6 +195,7 @@ beforeEach(() => {
   env.app.currentState = 'active';
   env.permission = 'granted';
   env.settingsOpened = 0;
+  env.os = 'ios';
   env.store.clear();
   env.failSubstr = null;
   env.botNotifs.length = 0;
@@ -201,6 +205,79 @@ beforeEach(() => {
   rt = createRuntime();
 });
 afterEach(() => { rt.unmount(); vi.useRealTimers(); });
+
+describe('"Stop" in the notification of Android', () => {
+  /** The service as the app sees it: a stop holds until `clearStop`. */
+  async function phone() {
+    env.os = 'android';
+    const service = { stopped: true };
+    const startKeepAlive = vi.fn(async (..._: unknown[]) => !service.stopped);
+    const app = await shell({}, { native: { startKeepAlive, clearNotices: async () => {}, setOpenChat: () => {}, noticesStopped: () => service.stopped, clearStop: () => { service.stopped = false; } } });
+    return { ...app, service, card: () => app.get('HomeScreen').stopped?.props, heard: () => startKeepAlive.mock.calls.at(-1)![4], calls: startKeepAlive.mock };
+  }
+  const w = words('en');
+
+  it('survives the opening of the app, and the card brings the notifications back', async () => {
+    const { card, service, calls, settle, get } = await phone();
+    expect(service.stopped).toBe(true);
+    expect(env.store.get('desk2.notices')).toBe('on');
+    const before = calls.calls.length;
+    card().onResume();
+    await settle();
+    expect(service.stopped).toBe(false);
+    expect(calls.calls.length).toBeGreaterThan(before);
+    expect(card()).toBeUndefined();
+    expect(get('Toast').message).toBe(w.resumedNotices);
+  });
+  it('left off, the card goes and the service hears it', async () => {
+    const { card, service, heard, settle, more, get } = await phone();
+    card().onLeave();
+    await settle();
+    expect([service.stopped, env.store.get('desk2.notices'), heard()]).toEqual([false, 'off', false]);
+    expect(card()).toBeUndefined();
+    await more('settings');
+    expect(get('SettingsScreen')).toMatchObject({ notices: false, noticesNote: w.noticesAreOff });
+  });
+  it('shows as off in Options, and the switch there resumes', async () => {
+    const { service, settle, more, get } = await phone();
+    await more('settings');
+    expect(get('SettingsScreen')).toMatchObject({ notices: false, noticesNote: w.noticesStopped });
+    get('SettingsScreen').onNotices();
+    await settle();
+    expect(service.stopped).toBe(false);
+    expect(get('SettingsScreen')).toMatchObject({ notices: true, noticesNote: undefined });
+  });
+  it('a final refusal shows in Options at once, without leaving the app', async () => {
+    env.store.set('desk2.notices', 'off');
+    env.permission = 'ask';
+    const { more, get, settle, service } = await phone();
+    service.stopped = false;
+    await more('settings');
+    get('SettingsScreen').onNotices();
+    await settle();
+    env.permission = 'blocked';
+    env.alerts.at(-1)[2][1].onPress();
+    await settle();
+    expect(get('SettingsScreen')).toMatchObject({ notices: false, noticesNote: w.noticesBlockedNote });
+    expect(get('SettingsScreen').onAllowNotices).toBeTypeOf('function');
+  });
+  it('blocked by the phone, Options lead to its settings', async () => {
+    env.store.set('desk2.notices', 'off');
+    env.permission = 'blocked';
+    const { more, get, settle, service } = await phone();
+    await more('settings');
+    expect(get('SettingsScreen').noticesNote).toBe(w.noticesBlockedNote);
+    get('SettingsScreen').onAllowNotices();
+    env.app.go('background');
+    await settle();
+    env.permission = 'granted';
+    service.stopped = false;
+    env.app.go('active');
+    await settle();
+    expect(env.settingsOpened).toBe(1);
+    expect(get('SettingsScreen')).toMatchObject({ notices: true, onAllowNotices: undefined });
+  });
+});
 
 describe('what waits for the user', () => {
   it('receives and acknowledges bot replies without the right to approve', async () => {

@@ -21,12 +21,16 @@ export interface DeskIrohNative {
   /**
    * Android only: a service that keeps the connection in the background and shows notices from Desk
    * by itself. It stays after the app is closed, and works again after a restart of the phone.
+   * It runs only with `notices` on and allowed by the phone; false when it was not started.
    */
   startKeepAlive?(secretKeyHex: string, node: string, relay: string | null, addrs: string[], notices: boolean, english: boolean): Promise<boolean>;
   /** Android only: removes the shown notices; the user is in the app now. */
   clearNotices?(): Promise<void>;
   /** Android only: the conversation on the screen, which needs no notice of its own. */
   setOpenChat?(chat: string | null): void;
+  /** Android only: "Stop" was tapped in the notification, so `startKeepAlive` starts nothing until `clearStop`. */
+  noticesStopped?(): boolean;
+  clearStop?(): void;
   /** Android only: stops the P2P background keep-alive service. */
   stopKeepAlive?(): Promise<void>;
 }

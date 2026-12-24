@@ -11,6 +11,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Phone: a conversation has a new layout. Answers stand without frames, with coloured code, tables and links. One card at the bottom says what the agent does now, with Stop always at hand; a request, a question or a used up limit takes its place. The message field is simple, the rest is under "+". A tap on the line above an answer shows its steps and changes.
 
 ### Added
+- Phone, Android: the ongoing notification has a "Stop" button. Desk then does not run in the background, also after a restart of the phone, until you resume it from the notification, on Start or in Options. With notifications turned off, or blocked by the phone, it does not run in the background at all.
 - A conversation in the list of Rozmowy, saved ones too, shows what it is doing as a session does: working, waiting for your answer or your yes, stopped by an error, or finished with an answer you have not read.
 - Phone, with this Desk on the computer: the plan of the agent and its sub-agents, steps that failed, line numbers in changes, what each ready answer means, the end of what a command wrote, and pictures that an answer shows, to enlarge, save or send on. A picture needs the phone's right to files and comes only from the folders of your projects. The iPhone asks for permission when you save the first picture.
 - Phone: while an answer is being written, only what is new travels from the computer, not the whole conversation each time.

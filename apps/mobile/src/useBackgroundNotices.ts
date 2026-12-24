@@ -6,9 +6,10 @@ import type { IrohTransport } from './irohTransport';
  * Android: React Native stops the timers of the app when it leaves the screen, so a service in Kotlin
  * keeps the connection and shows the notices. This gives it the computer and the switch, and calls it
  * again at every return to the app: the permission may have changed in the settings of the phone.
- * `on` is null until the switch has been read. `chat` is the conversation on the screen.
+ * `on` is null until the switch has been read. `chat` is the conversation on the screen. `stopped`: the
+ * service refuses to run after "Stop" in its notification, and is called again when that is over.
  */
-export function useBackgroundNotices(transport: IrohTransport, on: boolean | null, language: 'pl' | 'en', chat: string | null): void {
+export function useBackgroundNotices(transport: IrohTransport, on: boolean | null, language: 'pl' | 'en', chat: string | null, stopped = false): void {
   const node = transport.host?.node ?? null;
   useEffect(() => {
     if (Platform.OS !== 'android') return;
@@ -30,5 +31,5 @@ export function useBackgroundNotices(transport: IrohTransport, on: boolean | nul
     start();
     const listener = AppState.addEventListener('change', (next) => { if (next === 'active') start(); });
     return () => listener.remove();
-  }, [transport, node, on, language]);
+  }, [transport, node, on, language, stopped]);
 }

@@ -3,11 +3,11 @@ import { describe, expect, it, vi } from 'vitest';
 const env = vi.hoisted(() => {
   const listeners = new Set<(s: string) => void>();
   return {
-    os: 'android', now: 'active', effects: [] as (() => void | (() => void))[], listeners,
+    os: 'android', now: 'active', effects: [] as (() => void | (() => void))[], deps: [] as unknown[][], listeners,
     change(s: string) { env.now = s; for (const f of [...listeners]) f(s); },
   };
 });
-vi.mock('react', () => ({ useEffect: (run: () => void) => env.effects.push(run) }));
+vi.mock('react', () => ({ useEffect: (run: () => void, deps: unknown[]) => { env.effects.push(run); env.deps.push(deps); } }));
 vi.mock('react-native', () => ({
   Platform: { get OS() { return env.os; } },
   AppState: { get currentState() { return env.now; }, addEventListener: (_: string, f: (s: string) => void) => { env.listeners.add(f); return { remove: () => { env.listeners.delete(f); } }; } },
@@ -62,6 +62,16 @@ describe('useBackgroundNotices', () => {
     env.now = 'background';
     expect(run(true).setOpenChat.mock.calls).toEqual([[null]]);
     env.now = 'active';
+  });
+  // The service itself refuses until then, so the switch it hears about stays as the user set it.
+  it('calls the service again once a stop from its notification is over', () => {
+    const native = { startKeepAlive: vi.fn(async () => true), clearNotices: vi.fn(async () => {}), setOpenChat: vi.fn() };
+    const transport = new IrohTransport(native as unknown as IrohNative, 'key', host);
+    env.deps = [];
+    useBackgroundNotices(transport, true, 'en', null, true);
+    useBackgroundNotices(transport, true, 'en', null, false);
+    expect(env.deps[1]).not.toEqual(env.deps[3]);
+    expect(env.deps[0]).toEqual(env.deps[2]);
   });
   it('tells the service that notifications are off, and nothing before the switch is known', () => {
     expect(run(false).startKeepAlive).toHaveBeenCalledWith('key', 'home', null, ['10.0.0.1:1'], false, true);

@@ -75,6 +75,9 @@ describe('mobile distribution contracts', () => {
     expect(service).toContain('IMPORTANCE_LOW');
     expect(service).toContain('ACTION_STOP');
     expect(service).toContain('START_STICKY');
+    // Google Play: the user can stop it, and after a restart of the phone it asks the same rule.
+    expect(service).toContain('.addAction(button(inAppLanguage("Zatrzymaj", "Stop"), ACTION_PAUSE))');
+    expect(read('apps/mobile/modules/desk-iroh/android/src/main/java/expo/modules/deskiroh/DeskWakeReceiver.kt')).toContain('if (DeskKeepAliveService.mayRun(context))');
     // Notices come without JavaScript, also with the screen off and after a restart of the phone.
     for (const text of ['WAKE_LOCK', 'RECEIVE_BOOT_COMPLETED', 'DeskWakeReceiver', 'MY_PACKAGE_REPLACED']) expect(manifest).toContain(text);
     expect(read('apps/mobile/src/approvalNotifications.ts')).toContain("APPROVAL_NOTIFICATION_CHANNEL = 'approval_requests'");

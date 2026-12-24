@@ -2,7 +2,7 @@ import type { ChangeApplies, Notice as InboxNotice, NoticeAct, PhoneBot, PhoneBo
 import * as Clipboard from 'expo-clipboard';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BackHandler, Dimensions, Linking, PixelRatio, View } from 'react-native';
+import { BackHandler, Dimensions, Linking, PixelRatio, Platform, View } from 'react-native';
 import { SafeAreaProvider, initialWindowMetrics } from 'react-native-safe-area-context';
 import { authenticateForApprovalAction, configureApprovalNotificationHandler } from './src/approvalNotificationService';
 import { Toast } from './src/components/Toast';
@@ -14,7 +14,7 @@ import { joined, limitOf, quoteOf, withQuote, type Trace } from './src/desk/chat
 import { ChatScreen } from './src/desk/ChatScreen';
 import { OptionsSheet, WhenSheet } from './src/desk/ChatSheets';
 import { Composer, QueueRow } from './src/desk/Composer';
-import { HomeScreen, Offline, SearchScreen } from './src/desk/Home';
+import { HomeScreen, Offline, SearchScreen, StoppedCard } from './src/desk/Home';
 import { Bell, InboxScreen, NoticeSwitches, type Say } from './src/desk/Inbox';
 import { afterAct, bellOf, muteActs, newsIn, newsOf, partsOf } from './src/desk/inboxLogic';
 import { inboxWords } from './src/desk/inboxWords';
@@ -55,6 +55,7 @@ import { useDictation } from './src/useDictation';
 import { useLiveCall } from './src/useLiveCall';
 import { useApplePush } from './src/useApplePush';
 import { useBackgroundNotices } from './src/useBackgroundNotices';
+import { useStoppedNotices } from './src/useStoppedNotices';
 import { useNtfy } from './src/useNtfy';
 
 configureApprovalNotificationHandler();
@@ -252,7 +253,14 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   // Null until the switch has been read: neither the iPhone nor the Android service may guess it.
   const noticesOn = approvals.known ? approvals.enabled : null;
   const applePush = useApplePush(transport, noticesOn, locale === 'en' ? 'en' : 'pl');
-  useBackgroundNotices(transport, noticesOn, locale === 'en' ? 'en' : 'pl', slug);
+  const { stopped: noticesStopped, clear: clearStop } = useStoppedNotices(transport);
+  useBackgroundNotices(transport, noticesOn, locale === 'en' ? 'en' : 'pl', slug, noticesStopped);
+  /** After "Stop" in the notification; the switch itself has not changed. */
+  const resumeNotices = () => {
+    clearStop();
+    if (approvals.enabled) notify(w.resumedNotices); else void approvals.setNotices(true);
+  };
+  const leaveNoticesOff = () => { void approvals.setNotices(false).then(() => { clearStop(); notify(w.leftOff); }); };
   const active = approvals.active && !!node;
   const current = sessions?.find((s) => s.slug === slug) ?? null;
   const chat = slug ? chats[slug] ?? null : null;
@@ -1011,7 +1019,9 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
       );
       case 'settings': return (
         <SettingsScreen
-          w={w} locale={locale} onLocale={setLocale} look={look} onTheme={() => setSheet({ k: 'theme' })} notices={approvals.enabled} onNotices={() => { void approvals.setNotices(!approvals.enabled); }} ntfy={applePush ? null : ntfy} computer={name}
+          w={w} locale={locale} onLocale={setLocale} look={look} onTheme={() => setSheet({ k: 'theme' })} notices={approvals.enabled && !noticesStopped} onNotices={() => { if (noticesStopped) resumeNotices(); else void approvals.setNotices(!approvals.enabled); }}
+          noticesNote={Platform.OS !== 'android' || !approvals.known ? undefined : approvals.blocked ? w.noticesBlockedNote : noticesStopped ? w.noticesStopped : approvals.enabled ? undefined : w.noticesAreOff}
+          onAllowNotices={Platform.OS === 'android' && approvals.blocked ? approvals.allowInPhone : undefined} ntfy={applePush ? null : ntfy} computer={name}
           onRemote={() => open({ k: 'access' })} onPolicy={openPolicy} onBack={back}
           noticeOptions={inbox && !inbox.locked ? <NoticeSwitches i={i} off={inbox.off} disabled={!on || !approvals.enabled} onChange={(what, tell) => { void attempt(() => tellInbox({ act: 'phone', what, on: tell })); }} /> : undefined}
         />
@@ -1081,6 +1091,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
       );
       default: return (
         <HomeScreen
+          stopped={noticesStopped && !approvals.blocked ? <StoppedCard w={w} onResume={resumeNotices} onLeave={leaveNoticesOff} /> : undefined}
           bell={noInbox ? undefined : <Bell i={i} inbox={inbox ?? NO_INBOX} onPress={() => go('notifications')} />}
           listed={on && !waiting.length ? asking : 0} onList={() => go('notifications')}
           w={w} locale={locale} now={now} greeting={greeting(new Date(now), overview?.owner ?? '', w)} online={on} loading={sessions === null} message={homeError ?? silent} banner={banner}
