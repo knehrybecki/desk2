@@ -23,6 +23,8 @@ main{position:relative;display:grid;min-height:100svh;overflow:hidden}
 .get{display:inline-flex;align-items:center;min-height:62px;margin-top:34px;padding:0 34px;border-radius:16px;background:var(--slab);color:var(--ink);font-weight:600;font-size:20px;letter-spacing:-.01em;text-decoration:none}
 .get[href]:hover{background:#fff}
 .get.wait{background:#222833;color:var(--fg)}
+/* What an Android phone reads under its button. */
+#test{margin-top:8px}
 .more{margin-top:8px}
 .more a{display:inline-flex;align-items:center;min-height:44px;padding:0 10px}
 .note{max-width:34em;color:var(--muted);font-size:15px}
@@ -146,3 +148,8 @@ dialog li div span,.soon{color:var(--muted);font-size:15px}
 .soon{white-space:nowrap}
 dialog li a{display:inline-flex;align-items:center;min-height:44px;padding:0 16px;border-radius:12px;background:#2A3140;font-weight:600;font-size:15px;text-decoration:none;white-space:nowrap}
 dialog li a:hover{background:#384154}
+/* The phones' rows: what happens after joining stands under the button, on its own line. */
+dialog li:is([data-system=android],[data-system=ios]){flex-wrap:wrap;row-gap:8px}
+/* The name gives way, so the button stays on the right as in the other rows. */
+dialog li:is([data-system=android],[data-system=ios])>div:first-child{flex:1}
+dialog li>.note{width:100%;text-align:right}
