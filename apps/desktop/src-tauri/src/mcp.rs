@@ -1978,9 +1978,16 @@ impl McpEngine {
     /// Binding synchronously in setup ensures the port is known before any
     /// autostart session launches.
     pub fn bind_loopback(&self) -> Result<(StdTcpListener, u16), String> {
+        self.bind_loopback_with(|| StdTcpListener::bind("127.0.0.1:0"))
+    }
+
+    fn bind_loopback_with(
+        &self,
+        fresh: impl FnOnce() -> std::io::Result<StdTcpListener>,
+    ) -> Result<(StdTcpListener, u16), String> {
         let listener = match self.bind_known_port() {
             Some(listener) => listener,
-            None => StdTcpListener::bind("127.0.0.1:0").map_err(|e| format!("mcp bind failed: {e}"))?,
+            None => fresh().map_err(|e| format!("mcp bind failed: {e}"))?,
         };
         let addr: SocketAddr = listener
             .local_addr()
@@ -5217,7 +5224,7 @@ mod tests {
     ) -> (u16, String) {
         use std::io::{Read, Write};
         let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
-        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(15))).unwrap();
         let auth_line = auth
             .map(|a| format!("Authorization: {a}\r\n"))
             .unwrap_or_default();
@@ -5313,7 +5320,7 @@ mod tests {
         let eng = engine.clone();
         let who = decided_by.to_string();
         std::thread::spawn(move || {
-            for _ in 0..200 {
+            for _ in 0..1000 {
                 if let Some(p) = eng.pending_approvals().into_iter().next() {
                     eng.answer_approval(&p.id, allow, &who).unwrap();
                     return p;
@@ -6348,6 +6355,22 @@ mod tests {
 
     const LIST_TOOLS: &str = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}"#;
 
+    /// Pick a free loopback port outside OS ephemeral ranges (macOS 49152..65535, Linux 32768..60999)
+    /// so sibling tests binding `127.0.0.1:0` cannot steal it across a restart.
+    fn bind_restart_test_port() -> std::io::Result<StdTcpListener> {
+        use std::sync::atomic::AtomicU16;
+        static NEXT: AtomicU16 = AtomicU16::new(0);
+        let base = 20_000 + ((std::process::id() as u16).wrapping_mul(137) % 10_000);
+        for _ in 0..200 {
+            let offset = NEXT.fetch_add(1, Ordering::Relaxed) % 12_000;
+            let port = 20_000 + ((base - 20_000 + offset) % 12_000);
+            if let Ok(listener) = StdTcpListener::bind(("127.0.0.1", port)) {
+                return Ok(listener);
+            }
+        }
+        StdTcpListener::bind("127.0.0.1:0")
+    }
+
     /// One start of Desk over the same data folder.
     fn start_desk(rt: &tokio::runtime::Runtime, tmp: &Path) -> (Arc<McpEngine>, PathBuf, tokio::task::JoinHandle<()>) {
         let (mut engine, _, home) = setup_engine(tmp, 50, Duration::from_secs(5));
@@ -6355,7 +6378,7 @@ mod tests {
         // What Desk remembers of its terminals is the same everywhere, and these tests are about that.
         if cfg!(not(unix)) { Arc::get_mut(&mut engine).unwrap().own_connection = |_, _| true; }
         engine.cleanup_stale_files();
-        let (listener, _) = engine.bind_loopback().unwrap();
+        let (listener, _) = engine.bind_loopback_with(bind_restart_test_port).unwrap();
         let srv = engine.clone();
         let server = rt.spawn(async move { let _ = srv.serve(listener).await; });
         // serve() learns how to stop only once it runs.
@@ -6366,7 +6389,6 @@ mod tests {
     /// The answer an agent gets at the address and with the token it was started with.
     fn asks(reg: &SessionRegistration) -> u16 {
         let port: u16 = env_val(reg, "DESK_MCP_URL").trim_end_matches("/mcp").rsplit(':').next().unwrap().parse().unwrap();
-        if std::net::TcpStream::connect(("127.0.0.1", port)).is_err() { return 0; }
         http_post(port, &format!("127.0.0.1:{port}"), Some(env_val(reg, "DESK_MCP_AUTH")), LIST_TOOLS).0
     }
 
@@ -6434,14 +6456,23 @@ mod tests {
         assert_eq!([&dead, &left, &replaced, &new].map(asks), [401, 401, 401, 200]);
         assert!(!left.claude_config.as_ref().unwrap().exists());
         // Turned off in Options: nothing comes back when it is turned on again.
+        let old_port = desk.bound_port().unwrap();
         desk.set_config(false, 50);
         desk.set_config(true, 50);
         assert_eq!(asks(&new), 401);
         desk.shutdown();
         rt.block_on(server).unwrap();
-        let (desk, ..) = start_desk(&rt, tmp.path());
+        let (desk, _, server) = start_desk(&rt, tmp.path());
         assert_eq!(desk.status().active_sessions, 0);
-        assert_ne!(asks(&new), 200);
+        let fresh_port = desk.bound_port().unwrap();
+        assert_ne!(fresh_port, old_port);
+        assert!(desk.authenticate(Some(env_val(&new, "DESK_MCP_AUTH"))).is_none());
+        assert_eq!(
+            http_post(fresh_port, &format!("127.0.0.1:{fresh_port}"), Some(env_val(&new, "DESK_MCP_AUTH")), LIST_TOOLS).0,
+            401
+        );
+        desk.shutdown();
+        rt.block_on(server).unwrap();
     }
 
     /// Somebody else on this computer could have had the port, and with it the tokens, while Desk was away.
@@ -6515,6 +6546,7 @@ mod tests {
         Arc::get_mut(&mut desk).unwrap().port_pause = Duration::from_millis(1);
         let (_listener, new_port) = desk.bind_loopback().unwrap();
         assert_ne!(new_port, port);
+        drop(other);
         assert_eq!(desk.status().active_sessions, 0);
         assert!(!terminals_path(&desk.support_dir).exists());
         assert!(desk.authenticate(Some(env_val(&tile, "DESK_MCP_AUTH"))).is_none());
@@ -6893,7 +6925,7 @@ mod tests {
     #[test]
     fn denial_timeout_and_lock_prevent_execution() {
         let tmp = tempfile::tempdir().unwrap();
-        let (engine, host, home) = setup_engine(tmp.path(), 50, Duration::from_millis(120));
+        let (mut engine, host, home) = setup_engine(tmp.path(), 50, Duration::from_secs(5));
         let _ = engine.bind_loopback().unwrap();
         let proj = host.project_path();
         engine
@@ -6902,19 +6934,27 @@ mod tests {
         let session = engine.inner.lock().unwrap().sessions["s1"].clone();
 
         // Denied by owner
-        let deny_waiter = approve_next(&engine, "phone", false);
-        let err = engine
-            .call_tool_blocking(
-                &session,
+        let (tx, rx) = mpsc::channel();
+        *host.approval_signal.lock().unwrap() = Some(tx);
+        let eng = engine.clone();
+        let sess = session.clone();
+        let call = std::thread::spawn(move || {
+            eng.call_tool_blocking(
+                &sess,
                 "notify_owner",
                 &json!({ "title": "Hi", "body": "Nope" }),
             )
-            .unwrap_err();
-        deny_waiter.join().unwrap();
+        });
+        rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let pending = engine.pending_approvals().into_iter().next().expect("pending approval");
+        engine.answer_approval(&pending.id, false, "phone").unwrap();
+        let err = call.join().unwrap().unwrap_err();
         assert!(err.contains("denied"), "{err}");
         assert!(host.notifications.lock().unwrap().is_empty());
 
         // Timeout
+        *host.approval_signal.lock().unwrap() = None;
+        Arc::get_mut(&mut engine).unwrap().approval_timeout = Duration::from_millis(50);
         let err = engine
             .call_tool_blocking(
                 &session,
@@ -6926,23 +6966,25 @@ mod tests {
         assert!(host.notifications.lock().unwrap().is_empty());
 
         // Locked desk refuses approval answer
+        Arc::get_mut(&mut engine).unwrap().approval_timeout = Duration::from_secs(5);
         host.locked.store(true, Ordering::SeqCst);
+        let (tx, rx) = mpsc::channel();
+        *host.approval_signal.lock().unwrap() = Some(tx);
         let eng = engine.clone();
-        let lock_waiter = std::thread::spawn(move || {
-            for _ in 0..100 {
-                if let Some(p) = eng.pending_approvals().into_iter().next() {
-                    return eng.answer_approval(&p.id, true, "desktop");
-                }
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            panic!("expected pending approval");
+        let sess = session.clone();
+        let call = std::thread::spawn(move || {
+            eng.call_tool_blocking(
+                &sess,
+                "notify_owner",
+                &json!({ "title": "Hi", "body": "Locked" }),
+            )
         });
-        let _ = engine.call_tool_blocking(
-            &session,
-            "notify_owner",
-            &json!({ "title": "Hi", "body": "Locked" }),
-        );
-        assert!(lock_waiter.join().unwrap().is_err());
+        rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let pending = engine.pending_approvals().into_iter().next().expect("expected pending approval");
+        let lock_err = engine.answer_approval(&pending.id, true, "desktop").unwrap_err();
+        assert!(lock_err.contains("locked"), "{lock_err}");
+        engine.shutdown();
+        assert!(call.join().unwrap().is_err());
         assert!(host.notifications.lock().unwrap().is_empty());
 
         let decisions: Vec<ActionDecision> =

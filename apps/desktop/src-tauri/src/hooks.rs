@@ -1422,15 +1422,17 @@ mod tests {
             .arg("PermissionRequest")
             .env("DESK_SLUG", "s-stale")
             .env("DESK_STATE_DIR", &files.state_dir)
-            .env("DESK_HOOK_WAIT", "5")
+            .env("DESK_HOOK_WAIT", "30")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
         child.stdin.take().unwrap().write_all(br#"{"tool_name":"Bash","tool_input":{"command":"ls"}}"#).unwrap();
         let out = child.wait_with_output().unwrap();
+        assert!(out.status.success());
         assert!(out.stdout.is_empty());
-        assert!(started.elapsed() < std::time::Duration::from_secs(3), "did not wait for a dead Desk");
+        assert!(!pending_dir(&files.state_dir).exists(), "hook must not record a pending request for a dead Desk");
+        assert!(started.elapsed() < std::time::Duration::from_secs(20), "did not wait for a dead Desk");
     }
 
     #[test]

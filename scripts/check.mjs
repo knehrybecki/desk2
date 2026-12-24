@@ -204,9 +204,14 @@ function snapshot() {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "desk-check-"));
   try {
     const at = (what) => path.resolve(ROOT, git(["rev-parse", "--git-path", what]).trim());
-    fs.copyFileSync(at("index"), path.join(tmp, "index"));
+    const index = at("index");
+    const copy = path.join(tmp, "index");
+    fs.copyFileSync(index, copy);
+    // Preserve the real index mtime so git's racy-git check still re-hashes same-second edits.
+    const st = fs.statSync(index);
+    fs.utimesSync(copy, st.atime, st.mtime);
     fs.mkdirSync(path.join(tmp, "objects"));
-    const env = { GIT_INDEX_FILE: path.join(tmp, "index"), GIT_OBJECT_DIRECTORY: path.join(tmp, "objects"), GIT_ALTERNATE_OBJECT_DIRECTORIES: at("objects") };
+    const env = { GIT_INDEX_FILE: copy, GIT_OBJECT_DIRECTORY: path.join(tmp, "objects"), GIT_ALTERNATE_OBJECT_DIRECTORIES: at("objects") };
     git(["add", "-A"], env);
     return new Map(list(git(["ls-files", "-s", "-z"], env)).map((l) => { const [meta, file] = l.split("\t"); return [file, meta]; }));
   } finally {
