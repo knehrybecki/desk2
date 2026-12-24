@@ -74,6 +74,21 @@ describe('the conversation', () => {
     expect(chat({ turns, busy: true }, { ask: request }).labels()).not.toContain('Stop the agent');
   });
 
+  it('lets the cards above the field scroll, so a keyboard never pushes the field away', () => {
+    const { all } = chat({ turns: [turn({ ended: 0 })], busy: true }, { queue: 'the queue', composer: 'the field' });
+    const cards = all('ScrollView').filter((v) => [v.props.children].flat().includes('the queue'));
+    expect(cards.map((v) => v.props.style.flexShrink)).toEqual([1]);
+    expect([cards[0].props.children].flat()).not.toContain('the field');
+    expect(chat({ turns: [turn()] }, { composer: 'the field' }).all('ScrollView')).toHaveLength(1);
+  });
+
+  it('puts "Stop" under the text where very large letters would cut it', () => {
+    const columns = () => chat({ turns: [turn({ ended: 0 })], busy: true }).all('View').filter((v) => [v.props.style].flat().some((s) => s?.flexDirection === 'column')).length;
+    expect(columns()).toBe(0);
+    env.window = { width: 360, height: 640, fontScale: 1.6 };
+    expect(columns()).toBe(1);
+  });
+
   it('shows the plan and the sub-agents of the work after a tap', () => {
     const plan = [{ text: 'Find the total', status: 'done' as const }, { text: 'Check the tests', status: 'running' as const }, { text: 'Take a picture', status: 'pending' as const }];
     const helpers = [{ id: 'h', name: 'Explore', task: 'Reads the price list', status: 'running' as const }, { id: 'i', name: 'Explore', task: '', status: 'failed' as const }];

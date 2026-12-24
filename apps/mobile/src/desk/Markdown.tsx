@@ -150,12 +150,16 @@ function Picture({ w, alt, src, pictures }: { w: Words; alt: string; src: string
   if (uri) {
     return (
       <Pressable accessibilityRole="imagebutton" accessibilityLabel={name} accessibilityHint={web ? undefined : w.conv.enlarge} onPress={() => { if (web) Linking.openURL(src).catch(() => {}); else pictures?.onOpen({ jpeg, name }); }}>
-        <Image
-          source={{ uri }} resizeMode="contain" onError={() => { setUri(''); setError(web ? '' : w.conv.pictureBroken); }}
-          onLoad={({ nativeEvent: { source } }) => { if (source?.width && source.height) setShape(source.width / source.height); }}
-          // A long page would push everything else away: the whole of it is one tap further.
-          style={{ width: '100%', aspectRatio: Math.max(shape, 0.7), borderRadius: 16, backgroundColor: C.p1 }}
-        />
+        <View>
+          <Image
+            source={{ uri }} resizeMode="contain" onError={() => { setUri(''); setError(web ? '' : w.conv.pictureBroken); }}
+            onLoad={({ nativeEvent: { source } }) => { if (source?.width && source.height) setShape(source.width / source.height); }}
+            // A long page would push everything else away: the whole of it is one tap further.
+            style={{ width: '100%', aspectRatio: Math.max(shape, 0.7), borderRadius: 16, backgroundColor: C.p1 }}
+          />
+          {/* On a picture, not on the page: the same in both themes. */}
+          {web ? null : <View style={s.enlarge}><Icon d={ICON.full} size={20} color="#fff" /></View>}
+        </View>
         {alt ? <Txt size="xs" muted style={{ marginTop: 8 }}>{alt}</Txt> : null}
       </Pressable>
     );
@@ -182,5 +186,6 @@ const s = themed(() => StyleSheet.create({
   codeTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingLeft: 16, paddingRight: 4 },
   cell: { alignItems: 'flex-start', paddingVertical: 12, paddingRight: 16 },
   line: { borderTopWidth: 1, borderTopColor: C.p2 },
+  enlarge: { position: 'absolute', right: 8, bottom: 8, width: 32, height: 32, borderRadius: 16, backgroundColor: '#121214cc', alignItems: 'center', justifyContent: 'center' },
   picture: { minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: 16, paddingVertical: 8, paddingHorizontal: 16, borderRadius: 16, backgroundColor: C.p1 },
 }));

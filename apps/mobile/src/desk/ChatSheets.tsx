@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import type { PhoneOutput, PhoneQueueMode, PhoneTurn } from '@desk2/protocol';
 import { clock, numbered, stepRows, stepsOf, type Step } from './chatLogic';
@@ -66,6 +66,7 @@ type Output = PhoneOutput | { error: string } | null;
 /** What a command wrote, read from the computer when it is opened. */
 function Written({ w, read, onCopy }: { w: Words; read: () => Promise<PhoneOutput>; onCopy: (text: string) => Promise<boolean> }) {
   const [got, setGot] = useState<Output>(null);
+  const long = useRef<ComponentRef<typeof ScrollView>>(null);
   useEffect(() => {
     let here = true;
     read().then((out) => { if (here) setGot(out); }, (e: unknown) => { if (here) setGot({ error: e instanceof Error ? e.message : String(e) }); });
@@ -77,7 +78,8 @@ function Written({ w, read, onCopy }: { w: Words; read: () => Promise<PhoneOutpu
       {!got ? <Spinner size={20} color={C.accent} /> : 'error' in got ? <Txt size="sm" color={C.minusText}>{got.error}</Txt> : !text ? <Txt size="sm" muted>{w.conv.noOutput}</Txt> : (
         <>
           {got.cut ? <Txt size="xs" muted style={{ paddingBottom: 8 }}>{w.conv.outputCut}</Txt> : null}
-          <ScrollView nestedScrollEnabled style={{ maxHeight: 264, flexGrow: 0 }}>
+          {/* What went wrong stands at the end. */}
+          <ScrollView ref={long} nestedScrollEnabled onContentSizeChange={() => long.current?.scrollToEnd({ animated: false })} style={{ maxHeight: 264, flexGrow: 0 }}>
             <ScrollView horizontal nestedScrollEnabled showsHorizontalScrollIndicator={false}><Txt selectable mono size="sm" style={{ paddingRight: 16 }}>{text}</Txt></ScrollView>
           </ScrollView>
           <View style={{ alignSelf: 'flex-start', marginLeft: -12 }}><CopyAct icon label={w.conv.copyOutput} done={w.copied} text={text} onCopy={onCopy} /></View>

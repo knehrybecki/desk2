@@ -155,6 +155,8 @@ const BARS = 12;
 function Work({ w, turn, now, typing, onSteps, onStop }: { w: Words; turn?: PhoneTurn; now: number; typing: boolean; onSteps: () => void; onStop?: () => void }) {
   const { width, height, fontScale } = useWindowDimensions();
   const [wanted, setWanted] = useState(false);
+  // Very large letters on a small phone: "Stop" goes under the text, so the text is not cut.
+  const under = !typing && width < 256 * fontScale;
   const steps = turn ? stepsOf(turn).length : 0;
   const [plan, helpers] = [turn?.plan ?? [], turn?.helpers ?? []];
   const at = planStep(plan);
@@ -170,10 +172,10 @@ function Work({ w, turn, now, typing, onSteps, onStop }: { w: Words; turn?: Phon
   };
   return (
     <View style={s.work}>
-      <View style={s.workTop}>
+      <View style={[s.workTop, under && { flexDirection: 'column', alignItems: 'flex-start' }]}>
         <Pressable
           accessibilityRole={more || steps ? 'button' : 'text'} accessibilityLabel={[title, note, more ? w.conv.plan : steps ? w.conv.steps : ''].filter(Boolean).join(', ')} accessibilityState={more ? { expanded: open } : undefined}
-          disabled={!more && !steps} onPress={press} style={[s.workText, { flexBasis: 168 * fontScale }]}
+          disabled={!more && !steps} onPress={press} style={[s.workText, under ? { alignSelf: 'stretch' } : { flex: 1 }]}
         >
           <Spinner size={24} color={C.accent} />
           <View style={{ flex: 1, minWidth: 0 }}>
@@ -240,13 +242,15 @@ function useTyping(): boolean {
   return on;
 }
 
-export function ChatScreen({ w, locale, now, chat, made, ask, answering, terminalHint, onAnswer, onTerminal, onStarter, composer, reported, load, onReport, onCopy, onQuote, onStop, onRetry, onModel, onBack, onMenu, onTabs }: {
+export function ChatScreen({ w, locale, now, chat, made, ask, answering, terminalHint, onAnswer, onTerminal, onStarter, composer, queue, reported, load, onReport, onCopy, onQuote, onStop, onRetry, onModel, onBack, onMenu, onTabs }: {
   w: Words; locale: string; now: number; chat: ChatView; ask: Ask | null; answering: boolean; terminalHint: boolean;
   /** Missing where there is no computer to ask. */
   load?: OnDemand;
   /** Mockups of this conversation that wait for a decision, under the last answer. */
   made?: ReactNode;
   onAnswer: OnAnswer; onTerminal: () => void; composer: ReactNode;
+  /** What waits to be sent, above the field. */
+  queue?: ReactNode;
   /** One of the ready beginnings. */
   onStarter: (text: string) => void;
   /** Answers that were reported, by when they began. `model`: only known of the last one. */
@@ -330,10 +334,16 @@ export function ChatScreen({ w, locale, now, chat, made, ask, answering, termina
         </View>
         <View style={s.dock}>
           <Fade up height={24} style={{ bottom: '100%' }} />
-          {ask ? <AskCard key={ask.id} w={w} agent={chat.agent} ask={ask} busy={answering} onAnswer={onAnswer} /> : null}
-          {!ask && terminalHint ? <Kard d={ICON.terminal} tone="waiting" title={w.isWaiting} note={w.waitsInTerminal} footer={<Act kind="main" label={w.showTerminal} onPress={onTerminal} />} /> : null}
-          {working ? <Work w={w} turn={current} now={now} typing={typing} onSteps={() => { if (current) steps(current); }} onStop={onStop} /> : null}
-          {chat.limit && !working && !ask ? <LimitCard w={w} locale={locale} now={now} limit={chat.limit} onRetry={onRetry} onModel={onModel} /> : null}
+          {/* With the keyboard on a small phone these do not all fit: they scroll, and the field with "send" stays. */}
+          {ask || terminalHint || working || chat.limit || queue ? (
+            <ScrollView nestedScrollEnabled keyboardShouldPersistTaps="handled" style={s.cards} contentContainerStyle={{ gap: 8 }}>
+              {ask ? <AskCard key={ask.id} w={w} agent={chat.agent} ask={ask} busy={answering} onAnswer={onAnswer} /> : null}
+              {!ask && terminalHint ? <Kard d={ICON.terminal} tone="waiting" title={w.isWaiting} note={w.waitsInTerminal} footer={<Act kind="main" label={w.showTerminal} onPress={onTerminal} />} /> : null}
+              {working ? <Work w={w} turn={current} now={now} typing={typing} onSteps={() => { if (current) steps(current); }} onStop={onStop} /> : null}
+              {chat.limit && !working && !ask ? <LimitCard w={w} locale={locale} now={now} limit={chat.limit} onRetry={onRetry} onModel={onModel} /> : null}
+              {queue}
+            </ScrollView>
+          ) : null}
           {composer}
         </View>
       </Keyboard>
@@ -354,8 +364,9 @@ const s = themed(() => StyleSheet.create({
   peer: { gap: 8, padding: 16, borderRadius: 16, backgroundColor: C.p1 },
   acts: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', marginHorizontal: -12, marginBottom: -8 },
   work: { gap: 12, padding: 12, borderRadius: 28, backgroundColor: C.p1 },
-  workTop: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, paddingLeft: 4 },
-  workText: { flexGrow: 1, flexShrink: 1, minWidth: 0, minHeight: TOUCH, flexDirection: 'row', alignItems: 'center', gap: 12 },
+  workTop: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 4 },
+  workText: { minWidth: 0, minHeight: TOUCH, flexDirection: 'row', alignItems: 'center', gap: 12 },
   toEnd: { position: 'absolute', bottom: 16, alignSelf: 'center', zIndex: 2 },
-  dock: { gap: 8, paddingTop: 8, paddingHorizontal: 8, paddingBottom: 4 },
+  cards: { flexGrow: 0, flexShrink: 1, borderRadius: 28 },
+  dock: { flexShrink: 1, gap: 8, paddingTop: 8, paddingHorizontal: 8, paddingBottom: 4 },
 }));

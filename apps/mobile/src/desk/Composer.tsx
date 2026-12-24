@@ -1,4 +1,3 @@
-import type { ReactNode } from 'react';
 import { Image, Pressable, ScrollView, StyleSheet, TextInput, View, useWindowDimensions } from 'react-native';
 import type { PhoneQueued } from '@desk2/protocol';
 import { FONTS } from '../theme';
@@ -16,15 +15,13 @@ export interface Added {
 }
 
 /** What to add, the text, dictation and "send". Everything else is behind the plus. It grows when there is something to send. */
-export function Composer({ w, hint, draft, onDraft, files, onRemoveFile, quote, onDropQuote, onAdd, when, dictating, interim, onDictate, sending, onSend, queue }: {
+export function Composer({ w, hint, draft, onDraft, files, onRemoveFile, quote, onDropQuote, onAdd, when, dictating, interim, onDictate, sending, onSend }: {
   w: Words; hint: string; draft: string; onDraft: (text: string) => void; files: Added[]; onRemoveFile: (index: number) => void;
   /** A piece of an answer that goes with the message. */
   quote?: string; onDropQuote: () => void; onAdd: () => void;
   /** While the agent works: when it gets this message. */
   when?: { label: string; onPress: () => void };
   dictating: boolean; interim: string; onDictate: () => void; sending: boolean; onSend: () => void;
-  /** What waits to be sent, above the field. */
-  queue?: ReactNode;
 }) {
   const { width, fontScale } = useWindowDimensions();
   const text = dictating && interim ? `${draft} ${interim}`.trim() : draft;
@@ -43,55 +40,52 @@ export function Composer({ w, hint, draft, onDraft, files, onRemoveFile, quote, 
     </>
   );
   return (
-    <>
-      {queue}
-      <View style={[s.box, large && s.large]}>
-        {files.length || quote ? (
-          <View style={s.extras}>
-            {files.length ? (
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={quote ? s.few : { flexGrow: 1 }} contentContainerStyle={{ gap: 8 }}>
-                {files.map((f, i) => (
-                  <View key={`${f.name}${i}`} accessible={false} style={f.image ? s.photo : s.file}>
-                    {f.image ? <Image source={{ uri: f.image }} accessibilityLabel={f.name} style={s.fill} /> : (
-                      <><Icon d={ICON.file} color={C.muted} /><Txt size="sm" one style={{ maxWidth: 160 }}>{f.name}</Txt></>
-                    )}
-                    {f.busy ? <View accessibilityLabel={w.conv.uploading} style={f.image ? s.wait : null}><Spinner color={C.accent} /></View> : null}
-                    <Pressable accessibilityRole="button" accessibilityLabel={w.removeFile(f.name)} onPress={() => onRemoveFile(i)} style={f.image ? s.dropPhoto : s.drop}><View style={s.cross}><Icon d={ICON.close} size={16} /></View></Pressable>
-                  </View>
-                ))}
-              </ScrollView>
-            ) : null}
-            {quote ? (
-              <View style={s.quote}>
-                <Txt size="sm" muted one style={{ flex: 1 }}>{quote}</Txt>
-                <Tap d={ICON.close} size={20} label={w.conv.dropQuote} onPress={onDropQuote} />
-              </View>
-            ) : null}
-          </View>
-        ) : null}
-        {/* The field keeps its place in the tree while the box grows: otherwise the keyboard would go away. */}
-        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-          {large ? null : plus}
-          <TextInput
-            key="field" autoCorrect multiline value={text} editable={!dictating} onChangeText={onDraft} accessibilityLabel={w.message}
-            placeholder={fontScale > 1.2 && width < NARROW ? w.conv.write : hint} placeholderTextColor={C.muted} style={[s.input, large && s.inputLarge]}
-          />
-          {large ? null : end}
+    <View style={[s.box, large && s.large]}>
+      {files.length || quote ? (
+        <View style={s.extras}>
+          {files.length ? (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={quote ? s.few : { flexGrow: 1 }} contentContainerStyle={{ gap: 8 }}>
+              {files.map((f, i) => (
+                <View key={`${f.name}${i}`} accessible={false} style={f.image ? s.photo : s.file}>
+                  {f.image ? <Image source={{ uri: f.image }} accessibilityLabel={f.name} style={s.fill} /> : (
+                    <><Icon d={ICON.file} color={C.muted} /><Txt size="sm" one style={{ maxWidth: 160 }}>{f.name}</Txt></>
+                  )}
+                  {f.busy ? <View accessibilityLabel={w.conv.uploading} style={f.image ? s.wait : null}><Spinner color={C.accent} /></View> : null}
+                  <Pressable accessibilityRole="button" accessibilityLabel={w.removeFile(f.name)} onPress={() => onRemoveFile(i)} style={f.image ? s.dropPhoto : s.drop}><View style={s.cross}><Icon d={ICON.close} size={16} /></View></Pressable>
+                </View>
+              ))}
+            </ScrollView>
+          ) : null}
+          {quote ? (
+            <View style={s.quote}>
+              <Txt size="sm" muted one style={{ flex: 1 }}>{quote}</Txt>
+              <Tap d={ICON.close} size={20} label={w.conv.dropQuote} onPress={onDropQuote} />
+            </View>
+          ) : null}
         </View>
-        {large ? (
-          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-            {plus}
-            {when ? (
-              <Pressable accessibilityRole="button" accessibilityLabel={`${w.queueTitle} ${when.label}`} onPress={when.onPress} style={({ pressed }) => [s.when, pressed && { opacity: 0.7 }]}>
-                <Txt size="sm" muted one style={[MEDIUM, { flexShrink: 1 }]}>{when.label}</Txt><Icon d={ICON.down} size={16} color={C.muted} />
-              </Pressable>
-            ) : null}
-            <View style={{ flex: 1 }} />
-            {end}
-          </View>
-        ) : null}
+      ) : null}
+      {/* The field keeps its place in the tree while the box grows: otherwise the keyboard would go away. */}
+      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+        {large ? null : plus}
+        <TextInput
+          key="field" autoCorrect multiline value={text} editable={!dictating} onChangeText={onDraft} accessibilityLabel={w.message}
+          placeholder={fontScale > 1.2 && width < NARROW ? w.conv.write : hint} placeholderTextColor={C.muted} style={[s.input, large && s.inputLarge]}
+        />
+        {large ? null : end}
       </View>
-    </>
+      {large ? (
+        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+          {plus}
+          {when ? (
+            <Pressable accessibilityRole="button" accessibilityLabel={`${w.queueTitle} ${when.label}`} onPress={when.onPress} style={({ pressed }) => [s.when, pressed && { opacity: 0.7 }]}>
+              <Txt size="sm" muted one style={[MEDIUM, { flexShrink: 1 }]}>{when.label}</Txt><Icon d={ICON.down} size={16} color={C.muted} />
+            </Pressable>
+          ) : null}
+          <View style={{ flex: 1 }} />
+          {end}
+        </View>
+      ) : null}
+    </View>
   );
 }
 

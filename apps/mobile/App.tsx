@@ -922,7 +922,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     const message = wrong || (!chat ? silent ?? w.loading : kind === 'team' ? w.teamEmpty : chat.found || known ? w.chatEmpty : w.chatNone);
     const hello = !wrong && (first || (chat && (kind === 'bot' || kind === 'dot'))) ? { title: w.startWith(overview?.owner ?? ''), text: kind === 'bot' ? w.botEmpty : kind === 'dot' ? w.dotEmpty : [name, w.noProjectSmall].join(', ') } : undefined;
     const hint = pending?.questions.length === 1 ? w.conv.ownAnswer : kind === 'bot' ? w.botHint : kind === 'dot' ? w.dotHint : kind === 'team' ? w.teamHint(bots?.bots[0]?.name ?? w.tabBots)
-      : answers && !isShell(answers) ? w.conv.writeTo(agentName(answers, w)) : w.ask;
+      : answers && !isShell(answers) ? w.conv.writeTo(agentName(answers, w)) : w.writeMessage;
     const made = (mockups ?? NONE).filter((m: PhoneMockup) => m.slug === at1.slug && !m.verdict).slice(0, 3);
     const mine = (written[at1.slug] ?? NONE).map((m) => m.text);
     // Only what kind of AI it was: a name that the user gave to a bot stays here.
@@ -950,18 +950,18 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
             onRemoveFile={(i) => setFiles(at1.slug, (old) => old.filter((_, j) => j !== i))} quote={quote || undefined} onDropQuote={() => setQuote(at1.slug, '')} onAdd={() => setSheet({ k: 'options' })}
             when={canWait ? { label: w.queue[moment], onPress: () => setSheet({ k: 'when' }) } : undefined}
             dictating={dictation.recording} interim={dictation.interim} onDictate={() => { void dictation.toggle(); }} sending={sending || files.some((f) => !f.path)} onSend={submit}
-            queue={queue.length ? (
-              <View style={{ gap: 8 }}>
-                {queue.map((q) => (
-                  <QueueRow
-                    key={q.id} w={w} item={q} busy={busy} onOpen={() => setSheet({ k: 'queue', id: q.id })} onRemove={() => { void requeue(q, 'remove'); }}
-                    reported={reported.has(`${at1.slug}:${q.id}`)} onReport={() => report(`${at1.slug}:${q.id}`, q.answer ?? '', '')} onCopy={copy}
-                  />
-                ))}
-              </View>
-            ) : undefined}
           />
         )}
+        queue={!flat && queue.length ? (
+          <View style={{ gap: 8 }}>
+            {queue.map((q) => (
+              <QueueRow
+                key={q.id} w={w} item={q} busy={busy} onOpen={() => setSheet({ k: 'queue', id: q.id })} onRemove={() => { void requeue(q, 'remove'); }}
+                reported={reported.has(`${at1.slug}:${q.id}`)} onReport={() => report(`${at1.slug}:${q.id}`, q.answer ?? '', '')} onCopy={copy}
+              />
+            ))}
+          </View>
+        ) : undefined}
       />
     );
   };

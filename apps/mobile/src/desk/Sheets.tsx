@@ -5,6 +5,7 @@ import { big, branchName, effortFor, modelName } from './logic';
 import { BotFace } from './BotFace';
 import { botLine, botWorks } from './ListScreens';
 import { AskCard, type Ask } from './AskCard';
+import { Act as ActButton, LowSheet, Pos, Stack, Txt } from './chatKit';
 import { permissionIcon } from './permissionIcon';
 import { Button, C, Card, Crown, Empty, FIELD, Icon, ICON, Mark, Option, Row, Segment, Sheet, SwitchRow, T, themed } from './ui';
 import type { Words } from './words';
@@ -77,21 +78,22 @@ export function PermissionSheet({ w, value, onPick, onClose }: {
   );
 }
 
-const QUEUE: [PhoneQueueMode, string][] = [['now', ICON.chat], ['during', ICON.bolt], ['after', ICON.clock], ['later', ICON.bookmark]];
+const QUEUE: [PhoneQueueMode, string][] = [['during', ICON.bolt], ['after', ICON.clock], ['now', ICON.chat], ['later', ICON.bookmark]];
 
 /** When the agent gets a message that was written while it works. */
 export function QueueSheet({ w, item, busy, onPick, onFix, onRemove, onClose }: {
   w: Words; item: PhoneQueued; busy: boolean; onPick: (mode: PhoneQueueMode) => void; onFix: () => void; onRemove: () => void; onClose: () => void;
 }) {
   return (
-    <Sheet title={w.queueTitle} closeLabel={w.close} onClose={onClose}>
-      <View style={s.quote}><T numberOfLines={6} style={{ fontSize: 14.5 }}>{item.text}</T></View>
-      {QUEUE.map(([mode, d]) => <Option key={mode} role="radio" d={d} title={w.queue[mode]} note={w.queueNotes[mode]} on={item.mode === mode} onPress={busy ? undefined : () => onPick(mode)} />)}
-      <View style={[s.two, { flexWrap: 'wrap' }]}>
-        <Button d={ICON.pencil} label={w.fixMessage} disabled={busy} onPress={onFix} style={{ flexGrow: 1 }} />
-        <Button d={ICON.trash} label={w.unqueue} disabled={busy} onPress={onRemove} style={{ flexGrow: 1 }} />
+    <LowSheet title={w.queueTitle} note={<Txt size="sm" muted numberOfLines={3}>{item.text}</Txt>} closeLabel={w.close} resizeLabel={w.conv.resize} onClose={onClose}>
+      <Stack>
+        {QUEUE.map(([mode, d]) => <Pos key={mode} role="radio" d={d} title={w.queue[mode]} note={w.queueNotes[mode]} on={item.mode === mode} right={item.mode === mode ? <Icon d={ICON.check} size={24} /> : null} onPress={busy ? undefined : () => onPick(mode)} />)}
+      </Stack>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+        <ActButton d={ICON.pencil} label={w.fixMessage} disabled={busy} onPress={onFix} style={{ flexGrow: 1 }} />
+        <ActButton d={ICON.trash} label={w.unqueue} disabled={busy} onPress={onRemove} style={{ flexGrow: 1 }} />
       </View>
-    </Sheet>
+    </LowSheet>
   );
 }
 

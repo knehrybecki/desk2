@@ -926,7 +926,7 @@ describe('what the message bar has like on the computer', () => {
     } });
     get('HomeScreen').onOpen(slug);
     await settle();
-    const list = () => composer().queue?.props.children ?? [];
+    const list = () => get('ChatScreen').queue?.props.children ?? [];
     const lines = () => [list()].flat(3);
     expect(lines().map((l: any) => l.props.item.id)).toEqual(['q1']);
     expect(get('ChatScreen').chat.waiting).toEqual([]);
@@ -1370,7 +1370,7 @@ describe('reporting an answer of an AI', () => {
     const { get, settle } = await shell({ on: { chat: () => ({ type: 'done', data: { ...chatOf(), window: true, queue: [side] } }) } });
     get('HomeScreen').onOpen(slug);
     await settle();
-    const row = () => findProps({ props: { children: get('ChatScreen').composer.props.queue } }, 'QueueRow');
+    const row = () => findProps({ props: { children: get('ChatScreen').queue } }, 'QueueRow');
     expect(row().reported).toBe(false);
     row().onReport();
     expect(get('ReportSheet').answer).toEqual({ text: 'Side answer', agent: 'Claude', model: '' });

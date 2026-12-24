@@ -124,7 +124,7 @@ export function Pos({ d, left, title, note, noteColor, mono, right, on, role, on
         <Txt strong mono={mono}>{title}</Txt>
         {typeof note === 'string' ? (note ? <Txt size="sm" color={noteColor ?? (on ? C.text : C.muted)}>{note}</Txt> : null) : note}
       </View>
-      {right === undefined && onPress ? <Icon d={ICON.right} color={C.muted} /> : right}
+      {right === undefined && onPress && !role ?<Icon d={ICON.right} color={C.muted} /> : right}
     </Pressable>
   );
 }
