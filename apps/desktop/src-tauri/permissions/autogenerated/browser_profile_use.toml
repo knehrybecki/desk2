@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-browser-profile-use"
+description = "Enables the browser_profile_use command without any pre-configured scope."
+commands.allow = ["browser_profile_use"]
+
+[[permission]]
+identifier = "deny-browser-profile-use"
+description = "Denies the browser_profile_use command without any pre-configured scope."
+commands.deny = ["browser_profile_use"]

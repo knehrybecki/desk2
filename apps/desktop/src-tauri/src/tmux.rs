@@ -899,6 +899,9 @@ impl Tmux {
         }
         let left: Vec<u32> = below.into_iter().filter(alive).collect();
         send(&left, libc::SIGKILL);
+        // tmux 3.4 on Linux can miss the end of the shell and then never writes the note. The end of any other child
+        // makes it look again.
+        let _ = self.run(&["run-shell", "true"]);
         Ok(())
     }
 

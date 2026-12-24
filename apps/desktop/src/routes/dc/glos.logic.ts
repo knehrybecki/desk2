@@ -657,6 +657,8 @@ export class Component extends DCLogic {
       consentText: live.consent ? live.consent.text : "",
       consentMeta: live.consent ? [live.consent.target?.app, live.consent.target?.window, live.consent.display ? this.tr("zrzut") + " " + live.consent.display : ""].filter(Boolean).join(" · ") : "",
       alwaysLabel: this.tr("Zawsze w tej sesji"),
+      // Something that sends, buys or deletes is asked about every time.
+      consentForAll: !live.consent?.risk,
       liveImage: live.shot && live.shot.pngBase64 ? `data:image/png;base64,${live.shot.pngBase64}` : "",
       liveSample: false,
       liveLabels: live.labels.map((l) => ({ left: `${l.x}%`, top: `${l.y}%`, text: l.text })),

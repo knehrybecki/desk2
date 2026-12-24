@@ -20,7 +20,8 @@ export function parseFastPolishCommand(raw: string): FastDesktopCommand | null {
   }
 
   // "otwórz Safari", "uruchom Terminal", "odpal Spotify"
-  const openMatch = /^(?:otwórz|otworz|uruchom|odpal|włącz|wlacz)\s+(?:aplikacj[ęe]\s+|apk[ęe]\s+)?(.+)$/iu.exec(clean);
+  // Not "włącz": "włącz tryb ciemny" is not the name of an application.
+  const openMatch = /^(?:otwórz|otworz|uruchom|odpal)\s+(?:aplikacj[ęe]\s+|apk[ęe]\s+)?(.+)$/iu.exec(clean);
   if (openMatch) {
     const app = openMatch[1].trim().replace(CLEAN_END, "").trim();
     // Skip complex multi-word questions ("otwórz i sprawdź co tam jest") — let Planner handle those.

@@ -28,9 +28,7 @@ Mniej pilne: pełny ekran przy połączeniach i zużycie baterii. Szczegóły s�
 
 ## Co uzupełnia właściciel
 
-- nazwa i adres administratora danych, e-mail kontaktowy i data w polityce prywatności,
-- podstawa prawna, najlepiej po rozmowie z prawnikiem,
-- publikacja obu stron z polityką i wdrożenie serwera ze zgłoszeniami,
+- zgoda na publikację obu stron z polityką. Nazwa administratora i e-mail nie są w repo, strona bierze je z pliku na komputerze ([site/README.md](../../site/README.md)). Tekstu nie sprawdzał prawnik,
 - grafika główna, ikona 512 × 512 i co najmniej 2 zrzuty z telefonu,
 - film pokazujący działanie usługi w tle,
 - adres Grupy Google i adres do opinii testerów.

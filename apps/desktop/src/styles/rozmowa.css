@@ -288,7 +288,7 @@
 :root:not([data-theme="light"]):not([data-theme="mgla"]):not([data-theme="sakura"]):not([data-theme="kontrast"]) .dc-talk .chat-appearance :is(.muted, .stamp, .comp-meta, .work-line, .chat-origin, .msg-time, .composer textarea::placeholder) {
   color: var(--fg-muted);
 }
-:root:not([data-theme="light"]):not([data-theme="mgla"]):not([data-theme="sakura"]):not([data-theme="kontrast"]) .dc-talk .chat-appearance :is(.composer, .bubble.say) {
+:root:not([data-theme="light"]):not([data-theme="mgla"]):not([data-theme="sakura"]):not([data-theme="kontrast"]) .dc-talk .chat-appearance :is(.composer, .questions, .bubble.say) {
   background: color-mix(in oklab, var(--elevated-2) 86%, var(--fg) 7%);
   border-color: var(--hairline-strong);
 }
@@ -303,7 +303,7 @@
 :is([data-theme="light"], [data-theme="mgla"], [data-theme="sakura"]) .dc-talk .chat-appearance :is(.muted, .stamp, .comp-meta, .work-line, .chat-origin, .msg-time, .composer textarea::placeholder) {
   color: var(--fg-muted);
 }
-:is([data-theme="light"], [data-theme="mgla"], [data-theme="sakura"]) .dc-talk .chat-appearance .composer {
+:is([data-theme="light"], [data-theme="mgla"], [data-theme="sakura"]) .dc-talk .chat-appearance :is(.composer, .questions) {
   background: var(--elevated);
   border-color: var(--hairline-strong);
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);

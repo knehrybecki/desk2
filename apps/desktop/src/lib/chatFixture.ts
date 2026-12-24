@@ -29,6 +29,10 @@ const demoQuestions = [
   ] },
   { question: "Jak długo pamiętać zakończone zadania?", header: "Czas", multiSelect: false, options: [{ label: "24 godziny" }, { label: "7 dni" }] },
   { question: "Czy coś jeszcze mam wziąć pod uwagę?", header: "", multiSelect: false, options: [] },
+  { question: "Czy mam potem opublikować tę zmianę na serwerze testowym?", header: "Zgoda", multiSelect: false, options: [
+    { label: "Opublikuj", description: "Zmiana od razu trafi na serwer, z którego korzystają testerzy." },
+    { label: "Nie teraz" },
+  ] },
 ];
 
 /** Plays one scripted turn; with permission "ask" it stops on a permission request until it is answered. */

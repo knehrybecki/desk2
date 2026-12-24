@@ -64,6 +64,22 @@ pub struct AccountUsage {
     pub windows: Vec<crate::usage::Window>,
 }
 
+/// A reading with what the accounts screen says about it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountReport {
+    #[serde(flatten)]
+    pub usage: AccountUsage,
+    /// When the numbers were read, Unix seconds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub checked_at: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub problem: Option<crate::usage::Problem>,
+    /// Signs this account in, when that solves the problem.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub login_command: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncReport {
@@ -667,15 +683,29 @@ pub fn env_for(
     } else { Ok(vars) }
 }
 
-/// 5 h / 7 d limits of every account. `agents` filters (like `usage::usage`).
+/// 5 h / 7 d limits of the accounts that have a reading. `agents` filters (like `usage::usage`).
 pub fn usage(support: &Path, home: &Path, state_dir: &Path, agents: &[String]) -> Vec<AccountUsage> {
+    report(support, home, state_dir, agents).into_iter().map(|r| r.usage).filter(|u| !u.windows.is_empty()).collect()
+}
+
+/// Every account of `agents`, also one without a reading, which says why.
+pub fn report(support: &Path, home: &Path, state_dir: &Path, agents: &[String]) -> Vec<AccountReport> {
+    use crate::usage::Problem;
     let store = load_strict(support).unwrap_or_default();
-    let mut readings = pollable_usage_accounts(&store, support, home)
+    let mut about = HashMap::new();
+    let mut readings = accounts_from_store(&store, support, home)
         .into_iter()
-        .filter(|a| agents.contains(&a.agent))
-        .filter_map(|a| {
-            let windows = crate::usage::usage_for_account(&a.agent, Path::new(&a.dir), a.builtin, state_dir, home)?;
-            Some(AccountUsage { account_id: a.id, agent: a.agent, windows })
+        .filter(|a| a.api_provider.is_none() && agents.contains(&a.agent))
+        .map(|a| {
+            let read = crate::usage::account_usage(&a.agent, Path::new(&a.dir), a.builtin, state_dir, home);
+            if a.agent == "claude" && let Some(answer) = crate::usage::claude_answer(Path::new(&a.dir), a.builtin, home) {
+                let at = answer.at as i64;
+                crate::spent::measured(support, &a.agent, &a.id, at, |s| answer.has_room(&s.label, s.model.as_deref()));
+                if answer.has_room("7d", None) { crate::routing_runtime::has_room(&a.agent, &a.id, a.is_default, at); }
+            }
+            let signs_in = matches!(read.problem, Some(Problem::SignedOut | Problem::Expired | Problem::Unavailable | Problem::NoReading));
+            about.insert((a.agent.clone(), a.id.clone()), (read.checked_at, read.problem, signs_in.then(|| login_command(&a))));
+            AccountUsage { account_id: a.id, agent: a.agent, windows: read.windows }
         })
         .collect::<Vec<_>>();
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d|d.as_secs());
@@ -684,14 +714,11 @@ pub fn usage(support: &Path, home: &Path, state_dir: &Path, agents: &[String]) -
     let all = accounts_from_store(&store, support, home);
     crate::spent::overlay(&mut readings, &crate::spent::current(support), agents, |s| all.iter().any(|a| a.id == s.account));
     readings
-}
-
-// Classic account folders are metadata-only: importing one must not cause
-// background quota polling to open its credentials file.
-fn pollable_usage_accounts(store: &Store, support: &Path, home: &Path) -> Vec<Account> {
-    accounts_from_store(store, support, home).into_iter()
-        .filter(|a| a.api_provider.is_none())
-        .filter(|a| !store.accounts.iter().any(|stored| stored.id == a.id && stored.dir.is_some()))
+        .into_iter()
+        .map(|usage| {
+            let (checked_at, problem, login_command) = about.remove(&(usage.agent.clone(), usage.account_id.clone())).unwrap_or_default();
+            AccountReport { usage, checked_at, problem, login_command }
+        })
         .collect()
 }
 
@@ -1524,6 +1551,43 @@ mod tests {
         let samples: Vec<crate::usage::history::Sample> = serde_json::from_str(&persisted).unwrap();
         assert_eq!(samples[0].account_id, a.id);
         assert_eq!(samples[0].used_percent, 61.0);
+    }
+
+    #[test]
+    fn a_remembered_limit_ends_when_the_account_shows_room() {
+        use crate::usage::fake;
+        let t = tempdir().unwrap();
+        let (support, home, state) = (t.path().join("s"), t.path().join("h"), t.path().join("state"));
+        std::fs::create_dir_all(&support).unwrap();
+        fake::login(&home.join(".claude"));
+        let week = fake::clock() + 4 * 86_400;
+        let account = |used: f64| fake::answer(Some(serde_json::json!({
+            "five_hour": {"utilization": 1.0, "resets_at": fake::iso(week - 80 * 3600)},
+            "seven_day": {"utilization": used, "resets_at": fake::iso(week)},
+            "seven_day_opus": {"utilization": 100.0, "resets_at": fake::iso(week)}})));
+        let week_used = || usage(&support, &home, &state, &["claude".into()])[0].windows.iter().find(|w| w.label == "7d").unwrap().used_percent;
+        let stop = |said: &str| {
+            let at = chrono::DateTime::from_timestamp(fake::clock() as i64, 0).unwrap().with_timezone(&chrono::Local);
+            crate::spent::note(&support, "claude", "claude-default", said, at, None).unwrap()
+        };
+        let kept = || crate::spent::current(&support).into_iter().map(|s| s.key()).collect::<Vec<_>>();
+
+        account(98.0);
+        assert_eq!(week_used(), 98.0);
+        fake::wait(60);
+        stop("You've hit your weekly limit · resets in 3 days");
+        stop("You've hit your Opus limit · resets in 3 days");
+        assert_eq!(week_used(), 100.0, "the answer is older than the stop");
+        account(100.0);
+        fake::wait(300);
+        assert_eq!((week_used(), kept().len()), (100.0, 2), "no room");
+        fake::answer(None);
+        fake::wait(300);
+        assert_eq!((week_used(), kept().len()), (100.0, 2), "a failed question says nothing");
+        account(2.0);
+        fake::wait(300);
+        assert_eq!(week_used(), 2.0);
+        assert_eq!(kept(), ["account:claude-default/opus"], "the limit of one model is measured by itself");
     }
 
     #[test]

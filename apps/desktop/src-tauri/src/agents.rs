@@ -46,6 +46,8 @@ pub struct AgentInfo {
     pub builtin: bool,
     /// Speaks ACP: its chat can open in desk instead of the terminal.
     pub acp: bool,
+    /// Its ACP chat has all the permission modes, so it is a choice in the model picker.
+    pub acp_modes: bool,
     /// How to install a missing agent: the command, or the page to read.
     pub install_hint: String,
 }
@@ -68,6 +70,7 @@ pub fn list(custom: &[CustomAgent]) -> Vec<AgentInfo> {
             installable: !installed && installer(id).is_some(),
             install_hint: if installed { String::new() } else { install_hint(entry) },
             acp: entry.is_some_and(|e| e.acp.is_some()),
+            acp_modes: catalog::acp_modes(id).is_some(),
             command,
             installed,
             builtin: true,
@@ -84,6 +87,7 @@ pub fn list(custom: &[CustomAgent]) -> Vec<AgentInfo> {
             installable: false,
             builtin: false,
             acp: c.acp,
+            acp_modes: false,
             install_hint: String::new(),
         });
     builtin.chain(custom).collect()
@@ -891,7 +895,7 @@ pub(crate) fn task_text(task: &str) -> String {
 pub(crate) fn task_args(agent: &str, task: &str) -> Result<Vec<String>, String> {
     let text = task_text(task);
     Ok(match agent {
-        "claude" | "codex" => vec![text],
+        "claude" | "codex" | "mistral-vibe" => vec![text],
         "gemini" | "antigravity" => vec!["-i".into(), text],
         "opencode" => vec!["--prompt".into(), text],
         _ => return Err(format!("agent '{agent}' cannot be given a task on start")),

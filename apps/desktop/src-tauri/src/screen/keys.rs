@@ -37,6 +37,11 @@ pub fn keycode(name: &str) -> Option<u16> {
     })
 }
 
+/// The key of a combination that is not a modifier, wherever it stands in it.
+pub fn key_name(combo: &str) -> String {
+    combo.split('+').map(|part| part.trim().to_ascii_lowercase()).find(|part| keycode(part).is_some()).unwrap_or_default()
+}
+
 /// Parses `cmd+shift+t`, `return`, `escape`. Exactly one non-modifier key.
 pub fn parse_combo(text: &str) -> Result<(u16, Modifiers), String> {
     let mut mods = Modifiers::default();
@@ -58,9 +63,101 @@ pub fn parse_combo(text: &str) -> Result<(u16, Modifiers), String> {
     key.map(|k| (k, mods)).ok_or_else(|| "No key in combination".into())
 }
 
+/// Where the keyboard goes, as far as the application tells.
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub enum Focus {
+    /// A password field.
+    Secret,
+    /// An ordinary field for text.
+    Field,
+    /// Something else, or it does not say.
+    Unknown,
+}
+
+/// Who has switched on the secure keyboard of macOS, as programs do while a
+/// password is typed.
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub enum SecureInput {
+    Off,
+    /// The application that would get the keys, or nobody can tell which.
+    Here,
+    /// Another one, which may hold it without a password on the screen.
+    Elsewhere,
+}
+
+/// Desk writes nothing there.
+pub fn password_field(focus: Focus, secure: SecureInput) -> bool {
+    match (focus, secure) {
+        (Focus::Secret, _) | (_, SecureInput::Here) => true,
+        (Focus::Unknown, SecureInput::Elsewhere) => true,
+        _ => false,
+    }
+}
+
+/// This key puts characters into a field: a letter, a digit, the space, or paste.
+pub fn writes(code: u16, mods: Modifiers) -> bool {
+    let paste = mods.cmd && Some(code) == keycode("v");
+    let printed = !mods.cmd
+        && !mods.ctrl
+        && (Some(code) == keycode("space")
+            || "abcdefghijklmnopqrstuvwxyz0123456789".chars().any(|c| keycode(c.encode_utf8(&mut [0; 4])) == Some(code)));
+    paste || printed
+}
+
+/// A text in parts that one keyboard event carries: at most 16 UTF-16 units,
+/// and a tab or a new line ends a part, because it may move to another field.
+pub fn parts(text: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut part = String::new();
+    let mut units = 0;
+    for c in text.chars() {
+        if units + c.len_utf16() > 16 {
+            parts.push(std::mem::take(&mut part));
+            units = 0;
+        }
+        part.push(c);
+        units += c.len_utf16();
+        if matches!(c, '\t' | '\n' | '\r') {
+            parts.push(std::mem::take(&mut part));
+            units = 0;
+        }
+    }
+    if !part.is_empty() {
+        parts.push(part);
+    }
+    parts
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nothing_is_written_into_a_password_field() {
+        assert!(password_field(Focus::Secret, SecureInput::Off), "the application says so");
+        assert!(password_field(Focus::Field, SecureInput::Here), "a password that looks like any field");
+        assert!(password_field(Focus::Unknown, SecureInput::Elsewhere), "nobody knows where the keys go");
+        assert!(!password_field(Focus::Field, SecureInput::Elsewhere), "another application holds secure input");
+        assert!(!password_field(Focus::Field, SecureInput::Off));
+        assert!(!password_field(Focus::Unknown, SecureInput::Off));
+        for combo in ["a", "shift+b", "alt+a", "7", "space", "cmd+v", "cmd+shift+v"] {
+            let (code, mods) = parse_combo(combo).unwrap();
+            assert!(writes(code, mods), "{combo}");
+        }
+        for combo in ["return", "tab", "escape", "backspace", "cmd+a", "cmd+c", "ctrl+a", "down"] {
+            let (code, mods) = parse_combo(combo).unwrap();
+            assert!(!writes(code, mods), "{combo}");
+        }
+    }
+
+    #[test]
+    fn a_text_is_typed_in_parts_that_end_where_the_field_may_change() {
+        assert_eq!(parts("ala\tma\nkota"), ["ala\t", "ma\n", "kota"]);
+        assert_eq!(parts(&"x".repeat(33)).iter().map(String::len).collect::<Vec<_>>(), [16, 16, 1]);
+        // Never half of a surrogate pair.
+        assert_eq!(parts("abcdefghijklmno😀"), ["abcdefghijklmno", "😀"]);
+        assert!(parts("").is_empty());
+    }
 
     #[test]
     fn combos_parse_with_modifiers_and_reject_unknown_or_double_keys() {
@@ -68,6 +165,9 @@ mod tests {
         let (code, mods) = parse_combo("Cmd+Shift+T").unwrap();
         assert_eq!(code, 0x11);
         assert!(mods.cmd && mods.shift && !mods.alt && !mods.ctrl);
+        for (combo, name) in [("return+cmd", "return"), ("Delete+Cmd", "delete"), ("shift + return", "return"), ("cmd+shift+d", "d")] {
+            assert_eq!(key_name(combo), name, "{combo}");
+        }
         for bad in ["", "cmd+", "f13", "a+b", "cmd+shift", "hyper+a"] {
             assert!(parse_combo(bad).is_err(), "{bad}");
         }

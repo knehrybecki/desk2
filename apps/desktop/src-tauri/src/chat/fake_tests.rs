@@ -574,17 +574,23 @@ fn opencode_without_the_ask_policy_is_refused_before_spawn() {
 }
 
 fn start_generic_acp(chats: &Chats, dir: &Path, permission: Permission) -> Result<Receiver<ChatEvent>, String> {
-    let path = dir.join("goose");
+    start_acp(chats, dir, "goose", permission, &[])
+}
+
+/// `env`: what the fake peer is to expect of this agent.
+fn start_acp(chats: &Chats, dir: &Path, id: &str, permission: Permission, env: &[(&str, &str)]) -> Result<Receiver<ChatEvent>, String> {
+    let path = dir.join(id);
     fs::write(&path, include_bytes!("../../tests/fixtures/chat/agy.py")).unwrap();
     fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
     let config = Config {
         agent: Agent::Acp, program: path, cwd: dir.into(), model: None, effort: None, permission,
         // The fake peer asserts the arguments the catalog gives goose: just `acp`.
-        env: vec![("TEST_MODE".into(), "normal".into()), ("AGY_CLI_DISABLE_AUTO_UPDATE".into(), "true".into())],
+        env: [("TEST_MODE", "normal"), ("AGY_CLI_DISABLE_AUTO_UPDATE", "true")].iter().chain(env)
+            .map(|(k, v)| (k.to_string(), v.to_string())).collect(),
         disabled_mcp: vec![],
         mcp: Default::default(),
         computer: None,
-        acp: Some(super::generic::AcpAgent { id: "goose".into(), args: vec!["acp".into()] }),
+        acp: Some(super::generic::AcpAgent { id: id.into(), args: vec!["acp".into()] }),
     };
     let (tx, rx) = mpsc::channel();
     chats.start("acp-test".into(), config, None, move |ev| { let _ = tx.send(ev); })?;
@@ -626,4 +632,52 @@ fn a_catalog_acp_agent_never_starts_wider_than_ask() {
         assert!(start_generic_acp(&chats, dir.path(), permission).is_err(), "{permission:?}");
     }
     assert!(!dir.path().join("frames").exists());
+}
+
+#[test]
+fn an_agent_with_known_modes_works_in_the_mode_of_the_permission() {
+    for (permission, mode, answer) in [(Permission::Ask, "ask", "no"), (Permission::Edit, "accept-edits", "no"), (Permission::Yolo, "auto-approve", "yes")] {
+        let dir = tempfile::tempdir().unwrap();
+        let chats = Chats::default();
+        let rx = start_acp(&chats, dir.path(), "mistral-vibe", permission, &[("TEST_POLICY", mode), ("TEST_ANSWER", answer)]).unwrap();
+        chats.send_text("acp-test", "hello".into()).unwrap();
+        let mut asked = false;
+        loop {
+            match next(&rx) {
+                PermissionRequest { id, .. } => {
+                    asked = true;
+                    chats.answer("acp-test", &id, false).unwrap();
+                }
+                Error { message } => panic!("{permission:?}: {message}"),
+                TurnEnd { .. } => break,
+                _ => {}
+            }
+        }
+        assert_eq!(asked, permission != Permission::Yolo, "{permission:?}");
+        chats.shutdown();
+    }
+}
+
+#[test]
+fn an_agent_with_known_modes_gets_no_prompt_without_the_right_one() {
+    // Read is not one of them, so nothing starts.
+    let dir = tempfile::tempdir().unwrap();
+    assert!(start_acp(&Chats::default(), dir.path(), "mistral-vibe", Permission::Read, &[]).is_err());
+    assert!(!dir.path().join("frames").exists());
+    // The agent offers another mode than the one it should have, or confirms another.
+    for env in [[("TEST_POLICY", "default"), ("TEST_MODE", "normal")], [("TEST_POLICY", "ask"), ("TEST_MODE", "wrong-policy")]] {
+        let dir = tempfile::tempdir().unwrap();
+        let chats = Chats::default();
+        let rx = start_acp(&chats, dir.path(), "mistral-vibe", Permission::Ask, &env).unwrap();
+        chats.send_text("acp-test", "hello".into()).unwrap();
+        loop {
+            match next(&rx) {
+                Error { .. } => break,
+                TurnEnd { .. } => panic!("{env:?} went on"),
+                _ => {}
+            }
+        }
+        chats.shutdown();
+        assert!(!fs::read_to_string(dir.path().join("frames")).unwrap().contains("\"session/prompt\""));
+    }
 }

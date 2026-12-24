@@ -1458,6 +1458,48 @@ pub(crate) struct ScreenFlags {
     pub processing: bool,
 }
 
+/// Claude Code waits for a person: its first start (the look, the security notes, the sign-in) or an account that is
+/// signed out. What they have to do. Desk presses nothing there: the choices and the consent are theirs.
+pub(crate) fn claude_needs_person(screen: &str) -> Option<String> {
+    claude_first_start(screen).or_else(|| claude_signed_out(screen))
+}
+
+fn claude_first_start(screen: &str) -> Option<String> {
+    let screen = screen.to_ascii_lowercase();
+    let has = |words: &str| screen.contains(words);
+    // The same words in a conversation stand above a composer with its hints.
+    let working = has("for shortcuts") || has("shift+tab");
+    let first_start = (has("choose the text style") && has("run /theme"))
+        || (has("security notes") && has("press enter to continue"))
+        || has("select login method")
+        || has("paste code here if prompted");
+    (first_start && !working).then(|| {
+        tr!(
+            "Claude Code czeka na pierwsze uruchomienie. Otwórz w Desku sesję Claude, przejdź przez pierwsze ekrany i zaloguj się. Potem spróbuj ponownie.",
+            "Claude Code waits for its first start. Open a Claude session in Desk, go through the first screens and sign in. Then try again."
+        )
+        .into()
+    })
+}
+
+fn claude_signed_out(text: &str) -> Option<String> {
+    let text = text.to_ascii_lowercase();
+    const SIGNED_OUT: [&str; 5] = [
+        "voice mode requires a claude.ai account",
+        "please run /login",
+        "not logged in",
+        "needs a claude.ai login",
+        "your login has expired",
+    ];
+    SIGNED_OUT.iter().any(|words| text.contains(words)).then(|| {
+        tr!(
+            "Claude nie jest zalogowany. Otwórz w Desku sesję Claude, wpisz /login i zaloguj się. Potem spróbuj ponownie.",
+            "Claude is not signed in. Open a Claude session in Desk, type /login and sign in. Then try again."
+        )
+        .into()
+    })
+}
+
 pub(crate) fn inspect_screen(
     provider: NativeDictateProvider,
     screen: &str,
@@ -1490,7 +1532,12 @@ pub(crate) fn inspect_screen(
                 || screen_lower.contains("/effort")
                 || screen_lower.contains("claude code")
                 || screen_lower.contains("try \"");
-            flags.prompt_ready = !flags.trust_dialog && !has_fatal_boot && has_composer_glyph && has_chrome;
+            // The choice of a look has the same `❯`: what is typed there would choose for the person.
+            flags.prompt_ready = !flags.trust_dialog
+                && !has_fatal_boot
+                && has_composer_glyph
+                && has_chrome
+                && claude_needs_person(screen).is_none();
 
             flags.warming_up = screen_lower.contains("keep holding");
             flags.recording = screen_lower.contains("listening…")
@@ -1572,14 +1619,9 @@ pub(crate) fn diagnose_cli_error(
 
     match provider {
         NativeDictateProvider::Claude => {
-            if lower.contains("voice mode requires a claude.ai account")
-                || lower.contains("please run /login")
-                || lower.contains("not logged in")
-            {
-                return Some(
-                    "Dyktowanie Claude wymaga zalogowania na konto claude.ai (uruchom: claude auth login)."
-                        .into(),
-                );
+            // The log keeps what is gone from the screen, so a first start is looked for only on the screen.
+            if let Some(what) = claude_first_start(screen).or_else(|| claude_signed_out(&combined)) {
+                return Some(what);
             }
             if lower.contains("didn't start because this folder isn't trusted")
                 || lower.contains("folder isn't trusted")
@@ -3436,6 +3478,36 @@ mod tests {
         assert!(fa2.processing);
     }
 
+    /// Screens of Claude Code 2.1.325 on a computer where nobody has started it yet.
+    const CHOICE_OF_LOOK: &str = "Welcome to Claude Code v2.1.325\n\n Let's get started.\n\nChoose the text style that looks best with your terminal\nTo change this later, run /theme\n\n  Auto (match terminal)\n❯ ✔ Dark mode\n  Light mode\n\n Syntax theme: Monokai Extended (ctrl+t to disable)";
+    const SECURITY_NOTES: &str = "Welcome to Claude Code v2.1.325\n\n Security notes:\n\n1. Claude can make mistakes.\n2. Due to prompt injection risks, only use it with code you trust\n\nPress Enter to continue…";
+    const SIGN_IN: &str = "Welcome to Claude Code v2.1.325\n\n Select login method:\n\n❯ 1. Claude account with subscription\n  2. Anthropic Console account";
+
+    #[test]
+    fn the_first_start_of_claude_is_left_to_the_person_and_said_at_once() {
+        for screen in [CHOICE_OF_LOOK, SECURITY_NOTES, SIGN_IN] {
+            let flags = inspect_screen(NativeDictateProvider::Claude, screen, "");
+            // Ready would mean that Desk types there, and Enter would choose for the person.
+            assert!(!flags.prompt_ready && !flags.trust_dialog, "{screen}");
+            let said = claude_needs_person(screen).expect(screen);
+            assert!(said.contains("pierwsze uruchomienie"), "{said}");
+            assert_eq!(diagnose_cli_error(NativeDictateProvider::Claude, screen, "", None), Some(said));
+        }
+        let signed_out = claude_needs_person("Claude Code v2.1.325\n❯ \n  Not logged in · Run /login").unwrap();
+        assert!(signed_out.contains("nie jest zalogowany"));
+    }
+
+    #[test]
+    fn a_conversation_about_the_first_start_is_no_first_start() {
+        let talk = format!("⏺ {SECURITY_NOTES}\n────\n❯ \n────\n  ? for shortcuts");
+        assert_eq!(claude_needs_person(&talk), None);
+        assert!(inspect_screen(NativeDictateProvider::Claude, &talk, "").prompt_ready);
+        // The real composer right after the first screens, which the log still remembers.
+        let ready = "Claude Code v2.1.325\n❯ \n  ? for shortcuts";
+        assert!(inspect_screen(NativeDictateProvider::Claude, ready, SECURITY_NOTES).prompt_ready);
+        assert_eq!(diagnose_cli_error(NativeDictateProvider::Claude, ready, SECURITY_NOTES, None), None);
+    }
+
     #[test]
     fn diagnoses_cli_errors_and_ignores_benign_no_speech() {
         assert!(
@@ -3456,7 +3528,7 @@ mod tests {
                 None
             )
             .unwrap()
-            .contains("claude auth login")
+            .contains("/login")
         );
         assert!(
             diagnose_cli_error(

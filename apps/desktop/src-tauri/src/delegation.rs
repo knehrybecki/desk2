@@ -5,7 +5,7 @@
 use crate::layout::Layout;
 use crate::router::{self, Availability, Decision, Profile, Rule, Size};
 use crate::accounts::{AccountUsage, Whose};
-use crate::usage::Window;
+use crate::usage::{self, Window};
 use crate::{accounts, phone_host, routing_runtime, spent};
 use serde::Deserialize;
 use std::path::Path;
@@ -205,7 +205,7 @@ fn thousands(tokens: u64) -> String {
 
 fn limits(windows: Option<&[Window]>) -> String {
     match windows {
-        Some(all) if !all.is_empty() => format!("limit konta wykorzystany: {}", all.iter().map(|w| format!("{} {:.0}%", w.label, w.used_percent)).collect::<Vec<_>>().join(", ")),
+        Some(all) if !all.is_empty() => format!("limit konta wykorzystany: {}", all.iter().map(|w| format!("{} {:.0}%", w.name(), w.used_percent)).collect::<Vec<_>>().join(", ")),
         _ => "wykorzystanie limitu konta nieznane".into(),
     }
 }
@@ -284,9 +284,14 @@ fn is_api(support: &Path, account: Option<&str>) -> bool {
 
 /// Why the owner has to agree before a Manager gives work to this account. `named`: the Manager chose it by itself;
 /// otherwise Desk took it by the owner's own settings. `allowed`: the accounts of the Manager and of the project.
-pub(crate) fn why_ask(all: &[accounts::Account], agent: &str, account: Option<&str>, named: bool, allowed: &[&str]) -> Option<String> {
+/// `free`: agents that cost nothing by the owner's word; it does not cover the accounts Desk knows, which have limits.
+pub(crate) fn why_ask(all: &[accounts::Account], agent: &str, account: Option<&str>, named: bool, allowed: &[&str], free: &[String]) -> Option<String> {
     // Any other agent works by a key or a provider of its own, and Desk does not know what that costs.
     if !matches!(routed(agent), "claude" | "codex" | "gemini" | "agy") {
+        // A named account is somebody's: the word of the owner was about the agent as it is set up. Without one the
+        // default works, and a paid key there is a question all the same.
+        let paid = all.iter().any(|a| routed(&a.agent) == routed(agent) && a.is_default && a.api_provider.is_some());
+        if account.is_none() && !paid && free.iter().any(|id| id == agent) { return None; }
         return Some(tr!(format!("nie wiadomo, kto płaci za pracę agenta {agent}"), format!("it is not known who pays for the work of {agent}")));
     }
     let known = all.iter().filter(|a| routed(&a.agent) == routed(agent)).find(|a| account.map_or(a.is_default, |id| a.id == id));
@@ -311,21 +316,21 @@ pub(crate) fn fixture_accounts() -> Vec<accounts::Account> {
 }
 
 fn readings(support: &Path) -> Vec<AccountUsage> {
-    accounts::usage(support, &crate::env::home(), &support.join("state"), &["claude".to_string(), "codex".to_string()])
+    accounts::usage(support, &crate::env::home(), &support.join("state"), &["claude".to_string(), "codex".to_string(), "agy".to_string()])
 }
 
 fn has_room(readings: &[AccountUsage], id: &str) -> bool {
-    readings.iter().any(|u| u.account_id == id && !u.windows.is_empty() && u.windows.iter().all(|w| w.used_percent < router::SPENT_PERCENT))
+    readings.iter().any(|u| u.account_id == id && !u.windows.is_empty() && usage::deciding(&u.windows).iter().all(|w| w.used_percent < router::SPENT_PERCENT))
 }
 
 /// Which account to name instead of the ones that are used up: those with known room, the freest first, those of `agent`
 /// before the others.
 fn advice(readings: &[AccountUsage], agent: Option<&str>, spent: &[spent::Spent]) -> String {
-    let used = |u: &AccountUsage| u.windows.iter().map(|w| w.used_percent).fold(0.0, f64::max);
+    let used = |u: &AccountUsage| usage::deciding(&u.windows).iter().map(|w| w.used_percent).fold(0.0, f64::max);
     let mut free: Vec<&AccountUsage> = readings.iter().filter(|u| has_room(readings, &u.account_id)).collect();
     free.sort_by(|a, b| (agent.is_some_and(|x| x != a.agent)).cmp(&agent.is_some_and(|x| x != b.agent)).then(used(a).total_cmp(&used(b))));
     if let Some(best) = free.first() {
-        let row = |u: &AccountUsage| format!("{} ({}, zajęte {})", u.account_id, u.agent, u.windows.iter().map(|w| format!("{} {:.0}%", w.label, w.used_percent)).collect::<Vec<_>>().join(", "));
+        let row = |u: &AccountUsage| format!("{} ({}, zajęte {})", u.account_id, u.agent, u.windows.iter().map(|w| format!("{} {:.0}%", w.name(), w.used_percent)).collect::<Vec<_>>().join(", "));
         return format!("Use account \"{}\" with agent \"{}\". Accounts with room: {}", best.account_id, best.agent, free.iter().map(|u| row(u)).collect::<Vec<_>>().join("; "));
     }
     let back = spent.iter().filter(|s| s.model.is_none()).map(|s| (s.until, &s.account)).min();
@@ -571,7 +576,7 @@ mod tests {
     #[test]
     fn a_manager_takes_only_accounts_that_cost_nothing_by_use_and_are_its_own_or_the_projects() {
         let all = fixture_accounts();
-        let ask = |agent: &str, account: Option<&str>, named: bool| why_ask(&all, agent, account, named, &["claude-default"]);
+        let ask = |agent: &str, account: Option<&str>, named: bool| why_ask(&all, agent, account, named, &["claude-default"], &[]);
         for (agent, account, named) in [
             ("claude", Some("claude-default"), true), ("claude", None, false), ("codex", None, false), ("antigravity", None, false),
             // Desk took another subscription by the owner's rules of Auto.
@@ -579,13 +584,26 @@ mod tests {
         ] { assert_eq!(ask(agent, account, named), None, "{agent} {account:?}"); }
         for (agent, account, named) in [
             ("claude", Some("obce"), true), ("claude", Some("klucz"), false), ("claude", Some("nie-ma"), false), ("codex", Some("claude-default"), true),
-            ("api:fixture", None, false), ("opencode", None, false), ("own-agent", None, false),
+            ("api:fixture", None, false), ("opencode", None, false), ("mistral-vibe", None, false), ("own-agent", None, false),
         ] { assert!(ask(agent, account, named).is_some(), "{agent} {account:?}"); }
         // The paid one stays a question even when it is the Manager's own, or the agent's default.
-        assert!(why_ask(&all, "claude", Some("klucz"), true, &["klucz"]).is_some());
+        assert!(why_ask(&all, "claude", Some("klucz"), true, &["klucz"], &[]).is_some());
+        // What the owner called free goes without a question, and nothing else does.
+        let free = ["mistral-vibe".to_string(), "claude".to_string()];
+        let ask = |agent: &str, account: Option<&str>| why_ask(&all, agent, account, true, &["claude-default"], &free);
+        assert_eq!(ask("mistral-vibe", None), None);
+        for (agent, account) in [("mistral-vibe", Some("klucz")), ("opencode", None), ("claude", Some("klucz")), ("claude", Some("obce"))] {
+            assert!(ask(agent, account).is_some(), "{agent} {account:?}");
+        }
+        // Not even a free agent, when its default account is a paid key.
+        let mut with_key = all.clone();
+        with_key.push(accounts::Account { id: "oc".into(), agent: "opencode".into(), is_default: true, ..all[2].clone() });
+        let free = ["opencode".to_string()];
+        assert_eq!(why_ask(&all, "opencode", None, true, &[], &free), None);
+        assert!(why_ask(&with_key, "opencode", None, true, &[], &free).is_some());
         let mut all = all.clone();
         (all[0].is_default, all[2].is_default) = (false, true);
-        assert!(why_ask(&all, "claude", None, false, &[]).is_some());
+        assert!(why_ask(&all, "claude", None, false, &[], &[]).is_some());
     }
 
     #[test]
@@ -602,7 +620,7 @@ mod tests {
     fn the_advice_names_the_freest_account_of_the_same_agent_first() {
         let row = |id: &str, agent: &str, used: &[f64]| AccountUsage {
             account_id: id.into(), agent: agent.into(),
-            windows: used.iter().zip(["5h", "7d"]).map(|(used, label)| Window { label: label.into(), used_percent: *used, resets_at: 9 }).collect(),
+            windows: used.iter().zip(["5h", "7d"]).map(|(used, label)| Window { label: label.into(), used_percent: *used, resets_at: 9, group: None }).collect(),
         };
         let rows = [row("firma2", "claude", &[5.0, 100.0]), row("codex-default", "codex", &[1.0, 2.0]), row("claude-default", "claude", &[33.0, 64.0]), row("firma3", "claude", &[90.0, 10.0])];
         let text = advice(&rows, Some("claude"), &[]);
@@ -644,7 +662,7 @@ mod tests {
     fn the_reason_names_the_cost_and_its_source_and_says_what_is_not_known() {
         let d = choose(SMALL, None, "claude-default", false, &[]).unwrap();
         let rate = Rate { model: "sonnet".into(), name: "Sonnet 5.6".into(), effort: Some("low".into()), window: Some(1_000_000), price_in: Some(3.0), price_out: Some(15.0), source: "Artificial Analysis".into(), at: Some(1_797_979_741_274) };
-        let week = [Window { label: "7d".into(), used_percent: 61.4, resets_at: 0 }];
+        let week = [Window { label: "7d".into(), used_percent: 61.4, resets_at: 0, group: None }];
         let text = explain(&d, false, "low", Named::default(), Some(&rate), false, Some(&week));
         assert!(text.contains("kod, małe zadanie") && text.contains("wysiłek low") && text.contains("7d 61%") && text.contains("okno 1000 tys. tokenów") && !text.contains('$'), "{text}");
         let text = explain(&d, false, "low", Named::default(), Some(&rate), true, None);

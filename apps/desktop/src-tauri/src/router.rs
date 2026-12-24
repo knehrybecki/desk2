@@ -625,7 +625,7 @@ pub fn validate_choice(agent: &str, model: &str, effort: &str) -> Result<(), Str
     let api_profile = agent.strip_prefix("api:").is_some_and(|id| {
         !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
     });
-    if !api_profile && !matches!(agent, "auto" | "claude" | "codex" | "gemini" | "agy" | "opencode") {
+    if !api_profile && !matches!(agent, "auto" | "claude" | "codex" | "gemini" | "agy" | "opencode" | "mistral-vibe") {
         return Err("Ten agent nie obsługuje routingu Auto".into());
     }
     if !model.is_empty() && (model.len() > 100 || !model.starts_with(|c: char| c.is_ascii_alphanumeric())
@@ -807,7 +807,7 @@ mod tests {
 
     #[test]
     fn usage_marks_full_windows_as_spent() {
-        let w = |p: f64| crate::usage::Window { label: "5h".into(), used_percent: p, resets_at: 1 };
+        let w = |p: f64| crate::usage::Window { label: "5h".into(), used_percent: p, resets_at: 1, group: None };
         let u = vec![
             crate::usage::Usage { agent: "claude".into(), windows: vec![w(100.0)] },
             crate::usage::Usage { agent: "codex".into(), windows: vec![w(40.0)] },

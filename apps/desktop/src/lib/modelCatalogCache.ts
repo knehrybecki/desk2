@@ -3,7 +3,8 @@ import { isTauriRuntime } from "./runtime";
 import type { Catalog } from "./chatChoices";
 import { fetchModelBenchmarks } from "./modelBenchmarks";
 
-const STORAGE_KEY = "desk2.chatCatalog.cache.v2";
+// v3: the list has agents that v2 did not know; an older saved one would hide them.
+const STORAGE_KEY = "desk2.chatCatalog.cache.v3";
 export const MODEL_CATALOG_STALE_MS = 10 * 60 * 1000;
 export const MODEL_CATALOG_GC_MS = 24 * 60 * 60 * 1000;
 const MAX_STORED_AGE_MS = 7 * 24 * 60 * 60 * 1000;

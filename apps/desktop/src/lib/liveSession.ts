@@ -29,6 +29,19 @@ export interface LiveConsent {
   display: string;
   /** The window that gets it, its names ready to show; null when nobody can tell. */
   target: LiveTarget | null;
+  /** Set when Desk asks about it in every mode; then there is no "do not ask again". */
+  risk?: LiveRisk | null;
+}
+
+/** Why a step is asked about whatever the person has chosen (`judge::Kind` in the core). */
+export interface LiveRisk {
+  kind: "send" | "publish" | "buy" | "delete" | "other" | "unnamed";
+  /** The name the program gives what it presses; empty when it gives none. */
+  label: string;
+  /** What the window says that made a plain "OK" risky; otherwise empty. */
+  about: string;
+  /** A mark of the window with its texts, to compare after a yes; empty or absent when nobody can compare. */
+  seen?: string;
 }
 
 /** Whether Esc Esc is watched: not at all, while Desk waits for a task, or while it works on one. */
@@ -46,6 +59,12 @@ export interface LiveDeps {
   target?(): Promise<LiveTarget | null>;
   /** The window that a click at this place goes to: it need not be the one in front. */
   under?(click: Extract<LiveAction, { type: "click" }>, shot: ScreenCapture): Promise<LiveTarget | null>;
+  /**
+   * Whether this click, key or text may send, publish, buy or delete something, told by the core from what is on the
+   * screen; null for an ordinary step. Without it, or when it fails, nothing is taken to be risky or ordinary by the
+   * agent's word: a failure counts as "nobody can tell".
+   */
+  risk?(action: LiveAction, shot: ScreenCapture): Promise<LiveRisk | null>;
   /** A plain command ("otwórz Safari") as an action on this screenshot; null when it takes an agent. */
   quick?(text: string, shot: ScreenCapture): Promise<LiveAction | null>;
   /** Looks for the exact place of the agent's click on the screenshot; null when it finds nothing better. */
@@ -153,6 +172,19 @@ const MAX_BAD_REPLIES = 3;
 const MAX_REFUSALS = 2;
 /** Of the name of a window: a web page writes it, and it stands in the question. */
 const MAX_NAME_CHARS = 80;
+
+/** How long a yes to a risky step holds. */
+const SURE_MS = 30_000;
+
+/** Null when a yes to a risky step still holds; otherwise what the agent is told, and nothing is done. */
+function spoiled(asked: LiveRisk, now: LiveRisk | null, waited: number): string | null {
+  if (!asked.seen) return "Desk nie widzi całego okna, więc nie wykona tego po zgodzie. Nie ponawiaj: poproś użytkownika, żeby zrobił to sam.";
+  if (waited > SURE_MS) return "Od pytania o zgodę minęło za dużo czasu. Nic nie wykonano. Wykonuję nowy zrzut ekranu.";
+  if (now?.seen !== asked.seen || now.kind !== asked.kind || now.label !== asked.label || now.about !== asked.about) {
+    return "Okno zmieniło się od pytania o zgodę. Nic nie wykonano. Wykonuję nowy zrzut ekranu.";
+  }
+  return null;
+}
 
 const sameTarget = (a: LiveTarget | null, b: LiveTarget | null): boolean =>
   a?.id != null && b?.id != null ? a.id === b.id : a?.app === b?.app && a?.window === b?.window;
@@ -340,6 +372,8 @@ export class LiveSession {
   allow(always = false, frame?: string) {
     if (this.state.phase !== "running" || !this.consentWake) return;
     if (frame !== undefined && this.state.consent?.frame !== frame) return;
+    // A question about something risky is answered for this step only.
+    always &&= !this.state.consent?.risk;
     if (always) {
       this.trusted = true;
       this.set({ trusted: true });
@@ -426,7 +460,9 @@ export class LiveSession {
     return action.type === "click" && this.deps.under ? this.deps.under(action, shot).catch(() => null) : front;
   }
 
-  private consent(action: LiveAction, shot: ScreenCapture, target: LiveTarget | null): Promise<"allow" | "always" | "deny" | "cancel"> {
+  private consent(
+    action: LiveAction, shot: ScreenCapture, target: LiveTarget | null, risk: LiveRisk | null,
+  ): Promise<"allow" | "always" | "deny" | "cancel"> {
     // The person sees where the click will land (the cursor marker) next to the card, not only the agent's words.
     const marker = action.type === "click" ? { x: (action.x / shot.width) * 100, y: (action.y / shot.height) * 100 } : null;
     this.set({
@@ -436,6 +472,7 @@ export class LiveSession {
         frame: shot.path,
         display: `${shot.screenWidth}x${shot.screenHeight}`,
         target: target && { ...target, app: oneLine(target.app, MAX_NAME_CHARS), window: oneLine(target.window, MAX_NAME_CHARS) },
+        risk: risk && { kind: risk.kind, label: oneLine(risk.label, MAX_NAME_CHARS), about: oneLine(risk.about, 120) },
       },
       cursor: marker,
     });
@@ -577,17 +614,28 @@ export class LiveSession {
             }
             if (place) action = { ...action, ...place };
           }
+          // What may send, publish, buy or delete is asked about in every mode.
+          let risk: LiveRisk | null = null;
+          if (needsConsent(action) && action.type !== "open" && !this.opts.preview && this.deps.risk) {
+            risk = await this.deps.risk(action, shot).catch((): LiveRisk => ({ kind: "unnamed", label: "", about: "" }));
+            if (!this.alive(id)) return;
+            if (!this.current(id, epoch)) {
+              interrupted = true;
+              break;
+            }
+          }
           // The person named the application themselves; what an agent wants to open they have to see first.
           const ordered = quick?.type === "open";
-          const asked = needsConsent(action) && this.asks(action.type) && !ordered;
+          const asked = risk !== null || (needsConsent(action) && this.asks(action.type) && !ordered);
           const agreed = asked ? await this.receiver(action, shot, shotTarget) : null;
           if (!this.alive(id)) return;
           if (!this.current(id, epoch)) {
             interrupted = true;
             break;
           }
+          const askedAt = this.deps.now();
           if (asked) {
-            const verdict = await this.consent(action, shot, agreed);
+            const verdict = await this.consent(action, shot, agreed, risk);
             if (!this.alive(id)) return;
             if (!this.current(id, epoch) || verdict === "cancel") {
               interrupted = true;
@@ -625,6 +673,24 @@ export class LiveSession {
               notes.push("Okno docelowe zmieniło się przed akcją. Wykonuję nowy zrzut ekranu.");
               needRecapture = true;
               break;
+            }
+            // The question was about the window as it was, and was answered at some time. What looked ordinary then
+            // may be risky now.
+            if (asked && this.deps.risk) {
+              const now = await this.deps.risk(action, shot).catch((): LiveRisk => ({ kind: "unnamed", label: "", about: "" }));
+              if (!this.alive(id)) return;
+              if (!this.current(id, epoch)) {
+                interrupted = true;
+                break;
+              }
+              const why = risk
+                ? spoiled(risk, now, this.deps.now() - askedAt)
+                : now && "Po zgodzie ten krok okazał się ryzykowny. Nic nie wykonano. Wykonuję nowy zrzut ekranu.";
+              if (why) {
+                notes.push(why);
+                needRecapture = true;
+                break;
+              }
             }
           }
           const result = await this.perform(id, epoch, action, shot, agreed, notes);

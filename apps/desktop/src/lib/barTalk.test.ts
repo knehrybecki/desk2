@@ -87,6 +87,30 @@ describe("the bar with Claude's own conversation", () => {
     expect(broken.did).toEqual(["start", "mic"]);
   });
 
+  it("says what the person has to do when Claude waits for its first start, and tries again only when told", async () => {
+    const d = desk();
+    d.host.handle({ type: "opened", voice: true });
+    await d.pass();
+    expect(d.bar()).toMatchObject({ mode: "working", text: "Łączę z Claude" });
+    d.talk.handle({ kind: "fallback", setup: true, text: "Claude Code czeka na pierwsze uruchomienie." });
+    expect(d.bar()).toMatchObject({ mode: "error", detail: "Claude Code czeka na pierwsze uruchomienie.", yes: "Spróbuj ponownie" });
+    // Dictation would only lead to the same Claude.
+    await d.pass(60_000);
+    expect(d.did).toEqual(["start"]);
+    d.host.handle({ type: "retry" });
+    await d.pass();
+    expect(d.did).toEqual(["start", "start"]);
+    expect(d.bar().mode).toBe("working");
+  });
+
+  it("dictates when the conversation is lost for another reason", async () => {
+    const d = desk();
+    d.host.handle({ type: "opened", voice: true });
+    await d.pass();
+    d.talk.handle({ kind: "fallback", text: "Brak połączenia" });
+    expect(d.did).toEqual(["start", "mic"]);
+  });
+
   it("does not leave a microphone on that nobody speaks to", async () => {
     const d = desk();
     d.host.handle({ type: "opened", voice: true });

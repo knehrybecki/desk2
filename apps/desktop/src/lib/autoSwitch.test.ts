@@ -84,9 +84,13 @@ describe("Auto after a limit", () => {
     d.hitLimit(id); // the core has not heard of the limit
     await started(d.starts, 2);
     d.answer(id);
-    d.wait(5 * MINUTE);
+    d.wait(4 * MINUTE);
     await d.store.send(id, "drugie");
     expect(d.starts).toHaveLength(2);
+    d.answer(id);
+    d.wait(MINUTE); // from now on only the core decides, which has asked the account by then
+    await d.store.send(id, "trzecie");
+    expect(d.starts.at(-1)).toBe("claude/claude-default/sonnet");
   });
 
   it("leaves an account out from its refusal, not from the last time somebody asked", async () => {
@@ -97,7 +101,7 @@ describe("Auto after a limit", () => {
     await d.store.send(a, "pierwsze");
     d.hitLimit(a);
     await started(d.starts, 3);
-    d.wait(14 * MINUTE);
+    d.wait(4 * MINUTE);
     await d.store.send(b, "drugie"); // moved away because of the refusal in `a`
     expect(d.starts.at(-1)).toMatch(/^agy/);
     d.wait(2 * MINUTE);

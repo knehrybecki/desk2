@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Crown, Flame, RefreshCw, Repeat, Search, Sparkles, X, Zap } from "lucide-react";
 import { api } from "@/lib/api";
 import { CHAT_MODELS } from "@/lib/chatCatalog";
+import { decidingWindows } from "@/lib/limits";
 import {
   agentLabel,
   brandAvatarId,
@@ -166,10 +167,11 @@ function matchesSelectedModel(row: GroupedModel, sel?: SelectedModel): boolean {
 function accountQuotaInfo(acc: Account, usageList: AccountUsage[]): { exhausted: boolean; pct: number | null; reset: string } {
   const entry = usageList.find((u) => u.accountId === acc.id);
   if (!entry || !entry.windows.length) return { exhausted: false, pct: null, reset: "" };
-  const worst = [...entry.windows].sort((a, b) => b.usedPercent - a.usedPercent)[0];
-  const exhausted = entry.windows.some((w) => w.usedPercent >= 99.5);
+  const windows = decidingWindows(entry.windows);
+  const worst = [...windows].sort((a, b) => b.usedPercent - a.usedPercent)[0];
+  const exhausted = windows.some((w) => w.usedPercent >= 99.5);
   const hit = exhausted
-    ? entry.windows.filter((w) => w.usedPercent >= 99.5).sort((a, b) => (a.resetsAt || Infinity) - (b.resetsAt || Infinity))[0]
+    ? windows.filter((w) => w.usedPercent >= 99.5).sort((a, b) => (a.resetsAt || Infinity) - (b.resetsAt || Infinity))[0]
     : undefined;
   return {
     exhausted,
@@ -293,11 +295,13 @@ export function ModelPicker({
     queryKey: ["usage"],
     queryFn: () => api.usage(["claude", "codex", "gemini", "agy"]),
     staleTime: 30_000,
+    refetchInterval: 60_000,
   });
   const claudeAccountUsage = useQuery({
     queryKey: ["accounts-usage", "claude"],
     queryFn: () => api.accountsUsage(["claude"]),
     staleTime: 30_000,
+    refetchInterval: 60_000,
     retry: false,
   });
 
@@ -322,8 +326,9 @@ export function ModelPicker({
       if (p === "gemini") return installedSet.has("gemini") || installedSet.has("antigravity");
       return installedSet.has(p);
     });
-    return list.length > 0 ? [...list] : ["claude"];
-  }, [agent, installedAgents.data, installedSet]);
+    const own = installedList.filter((a) => a.installed && a.acpModes).map((a) => a.id);
+    return list.length + own.length > 0 ? [...list, ...own] : ["claude"];
+  }, [agent, installedAgents.data, installedList, installedSet]);
 
   useEffect(() => {
     if (!providers.includes(provider)) {
@@ -344,11 +349,15 @@ export function ModelPicker({
         efforts: DEFAULT_EFFORTS[m.agent] ?? [],
         program: m.agent === "gemini" ? geminiProgram : undefined,
       }));
+    // An agent outside CHAT_MODELS can always start on the model it is set up with.
+    for (const a of installedList) {
+      if (a.acpModes && !hasProviderModels.has(a.id)) fallbacks.push({ agent: a.id, id: "", name: "Model domyślny", efforts: [] });
+    }
     const deduped = [...discovered, ...fallbacks].filter(
       (m, i, arr) => providers.includes(m.agent) && arr.findIndex((v) => modelChoiceKey(v) === modelChoiceKey(m)) === i,
     );
     return groupEffortVariants(deduped);
-  }, [catalog.data?.models, known, providers, geminiProgram]);
+  }, [catalog.data?.models, known, providers, geminiProgram, installedList]);
 
   const claudeAccounts = useMemo(
     () => (accountsQuery.data ?? []).filter((a) => a.agent === "claude"),

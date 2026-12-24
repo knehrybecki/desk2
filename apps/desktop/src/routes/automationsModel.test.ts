@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { Bot, BotRun } from "@desk2/protocol";
-import { botView, chatRuns, fmtDuration,fmtRunTime, isJob, jobView, scheduleLabel, draftFromSpec, specFromDraft, specOf, MEMORY_MAX_BYTES, trimMemory, validLimit } from "./automationsModel";
+import type { AgentInfo, Bot, BotRun } from "@desk2/protocol";
+import { AGENTS, installedBotAgentIds, resolveBotThreadModel, botView, chatRuns, fmtDuration,fmtRunTime, isJob, jobView, scheduleLabel, draftFromSpec, specFromDraft, specOf, MEMORY_MAX_BYTES, trimMemory, validLimit } from "./automationsModel";
 
 const bot = (over: Partial<Bot> = {}): Bot => ({
   id: "b1", createdMs: 0, name: "Poranne", avatar: "#34d399", prompt: "Zbierz commity", host: "local", agent: "claude",
@@ -110,6 +110,22 @@ describe("automations model", () => {
     expect(new TextEncoder().encode(trimmed.text).length).toBeLessThanOrEqual(MEMORY_MAX_BYTES);
     expect(trimmed.text.includes("OLD")).toBe(false);
     expect(trimmed.text.endsWith("NEW")).toBe(true);
+  });
+});
+
+describe("a bot on Mistral Vibe", () => {
+  const vibe = { id: "mistral-vibe", name: "Mistral Vibe", command: "vibe", installed: true } as AgentInfo;
+
+  it("is a choice only where Vibe is installed", () => {
+    expect(installedBotAgentIds([vibe])).toEqual(["auto", "mistral-vibe"]);
+    expect(installedBotAgentIds([{ ...vibe, installed: false }])).toEqual(["auto"]);
+    expect(AGENTS["mistral-vibe"]).toBe("Mistral Vibe");
+  });
+
+  it("talks with Vibe also when no model is chosen", () => {
+    const thread = resolveBotThreadModel({ agent: "mistral-vibe", model: "", effort: "" });
+    expect(thread.selectedModel).toEqual({ agent: "mistral-vibe", id: "", name: "Mistral Vibe", efforts: [], effort: null });
+    expect(resolveBotThreadModel({ agent: "claude", model: "", effort: "" }).selectedModel?.agent).toBe("claude");
   });
 });
 

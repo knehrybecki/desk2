@@ -152,6 +152,8 @@ Stan, porty (osobny port loopback `127.0.0.1` dla każdego profilu, także domy�
 | Linux | Wykryty plik z PATH, `/opt/BrowserOS` lub AppImage; dla wpisów MCP używana jest stabilna ścieżka `APPIMAGE` zamiast `/tmp/.mount_*`. Katalogi `0700`, pliki `0600`. | Dostępna z potwierdzeniem. Klucze szyfrowania są w pęku kluczy pulpitu (`libsecret` / KWallet); `chrome` i `chromium` są rozdzielone. |
 
 - Kopiowanie ciasteczek (`copy_cookie_store`) i całych profili (`copy_profile_atomic`, bez cache i plików blokad) działa atomowo: najpierw kopiowanie do katalogu tymczasowego `.staging-*`, ponowne sprawdzenie blokady źródła (`check_source_unlocked`), a dopiero potem zamiana przez `rename` z kopią `.bak-*`. Przed `create_dir_all` sprawdzane są symlinki (`ensure_agent_browser_path`, `ensure_dest_parent`).
+- Logowania z profilu dla wbudowanej przeglądarki (`agent_browser/bring.rs`, na razie tylko macOS): po wyborze profilu Desk kopiuje same pliki ciasteczek do prywatnego `agent-browser/bring`, także gdy źródłowa przeglądarka działa (kopia liczy się tylko wtedy, gdy pliki się w tym czasie nie zmieniły). Ta sama przeglądarka startuje ukryta na kopii, **bez sieci**, i podaje ciasteczka, które `native_browser::fill_session` wkłada do magazynu sesji (`desk`, `bot:<id>`); kopia jest od razu usuwana. Zapisana zostaje tylko nazwa profilu i czas (`used-profiles.json`). Inny profil zaczyna od pustej przeglądarki, za zgodą użytkownika. Ciasteczka bez daty dostają 30 dni, bo WebKit gubi je przy zamknięciu. Hasła, localStorage i ciasteczka partycjonowane nie są przenoszone.
+- Okna otwierane przez strony (`window.open`, na macOS): `DeskPageWindows` w `native_browser.rs` otwiera je jako kartę z konfiguracji podanej przez WebKit, dlatego mają `window.opener`, tę samą sesję i zamykają się same. Pilnuje tego `tests/browser_sign_in.rs`.
 - `Disable`, `remove_profile` i `refresh_profile` zatrzymują odpowiadające im uruchomione przeglądarki (także uruchomione przez CLI). `refresh_profile` sprawdza dostępność macierzystej przeglądarki. `remove_profile` zapisuje `agent-browser.json` przed usunięciem katalogu i wybiera dostępny profil zapasowy. Import podczas działania pustego profilu zatrzymuje go i wyświetla ostrzeżenie.
 - Ścieżka CLI/MCP (`--desk-browser-start`, `--desk-browser-mcp`, `ensure_cli_profile_running`) wywołuje `env::init()`, odmawia uruchomienia przeglądarki przy wyłączonym przełączniku oraz dla profili niezaimportowanych przez użytkownika, a `start_detached` ponownie używa istniejącego portu dopiero po weryfikacji własności (`DevToolsActivePort` vs `ws` lub żywy rekord `pid`/`ws`/`userDataDir`).
 - **Zainstaluj** instaluje przypiętą wersję `chrome-devtools-mcp@1.17.0` (`--ignore-scripts`, lockfile) wyłącznie w `<support>/agent-browser/mcp`. Nowe kafelki wbudowanego lub domyślnego konta dostają `desk-browser` i `desk-browser-<id>` dla dostępnych profili, tylko gdy właściciel włączył udostępnianie przeglądarki. Nie są dopisywane do ustawień użytkownika. Import, usunięcie i zmiana profilu wpływają na następny otwarty kafelek. `cli_mcp` zachowuje kontrolę uprawnień przeglądarki i uruchamia pakiet z katalogu Deska przez `node` albo lokalne `npx --no-install`.
@@ -905,6 +907,44 @@ Pilnuje tego `tauriPermissions.test.ts`: żadna inna capability nie może wymien
 - **`apps/desktop/src/lib/barHost.ts`** — `BarHost` łączy polecenia paska z sesją, mikrofonem i głosem; całe otoczenie dostaje z `apps/desktop/src/state/bar.tsx`.
 - **`apps/desktop/src/lib/liveMic.ts` i `barSpeech.ts`** — `LiveMic` składa zdarzenia głosu w całe zdania, wspólnie dla Ekranu na żywo i paska. `BarSpeech` czyta odpowiedzi na głos, a pasek słucha znowu dopiero potem.
 - **`apps/desktop/src/routes/bar.tsx` i `marks.tsx`** — Strony `bar.html` i `marks.html`. Nie mogą importować `lib/api.ts`.
+
+### 10.2 Szybkie polecenia (bez modelu)
+
+Krótkie polecenia mówione przy przytrzymanym prawym `⌘`, wykonywane bez agenta i bez zrzutu ekranu.
+`lib/quickCommands.ts` rozpoznaje zdanie, `screen/quick/` szuka kontrolki przez Accessibility i robi jeden krok.
+Pytanie przed wysłaniem, publikacją, zakupem, usunięciem i przy kontrolce bez nazwy wynika z reguł w `screen/quick/judge.rs`, nigdy z polecenia dla modelu, i dotyczy też paska sterującego ekranem (`screen_risk`).
+Zgoda na ryzykowny krok dotyczy tego, co było na ekranie przy pytaniu (`judge::Asked`: okno, tytuł oraz teksty, nagłówki, obrazy, zawartość pól i zaznaczenia w oknie, arkuszach i oknach dialogowych; bez przycisków i łączy) i obowiązuje 30 s. Tuż przed naciśnięciem Desk czyta to jeszcze raz; przy różnicy albo po czasie nic nie naciska i pyta od nowa (pasek sterujący ekranem robi nowy zrzut). Gdy okna nie da się przeczytać do końca, po zgodzie nie klika. Aplikacja, która nie pokazuje żadnego okna przez Accessibility, ma tylko porównanie numeru okna i limit czasu. Okno z zegarem albo licznikiem będzie pytać w kółko.
+Zwykłe kliknięcie Desk robi bez pytania, także przy „Zgody klikania” ustawionych na pytanie; „Tylko podgląd” obowiązuje i tu: nic nie jest klikane ani wpisywane, miejsce jest tylko zaznaczone.
+Numery dostaje to, co da się nacisnąć w oknie na wierzchu (od 60 sztuk najpierw sześć części); znikają po wyborze, po Esc Esc i po zmianie okna.
+
+**Rozpoznawanie mowy: zawsze lokalne**, także gdy w Desku wybrano dyktowanie przez subskrypcję, bo ono najpierw uruchamia program agenta. Prawy `⌘` działa też wtedy, gdy pasek dopiero łączy się z Claude: łączenie ustępuje. Gdy rozmowa z Claude już trwa, mikrofon należy do niej.
+Bez Monitorowania wprowadzania Desk nie słyszy klawisza poza własnym oknem, dlatego okno Deska mówi o tym, dopóki zgody brakuje (`QuickAccess` w `state/bar.tsx`).
+
+Droga od klawisza do wykonania:
+
+- Wciśnięcie zaczyna wczytywanie modelu (`Stt::warm`). Model zostaje potem w pamięci. Ze zmienną `DESK_WARM_SPEECH` wczytuje się przy starcie Deska.
+- Po 200 ms ciszy (`Vad::paused`) zdanie jest rozpoznawane, zanim klawisz zostanie puszczony. Jeśli potem nic nie powiedziano, puszczenie używa gotowego tekstu (`Pause` w `voice/stt.rs`). Nic nie jest wykonywane przed puszczeniem.
+- Do nagrania dochodzi 300 ms ciszy (`with_rest`): ucięte zaraz za słowem „ciszej” Parakeet zapisuje jako „Tishe”.
+- Puszczenie zawsze kończy się zdaniem, choćby pustym. Bez pustego pasek czekał do 30 s, gdy cisza zamknęła zdanie wcześniej.
+
+Rozpoznanie zdania trwa zwykle 0,15–0,45 s (na 78 nagraniach 76 było gotowych przed puszczeniem, gdy klawisz trzymano jeszcze chwilę po słowie), ustawienie głośności ok. 1 ms.
+Czas wczytania modelu zależy od wolnej pamięci: 2,4–4,5 s, a przy pełnej pamięci wymiany 50–75 s (pomiar z 2026-12-24, Mac z 64 GB, na nim kilkanaście sesji i kompilacje). Zajmuje 0,75–1,3 GB, dlatego Desk nie wczytuje go sam przy starcie.
+Zrozumienie zdania trwa ok. 0,006 ms.
+
+Próba na nagraniach z syntezatora (`say`, głos Zosia, dwa tempa; test `trial_short_commands` w `voice/stt.rs`), nie z mikrofonu:
+
+| Model lokalny | Wynik na 17 krótkich poleceniach |
+| --- | --- |
+| Parakeet v3 (ok. 0,1 s) | „pięć” i „głośność trzydzieści” bez błędu; „tak”, „dwa”, „pokaż numery” raz po polsku, raz cyrylicą; „ciszej” zawsze „Тишей”, „wycisz” zgubione, „kliknij Zapisz” jako „Кликни и запиш” |
+| Whisper Large-v3-Turbo (ok. 0,3 s) | przy krótkich nagraniach zapętla się („Tak Tak Tak…”), „pięć” jako „Bien”, „ciszej” i „wycisz” zgubione |
+
+Pomyłki Parakeet naprawia lista `MISHEARD` w `lib/quickCommands.ts`, złożona z zapisów z tych prób i bliskich im form: „Тишей” to „ciszej”, „Przewień w dół” i „Zjet na du” to „przewiń w dół”.
+Naprawione zdanie wykonuje się samo tylko wtedy, gdy jest głośnością, przewijaniem albo numerami na ekranie. Kliknięcia, wpisywania, nazw aplikacji i liczb Desk nie naprawia, najwyżej podpowiada.
+Słowo z własnym znaczeniem („Przecież” zamiast „przycisz”, „Wyć” zamiast „wycisz”; lista `OFFERED`) oraz sam kierunek („w dół”, „wróć na górę”) to tylko podpowiedź.
+Odpowiedzi na pytanie o ryzykowny krok nie są naprawiane. Samo „klikaj” ani „mnie klikaj” nie jest zgodą, bo tak brzmi „nie klikaj” ze zgubionym „nie” (`withoutLostNo` w `lib/quickBar.ts`).
+
+Listy poleceń jako podpowiedzi nie da się podać: Whisper w `sherpa-onnx` jej nie ma, a dla Parakeet (NeMo) ta wersja przerywa proces przy `modified_beam_search`.
+Próba z syntezatora nie zastępuje próby głosem człowieka; drogi przez subskrypcję nie da się sprawdzić na nagraniach, bo czyta tylko z mikrofonu.
 
 ## 11. Telefon przez iroh i rozmowy głosowe
 

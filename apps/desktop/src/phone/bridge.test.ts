@@ -407,6 +407,17 @@ describe("sessions", () => {
     setAcpAgents([]);
   });
 
+  it("starts an agent outside the list of models as itself, not as Claude", async () => {
+    const { bridge, backend, now } = setup();
+    now.agents = [...now.agents, { id: "mistral-vibe", name: "Mistral Vibe", command: "vibe", installed: true, acp: true, acpModes: true } as AgentInfo];
+    setAcpAgents(now.agents);
+    now.sessions = [...now.sessions, session("kid", "/a", "mistral-vibe")];
+    await bridge.answer({ kind: "begin", slug: "kid", text: "Zadanie", usualEffort: "low" });
+    await vi.waitFor(() => expect(backend.send).toHaveBeenCalledWith("seschat:kid", expect.stringContaining("Zadanie"), []));
+    expect((backend.start.mock.calls[0] as unknown[]).slice(0, 5)).toEqual(["seschat:kid", "mistral-vibe", "/a", null, null]);
+    setAcpAgents([]);
+  });
+
   it("gives a further task to a free session at once, and one that works gets it after its work", async () => {
     const { bridge, backend, store, chat } = setup();
     const assign = (text: string) => bridge.answer({ kind: "assign", slug: "a", text });

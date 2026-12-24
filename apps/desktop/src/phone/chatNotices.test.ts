@@ -80,6 +80,8 @@ describe("chatNotices", () => {
     expect((await said([one, { question: "Kiedy?" }])).answers).toEqual([]);
     expect((await said([{ ...one, multiSelect: true }])).answers).toEqual([]);
     expect((await said([{ ...one, question: "x".repeat(281) }])).answers).toEqual([]);
+    // A consent is given only by the hold in the conversation, never by one tap on a card.
+    expect((await said([{ question: "Czy mam opublikować stronę?", options: [{ label: "Tak" }, { label: "Nie" }] }])).answers).toEqual([]);
   });
 
   it("settles a request that is gone, wherever it was answered, and a closed conversation", async () => {

@@ -365,6 +365,9 @@
 <span class="opt-select-chev" aria-hidden="true">⌄</span>
 </div></div>
 <div class="between"><div><h2 class="section">Kierownik w YOLO nie pyta o swoje podsesje</h2><span class="opt-hint">Sam je otwiera, daje im zadania i worktree, zmienia ich model i je zamyka, tylko w swoim projekcie. Desk dalej pyta o inny projekt, cudzą sesję, konto na płatny klucz API, boty, workflow i sterowanie komputerem, a także gdy podsesji jest bardzo dużo.</span></div><button class="switch" role="switch" aria-label="Kierownik w YOLO nie pyta o swoje podsesje" aria-checked="{{managerYolo}}" onClick="{{toggleManagerYolo}}"></button></div>
+<sc-for list="{{freeAgents}}" as="fa" hint-placeholder-count="1">
+<div class="between"><div><h2 class="section">{{fa.title}}</h2><span class="opt-hint">Włącz, gdy model jest Twój, firmowy albo bezpłatny. Kierownik używa wtedy tego agenta bez pytania o koszt i daje mu zadania w pierwszej kolejności.</span></div><button class="switch" role="switch" aria-label="{{fa.title}}" aria-checked="{{fa.on}}" onClick="{{fa.toggle}}"></button></div>
+</sc-for>
 <div class="between"><div><h2 class="section">Zamykaj skończone workery</h2><span class="opt-hint">Czat ukończonego kroku aktywnego workflow zamyka się po 2 min. Nie dotyczy terminali ani sub-agentów wewnątrz CLI.</span></div><button class="switch" role="switch" aria-label="Zamykaj skończone workery" aria-checked="{{s.autoClose}}" onClick="{{toggleAutoClose}}"></button></div>
 <div class="between"><div><h2 class="section">Koordynator zatwierdza zgody workerów</h2><span class="opt-hint">Zgody zatwierdza tylko osoba na komputerze lub sparowanym telefonie. Agent nie może zastępować tej decyzji.</span></div><button class="switch" role="switch" aria-label="Koordynator zatwierdza zgody workerów" aria-checked="{{s.coordApprove}}" disabled="{{coordApproveDisabled}}" onClick="{{toggleCoordApprove}}"></button></div>
 </div>

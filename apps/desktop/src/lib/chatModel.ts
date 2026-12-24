@@ -24,7 +24,8 @@ export interface ToolBlock {
 export interface PeerBlock { kind: "peer"; from: string; address: string; text: string }
 export interface SubagentBlock { kind: "subagent"; id: string; agent: string; status: "running" | "done"; children: Block[] }
 export interface PermissionDetails { id: string; tool: string; summary: string; cwd?: string; alwaysRule?: string }
-export interface PermissionBlock extends PermissionDetails { kind: "permission"; state: PermissionState }
+/** `answers`: what the owner said to the agent's questions, by question, and when. */
+export interface PermissionBlock extends PermissionDetails { kind: "permission"; state: PermissionState; answers?: Record<string, string>; answeredAt?: number }
 /** From here on the agent knows only a summary of the conversation so far. Tokens of the context before and after. */
 export interface CompactionBlock { kind: "compaction"; state: "running" | "done" | "failed"; before?: number; after?: number }
 /** The steps the agent works by. `id`: the number Claude gives a step. */
@@ -78,7 +79,7 @@ export const emptyChat = (): ChatState => ({ turns: [], models: [], currentModel
 export type ChatAction =
   | { type: "user_send"; id: string; text: string; attachments: string[]; at: number }
   | { type: "event"; event: ChatEvent; at: number }
-  | { type: "permission_answered"; id: string; allow: boolean; at: number }
+  | { type: "permission_answered"; id: string; allow: boolean; answers?: Record<string, string>; at: number }
   /** The process of the agent was closed. */
   | { type: "closed" }
   | { type: "failed"; message: string; at: number };
@@ -349,7 +350,7 @@ export function chatReducer(state: ChatState, a: ChatAction): ChatState {
     case "event":
       return reduceEvent(state, a.event, a.at);
     case "permission_answered":
-      return resolvePermission(state, a.id, a.allow ? "allowed" : "denied", a.at);
+      return resolvePermission(state, a.id, a.allow ? "allowed" : "denied", a.at, a.answers);
     case "closed":
       return ended(state);
     case "failed": {
@@ -359,12 +360,12 @@ export function chatReducer(state: ChatState, a: ChatAction): ChatState {
   }
 }
 
-function resolvePermission(state: ChatState, id: string, result: PermissionState, at: number): ChatState {
+function resolvePermission(state: ChatState, id: string, result: PermissionState, at: number, answers?: Record<string, string>): ChatState {
   const next = withAgent(state, (t) => ({
     ...t,
     seen: at,
     blocks: mapBlocks(t.blocks, (b) => {
-      if (b.kind === "permission" && b.id === id && b.state === "pending") return { ...b, state: result };
+      if (b.kind === "permission" && b.id === id && b.state === "pending") return { ...b, state: result, ...(answers && { answers, answeredAt: at }) };
       if (b.kind !== "subagent") return restarted(b, at);
       const children = mapBlocks(b.children, (c) => restarted(c, at));
       return children === b.children ? b : { ...b, children };

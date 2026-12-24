@@ -68,6 +68,9 @@ pub(super) fn setup(app: &AppHandle, support: &Path) {
     if let Err(e) = apply(app, &saved) {
         eprintln!("Voice shortcut: {e}");
     }
+    // Right ⌘ held alone says a short command, whatever key dictation has.
+    #[cfg(target_os = "macos")]
+    super::quick_key::install(app);
     // Register conflict-free `⌥⇧D` (`Alt+Shift+D`) as a system-wide Quick Write dictation toggle.
     if let Ok(key) = GLOBAL_DICTATE_TOGGLE.parse::<Shortcut>() {
         let manager = app.global_shortcut();

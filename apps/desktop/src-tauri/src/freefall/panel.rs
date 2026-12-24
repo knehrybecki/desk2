@@ -194,10 +194,14 @@ pub fn place(frame: Frame) {
     });
 }
 
-/// Opens the bar with the keyboard in it.
-pub fn show() {
+/// Shows the open bar; `keyboard`: with the keyboard in it.
+pub fn show(keyboard: bool) {
     with_panel(|panel| {
         panel.ivars().closed.set(false);
+        if !keyboard {
+            panel.orderFrontRegardless();
+            return;
+        }
         panel.makeKeyAndOrderFront(None);
         PAGE_VIEW.with_borrow(|page| {
             panel.makeFirstResponder(page.as_ref().map(|page| -> &NSResponder { page }));

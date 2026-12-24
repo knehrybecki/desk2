@@ -1782,11 +1782,16 @@ fn account_set_default(id: String) -> Result<(), String> {
     accounts::set_default(&env::support_dir(), &id)
 }
 
-/// Limits per account (local files, plus Claude's login for Desk accounts).
+/// Limits per account (local files, plus what each provider tells about itself). `fresh`: ask the providers again.
 #[tauri::command(async)]
-async fn accounts_usage(app: State<'_, App>, agents: Vec<String>) -> Result<Vec<accounts::AccountUsage>, String> {
+async fn accounts_usage(app: State<'_, App>, agents: Vec<String>, fresh: Option<bool>) -> Result<Vec<accounts::AccountReport>, String> {
     let state = app.hooks.state_dir.clone();
-    tauri::async_runtime::spawn_blocking(move || accounts::usage(&env::support_dir(), &env::home(), &state, &agents))
+    tauri::async_runtime::spawn_blocking(move || {
+        if fresh == Some(true) {
+            usage::forget_answers();
+        }
+        accounts::report(&env::support_dir(), &env::home(), &state, &agents)
+    })
         .await
         .map_err(|e| e.to_string())
 }
@@ -2855,6 +2860,12 @@ impl mcp::McpHost for DesktopMcpHost {
     fn web_chat_result(&self, requester: &str, id: &str) -> Result<serde_json::Value, String> {
         serde_json::to_value(api_bots::web_result(requester, id)?).map_err(|e| e.to_string())
     }
+    fn ask_dot(&self, requester: &str, task: &str) -> Result<serde_json::Value, String> {
+        chatgpt_dot::ask_dot_mcp(&self.app.state::<lock::Lock>(), requester, task)
+    }
+    fn dot_result(&self, requester: &str, id: &str) -> Result<serde_json::Value, String> {
+        chatgpt_dot::dot_result_mcp(&self.app.state::<lock::Lock>(), requester, id)
+    }
 
     fn list_projects(&self) -> Vec<discovery::Project> {
         let layout_path = self.app.state::<App>().layout_path.clone();
@@ -3150,7 +3161,8 @@ impl mcp::McpHost for DesktopMcpHost {
         let of_lead = accounts_for_task(&self.app, Some(lead), project_path)(agent).map(|(id, _)| id);
         let of_project = accounts_for_task(&self.app, None, project_path)(agent).filter(|(_, whose)| *whose == accounts::Whose::Project).map(|(id, _)| id);
         let allowed: Vec<&str> = of_lead.iter().chain(&of_project).map(String::as_str).collect();
-        delegation::why_ask(&accounts::list(&env::support_dir(), &env::home()), agent, account, named, &allowed)
+        let free = layout::load(&self.app.state::<App>().layout_path).free_agents;
+        delegation::why_ask(&accounts::list(&env::support_dir(), &env::home()), agent, account, named, &allowed, &free)
     }
 
     fn send_child_task(&self, parent: &str, slug: &str, task: &str) -> Result<usize, String> {
@@ -4001,6 +4013,11 @@ pub fn run() {
             screen::screen_key,
             screen::screen_activity,
             screen::screen_open_app,
+            screen::quick::screen_quick_plan,
+            screen::quick::screen_quick_run,
+            screen::quick::screen_quick_numbers,
+            screen::quick::screen_quick_pick,
+            screen::quick::screen_risk,
             screen::screen_ground_target,
             screen::guard::live_guard,
             call_pending_dismiss,
@@ -4102,6 +4119,9 @@ pub fn run() {
             agent_browser::browser_embed_install_mcp,
             agent_browser::login::browser_login,
             agent_browser::login::browser_login_end,
+            agent_browser::bring::browser_profiles,
+            agent_browser::bring::browser_profile_use,
+            agent_browser::bring::browser_sign_out,
             native_browser::native_browser_state,
             native_browser::native_browser_open_tab,
             native_browser::native_browser_activate_tab,
@@ -4773,6 +4793,11 @@ mod acl_tests {
             "screen_click",
             "screen_open_app",
             "screen_ground_target",
+            "screen_quick_plan",
+            "screen_quick_run",
+            "screen_quick_numbers",
+            "screen_quick_pick",
+            "screen_risk",
             "screen_dictate_insert",
             "voice_start",
             "freefall_orders",
@@ -4868,6 +4893,11 @@ mod acl_tests {
             "screen_activity",
             "screen_open_app",
             "screen_ground_target",
+            "screen_quick_plan",
+            "screen_quick_run",
+            "screen_quick_numbers",
+            "screen_quick_pick",
+            "screen_risk",
             "live_guard",
             "dropdown_apply",
             "dropdown_leave",
@@ -4908,6 +4938,9 @@ mod acl_tests {
             "browser_embed_install_mcp",
             "browser_login",
             "browser_login_end",
+            "browser_profiles",
+            "browser_profile_use",
+            "browser_sign_out",
             "native_browser_state",
             "native_browser_open_tab",
             "native_browser_activate_tab",

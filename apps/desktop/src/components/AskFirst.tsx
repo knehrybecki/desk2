@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 import { useTr } from "@/dc/useTr";
 
 /**
@@ -8,11 +8,12 @@ import { useTr } from "@/dc/useTr";
 export function AskFirst({ label, question, yes, onYes, onNo, busy, children }: {
   label: string; question: ReactNode; yes: string; onYes: () => void; onNo: () => void; busy?: boolean; /** Choices that belong to the answer. */ children?: ReactNode;
 }) {
-  const tr = useTr();
+  const tr = useTr(), asked = useId();
   return (
     <div
       role="alertdialog"
       aria-label={label}
+      aria-describedby={asked}
       className="stack"
       style={{ gap: 8 }}
       onKeyDown={(e) => {
@@ -23,7 +24,7 @@ export function AskFirst({ label, question, yes, onYes, onNo, busy, children }: 
         onNo();
       }}
     >
-      <div className="caption">{question}</div>
+      <div id={asked} className="caption">{question}</div>
       {children}
       <div className="row wrap" style={{ gap: 8 }}>
         <button type="button" className="btn-primary btn-sm" disabled={busy} onClick={onYes}>

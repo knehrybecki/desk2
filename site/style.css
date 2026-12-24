@@ -36,7 +36,25 @@ nav a{display:inline-flex;align-items:center;min-height:44px;padding:0 12px}
 .skip:hover,nav a:hover{color:var(--fg)}
 /* On a short screen the page is longer than the film, but the film can always be skipped. */
 .playing .skip{position:fixed}
-@media (max-width:430px){.skip{left:12px}nav{right:12px}.skip,nav a{padding:0 8px}}
+/* A phone has no room for all of them in one row: the button stands above the links. */
+@media (max-width:480px){.end{padding-bottom:132px}.skip{left:50%;bottom:62px;transform:translateX(-50%)}nav{left:12px;right:12px;justify-content:center}.skip,nav a{padding:0 8px}}
+
+/* The privacy policy: a page to read. */
+.policy{max-width:46rem;margin:0 auto;padding:12px 20px 72px}
+.policy header{display:flex;justify-content:space-between;margin:0 -10px;color:var(--muted);font-size:15px}
+.policy header a{display:inline-flex;align-items:center;min-height:44px;padding:0 10px}
+.policy header a:hover{color:var(--fg)}
+.policy h1{margin:28px 0 20px;font-size:clamp(30px,5.4vw,44px);font-weight:600;line-height:1.12;letter-spacing:-.035em;text-wrap:balance}
+.policy h2{margin:44px 0 12px;font-size:23px;font-weight:600;line-height:1.25;letter-spacing:-.02em}
+.policy article{line-height:1.6;color:#D5D9E0;overflow-wrap:break-word}
+.policy :is(h1,h2,b){color:var(--fg)}
+.policy p+p,.policy p+:is(ul,ol),.policy :is(ul,ol)+p{margin-top:14px}
+.policy :is(ul,ol){margin-bottom:0;padding-left:1.3em}
+.policy ul{list-style:disc}
+.policy ol{margin-top:0}
+.policy li+li{margin-top:8px}
+.policy li::marker{color:var(--muted)}
+.policy code{font:400 .92em ui-monospace,Menlo,monospace}
 
 /* The film. Without scripts only its last frame, the page above, is shown. */
 .film{display:none;position:absolute;inset:0 0 auto;height:100svh;overflow:hidden;pointer-events:none}

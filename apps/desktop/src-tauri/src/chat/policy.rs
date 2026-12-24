@@ -63,6 +63,23 @@ fn desired_agy_mode(permission: Permission) -> &'static str {
     }
 }
 
+/// The permission modes the catalog gives for the ACP agent of this chat.
+pub(super) fn acp_modes(cfg: &Config) -> Option<crate::agent_catalog::AcpModes> {
+    crate::agent_catalog::acp_modes(&cfg.acp.as_ref()?.id)
+}
+
+/// The mode a generic ACP agent must confirm. Only an agent whose modes are in
+/// the catalog has one for more than Ask, and there is none for Read.
+fn desired_acp_mode(cfg: &Config) -> Option<&'static str> {
+    match (cfg.permission, acp_modes(cfg)) {
+        (Permission::Ask, None) => Some("default"),
+        (Permission::Ask, Some(modes)) => Some(modes.ask),
+        (Permission::Edit, Some(modes)) => Some(modes.edits),
+        (Permission::Yolo, Some(modes)) => Some(modes.yolo),
+        _ => None,
+    }
+}
+
 impl AskPolicy {
     pub fn from_open(cfg: &Config, result: &Value) -> Result<Self, String> {
         if cfg.agent == Agent::Opencode {
@@ -75,7 +92,7 @@ impl AskPolicy {
         // a generic one may instead advertise session modes. Anything else fails closed.
         if agy || cfg.agent == Agent::Acp {
             if let Some(option) = mode_option(result) {
-                let want = if agy { desired_agy_mode(cfg.permission) } else { "default" };
+                let want = if agy { desired_agy_mode(cfg.permission) } else { desired_acp_mode(cfg).ok_or_else(unavailable)? };
                 let options = option["options"].as_array();
                 let offers = |v: &str| options.is_some_and(|list| list.iter().any(|o| o["value"] == v));
                 if offers(want) {
@@ -86,7 +103,8 @@ impl AskPolicy {
                 }
                 return Err(unavailable());
             }
-            return if agy { Err(unavailable()) } else { Self::from_modes(result) };
+            // Session modes are only ever set to "default", which is Ask.
+            return if agy || cfg.permission != Permission::Ask { Err(unavailable()) } else { Self::from_modes(result) };
         }
         // The legacy CLI is launched with --approval-mode default. Reapply the
         // advertised ACP default before each turn, including resumed sessions.

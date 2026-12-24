@@ -25,6 +25,8 @@ export default {
     testNote: "Zapisujesz się kontem Google ze Sklepu Play, a\u00a0link do instalacji przyjdzie po dodaniu do\u00a0testu.",
     download: "Pobierz", soon: "Wkrótce", version: "Wersja {v}",
     source: "Kod źródłowy",
+    privacy: "Prywatność", privacyPath: "/prywatnosc/", home: "Hej Desk",
+    privacyTitle: "Polityka prywatności aplikacji Desk na telefon", privacyDescription: "Do czego aplikacja Desk na telefon ma dostęp, kto dostaje dane i jak je usunąć.",
   },
   en: {
     path: "/en/", other: "/", otherName: "Polski", otherLang: "pl",
@@ -51,5 +53,7 @@ export default {
     testNote: "Sign up with the Google account you use in the Play Store, and the install link comes after you are added to\u00a0the\u00a0test.",
     download: "Download", soon: "Coming soon", version: "Version {v}",
     source: "Source code",
+    privacy: "Privacy", privacyPath: "/en/privacy/", home: "Hej Desk",
+    privacyTitle: "Privacy policy of the Desk phone app", privacyDescription: "What the Desk phone app can access, who receives data and how to delete it.",
   },
 };

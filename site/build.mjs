@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { RELEASES, pick } from "./releases.mjs";
 import strings from "./strings.mjs";
+import { fill, readController, render } from "./privacy.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const dist = path.join(here, "dist");
@@ -16,6 +17,9 @@ if (testflight && !/^https:\/\/testflight\.apple\.com\/join\/\w+$/.test(testflig
 /** Where people ask to join the Android test: the owner's Google Form. While it is empty, the page does not mention the test. */
 const androidTest = "https://docs.google.com/forms/d/e/1FAIpQLSdSScRXTV8kPioTWm8qEga2eeVVqXhB7Z3CURa8LJrd6Rrxew/viewform";
 if (androidTest && !/^https:\/\/(docs\.google\.com\/forms\/|forms\.gle\/)\S+$/.test(androidTest)) throw new Error(`Not a Google Form link: ${androidTest}`);
+/** Publishing replaces the whole site, so the page is never built without the policy that the phone app links to. */
+const controller = readController();
+const policies = Object.fromEntries(["pl", "en"].map((lang) => [lang, render(fill(fs.readFileSync(path.join(here, "..", "docs", "play-store", `privacy-policy.${lang}.md`), "utf8"), controller))]));
 /** Today's files, shown until GitHub answers the visitor, or when it does not. */
 const files = pick(JSON.parse(execFileSync("gh", ["api", RELEASES], { encoding: "utf8", maxBuffer: 1 << 26 })));
 const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
@@ -102,7 +106,7 @@ const page = (lang, t) => `<!doctype html>
     <p class="note" id="note">${t.note}</p>
   </div>
   <button class="skip" id="skip" type="button" hidden data-again="${t.again}">${t.skip}</button>
-  <nav><a href="${repo}">${t.source}</a><a href="${t.other}" lang="${t.otherLang}" hreflang="${t.otherLang}">${t.otherName}</a></nav>
+  <nav><a href="${t.privacyPath}">${t.privacy}</a><a href="${repo}">${t.source}</a><a href="${t.other}" lang="${t.otherLang}" hreflang="${t.otherLang}">${t.otherName}</a></nav>
 </main>
 <dialog id="files" aria-labelledby="files-title">
   <header><h2 id="files-title">${t.all}</h2><form method="dialog"><button aria-label="${t.close}">×</button></form></header>
@@ -115,6 +119,36 @@ ${Object.entries(t.systems).map(([k, [name, note]]) => `    <li data-system="${k
 </html>
 `;
 
+/** A plain page to read: no film and no scripts. */
+const policy = (lang, t) => `<!doctype html>
+<html lang="${lang}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${esc(t.privacyTitle)}</title>
+<meta name="description" content="${esc(t.privacyDescription)}">
+<meta name="theme-color" content="#08090B">
+<link rel="canonical" href="${origin}${t.privacyPath}">
+<link rel="alternate" hreflang="${lang}" href="${origin}${t.privacyPath}">
+<link rel="alternate" hreflang="${t.otherLang}" href="${origin}${strings[t.otherLang].privacyPath}">
+<link rel="icon" href="/assets/icon.png">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="policy">
+<header><a href="${t.path}">${t.home}</a><a href="${strings[t.otherLang].privacyPath}" lang="${t.otherLang}" hreflang="${t.otherLang}">${t.otherName}</a></header>
+<article>
+${policies[lang]}
+</article>
+</div>
+</body>
+</html>
+`;
+
+for (const [lang, t] of Object.entries(strings)) {
+  fs.mkdirSync(path.join(dist, t.privacyPath), { recursive: true });
+  fs.writeFileSync(path.join(dist, t.privacyPath, "index.html"), policy(lang, t));
+}
 fs.mkdirSync(path.join(dist, "en"), { recursive: true });
 fs.cpSync(path.join(here, "assets"), path.join(dist, "assets"), { recursive: true });
 for (const f of ["style.css", "app.js", "releases.mjs", "film.js", "_headers"]) fs.copyFileSync(path.join(here, f), path.join(dist, f));

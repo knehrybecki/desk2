@@ -84,7 +84,7 @@ fn cookie_addresses(url: &Url) -> Vec<String> {
 }
 
 /// A cookie as Chromium's DevTools describes it. None for one that the built-in browser cannot keep.
-fn cookie(raw: &Value) -> Option<Cookie<'static>> {
+pub(super) fn cookie(raw: &Value) -> Option<Cookie<'static>> {
     let text = |key: &str| raw[key].as_str().filter(|s| !s.contains(char::is_control)).map(str::to_string);
     let (name, value, domain, path) = (text("name")?, text("value")?, text("domain")?, text("path")?);
     if name.is_empty() || domain.trim_matches('.').is_empty() || !path.starts_with('/') || !raw["partitionKey"].is_null() {
@@ -121,7 +121,13 @@ fn folder(support: &Path, browser: &Browser, session: &str) -> Result<PathBuf, S
 /// A hidden start of the folder, only to read the cookies for `addresses`.
 fn read(browser: Browser, profile: &Path, addresses: &[String]) -> Result<Vec<Cookie<'static>>, String> {
     let port = reserve(0)?.local_addr().map_err(|e| e.to_string())?.port();
-    let mut running = Running::start_to_read(browser, profile, port)?;
+    let running = Running::start_to_read(browser, profile, port)?;
+    let list = ask(running, port, "Network.getCookies", json!({ "urls": addresses }))?;
+    Ok(list.iter().filter_map(cookie).collect())
+}
+
+/// Asks a hidden browser for cookies, as its DevTools describe them, and closes it.
+pub(super) fn ask(mut running: Running, port: u16, method: &str, params: Value) -> Result<Vec<Value>, String> {
     let found = (|| {
         let start = Instant::now();
         let ws = loop {
@@ -131,14 +137,27 @@ fn read(browser: Browser, profile: &Path, addresses: &[String]) -> Result<Vec<Co
                 None => std::thread::sleep(Duration::from_millis(100)),
             }
         };
-        let call = vec![("Network.getCookies", json!({ "urls": addresses }))];
-        tauri::async_runtime::block_on(cdp::cdp_call_batch(port, &ws, call))
+        tauri::async_runtime::block_on(cdp::cdp_call_batch(port, &ws, vec![(method, params)]))
     })();
     let stopped = running.stop();
     let found = found?;
     stopped?;
-    let list = found.first().and_then(|r| r["cookies"].as_array()).cloned().unwrap_or_default();
-    Ok(list.iter().filter_map(cookie).collect())
+    Ok(found.first().and_then(|r| r["cookies"].as_array()).cloned().unwrap_or_default())
+}
+
+/// Deletes what the sign-in windows of a session keep, so the next one starts signed out.
+pub(super) fn forget(support: &Path, session: &str) -> Result<(), String> {
+    let _turn = Turn::take()?;
+    let session = session.replace(':', "_");
+    let root = ensure_agent_browser_path(support, &["login"]).map_err(|e| e.to_string())?;
+    for entry in std::fs::read_dir(root).map_err(|e| e.to_string())?.flatten() {
+        // "<browser>-<session>", see `folder`. A link is not a folder here, so it is left alone.
+        let ours = entry.file_name().to_str().and_then(|name| name.split_once('-')).is_some_and(|(_, of)| of == session);
+        if ours && entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            std::fs::remove_dir_all(entry.path()).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
 }
 
 /// Returns when the person is done (true) or gave up (false).
@@ -250,8 +269,28 @@ mod tests {
     }
 
     #[test]
+    fn signing_out_forgets_the_windows_of_that_session_only() {
+        let t = tempfile::tempdir().unwrap();
+        let root = ensure_agent_browser_path(t.path(), &["login"]).unwrap();
+        for name in ["chrome-desk", "brave-desk", "chrome-bot_my-desk"] {
+            std::fs::create_dir(root.join(name)).unwrap();
+        }
+        // Another test may hold the only turn for a moment.
+        while forget(t.path(), "desk").is_err() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let left: Vec<_> = std::fs::read_dir(&root).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(left, ["chrome-bot_my-desk"]);
+    }
+
+    #[test]
     fn one_sign_in_at_a_time() {
-        let turn = Turn::take().unwrap();
+        let turn = loop {
+            match Turn::take() {
+                Ok(turn) => break turn,
+                Err(_) => std::thread::sleep(Duration::from_millis(5)),
+            }
+        };
         assert!(Turn::take().is_err());
         browser_login_end(false);
         assert!(*step() == Step::Cancelled);

@@ -606,7 +606,7 @@ export function SessionsView() {
         if(slug&&choice.view==="chat"){
           sessionTileViews.set(slug,"chat");
           if(!store.get(tileChatId(slug))?.chat.turns.length){
-            store.create({...tileChatOptions({slug,path:launcher.path,agent:choice.agent,account:choice.account},layout,agents),selectedModel:choice.model});
+            store.create({...tileChatOptions({slug,path:launcher.path,agent:choice.agent,account:choice.account},layout,agents),...(choice.model&&{selectedModel:choice.model})});
           }
         }
        }}/>}

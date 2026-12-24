@@ -235,6 +235,8 @@ export interface Layout {
   autoCloseWorkers?: boolean;
   /** A Manager with YOLO looks after its own sessions without a question. On when it is not set. */
   managerYolo?: boolean;
+  /** Agents whose work costs nothing here, by the owner's word: a Manager gives them work first, without a question about money. */
+  freeAgents?: string[];
   coordApprove?: boolean;
   lastSeenVersion?: string;
   guardian?: GuardianSettings;
@@ -283,6 +285,8 @@ export interface AgentInfo {
   builtin: boolean;
   /** Speaks ACP, so its chat can open in desk. */
   acp: boolean;
+  /** Its ACP chat has all the permission modes, so it is a choice in the model picker. */
+  acpModes?: boolean;
   /** How to install a missing agent: the command, or the page to read. */
   installHint: string;
 }
@@ -402,6 +406,8 @@ export interface ScreenPermissions {
   supported: boolean;
   accessibility: boolean;
   screenRecording: boolean;
+  /** Without it Desk hears no keys while another application is in front, so right ⌘ is silent there. */
+  inputMonitoring: boolean;
   reason: string | null;
 }
 
@@ -637,12 +643,23 @@ export interface AccountUsageWindow {
   usedPercent: number;
   /** Unix seconds */
   resetsAt: number;
+  /** Set when the limit is one group of models' only (Antigravity, one Claude model). */
+  group?: string;
 }
+
+/** Why Desk has no current reading of an account. */
+export type AccountUsageProblem = "signedOut" | "expired" | "unavailable" | "noReading" | "notShared" | "noCli" | "oldCli";
 
 export interface AccountUsage {
   accountId: string;
-  agent: AccountAgent;
+  /** Antigravity has limits of its own but no accounts that Desk manages. */
+  agent: AccountAgent | "agy";
   windows: AccountUsageWindow[];
+  /** When the shown numbers were read, Unix seconds. */
+  checkedAt?: number;
+  problem?: AccountUsageProblem;
+  /** Signs this account in; set together with a problem that signing in solves. */
+  loginCommand?: string;
 }
 
 export interface SkillsMcpSyncReport {
@@ -2097,6 +2114,8 @@ export interface VoiceLiveEvent {
   done?: boolean;
   dropped?: boolean;
   history?: string[];
+  /** With "fallback": Claude Code waits for the person (first start, sign-in), and `text` says what to do. */
+  setup?: boolean;
 }
 
 export interface VoiceStartOptions {

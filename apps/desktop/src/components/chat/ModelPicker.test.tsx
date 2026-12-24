@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "@/lib/api";
+import type { DiscoveredModel } from "@/lib/chatChoices";
 import * as modelBenchmarks from "@/lib/modelBenchmarks";
 import { ModelPicker } from "./ModelPicker";
 
@@ -127,6 +128,37 @@ describe("ModelPicker (Auto, Kierownik, installed brand rail, Claude profiles, T
     await act(async () => {
       root.unmount();
     });
+  });
+
+  it("offers an installed agent whose chat has all the permission modes, and no other ACP agent", async () => {
+    vi.mocked(api.listAgents).mockResolvedValue([
+      { id: "claude", name: "Claude Code", command: "claude", installed: true, installable: false, builtin: true, acp: false, installHint: "" },
+      { id: "goose", name: "Goose", command: "goose", installed: true, installable: false, builtin: true, acp: true, acpModes: false, installHint: "" },
+      { id: "mistral-vibe", name: "Mistral Vibe", command: "vibe", installed: true, installable: false, builtin: true, acp: true, acpModes: true, installHint: "" },
+    ]);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const onPick = vi.fn();
+    const root = createRoot(host);
+    const show = (known: DiscoveredModel[]) => act(async () => {
+      root.render(<QueryClientProvider client={qc}><ModelPicker cwd="/project" known={known} onPick={onPick} onClose={vi.fn()} /></QueryClientProvider>);
+    });
+    const rail = () => [...host.querySelectorAll<HTMLButtonElement>(".model-provider-icon")];
+    const row = () => host.querySelector<HTMLButtonElement>(".model-row")!;
+    await show([]);
+    await vi.waitFor(() => expect(rail().map((b) => b.getAttribute("aria-label"))).toEqual(["Claude Code", "Mistral Vibe"]));
+    expect(rail()[1].querySelector("[data-av-brand]")?.getAttribute("data-av-brand")).toBe("mistral");
+
+    // Its models are not read yet, or could not be: it still starts on its own default one.
+    await act(async () => rail()[1].click());
+    expect(row().textContent).toContain("Model domyślny");
+    await act(async () => row().click());
+    expect(onPick).toHaveBeenLastCalledWith(expect.objectContaining({ agent: "mistral-vibe", id: "", effort: null }));
+
+    await show([{ agent: "mistral-vibe", id: "spark", name: "Spark", efforts: ["low", "high"] }]);
+    expect(host.querySelectorAll(".model-row")).toHaveLength(1);
+    await act(async () => row().click());
+    expect(onPick).toHaveBeenLastCalledWith(expect.objectContaining({ agent: "mistral-vibe", id: "spark", effort: "high" }));
+    await act(async () => root.unmount());
   });
 
   it("displays Artificial Analysis IQ & cost/task pills, sorts models, persists sort mode, and supports force refresh", async () => {

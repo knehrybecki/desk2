@@ -34,6 +34,8 @@ const DEFAULT_RUNTIME_COOLDOWN_SECS: u64 = 15 * 60;
 struct RuntimeSpent {
     reason: String,
     until: Instant,
+    /// When it refused, Unix seconds.
+    at: i64,
 }
 
 static RUNTIME_SPENT: OnceLock<Mutex<BTreeMap<String, RuntimeSpent>>> = OnceLock::new();
@@ -60,7 +62,15 @@ pub fn mark_runtime_spent(agent: &str, account_id: &str, reason: &str, ttl_secs:
     let now = Instant::now();
     let mut map = runtime_spent_map().lock().unwrap_or_else(|e| e.into_inner());
     map.retain(|_, entry| entry.until > now);
-    map.insert(key, RuntimeSpent { reason: why, until: now + ttl });
+    map.insert(key, RuntimeSpent { reason: why, until: now + ttl, at: chrono::Utc::now().timestamp() });
+}
+
+/// The account said at `at` that it has room: a refusal before that no longer counts. A refusal without an account
+/// was one of the default account.
+pub fn has_room(agent: &str, account_id: &str, is_default: bool, at: i64) {
+    let account = format!("account:{account_id}");
+    let mut map = runtime_spent_map().lock().unwrap_or_else(|e| e.into_inner());
+    map.retain(|key, entry| entry.at >= at || !(*key == account || is_default && key == agent));
 }
 
 fn apply_runtime_spent(av: &mut Availability) {
@@ -150,7 +160,7 @@ fn apply_account_readings(av: &mut Availability, readings: &[crate::accounts::Ac
         }
     }
     for a in readings {
-        if let Some(w) = a.windows.iter().find(|w| w.used_percent >= router::SPENT_PERCENT) {
+        if let Some(w) = crate::usage::deciding(&a.windows).into_iter().find(|w| w.used_percent >= router::SPENT_PERCENT) {
             av.spent.insert(
                 format!("account:{}", a.account_id),
                 format!("wykorzystany limit konta ({})", w.label),
@@ -458,7 +468,7 @@ mod tests {
     #[test]
     fn precise_available_account_does_not_clear_exhausted_unknown_default() {
         let mut av = Availability { accounts: [("claude".into(), vec!["default".into(), "other".into()])].into(), spent: [("claude".into(), "full".into())].into(), ..Default::default() };
-        apply_account_readings(&mut av, &[crate::accounts::AccountUsage { account_id: "other".into(), agent: "claude".into(), windows: vec![crate::usage::Window { label: "5h".into(), used_percent: 10.0, resets_at: 999 }] }]);
+        apply_account_readings(&mut av, &[crate::accounts::AccountUsage { account_id: "other".into(), agent: "claude".into(), windows: vec![crate::usage::Window { label: "5h".into(), used_percent: 10.0, resets_at: 999, group: None }] }]);
         assert!(av.spent.contains_key("account:default")); assert!(!av.spent.contains_key("account:other")); assert!(!av.spent.contains_key("claude"));
     }
     #[test]
@@ -491,7 +501,7 @@ mod tests {
             crate::accounts::AccountUsage {
                 account_id: "claude-default".into(),
                 agent: "claude".into(),
-                windows: vec![crate::usage::Window { label: "7d".into(), used_percent: 100.0, resets_at: 999 }],
+                windows: vec![crate::usage::Window { label: "7d".into(), used_percent: 100.0, resets_at: 999, group: None }],
             },
         ]);
         let prof = router::Profile { kind: router::Kind::Code, size: router::Size::Medium, needs_tools: true, needs_vision: false };
@@ -504,7 +514,7 @@ mod tests {
             crate::accounts::AccountUsage {
                 account_id: "claude-firma2".into(),
                 agent: "claude".into(),
-                windows: vec![crate::usage::Window { label: "5h".into(), used_percent: 99.5, resets_at: 999 }],
+                windows: vec![crate::usage::Window { label: "5h".into(), used_percent: 99.5, resets_at: 999, group: None }],
             },
         ]);
         let next = router::route(&prof, &router::default_rules(), &av, &[]).unwrap();
@@ -558,6 +568,20 @@ mod tests {
         std::thread::sleep(Duration::from_millis(5));
         record_excluded_cooldown(std::slice::from_ref(&key));
         assert_eq!(until(), Some(first));
+    }
+
+    #[test]
+    fn an_answer_of_the_account_ends_the_cooldown_of_a_refusal_before_it() {
+        let _turn = own_cooldowns();
+        let now = chrono::Utc::now().timestamp();
+        let kept = || runtime_spent_map().lock().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect::<Vec<_>>();
+        for (agent, account) in [("claude", "claude-rt-room"), ("claude", "claude-rt-other"), ("claude", "")] { mark_runtime_spent(agent, account, "limit", 60); }
+        has_room("claude", "claude-rt-room", true, now - 60);
+        assert_eq!(kept().len(), 3, "the answer is older than the refusal");
+        has_room("claude", "claude-rt-room", false, now + 60);
+        assert_eq!(kept(), ["account:claude-rt-other", "claude"]);
+        has_room("claude", "claude-rt-room", true, now + 60);
+        assert_eq!(kept(), ["account:claude-rt-other"]);
     }
 
     #[test]

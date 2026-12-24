@@ -1,7 +1,10 @@
 import { isTauriRuntime } from "./runtime";
 import type { BarMarks } from "./bar";
+import type { LiveRisk } from "./liveSession";
+import type { QuickNumbers, QuickPlan, QuickReport } from "./quickBar";
+import type { QuickIntent } from "./quickCommands";
 import type { ChatAttachment } from "./chatStore";
-import { launchView, setAcpAgents, type TileView } from "./tileChat";
+import { launchView, setAcpAgents, setFreeAgents, type TileView } from "./tileChat";
 import type { ResumeItem, ResumePlan } from "./updateResume";
 import { getLiveModel } from "./voiceDefaults";
 import { Channel, invoke } from "@tauri-apps/api/core";
@@ -462,6 +465,7 @@ const FALLBACK_LAYOUT: Layout = {
   delegatedEffort: "low",
   autoCloseWorkers: false,
   managerYolo: true,
+  freeAgents: [],
   coordApprove: false,
   lastSeenVersion: "",
   guardian: {
@@ -1107,7 +1111,9 @@ export const api = {
         tmuxSocket: "desk-dev",
       };
     }
-    return invoke<Bootstrap>("bootstrap");
+    const boot = await invoke<Bootstrap>("bootstrap");
+    setFreeAgents(boot.layout.freeAgents);
+    return boot;
   },
   claudeDiscoverAll: async (extraProjects: string[] = []): Promise<ClaudeImportSummary> => {
     if (!isTauriRuntime()) return FALLBACK_IMPORT;
@@ -1233,6 +1239,7 @@ export const api = {
   },
   saveLayout: async (layout: Layout): Promise<void> => {
     if (isTauriRuntime()) await invoke("save_layout", { layout });
+    setFreeAgents(layout.freeAgents);
   },
   tileInfo: async (paths: string[]): Promise<TileInfo[]> =>
     isTauriRuntime()
@@ -1590,6 +1597,22 @@ export const api = {
   freefallClose: async (): Promise<void> => {
     if (isTauriRuntime()) await invoke("freefall_close");
   },
+  /** Shows the bar without taking the keyboard from the application in front. */
+  freefallAppear: async (): Promise<void> => {
+    if (isTauriRuntime()) await invoke("freefall_open", { voice: false, quiet: true });
+  },
+  /** Right ⌘ held alone: the start, the end or the giving up of a short command. */
+  onVoiceQuick: async (cb: (phase: "down" | "up" | "cancel") => void): Promise<() => void> =>
+    isTauriRuntime() ? listenLocal<{ phase: "down" | "up" | "cancel" }>("voice://quick", ({ phase }) => cb(phase)) : () => {},
+  /** What a short command means on the screen; null when an agent has to look. Changes nothing. */
+  screenQuickPlan: async (intent: QuickIntent): Promise<QuickPlan | { refused: string } | null> =>
+    isTauriRuntime() ? invoke("screen_quick_plan", { intent }) : null,
+  screenQuickRun: async (id: number): Promise<QuickReport> => invoke("screen_quick_run", { id }),
+  /** Numbers on the front window; with `id` and `part`, those of one of its six parts. */
+  screenQuickNumbers: async (id?: number, part?: number): Promise<QuickNumbers | { none: true; app: string } | null> =>
+    isTauriRuntime() ? invoke("screen_quick_numbers", { id, part }) : null,
+  screenQuickPick: async (id: number, n: number): Promise<QuickPlan | null> =>
+    isTauriRuntime() ? invoke("screen_quick_pick", { id, n }) : null,
   /** Registers the keys that call the bar; rejects, with the old ones still working, when they cannot be had. */
   freefallShortcut: async (keys: Record<string, string>): Promise<void> => {
     if (isTauriRuntime()) await invoke("freefall_shortcut", { keys });
@@ -1837,7 +1860,8 @@ export const api = {
   accountRename: async (id: string, name: string): Promise<void> => invoke<void>("account_rename", { id, name }),
   accountRemove: async (id: string): Promise<string> => invoke<string>("account_remove", { id }),
   accountSetDefault: async (id: string): Promise<void> => invoke<void>("account_set_default", { id }),
-  accountsUsage: async (agents: string[]): Promise<AccountUsage[]> => {
+  /** `fresh`: ask the providers again instead of taking the answer of the last minutes. */
+  accountsUsage: async (agents: string[], fresh = false): Promise<AccountUsage[]> => {
     if (!isTauriRuntime()) {
       const reset = Math.floor(Date.now() / 1000);
       return [
@@ -1847,7 +1871,7 @@ export const api = {
         { accountId: "gemini-default", agent: "gemini", windows: [] },
       ];
     }
-    return invoke<AccountUsage[]>("accounts_usage", { agents });
+    return invoke<AccountUsage[]>("accounts_usage", fresh ? { agents, fresh } : { agents });
   },
   /** What Claude in a terminal said about the limit that ended its last turn; null when no limit did. */
   sessionLimit: async (slug: string): Promise<string | null> => (isTauriRuntime() ? invoke<string | null>("session_limit", { slug }) : null),
@@ -2454,7 +2478,7 @@ export const api = {
   screenPermissions: async (): Promise<ScreenPermissions> =>
     isTauriRuntime()
       ? invoke<ScreenPermissions>("screen_permissions")
-      : { supported: true, accessibility: true, screenRecording: true, reason: null },
+      : { supported: true, accessibility: true, screenRecording: true, inputMonitoring: true, reason: null },
   screenAx: async (): Promise<ScreenSnapshot> =>
     isTauriRuntime() ? invoke<ScreenSnapshot>("screen_ax") : { app: "", window: "", elements: [] },
   /** The application in front and its window, without what is in it. */
@@ -2490,6 +2514,10 @@ export const api = {
   },
   screenOpenApp: async (name: string): Promise<string> =>
     isTauriRuntime() ? invoke<string>("screen_open_app", { name }) : name,
+  /** Why the core wants this step asked about in every mode; null for an ordinary one. */
+  screenRisk: async (
+    action: { type: "click"; x: number; y: number } | { type: "type"; text: string } | { type: "key"; key: string },
+  ): Promise<LiveRisk | null> => (isTauriRuntime() ? invoke("screen_risk", { action }) : null),
   screenGroundTarget: async (
     target: string,
     preferLocal = true,

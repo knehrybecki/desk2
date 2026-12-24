@@ -1,14 +1,12 @@
 # Privacy policy of the Desk phone app
 
-> A draft for the owner and a lawyer to check. Fill in everything in square brackets before you publish it, and remove this box.
+Effective from: 24 December 2026
 
-Effective from: [DATE]
-
-This policy covers the Desk app for Android (`app.desk2.mobile`). It also describes notifications on the iPhone, because they work differently. The Desk program for computers is a separate product.
+This policy covers the Desk phone app (on Android `app.desk2.mobile`) and signing up for its tests. Where the iPhone works differently from Android, we say so. The Desk program for computers is a separate product.
 
 ## 1. Who is responsible for the data
 
-Controller: [NAME OF THE CONTROLLER], [ADDRESS]
+The controller is a private person, the maker of the app: [NAME OF THE CONTROLLER]
 Privacy contact: [CONTACT E-MAIL]
 
 ## 2. The main points
@@ -64,13 +62,26 @@ This data is encrypted with a key from the Android system keystore and does not 
 
 **iPhone.** Notifications may pass through our server and Apple. The server passes on the address that Apple gave the phone, the kind of event and the language, without the content of chats. It stores SHA-256 digests of the address and keys, counters and the date of last use, and removes them after 180 days without use. The provider of the server, Cloudflare, keeps request logs with IP addresses for a few days. Android uses this server only for reports of AI answers.
 
-We do not sell data.
+**Joining the Android test.** If you sign up with our Google Form, we receive your e-mail address and add it to the list of testers in Google Play. We use it only for testing the app.
+
+**The stores.** Google Play and TestFlight work under the terms of Google and Apple. They may pass on to us crash reports, install statistics and the feedback you send.
+
+**Messages to us.** When you write to us, we receive your e-mail address and the content of the message. Google runs the mailbox.
+
+We do not sell data, and we do not use it for advertising or profiling.
 
 ## 6. Legal basis and retention
 
-We process data so that the app works the way you expect, and the data of the notification server also to protect it from abuse. Legal basis: [TO BE COMPLETED BY A LAWYER, for example Article 6(1)(b) and (f) of the GDPR].
+- **Notifications on the iPhone:** we pass them on so that a feature you use works (Article 6(1)(b) of the GDPR). We delete the digests and counters after 180 days without use.
+- **Protecting the server from abuse:** our legitimate interest in a server that works (Article 6(1)(f) of the GDPR). We delete the digest of the IP address kept with reports after the end of the day.
+- **Reports of AI answers:** our legitimate interest in finding and limiting improper answers (Article 6(1)(f) of the GDPR). We delete reports after 90 days.
+- **Joining a test:** your consent (Article 6(1)(a) of the GDPR). We delete the address when the tests end, or earlier if you ask.
+- **Crashes, statistics and feedback from the stores:** our legitimate interest in fixing the app (Article 6(1)(f) of the GDPR). Google and Apple set how long this data is kept.
+- **Messages to us:** our legitimate interest in being able to answer (Article 6(1)(f) of the GDPR). We delete them when the matter is closed and they are no longer needed.
 
-We do not store the content of your chats, except for the answers that you report yourself. We delete reports after 90 days. You control the data on the phone and the computer. The providers in section 5 have their own retention periods and may operate outside the European Economic Area.
+Giving us data is voluntary. Without it, only the feature it concerns will not work. We do not store the content of your chats, except for the answers that you report yourself. You control the data on the phone and the computer.
+
+The providers in section 5 may process data outside the European Economic Area, also in the USA. Cloudflare, Google and Apple describe the safeguards for such transfers in their terms, for example the standard contractual clauses approved by the European Commission.
 
 ## 7. How to delete data and withdraw access
 
@@ -83,7 +94,11 @@ You can withdraw access to the camera, microphone and notifications in the setti
 
 ## 8. Your rights
 
-You can ask for access to your data, its correction, deletion, restriction or transfer, and you can object to its processing. You can also complain to a supervisory authority; in Poland this is the President of the Personal Data Protection Office.
+You can ask for access to your data, its correction, deletion, restriction or transfer. You can object to processing that is based on a legitimate interest. You can withdraw your consent at any time; this does not affect what was done before. Write to [CONTACT E-MAIL], and we will answer within a month at the latest.
+
+Reports of AI answers and the digests on the server do not contain your name or e-mail address. To find them, we may ask for details, for example the date and the text of a report.
+
+You can also complain to a supervisory authority; in Poland this is the President of the Personal Data Protection Office.
 
 ## 9. Children
 
