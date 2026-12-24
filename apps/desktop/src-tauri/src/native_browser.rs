@@ -20,7 +20,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, OnceLock, mpsc};
 use std::time::{Duration, Instant};
-use tauri::webview::{DownloadEvent, NewWindowResponse, PageLoadEvent, PermissionResponse, WebviewBuilder};
+use tauri::webview::{DownloadEvent, PageLoadEvent, PermissionResponse, WebviewBuilder};
 use tauri::{AppHandle, Emitter, Manager, Url, WebviewUrl};
 
 pub const EVENT_STATE: &str = "native-browser-state";
@@ -82,6 +82,8 @@ struct TabRecord {
     watched: bool,
     /// The tab whose link opened this one.
     opener: Option<String>,
+    /// Opened by a script and not by a link: a sign-in window, for example. Its opener waits for an answer.
+    scripted: bool,
     awake_until: Option<Instant>,
 }
 
@@ -112,6 +114,10 @@ impl ManagerState {
     /// The tab the person sees.
     fn on_screen(&self) -> Option<&TabRecord> {
         self.place.and_then(|_| self.active(&self.active_session))
+    }
+    /// The page opened a window, which may still send it an answer. A stopped page would not get it.
+    fn waits_for_window(&self, id: &str) -> bool {
+        self.tabs.iter().any(|t| t.scripted && t.opener.as_deref() == Some(id))
     }
     /// Make the tab the current one of its session, unless the person reads a page of their own there now.
     fn follow(&mut self, id: &str) -> Result<bool, String> {
@@ -337,7 +343,7 @@ fn places(st: &ManagerState, now: Instant) -> Vec<(String, Place)> {
         .map(|t| {
             let place = if shown.as_deref() == Some(t.id.as_str()) {
                 Place::Shown
-            } else if t.awake_until.is_some_and(|until| until > now) {
+            } else if t.awake_until.is_some_and(|until| until > now) || st.waits_for_window(&t.id) {
                 Place::Parked
             } else {
                 Place::Hidden
@@ -369,7 +375,7 @@ fn apply_places(app: &AppHandle) {
 }
 
 /// stage.rs has a new place for the current tab, or none.
-pub(crate) fn stand(app: &AppHandle, place: Option<Bounds>) {
+pub fn stand(app: &AppHandle, place: Option<Bounds>) {
     lock().place = place;
     apply_places(app);
 }
@@ -382,10 +388,24 @@ struct NewTab<'a> {
     /// The person asked for it: its session goes on screen.
     foreground: bool,
     opener: Option<String>,
+    /// See `TabRecord::scripted`.
+    scripted: bool,
 }
+
+/// What WebKit gives for a window that a page opens. A page made from it has its `window.opener`.
+#[cfg(target_os = "macos")]
+type FromPage = mac::WindowConfig;
+#[cfg(not(target_os = "macos"))]
+type FromPage = std::convert::Infallible;
 
 fn open_tab_internal(app: &AppHandle, new: NewTab) -> Result<String, String> {
     let url = normalize_url_or_search(new.url)?;
+    open_tab(app, new, url, None)
+}
+
+/// With `from_page` the engine itself loads `url`, once the new page is handed over to it.
+fn open_tab(app: &AppHandle, new: NewTab, url: Url, from_page: Option<FromPage>) -> Result<String, String> {
+    let blank = url.scheme() == "about";
     let session = sanitize_session_id(Some(new.session));
     let window = app
         .get_window("main")
@@ -403,10 +423,12 @@ fn open_tab_internal(app: &AppHandle, new: NewTab) -> Result<String, String> {
             session_id: session.clone(),
             url: url.to_string(),
             title: title_from_url(&url),
-            loading: true,
-            asked: true,
+            // An empty window has nothing to wait for: its page writes into it, or gives it an address later.
+            loading: !blank,
+            asked: !blank,
             zoom: 1.0,
             opener: new.opener.clone(),
+            scripted: new.scripted,
             ..Default::default()
         });
         if new.activate || !st.active_tab_by_session.contains_key(&session) {
@@ -418,9 +440,6 @@ fn open_tab_internal(app: &AppHandle, new: NewTab) -> Result<String, String> {
         (tab_id, label)
     };
 
-    let app_new_win = app.clone();
-    let session_new_win = session.clone();
-    let opener = tab_id.clone();
     let tab_id_load = tab_id.clone();
     let app_load = app.clone();
     let tab_id_title = tab_id.clone();
@@ -429,7 +448,8 @@ fn open_tab_internal(app: &AppHandle, new: NewTab) -> Result<String, String> {
     let tab_id_file = tab_id.clone();
     let session_file = session.clone();
 
-    let mut builder = WebviewBuilder::new(&label, WebviewUrl::External(url.clone()))
+    let first = if from_page.is_some() { Url::parse("about:blank").map_err(|e| e.to_string())? } else { url };
+    let mut builder = WebviewBuilder::new(&label, WebviewUrl::External(first))
         .data_store_identifier(store_id_for_session(&session))
         .zoom_hotkeys_enabled(true)
         // Frames ask here too (ads, consent windows), so the address of the tab is not taken from it.
@@ -442,23 +462,6 @@ fn open_tab_internal(app: &AppHandle, new: NewTab) -> Result<String, String> {
                 }
                 false
             }
-        })
-        .on_new_window(move |target_url, _features| {
-            if matches!(target_url.scheme(), "http" | "https") {
-                let app = app_new_win.clone();
-                let session = session_new_win.clone();
-                let opener = opener.clone();
-                let url = target_url.to_string();
-                tauri::async_runtime::spawn(async move {
-                    let _ = open_tab_internal(
-                        &app,
-                        NewTab { session: &session, url: &url, activate: true, foreground: false, opener: Some(opener) },
-                    );
-                });
-            } else if should_open_externally(&target_url) {
-                open_external_url(target_url.as_str());
-            }
-            NewWindowResponse::Deny
         })
         // Without an answer here every page would get the camera and the microphone. macOS asks the person.
         .on_permission_request(|_wv, _kind| PermissionResponse::Default)
@@ -537,6 +540,33 @@ fn open_tab_internal(app: &AppHandle, new: NewTab) -> Result<String, String> {
     #[cfg(target_os = "macos")]
     {
         builder = builder.user_agent(user_agent());
+        if let Some(config) = from_page {
+            builder = builder.with_webview_configuration(config.into_inner());
+        }
+    }
+
+    // On a Mac `mac::watch_windows` answers instead.
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = from_page;
+        let (app, session, opener) = (app.clone(), session.clone(), tab_id.clone());
+        builder = builder.on_new_window(move |target_url, _features| {
+            if matches!(target_url.scheme(), "http" | "https") {
+                let app = app.clone();
+                let session = session.clone();
+                let opener = opener.clone();
+                let url = target_url.to_string();
+                tauri::async_runtime::spawn(async move {
+                    let _ = open_tab_internal(
+                        &app,
+                        NewTab { session: &session, url: &url, activate: true, foreground: false, opener: Some(opener), scripted: false },
+                    );
+                });
+            } else if should_open_externally(&target_url) {
+                open_external_url(target_url.as_str());
+            }
+            tauri::webview::NewWindowResponse::Deny
+        });
     }
 
     #[cfg(target_os = "linux")]
@@ -558,9 +588,13 @@ fn open_tab_internal(app: &AppHandle, new: NewTab) -> Result<String, String> {
             }
             format!("{}: {e}", tr!("Nie udało się otworzyć karty przeglądarki", "The browser tab could not be opened"))
         })?;
+    #[cfg(target_os = "macos")]
+    mac::watch_windows(app, &child, &tab_id);
 
     apply_places(app);
-    watch_load(app, &tab_id);
+    if !blank {
+        watch_load(app, &tab_id);
+    }
     let takes_keys = lock().takes_keys(&tab_id, new.foreground, new.opener.as_deref());
     if takes_keys {
         let _ = child.set_focus();
@@ -692,7 +726,7 @@ pub(crate) fn tabs(session: &str) -> Vec<Tab> {
 
 /// A tab of `session` without changing which session is on screen.
 pub(crate) fn open_in(app: &AppHandle, session: &str, url: &str, activate: bool) -> Result<String, String> {
-    open_tab_internal(app, NewTab { session, url, activate, foreground: false, opener: None })
+    open_tab_internal(app, NewTab { session, url, activate, foreground: false, opener: None, scripted: false })
 }
 
 pub(crate) fn navigate(app: &AppHandle, tab_id: &str, url: &str) -> Result<(), String> {
@@ -824,9 +858,126 @@ mod mac {
     use super::*;
     use block2::RcBlock;
     use objc2::rc::Retained;
-    use objc2::runtime::{AnyObject, Bool};
-    use objc2::{class, msg_send, sel};
+    use objc2::runtime::{AnyObject, Bool, NSObject, Sel};
+    use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, class, define_class, msg_send, sel};
     use objc2_foundation::{NSData, NSRect, NSString, NSURL};
+
+    /// The `WKWebViewConfiguration` of a window that a page opens.
+    pub struct WindowConfig(Retained<AnyObject>);
+
+    impl WindowConfig {
+        pub fn into_inner<T: Message>(self) -> Retained<T> {
+            // SAFETY: Tauri asks for its type of the same class, which this always is.
+            unsafe { Retained::cast_unchecked(self.0) }
+        }
+    }
+
+    struct Windows {
+        app: AppHandle,
+        tab: String,
+        /// The delegate that wry gave the page: the file picker, the camera and the rest.
+        wry: Retained<AnyObject>,
+    }
+
+    define_class!(
+        // SAFETY: NSObject has no requirements for subclasses and there is no Drop.
+        #[unsafe(super(NSObject))]
+        #[thread_kind = MainThreadOnly]
+        #[name = "DeskPageWindows"]
+        #[ivars = Windows]
+        /// The windows a page opens and closes. Everything else goes on to the delegate of wry, which
+        /// can open a window only outside of Desk, never closes it, and ends the whole app when
+        /// Desk's window is on no screen.
+        struct PageWindows;
+
+        impl PageWindows {
+            #[unsafe(method_id(webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:))]
+            fn open(&self, _view: &AnyObject, config: &AnyObject, action: &AnyObject, _features: &AnyObject) -> Option<Retained<AnyObject>> {
+                let Windows { app, tab, .. } = self.ivars();
+                // SAFETY: getters of WKNavigationAction and NSURLRequest with these types.
+                let (url, kind): (Option<Retained<NSURL>>, isize) = unsafe {
+                    let request: Retained<AnyObject> = msg_send![action, request];
+                    (msg_send![&*request, URL], msg_send![action, navigationType])
+                };
+                let address = url.and_then(|u| u.absoluteString()).map(|s| s.to_string()).unwrap_or_default();
+                let link = kind == 0; // WKNavigationTypeLinkActivated
+                open_from_page(app, tab, &address, !link, WindowConfig(config.retain()))
+            }
+
+            /// `window.close()`. WebKit asks only for windows that a page may close.
+            #[unsafe(method(webViewDidClose:))]
+            fn closed(&self, _view: &AnyObject) {
+                let (app, tab) = (self.ivars().app.clone(), self.ivars().tab.clone());
+                // Not at once: the script of the page still runs.
+                tauri::async_runtime::spawn(async move {
+                    if lock().find(&tab).is_some_and(|t| t.opener.is_some()) {
+                        close(&app, &tab);
+                    }
+                });
+            }
+
+            #[unsafe(method(respondsToSelector:))]
+            fn responds(&self, selector: Sel) -> Bool {
+                // SAFETY: every object has this method; `wry` is alive as long as `self`.
+                unsafe {
+                    let own: Bool = msg_send![super(self), respondsToSelector: selector];
+                    if own.as_bool() { own } else { msg_send![&*self.ivars().wry, respondsToSelector: selector] }
+                }
+            }
+
+            #[unsafe(method(forwardingTargetForSelector:))]
+            fn forward(&self, _selector: Sel) -> *const AnyObject {
+                Retained::as_ptr(&self.ivars().wry)
+            }
+        }
+    );
+
+    fn open_from_page(app: &AppHandle, tab: &str, address: &str, scripted: bool, config: WindowConfig) -> Option<Retained<AnyObject>> {
+        let url = Url::parse(if address.is_empty() { "about:blank" } else { address }).ok()?;
+        if !matches!(url.scheme(), "http" | "https" | "about" | "blob") {
+            if should_open_externally(&url) {
+                open_external_url(url.as_str());
+            }
+            return None;
+        }
+        let session = lock().find(tab)?.session_id.clone();
+        let new = NewTab { session: &session, url: address, activate: true, foreground: false, opener: Some(tab.into()), scripted };
+        let id = open_tab(app, new, url, Some(config)).ok()?;
+        let label = lock().find(&id)?.label.clone();
+        let (tx, rx) = mpsc::channel();
+        // On the main thread Tauri runs this at once.
+        app.get_webview(&label)?
+            .with_webview(move |view| {
+                let _ = tx.send(view.inner() as usize);
+            })
+            .ok()?;
+        let view = rx.try_recv().ok()? as *mut AnyObject;
+        // SAFETY: the WKWebView of the new tab; nothing on the main thread could close it since.
+        unsafe { Retained::retain(view) }
+    }
+
+    /// Desk answers when this page opens or closes a window.
+    pub fn watch_windows(app: &AppHandle, page: &tauri::Webview, tab: &str) {
+        static OURS: u8 = 0;
+        let (app, tab) = (app.clone(), tab.to_string());
+        let _ = page.with_webview(move |view| {
+            // SAFETY: the live WKWebView of this tab, on the main thread. It holds its delegate only weakly,
+            // so ours is tied to it for as long as it lives.
+            unsafe {
+                let Some(view) = view.inner().cast::<AnyObject>().as_ref() else { return };
+                let (Some(main), Some(wry)) = (MainThreadMarker::new(), msg_send![view, UIDelegate]) else { return };
+                let ours = PageWindows::alloc(main).set_ivars(Windows { app, tab, wry });
+                let ours: Retained<PageWindows> = msg_send![super(ours), init];
+                objc2::ffi::objc_setAssociatedObject(
+                    std::ptr::from_ref(view).cast_mut(),
+                    std::ptr::from_ref(&OURS).cast(),
+                    Retained::as_ptr(&ours).cast_mut().cast(),
+                    objc2::ffi::OBJC_ASSOCIATION_RETAIN_NONATOMIC,
+                );
+                let _: () = msg_send![view, setUIDelegate: &*ours];
+            }
+        });
+    }
 
     /// Runs `f` with the page's WKWebView on the main thread and waits for what it sends.
     fn with_view<T: Send + 'static>(
@@ -940,6 +1091,7 @@ pub fn native_browser_open_tab(
             activate,
             foreground: activate,
             opener: None,
+            scripted: false,
         },
     )?;
     Ok(native_browser_state())
@@ -1002,7 +1154,7 @@ pub fn native_browser_select_session(
 
     if !has_tab {
         if let Some(url) = default_url.filter(|u| !u.trim().is_empty()) {
-            open_tab_internal(&app, NewTab { session: &sess, url: &url, activate: true, foreground: true, opener: None })?;
+            open_tab_internal(&app, NewTab { session: &sess, url: &url, activate: true, foreground: true, opener: None, scripted: false })?;
             return Ok(native_browser_state());
         }
     }

@@ -16,6 +16,11 @@ edition = "2024"
 name = "desk_lib"
 crate-type = ["rlib"]
 
+# WebKit runs on the main thread, which the usual test harness keeps for itself.
+[[test]]
+name = "browser_sign_in"
+harness = false
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
