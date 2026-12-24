@@ -422,7 +422,7 @@ describe("LiveSession", () => {
 
   it("asks about what may send, buy or delete even when nothing else is asked, and only for that step", async () => {
     const t = setup([reply([click(40, 60, "tutaj")]), reply([], true, "Gotowe")], {
-      risk: async () => ({ kind: "send", label: "Wyślij", about: "Wyślesz\ndo wszystkich" }),
+      risk: async () => ({ kind: "send", label: "Wyślij", about: "Wyślesz\ndo wszystkich", seen: "okno 1" }),
     });
     await t.session.start({ ...opts, ask: false, free: true, freeClicks: true });
     t.session.say("zrób to");
@@ -432,6 +432,42 @@ describe("LiveSession", () => {
     t.session.allow(true);
     expect(t.session.getState().trusted).toBe(false);
     await until(() => t.executed.length === 1);
+    t.session.stop();
+  });
+
+  it.each([
+    ["the window or its texts have changed", { seen: "okno 2" }, 0],
+    ["another button is there", { label: "Usuń" }, 0],
+    ["the yes is more than half a minute old", {}, 31_000],
+  ])("does not act on a yes to a risky step when %s, and asks again", async (_, changed, waited) => {
+    let now = { kind: "delete" as const, label: "OK", about: "", seen: "okno 1" };
+    const t = setup([reply([click()]), reply([click()]), reply([], true, "Gotowe")], { risk: async () => now });
+    await t.session.start({ ...opts, ask: false, free: true });
+    t.session.say("zrób to");
+    await until(() => t.session.getState().consent !== null);
+    now = { ...now, ...changed };
+    t.later(waited);
+    t.session.allow();
+    await until(() => t.prompts.length === 2 && t.session.getState().consent !== null);
+    expect(t.executed).toEqual([]);
+    expect(t.prompts[1]).toContain("Nic nie wykonano");
+    // The new question is about what is there now, and a yes in time to it is enough.
+    t.session.allow();
+    await until(() => t.executed.length === 1);
+    t.session.stop();
+  });
+
+  it("does not act on a yes when nobody can compare what was asked about", async () => {
+    const t = setup([reply([click()]), reply([], true, "Gotowe")], {
+      risk: async () => ({ kind: "unnamed", label: "", about: "", seen: "" }),
+    });
+    await t.session.start({ ...opts, ask: false, free: true });
+    t.session.say("zrób to");
+    await until(() => t.session.getState().consent !== null);
+    t.session.allow();
+    await until(() => t.prompts.length === 2);
+    expect(t.executed).toEqual([]);
+    expect(t.prompts[1]).toContain("Nie ponawiaj");
     t.session.stop();
   });
 

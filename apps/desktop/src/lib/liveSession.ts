@@ -40,6 +40,8 @@ export interface LiveRisk {
   label: string;
   /** What the window says that made a plain "OK" risky; otherwise empty. */
   about: string;
+  /** A mark of the window with its texts, to compare after a yes; empty or absent when nobody can compare. */
+  seen?: string;
 }
 
 /** Whether Esc Esc is watched: not at all, while Desk waits for a task, or while it works on one. */
@@ -170,6 +172,19 @@ const MAX_BAD_REPLIES = 3;
 const MAX_REFUSALS = 2;
 /** Of the name of a window: a web page writes it, and it stands in the question. */
 const MAX_NAME_CHARS = 80;
+
+/** How long a yes to a risky step holds. */
+const SURE_MS = 30_000;
+
+/** Null when a yes to a risky step still holds; otherwise what the agent is told, and nothing is done. */
+function spoiled(asked: LiveRisk, now: LiveRisk | null, waited: number): string | null {
+  if (!asked.seen) return "Desk nie widzi całego okna, więc nie wykona tego po zgodzie. Nie ponawiaj: poproś użytkownika, żeby zrobił to sam.";
+  if (waited > SURE_MS) return "Od pytania o zgodę minęło za dużo czasu. Nic nie wykonano. Wykonuję nowy zrzut ekranu.";
+  if (now?.seen !== asked.seen || now.kind !== asked.kind || now.label !== asked.label) {
+    return "Okno zmieniło się od pytania o zgodę. Nic nie wykonano. Wykonuję nowy zrzut ekranu.";
+  }
+  return null;
+}
 
 const sameTarget = (a: LiveTarget | null, b: LiveTarget | null): boolean =>
   a?.id != null && b?.id != null ? a.id === b.id : a?.app === b?.app && a?.window === b?.window;
@@ -618,6 +633,7 @@ export class LiveSession {
             interrupted = true;
             break;
           }
+          const askedAt = this.deps.now();
           if (asked) {
             const verdict = await this.consent(action, shot, agreed, risk);
             if (!this.alive(id)) return;
@@ -657,6 +673,21 @@ export class LiveSession {
               notes.push("Okno docelowe zmieniło się przed akcją. Wykonuję nowy zrzut ekranu.");
               needRecapture = true;
               break;
+            }
+            // The question was about the window with its texts, and was answered at some time.
+            if (risk) {
+              const now = await this.deps.risk!(action, shot).catch(() => null);
+              if (!this.alive(id)) return;
+              if (!this.current(id, epoch)) {
+                interrupted = true;
+                break;
+              }
+              const why = spoiled(risk, now, this.deps.now() - askedAt);
+              if (why) {
+                notes.push(why);
+                needRecapture = true;
+                break;
+              }
             }
           }
           const result = await this.perform(id, epoch, action, shot, agreed, notes);

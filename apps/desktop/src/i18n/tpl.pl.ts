@@ -798,6 +798,8 @@ export const tplPl = {
   "bar.quickNoButtons": "Nie widzę tu przycisków",
   "bar.quickNoButtonsWhy": "Ten program nie podaje, co ma na ekranie. Claude może na niego spojrzeć.",
   "bar.quickGone": "Ekran się zmienił. Nic nie wykonano.",
+  "bar.quickAskLate": "Minęło ponad pół minuty, więc pytam jeszcze raz.",
+  "bar.quickAskChanged": "Coś się zmieniło, więc pytam jeszcze raz.",
   "bar.quickPreview": "Tylko podgląd: nic nie zmieniam",
   "bar.quickPreviewWhy": "Zaznaczam, gdzie to jest. Tak ustawiono w „Zgody klikania”.",
   "bar.askNameless": "Kliknąć przycisk bez nazwy?",

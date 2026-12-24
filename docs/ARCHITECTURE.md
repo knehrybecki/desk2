@@ -911,6 +911,7 @@ Pilnuje tego `tauriPermissions.test.ts`: żadna inna capability nie może wymien
 Krótkie polecenia mówione przy przytrzymanym prawym `⌘`, wykonywane bez agenta i bez zrzutu ekranu.
 `lib/quickCommands.ts` rozpoznaje zdanie, `screen/quick/` szuka kontrolki przez Accessibility i robi jeden krok.
 Pytanie przed wysłaniem, publikacją, zakupem, usunięciem i przy kontrolce bez nazwy wynika z reguł w `screen/quick/judge.rs`, nigdy z polecenia dla modelu, i dotyczy też paska sterującego ekranem (`screen_risk`).
+Zgoda na ryzykowny krok dotyczy tego, co było na ekranie przy pytaniu (`judge::Asked`: okno, tytuł, teksty okna, arkuszy i okien dialogowych) i obowiązuje 30 s. Tuż przed naciśnięciem Desk czyta to jeszcze raz; przy różnicy albo po czasie nic nie naciska i pyta od nowa (pasek sterujący ekranem robi nowy zrzut). Gdy okna nie da się przeczytać do końca, po zgodzie nie klika. Aplikacja, która nie pokazuje żadnego okna przez Accessibility, ma tylko porównanie numeru okna i limit czasu. Okno z zegarem albo licznikiem będzie pytać w kółko.
 Zwykłe kliknięcie Desk robi bez pytania, także przy „Zgody klikania” ustawionych na pytanie; „Tylko podgląd” obowiązuje i tu: nic nie jest klikane ani wpisywane, miejsce jest tylko zaznaczone.
 Numery dostaje to, co da się nacisnąć w oknie na wierzchu (od 60 sztuk najpierw sześć części); znikają po wyborze, po Esc Esc i po zmianie okna.
 

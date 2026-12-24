@@ -3,7 +3,10 @@
 //! controls (`View`), so it needs neither macOS nor a window.
 use crate::screen::frame::Rect;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
 
 #[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
 #[serde(rename_all = "lowercase")]
@@ -394,6 +397,52 @@ pub fn risky(view: &View, target: usize) -> Option<Kind> {
     of_button(&thing.names, view.complete.then_some(around.as_slice()))
 }
 
+/// How long a yes to a risky step holds.
+pub const SURE: Duration = Duration::from_secs(30);
+
+/// What a person who is asked about something in a window has in front of them.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Asked {
+    pub window: u64,
+    pub title: String,
+    /// Of this window, and of every sheet and dialog that waits for an answer.
+    pub texts: Vec<String>,
+}
+
+/// None when not everything was read: nobody can say what was there.
+pub fn asked(view: &View, window: usize) -> Option<Asked> {
+    view.complete.then(|| {
+        let mut texts: Vec<String> = view.texts_of(window).map(Into::into).collect();
+        for (i, other) in view.windows.iter().enumerate().filter(|(i, other)| *i != window && other.modal) {
+            texts.push(other.title.clone());
+            texts.extend(view.texts_of(i).map(String::from));
+        }
+        Asked { window: view.windows[window].key, title: view.windows[window].title.clone(), texts }
+    })
+}
+
+/// Whether a yes that was given about `then` holds for what is there `now`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Still {
+    Yes,
+    /// Another window, title or text: it has to be asked again.
+    Changed,
+    /// The same, but the yes is too old.
+    Late,
+    /// What is there now was not read to the end.
+    Unread,
+}
+
+pub fn still(then: Option<&Asked>, now: Option<&Asked>, waited: Duration) -> Still {
+    match (then, now) {
+        (_, None) => Still::Unread,
+        (Some(then), Some(now)) if then == now => {
+            if waited > SURE { Still::Late } else { Still::Yes }
+        }
+        _ => Still::Changed,
+    }
+}
+
 /// One element of those that lie under the pointer.
 #[derive(Debug, Default)]
 pub struct Under {
@@ -714,6 +763,37 @@ mod tests {
     }
     fn typed(len: usize) -> Value {
         Value::Field { hash: len as u64, len }
+    }
+
+    #[test]
+    fn a_yes_holds_for_the_same_window_and_texts_and_not_for_long() {
+        let said = |text: &str| thing(2, "AXStaticText", text);
+        let shown = |texts: &str| view(vec![thing(1, "AXButton", "OK"), said(texts)]);
+        let then = asked(&shown("Zapisać?"), 0);
+        let after = |now: &View, waited: u64| still(then.as_ref(), asked(now, 0).as_ref(), Duration::from_secs(waited));
+        assert_eq!(after(&shown("Zapisać?"), 5), Still::Yes);
+
+        // The same button at the same place, in another window.
+        let mut other = shown("Zapisać?");
+        other.windows[0].key = 9;
+        assert_eq!(after(&other, 5), Still::Changed);
+        let mut renamed = shown("Zapisać?");
+        renamed.windows[0].title = "Kosz".into();
+        assert_eq!(after(&renamed, 5), Still::Changed);
+        assert_eq!(after(&shown("Usunąć wszystko?"), 5), Still::Changed);
+        // A sheet that has come over the window.
+        let mut sheet = shown("Zapisać?");
+        sheet.windows.push(Window { key: 3, title: String::new(), modal: true });
+        sheet.things.push(Thing { window: 1, ..said("Usunąć wszystko?") });
+        assert_eq!(after(&sheet, 5), Still::Changed);
+
+        assert_eq!(after(&shown("Zapisać?"), 30), Still::Yes);
+        assert_eq!(after(&shown("Zapisać?"), 31), Still::Late);
+        let mut cut = shown("Zapisać?");
+        cut.complete = false;
+        assert_eq!(after(&cut, 5), Still::Unread);
+        // What was not read when the question was asked is asked about again.
+        assert_eq!(still(None, then.as_ref(), Duration::ZERO), Still::Changed);
     }
 
     #[test]

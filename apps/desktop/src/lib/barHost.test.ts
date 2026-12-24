@@ -1186,6 +1186,25 @@ describe("a short command said with right ⌘ held", () => {
     expect(t.ran).toEqual([]);
   });
 
+  it("asks again when the core says a yes no longer holds, and presses only on the new one", async () => {
+    const t = desk();
+    t.mac.plan = async () => found({ label: "OK", asks: "click", risk: "delete" });
+    t.mac.report = async () => ({ state: "ask", text: "", plan: found({ id: 8, label: "OK", asks: "click", risk: "delete", window: "Usunąć wszystko?" }) });
+    await t.hold("kliknij OK");
+    const first = t.bar().frame;
+    await t.order({ type: "answer", allow: true, always: false, frame: first });
+    expect(t.bar()).toMatchObject({ mode: "consent" });
+    expect(t.bar().detail).toContain("Coś się zmieniło, więc pytam jeszcze raz.");
+    expect(t.bar().detail).toContain("Usunąć wszystko?");
+
+    // The yes that was given to the first question says nothing about the second.
+    t.mac.report = async () => ({ state: "done", text: "Gotowe" });
+    await t.order({ type: "answer", allow: true, always: false, frame: first });
+    expect(t.ran).toHaveLength(1);
+    await t.order({ type: "answer", allow: true, always: false, frame: t.bar().frame });
+    expect(t.ran).toEqual([t.ran[0], 8]);
+  });
+
   it("says when there is nothing to number", async () => {
     const t = desk();
     t.mac.numbers = async () => ({ none: true, app: "Gra" });

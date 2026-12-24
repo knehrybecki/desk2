@@ -797,6 +797,8 @@ export const tplEn = {
   "bar.quickNoButtons": "I see no buttons here",
   "bar.quickNoButtonsWhy": "This app does not say what it shows. Claude can look at it.",
   "bar.quickGone": "The screen has changed. Nothing was done.",
+  "bar.quickAskLate": "More than half a minute has passed, so I ask again.",
+  "bar.quickAskChanged": "Something has changed, so I ask again.",
   "bar.quickPreview": "Preview only: nothing is changed",
   "bar.quickPreviewWhy": "I mark where it is. “Approvals for clicks” is set this way.",
   "bar.askNameless": "Click the button without a name?",

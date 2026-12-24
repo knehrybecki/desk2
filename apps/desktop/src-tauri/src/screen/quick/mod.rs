@@ -255,20 +255,26 @@ mod desk {
     /// Longer than this and the person has gone away from the question.
     const WAITS: Duration = Duration::from_secs(300);
 
-    pub fn run(app: &AppHandle, id: u64, check: run::Check) -> Result<Report, String> {
+    /// `{ state, text }`; or `{ state: "ask", late, plan }` when a yes no longer holds and nothing was pressed.
+    pub fn run(app: &AppHandle, id: u64, check: run::Check) -> Result<Json, String> {
         let epoch = begin_unlocked(app)?;
-        let gone = || Report::new(State::Gone, tr!("Ekran się zmienił. Nic nie wykonano.", "The screen has changed. Nothing was done."));
+        let gone = || json!(Report::new(State::Gone, tr!("Ekran się zmienił. Nic nie wykonano.", "The screen has changed. Nothing was done.")));
         let Some((_, pid, _, plan)) =
             memory(epoch, |memory| memory.plan.take_if(|(own, _, since, _)| *own == id && since.elapsed() < WAITS))
         else {
             return Ok(gone());
         };
-        let front = if pid == 0 { None } else { front().filter(|(_, front)| front.pid == pid).map(|(app, _)| app) };
+        let front = if pid == 0 { None } else { front().filter(|(_, front)| front.pid == pid) };
         if pid != 0 && front.is_none() {
             return Ok(gone());
         }
-        let (report, _) = run::run(plan, front.as_ref(), &Mac, check)?;
-        Ok(report)
+        let mut ask = None;
+        let (report, _) = run::run(plan, front.as_ref().map(|(app, _)| app), &Mac, check, &mut ask)?;
+        if let Some(run::Ask { plan, late }) = ask {
+            let intent = plan.intent.clone();
+            return Ok(json!({ "state": "ask", "text": "", "late": late, "plan": keep(epoch, &intent, *plan, front) }));
+        }
+        Ok(json!(report))
     }
 
     #[cfg(test)]
@@ -358,7 +364,7 @@ pub async fn screen_quick_run(app: AppHandle, id: u64) -> Result<Json, String> {
                 crate::computer::require_not_paused(&own)
             };
             check()?;
-            desk::run(app, id, &check).map(|report| serde_json::json!(report))
+            desk::run(app, id, &check)
         })
         .await
     }

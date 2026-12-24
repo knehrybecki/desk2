@@ -258,8 +258,13 @@ function quickView(q: QuickState, tr: Tr): [BarMode, Partial<BarView>] {
       return ["notice", { text: q.text, detail: q.detail, yes: q.suggest?.label ?? "", no: q.claude ? tr("Zapytaj Claude") : "" }];
     case "ask": {
       const { plan } = q;
-      const risk = { kind: plan.risk!, label: plan.label, about: "" };
-      return ["consent", { ...riskQuestion(risk, plan.window, tr), app: plan.app, frame: quickFrame(plan.id) }];
+      const asked = riskQuestion({ kind: plan.risk!, label: plan.label, about: "" }, plan.window, tr);
+      // A second question says why it is there.
+      const why = plan.again === "late"
+        ? tr("Minęło ponad pół minuty, więc pytam jeszcze raz.")
+        : plan.again ? tr("Coś się zmieniło, więc pytam jeszcze raz.") : "";
+      const detail = [why, asked.detail].filter(Boolean).join("\n");
+      return ["consent", { ...asked, detail, app: plan.app, frame: quickFrame(plan.id) }];
     }
   }
 }

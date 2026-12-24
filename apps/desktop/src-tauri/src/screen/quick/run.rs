@@ -3,7 +3,7 @@
 //! it may still act.
 use super::{
     apps,
-    judge::{self, Choice, Intent, MenuItem, Refusal, Seen, Value, View, Way},
+    judge::{self, Choice, Intent, MenuItem, Refusal, Seen, Still, Value, View, Way},
     tree::{self, Held, Tree},
     volume::Sound,
     windows::{self, Put, Side},
@@ -68,6 +68,12 @@ impl Report {
     fn gone() -> Self {
         Self::new(State::Gone, tr!("Ekran się zmienił. Nic nie wykonano.", "The screen has changed. Nothing was done."))
     }
+    fn unread() -> Self {
+        Self::new(
+            State::Gone,
+            tr!("Nie widzę całego okna, więc po zgodzie nie klikam. Kliknij samodzielnie.", "I cannot see the whole window, so I do not click on a yes. Click it yourself."),
+        )
+    }
     /// Never repeated by itself: it may have worked.
     pub fn unsure(what: &str) -> Self {
         Self::new(State::Unsure, tr!(format!("Nie udało się potwierdzić: {what}."), format!("Could not confirm: {what}.")))
@@ -110,6 +116,14 @@ pub struct Plan {
     /// Which applications go to which half, and of what.
     pub sides: Vec<Put>,
     pub area: Option<Rect>,
+    /// What the person has in front of them when they are asked, and since when.
+    seen: Option<judge::Asked>,
+    since: Instant,
+}
+/// A risky step that was agreed to is not what is there now, or the yes is old: this is to be asked instead.
+pub struct Ask {
+    pub plan: Box<Plan>,
+    pub late: bool,
 }
 pub enum Found {
     Plan(Box<Plan>),
@@ -143,7 +157,16 @@ const FORWARD: &[&str] = &["do przodu", "dalej", "forward"];
 
 fn plan(intent: &Intent, label: String) -> Plan {
     let (target, tree, app, at, area) = (None, None, None, None, None);
-    Plan { intent: intent.clone(), label, risk: None, at, window: String::new(), target, tree, app, sides: vec![], area }
+    let (seen, since) = (None, Instant::now());
+    Plan { intent: intent.clone(), label, risk: None, at, window: String::new(), target, tree, app, sides: vec![], area, seen, since }
+}
+
+/// The plan for one control of a window that was just read.
+fn on(tree: Tree, i: usize, intent: &Intent, risk: Option<judge::Kind>) -> Plan {
+    let thing = &tree.view.things[i];
+    let (at, window) = (middle(&thing.rect), tree.view.windows[thing.window].title.clone());
+    let (seen, label) = (judge::asked(&tree.view, thing.window), name_of(&tree.view, i));
+    Plan { risk, at: Some(at), window, seen, target: Some(i), tree: Some(tree), ..plan(intent, label) }
 }
 fn sides(left: Option<&str>, right: Option<&str>) -> Option<Vec<Put>> {
     let mut sides = Vec::new();
@@ -189,11 +212,8 @@ pub fn numbered(app: &App) -> Option<Numbered> {
 
 /// The plan of a click on the control that has this number.
 pub fn chosen(numbered: Numbered, i: usize) -> Plan {
-    let tree = numbered.tree;
-    let thing = &tree.view.things[i];
-    let (risk, at, window) = (judge::risky(&tree.view, i), middle(&thing.rect), tree.view.windows[thing.window].title.clone());
-    let label = name_of(&tree.view, i);
-    Plan { risk, at: Some(at), window, target: Some(i), tree: Some(tree), ..plan(&Intent::Nth, label) }
+    let risk = judge::risky(&numbered.tree.view, i);
+    on(numbered.tree, i, &Intent::Nth, risk)
 }
 
 /// None: an agent has to look.
@@ -241,15 +261,8 @@ pub fn find(app: Option<&App>, intent: &Intent, speaker: &dyn Speaker) -> Option
                 return None;
             }
             let typed = matches!(intent, Intent::Type { .. });
-            found(Plan {
-                risk: if typed { None } else { judge::risky(&tree.view, i) },
-                at: Some(middle(&thing.rect)),
-                window: tree.view.windows[thing.window].title.clone(),
-                target: Some(i),
-                label: name_of(&tree.view, i),
-                tree: Some(tree),
-                ..plan(intent, String::new())
-            })
+            let risk = if typed { None } else { judge::risky(&tree.view, i) };
+            found(on(tree, i, intent, risk))
         }
     }
 }
@@ -290,8 +303,8 @@ fn until<T>(most: Duration, mut look: impl FnMut() -> Option<T>) -> Option<T> {
 }
 
 /// An error means that nothing was done. After that there are only reports, so
-/// nobody does the same thing twice.
-pub fn run(plan: Plan, app: Option<&App>, speaker: &dyn Speaker, check: Check) -> Result<(Report, Vec<Did>), String> {
+/// nobody does the same thing twice. `ask`: filled instead of pressing, when it has to be asked again.
+pub fn run(plan: Plan, app: Option<&App>, speaker: &dyn Speaker, check: Check, ask: &mut Option<Ask>) -> Result<(Report, Vec<Did>), String> {
     let gone = || Ok((Report::gone(), vec![]));
     match &plan.intent {
         Intent::Volume { level, step, mute } => {
@@ -388,7 +401,8 @@ pub fn run(plan: Plan, app: Option<&App>, speaker: &dyn Speaker, check: Check) -
         }
         Intent::Type { text, .. } => {
             let app = app.ok_or("No application")?;
-            let Some((tree, i)) = again(&plan, app) else { return gone() };
+            // Typing is never asked about, so there is nothing to ask again.
+            let Again::There(tree, i) = again(&plan, app) else { return gone() };
             let node = &tree.nodes[i].0;
             if node.secret() {
                 return gone();
@@ -414,7 +428,15 @@ pub fn run(plan: Plan, app: Option<&App>, speaker: &dyn Speaker, check: Check) -
         }
         Intent::Click { .. } | Intent::Check { .. } | Intent::Tab { .. } | Intent::Nth => {
             let app = app.ok_or("No application")?;
-            let Some((before, i)) = again(&plan, app) else { return gone() };
+            let (before, i) = match again(&plan, app) {
+                Again::There(tree, i) => (tree, i),
+                Again::Ask(new) => {
+                    *ask = Some(new);
+                    return gone();
+                }
+                Again::Unread => return Ok((Report::unread(), vec![])),
+                Again::Gone => return gone(),
+            };
             let thing = &before.view.things[i];
             let wanted = match &plan.intent {
                 Intent::Check { on, .. } => Some(i64::from(*on)),
@@ -453,23 +475,49 @@ pub fn run(plan: Plan, app: Option<&App>, speaker: &dyn Speaker, check: Check) -
     }
 }
 
-/// The same control in the window as it is now, if it is still the only one.
-fn again(plan: &Plan, app: &App) -> Option<(Tree, usize)> {
-    let old = plan.tree.as_ref()?;
-    let was = &old.view.things[plan.target?];
+enum Again {
+    There(Tree, usize),
+    Ask(Ask),
+    /// Agreed to, and the window can no longer be read to the end.
+    Unread,
+    Gone,
+}
+
+/// The same control in the window as it is now, if it is still the only one. After a yes to a risky step also the
+/// same window with the same texts, and not long after: the question was about those.
+fn again(plan: &Plan, app: &App) -> Again {
+    let (Some(old), Some(target)) = (plan.tree.as_ref(), plan.target) else { return Again::Gone };
+    let was = &old.view.things[target];
     let tree = app.read();
+    let things = &tree.view.things;
     // A number meant this very control. By name: "the next tab" is another one
     // when the person has changed it meanwhile.
-    let i = if plan.intent == Intent::Nth {
-        tree.view.things.iter().position(|t| t.key == was.key && t.rect == was.rect)?
+    let found = if plan.intent == Intent::Nth {
+        // Under a question, one like it at its place is found too, to be asked about.
+        let alike = || things.iter().position(|t| t.role == was.role && t.names == was.names && t.rect == was.rect);
+        things.iter().position(|t| t.key == was.key && t.rect == was.rect).or_else(|| plan.risk.and_then(|_| alike()))
     } else {
-        let Choice::Do(i) = judge::choose(&tree.view, &plan.intent)? else { return None };
-        i
+        match judge::choose(&tree.view, &plan.intent) {
+            Some(Choice::Do(i)) => Some(i),
+            _ => None,
+        }
     };
+    let Some(i) = found else { return Again::Gone };
     let now = &tree.view.things[i];
     let same = now.role == was.role && now.names == was.names && (now.key == was.key || now.rect == was.rect);
-    // The question was about these words.
-    (same && (plan.risk.is_some() || judge::risky(&tree.view, i).is_none() || matches!(plan.intent, Intent::Type { .. }))).then_some((tree, i))
+    let typed = matches!(plan.intent, Intent::Type { .. });
+    let Some(kind) = plan.risk else {
+        // Nothing was asked, so what has turned risky meanwhile is not pressed.
+        return if same && (typed || judge::risky(&tree.view, i).is_none()) { Again::There(tree, i) } else { Again::Gone };
+    };
+    let late = match judge::still(plan.seen.as_ref(), judge::asked(&tree.view, now.window).as_ref(), plan.since.elapsed()) {
+        Still::Yes if same => return Again::There(tree, i),
+        Still::Unread => return Again::Unread,
+        Still::Late => true,
+        Still::Yes | Still::Changed => false,
+    };
+    let risk = judge::risky(&tree.view, i).unwrap_or(kind);
+    Again::Ask(Ask { plan: Box::new(on(tree, i, &plan.intent, Some(risk))), late })
 }
 
 /// Waits for the effect and reads the window once it is there.

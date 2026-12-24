@@ -19,11 +19,16 @@ export interface QuickPlan {
   y: number;
   app: string;
   window: string;
+  /** Asked for the second time: the yes came too late, or what it was about has changed. */
+  again?: "late" | "changed";
 }
 
 export interface QuickReport {
-  state: "done" | "look" | "unsure" | "gone";
+  /** "ask": a yes no longer held, nothing was pressed, and `plan` is to be asked about. */
+  state: "done" | "look" | "unsure" | "gone" | "ask";
   text: string;
+  late?: boolean;
+  plan?: QuickPlan;
 }
 
 /** The numbers on the front window (`screen_quick_numbers`); places from the corner of `area`. */
@@ -327,7 +332,8 @@ export class QuickBar {
       if (turn !== this.turn) return;
       const report = await this.deps.run(plan.id);
       if (turn !== this.turn) return;
-      if (report.state === "done") this.set({ step: "done", ok: true, text: report.text });
+      if (report.state === "ask" && report.plan) this.set({ step: "ask", plan: { ...report.plan, again: report.late ? "late" : "changed" } });
+      else if (report.state === "done") this.set({ step: "done", ok: true, text: report.text });
       else this.set({ step: "notice", text: report.text, detail: "" });
     } catch (e) {
       this.failed(turn, e);

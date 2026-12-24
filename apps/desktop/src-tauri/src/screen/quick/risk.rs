@@ -1,10 +1,14 @@
 //! What an agent's step would press: read through Accessibility, judged by the
 //! rules in `judge`. Only names are read, never what stands in a field.
-use super::judge::{self, Focused, Kind, Under};
+use super::{
+    judge::{self, Focused, Kind, Under},
+    tree,
+};
 use crate::screen::{ax::{string, Node}, keys};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::VecDeque,
+    collections::{VecDeque, hash_map::DefaultHasher},
+    hash::{Hash, Hasher},
     time::{Duration, Instant},
 };
 
@@ -24,6 +28,21 @@ pub struct Risk {
     pub label: String,
     /// What the window says that made a plain "OK" risky; otherwise empty.
     pub about: String,
+    /// A mark of the window with its texts, to compare after a yes (`mark`).
+    pub seen: String,
+}
+
+/// What stands in the window that is asked about, in short. Empty when it was not all read: a yes cannot be checked
+/// then. "blind" when the application shows no window at all, so only the window's number can be compared.
+fn mark(pid: i32, window: Option<&Node>) -> String {
+    let Some(window) = window else { return "blind".into() };
+    let Some(app) = app_of(pid) else { return String::new() };
+    let view = tree::read(&app, Duration::from_millis(1500)).view;
+    let at = view.windows.iter().position(|w| w.key == window.key());
+    let Some(asked) = at.and_then(|i| judge::asked(&view, i)) else { return String::new() };
+    let mut hasher = DefaultHasher::new();
+    asked.hash(&mut hasher);
+    format!("{:x}", hasher.finish())
 }
 
 /// The text of an attribute, empty when there is none; None when it was not read.
@@ -121,13 +140,13 @@ pub fn click(pid: i32, (x, y): (f64, f64)) -> Option<Risk> {
         next = node.node("AXParent").filter(|_| !matches!(role.as_str(), "AXWindow" | "AXApplication"));
         chain.push(Under { role, names, press });
     }
-    let around = window.and_then(|w| about(&w));
+    let around = window.as_ref().and_then(about);
     let kind = judge::risk_under(&chain, around.as_deref())?;
     // Names up to what takes the press: further out stands the window, not the button.
     let pressed = chain.iter().position(judge::takes_press).unwrap_or(0);
     let label = label_of(chain.iter().take(pressed + 1).flat_map(|under| &under.names));
     let about = reason(&label, around.as_deref());
-    Some(Risk { kind, label, about })
+    Some(Risk { kind, label, about, seen: mark(pid, window.as_ref()) })
 }
 
 /// The name that made it risky, and only without one the first name there is.
@@ -185,11 +204,11 @@ fn focused(pid: i32, app_id: &str) -> Option<Focused> {
     Some(Focused { field, press, names, default_button, around, plain_return, web })
 }
 
-fn pressed(kind: Kind, focused: Option<&Focused>) -> Risk {
+fn pressed(kind: Kind, focused: Option<&Focused>, seen: String) -> Risk {
     let names = focused.and_then(|f| if f.press { Some(&f.names) } else { f.default_button.as_ref() });
     let label = label_of(names.into_iter().flatten());
     let about = reason(&label, focused.and_then(|f| f.around.as_deref()));
-    Risk { kind, label, about }
+    Risk { kind, label, about, seen }
 }
 
 /// A key or a text in the application in front. `app_id`: its bundle identifier.
@@ -203,5 +222,8 @@ pub fn typed(pid: i32, app_id: &str, act: &Act) -> Result<Option<Risk>, String> 
         Act::Type { text } => judge::risk_text(text, focused.as_ref()),
         Act::Click { .. } => None,
     };
-    Ok(kind.map(|kind| pressed(kind, focused.as_ref())))
+    Ok(kind.map(|kind| {
+        let window = app_of(pid).and_then(|app| app.node("AXFocusedWindow"));
+        pressed(kind, focused.as_ref(), mark(pid, window.as_ref()))
+    }))
 }
