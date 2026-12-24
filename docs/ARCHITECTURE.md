@@ -906,6 +906,23 @@ Pilnuje tego `tauriPermissions.test.ts`: żadna inna capability nie może wymien
 - **`apps/desktop/src/lib/liveMic.ts` i `barSpeech.ts`** — `LiveMic` składa zdarzenia głosu w całe zdania, wspólnie dla Ekranu na żywo i paska. `BarSpeech` czyta odpowiedzi na głos, a pasek słucha znowu dopiero potem.
 - **`apps/desktop/src/routes/bar.tsx` i `marks.tsx`** — Strony `bar.html` i `marks.html`. Nie mogą importować `lib/api.ts`.
 
+### 10.2 Szybkie polecenia (bez modelu)
+
+Krótkie polecenia mówione przy przytrzymanym prawym `⌘`, wykonywane bez agenta i bez zrzutu ekranu.
+`lib/quickCommands.ts` rozpoznaje zdanie, `screen/quick/` szuka kontrolki przez Accessibility i robi jeden krok.
+Pytanie przed wysłaniem, publikacją, zakupem, usunięciem i przy kontrolce bez nazwy wynika z reguł w `screen/quick/judge.rs`, nigdy z polecenia dla modelu, i dotyczy też paska sterującego ekranem (`screen_risk`).
+
+**Rozpoznawanie mowy: droga dyktowania wybrana w Desku** (subskrypcja Claude albo Codex, gdy jest; lokalnie tylko z wyboru).
+Próba na nagraniach z syntezatora (`say`, głos Zosia, dwa tempa; test `trial_short_commands` w `voice/stt.rs`), nie z mikrofonu:
+
+| Model lokalny | Wynik na 17 krótkich poleceniach |
+| --- | --- |
+| Parakeet v3 (ok. 0,1 s) | „pięć” i „głośność trzydzieści” bez błędu; „tak”, „dwa”, „pokaż numery” raz po polsku, raz cyrylicą; „ciszej” zawsze „Тишей”, „wycisz” zgubione, „kliknij Zapisz” jako „Кликни и запиш” |
+| Whisper Large-v3-Turbo (ok. 0,3 s) | przy krótkich nagraniach zapętla się („Tak Tak Tak…”), „pięć” jako „Bien”, „ciszej” i „wycisz” zgubione |
+
+Listy poleceń jako podpowiedzi nie da się podać: Whisper w `sherpa-onnx` jej nie ma, a dla Parakeet (NeMo) ta wersja przerywa proces przy `modified_beam_search`.
+Próba z syntezatora nie zastępuje próby głosem człowieka; drogi przez subskrypcję nie da się sprawdzić na nagraniach, bo czyta tylko z mikrofonu.
+
 ## 11. Telefon przez iroh i rozmowy głosowe
 
 Aplikacja na telefon działa na iOS i Androidzie z jednego kodu; `apps/mobile/App.tsx` (powłoka: odczyty, nawigacja, arkusze) bierze połączenie z `useDeskTransport()`, a ekrany są w `apps/mobile/src/desk/`.

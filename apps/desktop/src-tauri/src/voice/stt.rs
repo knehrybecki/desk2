@@ -783,6 +783,59 @@ mod tests {
         assert!(!silence("wyślij!"));
     }
 
+    /// What the local models hear of short commands read by synthesizers.
+    /// `QUICK_WAVS`: a folder of 16 kHz mono WAV files; `QUICK_MODELS`: a Desk
+    /// support folder that has the models (read only). Heard by nobody's microphone.
+    #[test]
+    #[ignore = "a trial by hand: needs downloaded models and WAV files"]
+    fn trial_short_commands() {
+        let support = std::path::PathBuf::from(std::env::var("QUICK_MODELS").expect("QUICK_MODELS"));
+        let mut files: Vec<_> = std::fs::read_dir(std::env::var("QUICK_WAVS").expect("QUICK_WAVS"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "wav"))
+            .collect();
+        files.sort();
+        let samples = |path: &std::path::Path| {
+            let wav = std::fs::read(path).unwrap();
+            let data = wav.windows(4).position(|w| w == b"data").expect("data chunk") + 8;
+            // The key is down a moment before and after the words.
+            let quiet = std::iter::repeat_n(0.0, RATE as usize / 4);
+            let said = wav[data..].chunks_exact(2).map(|b| f32::from(i16::from_le_bytes([b[0], b[1]])) / 32768.0);
+            quiet.clone().chain(said).chain(quiet).collect::<Vec<f32>>()
+        };
+        let which = std::env::var("QUICK_ENGINE").unwrap_or_else(|_| "parakeet".into());
+        let mut engine: Box<dyn FnMut(&[f32]) -> String> = if which == "whisper" {
+            let mut rec = sherpa_whisper(&WhisperModel::new(&support)).expect("whisper");
+            Box::new(move |s| rec.transcribe(RATE, s).text)
+        } else {
+            let [encoder, decoder, joiner, tokens] = Model::new(&support).paths();
+            let hints = std::env::var("QUICK_HINTS").unwrap_or_default();
+            let mut rec = TransducerRecognizer::new(TransducerConfig {
+                encoder,
+                decoder,
+                joiner,
+                tokens,
+                sample_rate: RATE as i32,
+                feature_dim: 128,
+                model_type: "nemo_transducer".into(),
+                decoding_method: if hints.is_empty() { "greedy_search" } else { "modified_beam_search" }.into(),
+                hotwords_score: if hints.is_empty() { 0.0 } else { 2.0 },
+                hotwords_file: hints,
+                provider: Some("cpu".into()),
+                num_threads: 4,
+                ..Default::default()
+            })
+            .expect("parakeet");
+            Box::new(move |s| rec.transcribe(RATE, s))
+        };
+        for path in files {
+            let began = std::time::Instant::now();
+            let text = engine(&samples(&path));
+            eprintln!("{which}\t{}\t{}ms\t{text:?}", path.file_stem().unwrap().to_string_lossy(), began.elapsed().as_millis());
+        }
+    }
+
     #[test]
     #[ignore = "requires downloaded local Whisper Small PL + Piper PL models in desk-dev"]
     fn live_smoke_piper_to_whisper_polish() {
