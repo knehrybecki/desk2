@@ -9,8 +9,9 @@ import { SCREEN_ROUTE } from "@/lib/nav";
 import { usePageStage } from "@/lib/pageStage";
 import { useDesk } from "@/state/deskContext";
 import { useT } from "@/state/prefs";
+import { ProfileButton, ProfilePanel } from "./BrowserProfiles";
 import { BrowserStart } from "./BrowserStart";
-import { LoginBar, LoginButton } from "./LoginBar";
+import { LoginBar } from "./LoginBar";
 import { PageFailed } from "./PageFailed";
 import { PaneResizer, usePaneWidth } from "./PaneResizer";
 import "./links.css";
@@ -43,7 +44,9 @@ export function SessionBrowser({ blocked, session = DESK_SESSION, start = "" }: 
   const [opening, setOpening] = useState(false);
   const empty = native ? snapshot?.activeSession === session && !tabs.length && !opening : !opening;
   const failed = !!active?.failed;
-  usePageStage("browser", () => stageRef.current, !blocked && !failed && !error && !!active);
+  /** The choice of a profile stands in place of the page. */
+  const [picking, setPicking] = useState(false);
+  usePageStage("browser", () => stageRef.current, !blocked && !failed && !error && !picking && !!active);
 
   const show = useCallback((run: Promise<NativeBrowserSnapshot>) => {
     setError(null);
@@ -127,7 +130,7 @@ export function SessionBrowser({ blocked, session = DESK_SESSION, start = "" }: 
             onFocus={(e) => { setEditing(true); e.currentTarget.select(); }} onBlur={() => setEditing(false)} onChange={(e) => setAddress(e.target.value)} />
           {active?.agent && <span className="session-browser-agent" title={t("link.agentHint")}><span className="dot dot--accent live-dot" />{t("link.agent")}</span>}
         </form>
-        <LoginButton tab={active} className="icon-btn" />
+        <ProfileButton session={session} tab={active} open={picking} onToggle={() => setPicking((on) => !on)} className="icon-btn" />
         <button type="button" className="icon-btn" title={t("link.system")} aria-label={t("link.system")} disabled={!address} onClick={() => openInSystemBrowser(active?.url ?? address)}><ExternalLink size={15} /></button>
         {!own && <button type="button" className="icon-btn" title={t("link.full")} aria-label={t("link.full")} onClick={() => void navigate({ to: SCREEN_ROUTE.przegladarka })}><Maximize2 size={14} /></button>}
         <button type="button" className="icon-btn" title={t("link.close")} aria-label={t("link.close")} onClick={() => closeBeside(session)}><X size={16} /></button>
@@ -147,9 +150,10 @@ export function SessionBrowser({ blocked, session = DESK_SESSION, start = "" }: 
       )}
       <LoginBar tabs={tabs} active={active} />
       <div ref={stageRef} className="session-browser-stage">
-        {error ? <p role="alert">{t("link.failed", { e: error })}</p>
+        {picking ? <ProfilePanel session={session} tab={active} onClose={() => setPicking(false)} />
+          : error ? <p role="alert">{t("link.failed", { e: error })}</p>
           : active && failed ? <PageFailed url={active.url} onRetry={() => act("reload")} />
-          : empty ? <BrowserStart onOpen={openTab} />
+          : empty ? <BrowserStart session={session} onOpen={openTab} />
           : !native && <p>{t("link.appOnly")}</p>}
       </div>
     </aside>
