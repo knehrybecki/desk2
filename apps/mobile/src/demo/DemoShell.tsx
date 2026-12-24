@@ -139,7 +139,7 @@ export function DemoShell({ onExit }: { onExit: () => void }) {
     const traces: Trace[] = id === CART && decision ? [{ allow: decision === 'allow', what: ASK, at: decidedAt }] : NONE;
     return (
       <ChatScreen
-        key={id} w={w} locale={locale} now={now} ask={ask} answering={false} terminalHint={false} onAnswer={decide} onTerminal={notHere} onStarter={notHere} onBack={back} onMenu={notHere} onTabs={() => toTab('sessions')}
+        key={`${id}:${look}`} w={w} locale={locale} now={now} ask={ask} answering={false} terminalHint={false} onAnswer={decide} onTerminal={notHere} onStarter={notHere} onBack={back} onMenu={notHere} onTabs={() => toTab('sessions')}
         // The clipboard of the phone is not touched here either.
         onCopy={async () => { notHere(); return false; }} onQuote={(text) => setQuotes((all) => ({ ...all, [id]: quoteOf(text) }))} onStop={notHere} onRetry={notHere} onModel={notHere}
         reported={(started) => reported.has(`${id}:${started}`)} onReport={(turn, model) => setReport({ id: `${id}:${turn.started}`, answer: { text: answerOf(turn), agent: agentName(agent, w), model } })}

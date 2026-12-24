@@ -937,7 +937,8 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     const report = (id: string, text: string, model: string) => setSheet({ k: 'report', id, answer: { text, agent: kind === 'dot' ? 'Dot' : kind === 'team' ? w.tabBots : agentName(answers, w), model }, send: reporter() });
     return (
       <ChatScreen
-        {...both} key={at1.slug} locale={locale} now={now} terminalHint={on && state === 'waiting' && !card && plain && !chat?.window} onTerminal={() => setStack((s) => [...s.slice(0, -1), { ...at1, terminal: true }])}
+        // Answers are remembered with their colours: another look draws them anew.
+        {...both} key={`${at1.slug}:${look}`} locale={locale} now={now} terminalHint={on && state === 'waiting' && !card && plain && !chat?.window} onTerminal={() => setStack((s) => [...s.slice(0, -1), { ...at1, terminal: true }])}
         load={loads(at1.slug, !!chat?.can?.includes('picture') && myRights?.files !== false)}
         onStarter={(text) => setDraft(at1.slug, () => text)} onCopy={copy} onQuote={(text) => setQuote(at1.slug, quoteOf(text))}
         // The computer cannot stop Dot.
