@@ -893,6 +893,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
               allowAuto: true,
               onClose: () => this.setState({ menu: "" }),
               onAccountChange: (accountId) => {
+                if (meta.autoModel || model.agent !== "claude") return;
                 void set({ account: accountId }, this.tr("Profil Claude zmieniony"), true);
               },
               onToggleManager: () => {
@@ -943,7 +944,16 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
                 }, nextUltra ? "Tryb: Ultracode (Max)" : "Wyłączono tryb Ultracode", true);
               },
               known: acp ? chat.models.map((m) => ({ ...m, agent: model.agent, ...(effectiveProgram ? { program: effectiveProgram } : {}), efforts: m.efforts ?? [] })) : [],
-              onPick: (m) => set(m ? { selectedModel: m, autoModel: false, ...((!meta.tile && asksOnly(m.agent, m.program)) || (meta.perm === "read" && isGenericAcp(m.agent)) ? { perm: "ask" as ChatPermission } : {}) } : { autoModel: !meta.autoModel }),
+              onPick: (m, pickedAccount) => set(
+                m
+                  ? {
+                      selectedModel: m,
+                      autoModel: false,
+                      ...(m.agent === "claude" && pickedAccount ? { account: pickedAccount } : {}),
+                      ...((!meta.tile && asksOnly(m.agent, m.program)) || (meta.perm === "read" && isGenericAcp(m.agent)) ? { perm: "ask" as ChatPermission } : {}),
+                    }
+                  : { autoModel: !meta.autoModel },
+              ),
               onEffortChange: (level, m) => {
                 if (m) {
                   void set({ selectedModel: { ...m, effort: level }, autoModel: false, fastMode: false, ultracode: false }, undefined, true);

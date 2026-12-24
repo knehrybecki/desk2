@@ -247,6 +247,27 @@ const titleOf = (text: string, attachments: string[] = []) =>
 const withNotes = (notes: string[], text: string) =>
   notes.length ? `<desk-note>\n${notes.join("\n\n").replaceAll("</desk-note>", "<\\/desk-note>")}\n</desk-note>\n\n${text}` : text;
 
+const BUILTIN_ACCOUNT_AGENT: Record<string, string> = {
+  "claude-default": "claude",
+  "codex-default": "codex",
+  "gemini-default": "gemini",
+  "agy-default": "gemini",
+};
+
+/** True when `account` cannot belong to this thread's agent/provider (e.g. a Claude profile on Antigravity). */
+function invalidAccountFor(meta: Pick<ThreadMeta, "tileAgent" | "modelIdx" | "acpModel" | "selectedModel">, account?: string): boolean {
+  if (!account) return false;
+  const m = threadModel(meta);
+  if (m.agent === "gemini" && meta.selectedModel?.program === "agy") {
+    return account !== "agy-default" && account !== "gemini-default";
+  }
+  if (m.agent === "gemini" && meta.selectedModel?.program === "gemini" && account === "agy-default") {
+    return true;
+  }
+  const owner = BUILTIN_ACCOUNT_AGENT[account];
+  return !!owner && owner !== m.agent;
+}
+
 /** `chat_start` arguments of a chat with these settings. */
 export function startArgs(id: string, meta: ThreadMeta, perm: ChatPermission, resume: string | null): Parameters<ChatBackend["start"]> {
   const m = threadModel(meta);
@@ -254,9 +275,10 @@ export function startArgs(id: string, meta: ThreadMeta, perm: ChatPermission, re
     ? (meta.selectedModel?.effort ?? null)
     : meta.selectedModel ? meta.selectedModel.effort : effortArg(m.agent, meta.effort);
   const provider = m.agent === "gemini" ? meta.selectedModel?.program : undefined;
+  const account = invalidAccountFor(meta, meta.account) ? undefined : meta.account;
   const args: Parameters<ChatBackend["start"]> = [id, m.agent, meta.cwd, m.id || null, effort, perm, resume];
-  if (meta.disabledMcp?.length || meta.account || provider) {
-    args.push({ disabledMcp: meta.disabledMcp, account: meta.account, ...(provider ? { provider } : {}) });
+  if (meta.disabledMcp?.length || account || provider) {
+    args.push({ disabledMcp: meta.disabledMcp, account, ...(provider ? { provider } : {}) });
   }
   return args;
 }
@@ -718,6 +740,7 @@ export class ChatStore {
       mirror: (o.mirror ?? !!o.tile) && !!this.mirror,
       temporary: !!o.temporary,
     };
+    if (invalidAccountFor(meta, meta.account)) meta.account = undefined;
     this.gen.set(id, ++this.nextGen);
     // A tile opened again has the id of the last one there.
     this.forgetNotes(id);
@@ -802,6 +825,7 @@ export class ChatStore {
 
   /** Inserts a ready thread (a kept conversation, browser fixtures). */
   seed(meta: ThreadMeta, chat: ChatState, owner?: SessionOwner) {
+    if (invalidAccountFor(meta, meta.account)) meta = { ...meta, account: undefined };
     // A session of another agent or account is not one to resume. Auto picks its agent with the first message.
     if (owner && chat.sessionId && !meta.autoModel && !sameOwner(owner, ownerOf(meta))) chat = { ...chat, sessionId: null };
     if (owner && chat.sessionId) this.owners.set(meta.id, owner);
@@ -881,18 +905,25 @@ export class ChatStore {
     if(p.autoModel && t.meta.mirror)return false;
     if (t.meta.tile && p.cwd !== undefined && p.cwd !== t.meta.cwd) return false;
     if (t.meta.tileAgent && (p.modelIdx !== undefined && CHAT_MODELS[p.modelIdx]?.agent !== t.meta.tileAgent)) return false;
+    const nextMeta = { ...t.meta, ...p };
+    if (p.account !== undefined && invalidAccountFor(nextMeta, p.account)) return false;
     // Pure prompt-modifier / context updates don't need to restart an already-running process.
     if (Object.keys(p).every((k) => SOFT.has(k))) {
       this.patch(id, p);
       return true;
     }
+    const switchedAgent = threadModel(nextMeta).agent !== threadModel(t.meta).agent
+      || nextMeta.selectedModel?.program !== t.meta.selectedModel?.program;
+    const nextPatch: ChatChange = switchedAgent && p.account === undefined
+      ? { ...p, account: undefined }
+      : p;
     if (t.chat.busy || this.later.has(id)) {
       const before = this.later.get(id);
-      this.later.set(id, { from: before?.from ?? t.meta, patch: { ...before?.patch, ...p }, waits: true });
-      this.patch(id, p);
+      this.later.set(id, { from: before?.from ?? t.meta, patch: { ...before?.patch, ...nextPatch }, waits: true });
+      this.patch(id, nextPatch);
       return this.adjust(id);
     }
-    return this.restart(id, p);
+    return this.restart(id, nextPatch);
   }
 
   /** The last change waits until the agent is done with what it does now. */
@@ -986,8 +1017,11 @@ export class ChatStore {
       void this.closeProcess(id);
     }
     const meta = { ...t.meta, ...p, started: false };
-    if (p.selectedModel && (p.selectedModel.agent !== threadModel(t.meta).agent
-      || p.selectedModel.program !== t.meta.selectedModel?.program) && p.account === undefined) {
+    if ((threadModel(meta).agent !== threadModel(t.meta).agent
+      || meta.selectedModel?.program !== t.meta.selectedModel?.program) && p.account === undefined) {
+      meta.account = undefined;
+    }
+    if (invalidAccountFor(meta, meta.account)) {
       meta.account = undefined;
     }
     if (p.autoModel !== undefined || p.perm !== undefined || p.cwd !== undefined || p.account !== undefined) {

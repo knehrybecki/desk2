@@ -1045,4 +1045,64 @@ describe("ChatStore botContext and autoFailover", () => {
     expect(s.get(id)!.meta.account).toBe("claude-firma2");
     expect(b.send).toHaveBeenCalledTimes(2);
   });
+
+  it("refuses foreign Claude accounts on an Antigravity thread without dropping its session", async () => {
+    const { b } = backend();
+    const s = new ChatStore(b);
+    const id = s.create({
+      cwd: "/p",
+      projectPath: "/p",
+      projectName: "p",
+      selectedModel: { agent: "gemini", program: "agy", id: "gemini-4-neon", name: "Gemini Neon", efforts: ["high"], effort: "high" },
+    });
+
+    await s.send(id, "cześć");
+    s.handleEvent(ev(id, { type: "turn_start" }));
+    s.handleEvent(ev(id, { type: "turn_end", sessionId: "agy-sess-1", interrupted: false }));
+    s.flush();
+
+    expect(s.configure(id, { account: "firma2" })).toBe(false);
+    expect(s.configure(id, { account: "claude-default" })).toBe(false);
+    expect(s.get(id)!.meta.account).toBeUndefined();
+    expect(s.get(id)!.meta.started).toBe(true);
+    expect(s.get(id)!.chat.sessionId).toBe("agy-sess-1");
+    expect(b.close).not.toHaveBeenCalled();
+  });
+
+  it("heals persisted Antigravity threads with a stale foreign account on seed and clears account when switching via modelIdx or while busy", async () => {
+    const { b } = backend();
+    const s = new ChatStore(b);
+    const base = s.create({
+      cwd: "/p",
+      projectPath: "/p",
+      projectName: "p",
+      selectedModel: { agent: "gemini", program: "agy", id: "gemini-4-neon", name: "Gemini Neon", efforts: ["high"], effort: "high" },
+    });
+    const brokenMeta = { ...s.get(base)!.meta, id: "kept-agy", account: "firma2", started: false };
+    s.seed(brokenMeta, { ...s.get(base)!.chat, sessionId: "agy-sess-2" });
+    expect(s.get("kept-agy")!.meta.account).toBeUndefined();
+    await s.send("kept-agy", "wznów");
+    expect(b.start).toHaveBeenLastCalledWith(
+      "kept-agy", "gemini", "/p", "gemini-4-neon", "high", "yolo", "agy-sess-2",
+      { disabledMcp: undefined, account: undefined, provider: "agy" },
+    );
+
+    // Switching from Claude (with account) to Gemini via modelIdx clears account.
+    const claudeId = s.create({ cwd: "/p", projectPath: "/p", projectName: "p", modelIdx: 0, account: "firma2" });
+    expect(s.configure(claudeId, { modelIdx: 5 })).toBe(true);
+    expect(s.get(claudeId)!.meta.account).toBeUndefined();
+
+    // Switching from Claude (with account) to Antigravity while busy clears account immediately.
+    const busyId = s.create({ cwd: "/p", projectPath: "/p", projectName: "p", modelIdx: 0, account: "firma2" });
+    await s.send(busyId, "pracuj");
+    s.handleEvent(ev(busyId, { type: "turn_start" }));
+    s.flush();
+    await s.configure(busyId, {
+      selectedModel: { agent: "gemini", program: "agy", id: "gemini-4-neon", name: "Gemini Neon", efforts: ["high"], effort: "high" },
+    });
+    expect(s.get(busyId)!.meta.account).toBeUndefined();
+    s.handleEvent(ev(busyId, { type: "turn_end", sessionId: "c-sess", interrupted: false }));
+    s.flush();
+    expect(s.get(busyId)!.meta.account).toBeUndefined();
+  });
 });
