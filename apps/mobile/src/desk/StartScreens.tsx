@@ -31,10 +31,10 @@ export function HelloScreen({ w, onCode, onDemo, onPolicy, onBack }: {
             {link === null ? (
               <>
                 <QrScanner busy={false} onCode={onCode} />
-                {onDemo ? <Button label={w.demo.open} onPress={onDemo} /> : null}
-                <View style={{ flexDirection: 'row', gap: 8 }}>
-                  <Button kind="quiet" label={w.pasteLink} onPress={() => setLink('')} style={{ flexGrow: 1, flexShrink: 1 }} />
-                  {onPolicy ? <Button kind="quiet" label={w.policy} onPress={onPolicy} style={{ flexGrow: 1, flexShrink: 1 }} /> : null}
+                {onDemo ? <Button wrap label={w.demo.open} onPress={onDemo} /> : null}
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                  <Button wrap kind="quiet" label={w.pasteLink} onPress={() => setLink('')} style={{ flexGrow: 1, flexShrink: 1 }} />
+                  {onPolicy ? <Button wrap kind="quiet" label={w.policy} onPress={onPolicy} style={{ flexGrow: 1, flexShrink: 1 }} /> : null}
                 </View>
               </>
             ) : (
