@@ -1,13 +1,14 @@
 # Plan budowy: przykład, prywatność i zgłaszanie
 
-Stan: 24.12.2026. Ekrany są w makiecie „Telefon: przykład, prywatność i zgłaszanie” w Desku. Budowa zaczyna się dopiero po jej akceptacji. Ścieżki bez początku są w `apps/mobile/`.
+Stan: 24.12.2026. Właściciel przyjął makietę „Telefon: przykład, prywatność i zgłaszanie”. Części 1–3 są zbudowane na gałęzi `feat/desk2-play-ready`, zgłaszanie w wariancie A. Ścieżki bez początku są w `apps/mobile/`.
 
-## Co musi rozstrzygnąć właściciel
+## Co zostało właścicielowi
 
-1. **Makieta:** akceptacja albo uwagi.
-2. **Dokąd trafia zgłoszenie:** wariant A, B lub C z części 3. Zalecany jest A.
-3. **Adres strony z polityką prywatności.** Bez niego link nie ma dokąd prowadzić.
-4. **Usługa w tle:** czy razem z tym zrobić punkt 1 z części „Bateria”. Zalecam tak; wymaga małej makiety powiadomienia.
+1. **Wdrożenie serwera** ze zgłoszeniami: [push-server/README.md](../../push-server/README.md). Do tego czasu zgłoszenie kończy się błędem.
+2. **Strony z polityką prywatności** pod adresami z `src/privacyPolicy.ts`, z uzupełnionymi danymi administratora.
+3. **Usługa w tle:** czy zrobić punkt 1 z części „Bateria”. Zalecam tak; wymaga małej makiety powiadomienia.
+
+Skrypt wydania dla Google Play sprawdza punkty 1 i 2 i bez nich nie zbuduje pliku.
 
 ## 1. Tryb pokazowy
 
@@ -59,11 +60,12 @@ Google wymaga zgłaszania „without needing to exit the app” i oczekuje, że 
 | B. E-mail z telefonu | nie: otwiera inną aplikację | najmniej | ryzyko odrzucenia zostaje |
 | C. Formularz innej firmy | tak | konto i umowa | nowy odbiorca danych |
 
-**Szczegóły wariantu A.** Serwer przyjmuje tylko ustalone pola, do 8 KB, z limitem na adres sieciowy. Zapisuje je w bazie, której już używa, i usuwa po 90 dniach. Treść nie trafia do dzienników. Właściciel czyta zgłoszenia poleceniem z hasłem trzymanym w sekretach Cloudflare. Kopia na e-mail jest możliwa później, ale [wymaga własnej domeny](https://developers.cloudflare.com/email-service/configuration/send-bindings/) w Cloudflare.
+**Szczegóły wariantu A.** Serwer przyjmuje tylko tekst zgłoszenia (do 6000 znaków) i jego losowy numer, z limitem 10 na minutę i 50 na dobę z jednego adresu. Zapisuje je w bazie, której już używa, i usuwa po 90 dniach. Treść nie trafia do dzienników. Właściciel czyta zgłoszenia poleceniem z hasłem trzymanym w sekretach Cloudflare. Kopia na e-mail jest możliwa później, ale [wymaga własnej domeny](https://developers.cloudflare.com/email-service/configuration/send-bindings/) w Cloudflare.
 
 | Plik | Zmiana |
 | --- | --- |
-| `src/report.ts` (nowy) | składa tekst zgłoszenia i go wysyła |
+| `src/desk/reportText.ts` (nowy) | składa tekst zgłoszenia |
+| `src/report.ts` (nowy) | wysyła go; przykład nie ma dostępu do tego pliku |
 | `src/desk/ReportSheet.tsx` (nowy) | powód i opis, podgląd, potwierdzenie, błąd |
 | `src/desk/SessionScreens.tsx` | „Zgłoś” pod skończoną odpowiedzią (`Turn`) i pod odpowiedzią udzieloną obok pracy (`QueueRow`) |
 | `push-server/src/index.js` (tylko A) | adres `/v1/report`, limit i usuwanie po 90 dniach |
@@ -85,7 +87,7 @@ Zasady, których pilnują testy:
 1. Polityka prywatności (link).
 2. Przykład, razem z testem importów.
 3. Zgłaszanie w aplikacji, potem serwer. Wdraża go właściciel.
-4. Uzupełnienie polityki o zdania „po zbudowaniu” i zmiana formularza danych ([declarations.md](declarations.md)).
+4. Zdania o przykładzie i zgłaszaniu w polityce (są) i zmiana formularza danych ([declarations.md](declarations.md)).
 5. Nowy `.aab` z numerem większym niż 364. Numer to liczba commitów, więc rośnie sam; skrypt sprawdza też uprawnienia.
 6. Test na telefonie z pliku wgranego do testu wewnętrznego.
 

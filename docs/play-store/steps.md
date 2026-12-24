@@ -28,7 +28,7 @@ Tę część Google sprawdza. Najpierw załatw punkty z listy „Co może zablok
 4. Wypełnij resztę **Treści aplikacji** według [declarations.md](declarations.md).
 5. Wejdź w **Testowanie i publikowanie → Testowanie → Test zamknięty → Zarządzaj ścieżką**. Wybierz kraje.
 6. W zakładce **Testerzy** wybierz **Grupy Google** i wpisz adres grupy. Dodaj adres do opinii.
-7. Utwórz wersję. Możesz wybrać z biblioteki plik wgrany do testu wewnętrznego.
+7. Utwórz wersję z nowym plikiem `.aab`. Plik 364 z testu wewnętrznego się nie nadaje: nie ma przykładu dla recenzenta ani zgłaszania odpowiedzi AI.
 8. Wyślij do sprawdzenia. Link dla testerów pojawi się dopiero po opublikowaniu.
 9. Testerzy najpierw dołączają do grupy, potem otwierają link i wybierają udział w teście.
 

@@ -14,7 +14,7 @@ Privacy contact: [CONTACT E-MAIL]
 ## 2. The main points
 
 - The app needs no account and has no ads.
-- Chats, files and the picture of the screen travel between your phone and your computer over an encrypted connection. They do not reach our servers.
+- Chats, files and the picture of the screen travel between your phone and your computer over an encrypted connection. They do not reach our servers. The exception is an AI answer that you report yourself (section 5).
 - The AI agents run on your computer. It is the computer that sends the content of chats to the AI services you choose there.
 - The providers described in section 5 also use some technical data.
 
@@ -33,6 +33,8 @@ Privacy contact: [CONTACT E-MAIL]
 **Screen lock.** Before it unlocks the computer, and when you reject a request from a notification, the phone checks that it is you. The system of the phone does this. The app gets only the result, never your fingerprint, face or code.
 
 **Password of the computer.** If you unlock the computer from the phone, the password travels over the encrypted connection. The app does not save it.
+
+**The demo without a computer.** You can look at the app with made-up data. The demo works only on the phone: it does not connect to the network and does not save what you do in it. If you change the language or the theme in it, that setting stays in the app.
 
 ## 4. What is saved on the phone
 
@@ -58,7 +60,9 @@ This data is encrypted with a key from the Android system keystore and does not 
 
 **AI services.** Your computer passes what you send to agents to the AI services set up in Desk. The terms of those services apply.
 
-**iPhone.** Notifications may pass through our server and Apple. The server passes on the address that Apple gave the phone, the kind of event and the language, without the content of chats. It stores SHA-256 digests of the address and keys, counters and the date of last use, and removes them after 180 days without use. The provider of the server, Cloudflare, keeps request logs with IP addresses for a few days. Android does not use this server.
+**Reporting an AI answer.** When you report an answer, our server receives: the reason, your description, the name of the agent and the model, the version of the app and the system of the phone, and the text of the answer unless you turn it off. You see the whole text before it is sent, and nothing leaves without your confirmation. We attach only a random number of the report, so that it is not saved twice, and no identifier of the phone. We read reports to check and limit improper answers. So that nobody can block reporting for others, the server counts the reports from one IP address. It keeps only a digest of that address, apart from the reports, and deletes it after the end of the day. The provider of the server, Cloudflare, keeps request logs with IP addresses for a few days.
+
+**iPhone.** Notifications may pass through our server and Apple. The server passes on the address that Apple gave the phone, the kind of event and the language, without the content of chats. It stores SHA-256 digests of the address and keys, counters and the date of last use, and removes them after 180 days without use. The provider of the server, Cloudflare, keeps request logs with IP addresses for a few days. Android uses this server only for reports of AI answers.
 
 We do not sell data.
 
@@ -66,7 +70,7 @@ We do not sell data.
 
 We process data so that the app works the way you expect, and the data of the notification server also to protect it from abuse. Legal basis: [TO BE COMPLETED BY A LAWYER, for example Article 6(1)(b) and (f) of the GDPR].
 
-We do not store the content of your chats. You control the data on the phone and the computer. The providers in section 5 have their own retention periods and may operate outside the European Economic Area.
+We do not store the content of your chats, except for the answers that you report yourself. We delete reports after 90 days. You control the data on the phone and the computer. The providers in section 5 have their own retention periods and may operate outside the European Economic Area.
 
 ## 7. How to delete data and withdraw access
 
@@ -88,17 +92,3 @@ The app is meant for adults.
 ## 10. Changes
 
 We will publish a new version of this policy on this page with a new date.
-
----
-
-> **Once built.** The sentences below are not part of the policy yet, because version 2.0.10 does not have these features. Put them in the places named here only together with the version that has the demo and reporting, and remove this part. The sentences about reports assume option A (the Desk server, 90 days); another choice changes them.
->
-> **To section 2, after the sentence about chats and files.** The exception is an AI answer that you report yourself (section 5).
->
-> **To section 3, a new paragraph.** **The demo without a computer.** You can look at the app with made-up data. The demo works only on the phone: it does not connect to the network and does not save what you do in it. If you change the language or the theme in it, that setting stays in the app.
->
-> **To section 5, a new paragraph.** **Reporting an AI answer.** When you report an answer, our server receives: the reason, your description, the name of the agent and the model, the version of the app and the system of the phone, and the text of the answer unless you turn it off. You see the whole text before it is sent, and nothing leaves without your confirmation. We read reports to check and limit improper answers. We do not attach an identifier of the phone. The provider of the server, Cloudflare, keeps request logs with IP addresses for a few days.
->
-> **In section 5, the paragraph “iPhone”.** Change the last sentence to: Android uses this server only for reports of AI answers.
->
-> **To section 6, instead of “We do not store the content of your chats”.** We do not store the content of your chats, except for the answers that you report yourself. We delete reports after 90 days.
