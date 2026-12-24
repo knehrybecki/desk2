@@ -198,6 +198,20 @@ describe("sessions.logic controller regressions", () => {
     }
   });
 
+  it("says under a session why its tests do not run yet", () => {
+    const open = vi.fn();
+    const queued = { s1: { text: "Testy czekają:", reason: "zajęte 2 z 2", time: "2 min", tip: "Testy", open } };
+    const { c } = makeController({}, { queued });
+    const html = () => renderToStaticMarkup(renderTemplate(compile(template), c.renderVals(), (text: string) => text));
+    c.state.sessions[0].status = "working";
+    expect(html()).toMatch(/pp-queue.*Testy czekają: <span class="muted">zajęte 2 z 2<\/span>/s);
+    expect(html()).toContain('data-status="queued" aria-label="czeka w kolejce"');
+    expect(html()).toContain("w kolejce");
+    // A question of the agent matters more.
+    c.state.sessions[0].status = "waiting";
+    expect(html()).not.toContain("pp-queue");
+  });
+
   it("keeps the single Claude tile header visible when it contains an account label", () => {
     const { c } = makeController();
     c.state.sessions[0].accountName = "Studio test";

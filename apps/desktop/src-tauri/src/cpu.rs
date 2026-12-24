@@ -197,6 +197,13 @@ impl Monitor {
         self.state().celsius
     }
 
+    /// How busy the processor is, %: the last 10 s, so one spike says nothing. None where Desk cannot tell.
+    pub fn busy(&self) -> Option<f32> {
+        let state = self.state();
+        let last: Vec<f32> = state.history.iter().rev().take(2).map(|s| s.user + s.system).collect();
+        (!last.is_empty()).then(|| last.iter().sum::<f32>() / last.len() as f32)
+    }
+
     /// For the open panel. `processes`: also what uses the processor most; without it no process is looked at.
     /// The first look at the processes has nothing to compare with, so it takes `WINDOW`.
     pub fn details(&self, roots: &[Root], processes: bool) -> Details {

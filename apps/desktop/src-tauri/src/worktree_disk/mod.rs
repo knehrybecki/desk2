@@ -273,6 +273,17 @@ pub fn place(project: &Path, rel: &Path) -> Result<PathBuf, String> {
     disks.place(project, rel, near)
 }
 
+/// Chosen external worktree disk: None when none is configured, `Some(Ok(mount))` when plugged in,
+/// `Some(Err(name))` when away.
+pub fn chosen_mount() -> Option<Result<PathBuf, String>> {
+    let disks = current()?;
+    let chosen = disks.chosen()?;
+    match disks.mounted(&chosen.id) {
+        Some(m) => Some(Ok(m.path)),
+        None => Some(Err(chosen.name)),
+    }
+}
+
 /// Every folder that may hold worktrees of the project.
 pub fn roots(project: &Path) -> Vec<PathBuf> {
     let mut all: Vec<PathBuf> = beside(project).into_iter().collect();

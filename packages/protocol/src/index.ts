@@ -129,6 +129,21 @@ export interface PhoneInbox extends NoticeView {
   off: string[];
 }
 
+/** How many builds and test suites run at once (src-tauri/src/heavy). */
+export interface Smooth {
+  on: boolean;
+  mode: "gentle" | "balanced" | "full";
+  /** Null: the limit of the mode. */
+  builds: number | null;
+  tests: number | null;
+  memoryGuard: boolean;
+  youFirst: boolean;
+  /** Clone clean Rust target/ directories via APFS CoW on macOS. */
+  sharedBuild?: boolean;
+  /** Maximum size of Desk's saved target templates in GB (20..=100). */
+  sharedLimitGb?: number;
+}
+
 export interface Layout {
   statusBar?: boolean;
   /** Overheating (src-tauri/src/thermal.rs); temperatures in °C, `fanWait` in seconds. */
@@ -141,6 +156,7 @@ export interface Layout {
   emergencyAt?: number;
   /** Null: they follow the limits. */
   thermalColors?: ThermalColors | null;
+  smooth?: Smooth;
   /** Hidden parts of the processor panel. */
   cpuHidden?: string[];
   /** Account choices are metadata only; credentials remain in the CLI directories. */

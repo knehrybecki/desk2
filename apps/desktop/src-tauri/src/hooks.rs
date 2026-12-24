@@ -727,6 +727,11 @@ pub struct HookFiles {
     pub state_dir: PathBuf,
 }
 
+/// For `--settings` of a chat: Desk hears its events another way, so only the queue of heavy work (heavy/gate.rs).
+pub fn queue_settings(support_dir: &Path) -> PathBuf {
+    crate::env::runtime_dir(support_dir).join("claude-queue.json")
+}
+
 /// (Re)write the hook script and the settings file passed to `--settings`.
 pub fn install(support_dir: &Path) -> std::io::Result<HookFiles> {
     let state_dir = support_dir.join("state");
@@ -746,8 +751,10 @@ pub fn install(support_dir: &Path) -> std::io::Result<HookFiles> {
     }
     let script = runtime.join("desk-hook.sh");
     let statusline = runtime.join("desk-statusline.sh");
+    let queue = runtime.join("desk-queue.sh");
     for (path, text) in [
         (&script, SCRIPT),
+        (&queue, crate::heavy::gate::SCRIPT),
         (&statusline, crate::usage::STATUSLINE_SCRIPT),
     ] {
         std::fs::write(path, text)?;
@@ -757,7 +764,10 @@ pub fn install(support_dir: &Path) -> std::io::Result<HookFiles> {
             std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))?;
         }
     }
-    std::fs::write(&settings, settings_json(&script, &statusline).to_string())?;
+    let mut all = settings_json(&script, &statusline);
+    all["hooks"]["PreToolUse"] = crate::heavy::gate::hook(&queue);
+    std::fs::write(&settings, all.to_string())?;
+    std::fs::write(queue_settings(support_dir), serde_json::json!({ "hooks": { "PreToolUse": crate::heavy::gate::hook(&queue) } }).to_string())?;
     Ok(HookFiles {
         settings,
         state_dir,

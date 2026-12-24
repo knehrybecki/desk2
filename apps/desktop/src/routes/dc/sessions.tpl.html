@@ -63,6 +63,11 @@
 </button>
 </sc-if>
 </div>
+<sc-if value="{{entry.queued}}" hint-placeholder-val="{{false}}">
+<button type="button" class="se-helper row pp-queue" data-depth="{{entry.helperDepth}}" title="{{entry.queue.tip}}" onClick="{{entry.queue.open}}">
+<span class="se-branch" aria-hidden="true">↳</span><span class="grow">{{entry.queue.text}} <span class="muted">{{entry.queue.reason}}</span></span><span class="se-meta mono">{{entry.queue.time}}</span>
+</button>
+</sc-if>
 <sc-if value="{{entry.fold.shut}}" hint-placeholder-val="{{false}}">
 <button type="button" class="se-helper se-under row" tabIndex="-1" aria-hidden="true" data-depth="{{entry.helperDepth}}" data-holds="{{entry.fold.holds}}" title="{{entry.fold.label}}" onClick="{{entry.fold.show}}">
 <span class="se-branch">↳</span><span class="muted cut">Podsesje</span><span class="se-meta mono">{{entry.fold.count}}</span><span class="grow"></span>

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-work-shared-clear"
+description = "Enables the work_shared_clear command without any pre-configured scope."
+commands.allow = ["work_shared_clear"]
+
+[[permission]]
+identifier = "deny-work-shared-clear"
+description = "Denies the work_shared_clear command without any pre-configured scope."
+commands.deny = ["work_shared_clear"]
