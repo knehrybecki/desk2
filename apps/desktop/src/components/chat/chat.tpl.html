@@ -73,7 +73,6 @@
 </div>
 <footer class="content composer-wrap" onDragOver="{{dragOver}}" onDrop="{{drop}}">
  <sc-slot value="{{persistentBar}}"></sc-slot>
- <sc-slot value="{{questionBar}}"></sc-slot>
  <sc-slot value="{{queueBar}}"></sc-slot>
  <sc-if value="{{quotaNotice}}">
   <div class="quota-card" role="status">
@@ -82,6 +81,7 @@
     <sc-if value="{{hasOpenAccounts}}"><button type="button" class="quota-card-btn" onClick="{{openAccounts}}">Konta i limity</button></sc-if>
   </div>
  </sc-if>
+ <sc-slot value="{{questionBar}}"></sc-slot>
  <div class="composer" data-live-state="{{liveState}}" data-dictating="{{listening}}" data-dropping="{{dropping}}">
   <sc-slot value="{{commandMenu}}"></sc-slot>
   <sc-if value="{{dropping}}"><div class="drop-hint" aria-hidden="true">Upuść, aby dołączyć</div></sc-if>

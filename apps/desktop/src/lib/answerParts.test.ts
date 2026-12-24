@@ -179,3 +179,20 @@ describe("words and numbers", () => {
     expect([within("/p/src/a.ts", "/p"), within("/p/src/a.ts", "/p/"), within("/pro/a.ts", "/p"), within("a.ts", ""), within("C:\\p\\a.ts", "C:\\p")]).toEqual(["src/a.ts", "src/a.ts", "/pro/a.ts", "a.ts", "a.ts"]);
   });
 });
+
+describe("answered questions", () => {
+  it("leave in the conversation what was chosen", () => {
+    const summary = JSON.stringify({ questions: [
+      { question: "Czy mam opublikować stronę?", header: "Zgoda", options: ["Opublikuj", "Nie"] },
+      { question: "Który układ listy?", header: "Lista", options: ["Tabela (Zalecane)", "Karty"] },
+      { question: "Coś jeszcze?" },
+    ] });
+    const asked: Block = { kind: "permission", id: "q", tool: "AskUserQuestion", summary, state: "allowed", answeredAt: 5, answers: { "Czy mam opublikować stronę?": "Nie", "Który układ listy?": "Tabela (Zalecane)" } };
+    expect(of(parts([asked]), "answers")).toEqual([expect.objectContaining({ at: 5, items: [
+      { label: "Czy mam opublikować stronę", answer: "Nie" },
+      { label: "Lista", answer: "Tabela" },
+      { label: "Coś jeszcze", answer: "" },
+    ] })]);
+    expect(of(parts([{ ...asked, answers: undefined }]), "answers")).toEqual([]);
+  });
+});

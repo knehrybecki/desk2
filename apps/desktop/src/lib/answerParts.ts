@@ -1,4 +1,5 @@
 import type { FileChange, Hunk } from "@desk2/protocol";
+import { parseQuestions, questionLabel, recommended } from "./attention";
 import { browserStep } from "./browserSteps";
 import {
   describeTool, editedPaths, sentMessage, subagentCards,
@@ -39,6 +40,8 @@ export type AnswerPart = { key: string } & (
   /** A message between two sessions. `who`: the other one; empty when its name is not known. */
   | { kind: "peer"; sent: boolean; who: string; text: string; status: ToolStatus; output: string }
   | { kind: "changes"; files: FileChange[] }
+  /** What the owner answered to the agent's questions; an empty answer: none was given. */
+  | { kind: "answers"; at: number; items: { label: string; answer: string }[] }
 );
 
 /** Cards of files that show their first lines. */
@@ -274,6 +277,11 @@ export function answerParts(blocks: Block[], { view, root, running, tr, noText, 
         show({ key, kind: "agent", card: cards.find((card) => card.id === b.id)!, children: b.children });
         return;
       case "permission": {
+        const said = b.answers;
+        if (said) {
+          const items = parseQuestions(b.summary).map((q) => ({ label: questionLabel(q), answer: recommended(said[q.question] ?? "").name }));
+          if (items.length) show({ key, kind: "answers", at: b.answeredAt ?? 0, items });
+        }
         if (b.state !== "denied") return;
         const asked = describeTool(b.tool, b.summary, tr);
         add([{ key, kind: "denied", verb: tr("Nie dostał zgody"), what: asked.target || b.tool, status: "error", input: b.summary, output: "" }]);

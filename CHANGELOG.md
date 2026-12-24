@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Changed
+- The agent's questions in a chat grow out of the message field as one surface. Two plain yes/no questions take two clicks and go by themselves after 4 s, with time to undo. A yes to something that goes outside or cannot be undone (publish, send, pay, delete, declare) has to be held, not clicked. A question can be left for later, the recommended answer is marked, and the conversation keeps what was chosen.
+- Claude in a chat is told to ask for decisions with its question tool instead of listing questions in its reply, so they land in the panel. Codex, Gemini and opencode chats are not covered yet.
 - The list in Rozmowy is split into Today, Yesterday, Last 7 days and Older, by calendar day, in place of one list of recent conversations. It moves on by itself after midnight. Yesterday's conversations show the hour, older ones the date.
 
 ### Added

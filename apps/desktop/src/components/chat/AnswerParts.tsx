@@ -260,6 +260,16 @@ export const AnswerParts = memo(function AnswerParts({ chatId, turnId, blocks, v
       case "compaction":
         return <div role="status"><Line icon={D.condense} text={<span>{compactionText(part.block, tooShort, tr, lang)}</span>} end={part.block.state === "running" && <Dots />} /></div>;
       case "changes": return <Changes part={part} {...ids} root={root} tr={tr} />;
+      case "answers": {
+        const at = new Date(part.at);
+        const time = part.at ? `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}` : "";
+        return (
+          <div className="cx-answers" role="group" aria-label={tr("Twoje odpowiedzi")}>
+            <span className="muted">{tr("Odpowiedziane")} {time}</span>
+            {part.items.map((item, n) => <div key={n}><span className="muted">{item.label}:</span> <b>{item.answer || tr("bez odpowiedzi")}</b></div>)}
+          </div>
+        );
+      }
     }
   };
   // The key of a part stays, so that what is open stays open while the answer grows.

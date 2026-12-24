@@ -498,6 +498,10 @@ pub(crate) const CLAUDE_READ_TOOLS: &[&str] = &[
     "--allowedTools", "Read,Grep,Glob",
 ];
 
+/// Without this Claude tends to end an answer with a list of questions in text, which the owner has to retype.
+/// The panel above the message field shows the questions of the tool only; `lib/attention.ts` reads this shape.
+const ASK_WITH_THE_TOOL: &str = "When you wait for a decision of the user, ask with the AskUserQuestion tool instead of listing questions in your reply. This does not mean asking more often than you otherwise would. Put the option you recommend first, end its label with (Recommended) or (Zalecane) in the language of the conversation, and say why in one sentence in its description. Ask for consent to publish, send, pay, delete or declare anything as its own question with the header Zgoda or Consent: label the consenting option with the action itself, say in its description what will happen, and label the refusal Nie teraz or Not now.";
+
 pub(crate) const CLAUDE_NO_TOOLS: &[&str] = &[
     "--restricted", "--tools", "", "--permission-mode", "dontAsk", "--permission-prompts", "none",
 ];
@@ -547,7 +551,7 @@ impl Config {
             "--replay-user-messages",
         ]).args(claude_trust_flags(self.permission == Permission::Read));
         if self.permission != Permission::Read {
-            cmd.args(["--permission-prompt-tool", "stdio"]);
+            cmd.args(["--permission-prompt-tool", "stdio", "--append-system-prompt", ASK_WITH_THE_TOOL]);
         }
         match self.permission {
             Permission::Yolo => cmd.args(crate::agents::claude_full().split(' ')),
@@ -2416,7 +2420,7 @@ mod tests {
             ];
             expected.extend(claude_trust_flags(mode == Permission::Read));
             if mode != Permission::Read {
-                expected.extend(["--permission-prompt-tool", "stdio"]);
+                expected.extend(["--permission-prompt-tool", "stdio", "--append-system-prompt", ASK_WITH_THE_TOOL]);
             }
             expected.extend(claude);
             expected.extend(["--resume=session", "--effort=high", "--model=example"]);
