@@ -37,6 +37,11 @@ pub fn keycode(name: &str) -> Option<u16> {
     })
 }
 
+/// The key of a combination that is not a modifier, wherever it stands in it.
+pub fn key_name(combo: &str) -> String {
+    combo.split('+').map(|part| part.trim().to_ascii_lowercase()).find(|part| keycode(part).is_some()).unwrap_or_default()
+}
+
 /// Parses `cmd+shift+t`, `return`, `escape`. Exactly one non-modifier key.
 pub fn parse_combo(text: &str) -> Result<(u16, Modifiers), String> {
     let mut mods = Modifiers::default();
@@ -160,6 +165,9 @@ mod tests {
         let (code, mods) = parse_combo("Cmd+Shift+T").unwrap();
         assert_eq!(code, 0x11);
         assert!(mods.cmd && mods.shift && !mods.alt && !mods.ctrl);
+        for (combo, name) in [("return+cmd", "return"), ("Delete+Cmd", "delete"), ("shift + return", "return"), ("cmd+shift+d", "d")] {
+            assert_eq!(key_name(combo), name, "{combo}");
+        }
         for bad in ["", "cmd+", "f13", "a+b", "cmd+shift", "hyper+a"] {
             assert!(parse_combo(bad).is_err(), "{bad}");
         }

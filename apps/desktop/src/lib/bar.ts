@@ -2,7 +2,7 @@
 // microphone and the screen belong to Desk's window (state/bar.tsx). Pure rules, no DOM, no Tauri.
 import type { Lang } from "@/i18n";
 import type { BarTalkState } from "./barTalk";
-import type { LiveOutcome, LiveState } from "./liveSession";
+import type { LiveOutcome, LiveRisk, LiveState } from "./liveSession";
 import type { LiveAction } from "./screenLive";
 
 export type BarMode =
@@ -39,6 +39,30 @@ export interface BarView {
   frame: string;
   permissions: BarPermission[];
   options: BarOptions;
+  /** The question is about this step only: there is no "Nie pytaj więcej". */
+  once?: boolean;
+}
+
+/** What comes of it, under a question about something risky. */
+const RISK_REASON: Record<LiveRisk["kind"], string> = {
+  send: "Wiadomość od razu pójdzie do odbiorcy.",
+  publish: "Wpis zobaczą inni.",
+  buy: "To zakup za prawdziwe pieniądze.",
+  delete: "Tego nie da się cofnąć.",
+  other: "Tego może nie dać się cofnąć.",
+  unnamed: "Program nie podaje, do czego służy.",
+};
+
+/** The question about a press that Desk asks about in every mode. */
+export function riskQuestion(risk: LiveRisk, name: string, window: string, tr: Tr): Pick<BarView, "text" | "detail" | "yes" | "no" | "once"> {
+  const label = risk.label || name;
+  return {
+    text: risk.kind === "unnamed" || !label ? tr("Kliknąć przycisk bez nazwy?") : tr("Kliknąć „{x}”?", { x: label }),
+    detail: [window && tr("Okno „{x}”", { x: window }), tr(RISK_REASON[risk.kind])].filter(Boolean).join("\n"),
+    yes: tr("Kliknij"),
+    no: tr("Nie klikaj"),
+    once: true,
+  };
 }
 
 /** What Desk draws over the other applications while the bar is open. */
@@ -194,8 +218,13 @@ export function barView(s: BarState, tr: Tr): BarView {
     });
   }
   if (live.consent) {
-    const { action, target, frame } = live.consent;
-    return show("consent", { ...question(action, target?.window ?? "", tr), frame, app: target?.app ?? "" });
+    const { action, target, frame, risk } = live.consent;
+    const window = target?.window ?? "";
+    let asked: Partial<BarView> = question(action, window, tr);
+    if (risk && action.type === "click") asked = riskQuestion(risk, action.why, window, tr);
+    // A key or a text keeps its question, with what comes of it below.
+    else if (risk) asked = { ...asked, detail: [asked.detail, tr(RISK_REASON[risk.kind])].filter(Boolean).join("\n"), once: true };
+    return show("consent", { ...asked, frame, app: target?.app ?? "" });
   }
   if (live.phase === "paused") return show("paused");
   if (live.phase === "running" && live.status !== "listening") return show("working", { text: activity(live, tr) });

@@ -29,6 +29,15 @@ export interface LiveConsent {
   display: string;
   /** The window that gets it, its names ready to show; null when nobody can tell. */
   target: LiveTarget | null;
+  /** Set when Desk asks about it in every mode; then there is no "do not ask again". */
+  risk?: LiveRisk | null;
+}
+
+/** Why a step is asked about whatever the person has chosen (`judge::Kind` in the core). */
+export interface LiveRisk {
+  kind: "send" | "publish" | "buy" | "delete" | "other" | "unnamed";
+  /** The name of what it presses; empty when nobody can tell. */
+  label: string;
 }
 
 /** Whether Esc Esc is watched: not at all, while Desk waits for a task, or while it works on one. */
@@ -46,6 +55,12 @@ export interface LiveDeps {
   target?(): Promise<LiveTarget | null>;
   /** The window that a click at this place goes to: it need not be the one in front. */
   under?(click: Extract<LiveAction, { type: "click" }>, shot: ScreenCapture): Promise<LiveTarget | null>;
+  /**
+   * Whether this click, key or text may send, publish, buy or delete something, told by the core from what is on the
+   * screen; null for an ordinary step. Without it, or when it fails, nothing is taken to be risky or ordinary by the
+   * agent's word: a failure counts as "nobody can tell".
+   */
+  risk?(action: LiveAction, shot: ScreenCapture): Promise<LiveRisk | null>;
   /** A plain command ("otwórz Safari") as an action on this screenshot; null when it takes an agent. */
   quick?(text: string, shot: ScreenCapture): Promise<LiveAction | null>;
   /** Looks for the exact place of the agent's click on the screenshot; null when it finds nothing better. */
@@ -340,6 +355,8 @@ export class LiveSession {
   allow(always = false, frame?: string) {
     if (this.state.phase !== "running" || !this.consentWake) return;
     if (frame !== undefined && this.state.consent?.frame !== frame) return;
+    // A question about something risky is answered for this step only.
+    always &&= !this.state.consent?.risk;
     if (always) {
       this.trusted = true;
       this.set({ trusted: true });
@@ -426,7 +443,9 @@ export class LiveSession {
     return action.type === "click" && this.deps.under ? this.deps.under(action, shot).catch(() => null) : front;
   }
 
-  private consent(action: LiveAction, shot: ScreenCapture, target: LiveTarget | null): Promise<"allow" | "always" | "deny" | "cancel"> {
+  private consent(
+    action: LiveAction, shot: ScreenCapture, target: LiveTarget | null, risk: LiveRisk | null,
+  ): Promise<"allow" | "always" | "deny" | "cancel"> {
     // The person sees where the click will land (the cursor marker) next to the card, not only the agent's words.
     const marker = action.type === "click" ? { x: (action.x / shot.width) * 100, y: (action.y / shot.height) * 100 } : null;
     this.set({
@@ -436,6 +455,7 @@ export class LiveSession {
         frame: shot.path,
         display: `${shot.screenWidth}x${shot.screenHeight}`,
         target: target && { ...target, app: oneLine(target.app, MAX_NAME_CHARS), window: oneLine(target.window, MAX_NAME_CHARS) },
+        risk: risk && { kind: risk.kind, label: oneLine(risk.label, MAX_NAME_CHARS) },
       },
       cursor: marker,
     });
@@ -577,9 +597,19 @@ export class LiveSession {
             }
             if (place) action = { ...action, ...place };
           }
+          // What may send, publish, buy or delete is asked about in every mode.
+          let risk: LiveRisk | null = null;
+          if (needsConsent(action) && action.type !== "open" && !this.opts.preview && this.deps.risk) {
+            risk = await this.deps.risk(action, shot).catch((): LiveRisk => ({ kind: "unnamed", label: "" }));
+            if (!this.alive(id)) return;
+            if (!this.current(id, epoch)) {
+              interrupted = true;
+              break;
+            }
+          }
           // The person named the application themselves; what an agent wants to open they have to see first.
           const ordered = quick?.type === "open";
-          const asked = needsConsent(action) && this.asks(action.type) && !ordered;
+          const asked = risk !== null || (needsConsent(action) && this.asks(action.type) && !ordered);
           const agreed = asked ? await this.receiver(action, shot, shotTarget) : null;
           if (!this.alive(id)) return;
           if (!this.current(id, epoch)) {
@@ -587,7 +617,7 @@ export class LiveSession {
             break;
           }
           if (asked) {
-            const verdict = await this.consent(action, shot, agreed);
+            const verdict = await this.consent(action, shot, agreed, risk);
             if (!this.alive(id)) return;
             if (!this.current(id, epoch) || verdict === "cancel") {
               interrupted = true;

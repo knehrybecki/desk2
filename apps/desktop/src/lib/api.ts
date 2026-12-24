@@ -1,5 +1,6 @@
 import { isTauriRuntime } from "./runtime";
 import type { BarMarks } from "./bar";
+import type { LiveRisk } from "./liveSession";
 import type { ChatAttachment } from "./chatStore";
 import { launchView, setAcpAgents, type TileView } from "./tileChat";
 import type { ResumeItem, ResumePlan } from "./updateResume";
@@ -2490,6 +2491,10 @@ export const api = {
   },
   screenOpenApp: async (name: string): Promise<string> =>
     isTauriRuntime() ? invoke<string>("screen_open_app", { name }) : name,
+  /** Why the core wants this step asked about in every mode; null for an ordinary one. */
+  screenRisk: async (
+    action: { type: "click"; x: number; y: number } | { type: "type"; text: string } | { type: "key"; key: string },
+  ): Promise<LiveRisk | null> => (isTauriRuntime() ? invoke("screen_risk", { action }) : null),
   screenGroundTarget: async (
     target: string,
     preferLocal = true,

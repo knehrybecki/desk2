@@ -33,15 +33,17 @@ fn names_of(node: &Node) -> Vec<String> {
     names
 }
 
-/// The texts that lie in it, as much as is read in a moment.
-fn written_in(node: &Node, most: usize) -> Vec<String> {
+/// The texts that lie in it, as much as is read in a moment, and whether that was all.
+fn written_in(node: &Node, most: usize) -> (Vec<String>, bool) {
     let until = Instant::now() + Duration::from_millis(400);
     let mut texts = Vec::new();
     let mut queue: VecDeque<Node> = node.list("AXChildren").into();
     let mut seen = 0;
+    let mut all = true;
     while let Some(child) = queue.pop_front() {
         seen += 1;
         if seen > most || Instant::now() > until {
+            all = false;
             break;
         }
         let child = child.answer_within(0.2);
@@ -50,7 +52,13 @@ fn written_in(node: &Node, most: usize) -> Vec<String> {
         }
         queue.extend(child.list("AXChildren"));
     }
-    texts
+    (texts, all)
+}
+
+/// The title and texts of a window; None when they were not all read.
+fn about(window: &Node) -> Option<Vec<String>> {
+    let (texts, all) = written_in(window, 300);
+    all.then(|| [vec![window.text("AXTitle")], texts].concat())
 }
 
 fn app_of(pid: i32) -> Option<Node> {
@@ -70,15 +78,15 @@ pub fn click(pid: i32, (x, y): (f64, f64)) -> Option<Risk> {
         let mut names = names_of(&node);
         let press = node.can_press();
         if names.is_empty() && press {
-            names = written_in(&node, 40);
+            names = written_in(&node, 40).0;
         }
         window = window.or_else(|| node.node("AXWindow"));
         texts.push(names.first().cloned().unwrap_or_default());
         next = node.node("AXParent").filter(|_| !matches!(role.as_str(), "AXWindow" | "AXApplication"));
         chain.push(Under { role, names, press });
     }
-    let around = window.map(|w| [vec![w.text("AXTitle")], written_in(&w, 200)].concat()).unwrap_or_default();
-    let kind = judge::risk_under(&chain, &around)?;
+    let around = window.and_then(|w| about(&w));
+    let kind = judge::risk_under(&chain, around.as_deref())?;
     let label = texts.into_iter().find(|t| !t.is_empty() && judge::words_risk(t).is_some()).unwrap_or_default();
     Some(Risk { kind, label: if kind == Kind::Unnamed { String::new() } else { label } })
 }
@@ -93,18 +101,24 @@ fn focused(pid: i32) -> Option<Focused> {
         names.extend([node.text("AXPlaceholderValue")]);
         names.retain(|name| !name.is_empty());
     }
-    let default_button = app
-        .node("AXFocusedWindow")
-        .and_then(|window| window.node("AXDefaultButton"))
-        .map(|button| names_of(&button.answer_within(0.2)))
-        .unwrap_or_default();
-    Some(Focused { field, press: !field && node.can_press(), names, default_button })
+    let window = app.node("AXFocusedWindow").map(|window| window.answer_within(0.3));
+    let default_button = window.as_ref().and_then(|window| window.node("AXDefaultButton")).map(|button| {
+        let button = button.answer_within(0.2);
+        let names = names_of(&button);
+        if names.is_empty() { written_in(&button, 40).0 } else { names }
+    });
+    let press = !field && node.can_press();
+    if names.is_empty() && press {
+        names = written_in(&node, 40).0;
+    }
+    let around = window.and_then(|window| about(&window));
+    Some(Focused { field, press, names, default_button, around })
 }
 
 fn pressed(kind: Kind, focused: Option<&Focused>) -> Risk {
     let label = focused
         .into_iter()
-        .flat_map(|f| f.names.iter().filter(|_| f.press).chain(&f.default_button))
+        .flat_map(|f| f.names.iter().filter(|_| f.press).chain(f.default_button.iter().flatten()))
         .find(|name| judge::words_risk(name).is_some());
     Risk { kind, label: label.cloned().unwrap_or_default() }
 }
@@ -115,8 +129,7 @@ pub fn typed(pid: i32, act: &Act) -> Result<Option<Risk>, String> {
     let kind = match act {
         Act::Key { key } => {
             let (_, mods) = keys::parse_combo(key)?;
-            let name = key.split('+').map(|part| part.trim().to_ascii_lowercase()).next_back().unwrap_or_default();
-            judge::risk_key(&name, mods.cmd, mods.shift, focused.as_ref())
+            judge::risk_key(&keys::key_name(key), mods.cmd, mods.shift, focused.as_ref())
         }
         Act::Type { text } => judge::risk_text(text, focused.as_ref()),
         Act::Click { .. } => None,

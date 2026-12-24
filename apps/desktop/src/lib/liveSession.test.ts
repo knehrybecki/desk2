@@ -420,6 +420,37 @@ describe("LiveSession", () => {
     t.session.stop();
   });
 
+  it("asks about what may send, buy or delete even when nothing else is asked, and only for that step", async () => {
+    const t = setup([reply([click(40, 60, "tutaj")]), reply([], true, "Gotowe")], {
+      risk: async () => ({ kind: "send", label: "Wyślij" }),
+    });
+    await t.session.start({ ...opts, ask: false, free: true, freeClicks: true });
+    t.session.say("zrób to");
+    await until(() => t.session.getState().consent !== null);
+    expect(t.executed).toEqual([]);
+    expect(t.session.getState().consent?.risk).toEqual({ kind: "send", label: "Wyślij" });
+    t.session.allow(true);
+    expect(t.session.getState().trusted).toBe(false);
+    await until(() => t.executed.length === 1);
+    t.session.stop();
+  });
+
+  it("asks when the core cannot tell what a step does", async () => {
+    const t = setup([reply([click()]), reply([], true, "Gotowe")], {
+      risk: async () => {
+        throw new Error("no permission");
+      },
+    });
+    await t.session.start({ ...opts, ask: false });
+    t.session.say("kliknij");
+    await until(() => t.session.getState().consent !== null);
+    expect(t.session.getState().consent?.risk).toEqual({ kind: "unnamed", label: "" });
+    t.session.deny();
+    await until(() => t.prompts.length === 2);
+    expect(t.executed).toEqual([]);
+    t.session.stop();
+  });
+
   it("an application the Mac does not know goes to the agent with the person's words", async () => {
     const t = setup([reply([], true, "Nie ma takiej aplikacji.")], {
       quick: async () => ({ type: "open", app: "raport", why: "" }),

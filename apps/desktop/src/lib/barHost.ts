@@ -287,9 +287,11 @@ export class BarHost {
   private allow(always: boolean, frame: string) {
     const { session, remember } = this.deps;
     // An answer to a question that is gone changes nothing.
-    if (session.getState().consent?.frame !== frame) return;
-    session.allow(always, frame);
-    if (always) remember(false);
+    const { consent } = session.getState();
+    if (consent?.frame !== frame) return;
+    const forAll = always && !consent.risk;
+    session.allow(forAll, frame);
+    if (forAll) remember(false);
   }
 
   private micChanged = () => {

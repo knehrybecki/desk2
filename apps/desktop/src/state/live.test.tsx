@@ -37,6 +37,7 @@ const api = vi.hoisted(() => {
     screenPermissions: vi.fn(async () => ({ supported: true, accessibility: true, screenRecording: true, reason: null })),
     screenOpenApp: vi.fn(async (name: string) => name),
     screenGroundTarget: vi.fn(async (_target: string, _local: boolean): Promise<unknown> => null),
+    screenRisk: vi.fn(async (): Promise<unknown> => null),
     localGrounderRefine: vi.fn(async (..._args: unknown[]): Promise<unknown> => null),
     screenClick: vi.fn(async (..._args: unknown[]) => {}),
     screenMove: vi.fn(async (_x: number, _y: number) => {}),

@@ -331,19 +331,27 @@ fn plain_yes(names: &[String]) -> bool {
     names.iter().any(|name| PLAIN_YES.contains(&norm(name).as_str()))
 }
 
+/// A button that is about to be pressed: by its name, by what it says yes to,
+/// or because it has none. `around`: the texts of its window, None when they
+/// were not all read.
+fn of_button(names: &[String], around: Option<&[String]>) -> Option<Kind> {
+    any_risk(names.iter().map(String::as_str))
+        .or_else(|| {
+            let above = || around.map_or(Some(Kind::Unnamed), |texts| any_risk(texts.iter().map(String::as_str)));
+            plain_yes(names).then(above).flatten()
+        })
+        .or_else(|| names.iter().all(|name| norm(name).is_empty()).then_some(Kind::Unnamed))
+}
+
 /// A control by name or number: why Desk asks before it presses this one.
 pub fn risky(view: &View, target: usize) -> Option<Kind> {
     let thing = &view.things[target];
     if is_field(thing) {
         return None;
     }
-    any_risk(thing.names.iter().map(String::as_str))
-        .or_else(|| {
-            plain_yes(&thing.names)
-                .then(|| any_risk(view.texts_of(thing.window).chain([view.windows[thing.window].title.as_str()])))
-                .flatten()
-        })
-        .or_else(|| thing.names.iter().all(|name| norm(name).is_empty()).then_some(Kind::Unnamed))
+    let around: Vec<String> =
+        view.texts_of(thing.window).chain([view.windows[thing.window].title.as_str()]).map(Into::into).collect();
+    of_button(&thing.names, view.complete.then_some(around.as_slice()))
 }
 
 /// One element of those that lie under the pointer.
@@ -355,8 +363,8 @@ pub struct Under {
     pub press: bool,
 }
 
-/// A click of an agent at a place. `chain`: what is there, the deepest first; `around`: the texts of its window.
-pub fn risk_under(chain: &[Under], around: &[String]) -> Option<Kind> {
+/// A click of an agent at a place. `chain`: what is there, the deepest first; `around`: as in `of_button`.
+pub fn risk_under(chain: &[Under], around: Option<&[String]>) -> Option<Kind> {
     let words = |under: &Under| any_risk(under.names.iter().map(String::as_str));
     let named = |under: &Under| under.names.iter().any(|name| !norm(name).is_empty());
     for under in chain {
@@ -365,9 +373,7 @@ pub fn risk_under(chain: &[Under], around: &[String]) -> Option<Kind> {
             return None;
         }
         if PRESSED.contains(&role) || (under.press && !matches!(role, "AXStaticText" | "AXImage" | "AXWindow" | "AXApplication")) {
-            return words(under)
-                .or_else(|| plain_yes(&under.names).then(|| any_risk(around.iter().map(String::as_str))).flatten())
-                .or_else(|| (!named(under)).then_some(Kind::Unnamed));
+            return of_button(&under.names, around);
         }
     }
     // A row of a list: the click chooses it.
@@ -388,8 +394,10 @@ pub struct Focused {
     /// Of what has the keyboard.
     pub names: Vec<String>,
     pub press: bool,
-    /// Of the button that Return presses in this window.
-    pub default_button: Vec<String>,
+    /// Of the button that Return presses in this window, when it has one.
+    pub default_button: Option<Vec<String>>,
+    /// The texts of the window; None when they were not all read.
+    pub around: Option<Vec<String>>,
 }
 
 /// A field whose Return sends what is in it.
@@ -414,25 +422,34 @@ pub fn risk_key(key: &str, cmd: bool, shift: bool, focused: Option<&Focused>) ->
     if !enter && key != "space" {
         return None;
     }
-    let Some(focused) = focused else { return enter.then_some(Kind::Unnamed) };
+    let Some(focused) = focused else { return Some(Kind::Unnamed) };
+    let around = focused.around.as_deref();
     if focused.press {
-        return any_risk(focused.names.iter().map(String::as_str))
-            .or_else(|| focused.names.iter().all(|name| norm(name).is_empty()).then_some(Kind::Unnamed));
+        return of_button(&focused.names, around);
     }
     if !enter {
         return None;
     }
     let composer = focused.field && focused.names.iter().any(|name| COMPOSER.iter().any(|start| norm(name).contains(start)));
-    if composer { Some(Kind::Send) } else { any_risk(focused.default_button.iter().map(String::as_str)) }
+    if composer {
+        return Some(Kind::Send);
+    }
+    focused.default_button.as_ref().and_then(|names| of_button(names, around))
 }
 
-/// A text of an agent: a new line in it presses Return.
+/// A text of an agent: a new line in it presses Return, a space presses the
+/// button that has the keyboard.
 pub fn risk_text(text: &str, focused: Option<&Focused>) -> Option<Kind> {
-    if !text.contains(['\n', '\r']) {
-        return None;
+    let enter = text.contains(['\n', '\r']);
+    // After a tab nobody knows where the rest lands.
+    if text.contains('\t') && (enter || text.contains(' ')) {
+        return Some(Kind::Send);
     }
-    // After a tab nobody knows where the new line lands.
-    if text.contains('\t') { Some(Kind::Send) } else { risk_key("return", false, false, focused) }
+    if enter {
+        return risk_key("return", false, false, focused);
+    }
+    let space = text.contains(' ') && !focused.is_some_and(|f| !f.press);
+    if space { risk_key("space", false, false, focused) } else { None }
 }
 
 /// What is different after a step.
@@ -728,7 +745,7 @@ mod tests {
     #[test]
     fn a_click_of_an_agent_is_judged_by_what_lies_under_it() {
         let under = |role: &str, name: &str, press| Under { role: role.into(), names: if name.is_empty() { vec![] } else { vec![name.into()] }, press };
-        let at = |chain: &[Under]| risk_under(chain, &[]);
+        let at = |chain: &[Under]| risk_under(chain, Some(&[]));
         assert_eq!(at(&[under("AXStaticText", "Wyślij", false), under("AXButton", "Wyślij", true)]), Some(Kind::Send));
         assert_eq!(at(&[under("AXImage", "", false), under("AXButton", "", true)]), Some(Kind::Unnamed));
         assert_eq!(at(&[under("AXGroup", "Usuń konto", true)]), Some(Kind::Delete), "a part of a page that takes a press");
@@ -740,7 +757,8 @@ mod tests {
             assert_eq!(at(blind), Some(Kind::Unnamed), "{blind:?}");
         }
         let ok = [under("AXButton", "OK", true)];
-        assert_eq!(risk_under(&ok, &["Opróżnić kosz?".into()]), Some(Kind::Delete));
+        assert_eq!(risk_under(&ok, Some(&["Opróżnić kosz?".into()])), Some(Kind::Delete));
+        assert_eq!(risk_under(&ok, None), Some(Kind::Unnamed), "what it says yes to was not all read");
     }
 
     #[test]
@@ -749,8 +767,20 @@ mod tests {
         let message = field("Napisz wiadomość");
         let search = field("Szukaj");
         let list = Focused::default();
-        let dialog = Focused { default_button: vec!["Usuń".into()], ..Focused::default() };
+        let dialog = Focused { default_button: Some(vec!["Usuń".into()]), ..Focused::default() };
         let button = Focused { press: true, names: vec!["Kup".into()], ..Focused::default() };
+        let about = Some(vec!["Usunąć konto?".to_string()]);
+        let yes = Focused { press: true, names: vec!["OK".into()], around: about.clone(), ..Focused::default() };
+        let default_yes = Focused { default_button: Some(vec!["OK".into()]), around: about, ..Focused::default() };
+        let nameless = Focused { default_button: Some(vec![]), around: Some(vec![]), ..Focused::default() };
+        assert_eq!(risk_key("return", false, false, Some(&yes)), Some(Kind::Delete));
+        assert_eq!(risk_key("return", false, false, Some(&default_yes)), Some(Kind::Delete));
+        assert_eq!(risk_key("return", false, false, Some(&nameless)), Some(Kind::Unnamed));
+        assert_eq!(risk_key("space", false, false, None), Some(Kind::Unnamed));
+        assert_eq!(risk_text("kup to", Some(&button)), Some(Kind::Buy), "the space presses it");
+        assert_eq!(risk_text("kup to", Some(&search)), None);
+        assert_eq!(risk_text("dwa słowa", None), Some(Kind::Unnamed));
+        assert_eq!(risk_text("słowo", None), None);
         let key = |k: &str, focused| risk_key(k, false, false, focused);
         assert_eq!(key("return", Some(&message)), Some(Kind::Send));
         assert_eq!(key("return", Some(&search)), None);
