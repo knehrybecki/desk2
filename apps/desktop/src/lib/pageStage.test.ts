@@ -32,6 +32,7 @@ beforeEach(() => {
   invoke.mockClear();
 });
 afterEach(() => {
+  Object.defineProperty(document, "hidden", { value: false, configurable: true });
   vi.useRealTimers();
   vi.restoreAllMocks();
   document.body.innerHTML = "";
@@ -219,5 +220,128 @@ describe("speaking for a native page", () => {
     expect(last()).toMatchObject({ area: { x: 700, y: 90, width: 300, height: 700 }, view: [1000, 800] });
     stop();
     vi.unstubAllGlobals();
+  });
+
+  it("does not measure on every frame when chat text streams and spinners turn", async () => {
+    desk("");
+    const main = document.querySelector("main")!;
+    main.setAttribute("style", "overflow:auto");
+    main.innerHTML = `<div class="cx-talk" data-box="0 0 700 800" style="position:relative">
+      <div id="stream" data-box="10 20 680 700"></div>
+      <span id="spinner" data-box="10 720 26 736" style="display:inline-block;animation:spin 0.9s linear infinite"></span>
+      <button id="btn" data-box="40 720 120 736" style="transition:background-color 0.15s ease">ok</button>
+    </div>`;
+    let measures = 0;
+    const stop = holdStage("browser", () => {
+      measures += 1;
+      return stage();
+    });
+    await vi.advanceTimersByTimeAsync(100);
+    measures = 0;
+    const beforeWords = words().length;
+
+    const stream = document.getElementById("stream")!;
+    const spinner = document.getElementById("spinner")!;
+    const btn = document.getElementById("btn")!;
+    for (let t = 0; t < 3_000; t += 32) {
+      const span = document.createElement("span");
+      span.textContent = `word ${t} `;
+      stream.appendChild(span);
+      main.dispatchEvent(new Event("scroll"));
+      if (t % 192 === 0) {
+        spinner.dispatchEvent(new Event("animationstart", { bubbles: true }));
+        btn.dispatchEvent(new Event("transitionrun", { bubbles: true }));
+      }
+      await vi.advanceTimersByTimeAsync(32);
+    }
+
+    // Only the 1 s beat measures while nothing touches the stage; visible page still speaks every second.
+    expect(measures).toBeLessThanOrEqual(4);
+    expect(words().length - beforeWords).toBeGreaterThanOrEqual(3);
+    stop();
+  });
+
+  it("stops measuring while Desk's window is hidden and catches up as soon as it is shown", async () => {
+    desk("");
+    let measures = 0;
+    const stop = holdStage("browser", () => {
+      measures += 1;
+      return stage();
+    });
+    await frames();
+    Object.defineProperty(document, "hidden", { value: true, configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    measures = 0;
+
+    // Stream text, animate, and let several beats pass while hidden.
+    const main = document.querySelector("main")!;
+    const beforeWords = words().length;
+    for (let i = 0; i < 5; i += 1) {
+      const span = document.createElement("span");
+      span.textContent = `hidden ${i}`;
+      main.appendChild(span);
+      await vi.advanceTimersByTimeAsync(1_000);
+    }
+    expect(measures).toBe(0);
+    // stage.rs hides, and so stops, a page nobody speaks for in 4 s.
+    expect(words().length - beforeWords).toBeGreaterThanOrEqual(4);
+    expect(last().area).toEqual(PAGE);
+
+    // A dialog opened while hidden must hide the page the moment the window becomes visible.
+    document.body.insertAdjacentHTML("beforeend", layer("600 200 1100 600"));
+    expect(measures).toBe(0);
+
+    Object.defineProperty(document, "hidden", { value: false, configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(measures).toBeGreaterThanOrEqual(1);
+    expect(last().area).toBeNull();
+    stop();
+  });
+
+  it("still reacts at once to a card added inside an empty notice stack or a revealed dialog wrapper", async () => {
+    desk(`<div id="stack" data-top-right-stack style="position:fixed;z-index:80"></div>
+      <div id="wrap" style="display:none"><div role="dialog" data-box="600 200 1100 600" style="position:fixed;z-index:90;background:#222"></div></div>`);
+    const stop = holdStage("browser", stage);
+    expect(last().area).toEqual(PAGE);
+
+    document.getElementById("stack")!.insertAdjacentHTML("beforeend", layer("740 16 1184 190", "background:#222"));
+    await frames();
+    expect(last().area).toEqual({ x: 700, y: 198, width: 500, height: 592 });
+
+    document.getElementById("wrap")!.style.display = "block";
+    await frames();
+    expect(last().area).toBeNull();
+
+    document.getElementById("wrap")!.style.display = "none";
+    await frames();
+    expect(last().area).toEqual({ x: 700, y: 198, width: 500, height: 592 });
+    stop();
+  });
+
+  it("still follows a finite animation on a layer over the stage, but ignores endless animations", async () => {
+    desk(`<div id="drawer" data-box="1200 90 1600 790" style="position:fixed;z-index:80;background:#222;animation:slide 0.2s ease-out"></div>
+      <div id="pulse" data-box="740 16 1184 190" style="position:fixed;z-index:80;animation:pulse 1.5s ease-in-out infinite"></div>`);
+    let measures = 0;
+    const stop = holdStage("browser", () => {
+      measures += 1;
+      return stage();
+    });
+    await frames();
+    measures = 0;
+
+    // Endless animation on a fixed element does not trigger per-frame measuring.
+    document.getElementById("pulse")!.dispatchEvent(new Event("animationstart", { bubbles: true }));
+    await vi.advanceTimersByTimeAsync(300);
+    expect(measures).toBe(0);
+
+    // Finite animation on a sliding layer keeps following it across frames until it settles.
+    const drawer = document.getElementById("drawer")!;
+    drawer.dispatchEvent(new Event("animationstart", { bubbles: true }));
+    await frames();
+    drawer.setAttribute("data-box", "800 90 1200 790");
+    await frames();
+    expect(last().area).toBeNull();
+    expect(measures).toBeGreaterThanOrEqual(2);
+    stop();
   });
 });

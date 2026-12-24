@@ -58,6 +58,21 @@ describe("what the bar shows", () => {
     expect(doing({ type: "open", app: "Safari", why: "" })).toBe("Otwieram Safari");
   });
 
+  it("names a risky button as the program does, not as the agent calls it", () => {
+    const risky = (label: string, about = "") => {
+      const asked = consent(click({ why: "Anuluj" }));
+      return view({ ...asked, consent: { ...asked.consent, risk: { kind: "delete", label, about } } });
+    };
+    expect(risky("OK", "Usunąć wszystko?")).toMatchObject({
+      text: "Kliknąć „OK”?", once: true,
+      detail: "Okno „Plan na poniedziałek”\nProgram pisze: „Usunąć wszystko?”\nTego nie da się cofnąć.",
+    });
+    expect(risky("")).toMatchObject({
+      text: "Kliknąć przycisk bez nazwy?",
+      detail: "Okno „Plan na poniedziałek”\nClaude opisuje to jako „Anuluj”\nTego nie da się cofnąć.",
+    });
+  });
+
   it("asks about exactly the thing it is going to do", () => {
     expect(view(consent(click()))).toMatchObject({
       mode: "consent", app: "Poczta", text: "Kliknąć „Wyślij”?", detail: "Okno „Plan na poniedziałek”",

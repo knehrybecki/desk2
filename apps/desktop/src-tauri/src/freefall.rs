@@ -203,7 +203,7 @@ pub fn open(app: &AppHandle, voice: bool) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
         let handle = app.clone();
-        crate::screen::on_main(app, move |main| bar::open(&handle, main))??;
+        crate::screen::on_main(app, move |main| bar::open(&handle, main, true))??;
         let _ = app.emit_to(LABEL, VIEW, ());
         give(app, serde_json::json!({ "type": "opened", "voice": voice }).to_string())
     }
@@ -213,6 +213,21 @@ pub fn open(app: &AppHandle, voice: bool) -> Result<(), String> {
         show_desk(app.clone());
         Ok(())
     }
+}
+
+/// Shows the bar while the person works elsewhere: the keyboard stays where it
+/// is, and Desk's window, which asked for this, gets no order back.
+fn appear(app: &AppHandle) -> Result<(), String> {
+    if locked(app) {
+        return Ok(());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let handle = app.clone();
+        crate::screen::on_main(app, move |main| bar::open(&handle, main, false))??;
+        let _ = app.emit_to(LABEL, VIEW, ());
+    }
+    Ok(())
 }
 
 /// Puts the bar away, and everything that Desk has drawn over the other
@@ -389,8 +404,8 @@ pub(crate) fn freefall_marks() -> Option<Marks> {
 }
 
 #[tauri::command]
-pub(crate) fn freefall_open(app: AppHandle, voice: bool) -> Result<(), String> {
-    open(&app, voice)
+pub(crate) fn freefall_open(app: AppHandle, voice: bool, quiet: Option<bool>) -> Result<(), String> {
+    if quiet == Some(true) { appear(&app) } else { open(&app, voice) }
 }
 
 #[tauri::command]

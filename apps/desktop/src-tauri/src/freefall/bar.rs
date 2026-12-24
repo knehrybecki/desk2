@@ -65,15 +65,16 @@ pub fn state() -> (bool, Option<Size>) {
     BAR.with_borrow(|bar| (bar.open, bar.notch))
 }
 
-/// Opens the bar on the display with the pointer; an open one gets the keyboard.
-pub fn open(app: &AppHandle, main: MainThreadMarker) -> Result<(), String> {
+/// Opens the bar on the display with the pointer. `keyboard`: it takes the
+/// keyboard, also an open one; otherwise that stays where the person works.
+pub fn open(app: &AppHandle, main: MainThreadMarker, keyboard: bool) -> Result<(), String> {
     page::make(app, LABEL, "bar.html", PAGE, panel::adopt)?;
     if !BAR.with_borrow(|bar| bar.open) {
         stand_with_the_pointer(main)?;
         BAR.with_borrow_mut(|bar| bar.open = true);
         resize(app, FIRST);
     }
-    panel::show();
+    panel::show(keyboard);
     Ok(())
 }
 

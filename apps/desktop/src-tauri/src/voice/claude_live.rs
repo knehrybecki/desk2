@@ -22,7 +22,16 @@ const PROMPT: &str = "Jesteś asystentem głosowym Deska: rozmawiasz o wszystkim
 pub enum Failed {
     /// Nothing was said yet: another way of talking may take over.
     NotStarted(String),
+    /// Claude Code waits for the person (`claude_needs_person`), so no other way of talking to it would do.
+    Setup(String),
     Lost(String),
+}
+
+fn not_started(term: &Terminal, reason: String) -> Failed {
+    match native_dictate::claude_needs_person(&term.screen()) {
+        Some(what) => Failed::Setup(what),
+        None => Failed::NotStarted(reason),
+    }
 }
 
 struct Terminal {
@@ -195,7 +204,7 @@ pub fn run(
         }
         Ok(flags.prompt_ready)
     })
-    .map_err(Failed::NotStarted)?;
+    .map_err(|e| not_started(&term, e))?;
     if stop.load(Ordering::Acquire) {
         return Ok(());
     }
@@ -222,7 +231,7 @@ pub fn run(
             hang_up(&term);
             return Err(Failed::NotStarted("Claude nie odebrał połączenia na czas.".into()));
         }
-        Err(e) => return Err(Failed::NotStarted(e)),
+        Err(e) => return Err(not_started(&term, e)),
     }
 
     let meter = VoiceMeter::start(app);

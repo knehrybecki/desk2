@@ -1476,6 +1476,8 @@ export const screensEn: Record<string, string> = {
   "Wybiera automatycznie (Auto)": "Chosen automatically (Auto)",
   "Auto-failover przy limicie — automatycznie przełącz na kolejne konto lub dostępny model zamiast przerywać pracę":
     "Auto-failover at a limit: switch to the next account or available model instead of stopping work",
+  "Cisza, gdy nie ma nic nowego — bot nie wysyła wtedy powiadomienia":
+    "Quiet when there is nothing new: the bot then sends no notification",
   "Domyślnie: prywatny folder bota": "Default: the bot's private folder",
   "Prywatny folder bota (bez projektu)": "The bot's private folder (no project)",
   "(Brak treści wyjścia)": "(No output)",

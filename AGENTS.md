@@ -20,5 +20,6 @@ Once before a merge or a release, run `pnpm check --full`: everything, also the 
 - `pnpm check --list` says what would run and why. `--base <branch>` compares with another branch.
 - For one test while you write it: `pnpm exec vitest run <file>` in the app, or `cargo test --lib <module>::` in `apps/desktop/src-tauri`.
 - `NOT RUN` in the summary is a check that this computer cannot do, not one that passed. Say so in your report.
-- With `--full` the interface half goes to a Linux machine on Google Colab when `~/.local/bin/colab-test` exists, and Rust stays here. `--local` keeps everything here. When there is no machine (exit code 125), the command runs the tests here with two workers by itself.
+- Many sessions share the owner's Mac, so with `--full` the types, interface tests and web build go to a fresh Linux machine on Google Colab when `~/.local/bin/colab-test` exists. It gets the working copy with uncommitted changes, without ignored and `.env` files. Run it in the background and keep working. Rust stays on the Mac, and `--local` keeps everything here.
+- Exit code 124 from Colab is the time limit and 125 is a Colab problem, not a failed test. On 125 the command runs the tests here with two workers by itself. Repeat a failure that looks specific to Linux locally before you change code.
 - In a test, wait for an event or a condition, never for a fixed time. When the code under test waits by itself, give it a shorter wait or a clock of the test.

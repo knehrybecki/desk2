@@ -1180,7 +1180,7 @@ pub(super) fn check_source_unlocked(
     }
 }
 
-fn copy_file_private(src: &Path, dst: &Path) -> std::io::Result<()> {
+pub(super) fn copy_file_private(src: &Path, dst: &Path) -> std::io::Result<()> {
     fs::copy(src, dst)?;
     #[cfg(unix)]
     {

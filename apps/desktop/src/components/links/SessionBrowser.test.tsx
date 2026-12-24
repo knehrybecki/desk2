@@ -18,7 +18,7 @@ vi.mock("@/lib/api", () => ({ isTauriRuntime: () => true, api: { openExternal: v
 vi.mock("@/lib/pageStage", () => ({ usePageStage: (_surface: string, find: () => Element | null, on: boolean) => place(on ? find : null) }));
 const layout = vi.hoisted(() => ({ keys: {} as Record<string, string> }));
 vi.mock("@/state/deskContext", () => ({ useDesk: () => ({ layout }) }));
-vi.mock("@/state/prefs", () => ({ useT: () => (key: string) => key }));
+vi.mock("@/state/prefs", () => ({ useT: () => (key: string) => key, usePrefs: () => ({ lang: "pl" }) }));
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn() }));
 vi.mock("@/lib/platform", () => ({ isMac: () => true }));
 
@@ -49,7 +49,8 @@ const open = (session = "desk") => linkState().open.has(session);
 
 beforeEach(() => {
   invoke.mockReset();
-  invoke.mockImplementation(async (_command: string, args?: { sessionId?: string }) => snapshot({}, args?.sessionId));
+  invoke.mockImplementation(async (command: string, args?: { sessionId?: string }) =>
+    command === "browser_profiles" ? { supported: true, profiles: [], used: null } : snapshot({}, args?.sessionId));
   outside.mockReset();
   place.mockClear();
   host = document.body.appendChild(document.createElement("div"));
@@ -89,6 +90,16 @@ describe("the browser beside a session", () => {
     await say({ ...snapshot(), tabs: [], activeTabId: null });
     expect(stands(), "no tab").toBe(false);
     await say(snapshot());
+    expect(stands()).toBe(true);
+  });
+
+  it("shows the choice of a profile in place of the page, and the page again after it", async () => {
+    await draw();
+    const toggle = () => act(async () => host.querySelector<HTMLButtonElement>("header [aria-label='link.profile']")!.click());
+    await toggle();
+    expect(stands()).toBe(false);
+    expect(host.querySelector(".session-browser-stage .profile-panel")).not.toBeNull();
+    await toggle();
     expect(stands()).toBe(true);
   });
 

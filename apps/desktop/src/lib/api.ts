@@ -1,5 +1,8 @@
 import { isTauriRuntime } from "./runtime";
 import type { BarMarks } from "./bar";
+import type { LiveRisk } from "./liveSession";
+import type { QuickNumbers, QuickPlan, QuickReport } from "./quickBar";
+import type { QuickIntent } from "./quickCommands";
 import type { ChatAttachment } from "./chatStore";
 import { launchView, setAcpAgents, setFreeAgents, type TileView } from "./tileChat";
 import type { ResumeItem, ResumePlan } from "./updateResume";
@@ -1594,6 +1597,22 @@ export const api = {
   freefallClose: async (): Promise<void> => {
     if (isTauriRuntime()) await invoke("freefall_close");
   },
+  /** Shows the bar without taking the keyboard from the application in front. */
+  freefallAppear: async (): Promise<void> => {
+    if (isTauriRuntime()) await invoke("freefall_open", { voice: false, quiet: true });
+  },
+  /** Right ⌘ held alone: the start, the end or the giving up of a short command. */
+  onVoiceQuick: async (cb: (phase: "down" | "up" | "cancel") => void): Promise<() => void> =>
+    isTauriRuntime() ? listenLocal<{ phase: "down" | "up" | "cancel" }>("voice://quick", ({ phase }) => cb(phase)) : () => {},
+  /** What a short command means on the screen; null when an agent has to look. Changes nothing. */
+  screenQuickPlan: async (intent: QuickIntent): Promise<QuickPlan | { refused: string } | null> =>
+    isTauriRuntime() ? invoke("screen_quick_plan", { intent }) : null,
+  screenQuickRun: async (id: number): Promise<QuickReport> => invoke("screen_quick_run", { id }),
+  /** Numbers on the front window; with `id` and `part`, those of one of its six parts. */
+  screenQuickNumbers: async (id?: number, part?: number): Promise<QuickNumbers | { none: true; app: string } | null> =>
+    isTauriRuntime() ? invoke("screen_quick_numbers", { id, part }) : null,
+  screenQuickPick: async (id: number, n: number): Promise<QuickPlan | null> =>
+    isTauriRuntime() ? invoke("screen_quick_pick", { id, n }) : null,
   /** Registers the keys that call the bar; rejects, with the old ones still working, when they cannot be had. */
   freefallShortcut: async (keys: Record<string, string>): Promise<void> => {
     if (isTauriRuntime()) await invoke("freefall_shortcut", { keys });
@@ -2458,7 +2477,7 @@ export const api = {
   screenPermissions: async (): Promise<ScreenPermissions> =>
     isTauriRuntime()
       ? invoke<ScreenPermissions>("screen_permissions")
-      : { supported: true, accessibility: true, screenRecording: true, reason: null },
+      : { supported: true, accessibility: true, screenRecording: true, inputMonitoring: true, reason: null },
   screenAx: async (): Promise<ScreenSnapshot> =>
     isTauriRuntime() ? invoke<ScreenSnapshot>("screen_ax") : { app: "", window: "", elements: [] },
   /** The application in front and its window, without what is in it. */
@@ -2494,6 +2513,10 @@ export const api = {
   },
   screenOpenApp: async (name: string): Promise<string> =>
     isTauriRuntime() ? invoke<string>("screen_open_app", { name }) : name,
+  /** Why the core wants this step asked about in every mode; null for an ordinary one. */
+  screenRisk: async (
+    action: { type: "click"; x: number; y: number } | { type: "type"; text: string } | { type: "key"; key: string },
+  ): Promise<LiveRisk | null> => (isTauriRuntime() ? invoke("screen_risk", { action }) : null),
   screenGroundTarget: async (
     target: string,
     preferLocal = true,

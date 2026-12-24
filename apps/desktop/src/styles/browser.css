@@ -440,7 +440,9 @@
 }
 .br-start-card h2 {
   margin: 0;
+  color: var(--fg);
   font-size: 18px;
+  font-weight: 600;
 }
 .br-start-card p {
   margin: 0;

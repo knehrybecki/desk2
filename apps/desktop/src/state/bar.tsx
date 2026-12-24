@@ -1,6 +1,6 @@
 // The bar over the whole system, seen from Desk's window: lib/barHost.ts wired to the session, the microphone, the
 // voice and the settings. What the bar looks like is in its own page.
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useDeskLocked } from "@/components/lockContext";
 import { useToast } from "@/components/ui/toast";
@@ -10,6 +10,7 @@ import { parseOrder } from "@/lib/bar";
 import { BarHost } from "@/lib/barHost";
 import { BarSpeech } from "@/lib/barSpeech";
 import { BarTalk } from "@/lib/barTalk";
+import { computer } from "@/lib/computer";
 import { computerPolicy } from "@/lib/computerPolicy";
 import { displayCombo } from "@/lib/keys";
 import { SCREEN_ROUTE } from "@/lib/nav";
@@ -45,11 +46,11 @@ export function SystemBar() {
   const navigate = useNavigate();
   const tr = useTr();
   const { clickApproval, micMode } = useVoiceDefaults();
-  const { enabled } = computerPolicy(layout, clickApproval);
+  const { enabled, preview } = computerPolicy(layout, clickApproval);
   const shortcut = useBarKeys();
   const { lang } = usePrefs();
 
-  const now = { live, navigate, tr, settings: { enabled, listens: micMode === "live", shortcut, lang } };
+  const now = { live, navigate, tr, settings: { enabled, preview, listens: micMode === "live", shortcut, lang } };
   const latest = useRef(now);
   latest.current = now;
   const host = useRef<BarHost | null>(null);
@@ -102,6 +103,18 @@ export function SystemBar() {
         drawing = drawing.then(() => api.freefallDraw(marks)).catch(ignore);
       },
       close: () => void api.freefallClose().catch(ignore),
+      appear: () => void api.freefallAppear().catch(ignore),
+      quick: {
+        plan: api.screenQuickPlan,
+        run: api.screenQuickRun,
+        numbers: api.screenQuickNumbers,
+        pick: api.screenQuickPick,
+        window: async () => {
+          const { app, id } = await api.screenFront();
+          return `${app} ${id}`;
+        },
+        guard: api.liveGuard,
+      },
       settings: () => latest.current.settings,
       tr: (text, vars = {}) => latest.current.tr(text).replace(/\{(\w+)\}/g, (slot, name) => String(vars[name] ?? slot)),
     });
@@ -119,7 +132,9 @@ export function SystemBar() {
     };
     const offs = [
       api.onFreefallOrders(read),
-      api.onVoiceLive((ev) => talk.handle(ev as { kind?: string; mode?: string; text?: string })),
+      api.onVoiceQuick((phase) => bar.quickKey(phase)),
+      api.onLiveStop(() => bar.escape()),
+      api.onVoiceLive((ev) => talk.handle(ev as Parameters<BarTalk["handle"]>[0])),
       api.onVoiceSpeaking((ev) => speech.handleSpeaking(ev)),
       api.onVoiceError((ev) => speech.handleError(ev)),
     ];
@@ -135,5 +150,31 @@ export function SystemBar() {
   useEffect(() => {
     if (locked) host.current?.lock();
   }, [locked]);
-  return null;
+  return enabled ? <QuickAccess /> : null;
+}
+
+/** Right ⌘ is silent when macOS keeps the keys from Desk, so Desk's window says it: nothing else could. */
+function QuickAccess() {
+  const tr = useTr();
+  const [missing, setMissing] = useState(false);
+  const [closed, setClosed] = useState(false);
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let alive = true;
+    const look = () => void api.screenPermissions().then((p) => alive && setMissing(p.supported && p.inputMonitoring === false)).catch(ignore);
+    look();
+    window.addEventListener("focus", look);
+    return () => {
+      alive = false;
+      window.removeEventListener("focus", look);
+    };
+  }, []);
+  if (!missing || closed) return null;
+  return (
+    <div className="toast-stack" style={{ left: 16, right: "auto", maxWidth: 560 }}><div className="toast surface" role="status" data-quick-access>
+      <span>{tr("Prawy ⌘ nie działa: macOS nie pozwala Deskowi słyszeć klawiszy. Włącz Desk w „Monitorowanie wprowadzania”. Jeśli już jest włączony, usuń go minusem i dodaj jeszcze raz. Potem otwórz Desk ponownie.")}</span>
+      <button type="button" className="btn-ghost btn-sm" onClick={() => void computer.settings("inputMonitoring").catch(ignore)}>{tr("Otwórz ustawienia")}</button>
+      <button type="button" className="btn-ghost btn-sm" onClick={() => setClosed(true)}>{tr("Zamknij")}</button>
+    </div></div>
+  );
 }

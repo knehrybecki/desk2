@@ -10,6 +10,8 @@ const DEFAULT_SILENCE_MS: usize = 950;
 /// What the local models take at once.
 const MAX_SECS: usize = 14;
 const MIN_SPEECH_MS: usize = 300;
+/// Longer than the quiet inside a word ("ść", "pt"), shorter than it takes to let a key go.
+const PAUSE_MS: usize = 200;
 
 #[derive(Clone, Copy)]
 pub struct Level {
@@ -150,6 +152,18 @@ impl Vad {
             .then_some(segment.audio.as_slice())
     }
 
+    /// How much of the sentence so far was loud. The same number later: only silence has come since.
+    pub fn spoken(&self) -> usize {
+        self.segment.as_ref().map_or(0, |segment| segment.speech)
+    }
+
+    /// The sentence when its words seem to be over (`PAUSE_MS` of silence), once for every such pause.
+    pub fn paused(&self) -> Option<&[f32]> {
+        let segment = self.segment.as_ref()?;
+        let pause = self.rate * PAUSE_MS / 1000;
+        (segment.quiet >= pause && segment.quiet - N < pause).then_some(segment.audio.as_slice())
+    }
+
     /// Key-up also ends speech, without waiting for 700 ms of silence.
     pub fn finish(&mut self) -> Option<Vec<f32>> {
         let mut segment = self.segment.take()?;
@@ -228,6 +242,28 @@ mod tests {
             }
         }
         assert!(hits >= 1, "expected fast partial before 1 second");
+    }
+
+    #[test]
+    fn a_pause_is_told_once_and_speech_after_it_is_noticed() {
+        let mut vad = Vad::new(RATE);
+        push(&mut vad, 20, 0.1);
+        let spoken = vad.spoken();
+        let mut pauses = 0;
+        for _ in 0..30 {
+            vad.push([0.; N]);
+            pauses += usize::from(vad.paused().is_some());
+        }
+        assert_eq!((pauses, vad.spoken()), (1, spoken), "silence adds nothing to the words");
+        push(&mut vad, 5, 0.1);
+        assert!(vad.spoken() > spoken);
+        for _ in 0..12 {
+            vad.push([0.; N]);
+            pauses += usize::from(vad.paused().is_some());
+        }
+        assert_eq!(pauses, 2);
+        vad.finish();
+        assert_eq!(vad.spoken(), 0);
     }
 
     #[test]

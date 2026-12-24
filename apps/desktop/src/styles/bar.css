@@ -16,7 +16,7 @@ html, body { background: transparent; overflow: hidden; }
 
 /* It hangs from the top edge of the screen; two concave corners join it with the edge. */
 .pk-shape { position: relative; margin: 0 auto; background: #000; border-radius: 0 0 30px 30px; }
-[data-mode="working"] .pk-shape, [data-mode="done"] .pk-shape { border-radius: 0 0 24px 24px; }
+[data-mode="working"] .pk-shape, [data-mode="done"] .pk-shape, [data-mode="numbers"] .pk-shape { border-radius: 0 0 24px 24px; }
 [data-mode="hidden"] .pk-shape { border-radius: 0 0 11px 11px; }
 .pk-shape::before, .pk-shape::after { content: ""; position: absolute; top: 0; width: 14px; height: 12px; background: radial-gradient(circle at 0 100%, transparent 11.5px, #000 12px); }
 .pk-shape::before { right: calc(100% - 2px); }
@@ -71,7 +71,7 @@ html, body { background: transparent; overflow: hidden; }
 .pk-round:hover { background: var(--pk-fill-2); }
 .pk-round--go, .pk-round--go:hover { margin: -1px 0; background: var(--cta-bg); color: var(--cta-fg); }
 .pk-corner .pk-round, .pk-mini .pk-round { width: 26px; height: 24px; }
-.pk-acts { display: flex; align-items: center; gap: 8px; margin: 18px 0 0 43px; }
+.pk-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 18px 0 0 43px; }
 .pk-b { flex: none; height: 36px; padding: 0 18px; border-radius: 18px; background: var(--pk-fill); color: var(--pk-ink); font-size: 14px; line-height: 20px; font-weight: 500; white-space: nowrap; }
 .pk-b:hover { background: var(--pk-fill-2); }
 .pk-b--go, .pk-b--go:hover { background: var(--cta-bg); color: var(--cta-fg); font-weight: 600; }

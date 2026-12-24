@@ -34,7 +34,8 @@ import {
   type DiscoveredBrowserProfile,
 } from "@/lib/api";
 import { BrowserStart, QUICK_BOOKMARKS } from "@/components/links/BrowserStart";
-import { LoginBar, LoginButton } from "@/components/links/LoginBar";
+import { ProfileButton, ProfilePanel } from "@/components/links/BrowserProfiles";
+import { LoginBar } from "@/components/links/LoginBar";
 import { PageFailed } from "@/components/links/PageFailed";
 import { DESK_SESSION, isBotSession, nativeBrowser, type NativeBrowserSnapshot } from "@/lib/nativeBrowser";
 import { SCREEN_ROUTE } from "@/lib/nav";
@@ -169,6 +170,8 @@ export function BrowserView() {
 
   // Import modal (BrowserOS-style profile importer for all installed Chromium browsers)
   const [showImport, setShowImport] = useState(false);
+  /** The choice of a profile stands in place of the page. */
+  const [picking, setPicking] = useState(false);
   const [selectedImportIds, setSelectedImportIds] = useState<string[]>([]);
   const [importBusy, setImportBusy] = useState(false);
   const [importMessage, setImportMessage] = useState<string | null>(null);
@@ -193,7 +196,7 @@ export function BrowserView() {
   usePageStage(
     "browser",
     () => stageRef.current,
-    !importedProfileId && !isBotSession(snapshot.activeSession) && Boolean(activeTab) && !activeTab?.failed && !showImport,
+    !importedProfileId && !isBotSession(snapshot.activeSession) && Boolean(activeTab) && !activeTab?.failed && !showImport && !picking,
   );
 
   // Keep address bar synced with active tab URL when user is not editing it.
@@ -885,7 +888,7 @@ export function BrowserView() {
             <Puzzle size={12} />
             <span>{importedProfileId ? tr("Otwórz okno") : tr("Rozszerzenia")}</span>
           </button>
-          {!importedProfileId && <LoginButton tab={activeTab} className="br-icon-btn" />}
+          {!importedProfileId && <ProfileButton session={snapshot.activeSession} tab={activeTab} open={picking} onToggle={() => setPicking((on) => !on)} className="br-icon-btn" />}
           <button
             type="button"
             className="br-icon-btn"
@@ -1083,8 +1086,10 @@ export function BrowserView() {
               )}
             </div>
           </div>
+        ) : picking ? (
+          <ProfilePanel session={snapshot.activeSession} tab={activeTab} onClose={() => setPicking(false)} />
         ) : !activeTab ? (
-          <BrowserStart onOpen={(target) => void handleNewTab(target)} />
+          <BrowserStart session={snapshot.activeSession} onOpen={(target) => void handleNewTab(target)} />
         ) : activeTab.failed ? (
           <PageFailed url={activeTab.url} onRetry={() => void handleAction("reload")} />
         ) : !isTauriRuntime() ? (
