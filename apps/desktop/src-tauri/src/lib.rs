@@ -54,6 +54,7 @@ pub mod git;
 mod gesture_environment;
 pub mod github;
 pub mod guardian;
+pub mod heavy;
 pub mod hooks;
 pub mod layout;
 pub mod lenses;
@@ -62,6 +63,7 @@ pub mod mirror;
 #[cfg(target_os = "macos")]
 mod mac_keys;
 pub mod mcp;
+pub mod memory;
 pub mod model_benchmarks;
 pub mod native;
 mod browser_tool;
@@ -1674,15 +1676,34 @@ fn cpu_details(
     processes: bool,
 ) -> Result<cpu::Details, String> {
     unlocked(&lock)?;
-    let mut roots = app.sessions.pids();
-    roots.extend(chats.pids());
-    Ok(cpu.details(&roots, processes))
+    Ok(cpu.details(&work_roots(&app, &chats), processes))
 }
 
 /// What the guard against overheating is doing (thermal.rs).
 #[tauri::command]
 fn thermal_status(guard: State<thermal::Guard>) -> thermal::Status {
     guard.status()
+}
+
+/// The tiles and the chats with their first process.
+fn work_roots(app: &App, chats: &chat::Chats) -> Vec<cpu::Root> {
+    let mut roots = app.sessions.pids();
+    roots.extend(chats.pids());
+    roots
+}
+
+/// The queue of heavy work (heavy/). `fresh`: also what runs right now, for the open panel.
+#[tauri::command(async)]
+fn work_status(app: State<App>, chats: State<chat::Chats>, cpu: State<cpu::Monitor>, guard: State<thermal::Guard>, fresh: bool) -> heavy::View {
+    guard.work_view(fresh, cpu.busy(), || work_roots(&app, &chats))
+}
+
+/// "I need the power" and back.
+#[tauri::command]
+fn work_power(lock: State<lock::Lock>, guard: State<thermal::Guard>, on: bool) -> Result<(), String> {
+    unlocked(&lock)?;
+    guard.need_power(on);
+    Ok(())
 }
 
 /// "Resume" after an emergency stop. Refused, with the reason, until the processor has cooled down.
@@ -2120,6 +2141,7 @@ fn save_layout(handle: AppHandle, app: State<App>, layout: layout::Layout) -> Re
             thermal::StepDown::new(normalized.fan_margin, normalized.fan_wait),
         );
         guard.set_emergency(thermal::emergency_limit(normalized.emergency_on, normalized.emergency_at));
+        guard.set_smooth(normalized.smooth.clone());
     }
     computer::layout_changed(&handle, &normalized);
     // Which cards show and who is muted.
@@ -3734,6 +3756,7 @@ pub fn run() {
                 thermal::emergency_limit(saved.emergency_on, saved.emergency_at),
                 &support,
             ));
+            app.state::<thermal::Guard>().set_smooth(saved.smooth.clone());
             coffee::spawn_guard(app.handle().clone());
             app.manage(App {
                 sessions,
@@ -3759,7 +3782,7 @@ pub fn run() {
             });
             let remote_handle = app.handle().clone();
             let own = app.handle().clone();
-            thermal::spawn(move |reading| {
+            let reader = thermal::spawn(move |reading| {
                 own.state::<cpu::Monitor>().add(reading.celsius);
                 let guard = own.state::<thermal::Guard>();
                 guard.stand_by(thermal::classic_runs());
@@ -3770,6 +3793,10 @@ pub fn run() {
                 };
                 guard.tick(reading, roots);
             });
+            let guard = app.state::<thermal::Guard>();
+            guard.read_by(reader);
+            let own = app.handle().clone();
+            guard.spawn_work(move || own.state::<thermal::Guard>().step_work(|| work_roots(&own.state::<App>(), &own.state::<chat::Chats>())));
             app.manage(remote::PendingCalls::default());
             app.manage(ServeTunnels::default());
             app.manage(remote::RemoteState::new(
@@ -4252,7 +4279,7 @@ pub fn run() {
             list_agents,
             claude_discover_all,
             routing_get, routing_save, routing_resolve, routing_limited, routing_status,
-            cpu_details, thermal_status, thermal_resume, fans_info, fans_install, fans_uninstall,
+            cpu_details, work_status, work_power, thermal_status, thermal_resume, fans_info, fans_install, fans_uninstall,
             accounts_list,
             prepare_account_switch,
             account_add,

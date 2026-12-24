@@ -390,6 +390,7 @@ export const en: Record<MessageKey, string> = {
   "opt.t.browser": "Browser and computer",
   "opt.t.orchestration": "Orchestration",
   "opt.t.projects": "Projects",
+  "opt.t.smooth": "Smooth work",
   "opt.t.coffee": "Heat and coffee",
   "opt.t.updates": "Updates",
   "opt.t.privacy": "Privacy and data",

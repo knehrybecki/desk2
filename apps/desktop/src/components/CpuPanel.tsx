@@ -45,15 +45,10 @@ export function CpuChip({ status }: { status: ThermalStatus }) {
   );
 }
 
-function CpuPanel({ anchor, status, onClose }: { anchor: HTMLElement; status: ThermalStatus; onClose: () => void }) {
-  const tr = useTr();
-  const { layout } = useDesk();
-  const openSettings = useHeatSettings();
-  const { hidden } = heatOf(layout);
-  const processes = !hidden.includes("top");
+/** A panel over the status bar, above the button that opened it. Escape and a click outside close it. */
+export function BarPanel({ anchor, label, className = "", onClose, children }: { anchor: HTMLElement; label: string; className?: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const [at, setAt] = useState<CSSProperties>();
-  const { data, error } = useQuery({ queryKey: ["cpu-details", processes], queryFn: () => cpuApi.details(processes), refetchInterval: 2_000, retry: false });
 
   useLayoutEffect(() => {
     const place = () => {
@@ -86,9 +81,19 @@ function CpuPanel({ anchor, status, onClose }: { anchor: HTMLElement; status: Th
     };
   }, [anchor, onClose]);
 
+  return <div ref={ref} role="dialog" aria-label={label} tabIndex={-1} className={`cpu-panel ${className}`.trim()} style={at}>{children}</div>;
+}
+
+export function CpuPanel({ anchor, status, onClose }: { anchor: HTMLElement; status: ThermalStatus; onClose: () => void }) {
+  const tr = useTr();
+  const { layout } = useDesk();
+  const openSettings = useHeatSettings();
+  const { hidden } = heatOf(layout);
+  const processes = !hidden.includes("top");
+  const { data, error } = useQuery({ queryKey: ["cpu-details", processes], queryFn: () => cpuApi.details(processes), refetchInterval: 2_000, retry: false });
   const few = data && new Intl.PluralRules("pl").select(data.cores) === "few";
   return (
-    <div ref={ref} role="dialog" aria-label={tr("Procesor")} tabIndex={-1} className="cpu-panel" style={at}>
+    <BarPanel anchor={anchor} label={tr("Procesor")} onClose={onClose}>
       <header>
         <h2>{tr("Procesor")}</h2>
         {data && <span className="cpu-cores">{tr(few ? "{n} rdzenie" : "{n} rdzeni").replace("{n}", String(data.cores))}</span>}
@@ -105,23 +110,18 @@ function CpuPanel({ anchor, status, onClose }: { anchor: HTMLElement; status: Th
       {data ? <Reading data={data} celsius={status.celsius} hidden={hidden} onClose={onClose} />
         : <p className="cpu-wait" role={error ? "alert" : "status"}>{error ? String(error) : tr("Odczytuję…")}</p>}
       <footer>{tr("Odczyt co 2 s")}</footer>
-    </div>
+    </BarPanel>
   );
 }
 
-function Reading({ data, celsius, hidden, onClose }: { data: CpuDetails; celsius: number | null; hidden: string[]; onClose: () => void }) {
-  const tr = useTr();
-  const { lang } = usePrefs();
+/** The name of the tile or the chat a process works for; a click brings the tile up and closes the panel. */
+export function useOwner(onClose: () => void): (id: string | null) => ReactNode {
   const navigate = useNavigate();
   const { sessions, hiddenSessions, projects, layout, setActiveSlug } = useDesk();
   const { threads } = useChats();
-  const load = (n: number) => n.toLocaleString(lang, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  const now = data.history.at(-1) ?? { at: 0, user: 0, system: 0 };
-
   const chats = threads.map(({ meta }) => ({ id: meta.id, title: meta.title, tile: meta.tile, mirror: !!meta.mirror }));
   const names = { sessions: [...sessions, ...hiddenSessions], projects, titles: layout?.titles ?? {} };
-  /** The name of the tile or the chat; a click brings the tile up. */
-  const owner = (id: string | null): ReactNode => {
+  return (id) => {
     const who = id && ownerOf(id, names, chats);
     if (!who) return null;
     const { label, slug } = who;
@@ -133,6 +133,16 @@ function Reading({ data, celsius, hidden, onClose }: { data: CpuDetails; celsius
     };
     return <button type="button" className="cpu-owner" title={label} onClick={go}>{label}</button>;
   };
+}
+
+function Reading({ data, celsius, hidden, onClose }: { data: CpuDetails; celsius: number | null; hidden: string[]; onClose: () => void }) {
+  const tr = useTr();
+  const { lang } = usePrefs();
+  const { layout } = useDesk();
+  const load = (n: number) => n.toLocaleString(lang, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const now = data.history.at(-1) ?? { at: 0, user: 0, system: 0 };
+
+  const owner = useOwner(onClose);
   const most = data.busiest && data.busiest.percent >= NOTABLE ? data.busiest : null;
   const mostOwner = most && owner(most.owner);
   // Functions, because a program chooses its name: "$&" in it must stay plain text.
@@ -196,8 +206,8 @@ function Reading({ data, celsius, hidden, onClose }: { data: CpuDetails; celsius
   );
 }
 
-/** `arcs`: parts of the ring in %, one after another. */
-function Ring({ label, value, arcs }: { label: string; value: string; arcs: [share: number, color: string][] }) {
+/** `arcs`: parts of the ring in %, one after another; `word`: what the value means. */
+export function Ring({ label, value, arcs, word }: { label: string; value: string; arcs: [share: number, color: string][]; word?: ReactNode }) {
   return (
     <figure className="cpu-ring">
       <svg viewBox="0 0 64 64" aria-hidden="true">
@@ -208,7 +218,7 @@ function Ring({ label, value, arcs }: { label: string; value: string; arcs: [sha
         })}
       </svg>
       <strong>{value}</strong>
-      <figcaption>{label}</figcaption>
+      <figcaption>{label}{word}</figcaption>
     </figure>
   );
 }

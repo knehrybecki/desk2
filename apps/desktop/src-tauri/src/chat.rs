@@ -562,6 +562,12 @@ impl Config {
             Permission::Read if self.mcp.inspect => cmd.args(CLAUDE_READ_TOOLS),
             Permission::Read => cmd.args(CLAUDE_NO_TOOLS),
         };
+        if self.permission != Permission::Read {
+            let queue = crate::hooks::queue_settings(&crate::env::support_dir());
+            if queue.is_file() {
+                cmd.arg("--settings").arg(queue);
+            }
+        }
         if let Some(id) = resume.filter(|id| valid_session(id)) {
             cmd.arg(format!("--resume={id}"));
         }

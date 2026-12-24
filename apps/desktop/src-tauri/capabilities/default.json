@@ -211,6 +211,8 @@
     "allow-routing-save",
     "allow-routing-status",
     "allow-cpu-details",
+    "allow-work-status",
+    "allow-work-power",
     "allow-thermal-status",
     "allow-thermal-resume",
     "allow-fans-info",

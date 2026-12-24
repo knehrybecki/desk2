@@ -1,0 +1,33 @@
+/* Smooth work: the chip and the panel of the status bar, Options and the row of a waiting session. */
+.desk-statusbar .pp-chip{gap:var(--space-1\.5);color:var(--fg-muted)}
+.desk-statusbar{container:pasek / inline-size}
+@container pasek (max-width:800px){.pp-chip .pp-more{display:none}}
+.desk-statusbar .pp-back{flex:none;height:20px;padding:0 var(--space-2);border:1px solid var(--accent);border-radius:var(--radius-md);color:var(--accent);font-size:var(--text-micro);font-weight:600;line-height:16px}
+.desk-statusbar .pp-back:hover{background:color-mix(in oklab,var(--accent) 16%,transparent)}
+.desk-statusbar .pp-back:focus-visible,.pp-panel .pp-link:focus-visible{outline:2px solid var(--focus-ring);outline-offset:1px}
+
+.pp-panel .pp-lead{display:flex;align-items:center;gap:var(--space-2);margin-bottom:var(--space-1);color:var(--fg);font-size:var(--text-body)}
+.pp-panel section>p{color:var(--fg-muted)}
+.pp-panel .cpu-rings{grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:1fr;padding-bottom:var(--space-1)}
+.pp-panel .cpu-ring figcaption{display:grid;justify-items:center;color:var(--fg)}
+.pp-panel .pp-word{color:var(--fg-muted)}
+.pp-panel .pp-act{display:grid;gap:var(--space-1\.5);border-bottom:1px solid var(--hairline)}
+.pp-panel .pp-act p{text-align:center}
+.pp-panel .pp-wait{padding-top:0}
+.pp-panel .pp-wait h3 span{font-weight:400}
+.pp-panel .cpu-row>span:first-child{flex:none}
+.pp-panel .cpu-row .cpu-owner{max-width:52%}
+.pp-panel .cpu-row>b{min-width:46px;white-space:nowrap}
+.pp-panel .pp-link{color:var(--fg-muted);font-size:var(--text-caption)}
+.pp-panel .pp-link:hover{color:var(--fg);text-decoration:underline}
+
+.pp-modes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--space-3)}
+.desk-options .pp-modes .opt-choice{display:flex;flex-direction:column;gap:var(--space-1);padding:var(--space-4);text-align:left}
+.desk-options .pp-modes .opt-choice:disabled{opacity:.42}
+.desk-options .pp-page .pp-line{gap:var(--space-5);flex-wrap:nowrap}
+.pp-page .pp-line>.grow>span{display:block}
+.pp-page .pp-line>:last-child{flex-shrink:0}
+.pp-list>.between+.between{border-top:1px solid var(--hairline)}
+.pp-list[data-off=true] .pp-line:not([data-on]) .grow{opacity:.42}
+.pp-page .opt-stepper .icon-btn{width:24px;height:24px}
+@container options (max-width:930px){.pp-modes{grid-template-columns:1fr}}

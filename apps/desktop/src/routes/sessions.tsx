@@ -62,6 +62,7 @@ import { flowSessions } from "./flow/flowModel";
 import { buildSesModel, type ChatPendingEntry, type WorkflowLoadStatus } from "./sessionsModel";
 import { useProgramStatuses } from "@/lib/programStatus";
 import { Component } from "./dc/sessions.logic";
+import { useQueued } from "@/components/workStatus";
 import template from "./dc/sessions.tpl.html?raw";
 
 /** Sesje (Sesje.dc.html): tiles of live agent terminals on the real tmux/pty sessions. */
@@ -103,6 +104,7 @@ export function SessionsView() {
   const botsQuery = useQuery({ queryKey: ["automations"], queryFn: () => api.automationsList(), retry: false });
   const bots: Bot[] = botsQuery.data ?? [];
   const [fromChat, setFromChat] = useState<{ title: string; fromChat: string } | null>(null);
+  const queued = useQueued(tauri && !locked);
   const workflowsQuery = useQuery({
     queryKey: ["workflows"],
     queryFn: () => api.workflowList(),
@@ -633,6 +635,7 @@ export function SessionsView() {
           },
           openRun: () => setRunOpen(true),
           openHelper: (slug: string, id: string) => setHelper({ slug, id }),
+          queued,
           openHistory: () => openHistory(pathOf(activeSlug ?? "") ?? ""),
           changesOpen,
           toggleChanges: activeSlug && chatHosts[activeSlug] && activeThread ? () => toggleChanges(activeChat) : undefined,

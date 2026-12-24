@@ -12,6 +12,7 @@ import { answerFrameApproval, branchRows, foldedUnder, frameApproval, gridColumn
 const IC_LAPTOP = 'M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16';
 const IC_SERVER = 'M2 6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2zM2 14a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2zM6 8h.01M6 16h.01';
 const IC_SPIN = 'M21 12a9 9 0 1 1-6.219-8.56';
+const IC_CLOCK = 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M12 7v5l3 2';
 const IC_CHECK = 'm5 12 4 4L19 6';
 const IC_DOT = 'M12 12m-4 0a4 4 0 1 0 8 0a4 4 0 1 0-8 0';
 const IC_CHEV_DOWN = 'm6 9 6 6 6-6';
@@ -91,6 +92,8 @@ function isReducedMotion() {
 
 function statusMeta(st) {
   if (st === 'working') return { icon: IC_SPIN, stateText: 'pracuje', working: true, badge: 'badge se-status badge--emerald', dot: 'dot dot--emerald live-dot' };
+  // A build or a test suite of it stands in the queue of heavy work.
+  if (st === 'queued') return { icon: IC_CLOCK, stateText: 'w kolejce', working: false, badge: 'badge se-status', dot: 'dot' };
   if (st === 'waiting') return { icon: IC_DOT, stateText: 'czeka', working: false, badge: 'badge se-status badge--amber', dot: 'dot dot--amber live-dot' };
   if (st === 'error') return { icon: IC_DOT, stateText: 'błąd', working: false, badge: 'badge se-status badge--rose', dot: 'dot dot--rose' };
   if (st === 'finished') return { icon: IC_CHECK, stateText: 'zakończony', working: false, badge: 'badge se-status badge--emerald', dot: 'dot dot--emerald' };
@@ -100,6 +103,7 @@ function statusMeta(st) {
 /** The state icon of a session in the list; Rozmowy draws the same one. */
 export function treeStatusMeta(st) {
   if (st === 'working') return { icon: IC_SPIN, stateText: 'pracuje', working: true };
+  if (st === 'queued') return { icon: IC_CLOCK, stateText: 'czeka w kolejce', working: false };
   if (st === 'waiting') return { icon: IC_DOT, stateText: 'czeka na Ciebie', working: false };
   if (st === 'error') return { icon: IC_DOT, stateText: 'błąd', working: false };
   if (st === 'finished') return { icon: IC_CHECK, stateText: 'zakończony', working: false };
@@ -948,6 +952,11 @@ export class Component extends DCLogic {
     Promise.resolve(this.props.actions.saveLayout(patch)).catch((e) => this.notify(String(e)));
   }
 
+  /** The heavy work of a session that waits its turn; not while the session needs the person. */
+  queueOf(sess) {
+    return sess.status === 'waiting' || sess.status === 'error' ? null : this.props.queued?.[sess.slug];
+  }
+
   buildPane(sess, proj, activeFlag, choices, forceMode) {
     const s = this.state;
     const canChat = this.canChat(sess);
@@ -1145,7 +1154,9 @@ export class Component extends DCLogic {
     }
 
     const stName = this.projStatus(proj, s.sessions);
-    const st = statusMeta(stName);
+    // One tile says one thing: in the queue only when nobody else in it works.
+    const queued = pSessions.some((x) => this.queueOf(x)) && !pSessions.some((x) => x.status === 'waiting' || x.status === 'error' || (x.status === 'working' && !this.queueOf(x)));
+    const st = statusMeta(queued ? 'queued' : stName);
     const chatPend = frameApproval(pSessions, this.props.chatPending || {});
     const expanded = s.mode !== 'grid' || !proj.collapsed;
     let panes = panesOverride;
@@ -1340,7 +1351,9 @@ export class Component extends DCLogic {
               holds: shut && wSess.some((x) => x.id === s.focusedSess),
               toggle: (e) => this.fold(keys, !shut, e),
               sessions: shown.map(({ entry: en, depth, under, shut: closed, holds }) => {
-                const tm = treeStatusMeta(en.status);
+                const queue = this.queueOf(en);
+                const status = queue ? 'queued' : en.status;
+                const tm = treeStatusMeta(status);
                 const helpers = (closed ? [] : en.helpers || []).map((h) => ({
                   name: h.name,
                   task: h.task,
@@ -1375,7 +1388,9 @@ export class Component extends DCLogic {
                   hasAge: !!en.age,
                   cacheCountdown: en.cacheCountdown || '',
                   hasCacheTimer: !!en.cacheCountdown,
-                  status: en.status,
+                  queue: queue || {},
+                  queued: !!queue,
+                  status,
                   stateText: tm.stateText,
                   icon: tm.icon,
                   active: en.id === s.focusedSess,

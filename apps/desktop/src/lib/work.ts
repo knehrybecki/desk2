@@ -1,0 +1,124 @@
+import { invoke } from "@tauri-apps/api/core";
+import type { Layout, Smooth } from "@desk2/protocol";
+import { fill, stateLines, type ThermalStatus } from "./thermal";
+
+export { fill };
+
+/** What src-tauri/src/heavy keeps: the queue of builds and test suites. */
+export type WorkKind = "build" | "test";
+export interface WorkTask { kind: WorkKind; /** The tile or the chat. */ owner: string; secs: number }
+export type WorkReason = { why: "full"; used: number; limit: number } | { why: "power" | "hot" };
+export interface WorkWaiting extends WorkTask { reason: WorkReason }
+export interface WorkStatus {
+  on: boolean;
+  /** Commands can wait on this computer (not on Windows). */
+  queue: boolean;
+  /** Null: no Rust here, or its queue is not for Desk to set. */
+  compilers: { running: number; limit: number } | null;
+  running: WorkTask[];
+  waiting: WorkWaiting[];
+  /** The kinds of which a new task would have to wait now; exact only with `fresh`. */
+  full: WorkKind[];
+  /** Seconds until "I need the power" ends. */
+  power: number | null;
+  /** Processes slowed now. */
+  slowed: number;
+  /** %, null where Desk cannot tell. */
+  cpu: number | null;
+  /** Bytes. */
+  memory: { used: number; total: number } | null;
+}
+
+export const WORK_KEY = ["work-status"];
+export const workApi = {
+  /** `fresh`: also what runs right now. */
+  status: (fresh: boolean): Promise<WorkStatus> => invoke("work_status", { fresh }),
+  power: (on: boolean): Promise<void> => invoke("work_power", { on }),
+};
+
+type Tr = (text: string) => string;
+
+export type WorkMode = Smooth["mode"];
+export const WORK_MODES: { id: WorkMode; name: string; hint: string; limit: number }[] = [
+  { id: "gentle", name: "Płynny", hint: "Pierwszeństwo masz Ty. Ciężkie zadania idą po jednym.", limit: 1 },
+  { id: "balanced", name: "Zrównoważony", hint: "Kilka zadań naraz, a komputer dalej szybko reaguje. Domyślny.", limit: 2 },
+  { id: "full", name: "Pełna moc", hint: "Jak najwięcej naraz, na przykład na noc. Komputer może reagować wolniej.", limit: 4 },
+];
+export const MOST_AT_ONCE = 8;
+
+/** The settings, with the defaults of heavy/mod.rs. */
+export function smoothOf(layout: Layout | null) {
+  const saved: Smooth = { on: true, mode: "balanced", builds: null, tests: null, ...layout?.smooth };
+  const mode = WORK_MODES.find((m) => m.id === saved.mode) ?? WORK_MODES[1];
+  return { saved, mode, builds: saved.builds ?? mode.limit, tests: saved.tests ?? mode.limit, own: saved.builds !== null || saved.tests !== null };
+}
+
+/** The limit as it is kept: null while it is the one of the mode. */
+export function withLimit(saved: Smooth, which: "builds" | "tests", n: number): Smooth {
+  const mode = WORK_MODES.find((m) => m.id === saved.mode) ?? WORK_MODES[1];
+  const limit = Math.min(MOST_AT_ONCE, Math.max(1, Math.round(n)));
+  return { ...saved, [which]: limit === mode.limit ? null : limit };
+}
+
+export const kindName = (kind: WorkKind) => (kind === "test" ? "Testy" : "Kompilacja");
+
+export function reasonText(reason: WorkReason, tr: Tr): string {
+  if (reason.why === "full") return fill(tr("zajęte {used} z {limit}"), { used: reason.used, limit: reason.limit });
+  return tr(reason.why === "power" ? "moc dla Ciebie" : "za gorąco");
+}
+
+export const timeText = (secs: number) => (secs < 60 ? `${Math.max(1, secs)} s` : `${Math.round(secs / 60)} min`);
+
+const BUSY = 80;
+
+export interface WorkState {
+  /** Empty: turned off, the bar keeps the temperature alone. */
+  lead: string;
+  more?: string;
+  dot?: "emerald" | "accent" | "amber" | "rose";
+  lines: string[];
+}
+
+/** One sentence for everything Desk does about the load: the bar, the panel and Options say the same. */
+export function workState(work: WorkStatus, heat: ThermalStatus | null, tr: Tr): WorkState {
+  if (heat?.halted) return { lead: tr("Praca zatrzymana"), dot: "rose", lines: stateLines(heat, tr) };
+  if (!work.on) return { lead: "", lines: [tr("Zadania ruszają bez kolejki. Straż temperatury działa dalej, jak dotąd.")] };
+  if (heat?.standby) return { lead: "", lines: stateLines(heat, tr) };
+  if (work.power !== null) {
+    return {
+      lead: tr("Moc dla Ciebie"), more: fill(tr("jeszcze {time}"), { time: timeText(work.power) }), dot: "accent",
+      lines: [tr(work.queue ? "Nowe ciężkie zadania czekają, trwające idą wolniej." : "Zadania w sesjach idą wolniej.")],
+    };
+  }
+  if (heat?.slowed && !heat.cannotSlow) return { lead: tr("Desk zwalnia zadania"), more: tr("za gorąco"), dot: "amber", lines: stateLines(heat, tr).slice(0, 1) };
+  const n = work.waiting.length;
+  if (n) {
+    return {
+      lead: tr("Dużo pracy"), more: fill(tr(n === 1 ? "czeka {n}" : "czekają {n}"), { n }), dot: "accent",
+      lines: [tr("Miejsca na ciężkie zadania są zajęte. Następne ruszą same, po kolei.")],
+    };
+  }
+  if ((work.cpu ?? 0) >= BUSY) return { lead: tr("Dużo pracy"), dot: "accent", lines: [tr("Procesor jest mocno zajęty, ale nic nie czeka.")] };
+  return { lead: tr("Płynnie"), dot: "emerald", lines: [tr("Wszystko działa od razu. Nic nie czeka.")] };
+}
+
+export type Tone = "" | "warm" | "hot";
+export function cpuWord(percent: number): [word: string, tone: Tone] {
+  return percent >= BUSY ? ["mocno zajęty", "warm"] : percent >= 50 ? ["zajęty", ""] : ["spokojny", ""];
+}
+export function memoryWord(percent: number): [word: string, tone: Tone] {
+  return percent >= 90 ? ["kończy się", "hot"] : percent >= 50 ? ["wystarcza", ""] : ["dużo wolnej", ""];
+}
+export const heatWord = (tone: Tone) => (tone === "hot" ? "za gorąco" : tone === "warm" ? "ciepło" : "w normie");
+
+/** Opens the panel of the status bar from elsewhere. False: the bar is off. */
+const OPEN = "desk-open-work-panel";
+export const openWorkPanel = () => !window.dispatchEvent(new CustomEvent(OPEN, { cancelable: true }));
+export function onOpenWorkPanel(open: () => void) {
+  const listen = (e: Event) => {
+    e.preventDefault();
+    open();
+  };
+  window.addEventListener(OPEN, listen);
+  return () => window.removeEventListener(OPEN, listen);
+}

@@ -212,6 +212,8 @@ pub struct Layout {
     pub emergency_at: u32,
     /// The colours of the temperature; None: they follow the limits (src/lib/thermal.ts).
     pub thermal_colors: Option<ThermalColors>,
+    /// How many builds and test suites run at once (heavy/).
+    pub smooth: crate::heavy::Smooth,
     /// Hidden parts of the processor panel (src/lib/thermal.ts, CPU_PARTS).
     pub cpu_hidden: Vec<String>,
 }
@@ -443,6 +445,7 @@ impl Default for Layout {
             emergency_on: false,
             emergency_at: crate::thermal::DEFAULT_EMERGENCY,
             thermal_colors: None,
+            smooth: Default::default(),
             cpu_hidden: Vec::new(),
         }
     }
@@ -473,6 +476,7 @@ impl Layout {
         let down = StepDown::new(self.fan_margin, self.fan_wait);
         (self.fan_margin, self.fan_wait) = (down.margin, down.wait);
         self.emergency_at = self.emergency_at.clamp(MIN_EMERGENCY, MAX_EMERGENCY);
+        self.smooth = std::mem::take(&mut self.smooth).normalized();
         if self.lanes.is_empty() {
             self.lanes = vec![Vec::new(); DEFAULT_LANES];
         }

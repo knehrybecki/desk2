@@ -403,6 +403,24 @@ Zamrożoną pracę wznawia tylko użytkownik, wyłączenie funkcji albo zamknię
 Plik `desk2-halted-pids` pamięta zamrożone procesy na wypadek awarii.
 Gdy działa klasyczny Desk (`classic_runs`), `Guard` niczego nie rusza, bo oba programy widzą te same sesje.
 Komendy Tauri: `thermal_status`, `thermal_resume`.
+`Guard` trzyma też kolejkę ciężkich zadań (`heavy/`) i „Potrzebuję mocy”, które zwalnia sesje tak samo jak przegrzanie, na godzinę.
+Osobnej straży nie ma: o zwalnianiu i wstrzymywaniu decyduje tylko on.
+
+**`heavy/`** — Płynna praca: ile kompilacji i pełnych zestawów testów z sesji działa naraz.
+Ustawienia to pole `smooth` w układzie (tryb i własne limity).
+`classify.rs` rozpoznaje ciężkie polecenia i procesy. Jeden plik testów albo test wybrany z nazwy nie czeka.
+`gate.rs` to hook `PreToolUse` Claude (`desk-queue.sh`): pyta Deska przez pliki w `desk2-runtime/queue` i czeka na zgodę.
+Czas hooka nie liczy się do limitu czasu polecenia, a po czekaniu agent dostaje o nim informację.
+Bez działającego Deska hook niczego nie wstrzymuje. Codex i inni agenci nie mają tej bramki.
+`queue.rs` wpuszcza po kolei, a `mod.rs` liczy działające zadania po procesach sesji.
+`compilers.rs` ogranicza kompilatory Rusta na całym komputerze przez `build.rustc-wrapper` w `config.toml` Cargo.
+Skrypt i limit leżą w `$CARGO_HOME/desk`, więc kompilacje działają też bez Deska. Skrypt czyta limit w trakcie czekania.
+Cudza kolejka `rustc-queue` dostaje tylko nowy limit i po wyłączeniu wraca do poprzedniego. Innego programu (sccache) Desk nie rusza.
+Wersja deweloperska nie dotyka Cargo użytkownika. Próby na własnym folderze: zmienna `DESK_CARGO_TEST_HOME`.
+Na Windows nie ma bramki ani kolejki kompilatorów, działa tylko „Potrzebuję mocy”.
+Komendy Tauri: `work_status`, `work_power`.
+
+**`memory.rs`** — Zajęta pamięć komputera (macOS, Linux, Windows).
 
 **`fans.rs`, `fan_control.rs`, `smc.rs`, `core_temps.rs`** — Wiatraki i czujniki na macOS.
 Zapis do SMC wymaga roota, dlatego robi go osobny program z `fans-helper/`.
