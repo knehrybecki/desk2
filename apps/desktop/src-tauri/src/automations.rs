@@ -446,6 +446,7 @@ pub fn cli_command(bot: &Bot) -> Result<(String, Vec<String>), String> {
             Ok(("opencode".into(), a))
         }
         "mistral-vibe" => {
+            vibe_can_run(&s.agent, p.mode)?;
             // Without a person "ask" refuses what needs a yes, and the run goes on to its answer.
             let policy = if p.mode == PermissionMode::Yolo { "auto-approve" } else { "ask" };
             a.extend(["-p", "--output", "streaming", "--approval-policy", policy].map(String::from));
@@ -464,6 +465,17 @@ pub fn cli_command(bot: &Bot) -> Result<(String, Vec<String>), String> {
         }
     }
     Ok((program, args))
+}
+
+/// Vibe has no read-only mode: its "ask" still runs the tools that its own settings always allow.
+fn vibe_can_run(agent: &str, mode: PermissionMode) -> Result<(), String> {
+    if agent == "mistral-vibe" && mode == PermissionMode::Read {
+        return Err(tr!(
+            "Mistral Vibe nie ma trybu tylko do odczytu. Wybierz „Pytaj o zgodę” albo pełny dostęp.",
+            "Mistral Vibe has no read-only mode. Choose \"Ask for approval\" or full access."
+        ).to_string());
+    }
+    Ok(())
 }
 
 /// Asks the agent for one JSON record per line, which `run_meter` reads.
@@ -2499,7 +2511,9 @@ pub(crate) fn validate_spec(spec: &BotSpec) -> Result<(), String> {
 
 fn validate(spec: &BotSpec) -> Result<(), String> {
     crate::router::validate_choice(&spec.agent, &spec.model, &spec.effort)?;
+    vibe_can_run(&spec.agent, spec.permissions.mode)?;
     if !spec.fallback_agent.is_empty() {
+        vibe_can_run(&spec.fallback_agent, spec.permissions.mode)?;
         crate::router::validate_choice(&spec.fallback_agent, &spec.fallback_model, &spec.fallback_effort)?;
     }
     channels::validate_bot(spec)?;
@@ -2863,16 +2877,23 @@ mod tests {
         // Vibe has its own name for the stream: Claude's flag would stop it before it starts.
         stream_output("mistral-vibe", &mut args);
         assert_eq!(args, full);
-        for mode in [PermissionMode::Ask, PermissionMode::Read] {
-            let (_, args) = cli_command(&cli_bot("mistral-vibe", mode)).unwrap();
-            assert_eq!(args, ["-p", "--output", "streaming", "--approval-policy", "ask"], "{mode:?}");
-        }
+        let (_, args) = cli_command(&cli_bot("mistral-vibe", PermissionMode::Ask)).unwrap();
+        assert_eq!(args, ["-p", "--output", "streaming", "--approval-policy", "ask"]);
+        // "ask" still runs the tools that Vibe's own settings always allow, so it is no read-only mode.
+        assert!(cli_command(&cli_bot("mistral-vibe", PermissionMode::Read)).is_err());
     }
 
     #[test]
-    fn a_bot_on_vibe_can_be_saved() {
-        assert_eq!(validate(&cli_bot("mistral-vibe", PermissionMode::Yolo).spec), Ok(()));
+    fn a_bot_on_vibe_can_be_saved_but_not_as_read_only() {
+        for mode in [PermissionMode::Ask, PermissionMode::Yolo] {
+            assert_eq!(validate(&cli_bot("mistral-vibe", mode).spec), Ok(()));
+        }
         assert!(validate(&cli_bot("aider", PermissionMode::Yolo).spec).is_err());
+        assert!(validate(&cli_bot("mistral-vibe", PermissionMode::Read).spec).is_err());
+        let mut spec = cli_bot("claude", PermissionMode::Read).spec;
+        assert_eq!(validate(&spec), Ok(()));
+        spec.fallback_agent = "mistral-vibe".into();
+        assert!(validate(&spec).is_err());
     }
 
     use std::sync::atomic::AtomicUsize;
