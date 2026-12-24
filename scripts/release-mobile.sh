@@ -18,6 +18,12 @@ export CI=1 EXPO_NO_TELEMETRY=1
 cd "$ROOT"
 mkdir -p "$OUT"
 
+# After Gradle, before the private key: no permission that Desk does not use.
+check_manifest() {
+  node scripts/verify-android-manifest.mjs \
+    "$MOBILE/android/app/build/intermediates/merged_manifests/release/processReleaseManifest/AndroidManifest.xml"
+}
+
 sum() { (cd "$OUT" && shasum -a 256 "$1" > "$1.sha256"); }
 
 android() {
@@ -35,6 +41,7 @@ android() {
   # Gradle does not see the channel: without --rerun it could reuse the code of a build for another place.
   (cd "$MOBILE/android" && ./gradlew :desk-iroh:testDebugUnitTest :app:createBundleReleaseJsAndAssets --rerun :app:assembleRelease \
     -PreactNativeArchitectures=arm64-v8a,x86_64 --console=plain)
+  check_manifest # verify-android-manifest.mjs
   # The password goes to the signer alone, never to the output.
   KEYSTORE_PASSWORD="$(security find-generic-password -s desk-android -a desk -w)" \
     "$signer" sign --ks "$store" --ks-type PKCS12 --ks-key-alias desk --ks-pass env:KEYSTORE_PASSWORD "$apk"
@@ -64,6 +71,10 @@ number_build() {
 play() {
   number_build
   export EXPO_PUBLIC_DESK_CHANNEL=play
+  # Before the long build: Google checks that the policy the app links to is there.
+  node scripts/verify-privacy-policy.mjs
+  # And a reviewer who reports an answer must not see an error.
+  node scripts/verify-report-server.mjs
   local store="${DESK_ANDROID_KEYSTORE:-$HOME/desk-android.p12}" out="$STORE/desk-$VERSION-$DESK_BUILD_NUMBER.aab"
   export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
   export JAVA_HOME="${JAVA_HOME:-/Applications/Android Studio.app/Contents/jbr/Contents/Home}"
@@ -73,6 +84,7 @@ play() {
   (cd "$MOBILE" && pnpm exec expo prebuild --platform android --no-install)
   (cd "$MOBILE/android" && ./gradlew :desk-iroh:testDebugUnitTest :app:createBundleReleaseJsAndAssets --rerun :app:bundleRelease \
     -PreactNativeArchitectures=arm64-v8a,x86_64 --console=plain)
+  check_manifest # verify-android-manifest.mjs
   cp "$MOBILE/android/app/build/outputs/bundle/release/app-release.aab" "$out"
   # Gradle signs with the debug key of the template; Google Play must get the owner's.
   zip -qd "$out" 'META-INF/*.SF' 'META-INF/*.RSA' 'META-INF/*.DSA' 'META-INF/*.EC' 'META-INF/MANIFEST.MF' || true

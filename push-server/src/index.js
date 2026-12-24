@@ -3,6 +3,8 @@
 // A phone registers its Apple token here with a secret of its own (`owner`) and with a key for
 // its computer. It gives that key to the computer over their paired connection. Only who has the
 // key can send to the phone, and a new key ends the old one.
+//
+// It also takes reports of AI answers from the phone app and keeps them for 90 days for the owner of Desk.
 import { DurableObject } from "cloudflare:workers";
 import { deliver, sign } from "./apple.js";
 import { NOTICES } from "./notices.js";
@@ -15,6 +17,13 @@ const FORGET = 180 * DAY;
 /** Apple refuses a signature older than an hour and one renewed more often than every 20 minutes. */
 const SIGNATURE_LIVES = 50 * 60;
 const MAX_BODY = 2048;
+/** The text of a report: at most 4000 characters of an answer, 500 of the user and a few lines around them. */
+const MAX_REPORT = 6000;
+const MAX_REPORT_BODY = 32 * 1024;
+const REPORTS_PER_DAY = 500;
+/** The privacy policy of the app promises this. */
+const KEEP_REPORT = 90 * DAY;
+const REPORTS_PAGE = 200;
 
 const seconds = () => Math.floor(Date.now() / 1000);
 const secret = (v) => typeof v === "string" && /^[0-9a-f]{64}$/.test(v);
@@ -84,6 +93,42 @@ export class Signer extends DurableObject {
   }
 }
 
+/** Reports of AI answers from the phone app: the text that the user saw and sent, and nothing about who sent it. */
+export class Reports extends DurableObject {
+  #sql = this.ctx.storage.sql;
+
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.#sql.exec("CREATE TABLE IF NOT EXISTS report (n INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, at INTEGER NOT NULL, text TEXT NOT NULL)");
+    this.#sql.exec("CREATE INDEX IF NOT EXISTS report_at ON report (at)");
+  }
+
+  /** The same `id` again is the same report, sent once more because its answer got lost. False: too many today. */
+  async add(id, text) {
+    const now = seconds();
+    const known = this.#sql.exec("SELECT n FROM report WHERE id = ?", id).toArray().length > 0;
+    if (!known && this.#sql.exec("SELECT count(*) AS n FROM report WHERE at > ?", now - DAY).one().n >= REPORTS_PER_DAY) return false;
+    this.#sql.exec("INSERT INTO report (id, at, text) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET text = excluded.text", id, now, text);
+    if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm((now + KEEP_REPORT) * 1000);
+    return true;
+  }
+
+  /** The newest first, a page at a time. */
+  list(before) {
+    return this.#sql.exec("SELECT n, at, text FROM report WHERE n < ? ORDER BY n DESC LIMIT ?", before, REPORTS_PAGE).toArray();
+  }
+
+  async alarm() {
+    await this.clean(seconds());
+  }
+
+  async clean(now) {
+    this.#sql.exec("DELETE FROM report WHERE at <= ?", now - KEEP_REPORT);
+    const { oldest } = this.#sql.exec("SELECT min(at) AS oldest FROM report").one();
+    if (oldest !== null) await this.ctx.storage.setAlarm((oldest + KEEP_REPORT) * 1000);
+  }
+}
+
 const answer = (status, code, more) => Response.json({ code, ...more }, { status, headers: { "cache-control": "no-store" } });
 
 /** Who the limit counts. One IPv6 connection has a whole /64 of addresses, so it is counted as one. */
@@ -94,9 +139,9 @@ function origin(ip) {
   return all.slice(0, 4).map((part) => parseInt(part, 16).toString(16)).join(":");
 }
 
-async function read(request) {
+async function read(request, max) {
   const size = Number(request.headers.get("content-length"));
-  if (!(size > 0 && size <= MAX_BODY)) return null;
+  if (!(size > 0 && size <= max)) return null;
   try {
     const value = await request.json();
     return value && typeof value === "object" ? value : null;
@@ -140,18 +185,41 @@ async function send(env, body) {
   return answer(200, "OK", { sandbox: sent.sandbox });
 }
 
-const ROUTES = { "/v1/phone": [register, "REGISTER_LIMIT"], "/v1/send": [send, "SEND_LIMIT"] };
+const reports = (env) => env.REPORTS.getByName("all");
+
+async function report(env, { id, text }) {
+  const good = typeof id === "string" && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id) && typeof text === "string" && text.trim() && text.length <= MAX_REPORT;
+  if (!good) return answer(400, "BAD_REQUEST");
+  return (await reports(env).add(id.toLowerCase(), text)) ? answer(200, "OK") : answer(429, "LIMIT");
+}
+
+/** For the owner of the server only: `reports.mjs`. */
+async function readReports(env, { key, before = Number.MAX_SAFE_INTEGER }) {
+  const own = env.REPORTS_KEY?.trim();
+  if (!secret(own)) return answer(503, "SERVER_KEY");
+  if (!secret(key) || !Number.isSafeInteger(before)) return answer(400, "BAD_REQUEST");
+  // Digests: how long the comparison takes says nothing about the key.
+  if ((await digest(key)) !== (await digest(own))) return answer(403, "WRONG_KEY");
+  return answer(200, "OK", { reports: await reports(env).list(before) });
+}
+
+const ROUTES = {
+  "/v1/phone": [register, "REGISTER_LIMIT", MAX_BODY],
+  "/v1/send": [send, "SEND_LIMIT", MAX_BODY],
+  "/v1/report": [report, "REPORT_LIMIT", MAX_REPORT_BODY],
+  "/v1/reports": [readReports, "REPORT_LIMIT", MAX_BODY],
+};
 
 export default {
   async fetch(request, env) {
     const path = new URL(request.url).pathname;
     if (!Object.hasOwn(ROUTES, path)) return answer(404, "NOT_FOUND");
     if (request.method !== "POST") return answer(405, "METHOD");
-    const [run, limit] = ROUTES[path];
+    const [run, limit, max] = ROUTES[path];
     try {
       const { success } = await env[limit].limit({ key: origin(request.headers.get("cf-connecting-ip")) });
       if (!success) return answer(429, "LIMIT");
-      const body = await read(request);
+      const body = await read(request, max);
       return body ? await run(env, body) : answer(400, "BAD_REQUEST");
     } catch (e) {
       console.error(JSON.stringify({ event: "error", path, error: String(e).slice(0, 200) }));

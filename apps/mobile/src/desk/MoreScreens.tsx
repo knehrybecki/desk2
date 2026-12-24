@@ -74,8 +74,10 @@ export function NotificationsScreen({ w, items, onOpen, onBack }: { w: Words; it
   );
 }
 
-export function SettingsScreen({ w, locale, onLocale, look, onTheme, notices, onNotices, ntfy, computer, onRemote, noticeOptions, onBack }: {
-  w: Words; locale: string; onLocale: (next: 'pl' | 'en') => void; look: LookId; onTheme: () => void; notices: boolean; onNotices: () => void;
+export function SettingsScreen({ w, locale, onLocale, look, onTheme, notices, noticesNote, onNotices, ntfy, computer, onRemote, noticeOptions, onUpdate, onPolicy, onBack }: {
+  w: Words; locale: string; onLocale: (next: 'pl' | 'en') => void; look: LookId; onTheme: () => void; notices: boolean; noticesNote?: string; onNotices: () => void;
+  /** Instead of looking for a newer version. */
+  onUpdate?: () => void; onPolicy: () => void;
   /** Null when notifications come from Apple: a second way would only confuse. */
   ntfy: ReturnType<typeof useNtfy> | null; computer: string; onRemote: () => void;
   /** What the phone is told about, one switch each. */
@@ -91,11 +93,12 @@ export function SettingsScreen({ w, locale, onLocale, look, onTheme, notices, on
             <Row key={id} d={ICON.globe} title={name} onPress={() => onLocale(id)} right={locale === id ? <Icon d={ICON.check} size={18} /> : null} />
           ))}
         </Group>
-        <Group name={w.notifications}><SwitchRow d={ICON.bell} title={w.phoneNotifications} note={w.phoneNotificationsNote} on={notices} onChange={onNotices} /></Group>
+        <Group name={w.notifications}><SwitchRow d={ICON.bell} title={w.phoneNotifications} note={noticesNote ?? w.phoneNotificationsNote} on={notices} onChange={onNotices} /></Group>
         {noticeOptions}
         {ntfy ? <View style={{ paddingTop: 10, paddingHorizontal: 16 }}><NtfySettings locale={locale} ntfy={ntfy} /></View> : null}
         <Group name={w.remote}><Row d={ICON.laptop} title={w.connectedComputer} note={computer} onPress={onRemote} /></Group>
-        <Group plain name={w.updates}><UpdateRow w={w} /></Group>
+        <Group plain name={w.updates}><UpdateRow w={w} onPress={onUpdate} /></Group>
+        <Group name={w.privacy}><Row d={ICON.shield} title={w.policy} note={w.policyNote} onPress={onPolicy} right={<Icon d={ICON.external} size={16} color={C.subtle} />} /></Group>
       </Scroll>
     </Page>
   );
