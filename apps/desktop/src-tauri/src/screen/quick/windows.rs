@@ -3,7 +3,7 @@
 use super::{apps, run::Check};
 use crate::screen::{ax::Node, frame::Rect};
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
@@ -59,7 +59,7 @@ fn window_of(pid: i32) -> Option<Node> {
 }
 
 /// Opens what is not running or has no window, then moves it. True when it stands there.
-fn put(app: &PathBuf, to: Rect, check: Check) -> Result<bool, String> {
+fn put(app: &Path, to: Rect, check: Check) -> Result<bool, String> {
     let open = || apps::at(app).and_then(|running| window_of(running.pid));
     let window = match open() {
         Some(window) => Some(window),
