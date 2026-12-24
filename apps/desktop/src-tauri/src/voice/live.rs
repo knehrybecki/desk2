@@ -1423,9 +1423,14 @@ fn start_pty_voice(
             } else {
                 Err(super::claude_live::Failed::NotStarted(String::new()))
             };
+            let mut setup = false;
             let res = match called {
                 Ok(()) => Ok(()),
                 Err(super::claude_live::Failed::Lost(reason)) => Err(reason),
+                Err(super::claude_live::Failed::Setup(what)) => {
+                    setup = true;
+                    Err(what)
+                }
                 // No calls on this account or computer: Claude listens through dictation, and Desk reads the answers.
                 Err(super::claude_live::Failed::NotStarted(reason)) => {
                     if !reason.is_empty() {
@@ -1456,6 +1461,7 @@ fn start_pty_voice(
                             "engine": "local",
                             "text": err,
                             "dropped": false,
+                            "setup": setup,
                         }),
                     );
                 } else {

@@ -277,7 +277,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
   const mic = useMemo(
     () =>
       new LiveMic({
-        start: () => api.voiceStart({ language: "pl-PL", owner: "live", provider: getDictationProvider() }),
+        start: (local) => api.voiceStart({ language: "pl-PL", owner: "live", provider: local ? "local" : getDictationProvider() }),
         stop: (captureId) => api.voiceStop({ owner: "live", captureId: captureId ?? undefined }),
         lease: micLease,
         endsOnStop: () => getDictationProvider() !== "local",

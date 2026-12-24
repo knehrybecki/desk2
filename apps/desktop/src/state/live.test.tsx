@@ -34,7 +34,7 @@ const api = vi.hoisted(() => {
     screenActivity: async () => ({ x: 0, y: 0, keyIdleSecs: 999 }),
     screenFront: async () => ({ app: "Safari", window: "Sklep", id: 7 }),
     screenWindowAt: vi.fn(async (_x: number, _y: number): Promise<unknown> => null),
-    screenPermissions: vi.fn(async () => ({ supported: true, accessibility: true, screenRecording: true, reason: null })),
+    screenPermissions: vi.fn(async () => ({ supported: true, accessibility: true, screenRecording: true, inputMonitoring: true, reason: null })),
     screenOpenApp: vi.fn(async (name: string) => name),
     screenGroundTarget: vi.fn(async (_target: string, _local: boolean): Promise<unknown> => null),
     screenRisk: vi.fn(async (): Promise<unknown> => null),
@@ -220,7 +220,7 @@ describe("a Live session on the Mac", () => {
 
   it("stops at the first refusal when macOS does not let Desk click", async () => {
     api.screenClick.mockRejectedValue(new Error("Włącz Dostępność"));
-    api.screenPermissions.mockResolvedValue({ supported: true, accessibility: false, screenRecording: true, reason: null });
+    api.screenPermissions.mockResolvedValue({ supported: true, accessibility: false, screenRecording: true, inputMonitoring: true, reason: null });
     chats.replies.push({ say: "", actions: [{ type: "click", x: 100, y: 50, why: "Zapisz" }] });
     await task("zapisz to", { ask: false });
     expect(live.state).toMatchObject({ phase: "idle", stopReason: "error", error: "Włącz Dostępność", blocked: true });
@@ -229,11 +229,11 @@ describe("a Live session on the Mac", () => {
 
   it("tells a missing permission to see the screen from any other failure of the picture", async () => {
     api.screenCapture.mockRejectedValue(new Error("Włącz Nagrywanie ekranu"));
-    api.screenPermissions.mockResolvedValue({ supported: true, accessibility: true, screenRecording: false, reason: null });
+    api.screenPermissions.mockResolvedValue({ supported: true, accessibility: true, screenRecording: false, inputMonitoring: true, reason: null });
     await task("co tu widać?");
     expect(live.state).toMatchObject({ stopReason: "error", error: "Włącz Nagrywanie ekranu", blocked: true });
     api.screenCapture.mockRejectedValue(new Error("Ekran jest wygaszony"));
-    api.screenPermissions.mockResolvedValue({ supported: true, accessibility: true, screenRecording: true, reason: null });
+    api.screenPermissions.mockResolvedValue({ supported: true, accessibility: true, screenRecording: true, inputMonitoring: true, reason: null });
     await task("co tu widać?");
     expect(live.state).toMatchObject({ stopReason: "error", error: "Ekran jest wygaszony", blocked: false });
     api.screenPermissions.mockRejectedValue(new Error("macOS nie odpowiada"));

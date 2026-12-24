@@ -915,7 +915,20 @@ Zgoda na ryzykowny krok dotyczy tego, co było na ekranie przy pytaniu (`judge::
 Zwykłe kliknięcie Desk robi bez pytania, także przy „Zgody klikania” ustawionych na pytanie; „Tylko podgląd” obowiązuje i tu: nic nie jest klikane ani wpisywane, miejsce jest tylko zaznaczone.
 Numery dostaje to, co da się nacisnąć w oknie na wierzchu (od 60 sztuk najpierw sześć części); znikają po wyborze, po Esc Esc i po zmianie okna.
 
-**Rozpoznawanie mowy: droga dyktowania wybrana w Desku** (subskrypcja Claude albo Codex, gdy jest; lokalnie tylko z wyboru).
+**Rozpoznawanie mowy: zawsze lokalne**, także gdy w Desku wybrano dyktowanie przez subskrypcję, bo ono najpierw uruchamia program agenta. Prawy `⌘` działa też wtedy, gdy pasek dopiero łączy się z Claude: łączenie ustępuje. Gdy rozmowa z Claude już trwa, mikrofon należy do niej.
+Bez Monitorowania wprowadzania Desk nie słyszy klawisza poza własnym oknem, dlatego okno Deska mówi o tym, dopóki zgody brakuje (`QuickAccess` w `state/bar.tsx`).
+
+Droga od klawisza do wykonania:
+
+- Wciśnięcie zaczyna wczytywanie modelu (`Stt::warm`). Model zostaje potem w pamięci. Ze zmienną `DESK_WARM_SPEECH` wczytuje się przy starcie Deska.
+- Po 200 ms ciszy (`Vad::paused`) zdanie jest rozpoznawane, zanim klawisz zostanie puszczony. Jeśli potem nic nie powiedziano, puszczenie używa gotowego tekstu (`Pause` w `voice/stt.rs`). Nic nie jest wykonywane przed puszczeniem.
+- Do nagrania dochodzi 300 ms ciszy (`with_rest`): ucięte zaraz za słowem „ciszej” Parakeet zapisuje jako „Tishe”.
+- Puszczenie zawsze kończy się zdaniem, choćby pustym. Bez pustego pasek czekał do 30 s, gdy cisza zamknęła zdanie wcześniej.
+
+Rozpoznanie zdania trwa zwykle 0,15–0,45 s (na 78 nagraniach 76 było gotowych przed puszczeniem, gdy klawisz trzymano jeszcze chwilę po słowie), ustawienie głośności ok. 1 ms.
+Czas wczytania modelu zależy od wolnej pamięci: 2,4–4,5 s, a przy pełnej pamięci wymiany 50–75 s (pomiar z 2026-12-24, Mac z 64 GB, na nim kilkanaście sesji i kompilacje). Zajmuje 0,75–1,3 GB, dlatego Desk nie wczytuje go sam przy starcie.
+Zrozumienie zdania trwa ok. 0,006 ms.
+
 Próba na nagraniach z syntezatora (`say`, głos Zosia, dwa tempa; test `trial_short_commands` w `voice/stt.rs`), nie z mikrofonu:
 
 | Model lokalny | Wynik na 17 krótkich poleceniach |

@@ -12,8 +12,11 @@ const LATE_UNSEEN_MS = 30_000;
 const REPEAT_MS = 1500;
 
 export interface LiveMicDeps {
-  /** Starts listening in the dictation the person has chosen. The answer: the number of the recording, if there is one. */
-  start(): Promise<number | null>;
+  /**
+   * Starts listening in the dictation the person has chosen, or with `local` on this Mac. The answer: the number of the
+   * recording, if there is one.
+   */
+  start(local: boolean): Promise<number | null>;
   /** `captureId`: which recording; null while its number is not known yet. */
   stop(captureId: number | null): Promise<void>;
   lease: MicLease;
@@ -35,6 +38,7 @@ export class LiveMic {
   private onError: (message: string) => void = () => {};
   /** The grant of the lease; null while closed. */
   private token: number | null = null;
+  private local = false;
   private capture: number | null = null;
   /** The recording that was asked for last. It may not listen yet. */
   private asked: number | null = null;
@@ -46,7 +50,7 @@ export class LiveMic {
   private ending: { again: boolean } | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private last = { text: "", at: 0 };
-  private over: (() => void) | undefined;
+  private over: ((late: boolean) => void) | undefined;
 
   constructor(private deps: LiveMicDeps) {}
 
@@ -56,19 +60,21 @@ export class LiveMic {
   };
   getState = (): LiveMicState => this.state;
 
-  /** From now on sentences go to `onText`. Open already: nothing else changes. */
-  open(onText: (text: string) => void, onError: (message: string) => void): void {
+  /** From now on sentences go to `onText`. Open already: nothing else changes, unless it is to be heard elsewhere. */
+  open(onText: (text: string) => void, onError: (message: string) => void, local = false): void {
     this.onText = onText;
     this.onError = onError;
-    if (this.token === null || this.ending) this.begin();
+    const elsewhere = local !== this.local;
+    this.local = local;
+    if (this.token === null || this.ending || elsewhere) this.begin();
   }
 
   /**
    * The person has said it all: the sentence still comes, then the microphone is off.
-   * `over`: when the sentence is there, or none will come.
+   * `over`: when the sentence is there, or none will come. `late`: it was waited for and nothing came at all.
    */
-  commit(over?: () => void): void {
-    if (this.token === null) return over?.();
+  commit(over?: (late: boolean) => void): void {
+    if (this.token === null) return over?.(false);
     this.over = over;
     this.finish(false);
   }
@@ -80,10 +86,10 @@ export class LiveMic {
   }
 
   /** The recording that was committed is through. */
-  private done() {
+  private done(late = false) {
     const over = this.over;
     this.close();
-    over?.();
+    over?.(late);
   }
 
   handleState(ev: VoiceEvents["voice://state"]): void {
@@ -104,7 +110,7 @@ export class LiveMic {
     const heard = ev.text.trim();
     if (!heard || this.ending || !this.mine(ev)) return;
     this.set({ heard });
-    if (this.deps.endsOnStop()) this.wait(PAUSE_MS, () => this.finish(true));
+    if (!this.local && this.deps.endsOnStop()) this.wait(PAUSE_MS, () => this.finish(true));
   }
 
   handleFinal(ev: VoiceFinalEvent): void {
@@ -160,7 +166,7 @@ export class LiveMic {
   /** Nothing more is recorded, but the sentence still comes. `again`: then it listens for the next one. */
   private expect(again: boolean) {
     this.ending = { again };
-    this.wait(this.state.heard ? LATE_MS : LATE_UNSEEN_MS, () => (again ? this.begin() : this.done()));
+    this.wait(this.state.heard ? LATE_MS : LATE_UNSEEN_MS, () => (again ? this.begin() : this.done(true)));
   }
 
   private begin() {
@@ -174,7 +180,7 @@ export class LiveMic {
     const { token } = this.deps.lease.acquire("live");
     this.token = token;
     this.set({ heard: "" });
-    this.deps.start().then(
+    this.deps.start(this.local).then(
       (asked) => {
         if (this.token === token) this.asked = asked;
         // Something else since: what this one still tells is not about the next one.

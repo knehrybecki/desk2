@@ -237,8 +237,8 @@ function quickView(q: QuickState, tr: Tr): [BarMode, Partial<BarView>] {
   switch (q.step) {
     case "listening":
       return ["quick", {
-        listening: true, corner: tr("Szybkie polecenie"), text: q.heard || tr("Słucham"),
-        detail: q.heard ? tr("Puść klawisz, żeby wykonać") : tr("Na przykład: głośność 30, pokaż numery, przewiń w dół"),
+        listening: true, corner: tr("Szybkie polecenie"), text: q.heard || (q.sent ? tr("Rozpoznaję mowę") : tr("Słucham")),
+        detail: q.sent ? "" : q.heard ? tr("Puść klawisz, żeby wykonać") : tr("Na przykład: głośność 30, pokaż numery, przewiń w dół"),
       }];
     case "working":
       return ["working", { listening: false, text: q.text }];

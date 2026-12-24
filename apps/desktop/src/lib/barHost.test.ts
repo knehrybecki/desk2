@@ -1076,6 +1076,39 @@ describe("a short command said with right ⌘ held", () => {
     expect(t.ran).toEqual([1]);
   });
 
+  it("does at once what was heard before the key is let go, however long it was still held", async () => {
+    const t = desk();
+    t.host.quickKey("down");
+    await t.pass();
+    // The silence has ended the sentence while the key is down: nothing is done yet.
+    await t.hear("Ciszej.");
+    await t.pass(2000);
+    expect(t.planned).toEqual([]);
+    t.host.quickKey("up");
+    // There is nothing more to hear, and the core says so with an empty sentence.
+    await t.hear("");
+    expect(t.planned).toEqual([{ kind: "volume", step: -10 }]);
+  });
+
+  it("goes away at once when nothing was said", async () => {
+    const t = desk();
+    await t.hold("");
+    expect(t.closed()).toBe(1);
+  });
+
+  it("says that it recognizes, and in the end that the speech model is not ready, instead of listening for ever", async () => {
+    const t = desk();
+    t.host.quickKey("down");
+    await t.pass();
+    expect(t.bar()).toMatchObject({ mode: "quick", text: "Słucham" });
+    t.host.quickKey("up");
+    await t.pass();
+    expect(t.bar()).toMatchObject({ mode: "quick", text: "Rozpoznaję mowę" });
+    await t.pass(30_000);
+    expect(t.bar()).toMatchObject({ mode: "notice", text: "Rozpoznawanie mowy jeszcze się wczytuje" });
+    expect(t.planned).toEqual([]);
+  });
+
   it("runs a misheard harmless command, and only offers the one that is a word of its own", async () => {
     const t = desk();
     await t.hold("Тишей.");

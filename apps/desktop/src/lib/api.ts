@@ -2473,7 +2473,7 @@ export const api = {
   screenPermissions: async (): Promise<ScreenPermissions> =>
     isTauriRuntime()
       ? invoke<ScreenPermissions>("screen_permissions")
-      : { supported: true, accessibility: true, screenRecording: true, reason: null },
+      : { supported: true, accessibility: true, screenRecording: true, inputMonitoring: true, reason: null },
   screenAx: async (): Promise<ScreenSnapshot> =>
     isTauriRuntime() ? invoke<ScreenSnapshot>("screen_ax") : { app: "", window: "", elements: [] },
   /** The application in front and its window, without what is in it. */

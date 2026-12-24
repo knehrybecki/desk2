@@ -61,11 +61,83 @@ impl Recognizer for ActiveRecognizer {
 struct DictJob {
     app: AppHandle,
     session: Session,
+    /// Empty: nothing more was said, and whoever waits for a last sentence learns it.
     samples: Vec<f32>,
     partial: bool,
+    /// `Vad::spoken` at a pause or at the end.
+    spoken: Option<usize>,
+}
+
+/// What was heard in the last pause. When nothing was said after it, that is the whole sentence: the person who lets
+/// the key go does not wait for it to be recognized again.
+#[derive(Default)]
+struct Pause(Option<(u64, usize, String)>);
+
+impl Pause {
+    fn keep(&mut self, session: u64, spoken: usize, text: &str) {
+        self.0 = Some((session, spoken, text.to_string()));
+    }
+
+    /// The last sentence of this recording, if it is known already.
+    fn sentence(&mut self, session: u64, spoken: Option<usize>) -> Option<String> {
+        let (of, heard, text) = self.0.take()?;
+        (of == session && Some(heard) == spoken).then_some(text)
+    }
 }
 
 impl DictJob {
+    fn recognize(&self, recognizer: &mut Option<(ActiveSttKind, ActiveRecognizer)>, pause: &mut Pause) {
+        if self.stale() {
+            return;
+        }
+        // Somebody waits for the last sentence, also when there is none.
+        let awaited = !self.partial && self.session.owner == Some(MicOwner::Live);
+        let known = if self.samples.is_empty() {
+            Some(String::new())
+        } else if self.partial {
+            None
+        } else {
+            pause.sentence(self.session.id, self.spoken)
+        };
+        let text = match known {
+            Some(text) => text,
+            None => {
+                if let Err(e) = ensure_recognizer(&self.app, recognizer) {
+                    capture_error(&self.app, &self.session, e);
+                }
+                let Some((kind, engine)) = recognizer else { return };
+                if self.stale() {
+                    return;
+                }
+                // Skip mid-utterance partials on CPU-heavy WhisperSmall, and on
+                // WhisperTurbo when nobody watches the words appear.
+                let watched = self.session.owner.is_some_and(MicOwner::shows_words);
+                if self.partial
+                    && (*kind == ActiveSttKind::WhisperSmall || (*kind == ActiveSttKind::WhisperTurbo && !watched))
+                {
+                    return;
+                }
+                let raw = Recognizer::transcribe(engine, RATE, &self.samples);
+                let text = if silence(raw.trim()) { "" } else { raw.trim() };
+                // Kept also when the key was let go meanwhile: the last sentence comes next.
+                if let (true, Some(spoken)) = (self.partial, self.spoken) {
+                    pause.keep(self.session.id, spoken, text);
+                }
+                text.to_string()
+            }
+        };
+        if self.stale() || (text.is_empty() && !awaited) {
+            return;
+        }
+        let ms = self.samples.len() as u64 * 1000 / RATE as u64;
+        publish_session(&self.app, &self.session, &text, self.partial, ms);
+        if !self.partial && !matches!(self.session.owner, Some(MicOwner::Chat | MicOwner::Hold)) {
+            for command in text.split_sentence_bounds().filter_map(agent_text) {
+                super::transcription::on_agent_command(&self.app, command);
+            }
+        }
+    }
+
     fn stale(&self) -> bool {
         self.session.stale(self.partial)
             || self.app.state::<crate::lock::Lock>().is_locked()
@@ -88,6 +160,8 @@ pub(super) struct TranscriptJob {
 }
 
 enum Job {
+    /// The model is read into memory while the person begins to speak.
+    Warm(AppHandle),
     Dictation(DictJob),
     Transcript(TranscriptJob),
 }
@@ -109,48 +183,14 @@ impl Stt {
             .name("voice-stt".into())
             .spawn(move || {
                 let mut recognizer: Option<(ActiveSttKind, ActiveRecognizer)> = None;
+                let mut pause = Pause::default();
                 for job in rx {
                     match job {
+                        // What goes wrong is told with the first sentence.
+                        Job::Warm(app) => drop(ensure_recognizer(&app, &mut recognizer)),
                         Job::Dictation(job) => {
-                            if !job.stale() {
-                                if let Err(e) = ensure_recognizer(&job.app, &mut recognizer) {
-                                    capture_error(&job.app, &job.session, e);
-                                }
-                                if let Some((kind, engine)) = &mut recognizer
-                                    && !job.stale()
-                                {
-                                    let is_dictation = matches!(
-                                        job.session.owner,
-                                        Some(MicOwner::Chat | MicOwner::Hold)
-                                    );
-                                    // Skip mid-utterance partials on CPU-heavy WhisperSmall, and on
-                                    // WhisperTurbo when nobody watches the words appear.
-                                    let watched = job.session.owner.is_some_and(MicOwner::shows_words);
-                                    if job.partial
-                                        && (*kind == ActiveSttKind::WhisperSmall
-                                            || (*kind == ActiveSttKind::WhisperTurbo && !watched))
-                                    {
-                                        pending.store(false, Ordering::Release);
-                                        continue;
-                                    }
-                                    let raw = Recognizer::transcribe(engine, RATE, &job.samples);
-                                    let text = raw.trim();
-                                    if !job.stale() && !silence(text) {
-                                        let ms = job.samples.len() as u64 * 1000 / RATE as u64;
-                                        publish_session(&job.app, &job.session, text, job.partial, ms);
-                                        if !job.partial && !is_dictation {
-                                            for command in
-                                                text.split_sentence_bounds().filter_map(agent_text)
-                                            {
-                                                super::transcription::on_agent_command(
-                                                    &job.app, command,
-                                                );
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            if job.partial {
+                            job.recognize(&mut recognizer, &mut pause);
+                            if job.partial && job.spoken.is_none() {
                                 pending.store(false, Ordering::Release);
                             }
                         }
@@ -207,14 +247,23 @@ impl Stt {
         }
     }
 
+    /// Nothing happens when the model is in memory already.
+    pub(super) fn warm(&self, app: &AppHandle) {
+        let _ = self.queue.try_send(Job::Warm(app.clone()));
+    }
+
+    /// `spoken`: only at a pause and at the end, see `Pause`.
     pub(super) fn submit(
         &self,
         app: &AppHandle,
         session: &Session,
         samples: Vec<f32>,
         partial: bool,
+        spoken: Option<usize>,
     ) -> Result<(), String> {
-        if partial && self.partial_pending.swap(true, Ordering::AcqRel) {
+        // A pause comes once, so it waits its turn behind the words being shown.
+        let passing = partial && spoken.is_none();
+        if passing && self.partial_pending.swap(true, Ordering::AcqRel) {
             return Ok(());
         }
         let job = Job::Dictation(DictJob {
@@ -222,9 +271,10 @@ impl Stt {
             session: session.clone(),
             samples,
             partial,
+            spoken,
         });
         if let Err(e) = self.queue.try_send(job) {
-            if partial {
+            if passing {
                 self.partial_pending.store(false, Ordering::Release);
             }
             return match e {
@@ -770,6 +820,37 @@ mod tests {
     }
 
     #[test]
+    fn what_was_heard_in_a_pause_is_the_sentence_only_when_nothing_was_said_after_it() {
+        let mut pause = Pause::default();
+        assert_eq!(pause.sentence(1, Some(9)), None);
+        pause.keep(1, 9, "głośniej");
+        assert_eq!(pause.sentence(1, Some(9)).as_deref(), Some("głośniej"));
+        assert_eq!(pause.sentence(1, Some(9)), None, "said once");
+        for (session, spoken) in [(1, Some(10)), (2, Some(9)), (1, None)] {
+            pause.keep(1, 9, "głośniej");
+            assert_eq!(pause.sentence(session, spoken), None);
+        }
+    }
+
+    #[test]
+    fn whoever_let_the_key_go_learns_that_nothing_was_said() {
+        use tauri::Listener;
+        let app = tauri::test::mock_builder().build(crate::context()).unwrap();
+        let window =
+            tauri::WebviewWindowBuilder::new(&app, "main", tauri::WebviewUrl::default()).build().unwrap();
+        let (tx, rx) = mpsc::channel();
+        window.listen("voice://final", move |event| {
+            let _ = tx.send(serde_json::from_str::<serde_json::Value>(event.payload()).unwrap());
+        });
+        let mut controls = super::super::Controls::default();
+        let (_, session) = controls.begin_with_wake(false, Some(MicOwner::Live), None);
+        publish_session(app.handle(), &session, "", false, 0);
+        let heard = rx.try_iter().collect::<Vec<_>>();
+        assert_eq!(heard.len(), 1);
+        assert_eq!((&heard[0]["text"], &heard[0]["owner"]), (&"".into(), &"live".into()));
+    }
+
+    #[test]
     fn silence_only() {
         for phrase in
             SILENCE
@@ -789,6 +870,7 @@ mod tests {
     #[test]
     #[ignore = "a trial by hand: needs downloaded models and WAV files"]
     fn trial_short_commands() {
+        use super::super::mic;
         let support = std::path::PathBuf::from(std::env::var("QUICK_MODELS").expect("QUICK_MODELS"));
         let mut files: Vec<_> = std::fs::read_dir(std::env::var("QUICK_WAVS").expect("QUICK_WAVS"))
             .unwrap()
@@ -805,6 +887,12 @@ mod tests {
             quiet.clone().chain(said).chain(quiet).collect::<Vec<f32>>()
         };
         let which = std::env::var("QUICK_ENGINE").unwrap_or_else(|_| "parakeet".into());
+        let memory = || {
+            let pid = std::process::id().to_string();
+            let out = std::process::Command::new("ps").args(["-o", "rss=", "-p", &pid]).output().unwrap();
+            String::from_utf8_lossy(&out.stdout).trim().parse::<u64>().unwrap() / 1024
+        };
+        let (before, began) = (memory(), std::time::Instant::now());
         let mut engine: Box<dyn FnMut(&[f32]) -> String> = if which == "whisper" {
             let mut rec = sherpa_whisper(&WhisperModel::new(&support)).expect("whisper");
             Box::new(move |s| rec.transcribe(RATE, s).text)
@@ -829,11 +917,38 @@ mod tests {
             .expect("parakeet");
             Box::new(move |s| rec.transcribe(RATE, s))
         };
-        for path in files {
+        eprintln!("model read in {} ms, memory {before} -> {} MB", began.elapsed().as_millis(), memory());
+        let mut same = 0;
+        for path in &files {
+            let audio = samples(path);
             let began = std::time::Instant::now();
-            let text = engine(&samples(&path));
-            eprintln!("{which}\t{}\t{}ms\t{text:?}", path.file_stem().unwrap().to_string_lossy(), began.elapsed().as_millis());
+            let text = engine(&audio);
+            let whole = began.elapsed().as_millis();
+            // The same through the gate, with the key held 300 ms after the last word.
+            let mut vad = super::super::vad::Vad::new(RATE);
+            let (mut early, mut took) = (None, 0);
+            let tail = std::iter::repeat_n(0.0, RATE as usize * 3 / 10);
+            let all: Vec<f32> = audio.iter().copied().chain(tail).collect();
+            for block in all.chunks_exact(super::super::vad::N) {
+                vad.push(block.try_into().unwrap());
+                if let Some(audio) = vad.paused() {
+                    let audio = mic::with_rest(mic::prepare_stt_audio(audio, RATE));
+                    let began = std::time::Instant::now();
+                    early = Some((vad.spoken(), engine(&audio)));
+                    took = began.elapsed().as_millis();
+                }
+            }
+            let spoken = vad.spoken();
+            let last = vad.finish().map(|audio| engine(&mic::with_rest(mic::prepare_stt_audio(&audio, RATE))));
+            let ready = early.as_ref().is_some_and(|(heard, _)| *heard == spoken);
+            same += usize::from(ready && early.as_ref().map(|(_, text)| text) == last.as_ref());
+            eprintln!(
+                "{which}\t{}\t{whole}ms\t{text:?}\tin the pause {took}ms, ready {ready}: {:?}\tat the end: {last:?}",
+                path.file_stem().unwrap().to_string_lossy(),
+                early.map(|(_, text)| text),
+            );
         }
+        eprintln!("known before the key is let go, the same words: {same} of {}, memory {} MB", files.len(), memory());
     }
 
     #[test]

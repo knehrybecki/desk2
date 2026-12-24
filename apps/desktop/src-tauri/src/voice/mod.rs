@@ -237,6 +237,10 @@ pub fn setup(app: &AppHandle, support: &Path) {
     app.manage(native_dictate::NativeDictateHub::default());
     transcription::setup(app, support);
     shortcuts::setup(app, support);
+    // About 1 GB for as long as Desk runs, so only when asked for; otherwise it is read while the key is held.
+    if std::env::var_os("DESK_WARM_SPEECH").is_some() {
+        app.state::<stt::Stt>().warm(app);
+    }
 }
 
 fn error(app: &AppHandle, message: String) {

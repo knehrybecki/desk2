@@ -143,7 +143,9 @@ export class BarHost {
     if (phase === "down") {
       const { consent } = session.getState();
       // A conversation with Claude has the microphone, and a task that runs has the screen.
-      if (this.talking || (!consent && busy(session.getState()))) return;
+      if ((this.talking && !this.deps.talk?.connecting) || (!consent && busy(session.getState()))) return;
+      // One that is only connecting gives way: a short command waits for no Claude.
+      if (this.talking) this.deps.talk?.close();
       if (!this.open) {
         this.open = true;
         this.brought = true;
@@ -151,7 +153,7 @@ export class BarHost {
       }
       if (consent) {
         this.answering = true;
-        this.listen(false);
+        this.dictate(false, true);
       } else if (settings().enabled) {
         this.fresh();
         void this.look();
@@ -340,13 +342,20 @@ export class BarHost {
       this.fresh();
       this.old = session.getState().outcome;
       this.deps.mic.close();
-      // Without the conversation the bar listens itself.
-      return talk.open(() => this.open && this.dictate(byItself));
+      return talk.open((setup) => {
+        if (!this.open) return;
+        // Without the conversation the bar listens itself, unless Claude waits for the person: it would do the task too.
+        if (!setup) return this.dictate(byItself);
+        this.error = setup;
+        this.again = () => this.listen(false);
+        this.refresh();
+      });
     }
     this.dictate(byItself);
   }
 
-  private dictate(byItself: boolean) {
+  /** `local`: heard on this Mac, whatever dictation is chosen. */
+  private dictate(byItself: boolean, local = false) {
     if (this.silenced) {
       if (byItself) return;
       this.deps.mute(false);
@@ -358,7 +367,7 @@ export class BarHost {
       this.error = message;
       this.again = () => this.listen(false);
       this.refresh();
-    });
+    }, local);
   }
 
   private hear = (text: string) => {

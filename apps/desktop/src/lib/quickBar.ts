@@ -51,7 +51,8 @@ export interface QuickChosen {
 }
 
 export type QuickState =
-  | { step: "listening"; heard: string }
+  /** `sent`: the key is let go, and what was said is being recognized. */
+  | { step: "listening"; heard: string; sent?: boolean }
   | { step: "working"; text: string; chosen?: QuickChosen }
   | { step: "done"; text: string; ok: boolean }
   /** `suggest`: the closest command, offered. `claude`: the words to hand over. */
@@ -131,6 +132,8 @@ export class QuickBar {
     this.deps.mic.open(
       (text) => this.words.push(text),
       (message) => this.set({ step: "notice", text: message, detail: "" }),
+      // Heard on this Mac, whatever dictation is chosen: one of a subscription first starts its program.
+      true,
     );
     this.host.changed();
   }
@@ -140,8 +143,13 @@ export class QuickBar {
     if (!this.held) return;
     this.held = false;
     const { turn } = this;
-    this.deps.mic.commit(() => {
+    if (this.state?.step === "listening") this.set({ ...this.state, sent: true });
+    this.deps.mic.commit((late) => {
       if (turn !== this.turn) return;
+      if (late && this.state?.step === "listening") {
+        const { tr } = this.deps;
+        return this.set({ step: "notice", text: tr("Rozpoznawanie mowy jeszcze się wczytuje"), detail: tr("Nic się nie zmieniło. Spróbuj jeszcze raz za chwilę.") });
+      }
       // Used once: words that were heard before can never answer a later question.
       const said = this.words.join(" ").trim();
       this.words = [];

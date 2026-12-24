@@ -93,6 +93,21 @@ mod tests {
         assert!(!Sound { level: 30, muted: false }.near(Sound { level: 30, muted: true }));
     }
 
+    /// Sets the volume to exactly what it is, so nothing is heard.
+    #[test]
+    #[ignore = "a trial by hand: writes to the sound output of this Mac"]
+    fn trial_how_long_the_volume_takes() {
+        for _ in 0..5 {
+            let began = std::time::Instant::now();
+            let device = output().expect("an output");
+            let level: f32 = read(device, &LEVEL).expect("a volume of its own");
+            assert!(write(device, &LEVEL, level));
+            let after: f32 = read(device, &LEVEL).unwrap();
+            eprintln!("read, set and read again: {} us", began.elapsed().as_micros());
+            assert!((after - level).abs() < 0.01);
+        }
+    }
+
     /// Only reads: nobody's music changes because of a test.
     #[test]
     fn reads_the_volume_of_this_mac() {

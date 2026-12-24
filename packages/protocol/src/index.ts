@@ -400,6 +400,8 @@ export interface ScreenPermissions {
   supported: boolean;
   accessibility: boolean;
   screenRecording: boolean;
+  /** Without it Desk hears no keys while another application is in front, so right ⌘ is silent there. */
+  inputMonitoring: boolean;
   reason: string | null;
 }
 
@@ -2070,6 +2072,8 @@ export interface VoiceLiveEvent {
   done?: boolean;
   dropped?: boolean;
   history?: string[];
+  /** With "fallback": Claude Code waits for the person (first start, sign-in), and `text` says what to do. */
+  setup?: boolean;
 }
 
 export interface VoiceStartOptions {

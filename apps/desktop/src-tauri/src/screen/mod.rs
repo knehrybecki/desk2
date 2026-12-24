@@ -114,6 +114,8 @@ pub struct Permissions {
     pub supported: bool,
     pub accessibility: bool,
     pub screen_recording: bool,
+    /// Without it no key is heard while another application is in front.
+    pub input_monitoring: bool,
     pub reason: Option<String>,
 }
 
@@ -162,6 +164,7 @@ fn permissions_status() -> Permissions {
         supported: true,
         accessibility,
         screen_recording,
+        input_monitoring: objc2::available!(macos = 10.15) && objc2_core_graphics::CGPreflightListenEventAccess(),
         reason,
     }
 }
@@ -172,6 +175,7 @@ fn permissions_status() -> Permissions {
         supported: false,
         accessibility: false,
         screen_recording: false,
+        input_monitoring: false,
         reason: Some(UNSUPPORTED.into()),
     }
 }
@@ -783,6 +787,7 @@ mod tests {
             supported: true,
             accessibility: false,
             screen_recording: true,
+            input_monitoring: false,
             reason: Some("missing accessibility".into()),
         })
         .unwrap();
@@ -792,6 +797,7 @@ mod tests {
                 "supported": true,
                 "accessibility": false,
                 "screenRecording": true,
+                "inputMonitoring": false,
                 "reason": "missing accessibility"
             })
         );

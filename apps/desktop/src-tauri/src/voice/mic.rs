@@ -113,20 +113,37 @@ pub(super) fn open_input_stream(
 }
 
 pub(super) fn capture(app: &AppHandle, session: &Session) -> Result<(), String> {
+    let stt = app.state::<Stt>();
+    stt.warm(app);
+    let live = session.owner == Some(super::MicOwner::Live);
+    // Let go before anything was recorded: somebody still waits for the sentence.
+    let nothing = || match live && !session.cancelled() && !session.displaced() {
+        true => stt.submit(app, session, Vec::new(), false, None),
+        false => Ok(()),
+    };
     #[cfg(target_os = "macos")]
-    permission()?;
+    {
+        let asked = Instant::now();
+        permission()?;
+        // The person was answering macOS, so the key is up by now.
+        if live && !session.running() && asked.elapsed() > Duration::from_millis(500) {
+            return Err(tr!("Mikrofon jest już włączony. Powiedz to jeszcze raz.", "The microphone is on now. Say it again.").into());
+        }
+    }
     if !session.running() {
-        return Ok(());
+        return nothing();
     }
     let (tx, rx) = mpsc::sync_channel(12);
     let (stream, rate) = open_input_stream(tx, Arc::new(CaptureGate::default()))?;
     if !session.running() {
-        return Ok(());
+        return nothing();
     }
     stream
         .play()
         .map_err(|e| format!("Nie udało się uruchomić mikrofonu: {e}"))?;
-    if !session.running() { return Ok(()); }
+    if !session.running() {
+        return nothing();
+    }
     super::listening(app, true, session.held, Some(session.id), session.owner, session.hold_id);
     let new_vad = || {
         if session.owner == Some(super::MicOwner::Wake) {
@@ -136,7 +153,6 @@ pub(super) fn capture(app: &AppHandle, session: &Session) -> Result<(), String> 
         }
     };
     let mut vad = new_vad();
-    let stt = app.state::<Stt>();
     let mut next_level = Instant::now();
     let mut was_speaking = false;
     while session.running() {
@@ -175,7 +191,10 @@ pub(super) fn capture(app: &AppHandle, session: &Session) -> Result<(), String> 
         }
         if !session.cancelled() && !session.displaced() {
             if let Some(audio) = speech {
-                stt.submit(app, session, prepare_stt_audio(&audio, rate), false)?;
+                stt.submit(app, session, prepare_stt_audio(&audio, rate), false, None)?;
+            } else if let Some(audio) = vad.paused().filter(|_| live) {
+                // Probably all of it: recognized now, it is there when the key is let go.
+                stt.submit(app, session, with_rest(prepare_stt_audio(audio, rate)), true, Some(vad.spoken()))?;
             } else if session.wake.is_none() {
                 let partial_audio = if session.owner.is_some_and(super::MicOwner::shows_words) {
                     vad.partial_fast()
@@ -183,19 +202,30 @@ pub(super) fn capture(app: &AppHandle, session: &Session) -> Result<(), String> 
                     vad.partial()
                 };
                 if let Some(audio) = partial_audio {
-                    stt.submit(app, session, prepare_stt_audio(audio, rate), true)?;
+                    stt.submit(app, session, prepare_stt_audio(audio, rate), true, None)?;
                 }
             }
         }
     }
+    let spoken = vad.spoken();
+    // The sentence first: closing the device takes its time, and somebody waits.
+    let sent = match vad.finish() {
+        _ if session.cancelled() || session.displaced() => Ok(()),
+        Some(audio) => {
+            let audio = prepare_stt_audio(&audio, rate);
+            stt.submit(app, session, if live { with_rest(audio) } else { audio }, false, Some(spoken))
+        }
+        None if live => stt.submit(app, session, Vec::new(), false, None),
+        None => Ok(()),
+    };
     drop(stream);
-    if !session.cancelled()
-        && !session.displaced()
-        && let Some(audio) = vad.finish()
-    {
-        stt.submit(app, session, prepare_stt_audio(&audio, rate), false)?;
-    }
-    Ok(())
+    sent
+}
+
+/// Parakeet mishears the last syllable of a recording that is cut right after it ("ciszej" becomes "Tishe").
+pub(super) fn with_rest(mut audio: Vec<f32>) -> Vec<f32> {
+    audio.resize(audio.len() + RATE as usize * 3 / 10, 0.0);
+    audio
 }
 
 /// Resample to 16 kHz, remove low-frequency hum/DC offset (high-pass ~80 Hz),

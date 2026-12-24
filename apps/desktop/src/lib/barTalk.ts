@@ -21,7 +21,9 @@ export interface BarTalkDeps {
 export class BarTalk {
   private state: BarTalkState | null = null;
   private listeners = new Set<() => void>();
-  private onFail: () => void = () => {};
+  private onFail: (setup?: string) => void = () => {};
+  /** It has not listened yet. */
+  private starting = false;
   /** Desk has one such conversation at a time, and this one is not the bar's. */
   private elsewhere = false;
   private turn = 0;
@@ -39,10 +41,16 @@ export class BarTalk {
     return !this.elsewhere && this.deps.chosen();
   }
 
-  /** `onFail`: there will be no conversation. */
-  open(onFail: () => void): void {
+  /** There is nothing to interrupt yet. */
+  get connecting(): boolean {
+    return !!this.state && this.starting;
+  }
+
+  /** `onFail`: there will be no conversation. `setup`: what the person has to do in Claude Code first. */
+  open(onFail: (setup?: string) => void): void {
     if (this.state) return;
     this.onFail = onFail;
+    this.starting = true;
     const turn = ++this.turn;
     this.deps.shown(true);
     this.set({ mode: "thinking", you: "", claude: "" });
@@ -65,28 +73,29 @@ export class BarTalk {
     this.deps.say(text);
   }
 
-  handle(ev: { kind?: string; mode?: string; text?: string }): void {
+  handle(ev: { kind?: string; mode?: string; text?: string; setup?: boolean }): void {
     if (!this.state) {
       if (ev.kind === "start") this.elsewhere = true;
       else if (ev.kind === "stop" || ev.kind === "fallback") this.elsewhere = false;
       return;
     }
-    if (ev.kind === "fallback") return this.lost();
+    if (ev.kind === "fallback") return this.lost(ev.setup ? ev.text : undefined);
     if (ev.kind === "stop") {
       this.turn++;
       this.deps.shown(false);
       return this.set(null);
     }
     const mode = ev.mode === "listening" || ev.mode === "speaking" || ev.mode === "muted" ? ev.mode : "thinking";
+    if (mode !== "thinking") this.starting = false;
     const said = nextCaption(null, ev);
     this.set({ ...this.state, mode, ...(said && { you: said.role === "u" ? said.text : "", claude: said.role === "a" ? said.text : "" }) });
   }
 
-  private lost() {
+  private lost(setup?: string) {
     this.turn++;
     this.deps.shown(false);
     this.set(null);
-    this.onFail();
+    this.onFail(setup);
   }
 
   private set(next: BarTalkState | null) {

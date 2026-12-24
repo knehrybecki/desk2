@@ -33,7 +33,7 @@ const ready: AgentBrowserStatus = {
   profiles: [{ ...work, active: true }, tests], sourceProfiles: [source, { ...chrome, locked: true }], issue: null, agents: { claude: true, codex: true, gemini: true },
 };
 const empty: Partial<AgentBrowserStatus> = { profile: "empty", cookiesReady: false, defaultProfile: null, profiles: [] };
-const granted: ScreenPermissions = { supported: true, accessibility: true, screenRecording: true, reason: null };
+const granted: ScreenPermissions = { supported: true, accessibility: true, screenRecording: true, inputMonitoring: true, reason: null };
 
 let root: Root;
 let host: HTMLDivElement;
@@ -319,7 +319,7 @@ describe("the details", () => {
 describe("other systems and languages", () => {
   it.each(["windows", "linux"] as const)("%s shows only what works there", async (platform) => {
     vi.spyOn(onboardingApi, "fullDisk").mockResolvedValue("unsupported");
-    await show({ platform }, { supported: false, accessibility: false, screenRecording: false, reason: "x" });
+    await show({ platform }, { supported: false, accessibility: false, screenRecording: false, inputMonitoring: false, reason: "x" });
     expect([state(0), state(1), main(1).disabled, main(1).getAttribute("aria-checked")]).toEqual(["Działa", "Niedostępne", true, "false"]);
     expect(fact(1, "Dostęp")).toBe("Sterowanie jest dostępne w aplikacji Desk na macOS.");
     expect(todo(1)).toEqual([]);

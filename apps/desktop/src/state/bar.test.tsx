@@ -10,7 +10,7 @@ const SHOT = {
   path: "/tmp/1.jpg", pngBase64: "", width: 1000, height: 500,
   screenX: 0, screenY: 0, screenWidth: 2000, screenHeight: 1000, targetApp: "Safari", targetWindow: "Sklep", targetId: 7,
 };
-const ALLOWED = { supported: true, accessibility: true, screenRecording: true, reason: null };
+const ALLOWED = { supported: true, accessibility: true, screenRecording: true, inputMonitoring: true, reason: null };
 
 const world = vi.hoisted(() => ({
   native: true,
@@ -100,6 +100,11 @@ const chats = vi.hoisted(() => {
 
 vi.mock("@/lib/api", () => ({ api, isTauriRuntime: () => world.native }));
 vi.mock("@/lib/onboardingApi", () => ({ onboardingApi: { openPermission } }));
+const computerSettings = vi.hoisted(() => vi.fn(async (_pane: string) => {}));
+vi.mock("@/lib/computer", async (original) => {
+  const actual = await original<typeof import("@/lib/computer")>();
+  return { ...actual, computer: { ...actual.computer, settings: computerSettings } };
+});
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
 vi.mock("@/components/lockContext", () => ({ useDeskLocked: () => world.locked }));
 vi.mock("@/components/ui/toast", () => ({ useToast: () => toast }));
@@ -113,6 +118,7 @@ import { LiveProvider, useScreenLive, type ScreenLiveValue } from "./live";
 import { setPrefs } from "./prefs";
 
 let root: Root;
+let page: HTMLElement;
 /** Ekran na żywo in Desk's window: the same session. */
 let glos: ScreenLiveValue;
 const Glos = () => {
@@ -152,7 +158,8 @@ beforeEach(async () => {
   setMicTriggerMode("ptt");
   // Claude does not dictate, it talks: see the test of its own.
   setDefaultVoiceAgent("codex");
-  root =createRoot(document.createElement("div"));
+  page = document.createElement("div");
+  root = createRoot(page);
 });
 afterEach(async () => {
   await act(async () => root.unmount());
@@ -169,6 +176,76 @@ describe("the bar over the system", () => {
     expect(view()).toMatchObject({ mode: "answer", text: "Cześć." });
     await order({ type: "leave" });
     expect(api.voiceLiveStop).toHaveBeenCalled();
+  });
+
+  describe("a short command with right ⌘ never waits for Claude", () => {
+    const plan = { id: 1, label: "Ciszej", asks: null, risk: null, x: 0, y: 0, app: "Safari", window: "" };
+    /** Everything that starts Claude or asks it something. */
+    const claude = () => [api.voiceLiveStart, api.voiceLiveText, chats.create, api.screenCapture].map((f) => f.mock.calls.length);
+    const say = async (text: string, captureId: number) => {
+      await emit("quick", "down");
+      await emit("state", { listening: true, held: false, owner: "live", captureId });
+      await emit("quick", "up");
+      await emit("final", { text, owner: "live", captureId });
+    };
+
+    it("is heard on this Mac, also when Claude is chosen for conversations and for dictation", async () => {
+      world.layout = { ...world.layout, dictationProvider: "claude" };
+      setDefaultVoiceAgent("claude");
+      api.screenQuickPlan.mockResolvedValue(plan);
+      await render();
+      await say("ciszej", 5);
+      expect(api.voiceStart).toHaveBeenCalledTimes(1);
+      expect(api.voiceStart).toHaveBeenCalledWith(expect.objectContaining({ owner: "live", provider: "local" }));
+      expect(api.screenQuickRun).toHaveBeenCalledWith(1);
+      // Not even a sentence that is no command goes there by itself.
+      await say("napisz do nich, że się spóźnię", 6);
+      expect(view()).toMatchObject({ mode: "notice", no: "Zapytaj Claude" });
+      expect(claude()).toEqual([0, 0, 0, 0]);
+    });
+
+    it("takes the place of a conversation that is still connecting, and leaves one that goes on alone", async () => {
+      setDefaultVoiceAgent("claude");
+      api.screenQuickPlan.mockResolvedValue(plan);
+      await render();
+      await order({ type: "opened", voice: true });
+      expect(view()).toMatchObject({ mode: "working", text: "Łączę z Claude" });
+      await say("ciszej", 5);
+      expect(api.voiceLiveStop).toHaveBeenCalled();
+      expect(api.screenQuickRun).toHaveBeenCalledTimes(1);
+
+      await order({ type: "opened", voice: true });
+      await emit("live", { kind: "status", mode: "listening", text: "Słucham, mów teraz" });
+      await say("ciszej", 6);
+      expect(api.screenQuickRun).toHaveBeenCalledTimes(1);
+    });
+
+    it("says that macOS does not let Desk hear the key, for as long as that is so", async () => {
+      api.screenPermissions.mockResolvedValue({ ...ALLOWED, inputMonitoring: false });
+      await render();
+      await wait(20);
+      const card = () => page.querySelector("[data-quick-access]");
+      expect(card()?.textContent).toContain("Monitorowanie wprowadzania");
+      await act(async () => card()!.querySelector("button")!.click());
+      expect(computerSettings).toHaveBeenCalledWith("inputMonitoring");
+      expect(card()).not.toBeNull();
+      api.screenPermissions.mockResolvedValue({ ...ALLOWED, inputMonitoring: true });
+      await act(async () => void window.dispatchEvent(new Event("focus")));
+      await wait(20);
+      expect(card()).toBeNull();
+    });
+
+    it("answers a question about a click on this Mac too", async () => {
+      world.layout = { ...world.layout, dictationProvider: "claude" };
+      await render();
+      await order({ type: "opened", voice: false });
+      api.screenGroundTarget.mockResolvedValueOnce({ x: 300, y: 200, label: "Zapisz" });
+      await order({ type: "say", text: "kliknij Zapisz" });
+      expect(view().mode).toBe("consent");
+      await say("tak", 7);
+      expect(api.voiceStart).toHaveBeenLastCalledWith(expect.objectContaining({ provider: "local" }));
+      expect(api.screenClick).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("does on the Mac what the person writes in the bar, and shows it there", async () => {
