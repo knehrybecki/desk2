@@ -1844,6 +1844,7 @@ pub fn create_worktree(project: &Path, workflow: &str, node: &str) -> Result<Pat
     }
     verify_worktree(project, &path, &branch)?;
     crate::worktree_disk::made(project, &path);
+    crate::heavy::shared::seed_worktree(project, &path);
     Ok(path)
 }
 
@@ -1942,6 +1943,7 @@ pub fn remove_worktree(project: &Path, workflow: &str, node: &str) -> Result<(),
         return crate::worktree_disk::forget_missing(project, &path);
     }
     verify_worktree(project, &path, &worktree_branch(workflow, node))?;
+    crate::heavy::shared::remember_worktree(project, &path);
     crate::worktree_disk::unlock(project, &path);
     // No --force: git refuses when the worktree has uncommitted changes.
     git(project, &["worktree", "remove", "--", &path.to_string_lossy()]).inspect_err(|_| crate::worktree_disk::made(project, &path))?;
@@ -2429,6 +2431,7 @@ pub fn create_worktree_for_branch_with_workflows(
     }
     verify_session_worktree(&project, &path, &target.branch)?;
     crate::worktree_disk::made(&project, &path);
+    crate::heavy::shared::seed_worktree(&project, &path);
     Ok(CreatedWorktree {
         path: path.to_string_lossy().into_owned(),
         branch: target.branch,

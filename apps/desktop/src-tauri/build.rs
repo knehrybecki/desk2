@@ -223,6 +223,7 @@ const COMMANDS: &[&str] = &[
     "cpu_details",
     "work_status",
     "work_power",
+    "work_shared_clear",
     "thermal_status",
     "thermal_resume",
     "fans_info",

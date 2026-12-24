@@ -138,6 +138,10 @@ export interface Smooth {
   tests: number | null;
   memoryGuard: boolean;
   youFirst: boolean;
+  /** Clone clean Rust target/ directories via APFS CoW on macOS. */
+  sharedBuild?: boolean;
+  /** Maximum size of Desk's saved target templates in GB (20..=100). */
+  sharedLimitGb?: number;
 }
 
 export interface Layout {

@@ -421,9 +421,12 @@ Poza macOS Desk nie zna użycia procesora, więc działa tam z tego tylko straż
 `compilers.rs` ogranicza kompilatory Rusta na całym komputerze przez `build.rustc-wrapper` w `config.toml` Cargo.
 Skrypt i limit leżą w `$CARGO_HOME/desk`, więc kompilacje działają też bez Deska. Skrypt czyta limit w trakcie czekania, a po awarii w trakcie „Potrzebuję mocy” sam wraca do zwykłego limitu po godzinie.
 Cudza kolejka `rustc-queue` dostaje tylko nowy limit i po wyłączeniu wraca do poprzedniego; po awarii Deska w trakcie „Potrzebuję mocy” przywraca go następny start Deska (`tidy`), jeśli plik nie został zmieniony ręcznie (bez ponownego startu Deska cudzy skrypt nie ma własnego wygasania). Innego programu (sccache) Desk nie rusza.
+`shared.rs` przyspiesza nowe worktree na macOS (APFS) przez klonowanie czystego, zgodnego `target/` z tego samego wolumenu (`cp -cRp`, Copy-on-Write) przy tworzeniu worktree i przed pierwszym `cargo` w worktree bez `target/`.
+Sprawdza nieblokujący `flock(LOCK_SH | LOCK_NB)` na `.cargo-lock` i `.cargo-build-lock` (nie rusza zajętego wzorca), wymaga APFS na tym samym wolumenie i co najmniej 2 GB wolnego miejsca, klonuje atomowo przez katalog tymczasowy i łagodnie wraca do zwykłej kompilacji w razie przeszkody.
+Magazyn wzorców (w `support_dir/shared-targets` oraz na podłączonym dysku worktree w `.desk-shared-targets`) pilnuje limitu miejsca (LRU, 20–100 GB) i daje się wyczyścić komendą `work_shared_clear` bez ruszania `target/` w projektach. Kompilacje działają normalnie bez Deska.
 Wersja deweloperska nie dotyka Cargo użytkownika. Próby na własnym folderze: zmienna `DESK_CARGO_TEST_HOME`.
 Na Windows nie ma bramki ani kolejki kompilatorów, działa tylko „Potrzebuję mocy”.
-Komendy Tauri: `work_status`, `work_power`.
+Komendy Tauri: `work_status`, `work_power`, `work_shared_clear`.
 
 **`memory.rs`** — Zajęta pamięć komputera (macOS, Linux, Windows).
 

@@ -123,9 +123,15 @@ function WorkPanel({ anchor, last, heat, onClose, onCpu }: { anchor: HTMLElement
         </section>
       )}
       <footer>
-        <span>{!work.compilers ? tr("Odczyt co 2 s")
-          : work.compilers.limit ? fill(tr("Kompilatory Rusta: {n} z {limit}"), { n: work.compilers.running, limit: work.compilers.limit })
-          : fill(tr("Kompilatory Rusta: {n}"), { n: work.compilers.running })}</span>
+        <span>
+          {work.compilers && work.compilers.running > 0
+            ? (work.compilers.limit ? fill(tr("Kompilatory Rusta: {n} z {limit}"), { n: work.compilers.running, limit: work.compilers.limit }) : fill(tr("Kompilatory Rusta: {n}"), { n: work.compilers.running }))
+            : work.shared?.state === "on" && work.shared.reusedToday > 0
+              ? fill(tr("Z gotowych wyników dziś: {n}×"), { n: work.shared.reusedToday })
+              : !work.compilers ? tr("Odczyt co 2 s")
+                : work.compilers.limit ? fill(tr("Kompilatory Rusta: {n} z {limit}"), { n: work.compilers.running, limit: work.compilers.limit })
+                  : fill(tr("Kompilatory Rusta: {n}"), { n: work.compilers.running })}
+        </span>
         {heat && <button type="button" className="pp-link" onClick={onCpu}>{tr("Szczegóły procesora")}</button>}
       </footer>
     </BarPanel>

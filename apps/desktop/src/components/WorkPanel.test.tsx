@@ -25,7 +25,10 @@ const heat: ThermalStatus = {
   celsius: 68, limit: 75, fanSteps: [], fanStep: null, fanMargin: 7, slowed: false, processes: 0, cannotSlow: null, fans: null,
   emergency: 0, halted: false, frozen: 0, jobs: 0, hottest: null, cores: null, haltedBy: null, sees: "cores", standby: false,
 };
-const calm: WorkStatus = { on: true, queue: true, compilers: { running: 3, limit: 8 }, running: [], waiting: [], full: [], power: null, slowed: 0, you: false, lowered: false, seesPerson: true, cpu: 28, memory: { used: 15, total: 32 } };
+const calm: WorkStatus = {
+  on: true, queue: true, compilers: { running: 3, limit: 8 }, running: [], waiting: [], full: [], power: null, slowed: 0, you: false, lowered: false, seesPerson: true, cpu: 28, memory: { used: 15, total: 32 },
+  shared: { state: "on", usedBytes: 12_000_000_000, limitGb: 40, templates: 2, reusedToday: 3 },
+};
 const busy: WorkStatus = {
   ...calm, cpu: 84,
   running: [{ kind: "build", owner: "s2", secs: 360 }],
@@ -33,7 +36,7 @@ const busy: WorkStatus = {
 };
 
 /** As they are until the person changes them. */
-const guards = { memoryGuard: true, youFirst: true };
+const guards = { memoryGuard: true, youFirst: true, sharedBuild: true, sharedLimitGb: 40 };
 
 let root: Root;
 let host: HTMLDivElement;
@@ -56,7 +59,7 @@ beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   setPrefs({ lang: "pl" });
   fake.layout = {};
-  fake.invoke.mockImplementation(async (name: string) => (name === "work_status" ? now : name === "thermal_status" ? heat : undefined));
+  fake.invoke.mockImplementation(async (name: string) => (name === "work_status" ? now : name === "thermal_status" ? heat : name === "work_shared_clear" ? 12_000_000_000 : undefined));
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -137,14 +140,20 @@ describe("smooth work in the status bar", () => {
   });
 
   it("stays whole without Rust, without a queue and turned off", async () => {
-    await show({ ...calm, compilers: null });
+    await show({ ...calm, compilers: null, shared: null });
     await click(chip());
     expect(panel()!.textContent).toContain("Teraz nie ma ciężkich zadań");
     expect(panel()!.textContent).toContain("Odczyt co 2 s");
+    // Idle compilers with shared reuse today shows the reuse count in the footer.
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await show({ ...calm, compilers: { running: 0, limit: 8 } });
+    await click(chip());
+    expect(panel()!.textContent).toContain("Z gotowych wyników dziś: 3×");
     // Windows: no queue, no reading of the processor.
     await act(async () => root.unmount());
     root = createRoot(host);
-    await show({ ...calm, compilers: null, queue: false, cpu: null }, { ...heat, celsius: null });
+    await show({ ...calm, compilers: null, shared: null, queue: false, cpu: null }, { ...heat, celsius: null });
     await click(chip());
     expect(panel()!.textContent).not.toMatch(/Działa:|Procesor|Zrównoważony/);
     expect(panel()!.querySelectorAll(".cpu-ring")).toHaveLength(1);
@@ -190,7 +199,7 @@ describe("Options → Płynna praca", () => {
 
   it("changes the mode and the limits", async () => {
     await open(calm);
-    const values = () => [...host.querySelectorAll<HTMLInputElement>(".opt-stepper input")].map((i) => i.value);
+    const values = () => [...host.querySelectorAll<HTMLInputElement>(".opt-stepper input")].slice(0, 2).map((i) => i.value);
     expect(values()).toEqual(["2", "2"]);
     await click(button("Testy naraz: więcej"));
     expect(saved()).toEqual({ smooth: { on: true, mode: "balanced", builds: null, tests: 3, ...guards } });
@@ -212,8 +221,9 @@ describe("Options → Płynna praca", () => {
   });
 
   it("offers only what works here", async () => {
-    await open({ ...calm, compilers: null });
+    await open({ ...calm, compilers: null, shared: null });
     expect(host.textContent).not.toContain("Kompilacje naraz");
+    expect(host.textContent).not.toContain("Wspólna kompilacja");
     expect(host.textContent).toContain("gdy na komputerze będzie Rust");
     await click(host.querySelector("[aria-label='Straż pamięci']"));
     expect(saved()).toEqual({ smooth: { on: true, mode: "balanced", builds: null, tests: null, ...guards, memoryGuard: false } });
@@ -221,8 +231,8 @@ describe("Options → Płynna praca", () => {
     expect(saved()).toEqual({ smooth: { on: true, mode: "balanced", builds: null, tests: null, ...guards, youFirst: false } });
     await act(async () => root.unmount());
     root = createRoot(host);
-    await open({ ...calm, compilers: null, queue: false, cpu: null, seesPerson: false });
-    expect(host.textContent).not.toMatch(/Straż pamięci|Najpierw Ty|Testy naraz|przeciążony/);
+    await open({ ...calm, compilers: null, shared: null, queue: false, cpu: null, seesPerson: false });
+    expect(host.textContent).not.toMatch(/Straż pamięci|Najpierw Ty|Testy naraz|Wspólna kompilacja|przeciążony/);
     expect(host.textContent).toContain("Za gorąco");
     await act(async () => root.unmount());
     root = createRoot(host);
@@ -231,5 +241,25 @@ describe("Options → Płynna praca", () => {
     expect(host.querySelectorAll(".opt-choice:disabled")).toHaveLength(3);
     expect(host.textContent).toContain("Zadania ruszają bez kolejki");
     expect(button("Potrzebuję mocy")).toBeUndefined();
+  });
+
+  it("controls shared compilation, its space limit, clearing and unplugged disk", async () => {
+    await open(calm);
+    expect(host.textContent).toContain("Wspólna kompilacja");
+    expect(host.textContent).toContain("Zajęte: 12 z 40 GB");
+    expect(host.textContent).toContain("Dziś użyto gotowych zależności 3 razy");
+    await click(button("Więcej miejsca"));
+    expect(saved()).toEqual({ smooth: { on: true, mode: "balanced", builds: null, tests: null, ...guards, sharedLimitGb: 60 } });
+    await click(host.querySelector("[aria-label='Wspólna kompilacja']"));
+    expect(saved()).toEqual({ smooth: { on: true, mode: "balanced", builds: null, tests: null, ...guards, sharedBuild: false } });
+    await click(button("Wyczyść"));
+    expect(fake.invoke).toHaveBeenCalledWith("work_shared_clear");
+    expect(fake.toast).toHaveBeenLastCalledWith("Zwolniono 12 GB. Następne nowe kopie projektu skompilują się od nowa.");
+    // Unplugged external disk hides space controls and explains why.
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await open({ ...calm, shared: { state: "disk", usedBytes: 0, limitGb: 40, templates: 0, reusedToday: 0 } });
+    expect(host.textContent).toContain("Dysk ze wspólnymi wynikami nie jest podłączony");
+    expect(host.textContent).not.toContain("Zajęte:");
   });
 });

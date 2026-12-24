@@ -16,6 +16,7 @@ mod compilers;
 pub mod gate;
 pub mod pace;
 mod queue;
+pub mod shared;
 
 use classify::Verdict;
 use compilers::Compilers;
@@ -57,11 +58,24 @@ pub struct Smooth {
     pub memory_guard: bool,
     /// The sessions go slower while the person works at an overloaded computer.
     pub you_first: bool,
+    /// Clone clean Rust `target/` folders via APFS CoW for new worktrees (macOS).
+    pub shared_build: bool,
+    /// Maximum size of Desk's shared target template store, GB (20..=100).
+    pub shared_limit_gb: u32,
 }
 
 impl Default for Smooth {
     fn default() -> Self {
-        Self { on: true, mode: "balanced".into(), builds: None, tests: None, memory_guard: true, you_first: true }
+        Self {
+            on: true,
+            mode: "balanced".into(),
+            builds: None,
+            tests: None,
+            memory_guard: true,
+            you_first: true,
+            shared_build: true,
+            shared_limit_gb: shared::DEFAULT_LIMIT_GB,
+        }
     }
 }
 
@@ -91,6 +105,7 @@ impl Smooth {
         for limit in [&mut self.builds, &mut self.tests] {
             *limit = limit.map(|n| n.clamp(1, MOST));
         }
+        self.shared_limit_gb = shared::normalize_limit(self.shared_limit_gb);
         self
     }
 
@@ -153,6 +168,8 @@ pub struct View {
     /// How busy the processor is, %.
     pub cpu: Option<f32>,
     pub memory: Option<crate::memory::Memory>,
+    /// Shared Rust compilation (APFS CoW on macOS); None without Rust or outside macOS.
+    pub shared: Option<shared::SharedView>,
 }
 
 struct Proc {
@@ -291,6 +308,7 @@ impl Work {
         if let Some(c) = &compilers {
             c.tidy();
         }
+        shared::init(support, smooth.on && smooth.shared_build, smooth.shared_limit_gb);
         Self {
             smooth,
             queue: Queue::default(),
@@ -324,7 +342,12 @@ impl Work {
             // What was found out under the old settings no longer counts.
             (self.pace, self.extra) = (Pace::default(), false);
         }
+        shared::configure(smooth.on && smooth.shared_build && !self.standby, smooth.shared_limit_gb);
         self.smooth = smooth;
+    }
+
+    pub fn clear_shared(&mut self) -> u64 {
+        shared::clear()
     }
 
     /// The work in the sessions should go slower, for the person.
@@ -363,6 +386,7 @@ impl Work {
         }
         (self.hot, self.standby) = (hot, standby);
         let on = self.smooth.on && !standby;
+        shared::configure(on && self.smooth.shared_build, self.smooth.shared_limit_gb);
         if on {
             self.pace.step(signs, &self.smooth, Instant::now());
         } else {
@@ -435,6 +459,14 @@ impl Work {
             self.let_in = Some(now);
         }
         for ask in go {
+            // Before the first Cargo build/test in a worktree without `target/`, seed it via APFS CoW if possible.
+            if self.smooth.shared_build
+                && let Some(q) = new.iter().find(|q| q.id == ask.id)
+                && q.command.contains("cargo")
+                && let Some(cwd) = &q.cwd
+            {
+                shared::seed_for_dir(cwd);
+            }
             gate.answer(&ask.id, &gate::told(ask.kind, now.duration_since(ask.since), ask.reason));
         }
         self.extra &= self.pace.lowered() == 0 && (self.queue.used(Kind::Build) > limits.builds || self.queue.used(Kind::Test) > limits.tests);
@@ -492,6 +524,7 @@ impl Work {
             sees_person: pace::SEES_PERSON,
             cpu,
             memory: crate::memory::read(),
+            shared: (can && shared::SUPPORTED).then(|| shared::view(self.smooth.on && self.smooth.shared_build, self.smooth.shared_limit_gb)),
         }
     }
 

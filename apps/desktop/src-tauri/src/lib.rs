@@ -1705,6 +1705,13 @@ fn work_power(lock: State<lock::Lock>, guard: State<thermal::Guard>, on: bool) -
     Ok(())
 }
 
+/// Clears Desk's saved Rust target templates (APFS CoW store). Returns freed bytes.
+#[tauri::command(async)]
+fn work_shared_clear(lock: State<lock::Lock>, guard: State<thermal::Guard>) -> Result<u64, String> {
+    unlocked(&lock)?;
+    Ok(guard.clear_shared())
+}
+
 /// "Resume" after an emergency stop. Refused, with the reason, until the processor has cooled down.
 #[tauri::command]
 fn thermal_resume(lock: State<lock::Lock>, guard: State<thermal::Guard>) -> Result<thermal::Status, String> {
@@ -4270,7 +4277,7 @@ pub fn run() {
             list_agents,
             claude_discover_all,
             routing_get, routing_save, routing_resolve, routing_limited, routing_status,
-            cpu_details, work_status, work_power, thermal_status, thermal_resume, fans_info, fans_install, fans_uninstall,
+            cpu_details, work_status, work_power, work_shared_clear, thermal_status, thermal_resume, fans_info, fans_install, fans_uninstall,
             accounts_list,
             prepare_account_switch,
             account_add,

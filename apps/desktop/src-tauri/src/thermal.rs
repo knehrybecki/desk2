@@ -933,6 +933,11 @@ impl Guard {
         self.wake();
     }
 
+    /// Clears Desk's shared Rust compilation templates. Returns freed bytes.
+    pub fn clear_shared(&self) -> u64 {
+        self.work().clear_shared()
+    }
+
     fn work(&self) -> std::sync::MutexGuard<'_, Work> {
         self.work.lock().unwrap_or_else(|e| e.into_inner())
     }

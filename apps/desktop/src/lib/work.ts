@@ -9,6 +9,14 @@ export type WorkKind = "build" | "test";
 export interface WorkTask { kind: WorkKind; /** The tile or the chat. */ owner: string; secs: number }
 export type WorkReason = { why: "full"; used: number; limit: number } | { why: "power" | "hot" | "memory" };
 export interface WorkWaiting extends WorkTask { reason: WorkReason }
+export interface SharedWorkStatus {
+  /** "on", "off" or "disk" (chosen external worktree disk is unplugged). */
+  state: "on" | "off" | "disk";
+  usedBytes: number;
+  limitGb: number;
+  templates: number;
+  reusedToday: number;
+}
 export interface WorkStatus {
   on: boolean;
   /** Commands can wait on this computer (not on Windows). */
@@ -33,6 +41,8 @@ export interface WorkStatus {
   cpu: number | null;
   /** Bytes. */
   memory: { used: number; total: number } | null;
+  /** Shared Rust target cloning (APFS CoW on macOS); null without Rust or outside macOS. */
+  shared: SharedWorkStatus | null;
 }
 
 export const WORK_KEY = ["work-status"];
@@ -40,6 +50,8 @@ export const workApi = {
   /** `fresh`: also what runs right now. */
   status: (fresh: boolean): Promise<WorkStatus> => invoke("work_status", { fresh }),
   power: (on: boolean): Promise<void> => invoke("work_power", { on }),
+  /** Clears Desk's saved target templates (never touches worktree targets). Returns freed bytes. */
+  clearShared: (): Promise<number> => invoke("work_shared_clear"),
 };
 
 type Tr = (text: string) => string;
@@ -51,12 +63,35 @@ export const WORK_MODES: { id: WorkMode; name: string; hint: string; limit: numb
   { id: "full", name: "Pełna moc", hint: "Jak najwięcej naraz, na przykład na noc. Komputer może reagować wolniej.", limit: 4 },
 ];
 export const MOST_AT_ONCE = 8;
+export const SHARED_LIMIT_MIN = 20;
+export const SHARED_LIMIT_MAX = 100;
+export const SHARED_LIMIT_STEP = 20;
+export const SHARED_LIMIT_DEFAULT = 40;
+
+/** Format bytes as GB for the shared compilation card ("0", "0.4", "12"). */
+export function formatGb(bytes: number): string {
+  if (bytes <= 0) return "0";
+  const gb = bytes / 1_000_000_000;
+  return gb < 1 ? gb.toFixed(1) : String(Math.round(gb));
+}
 
 /** The settings, with the defaults of heavy/mod.rs. */
 export function smoothOf(layout: Layout | null) {
-  const saved: Smooth = { on: true, mode: "balanced", builds: null, tests: null, memoryGuard: true, youFirst: true, ...layout?.smooth };
+  const saved: Smooth = {
+    on: true,
+    mode: "balanced",
+    builds: null,
+    tests: null,
+    memoryGuard: true,
+    youFirst: true,
+    sharedBuild: true,
+    sharedLimitGb: SHARED_LIMIT_DEFAULT,
+    ...layout?.smooth,
+  };
   const mode = WORK_MODES.find((m) => m.id === saved.mode) ?? WORK_MODES[1];
-  return { saved, mode, builds: saved.builds ?? mode.limit, tests: saved.tests ?? mode.limit, own: saved.builds !== null || saved.tests !== null };
+  const sharedBuild = saved.sharedBuild ?? true;
+  const sharedLimitGb = Math.min(SHARED_LIMIT_MAX, Math.max(SHARED_LIMIT_MIN, saved.sharedLimitGb ?? SHARED_LIMIT_DEFAULT));
+  return { saved, mode, builds: saved.builds ?? mode.limit, tests: saved.tests ?? mode.limit, sharedBuild, sharedLimitGb, own: saved.builds !== null || saved.tests !== null };
 }
 
 /** The limit as it is kept: null while it is the one of the mode. */

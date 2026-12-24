@@ -1,4 +1,5 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import type { Smooth } from "@desk2/protocol";
 import { IconCheck } from "@/components/icons";
@@ -7,7 +8,7 @@ import { useToast } from "@/components/ui/toast";
 import { useTr } from "@/dc/useTr";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import { heatOf, slows } from "@/lib/thermal";
-import { MOST_AT_ONCE, WORK_MODES, fill, smoothOf, withLimit, workState } from "@/lib/work";
+import { MOST_AT_ONCE, SHARED_LIMIT_MAX, SHARED_LIMIT_MIN, SHARED_LIMIT_STEP, WORK_MODES, WORK_KEY, fill, formatGb, smoothOf, withLimit, workApi, workState } from "@/lib/work";
 import { useDesk } from "@/state/deskContext";
 import { useThermal } from "./thermalStatus";
 import { PowerButton, usePowerHint, useWork } from "./workStatus";
@@ -17,17 +18,32 @@ import "./work.css";
 export function SmoothSettings() {
   const tr = useTr();
   const toast = useToast();
+  const qc = useQueryClient();
   const navigate = useNavigate();
   const { layout, updateLayout } = useDesk();
   const { data: work } = useWork();
   const { data: thermal } = useThermal();
+  const [clearing, setClearing] = useState(false);
   const hint = usePowerHint(work ?? { power: null, queue: true });
   if (!layout) return null;
-  const { saved, mode, builds, tests, own } = smoothOf(layout);
+  const { saved, mode, builds, tests, sharedBuild, sharedLimitGb, own } = smoothOf(layout);
   const heat = heatOf(layout);
   const off = !saved.on;
   const queue = work?.queue ?? true;
+  const shared = work?.shared ?? null;
   const save = (smooth: Smooth) => void updateLayout({ smooth }).catch((e) => toast(String(e)));
+  const clearShared = async () => {
+    setClearing(true);
+    try {
+      const freed = await workApi.clearShared();
+      await qc.invalidateQueries({ queryKey: WORK_KEY });
+      toast(fill(tr("Zwolniono {gb} GB. Następne nowe kopie projektu skompilują się od nowa."), { gb: formatGb(freed) }));
+    } catch (e) {
+      toast(String(e));
+    } finally {
+      setClearing(false);
+    }
+  };
 
   const row = (name: string, what: string, control: ReactNode, always = false) => (
     <div className="between pp-line" data-on={always || undefined}>
@@ -95,6 +111,61 @@ export function SmoothSettings() {
           {queue && ` ${tr("Przed startem czekają polecenia Claude. Codex i inni agenci zaczynają od razu, a ich kompilacje pilnuje kolejka.")}`}
         </p>
       </section>
+
+      {shared && (
+        <section className="stack">
+          <h2 className="section">{tr("Wspólna kompilacja")}</h2>
+          <div className="surface opt-list pp-list" data-off={off}>
+            {row(
+              "Korzystaj z gotowych wyników",
+              shared.state === "disk"
+                ? tr("Dysk ze wspólnymi wynikami nie jest podłączony. Sesje kompilują osobno i wrócą do wspólnych wyników same.")
+                : off || !sharedBuild
+                  ? tr("Każda sesja kompiluje osobno, jak dotąd.")
+                  : tr("Nowe kopie projektu biorą gotowe zależności Rusta z wcześniejszych kompilacji (APFS), zamiast budować wszystko od zera."),
+              <Switch label={tr("Wspólna kompilacja")} checked={!off && sharedBuild} disabled={off} onChange={(next) => save({ ...saved, sharedBuild: next })} />,
+            )}
+            {shared.state !== "disk" && (() => {
+              const usedGb = formatGb(shared.usedBytes);
+              const pct = Math.min(100, Math.round((shared.usedBytes / (sharedLimitGb * 1_000_000_000)) * 100));
+              const stepLimit = (delta: number) => save({ ...saved, sharedLimitGb: Math.min(SHARED_LIMIT_MAX, Math.max(SHARED_LIMIT_MIN, sharedLimitGb + delta)) });
+              return (
+                <div className="between pp-line">
+                  <div className="grow">
+                    <span>{fill(tr("Zajęte: {used} z {limit} GB"), { used: usedGb, limit: sharedLimitGb })}</span>
+                    <div className="pp-bar" role="img" aria-label={fill(tr("Zajęte {used} z {limit} GB"), { used: usedGb, limit: sharedLimitGb })}>
+                      <i style={{ width: `${pct}%` }} />
+                    </div>
+                    <span className="opt-hint">{tr("Po dojściu do limitu Desk usuwa najdawniej używane wzorce. Pliki na APFS współdzielą bloki na dysku.")}</span>
+                  </div>
+                  <div className="row pp-ctl">
+                    <div className="opt-stepper" role="group" aria-label={tr("Limit miejsca w GB")}>
+                      <button type="button" className="icon-btn" aria-label={tr("Mniejszy limit")} disabled={off || sharedLimitGb <= SHARED_LIMIT_MIN} onClick={() => stepLimit(-SHARED_LIMIT_STEP)}>−</button>
+                      <input readOnly aria-label={tr("Limit miejsca")} value={`${sharedLimitGb} GB`} disabled={off} />
+                      <button type="button" className="icon-btn" aria-label={tr("Więcej miejsca")} disabled={off || sharedLimitGb >= SHARED_LIMIT_MAX} onClick={() => stepLimit(SHARED_LIMIT_STEP)}>+</button>
+                    </div>
+                    <button type="button" className="btn-ghost btn-sm" disabled={clearing || shared.usedBytes === 0} onClick={() => void clearShared()}>{tr("Wyczyść")}</button>
+                  </div>
+                </div>
+              );
+            })()}
+            {!off && sharedBuild && shared.state === "on" && (
+              <div className="between pp-line">
+                <div className="grow">
+                  <span>
+                    {shared.reusedToday > 0
+                      ? fill(tr(shared.reusedToday === 1 ? "Dziś użyto gotowych zależności {n} raz" : "Dziś użyto gotowych zależności {n} razy"), { n: shared.reusedToday })
+                      : shared.templates > 0
+                        ? fill(tr("Gotowe wzorce: {n}"), { n: shared.templates })
+                        : tr("Czeka na pierwszą kompilację w projekcie Rusta.")}
+                  </span>
+                  <span className="opt-hint">{tr("Kompilacje działają tak samo, gdy Desk jest zamknięty albo usunięty.")}</span>
+                </div>
+              </div>
+            )}
+          </div>
+        </section>
+      )}
     </div>
   );
 }

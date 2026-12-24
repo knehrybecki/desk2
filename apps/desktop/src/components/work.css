@@ -30,4 +30,8 @@
 .pp-list>.between+.between{border-top:1px solid var(--hairline)}
 .pp-list[data-off=true] .pp-line:not([data-on]) .grow{opacity:.42}
 .pp-page .opt-stepper .icon-btn{width:24px;height:24px}
+.pp-bar{height:4px;max-width:320px;margin:var(--space-2) 0;border-radius:var(--radius-md);background:var(--hairline-strong);overflow:hidden}
+.pp-bar i{display:block;height:100%;background:var(--accent)}
+.pp-ctl{gap:var(--space-3)}
+.pp-ctl .opt-stepper input{width:52px}
 @container options (max-width:930px){.pp-modes{grid-template-columns:1fr}}

@@ -208,6 +208,7 @@
     "allow-cpu-details",
     "allow-work-status",
     "allow-work-power",
+    "allow-work-shared-clear",
     "allow-thermal-status",
     "allow-thermal-resume",
     "allow-fans-info",
