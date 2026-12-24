@@ -70,6 +70,17 @@ describe("what waits on Start", () => {
     await show();
     expect(button("Zezwól").disabled).toBe(true);
   });
+  it("never shortens a request that can be agreed to here", async () => {
+    const view = noticeFixture("#/?notices=all");
+    const one = view.rows.find((r) => r.id === "n1")!;
+    const ask = (i: number, command: string) => ({ ...one, id: `a${i}`, request: `a${i}`, chat: `c${i}`, command });
+    set({ ...view, rows: [ask(1, "ls"), ask(2, "x ".repeat(150)), ask(3, "x".repeat(5000))] });
+    await show();
+    const fields = [...host.querySelectorAll(".st-hero, .st-item")];
+    expect(fields).toHaveLength(3);
+    expect(fields.some((f) => f.querySelector(".is-short"))).toBe(true);
+    for (const f of fields) if ([...f.querySelectorAll("button")].some((b) => b.textContent === "Zezwól")) expect(f.querySelector(".is-short")).toBeNull();
+  });
   it("shows five at once and the rest after a click", async () => {
     const view = noticeFixture("#/?notices=all");
     const one = view.rows.find((r) => r.id === "n2")!;

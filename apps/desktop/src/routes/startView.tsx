@@ -52,6 +52,9 @@ function Buttons({ list, big }: { list: NoticeButton[]; big?: boolean }) {
 
 const waited = (n: Notice, now: number, tr: Tr) => fill(tr("czeka {time}"), { time: durationText(now - n.at * 1000, tr) });
 
+/** Whether it can be agreed to right here: then nothing of it may be hidden. */
+const agrees = (list: NoticeButton[]) => list.some((b) => b.does === "allow" || b.does === "ready");
+
 /** What matters most: one request, whole, with its answers. */
 function Hero({ n, ready, now }: { n: Notice; ready: boolean; now: number }) {
   const tr = useTr();
@@ -70,7 +73,7 @@ function Hero({ n, ready, now }: { n: Notice; ready: boolean; now: number }) {
         <span className="st-state"><Mark is={bad ? "bad" : "wait"} />{bad ? fill(tr("stanęło {time}"), { time: agoText(now - n.at * 1000, tr) }) : waited(n, now, tr)}</span>
       </div>
       <p className="st-ask">{n.text}</p>
-      {n.command && <pre className="st-cmd" tabIndex={0} aria-label={tr("Treść prośby")}>{n.command}</pre>}
+      {n.command && <pre className={`st-cmd${agrees(buttons) ? "" : " is-short"}`} tabIndex={0} aria-label={tr("Treść prośby")}>{n.command}</pre>}
       {cut && <p className="st-note" role="note">{cut}</p>}
       <Buttons list={buttons.map((b) => (b.does === "open" && b.text === tr("Otwórz") ? { ...b, text: tr("Otwórz rozmowę") } : b))} big />
     </section>
@@ -82,14 +85,15 @@ function Item({ n, ready, now }: { n: Notice; ready: boolean; now: number }) {
   const buttons = useNoticeButtons(n, ready);
   const cut = useCutText(n);
   const bad = n.kind === "failed";
+  const whole = agrees(buttons);
   const who = n.agent && !n.agent.startsWith("bot-") && !n.chat.startsWith("bot:") ? `${agentName(n.agent)}, ` : "";
   return (
     <section className="st-item" aria-label={nameOf(n, tr)}>
       <Mark is={bad ? "bad" : "wait"} />
       <div className="st-grow">
         <h3>{nameOf(n, tr)} <span className="st-s">{bad ? fill(tr("stanęło {time}"), { time: agoText(now - n.at * 1000, tr) }) : who + waited(n, now, tr)}</span></h3>
-        <p className="st-dim">{n.text}</p>
-        {n.command && <pre className="st-cmd" tabIndex={0} aria-label={tr("Treść prośby")}>{n.command}</pre>}
+        <p className={`st-dim${whole ? "" : " is-short"}`}>{n.text}</p>
+        {n.command && <pre className={`st-cmd${whole ? "" : " is-short"}`}tabIndex={0} aria-label={tr("Treść prośby")}>{n.command}</pre>}
         {cut && <p className="st-note" role="note">{cut}</p>}
       </div>
       <Buttons list={buttons} />
