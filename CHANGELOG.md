@@ -5,6 +5,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+- Linux: a session paused because its disk went away always says so. With tmux 3.4 the note could be missing.
+
 ## [2.0.10] - 2026-12-24
 
 Coming from 2.0.8 or older, install it when no conversation is working: conversations go on by themselves only from the update after 2.0.9.

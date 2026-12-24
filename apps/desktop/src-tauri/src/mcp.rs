@@ -6021,7 +6021,8 @@ mod tests {
         let port = desk.bound_port().unwrap();
         desk.shutdown();
         rt.block_on(server).unwrap();
-        let _other = StdTcpListener::bind(("127.0.0.1", port)).unwrap();
+        // Another test may take the free port first: then it is the other program.
+        let _other = StdTcpListener::bind(("127.0.0.1", port)).map_err(|e| assert_eq!(e.kind(), std::io::ErrorKind::AddrInUse));
         let (desk, ..) = start_desk(&rt, tmp.path());
         assert_ne!(desk.bound_port().unwrap(), port);
         assert_eq!(desk.status().active_sessions, 0);
