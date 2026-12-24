@@ -288,8 +288,10 @@ fn is_api(support: &Path, account: Option<&str>) -> bool {
 pub(crate) fn why_ask(all: &[accounts::Account], agent: &str, account: Option<&str>, named: bool, allowed: &[&str], free: &[String]) -> Option<String> {
     // Any other agent works by a key or a provider of its own, and Desk does not know what that costs.
     if !matches!(routed(agent), "claude" | "codex" | "gemini" | "agy") {
-        // A named account is somebody's: the word of the owner was about the agent as it is set up.
-        if account.is_none() && free.iter().any(|id| id == agent) { return None; }
+        // A named account is somebody's: the word of the owner was about the agent as it is set up. Without one the
+        // default works, and a paid key there is a question all the same.
+        let paid = all.iter().any(|a| routed(&a.agent) == routed(agent) && a.is_default && a.api_provider.is_some());
+        if account.is_none() && !paid && free.iter().any(|id| id == agent) { return None; }
         return Some(tr!(format!("nie wiadomo, kto płaci za pracę agenta {agent}"), format!("it is not known who pays for the work of {agent}")));
     }
     let known = all.iter().filter(|a| routed(&a.agent) == routed(agent)).find(|a| account.map_or(a.is_default, |id| a.id == id));
@@ -593,6 +595,12 @@ mod tests {
         for (agent, account) in [("mistral-vibe", Some("klucz")), ("opencode", None), ("claude", Some("klucz")), ("claude", Some("obce"))] {
             assert!(ask(agent, account).is_some(), "{agent} {account:?}");
         }
+        // Not even a free agent, when its default account is a paid key.
+        let mut with_key = all.clone();
+        with_key.push(accounts::Account { id: "oc".into(), agent: "opencode".into(), is_default: true, ..all[2].clone() });
+        let free = ["opencode".to_string()];
+        assert_eq!(why_ask(&all, "opencode", None, true, &[], &free), None);
+        assert!(why_ask(&with_key, "opencode", None, true, &[], &free).is_some());
         let mut all = all.clone();
         (all[0].is_default, all[2].is_default) = (false, true);
         assert!(why_ask(&all, "claude", None, false, &[], &[]).is_some());
