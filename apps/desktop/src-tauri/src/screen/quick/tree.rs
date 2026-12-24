@@ -20,6 +20,8 @@ use std::{
 };
 
 const NODES: usize = 6000;
+/// kAXErrorInvalidUIElement: the element is no longer there.
+const GONE: i32 = -25202;
 /// A longer text is only counted.
 const LONG: i64 = 200_000;
 
@@ -104,7 +106,9 @@ pub fn read(app: &Node, most: Duration) -> Tree {
         tree.view.windows.push(Window { key: window.key(), title: window.text("AXTitle"), modal });
         tree.windows.push(Held(window.clone()));
         let window_index = tree.windows.len() - 1;
-        for node in window.list("AXChildren") {
+        let children = window.read("AXChildren");
+        tree.view.complete &= children.is_ok();
+        for node in children.ok().flatten().as_ref().map(Node::all).unwrap_or_default() {
             queue.push_back(Next { node, window: window_index, parent: None, clip, web: false });
         }
     }
@@ -118,9 +122,15 @@ pub fn read(app: &Node, most: Duration) -> Tree {
             break;
         }
         let node = node.answer_within(0.3);
-        let Some(attrs) = node.attributes(&keys) else {
-            // It has gone meanwhile, or the application does not answer.
-            continue;
+        let attrs = match node.try_attributes(&keys) {
+            Ok(attrs) => attrs,
+            // It has gone meanwhile.
+            Err(GONE) => continue,
+            // The application did not answer: what is in there was not read.
+            Err(_) => {
+                tree.view.complete = false;
+                continue;
+            }
         };
         let get = |i: isize| attrs.get(i);
         let text = |i| get(i).as_deref().and_then(string).unwrap_or_default();
@@ -175,6 +185,10 @@ pub fn read(app: &Node, most: Duration) -> Tree {
             }
             if names.is_empty() {
                 names.extend([text(4)].into_iter().filter(|n| !n.is_empty()));
+            }
+            // What a person reads and could not be read now: the view is not what they see.
+            if !secure && (field || role == "AXStaticText") && node.read("AXValue").is_err() {
+                tree.view.complete = false;
             }
             let value = if secure {
                 Value::None

@@ -405,17 +405,31 @@ pub const SURE: Duration = Duration::from_secs(30);
 pub struct Asked {
     pub window: u64,
     pub title: String,
-    /// Of this window, and of every sheet and dialog that waits for an answer.
+    /// What can be read and what is filled in or chosen, in this window and in every sheet and dialog that waits
+    /// for an answer. Buttons and links are left out: many come and go under the pointer.
     pub texts: Vec<String>,
+}
+
+fn read_in(view: &View, window: usize) -> impl Iterator<Item = String> {
+    view.things.iter().filter(move |t| t.window == window).filter_map(|t| {
+        let name = t.names.first().map_or("", String::as_str);
+        match &t.value {
+            // The hash, so that what stands in a field is not copied around.
+            Value::Field { hash, len } => Some(format!("{name}={hash}:{len}")),
+            Value::State(state) => Some(format!("{name}={state}")),
+            Value::Text(text) => Some(format!("{name}={text}")),
+            _ => matches!(t.role.as_str(), "AXStaticText" | "AXHeading" | "AXImage").then(|| name.to_string()),
+        }
+    })
 }
 
 /// None when not everything was read: nobody can say what was there.
 pub fn asked(view: &View, window: usize) -> Option<Asked> {
     view.complete.then(|| {
-        let mut texts: Vec<String> = view.texts_of(window).map(Into::into).collect();
+        let mut texts: Vec<String> = read_in(view, window).collect();
         for (i, other) in view.windows.iter().enumerate().filter(|(i, other)| *i != window && other.modal) {
             texts.push(other.title.clone());
-            texts.extend(view.texts_of(i).map(String::from));
+            texts.extend(read_in(view, i));
         }
         Asked { window: view.windows[window].key, title: view.windows[window].title.clone(), texts }
     })
@@ -786,6 +800,18 @@ mod tests {
         sheet.windows.push(Window { key: 3, title: String::new(), modal: true });
         sheet.things.push(Thing { window: 1, ..said("Usunąć wszystko?") });
         assert_eq!(after(&sheet, 5), Still::Changed);
+        // What is filled in or chosen is what the question was about too.
+        let filled = |value: Value| {
+            let mut v = shown("Zapisać?");
+            v.things.push(Thing { value, ..thing(4, "AXTextField", "Do") });
+            asked(&v, 0)
+        };
+        assert_eq!(still(filled(typed(4)).as_ref(), filled(typed(9)).as_ref(), Duration::ZERO), Still::Changed);
+        assert_eq!(still(filled(Value::State(0)).as_ref(), filled(Value::State(1)).as_ref(), Duration::ZERO), Still::Changed);
+        // A button that shows itself under the pointer changes nothing.
+        let mut hover = shown("Zapisać?");
+        hover.things.push(thing(5, "AXButton", "Więcej"));
+        assert_eq!(after(&hover, 5), Still::Yes);
 
         assert_eq!(after(&shown("Zapisać?"), 30), Still::Yes);
         assert_eq!(after(&shown("Zapisać?"), 31), Still::Late);

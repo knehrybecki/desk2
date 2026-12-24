@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ScreenCapture } from "@desk2/protocol";
-import { LiveBlocked, LiveSession, type LiveDeps, type LiveOptions, type LiveTarget } from "./liveSession";
+import { LiveBlocked, LiveSession, type LiveDeps, type LiveOptions, type LiveRisk, type LiveTarget } from "./liveSession";
 import type { LiveAction, LiveHistoryEntry } from "./screenLive";
 
 const shot: ScreenCapture = { path: "/tmp/live-1.png", width: 1000, height: 500, screenWidth: 2000, screenHeight: 1000, pngBase64: "" };
@@ -454,6 +454,21 @@ describe("LiveSession", () => {
     // The new question is about what is there now, and a yes in time to it is enough.
     t.session.allow();
     await until(() => t.executed.length === 1);
+    t.session.stop();
+  });
+
+  it("does not act on a yes to an ordinary step that has turned risky meanwhile", async () => {
+    let now: LiveRisk | null = null;
+    const t = setup([reply([click()]), reply([click()]), reply([], true, "Gotowe")], { risk: async () => now });
+    await t.session.start(opts);
+    t.session.say("zrób to");
+    await until(() => t.session.getState().consent !== null);
+    expect(t.session.getState().consent?.risk).toBeNull();
+    now = { kind: "delete", label: "OK", about: "", seen: "okno 2" };
+    t.session.allow();
+    await until(() => t.prompts.length === 2 && t.session.getState().consent !== null);
+    expect(t.executed).toEqual([]);
+    expect(t.session.getState().consent?.risk?.kind).toBe("delete");
     t.session.stop();
   });
 

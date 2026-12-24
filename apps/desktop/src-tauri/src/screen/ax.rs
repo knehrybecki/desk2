@@ -127,6 +127,10 @@ impl Node {
         }
     }
     pub(super) fn attributes(&self, keys: &CFArray<CFString>) -> Option<CFArray<CFType>> {
+        self.try_attributes(keys).ok()
+    }
+    /// The same with the error code, for whoever must know that something was not read.
+    pub(super) fn try_attributes(&self, keys: &CFArray<CFString>) -> Result<CFArray<CFType>, i32> {
         let mut out = ptr::null();
         // Copy returns a retained array of CF objects, including AX errors for missing attributes.
         unsafe {
@@ -136,7 +140,7 @@ impl Node {
                 0,
                 &mut out,
             );
-            (code == 0 && !out.is_null()).then(|| CFArray::wrap_under_create_rule(out))
+            if code == 0 && !out.is_null() { Ok(CFArray::wrap_under_create_rule(out)) } else { Err(code) }
         }
     }
 

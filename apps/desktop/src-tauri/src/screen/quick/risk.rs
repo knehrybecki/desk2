@@ -33,10 +33,14 @@ pub struct Risk {
 }
 
 /// What stands in the window that is asked about, in short. Empty when it was not all read: a yes cannot be checked
-/// then. "blind" when the application shows no window at all, so only the window's number can be compared.
+/// then. "blind" when the application answers that it has no window, so only the window's number can be compared.
 fn mark(pid: i32, window: Option<&Node>) -> String {
-    let Some(window) = window else { return "blind".into() };
     let Some(app) = app_of(pid) else { return String::new() };
+    let Some(window) = window else {
+        // A read that failed proves nothing.
+        let none = app.read("AXWindows").is_ok_and(|list| list.as_ref().map(Node::all).unwrap_or_default().is_empty());
+        return if none { "blind".into() } else { String::new() };
+    };
     let view = tree::read(&app, Duration::from_millis(1500)).view;
     let at = view.windows.iter().position(|w| w.key == window.key());
     let Some(asked) = at.and_then(|i| judge::asked(&view, i)) else { return String::new() };
@@ -136,7 +140,8 @@ pub fn click(pid: i32, (x, y): (f64, f64)) -> Option<Risk> {
         if names.is_empty() && press {
             names = written_in(&node, 40).0;
         }
-        window = window.or_else(|| node.node("AXWindow"));
+        // A window has no window of its own: a canvas gives nothing else under the pointer.
+        window = window.or_else(|| node.node("AXWindow")).or_else(|| (role == "AXWindow").then(|| node.clone()));
         next = node.node("AXParent").filter(|_| !matches!(role.as_str(), "AXWindow" | "AXApplication"));
         chain.push(Under { role, names, press });
     }

@@ -180,7 +180,7 @@ const SURE_MS = 30_000;
 function spoiled(asked: LiveRisk, now: LiveRisk | null, waited: number): string | null {
   if (!asked.seen) return "Desk nie widzi całego okna, więc nie wykona tego po zgodzie. Nie ponawiaj: poproś użytkownika, żeby zrobił to sam.";
   if (waited > SURE_MS) return "Od pytania o zgodę minęło za dużo czasu. Nic nie wykonano. Wykonuję nowy zrzut ekranu.";
-  if (now?.seen !== asked.seen || now.kind !== asked.kind || now.label !== asked.label) {
+  if (now?.seen !== asked.seen || now.kind !== asked.kind || now.label !== asked.label || now.about !== asked.about) {
     return "Okno zmieniło się od pytania o zgodę. Nic nie wykonano. Wykonuję nowy zrzut ekranu.";
   }
   return null;
@@ -674,15 +674,18 @@ export class LiveSession {
               needRecapture = true;
               break;
             }
-            // The question was about the window with its texts, and was answered at some time.
-            if (risk) {
-              const now = await this.deps.risk!(action, shot).catch(() => null);
+            // The question was about the window as it was, and was answered at some time. What looked ordinary then
+            // may be risky now.
+            if (asked && this.deps.risk) {
+              const now = await this.deps.risk(action, shot).catch((): LiveRisk => ({ kind: "unnamed", label: "", about: "" }));
               if (!this.alive(id)) return;
               if (!this.current(id, epoch)) {
                 interrupted = true;
                 break;
               }
-              const why = spoiled(risk, now, this.deps.now() - askedAt);
+              const why = risk
+                ? spoiled(risk, now, this.deps.now() - askedAt)
+                : now && "Po zgodzie ten krok okazał się ryzykowny. Nic nie wykonano. Wykonuję nowy zrzut ekranu.";
               if (why) {
                 notes.push(why);
                 needRecapture = true;
