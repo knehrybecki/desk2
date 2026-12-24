@@ -13,6 +13,9 @@ const repo = "https://github.com/knehrybecki/desk2";
 /** Where people join the iPhone test: the public link of TestFlight. While it is empty, the page says that it opens soon. */
 const testflight = "";
 if (testflight && !/^https:\/\/testflight\.apple\.com\/join\/\w+$/.test(testflight)) throw new Error(`Not a public TestFlight link: ${testflight}`);
+/** Where people ask to join the Android test: the owner's Google Form. While it is empty, the page does not mention the test. */
+const androidTest = "";
+if (androidTest && !/^https:\/\/(docs\.google\.com\/forms\/|forms\.gle\/)\S+$/.test(androidTest)) throw new Error(`Not a Google Form link: ${androidTest}`);
 /** Today's files, shown until GitHub answers the visitor, or when it does not. */
 const files = pick(JSON.parse(execFileSync("gh", ["api", RELEASES], { encoding: "utf8", maxBuffer: 1 << 26 })));
 const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
@@ -24,6 +27,10 @@ const action = (system, t) =>
   system !== "ios" ? `<a href="${repo}/releases">${t.download}</a>`
   : testflight ? `<a href="${testflight}">${t.join}</a>`
   : `<span class="soon">${t.joinSoon}</span>`;
+/** The form and what happens after it: under the big button on an Android phone, and in the Android row of the list. */
+const android = (t, box, link) => androidTest
+  ? `<div ${box}><a ${link}href="${esc(androidTest)}" target="_blank" rel="noopener">${t.test}</a><span class="note">${t.testNote}</span></div>`
+  : "";
 
 /** The quick tour of the film: what the window shows (one per caption), and what the camera and the phone beside it show. */
 const desktop = (t) => `<i class="w a"></i><i class="w b"></i><i class="w c"></i><b class="ok">${t.approve}</b>`;
@@ -90,7 +97,7 @@ const page = (lang, t) => `<!doctype html>
     <img class="logo" src="/assets/logo.png" width="256" height="256" alt="">
     <h1>${t.name}</h1>
     <p class="lead">${t.lead}</p>
-    <a class="get" id="get" href="${repo}/releases">${t.get}</a>
+    <a class="get" id="get" href="${repo}/releases">${t.get}</a>${android(t, `class="test" id="test" hidden`, `class="get alt" `)}
     <p class="more"><a id="all" href="${repo}/releases">${t.all}</a></p>
     <p class="note" id="note">${t.note}</p>
   </div>
@@ -101,7 +108,7 @@ const page = (lang, t) => `<!doctype html>
   <header><h2 id="files-title">${t.all}</h2><form method="dialog"><button aria-label="${t.close}">×</button></form></header>
   <p id="version" role="status"></p>
   <ul>
-${Object.entries(t.systems).map(([k, [name, note]]) => `    <li data-system="${k}"><div><b>${name}</b><span>${note}</span></div>${action(k, t)}</li>`).join("\n")}
+${Object.entries(t.systems).map(([k, [name, note]]) => `    <li data-system="${k}"><div><b>${name}</b><span>${note}</span></div>${action(k, t)}${k === "android" ? android(t, `class="test"`, "") : ""}</li>`).join("\n")}
   </ul>
 </dialog>
 </body>
@@ -113,4 +120,4 @@ fs.cpSync(path.join(here, "assets"), path.join(dist, "assets"), { recursive: tru
 for (const f of ["style.css", "app.js", "releases.mjs", "film.js", "_headers"]) fs.copyFileSync(path.join(here, f), path.join(dist, f));
 fs.writeFileSync(path.join(dist, "index.html"), page("pl", strings.pl));
 fs.writeFileSync(path.join(dist, "en", "index.html"), page("en", strings.en));
-console.log("Built", path.relative(process.cwd(), dist) || dist, "with", Object.keys(files.found).join(", ") || "no files", testflight ? "and TestFlight" : "and no TestFlight link");
+console.log("Built", path.relative(process.cwd(), dist) || dist, "with", Object.keys(files.found).join(", ") || "no files", testflight ? "and TestFlight" : "and no TestFlight link", androidTest ? "and the Android test form" : "and no Android test form");

@@ -33,7 +33,8 @@ function show({ version, found }) {
       item.className = "soon";
       item.textContent = text.soon;
     }
-    row.lastElementChild.replaceWith(item);
+    // Right after the name: the Android row can have the test form below.
+    row.children[1].replaceWith(item);
   }
   $("#version").textContent = version ? text.version.replace("{v}", version) : "";
   if (mine && mine !== "ios") offer(found[mine]?.url);
@@ -44,6 +45,9 @@ if (mine === "ios") {
   offer($("[data-system=ios] a")?.href);
   $("#note").textContent = text.iosNote;
 }
+
+// The page has it only when it was built with the form.
+if (mine === "android") $("#test")?.removeAttribute("hidden");
 
 $("#all").addEventListener("click", (e) => {
   e.preventDefault();
