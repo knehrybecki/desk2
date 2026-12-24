@@ -51,10 +51,12 @@ export function buildAnswers(questions: Question[], picks: Record<string, string
 const OUTWARD = /(^|[^\p{L}])(opublik|publik|wyśl|wysył|wysła|wydać|wydaj|wypuś|wypchn|oświadc|usu[nń]|usuw|skasow|wykasow|zapłac|płac|kupi|kupuj|publish|send|submit|releas|deploy|push|declar|delet|remov|drop |pay|buy|purchas)/iu;
 
 /** A yes to this has to be deliberate: it goes outside or cannot be taken back. */
-export const isConsent = (q: Question): boolean => /^(zgoda|consent)$/i.test(q.header.trim()) || OUTWARD.test(q.question);
+export const isConsent = (q: Question): boolean =>
+  /^(zgoda|consent)$/i.test(q.header.trim()) || [q.question, ...q.options, ...q.details].some((text) => OUTWARD.test(text));
 
 const REFUSAL = /^(nie( teraz)?|no|not now|anuluj|cancel|wstrzymaj|poczekaj|później|later)\s*([,.:;(–-].*)?$/i;
-export const isRefusal = (option: string): boolean => REFUSAL.test(option.trim());
+/** "Nie, opublikuj od razu" starts like a no and is none. */
+export const isRefusal = (option: string): boolean => REFUSAL.test(option.trim()) && !OUTWARD.test(option);
 
 const RECOMMENDED = /\s*\((recommended|zalecane|polecane)\)\s*$/i;
 /** The name to show for an option, and whether the agent recommends it. The answer keeps the name the agent gave. */

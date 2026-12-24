@@ -52,6 +52,23 @@ describe("questions of an agent", () => {
   });
 });
 
+describe("consent gate", () => {
+  const ask = (question: string, options: string[], details: string[] = []) => ({ question, header: "", options, details, multi: false });
+
+  it("reads the options and what is said about them, not only the question", () => {
+    expect(isConsent(ask("Co dalej?", ["Wyślij do klientów", "Nie teraz"]))).toBe(true);
+    expect(isConsent(ask("Co dalej?", ["Tak", "Nie"], ["Usunie stare kopie", ""]))).toBe(true);
+    expect(isConsent(ask("Który układ?", ["Tabela", "Lista"], ["Więcej kolumn", ""]))).toBe(false);
+  });
+
+  it("is not a refusal when the rest of the label says to do it", () => {
+    expect(isRefusal("Nie, opublikuj od razu")).toBe(false);
+    expect(isRefusal("Nie czekaj: wyślij")).toBe(false);
+    expect(isRefusal("Nie teraz (Zalecane)")).toBe(true);
+    expect(isRefusal("Nie, poczekaj")).toBe(true);
+  });
+});
+
 describe("long approval detail", () => {
   it("is cut when over 400 characters or 6 lines, never for a short command", () => {
     expect(detailTooLong("ls -la")).toBe(false);
