@@ -2,7 +2,7 @@
 //! asked about, and what a step has visibly changed. Works on a picture of the
 //! controls (`View`), so it needs neither macOS nor a window.
 use crate::screen::frame::Rect;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
@@ -255,43 +255,184 @@ pub fn tabs(view: &View) -> Option<Vec<usize>> {
     (fit.len() == 1).then(|| fit.remove(0).1)
 }
 
-/// The beginnings of words for what cannot be taken back, or gives something away.
-const RISKY: &[&str] = &[
-    // Sending.
-    "wysl", "wysyl", "opublik", "publik", "udostep", "send", "publish", "share", "submit", "tweet", "zglos",
-    // Buying.
-    "kup", "zaplac", "zaplat", "plac", "zamow", "zamaw", "przelej", "przelew", "subskryb", "buy", "pay", "purchas",
-    "checkout", "order", "subscri", "transfer", "donat",
-    // Deleting.
-    "usun", "usuw", "skasuj", "kasuj", "wyczysc", "oproznij", "odrzuc", "zresetuj", "resetuj", "wymaz", "delet",
-    "remov", "eras", "discard", "trash", "clear", "empty", "reset", "zastap", "nadpisz", "replac", "overwrit",
-    // Installing.
-    "instal", "zainstal", "odinstal", "uninstal", "aktualiz", "zaktualiz", "uaktualn", "updat", "upgrad",
-    // Giving consent.
-    "zezw", "pozwol", "akcept", "zaakcept", "zatwierdz", "potwierdz", "zgadzam", "zgod", "zgadz", "autoryz", "upowazn",
-    "allow", "accept", "approv", "agree", "grant", "authori", "confirm", "consent", "permit",
-    "wyloguj",
+/// Why Desk asks first, whatever the person has chosen for ordinary steps.
+#[derive(Serialize, Clone, Copy, Debug, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Send,
+    Publish,
+    Buy,
+    Delete,
+    /// Installing, giving consent, signing out.
+    Other,
+    /// Nobody can tell what it does.
+    Unnamed,
+}
+
+/// The beginnings of words, in Polish and in English.
+const STARTS: &[(Kind, &[&str])] = &[
+    (Kind::Send, &["wysl", "wysyl", "przeslij", "przesyl", "udostep", "zglos", "send", "share", "submit", "tweet"]),
+    (Kind::Publish, &["opublik", "publik", "publish"]),
+    (
+        Kind::Buy,
+        &[
+            "kup", "zaplac", "zaplat", "oplac", "plac", "zamow", "zamaw", "przelej", "przelew", "subskryb", "buy", "pay", "purchas",
+            "checkout", "order", "subscri", "transfer", "donat",
+        ],
+    ),
+    (
+        Kind::Delete,
+        &[
+            "usun", "usuw", "skasuj", "skasow", "kasuj", "kasow", "wyczysc", "oprozni", "odrzuc", "zresetuj", "zresetow",
+            "resetuj", "resetow", "wymaz", "delet", "remov",
+            "eras", "discard", "trash", "clear", "empty", "reset", "zastap", "nadpisz", "replac", "overwrit",
+        ],
+    ),
+    (
+        Kind::Other,
+        &[
+            "instal", "zainstal", "odinstal", "uninstal", "aktualiz", "zaktualiz", "uaktualn", "updat", "upgrad", "zezw", "pozwol",
+            "akcept", "zaakcept", "zatwierdz", "potwierdz", "zgadzam", "zgod", "zgadz", "autoryz", "upowazn", "allow", "accept",
+            "approv", "agree", "grant", "authori", "confirm", "consent", "permit", "wyloguj",
+        ],
+    ),
 ];
-const RISKY_WORDS: &[&str] = &["post", "sign out", "log out", "nie zapisuj", "don t save", "bez zapisywania", "do kosza"];
+const WORDS: &[(Kind, &str)] = &[
+    (Kind::Publish, "post"),
+    (Kind::Delete, "nie zapisuj"),
+    (Kind::Delete, "don t save"),
+    (Kind::Delete, "bez zapisywania"),
+    (Kind::Delete, "do kosza"),
+    (Kind::Other, "sign out"),
+    (Kind::Other, "log out"),
+];
 /// Says yes to whatever stands above it.
 const PLAIN_YES: &[&str] =
     &["ok", "okej", "tak", "yes", "dalej", "next", "kontynuuj", "continue", "gotowe", "done", "zakoncz", "finish", "wykonaj", "proceed"];
 
-pub fn risky_words(text: &str) -> bool {
+pub fn words_risk(text: &str) -> Option<Kind> {
     let text = norm(text);
-    text.split(' ').any(|word| RISKY.iter().any(|start| word.starts_with(start)))
-        || RISKY_WORDS.iter().any(|words| format!(" {text} ").contains(&format!(" {words} ")))
+    let spaced = format!(" {text} ");
+    WORDS
+        .iter()
+        .find(|(_, words)| spaced.contains(&format!(" {words} ")))
+        .map(|(kind, _)| *kind)
+        .or_else(|| {
+            text.split(' ')
+                .find_map(|word| STARTS.iter().find(|(_, starts)| starts.iter().any(|start| word.starts_with(start))).map(|(kind, _)| *kind))
+        })
 }
 
-/// Desk asks before this, whatever the person has chosen for ordinary steps.
-pub fn risky(view: &View, target: usize) -> bool {
+fn any_risk<'a>(texts: impl IntoIterator<Item = &'a str>) -> Option<Kind> {
+    texts.into_iter().find_map(words_risk)
+}
+
+fn plain_yes(names: &[String]) -> bool {
+    names.iter().any(|name| PLAIN_YES.contains(&norm(name).as_str()))
+}
+
+/// A control by name or number: why Desk asks before it presses this one.
+pub fn risky(view: &View, target: usize) -> Option<Kind> {
     let thing = &view.things[target];
     if is_field(thing) {
-        return false;
+        return None;
     }
-    thing.names.iter().any(|name| risky_words(name))
-        || (thing.names.iter().any(|name| PLAIN_YES.contains(&norm(name).as_str()))
-            && (view.texts_of(thing.window).any(risky_words) || risky_words(&view.windows[thing.window].title)))
+    any_risk(thing.names.iter().map(String::as_str))
+        .or_else(|| {
+            plain_yes(&thing.names)
+                .then(|| any_risk(view.texts_of(thing.window).chain([view.windows[thing.window].title.as_str()])))
+                .flatten()
+        })
+        .or_else(|| thing.names.iter().all(|name| norm(name).is_empty()).then_some(Kind::Unnamed))
+}
+
+/// One element of those that lie under the pointer.
+#[derive(Debug, Default)]
+pub struct Under {
+    pub role: String,
+    pub names: Vec<String>,
+    /// It takes a press.
+    pub press: bool,
+}
+
+/// A click of an agent at a place. `chain`: what is there, the deepest first; `around`: the texts of its window.
+pub fn risk_under(chain: &[Under], around: &[String]) -> Option<Kind> {
+    let words = |under: &Under| any_risk(under.names.iter().map(String::as_str));
+    let named = |under: &Under| under.names.iter().any(|name| !norm(name).is_empty());
+    for under in chain {
+        let role = under.role.as_str();
+        if FIELDS.contains(&role) {
+            return None;
+        }
+        if PRESSED.contains(&role) || (under.press && !matches!(role, "AXStaticText" | "AXImage" | "AXWindow" | "AXApplication")) {
+            return words(under)
+                .or_else(|| plain_yes(&under.names).then(|| any_risk(around.iter().map(String::as_str))).flatten())
+                .or_else(|| (!named(under)).then_some(Kind::Unnamed));
+        }
+    }
+    // A row of a list: the click chooses it.
+    if chain.iter().any(|under| matches!(under.role.as_str(), "AXRow" | "AXCell")) {
+        return chain.iter().find_map(words);
+    }
+    match chain.first() {
+        Some(under) if matches!(under.role.as_str(), "AXStaticText" | "AXHeading") => words(under),
+        Some(under) if matches!(under.role.as_str(), "AXImage" | "AXGroup") && named(under) => words(under),
+        _ => Some(Kind::Unnamed),
+    }
+}
+
+/// Where the keys go, and what Return would press.
+#[derive(Debug, Default)]
+pub struct Focused {
+    pub field: bool,
+    /// Of what has the keyboard.
+    pub names: Vec<String>,
+    pub press: bool,
+    /// Of the button that Return presses in this window.
+    pub default_button: Vec<String>,
+}
+
+/// A field whose Return sends what is in it.
+const COMPOSER: &[&str] = &["wiadomo", "message", "napisz", "odpowi", "reply", "komentarz", "comment", "czat", "chat"];
+
+/// A key of an agent. `key`: its name without the modifiers, lowercase.
+pub fn risk_key(key: &str, cmd: bool, shift: bool, focused: Option<&Focused>) -> Option<Kind> {
+    let enter = matches!(key, "return" | "enter");
+    let erase = matches!(key, "backspace" | "delete");
+    if cmd {
+        return if erase {
+            Some(Kind::Delete)
+        } else if enter || (shift && key == "d") {
+            Some(Kind::Send)
+        } else {
+            None
+        };
+    }
+    if erase {
+        return (!focused.is_some_and(|f| f.field)).then_some(Kind::Delete);
+    }
+    if !enter && key != "space" {
+        return None;
+    }
+    let Some(focused) = focused else { return enter.then_some(Kind::Unnamed) };
+    if focused.press {
+        return any_risk(focused.names.iter().map(String::as_str))
+            .or_else(|| focused.names.iter().all(|name| norm(name).is_empty()).then_some(Kind::Unnamed));
+    }
+    if !enter {
+        return None;
+    }
+    let composer = focused.field && focused.names.iter().any(|name| COMPOSER.iter().any(|start| norm(name).contains(start)));
+    if composer { Some(Kind::Send) } else { any_risk(focused.default_button.iter().map(String::as_str)) }
+}
+
+/// A text of an agent: a new line in it presses Return.
+pub fn risk_text(text: &str, focused: Option<&Focused>) -> Option<Kind> {
+    if !text.contains(['\n', '\r']) {
+        return None;
+    }
+    // After a tab nobody knows where the new line lands.
+    if text.contains('\t') { Some(Kind::Send) } else { risk_key("return", false, false, focused) }
 }
 
 /// What is different after a step.
@@ -563,18 +704,69 @@ mod tests {
 
     #[test]
     fn what_cannot_be_taken_back_is_asked_about() {
-        for name in [
-            "Wyślij", "Opublikuj post", "Udostępnij…", "Kup teraz", "Zapłać 20 zł", "Zamawiam z obowiązkiem zapłaty", "Usuń", "Opróżnij kosz",
-            "Zainstaluj", "Zaktualizuj", "Zezwól", "Akceptuję regulamin", "Zgadzam się", "Send", "Post", "Submit order", "Pay now", "Delete all", "Install",
-            "Allow once", "Accept all", "Don’t Save", "Nie zapisuj", "Potwierdź",
+        let asked = |name: &str| risky(&view(vec![thing(1, "AXButton", name)]), 0);
+        for (kind, names) in [
+            (Kind::Send, &["Wyślij", "Udostępnij…", "Send", "Submit", "Prześlij plik"][..]),
+            (Kind::Publish, &["Opublikuj", "Opublikuj post", "Post", "Publish"][..]),
+            (Kind::Buy, &["Kup teraz", "Kupuję i płacę", "Zapłać 20 zł", "Zamawiam z obowiązkiem zapłaty", "Pay now", "Place order"][..]),
+            (Kind::Delete, &["Usuń na zawsze", "Opróżnij kosz", "Delete all", "Don’t Save", "Nie zapisuj", "Przenieś do kosza"][..]),
+            (Kind::Other, &["Zainstaluj", "Zezwól", "Akceptuję regulamin", "Accept all", "Potwierdź", "Sign out"][..]),
         ] {
-            assert!(risky(&view(vec![thing(1, "AXButton", name)]), 0), "{name}");
+            for name in names {
+                assert_eq!(asked(name), Some(kind), "{name}");
+            }
         }
         for name in ["Zapisz", "Anuluj", "Szukaj", "Następna", "Pokaż więcej", "Postęp", "Open", "Settings", "OK"] {
-            assert!(!risky(&view(vec![thing(1, "AXButton", name)]), 0), "{name}");
+            assert_eq!(asked(name), None, "{name}");
         }
         let v = view(vec![thing(1, "AXStaticText", "Usunąć 3 pliki?"), thing(2, "AXButton", "OK")]);
-        assert!(risky(&v, 1), "the button says yes to the text above it");
+        assert_eq!(risky(&v, 1), Some(Kind::Delete), "the button says yes to the text above it");
+        assert_eq!(risky(&view(vec![thing(1, "AXButton", "")]), 0), Some(Kind::Unnamed));
+        assert_eq!(risky(&view(vec![thing(1, "AXTextField", "")]), 0), None, "a field is not pressed");
+    }
+
+    #[test]
+    fn a_click_of_an_agent_is_judged_by_what_lies_under_it() {
+        let under = |role: &str, name: &str, press| Under { role: role.into(), names: if name.is_empty() { vec![] } else { vec![name.into()] }, press };
+        let at = |chain: &[Under]| risk_under(chain, &[]);
+        assert_eq!(at(&[under("AXStaticText", "Wyślij", false), under("AXButton", "Wyślij", true)]), Some(Kind::Send));
+        assert_eq!(at(&[under("AXImage", "", false), under("AXButton", "", true)]), Some(Kind::Unnamed));
+        assert_eq!(at(&[under("AXGroup", "Usuń konto", true)]), Some(Kind::Delete), "a part of a page that takes a press");
+        assert_eq!(at(&[under("AXButton", "Zapisz", true)]), None);
+        assert_eq!(at(&[under("AXTextArea", "", false)]), None);
+        assert_eq!(at(&[under("AXStaticText", "Przepis na chleb", false), under("AXWebArea", "", false)]), None);
+        assert_eq!(at(&[under("AXStaticText", "faktura.pdf", false), under("AXRow", "", false)]), None);
+        for blind in [&[][..], &[under("AXGroup", "", false)], &[under("AXWindow", "Gra", false)], &[under("AXImage", "", false)]] {
+            assert_eq!(at(blind), Some(Kind::Unnamed), "{blind:?}");
+        }
+        let ok = [under("AXButton", "OK", true)];
+        assert_eq!(risk_under(&ok, &["Opróżnić kosz?".into()]), Some(Kind::Delete));
+    }
+
+    #[test]
+    fn a_key_that_sends_or_deletes_is_asked_about() {
+        let field = |name: &str| Focused { field: true, names: vec![name.into()], ..Focused::default() };
+        let message = field("Napisz wiadomość");
+        let search = field("Szukaj");
+        let list = Focused::default();
+        let dialog = Focused { default_button: vec!["Usuń".into()], ..Focused::default() };
+        let button = Focused { press: true, names: vec!["Kup".into()], ..Focused::default() };
+        let key = |k: &str, focused| risk_key(k, false, false, focused);
+        assert_eq!(key("return", Some(&message)), Some(Kind::Send));
+        assert_eq!(key("return", Some(&search)), None);
+        assert_eq!(key("return", Some(&dialog)), Some(Kind::Delete));
+        assert_eq!(key("space", Some(&button)), Some(Kind::Buy));
+        assert_eq!(key("return", None), Some(Kind::Unnamed), "nobody can tell what Return does");
+        assert_eq!(key("delete", Some(&list)), Some(Kind::Delete));
+        assert_eq!(key("delete", Some(&search)), None, "it rubs out a letter");
+        assert_eq!(key("down", None), None);
+        assert_eq!(risk_key("backspace", true, false, Some(&search)), Some(Kind::Delete));
+        assert_eq!(risk_key("return", true, false, Some(&search)), Some(Kind::Send));
+        assert_eq!(risk_key("d", true, true, None), Some(Kind::Send));
+        assert_eq!(risk_key("t", true, false, None), None);
+        assert_eq!(risk_text("dzień dobry", Some(&message)), None);
+        assert_eq!(risk_text("dzień dobry\n", Some(&message)), Some(Kind::Send));
+        assert_eq!(risk_text("a\tb\n", Some(&search)), Some(Kind::Send));
     }
 
     fn after_press(before: &View, after: &View) -> Seen {

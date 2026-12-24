@@ -99,7 +99,7 @@ pub struct Plan {
     pub intent: Intent,
     pub label: String,
     /// Desk asks about it even when it asks about nothing else.
-    pub risk: bool,
+    pub risk: Option<judge::Kind>,
     /// The middle of the control.
     pub at: Option<(f64, f64)>,
     pub window: String,
@@ -138,7 +138,7 @@ const BACK: &[&str] = &["wstecz", "back"];
 const FORWARD: &[&str] = &["do przodu", "dalej", "forward"];
 
 fn plan(intent: &Intent, label: String) -> Plan {
-    Plan { intent: intent.clone(), label, risk: false, at: None, window: String::new(), target: None, tree: None, app: None }
+    Plan { intent: intent.clone(), label, risk: None,at: None, window: String::new(), target: None, tree: None, app: None }
 }
 fn found(plan: Plan) -> Option<Found> {
     Some(Found::Plan(Box::new(plan)))
@@ -186,7 +186,7 @@ pub fn find(app: Option<&App>, intent: &Intent, speaker: &dyn Speaker) -> Option
             }
             let typed = matches!(intent, Intent::Type { .. });
             found(Plan {
-                risk: !typed && judge::risky(&tree.view, i),
+                risk: if typed { None } else { judge::risky(&tree.view, i) },
                 at: Some(middle(&thing.rect)),
                 window: tree.view.windows[thing.window].title.clone(),
                 target: Some(i),
@@ -326,6 +326,9 @@ pub fn run(plan: Plan, app: Option<&App>, speaker: &dyn Speaker, check: Check) -
             if node.secret() {
                 return gone();
             }
+            if tree.view.focused == Some(i) {
+                crate::screen::input::refuse_password(node.pid().ok_or("No application")?)?;
+            }
             let what = field_name(&name_of(&tree.view, i));
             let Some(before) = tree.text(i).map(str::to_string) else { return gone() };
             check()?;
@@ -377,7 +380,7 @@ pub fn run(plan: Plan, app: Option<&App>, speaker: &dyn Speaker, check: Check) -
                 let text = tr!(format!("Nie dało się kliknąć {label}."), format!("{label} could not be clicked."));
                 return Ok((Report::new(State::Unsure, text), vec![]));
             }
-            let steps = ways_back(app, &before, &after, Some(i), &label, plan.risk || !seen.effect);
+            let steps = ways_back(app, &before, &after, Some(i), &label, plan.risk.is_some() || !seen.effect);
             Ok((report(&seen, label), steps))
         }
     }
@@ -393,7 +396,7 @@ fn again(plan: &Plan, app: &App) -> Option<(Tree, usize)> {
     let now = &tree.view.things[i];
     let same = now.role == was.role && now.names == was.names && (now.key == was.key || now.rect == was.rect);
     // The question was about these words.
-    (same && (plan.risk || !judge::risky(&tree.view, i) || matches!(plan.intent, Intent::Type { .. }))).then_some((tree, i))
+    (same && (plan.risk.is_some() || judge::risky(&tree.view, i).is_none() || matches!(plan.intent, Intent::Type { .. }))).then_some((tree, i))
 }
 
 /// Waits for the effect and reads the window once it is there.

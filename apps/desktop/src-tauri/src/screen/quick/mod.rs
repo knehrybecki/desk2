@@ -14,6 +14,8 @@ mod apps;
 #[allow(dead_code)]
 mod run;
 #[cfg(target_os = "macos")]
+mod risk;
+#[cfg(target_os = "macos")]
 mod tree;
 #[cfg(target_os = "macos")]
 mod volume;
@@ -26,6 +28,7 @@ mod desk {
     use super::{
         apps,
         judge::Intent,
+        risk,
         run::{self, App, Found, Plan, Report, Speaker, State},
         volume::{self, Sound},
     };
@@ -121,6 +124,21 @@ mod desk {
         Ok(keep(epoch, intent, plan, front))
     }
 
+    /// Why Desk must ask before this step of an agent. An error counts as "nobody can tell".
+    pub fn risk(app: &AppHandle, act: &risk::Act) -> Result<Option<risk::Risk>, String> {
+        let epoch = begin_unlocked(app)?;
+        input::require_access()?;
+        let found = match act {
+            risk::Act::Click { x, y } => {
+                let (pid, at) = input::receiver_of(app, *x, *y)?;
+                risk::click(pid, at)
+            }
+            _ => risk::typed(apps::front().ok_or("No frontmost application")?.pid, act)?,
+        };
+        app.state::<crate::lock::Lock>().still_unlocked(epoch)?;
+        Ok(found)
+    }
+
     /// Longer than this and the person has gone away from the question.
     const WAITS: Duration = Duration::from_secs(300);
 
@@ -150,6 +168,24 @@ mod desk {
             assert_eq!(memory(7, |m| m.next), 3);
             assert!(memory(8, |m| m.plan.is_none() && m.next == 3), "ids go on, plans do not");
         }
+    }
+}
+
+/// Whether a step of an agent has to be asked about in every mode: `{ kind, label }` or null.
+#[tauri::command]
+pub async fn screen_risk(app: AppHandle, action: Json) -> Result<Json, String> {
+    #[cfg(target_os = "macos")]
+    {
+        let act = serde_json::from_value(action).map_err(|e| e.to_string())?;
+        tauri::async_runtime::spawn_blocking(move || desk::risk(&app, &act))
+            .await
+            .map_err(|e| e.to_string())?
+            .map(|risk| serde_json::json!(risk))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, action);
+        Ok(Json::Null)
     }
 }
 

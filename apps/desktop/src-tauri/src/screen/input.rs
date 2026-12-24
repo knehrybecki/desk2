@@ -13,6 +13,12 @@ use super::{
     keys, on_main,
     windows::ScreenWindow,
 };
+use core_foundation::{
+    base::{CFType, TCFType},
+    dictionary::{CFDictionary, CFDictionaryRef},
+    number::CFNumber,
+    string::CFString,
+};
 use core_graphics::{
     display::CGDisplay,
     event::{
@@ -35,6 +41,7 @@ unsafe extern "C" {
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
     fn CGEventSourceSecondsSinceLastEventType(state: i32, event_type: u32) -> f64;
+    fn CGSessionCopyCurrentDictionary() -> CFDictionaryRef;
 }
 
 pub(super) fn require_access() -> Result<(), String> {
@@ -132,6 +139,12 @@ pub(super) fn window_at(app: &AppHandle, x: f64, y: f64) -> Result<super::Front,
         window: window.name().into(),
         id: Some(window.number),
     })
+}
+
+/// The process that gets a click at this point, and the place on the desktop.
+pub(super) fn receiver_of(app: &AppHandle, x: f64, y: f64) -> Result<(i32, Point), String> {
+    let at = place(x, y)?;
+    Ok((below_bar(app, at)?.0, at))
 }
 
 /// The box of the button, link or field that a click at this point would press.
@@ -291,10 +304,30 @@ unsafe extern "C" {
     fn IsSecureEventInputEnabled() -> u8;
 }
 
-fn refuse_password(pid: i32) -> Result<(), String> {
+fn secure_input(pid: i32) -> keys::SecureInput {
     // SAFETY: takes no arguments and only reads.
-    let secure = unsafe { IsSecureEventInputEnabled() } != 0;
-    if keys::password_field(ax::focus(pid), secure) {
+    if unsafe { IsSecureEventInputEnabled() } == 0 {
+        return keys::SecureInput::Off;
+    }
+    // SAFETY: Copy returns an owned dictionary, or null outside a login session.
+    let session = unsafe { CGSessionCopyCurrentDictionary() };
+    if session.is_null() {
+        return keys::SecureInput::Here;
+    }
+    // SAFETY: a dictionary of the create rule with string keys.
+    let session: CFDictionary<CFString, CFType> = unsafe { CFDictionary::wrap_under_create_rule(session) };
+    let holder = session
+        .find(CFString::from_static_string("kCGSSessionSecureInputPID"))
+        .and_then(|v| v.downcast::<CFNumber>())
+        .and_then(|n| n.to_i32());
+    match holder {
+        Some(holder) if holder != pid => keys::SecureInput::Elsewhere,
+        _ => keys::SecureInput::Here,
+    }
+}
+
+pub(super) fn refuse_password(pid: i32) -> Result<(), String> {
+    if keys::password_field(ax::focus(pid), secure_input(pid)) {
         return Err(password_refusal());
     }
     Ok(())

@@ -19,6 +19,7 @@ use std::{
 unsafe extern "C" {
     fn AXUIElementCreateApplication(pid: i32) -> CFTypeRef;
     fn AXUIElementGetTypeID() -> CFTypeID;
+    fn AXUIElementGetPid(element: CFTypeRef, pid: *mut i32) -> i32;
     fn AXUIElementSetMessagingTimeout(element: CFTypeRef, seconds: f32) -> i32;
     fn AXUIElementCopyElementAtPosition(
         application: CFTypeRef,
@@ -87,7 +88,7 @@ impl Node {
         self
     }
     /// What this application has at a point of the desktop.
-    fn at(&self, x: f64, y: f64) -> Option<Self> {
+    pub(super) fn at(&self, x: f64, y: f64) -> Option<Self> {
         let mut out = ptr::null();
         // SAFETY: Copy returns an owned element or an error code.
         let found = unsafe {
@@ -126,6 +127,12 @@ impl Node {
         }
     }
 
+    /// The process the element belongs to.
+    pub(super) fn pid(&self) -> Option<i32> {
+        let mut pid = 0;
+        // SAFETY: a live element and room for one number.
+        (unsafe { AXUIElementGetPid(self.0.as_CFTypeRef(), &mut pid) } == 0).then_some(pid)
+    }
     pub(super) fn key(&self) -> u64 {
         // SAFETY: a live CF object.
         unsafe { core_foundation::base::CFHash(self.0.as_CFTypeRef()) as u64 }

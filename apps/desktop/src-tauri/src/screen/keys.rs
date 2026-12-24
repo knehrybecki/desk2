@@ -69,14 +69,23 @@ pub enum Focus {
     Unknown,
 }
 
-/// Desk writes nothing there. `secure_input`: macOS says that a password is
-/// being typed somewhere, which is all there is to go by when the application
-/// does not tell.
-pub fn password_field(focus: Focus, secure_input: bool) -> bool {
-    match focus {
-        Focus::Secret => true,
-        Focus::Field => false,
-        Focus::Unknown => secure_input,
+/// Who has switched on the secure keyboard of macOS, as programs do while a
+/// password is typed.
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub enum SecureInput {
+    Off,
+    /// The application that would get the keys, or nobody can tell which.
+    Here,
+    /// Another one, which may hold it without a password on the screen.
+    Elsewhere,
+}
+
+/// Desk writes nothing there.
+pub fn password_field(focus: Focus, secure: SecureInput) -> bool {
+    match (focus, secure) {
+        (Focus::Secret, _) | (_, SecureInput::Here) => true,
+        (Focus::Unknown, SecureInput::Elsewhere) => true,
+        _ => false,
     }
 }
 
@@ -120,11 +129,12 @@ mod tests {
 
     #[test]
     fn nothing_is_written_into_a_password_field() {
-        assert!(password_field(Focus::Secret, false), "the application says so");
-        assert!(password_field(Focus::Unknown, true), "only macOS knows");
-        assert!(!password_field(Focus::Field, true), "another application holds secure input");
-        assert!(!password_field(Focus::Field, false));
-        assert!(!password_field(Focus::Unknown, false));
+        assert!(password_field(Focus::Secret, SecureInput::Off), "the application says so");
+        assert!(password_field(Focus::Field, SecureInput::Here), "a password that looks like any field");
+        assert!(password_field(Focus::Unknown, SecureInput::Elsewhere), "nobody knows where the keys go");
+        assert!(!password_field(Focus::Field, SecureInput::Elsewhere), "another application holds secure input");
+        assert!(!password_field(Focus::Field, SecureInput::Off));
+        assert!(!password_field(Focus::Unknown, SecureInput::Off));
         for combo in ["a", "shift+b", "alt+a", "7", "space", "cmd+v", "cmd+shift+v"] {
             let (code, mods) = parse_combo(combo).unwrap();
             assert!(writes(code, mods), "{combo}");

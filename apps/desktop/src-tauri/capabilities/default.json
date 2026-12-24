@@ -93,6 +93,7 @@
     "allow-screen-ground-target",
     "allow-screen-quick-plan",
     "allow-screen-quick-run",
+    "allow-screen-risk",
     "allow-live-guard",
     "allow-call-pending-dismiss",
     "allow-remote-start",
