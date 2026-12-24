@@ -171,6 +171,31 @@ fn found(plan: Plan) -> Option<Found> {
     Some(Found::Plan(Box::new(plan)))
 }
 
+/// The front window with what can be pressed in it, as it was read for the numbers.
+pub struct Numbered {
+    pub tree: Tree,
+    pub items: Vec<usize>,
+    pub area: Rect,
+}
+
+/// None: the application shows no window, or nothing in it that could be pressed.
+pub fn numbered(app: &App) -> Option<Numbered> {
+    let tree = app.read();
+    let window = judge::front_window(&tree.view);
+    let area = tree.windows.get(window)?.0.rect()?;
+    let items = judge::pressable(&tree.view, window);
+    (!items.is_empty()).then_some(Numbered { tree, items, area })
+}
+
+/// The plan of a click on the control that has this number.
+pub fn chosen(numbered: Numbered, i: usize) -> Plan {
+    let tree = numbered.tree;
+    let thing = &tree.view.things[i];
+    let (risk, at, window) = (judge::risky(&tree.view, i), middle(&thing.rect), tree.view.windows[thing.window].title.clone());
+    let label = name_of(&tree.view, i);
+    Plan { risk, at: Some(at), window, target: Some(i), tree: Some(tree), ..plan(&Intent::Nth, label) }
+}
+
 /// None: an agent has to look.
 pub fn find(app: Option<&App>, intent: &Intent, speaker: &dyn Speaker) -> Option<Found> {
     match intent {
@@ -387,7 +412,7 @@ pub fn run(plan: Plan, app: Option<&App>, speaker: &dyn Speaker, check: Check) -
                 None => (Report::unsure(&what), vec![did(what, Back::Never)]),
             })
         }
-        Intent::Click { .. } | Intent::Check { .. } | Intent::Tab { .. } => {
+        Intent::Click { .. } | Intent::Check { .. } | Intent::Tab { .. } | Intent::Nth => {
             let app = app.ok_or("No application")?;
             let Some((before, i)) = again(&plan, app) else { return gone() };
             let thing = &before.view.things[i];
@@ -433,8 +458,14 @@ fn again(plan: &Plan, app: &App) -> Option<(Tree, usize)> {
     let old = plan.tree.as_ref()?;
     let was = &old.view.things[plan.target?];
     let tree = app.read();
-    // "The next tab" is another one when the person has changed it meanwhile.
-    let Choice::Do(i) = judge::choose(&tree.view, &plan.intent)? else { return None };
+    // A number meant this very control. By name: "the next tab" is another one
+    // when the person has changed it meanwhile.
+    let i = if plan.intent == Intent::Nth {
+        tree.view.things.iter().position(|t| t.key == was.key && t.rect == was.rect)?
+    } else {
+        let Choice::Do(i) = judge::choose(&tree.view, &plan.intent)? else { return None };
+        i
+    };
     let now = &tree.view.things[i];
     let same = now.role == was.role && now.names == was.names && (now.key == was.key || now.rect == was.rect);
     // The question was about these words.

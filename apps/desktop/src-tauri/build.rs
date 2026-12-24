@@ -92,6 +92,8 @@ const COMMANDS: &[&str] = &[
     "screen_ground_target",
     "screen_quick_plan",
     "screen_quick_run",
+    "screen_quick_numbers",
+    "screen_quick_pick",
     "screen_risk",
     "live_guard",
     "call_pending_dismiss",

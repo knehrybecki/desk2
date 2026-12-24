@@ -28,8 +28,27 @@ export function MarksPage() {
   }
   return (
     <div className="mk" data-gone={!marks} key={last?.turn}>
-      {last?.marks.labels.map(({ x, y, text }, i) => <Label key={i} x={x} y={y} text={text} area={last.marks.area} />)}
+      {last?.marks.labels.map(({ x, y, text, kind }, i) =>
+        kind === "number" || kind === "chosen" ? (
+          <span key={i} className="mk-number" data-chosen={kind === "chosen"} style={{ left: x, top: y }}>{text}</span>
+        ) : kind === "pointer" ? (
+          <Pointer key={i} x={x} y={y} />
+        ) : kind ? (
+          <Part key={i} x={x} y={y} text={kind === "part" ? text : ""} area={last.marks.area} />
+        ) : (
+          <Label key={i} x={x} y={y} text={text} area={last.marks.area} />
+        ))}
       {last?.marks.target && <Target {...last.marks.target} />}
+    </div>
+  );
+}
+
+/** One of the six parts of a window with very many controls; `x`, `y`: its middle. */
+function Part({ x, y, text, area }: Place & { text: string; area: Box }) {
+  const [width, height] = [area.width / 3, area.height / 2];
+  return (
+    <div className="mk-part" style={{ left: x - width / 2 + 3, top: y - height / 2 + 3, width: width - 6, height: height - 6 }}>
+      {text && <span>{text}</span>}
     </div>
   );
 }

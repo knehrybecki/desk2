@@ -52,12 +52,14 @@ export interface BarHostDeps {
   draw(marks: BarMarks | null): void;
   close(): void;
   /** Short commands without a model; without it the bar has none. */
-  quick?: Pick<QuickDeps, "plan" | "run" | "guard">;
+  quick?: Omit<QuickDeps, "mic" | "tr" | "policy">;
   /** Shows the bar without taking the keyboard from the application in front. */
   appear?(): void;
   settings(): {
     /** Control of the computer is on in Options. */
     enabled: boolean;
+    /** "Tylko podgląd": nothing is pressed or typed. */
+    preview: boolean;
     /** The microphone starts by itself and stays on between tasks. */
     listens: boolean;
     shortcut: string;
@@ -102,7 +104,7 @@ export class BarHost {
   constructor(private deps: BarHostDeps) {
     if (deps.quick) {
       this.quickBar = new QuickBar(
-        { ...deps.quick, mic: deps.mic, tr: (text, vars) => deps.tr(text, vars) },
+        { ...deps.quick, mic: deps.mic, tr: (text, vars) => deps.tr(text, vars), policy: () => deps.settings() },
         {
           changed: () => this.refresh(),
           over: () => this.quickOver(),
@@ -159,8 +161,14 @@ export class BarHost {
       if (phase === "up") mic.commit();
       else mic.close();
     } else if (phase === "up") {
-      if (quick.state?.step === "listening" || quick.state?.step === "ask") quick.up();
+      const step = quick.state?.step;
+      if (step === "listening" || step === "ask" || step === "numbers") quick.up();
     } else quick.cancel();
+  }
+
+  /** The stop keys, pressed twice (live://stop). */
+  escape(): void {
+    this.quickBar?.escape();
   }
 
   /** The short command is through: the bar shows what it did before, or goes. */
@@ -172,6 +180,8 @@ export class BarHost {
   /** Something it shows may have changed outside: a setting, the language. */
   refresh(): void {
     if (!this.open) return;
+    // Control switched off: a question or numbers that wait go with it.
+    if (!this.deps.settings().enabled && this.quickBar?.state) return this.quickBar.close();
     if (!this.foreign && this.silenced) this.deps.mic.close();
     this.show();
     this.wait();
@@ -387,6 +397,7 @@ export class BarHost {
     if (now.phase === "idle" && before.phase !== "idle") this.ended(now);
     else if (before.phase === "idle" && now.phase !== "idle" && !this.own) {
       // Somebody has started a session elsewhere: what the bar was showing belongs to the one before.
+      this.quickBar?.close();
       this.fresh();
       this.again = null;
       this.deps.talk?.close();

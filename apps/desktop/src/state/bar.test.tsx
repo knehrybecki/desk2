@@ -42,6 +42,8 @@ const api = vi.hoisted(() => {
     freefallAppear: vi.fn(async () => {}),
     screenQuickPlan: vi.fn(async (): Promise<unknown> => null),
     screenQuickRun: vi.fn(async (): Promise<unknown> => ({ state: "done", text: "" })),
+    screenQuickNumbers: vi.fn(async (): Promise<unknown> => null),
+    screenQuickPick: vi.fn(async (): Promise<unknown> => null),
     onVoiceLive: listen("live"),
     voiceLiveStart: vi.fn(async (_agent: string, _dir?: string) => ({ active: "claude" })),
     voiceLiveStop: vi.fn(async () => {}),

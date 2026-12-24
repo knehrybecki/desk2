@@ -1,7 +1,7 @@
 import { isTauriRuntime } from "./runtime";
 import type { BarMarks } from "./bar";
 import type { LiveRisk } from "./liveSession";
-import type { QuickPlan, QuickReport } from "./quickBar";
+import type { QuickNumbers, QuickPlan, QuickReport } from "./quickBar";
 import type { QuickIntent } from "./quickCommands";
 import type { ChatAttachment } from "./chatStore";
 import { launchView, setAcpAgents, type TileView } from "./tileChat";
@@ -1604,6 +1604,11 @@ export const api = {
   screenQuickPlan: async (intent: QuickIntent): Promise<QuickPlan | { refused: string } | null> =>
     isTauriRuntime() ? invoke("screen_quick_plan", { intent }) : null,
   screenQuickRun: async (id: number): Promise<QuickReport> => invoke("screen_quick_run", { id }),
+  /** Numbers on the front window; with `id` and `part`, those of one of its six parts. */
+  screenQuickNumbers: async (id?: number, part?: number): Promise<QuickNumbers | { none: true; app: string } | null> =>
+    isTauriRuntime() ? invoke("screen_quick_numbers", { id, part }) : null,
+  screenQuickPick: async (id: number, n: number): Promise<QuickPlan | null> =>
+    isTauriRuntime() ? invoke("screen_quick_pick", { id, n }) : null,
   /** Registers the keys that call the bar; rejects, with the old ones still working, when they cannot be had. */
   freefallShortcut: async (keys: Record<string, string>): Promise<void> => {
     if (isTauriRuntime()) await invoke("freefall_shortcut", { keys });

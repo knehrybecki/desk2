@@ -26,13 +26,36 @@ export interface QuickReport {
   text: string;
 }
 
+/** The numbers on the front window (`screen_quick_numbers`); places from the corner of `area`. */
+export interface QuickNumbers {
+  id: number;
+  app: string;
+  area: { x: number; y: number; width: number; height: number };
+  /** The numbers are those of six parts of the window, and one of them is chosen first. */
+  parts: boolean;
+  labels: { n: number; x: number; y: number }[];
+}
+
+/** The number that was said, while its control is pressed. */
+export interface QuickChosen {
+  area: QuickNumbers["area"];
+  n: number;
+  /** Its corner and its middle. */
+  at: { x: number; y: number };
+  middle: { x: number; y: number };
+}
+
 export type QuickState =
   | { step: "listening"; heard: string }
-  | { step: "working"; text: string }
+  | { step: "working"; text: string; chosen?: QuickChosen }
   | { step: "done"; text: string; ok: boolean }
   /** `suggest`: the closest command, offered. `claude`: the words to hand over. */
-  | { step: "notice"; text: string; detail: string; suggest?: { label: string; command: QuickCommand }; claude?: string }
+  | { step: "notice"; text: string; detail: string; suggest?: { label: string; command: QuickCommand }; claude?: string; target?: { x: number; y: number } }
+  | { step: "numbers"; found: QuickNumbers; part?: number }
   | { step: "ask"; plan: QuickPlan };
+
+/** How often it is looked whether the window with the numbers is still in front. */
+const LOOK_MS = 700;
 
 export type Guard = "off" | "listening" | "working";
 
@@ -40,6 +63,13 @@ export interface QuickDeps {
   mic: LiveMic;
   plan(intent: QuickIntent): Promise<QuickPlan | { refused: string } | null>;
   run(id: number): Promise<QuickReport>;
+  /** `id`, `part`: the numbers of one part of those that are there. */
+  numbers(id?: number, part?: number): Promise<QuickNumbers | { none: true; app: string } | null>;
+  pick(id: number, n: number): Promise<QuickPlan | null>;
+  /** Which window is in front: another text means another window. */
+  window(): Promise<string>;
+  /** Read whenever something is about to be done: whether the screen may be controlled, and "Tylko podgląd". */
+  policy(): { enabled: boolean; preview: boolean };
   /** Arms the stop keys and the lock that the core asks for before it acts. */
   guard(mode: Guard): Promise<void>;
   tr(text: string, vars?: Record<string, string | number>): string;
@@ -60,6 +90,9 @@ export class QuickBar {
   /** Grows whenever something new begins: whatever still waits for an older one gives up. */
   private turn = 0;
   private words: string[] = [];
+  /** The key went down here: only then does letting it go say anything. */
+  private held = false;
+  private watch: ReturnType<typeof setInterval> | undefined;
 
   constructor(private deps: QuickDeps, private host: QuickHost) {}
 
@@ -68,13 +101,19 @@ export class QuickBar {
     return [...this.words, this.deps.mic.getState().heard].join(" ").trim();
   }
 
-  /** The key is down. A question that waits stays, and what is said now answers it. */
+  /** What is said now answers what is on the screen: a question or the numbers. */
+  private get waits(): boolean {
+    return this.state?.step === "ask" || this.state?.step === "numbers";
+  }
+
+  /** The key is down. A question or numbers that wait stay, and what is said now is about them. */
   down(): void {
-    if (this.state?.step !== "ask") {
+    if (!this.waits) {
       this.turn++;
       this.state = { step: "listening", heard: "" };
     }
     this.words = [];
+    this.held = true;
     // A recording of its own: what the bar has heard before the key is no part of the command.
     this.deps.mic.close();
     this.deps.mic.open(
@@ -86,14 +125,22 @@ export class QuickBar {
 
   /** The key is let go: the sentence still comes. */
   up(): void {
+    if (!this.held) return;
+    this.held = false;
     const { turn } = this;
     this.deps.mic.commit(() => {
-      if (turn === this.turn) void this.said(this.words.join(" ").trim());
+      if (turn !== this.turn) return;
+      // Used once: words that were heard before can never answer a later question.
+      const said = this.words.join(" ").trim();
+      this.words = [];
+      void this.said(said);
     });
   }
 
   /** Another key joined: it was a shortcut. */
   cancel(): void {
+    this.held = false;
+    this.words = [];
     this.deps.mic.close();
     if (this.state?.step === "listening") this.close();
   }
@@ -109,9 +156,17 @@ export class QuickBar {
   close(): void {
     if (!this.state) return;
     this.turn++;
-    if (this.state.step === "listening" || this.state.step === "ask") this.deps.mic.close();
+    if (this.state.step === "listening" || this.waits) this.deps.mic.close();
+    this.leave();
+    this.held = false;
+    this.words = [];
     this.state = null;
     this.host.over();
+  }
+
+  /** The stop keys, pressed twice: what waits for an answer goes away. */
+  escape(): void {
+    if (this.waits) this.close();
   }
 
   answer(allow: boolean): void {
@@ -137,8 +192,17 @@ export class QuickBar {
   }
 
   private set(state: QuickState): void {
+    if (state.step !== "numbers") this.leave();
     this.state = state;
     this.host.changed();
+  }
+
+  /** The numbers go away: nothing watches the window any more. */
+  private leave(): void {
+    if (this.watch === undefined) return;
+    clearInterval(this.watch);
+    this.watch = undefined;
+    void this.deps.guard(this.host.rest()).catch(() => {});
   }
 
   private async said(text: string): Promise<void> {
@@ -151,38 +215,113 @@ export class QuickBar {
       // Other words drop the question; a command among them is then done.
       if (answer !== "instead") return answer ? this.answer(false) : undefined;
     }
+    const command = words ? parseQuick(words) : null;
+    // Under numbers, what is neither a number nor a command leaves them there.
+    if (this.state?.step === "numbers") {
+      if (command?.kind === "number") return this.choose(this.state, command.n);
+      if (!command) return;
+    }
     // Nothing was heard: the bar goes away.
     if (!words) return this.close();
-    const command = parseQuick(words);
     if (!command) return this.unknown(words);
     await this.command(command, words);
   }
 
   private async command(command: QuickCommand, words: string): Promise<void> {
     if (command.kind === "stop") return this.close();
-    if (command.kind !== "do") return this.unknown(words);
+    if (command.kind === "numbers") return this.number(words);
+    // "kliknij 5" without numbers on the screen is a button that is called so.
+    const intent: QuickIntent | null = command.kind === "do" ? command.intent : command.click ? { kind: "click", name: String(command.n) } : null;
+    if (!intent) return this.unknown(words);
     const turn = ++this.turn;
     try {
-      const plan = await this.deps.plan(command.intent);
+      const plan = await this.deps.plan(intent);
       if (turn !== this.turn) return;
       if (!plan) return this.unknown(words);
       if ("refused" in plan) return this.refused(plan.refused);
-      if (plan.risk) return this.set({ step: "ask", plan });
-      await this.run(plan, command.intent);
+      await this.act(plan, intent);
     } catch (e) {
-      if (turn === this.turn) this.set({ step: "notice", text: String(e instanceof Error ? e.message : e), detail: "" });
+      this.failed(turn, e);
     }
   }
 
-  private async run(plan: QuickPlan, intent?: QuickIntent): Promise<void> {
+  /** A plan that is there: asked about first when it is risky, and otherwise done. */
+  private async act(plan: QuickPlan, intent?: QuickIntent, chosen?: QuickChosen): Promise<void> {
+    // "Tylko podgląd" presses nothing, so there is nothing to ask about.
+    if (plan.risk && !(plan.asks && this.deps.policy().preview)) return this.set({ step: "ask", plan });
+    await this.run(plan, intent, chosen);
+  }
+
+  private failed(turn: number, e: unknown): void {
+    if (turn === this.turn) this.set({ step: "notice", text: String(e instanceof Error ? e.message : e), detail: "" });
+  }
+
+  /** Numbers on everything that can be pressed in the front window. */
+  private async number(words: string): Promise<void> {
     const turn = ++this.turn;
     const { tr } = this.deps;
+    try {
+      const front = await this.deps.window();
+      const found = await this.deps.numbers();
+      if (turn !== this.turn) return;
+      if (!found) return this.close();
+      if ("none" in found) {
+        const detail = tr("Ten program nie podaje, co ma na ekranie. Claude może na niego spojrzeć.");
+        return this.set({ step: "notice", text: tr("Nie widzę tu przycisków"), detail, claude: words });
+      }
+      // The stop keys work while the numbers are there.
+      void this.deps.guard("listening").catch(() => {});
+      clearInterval(this.watch);
+      this.watch = setInterval(() => {
+        void this.deps.window().then((now) => {
+          if (now !== front && this.state?.step === "numbers") this.close();
+        }).catch(() => {});
+      }, LOOK_MS);
+      this.set({ step: "numbers", found });
+    } catch (e) {
+      this.failed(turn, e);
+    }
+  }
+
+  /** A number was said over the numbers: a part of the window, or a control. */
+  private async choose({ found, part }: Extract<QuickState, { step: "numbers" }>, n: number): Promise<void> {
+    const label = found.labels.find((one) => one.n === n);
+    // A number that is not there changes nothing.
+    if (!label) return;
+    const turn = ++this.turn;
+    try {
+      if (found.parts && part === undefined) {
+        const inside = await this.deps.numbers(found.id, n);
+        if (turn !== this.turn) return;
+        if (!inside || "none" in inside) return this.close();
+        return this.set({ step: "numbers", found: inside, part: n });
+      }
+      const plan = await this.deps.pick(found.id, n);
+      if (turn !== this.turn) return;
+      if (!plan) return this.set({ step: "done", ok: false, text: this.deps.tr("Ekran się zmienił. Nic nie wykonano.") });
+      const middle = { x: plan.x - found.area.x, y: plan.y - found.area.y };
+      await this.act(plan, undefined, { area: found.area, n, at: { x: label.x, y: label.y }, middle });
+    } catch (e) {
+      this.failed(turn, e);
+    }
+  }
+
+  private async run(plan: QuickPlan, intent?: QuickIntent, chosen?: QuickChosen): Promise<void> {
+    const turn = ++this.turn;
+    const { tr } = this.deps;
+    // Looked at again here: the settings may have changed while a question waited.
+    const { enabled, preview } = this.deps.policy();
+    if (!enabled) return this.close();
+    if (plan.asks && preview) {
+      const detail = tr("Zaznaczam, gdzie to jest. Tak ustawiono w „Zgody klikania”.");
+      return this.set({ step: "notice", text: tr("Tylko podgląd: nic nie zmieniam"), detail, target: { x: plan.x, y: plan.y } });
+    }
     const text = plan.asks === "click"
-      ? tr("Klikam „{x}”", { x: plan.label })
+      ? plan.label ? tr("Klikam „{x}”", { x: plan.label }) : tr("Klikam")
       : intent?.kind === "open"
         ? tr("Otwieram {x}", { x: plan.label })
         : intent ? sayQuick({ kind: "do", intent }) : plan.label;
-    this.set({ step: "working", text });
+    this.set({ step: "working", text, chosen });
     try {
       await this.deps.guard("working");
       if (turn !== this.turn) return;
@@ -191,7 +330,7 @@ export class QuickBar {
       if (report.state === "done") this.set({ step: "done", ok: true, text: report.text });
       else this.set({ step: "notice", text: report.text, detail: "" });
     } catch (e) {
-      if (turn === this.turn) this.set({ step: "notice", text: String(e instanceof Error ? e.message : e), detail: "" });
+      this.failed(turn, e);
     } finally {
       await this.deps.guard(this.host.rest()).catch(() => {});
     }

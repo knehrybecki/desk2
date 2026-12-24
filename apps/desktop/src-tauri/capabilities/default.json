@@ -94,6 +94,8 @@
     "allow-screen-quick-plan",
     "allow-screen-quick-run",
     "allow-screen-risk",
+    "allow-screen-quick-numbers",
+    "allow-screen-quick-pick",
     "allow-live-guard",
     "allow-call-pending-dismiss",
     "allow-remote-start",

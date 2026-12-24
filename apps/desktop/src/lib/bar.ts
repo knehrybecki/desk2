@@ -96,7 +96,11 @@ export function riskQuestion(
 export interface BarMarks {
   /** The part of the desktop from the agent's picture, in points. The rest is counted from its corner. */
   area: { x: number; y: number; width: number; height: number };
-  labels: { x: number; y: number; text: string }[];
+  /**
+   * `kind`: not a caption but a mark of a short command. "number" and "chosen" stand at the corner of a control,
+   * "pointer" on it, "part" in the middle of one of the six parts of the area, "frame" is that part without its number.
+   */
+  labels: { x: number; y: number; text: string; kind?: "number" | "chosen" | "pointer" | "part" | "frame" }[];
   /** The place that gets the click Desk asks about. */
   target: { x: number; y: number } | null;
 }
@@ -234,6 +238,16 @@ function quickView(q: QuickState, tr: Tr): [BarMode, Partial<BarView>] {
       }];
     case "working":
       return ["working", { listening: false, text: q.text }];
+    case "numbers":
+      return ["working", {
+        listening: false,
+        app: q.found.app,
+        text: q.part !== undefined
+          ? tr("Część {n}. Powiedz numer", { n: q.part })
+          : q.found.parts
+            ? tr("Dużo przycisków. Powiedz numer części")
+            : tr("Przytrzymaj prawy ⌘ i powiedz numer"),
+      }];
     case "done":
       return ["done", { listening: false, text: q.text, ok: q.ok }];
     case "notice":
@@ -303,11 +317,29 @@ export function barView(s: BarState, tr: Tr): BarView {
   return show(s.listening ? "listening" : "idle", { text: words, app: s.app });
 }
 
-/** Around the place of a short command that waits for a yes; the core draws the ring round the button there. */
+/**
+ * What a short command draws: the numbers, the number that was said while its control is pressed, or the place that
+ * waits for a yes, where the core draws the ring round the button.
+ */
 export function quickMarks(q: QuickState | null | undefined): BarMarks | null {
-  if (q?.step !== "ask") return null;
+  if (q?.step === "numbers") {
+    const { area, labels, parts } = q.found;
+    const kind = parts && q.part === undefined ? "part" : "number";
+    const drawn: BarMarks["labels"] = labels.map(({ n, x, y }) => ({ x, y, text: String(n), kind }));
+    if (q.part !== undefined) {
+      const column = (q.part - 1) % 3, row = Math.floor((q.part - 1) / 3);
+      drawn.unshift({ x: (area.width * (column + 0.5)) / 3, y: (area.height * (row + 0.5)) / 2, text: "", kind: "frame" });
+    }
+    return { area, labels: drawn, target: null };
+  }
+  if (q?.step === "working" && q.chosen) {
+    const { area, n, at, middle } = q.chosen;
+    return { area, labels: [{ ...at, text: String(n), kind: "chosen" }, { ...middle, text: "", kind: "pointer" }], target: null };
+  }
+  const at = q?.step === "ask" ? q.plan : q?.step === "notice" ? q.target : undefined;
+  if (!at) return null;
   const half = { width: 300, height: 200 };
-  const { x, y } = q.plan;
+  const { x, y } = at;
   return { area: { x: x - half.width, y: y - half.height, width: 2 * half.width, height: 2 * half.height }, labels: [], target: { x: half.width, y: half.height } };
 }
 

@@ -45,11 +45,11 @@ export function SystemBar() {
   const navigate = useNavigate();
   const tr = useTr();
   const { clickApproval, micMode } = useVoiceDefaults();
-  const { enabled } = computerPolicy(layout, clickApproval);
+  const { enabled, preview } = computerPolicy(layout, clickApproval);
   const shortcut = useBarKeys();
   const { lang } = usePrefs();
 
-  const now = { live, navigate, tr, settings: { enabled, listens: micMode === "live", shortcut, lang } };
+  const now = { live, navigate, tr, settings: { enabled, preview, listens: micMode === "live", shortcut, lang } };
   const latest = useRef(now);
   latest.current = now;
   const host = useRef<BarHost | null>(null);
@@ -103,7 +103,17 @@ export function SystemBar() {
       },
       close: () => void api.freefallClose().catch(ignore),
       appear: () => void api.freefallAppear().catch(ignore),
-      quick: { plan: api.screenQuickPlan, run: api.screenQuickRun, guard: api.liveGuard },
+      quick: {
+        plan: api.screenQuickPlan,
+        run: api.screenQuickRun,
+        numbers: api.screenQuickNumbers,
+        pick: api.screenQuickPick,
+        window: async () => {
+          const { app, id } = await api.screenFront();
+          return `${app} ${id}`;
+        },
+        guard: api.liveGuard,
+      },
       settings: () => latest.current.settings,
       tr: (text, vars = {}) => latest.current.tr(text).replace(/\{(\w+)\}/g, (slot, name) => String(vars[name] ?? slot)),
     });
@@ -122,6 +132,7 @@ export function SystemBar() {
     const offs = [
       api.onFreefallOrders(read),
       api.onVoiceQuick((phase) => bar.quickKey(phase)),
+      api.onLiveStop(() => bar.escape()),
       api.onVoiceLive((ev) => talk.handle(ev as { kind?: string; mode?: string; text?: string })),
       api.onVoiceSpeaking((ev) => speech.handleSpeaking(ev)),
       api.onVoiceError((ev) => speech.handleError(ev)),

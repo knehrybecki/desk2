@@ -44,6 +44,44 @@ pub enum Intent {
     Volume { level: Option<u8>, step: Option<i8>, mute: Option<bool> },
     /// Names of applications for the halves of the screen.
     Arrange { left: Option<String>, right: Option<String> },
+    /// A control chosen by its number on the screen; only the core makes it.
+    #[serde(skip)]
+    Nth,
+}
+
+/// The window the numbers go on: one that waits for an answer, else the one with the keyboard, else the front one.
+pub fn front_window(view: &View) -> usize {
+    let modal = view.windows.iter().rposition(|window| window.modal);
+    modal.or_else(|| view.focused.map(|i| view.things[i].window)).unwrap_or(0)
+}
+
+/// What gets a number in that window: everything that takes a press or words, in reading order.
+pub fn pressable(view: &View, window: usize) -> Vec<usize> {
+    let middle = |i: usize| {
+        let r = view.things[i].rect;
+        (r.x + r.w / 2., r.y + r.h / 2.)
+    };
+    let mut found: Vec<usize> = Vec::new();
+    for (i, thing) in view.things.iter().enumerate() {
+        let fits = thing.window == window && thing.enabled && thing.rect.w >= 4. && thing.rect.h >= 4.;
+        if !fits || !(is_pressed(thing) || is_field(thing)) {
+            continue;
+        }
+        // A button inside a link stands where the link does: one number is enough.
+        let (x, y) = middle(i);
+        if found.iter().all(|&other| (middle(other).0 - x).abs() > 6. || (middle(other).1 - y).abs() > 6.) {
+            found.push(i);
+        }
+    }
+    found.sort_by_key(|&i| ((middle(i).1 / 24.) as i64, middle(i).0 as i64));
+    found
+}
+
+/// Which of the six parts of a window a point lies in, counted 1 to 6, three in a row.
+pub fn part_of((x, y): (f64, f64), area: Rect) -> u8 {
+    let column = ((x - area.x) * 3. / area.w).floor().clamp(0., 2.);
+    let row = ((y - area.y) * 2. / area.h).floor().clamp(0., 1.);
+    (row * 3. + column) as u8 + 1
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -676,6 +714,30 @@ mod tests {
     }
     fn typed(len: usize) -> Value {
         Value::Field { hash: len as u64, len }
+    }
+
+    #[test]
+    fn numbers_go_on_what_can_be_pressed_in_the_front_window_in_reading_order() {
+        let at = |key, role: &str, x, y| Thing { rect: Rect { x, y, w: 40., h: 20. }, ..thing(key, role, "a") };
+        let v = view(vec![
+            at(1, "AXButton", 300., 10.),
+            at(2, "AXLink", 10., 12.),
+            at(3, "AXButton", 11., 13.),
+            at(4, "AXStaticText", 100., 10.),
+            at(5, "AXTextField", 10., 200.),
+            Thing { enabled: false, ..at(6, "AXButton", 10., 400.) },
+            Thing { window: 1, ..at(7, "AXButton", 10., 500.) },
+        ]);
+        assert_eq!(pressable(&v, 0), [1, 0, 4], "the button inside the link gets no number of its own");
+        assert_eq!(front_window(&v), 0);
+        let mut asking = v.clone();
+        asking.windows.push(Window { key: 2, title: "Usunąć?".into(), modal: true });
+        assert_eq!(front_window(&asking), 1);
+        let area = Rect { x: 100., y: 50., w: 900., h: 600. };
+        assert_eq!(part_of((101., 51.), area), 1);
+        assert_eq!(part_of((999., 51.), area), 3);
+        assert_eq!(part_of((500., 640.), area), 5);
+        assert_eq!(part_of((2000., 2000.), area), 6, "what sticks out belongs to the nearest part");
     }
 
     #[test]
