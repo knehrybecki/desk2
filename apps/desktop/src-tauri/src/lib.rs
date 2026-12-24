@@ -2860,6 +2860,12 @@ impl mcp::McpHost for DesktopMcpHost {
     fn web_chat_result(&self, requester: &str, id: &str) -> Result<serde_json::Value, String> {
         serde_json::to_value(api_bots::web_result(requester, id)?).map_err(|e| e.to_string())
     }
+    fn ask_dot(&self, requester: &str, task: &str) -> Result<serde_json::Value, String> {
+        chatgpt_dot::ask_dot_mcp(&self.app.state::<lock::Lock>(), requester, task)
+    }
+    fn dot_result(&self, requester: &str, id: &str) -> Result<serde_json::Value, String> {
+        chatgpt_dot::dot_result_mcp(&self.app.state::<lock::Lock>(), requester, id)
+    }
 
     fn list_projects(&self) -> Vec<discovery::Project> {
         let layout_path = self.app.state::<App>().layout_path.clone();
