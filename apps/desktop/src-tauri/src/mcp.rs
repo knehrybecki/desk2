@@ -210,6 +210,8 @@ impl Drop for ChatProcessSession {
 }
 
 pub const REGISTERED_AGENTS: &[&str] = &["claude", "codex", "gemini"];
+/// Agents whose account limits are told; Antigravity has no tool server of Desk's, but it has limits.
+const LIMIT_AGENTS: &[&str] = &["claude", "codex", "gemini", "agy"];
 /// Takes a tool server for one terminal session, but Desk trusts it only with artifacts.
 const OPENCODE: &str = "opencode";
 
@@ -1269,13 +1271,13 @@ pub fn tool_definitions(include_chat: bool) -> Value {
         },
         {
             "name": "account_limits",
-            "description": "Read agent account rate-limit windows from local files (read-only, no approval needed). An account whose limit has just stopped a session shows 100% until its reset. One that is not listed has an unknown limit.",
+            "description": "Read agent account rate-limit windows from local files (read-only, no approval needed). An account whose limit has just stopped a session shows 100% until its reset. One that is not listed has an unknown limit. A window with a group counts for that group of models only (Antigravity has two groups).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "agents": {
                         "type": "array",
-                        "items": { "type": "string", "enum": ["claude", "codex", "gemini"] },
+                        "items": { "type": "string", "enum": ["claude", "codex", "gemini", "agy"] },
                         "description": "Optional agent filter; defaults to all supported agents."
                     }
                 },
@@ -3064,7 +3066,7 @@ impl McpEngine {
                         .filter_map(Value::as_str)
                         .map(str::to_string)
                         .collect(),
-                    None => REGISTERED_AGENTS.iter().map(|s| (*s).to_string()).collect(),
+                    None => LIMIT_AGENTS.iter().map(|s| (*s).to_string()).collect(),
                 };
                 serde_json::to_value(self.host.account_limits(&agents)).map_err(|e| e.to_string())
             }
@@ -3088,7 +3090,7 @@ impl McpEngine {
                     .map_err(|e| e.to_string())
             }
             "desk_state" => {
-                let agents: Vec<String> = REGISTERED_AGENTS.iter().map(|s| (*s).to_string()).collect();
+                let agents: Vec<String> = LIMIT_AGENTS.iter().map(|s| (*s).to_string()).collect();
                 Ok(json!({
                     "projects": self.host.list_projects(),
                     "sessions": self.host.list_sessions(),
@@ -4698,6 +4700,7 @@ mod tests {
                         label: "5h".into(),
                         used_percent: 33.0,
                         resets_at: 999999,
+                        group: None,
                     }],
                 }]),
                 checks: Mutex::new(vec![PrCheck {

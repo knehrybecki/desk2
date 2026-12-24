@@ -1424,6 +1424,7 @@ mod tests {
                 label: "5h".into(),
                 used_percent: 96.0,
                 resets_at: now_secs() + 3600,
+                group: None,
             }],
         }];
         g.process_event(IncomingEvent::UsageSnapshot {

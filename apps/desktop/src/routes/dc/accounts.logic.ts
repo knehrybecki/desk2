@@ -1,7 +1,7 @@
 // @ts-nocheck -- logic ported from Konta.dc.html (mockup runtime contract); data and actions come from props (see routes/accounts.tsx).
 import { nativePl } from "@/i18n/native";
 import { DCLogic } from "@/dc/logic";
-import { accountWeek, fmtReset, quotaColor, switchAdvice } from "../accountsModel";
+import { accountWeek, decidingOf, fmtReset, quotaColor, switchAdvice } from "../accountsModel";
 
 // API credentials are stored by the native backend, never by the view.
 const sources = [
@@ -10,9 +10,19 @@ const sources = [
   { name: 'Gemini', avatar: 'gemini', agent: 'gemini', plan: 'Google', path: 'GEMINI_CLI_HOME', period: 'Dzisiaj' },
   { name: 'Grok API', avatar: 'grok', agent: 'opencode', provider: 'grok', plan: 'API · OpenCode', period: 'Brak danych limitu API', api: true },
   { name: 'OpenAI API', avatar: 'codex', agent: 'codex', provider: 'openai', plan: 'API · Codex', period: 'Brak danych limitu API', api: true },
-  { name: 'Anthropic API', avatar: 'claude', agent: 'claude', provider: 'anthropic', plan: 'API · Claude', period: 'Brak danych limitu API', api: true }
+  { name: 'Anthropic API', avatar: 'claude', agent: 'claude', provider: 'anthropic', plan: 'API · Claude', period: 'Brak danych limitu API', api: true },
+  // The CLI keeps one sign-in of its own: no account is added for it.
+  { name: 'Antigravity', avatar: 'antigravity', agent: 'agy', plan: 'Google', period: 'Okno 5 h', fixed: true }
 ];
+/** From this age on a card says when its numbers are from. */
+const OLD_SECONDS = 15 * 60;
 const sourceIndex = (agent, provider) => Math.max(0, sources.findIndex((x) => provider ? x.provider === provider : x.agent === agent && !x.api));
+/** "14:05" today, else "23.12 14:05". */
+function when(seconds, now) {
+  const at = new Date(seconds * 1000);
+  const time = at.toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' });
+  return at.toDateString() === new Date(now * 1000).toDateString() ? time : at.toLocaleDateString('pl-PL', { day: '2-digit', month: '2-digit' }) + ' ' + time;
+}
 function blankLogin() {
   return { source: 0, name: '', secret: '', model: '', connected: false, error: '', busy: false };
 }
@@ -44,22 +54,45 @@ export class Component extends DCLogic {
       catch (e) { toast(String(e)); }
     };
     const wideCount = [0,4,2][rows.length % 3];
+    const why = (a) => {
+      switch (a.problem) {
+        case 'signedOut': return this.tr('Konto nie jest zalogowane.');
+        case 'expired': return this.tr('Logowanie wygasło, Desk nie odczyta limitu.');
+        case 'unavailable': return this.tr('Nie udało się teraz odczytać limitu. Jeśli tak zostaje, zaloguj ponownie.');
+        case 'noReading': return this.tr('Brak odczytu. Pojawi się po pierwszej pracy w sesji; jeśli konto jest wylogowane, zaloguj.');
+        case 'notShared': return this.tr('Gemini CLI nie podaje limitu poza rozmową. Sprawdź /stats w sesji Gemini.');
+        case 'noCli': return this.tr('Nie znaleziono programu tego agenta na komputerze.');
+        case 'oldCli': return this.tr('Zaktualizuj agy: ta wersja nie podaje limitu.');
+        default: return '';
+      }
+    };
+    const groupName = (group) => group === 'Claude and GPT' ? this.tr('Claude i GPT') : group;
     const accounts = rows.map((a,i) => {
       const source = sources[sourceIndex(a.agent, a.apiProvider)];
       const current = a.isDefault;
       const wide = i < wideCount;
-      const resetAt = a.windows.length ? Math.min(...a.windows.map(w => w.resetsAt)) : 0;
-      const reset = resetAt ? fmtReset(resetAt, nowSec) : '—';
-      const windows = a.windows.length ? a.windows.map((w) => ({
-        label: w.label === '5h' ? source.period : this.tr('7 dni'), value: w.percent + '%',
-        percent: w.percent, width: w.percent + '%', color: quotaColor(w.percent)
-      })) : [{ label: source.period, value: '—', percent: 0, width: '0%', color: quotaColor(0) }];
+      const resets = a.windows.map(w => w.resetsAt).filter(at => at > nowSec);
+      const reset = resets.length ? fmtReset(Math.min(...resets), nowSec) : '';
+      const windows = a.windows.length ? a.windows.map((w) => {
+        const period = w.label === '5h' ? source.period : this.tr('7 dni');
+        return {
+          label: w.group ? groupName(w.group) + ' · ' + period : period, value: w.percent + '%',
+          title: w.resetsAt > nowSec ? this.tr('Reset za {t}', { t: fmtReset(w.resetsAt, nowSec) }) : '',
+          percent: w.percent, width: w.percent + '%', color: quotaColor(w.percent)
+        };
+      }) : [{ label: source.period, value: a.apiProvider ? '—' : this.tr('brak odczytu'), title: '', percent: 0, width: '0%', color: quotaColor(0) }];
+      const from = a.windows.length && a.checkedAt && nowSec - a.checkedAt > OLD_SECONDS ? this.tr('Stan z {when}.', { when: when(a.checkedAt, nowSec) }) : '';
+      const note = [why(a), from].filter(Boolean).join(' ');
       return {
         ...a, hasFolder: !a.apiProvider, active: current, inactive: !current, avatar: source.avatar, plan: source.plan, reset,
         classes: (wide ? 'double ' : '') + (current ? 'cyan-glow' : ''),
         menu: s.menu === a.id, menuLabel: this.tr('Opcje konta {name}', { name: a.name }),
-        resetHint: this.tr('Reset · {period} · {reset}', { period: source.period, reset }),
-        windows,
+        hasReset: !!reset, resetHint: reset ? this.tr('Najbliższy reset za {reset}', { reset }) : '',
+        windows, note, hasNote: !!note, canLogin: !!a.loginCommand,
+        login: async () => {
+          try { await actions.login(a.loginCommand); }
+          catch (e) { toast(String(e)); }
+        },
         toggleMenu: e => { e.stopPropagation(); this.setState({ menu: s.menu === a.id ? null : a.id }); },
         activate: () => select(a),
         folder: () => { this.setState({ menu: null }); actions.reveal(a.dir); toast(a.dir); },
@@ -77,9 +110,10 @@ export class Component extends DCLogic {
     while (inUse(source.name + ' #' + number)) number++;
     const exampleName = source.name + ' #' + number;
     const chartRow = active;
-    const chartWindow = chartRow?.windows.find(w => w.label === '5h');
+    const chartWindow = chartRow && decidingOf(chartRow).find(w => w.label === '5h');
     const chartReset = chartWindow ? fmtReset(chartWindow.resetsAt, nowSec) : '';
-    const week = accountWeek(this.props.history || [], active?.id, new Date());
+    const week = accountWeek(this.props.history || [], active?.id, new Date(), chartWindow?.percent);
+    const readAt = Math.max(0, ...allRows.map(a => a.checkedAt || 0));
     return {
       autoSwitch,
       toggleAutoSwitch: async () => {
@@ -95,6 +129,7 @@ export class Component extends DCLogic {
         }
       },
       search: s.search || '',
+      hasReadAt: readAt > 0, readAt: readAt ? this.tr('Odczyt {when}', { when: when(readAt, nowSec) }) : '',
       typeSearch: e => this.setState({ search: e.target.value }),
       refreshAccounts: async () => {
         try { await actions.refresh?.(); toast(this.tr('Odświeżono konta i limity.')); }
@@ -128,9 +163,9 @@ export class Component extends DCLogic {
         }
       },
       providers: sources.map((provider,i) => ({
-        name: provider.name, selected: s.source === i,
+        name: provider.name, selected: s.source === i, fixed: provider.fixed,
         pick: () => { if (i !== s.source) this.setState({ source: i, secret: '', model: '', connected: false, error: '' }); }
-      })),
+      })).filter((provider) => !provider.fixed),
       providerName: source.name, providerAvatar: source.avatar, exampleName,
       name: s.name, secret: s.secret, model: s.model, needsModel: source.provider === 'grok', busy:s.busy, error: s.error, hasError: !!s.error, connected: s.connected,
       browserLogin: !source.api && !s.connected, apiLogin: !!source.api,

@@ -32,6 +32,8 @@
 .desk-accounts .account[data-open="true"]{z-index:5}
 .desk-accounts .account h3{overflow-wrap:anywhere}
 .desk-accounts .meters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:16px 24px;align-items:end;flex:1}
+/* Four meters are two groups of two windows: one group a row, so the longer names do not wrap on a wide card. */
+.desk-accounts .meters:has(.meter:nth-child(4)){grid-template-columns:repeat(2,minmax(0,1fr))}
 .desk-accounts .meter{gap:8px}
 .desk-accounts .meter b{font:600 16px/22px var(--font-mono);letter-spacing:-.03em}
 .desk-accounts .menu{right:12px;top:50px}

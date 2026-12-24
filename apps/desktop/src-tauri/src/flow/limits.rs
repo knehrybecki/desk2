@@ -28,7 +28,7 @@ mod tests {
     const NOW: u64 = 1_800_000_000;
 
     fn window(label: &str, used: f64, resets_at: u64) -> Window {
-        Window { label: label.into(), used_percent: used, resets_at }
+        Window { label: label.into(), used_percent: used, resets_at, group: None }
     }
 
     fn limit(used: f64, resets_s: u64) -> Option<Limit> {

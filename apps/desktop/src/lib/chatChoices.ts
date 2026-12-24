@@ -1,4 +1,5 @@
 import type {AccountUsage,ChatAgent,ChatPermission,Usage} from "@desk2/protocol";
+import {decidingWindows} from "./limits";
 export interface DiscoveredModel {agent:ChatAgent;id:string;name:string;efforts:string[];program?:string}
 export interface Catalog {models:DiscoveredModel[];errors:string[];programs?:Record<string,string>}
 export interface SelectedModel {agent:ChatAgent;id:string;name:string;efforts:string[];effort:string|null;program?:string}
@@ -34,7 +35,7 @@ export function catalogRows(
        (u) => u.agent === usageAgent && (u.accountId === selectedAccount || (!selectedAccount && u.accountId.endsWith("-default"))),
      );
      if (mine && mine.windows.length > 0) {
-       const hit = mine.windows
+       const hit = decidingWindows(mine.windows)
          .filter((w) => w.usedPercent >= 99.5)
          .sort((a, b) => (a.resetsAt || Infinity) - (b.resetsAt || Infinity))[0];
        return { ...m, disabled: Boolean(hit), resetsAt: hit?.resetsAt ?? null };

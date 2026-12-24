@@ -20,6 +20,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 - A Claude limit reset before its time shows in Desk within minutes, without a restart. Before, an open session that did nothing kept repeating its old number, and the higher number won over the fresh one from the account. The account is still asked at most every 5 minutes, and a question that fails keeps the last answer. A limit that had stopped a session is forgotten once the account shows room again, so Auto takes that account back too. An open model picker and the limits shown in Manager mode refresh by themselves.
 - The chat of a Mistral Vibe tile starts Mistral Vibe, not Claude.
+- Right after Desk starts, an old session can no longer put its old Claude limit over a newer one when the account does not answer: the newest reading wins, not the highest, and each Claude account reads only its own sessions. The account is now asked every 4 minutes, so the screen is at most 5 minutes behind.
+- A second Claude account shows its limits: Desk reads the login Claude Code keeps for its folder, also for an account brought over from Desk 1.
+- Accounts and limits shows Antigravity under its own name and mark, with the 5-hour and 7-day limit of both its groups of models. The Manager and the `account_limits` tool get them too.
+- A card without a reading says why (signed out, Gemini CLI does not give its limit, and so on) and offers to sign in where that helps. Old numbers say from when they are. The refresh button asks the providers again and shows when it did, and the weekly chart agrees with the cards.
+- A full limit of one model (for example Fable) shows as its own meter and no longer makes the whole account look spent.
 
 ## [2.0.10] - 2026-12-24
 

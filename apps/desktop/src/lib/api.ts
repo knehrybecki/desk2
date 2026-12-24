@@ -1841,7 +1841,8 @@ export const api = {
   accountRename: async (id: string, name: string): Promise<void> => invoke<void>("account_rename", { id, name }),
   accountRemove: async (id: string): Promise<string> => invoke<string>("account_remove", { id }),
   accountSetDefault: async (id: string): Promise<void> => invoke<void>("account_set_default", { id }),
-  accountsUsage: async (agents: string[]): Promise<AccountUsage[]> => {
+  /** `fresh`: ask the providers again instead of taking the answer of the last minutes. */
+  accountsUsage: async (agents: string[], fresh = false): Promise<AccountUsage[]> => {
     if (!isTauriRuntime()) {
       const reset = Math.floor(Date.now() / 1000);
       return [
@@ -1851,7 +1852,7 @@ export const api = {
         { accountId: "gemini-default", agent: "gemini", windows: [] },
       ];
     }
-    return invoke<AccountUsage[]>("accounts_usage", { agents });
+    return invoke<AccountUsage[]>("accounts_usage", fresh ? { agents, fresh } : { agents });
   },
   /** What Claude in a terminal said about the limit that ended its last turn; null when no limit did. */
   sessionLimit: async (slug: string): Promise<string | null> => (isTauriRuntime() ? invoke<string | null>("session_limit", { slug }) : null),

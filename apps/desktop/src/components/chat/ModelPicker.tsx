@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Crown, Flame, RefreshCw, Repeat, Search, Sparkles, X, Zap } from "lucide-react";
 import { api } from "@/lib/api";
 import { CHAT_MODELS } from "@/lib/chatCatalog";
+import { decidingWindows } from "@/lib/limits";
 import {
   agentLabel,
   brandAvatarId,
@@ -166,10 +167,11 @@ function matchesSelectedModel(row: GroupedModel, sel?: SelectedModel): boolean {
 function accountQuotaInfo(acc: Account, usageList: AccountUsage[]): { exhausted: boolean; pct: number | null; reset: string } {
   const entry = usageList.find((u) => u.accountId === acc.id);
   if (!entry || !entry.windows.length) return { exhausted: false, pct: null, reset: "" };
-  const worst = [...entry.windows].sort((a, b) => b.usedPercent - a.usedPercent)[0];
-  const exhausted = entry.windows.some((w) => w.usedPercent >= 99.5);
+  const windows = decidingWindows(entry.windows);
+  const worst = [...windows].sort((a, b) => b.usedPercent - a.usedPercent)[0];
+  const exhausted = windows.some((w) => w.usedPercent >= 99.5);
   const hit = exhausted
-    ? entry.windows.filter((w) => w.usedPercent >= 99.5).sort((a, b) => (a.resetsAt || Infinity) - (b.resetsAt || Infinity))[0]
+    ? windows.filter((w) => w.usedPercent >= 99.5).sort((a, b) => (a.resetsAt || Infinity) - (b.resetsAt || Infinity))[0]
     : undefined;
   return {
     exhausted,

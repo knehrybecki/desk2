@@ -807,7 +807,7 @@ mod tests {
 
     #[test]
     fn usage_marks_full_windows_as_spent() {
-        let w = |p: f64| crate::usage::Window { label: "5h".into(), used_percent: p, resets_at: 1 };
+        let w = |p: f64| crate::usage::Window { label: "5h".into(), used_percent: p, resets_at: 1, group: None };
         let u = vec![
             crate::usage::Usage { agent: "claude".into(), windows: vec![w(100.0)] },
             crate::usage::Usage { agent: "codex".into(), windows: vec![w(40.0)] },
