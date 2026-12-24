@@ -116,7 +116,7 @@ describe("automation dialog and cards", () => {
     const { view, html } = screen(false, "en");
     view().newJob();
     expect(view().channels.find((c) => c.id === "phonePush")).toMatchObject({ checked: false, disabled: true });
-    expect(view().agents.map((a) => a.id)).toEqual(["auto", "agy", "claude", "codex", "gemini", "opencode"]);
+    expect(view().agents.map((a) => a.id)).toEqual(["auto", "agy", "claude", "codex", "gemini", "opencode", "mistral-vibe"]);
     expect(html()).toContain("Bots");
     expect(html()).toContain("Pair your phone");
     expect(html()).not.toContain("Slack");

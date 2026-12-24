@@ -18,7 +18,7 @@ export const EVENTS = {
   fileChange: "Zmiana plików",
 } as const;
 
-export const AGENTS = { auto: "Auto", agy: "Antigravity (agy)", claude: "Claude", codex: "Codex", gemini: "Gemini", opencode: "OpenCode" } as const;
+export const AGENTS = { auto: "Auto", agy: "Antigravity (agy)", claude: "Claude", codex: "Codex", gemini: "Gemini", opencode: "OpenCode", "mistral-vibe": "Mistral Vibe" } as const;
 /** Where a new bot says that it is done, as `usual_replies` in automations.rs. */
 export const USUAL_REPLIES: BotReply[] = ["inApp", "notification", "phonePush"];
 export const REPLIES = { inApp: "Desk", notification: "Powiadomienie systemowe", phonePush: "Telefon", email: "E-mail", call: "Dzwoni" } as const;
@@ -336,6 +336,7 @@ export function installedBotAgentIds(agents: readonly AgentInfo[]): string[] {
   }
   if (installed.some((a) => a.id === "gemini" && a.command !== "agy")) push("gemini");
   if (installed.some((a) => a.id === "opencode")) push("opencode");
+  if (installed.some((a) => a.id === "mistral-vibe")) push("mistral-vibe");
   return out;
 }
 
@@ -537,7 +538,8 @@ export function resolveBotThreadModel(
     ? resolveBotModelIdForEffort(matched, normalizedEffort ?? "")
     : cleanModel;
 
-  const shouldAttachSelected = Boolean(resolvedId || normalizedEffort || rawAgent === "agy");
+  // An agent outside the built-in list has no index of its own: without this its chat would open with the first one.
+  const shouldAttachSelected = Boolean(resolvedId || normalizedEffort || rawAgent === "agy" || fallbackIdx < 0);
   const selectedModel: SelectedModel | undefined = shouldAttachSelected
     ? {
         agent: chatAgent,

@@ -14,6 +14,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 - Phone, Android: the ongoing notification has a "Stop" button. Desk then does not run in the background, also after a restart of the phone, until you resume it from the notification, on Start or in Options. With notifications turned off, or blocked by the phone, it does not run in the background at all.
+- A bot can work on Mistral Vibe when it is installed: choose it as the agent in the bot's form. Its routines then run with your own model. Without full access Vibe refuses what needs a yes and still answers. It has no read-only mode, so Desk does not save such a bot. Automations have it too.
+- The form of a bot has "Quiet when there is nothing new", until now set only by some templates.
 - A conversation in the list of Rozmowy, saved ones too, shows what it is doing as a session does: working, waiting for your answer or your yes, stopped by an error, or finished with an answer you have not read.
 - The built-in browser takes the sign-ins of a Chrome, Brave or Edge profile (on a Mac). Pick the profile on the empty page or with the new button on the bar, and the sites you are signed in to there are signed in here too, without a password. Chrome may stay open. Desk copies the sign-ins only, on this Mac only; the same place refreshes them or signs Desk out of all sites.
 - Mistral Vibe is in the model picker when it is installed, with its models, thinking levels and permissions (ask or YOLO). A Manager can give it work, and a session opened for it starts as a chat.

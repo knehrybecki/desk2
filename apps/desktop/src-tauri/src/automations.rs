@@ -445,6 +445,13 @@ pub fn cli_command(bot: &Bot) -> Result<(String, Vec<String>), String> {
             a.extend(["run".into(), "--format".into(), "json".into(), "--pure".into(), "--auto".into()]);
             Ok(("opencode".into(), a))
         }
+        "mistral-vibe" => {
+            vibe_can_run(&s.agent, p.mode)?;
+            // Without a person "ask" refuses what needs a yes, and the run goes on to its answer.
+            let policy = if p.mode == PermissionMode::Yolo { "auto-approve" } else { "ask" };
+            a.extend(["-p", "--output", "streaming", "--approval-policy", policy].map(String::from));
+            Ok(("vibe".into(), a))
+        }
         other => Err(format!("agent \"{other}\" has no headless mode yet")),
     }?;
     if !s.model.is_empty() { args.extend(["--model".into(), s.model.clone()]); }
@@ -453,10 +460,32 @@ pub fn cli_command(bot: &Bot) -> Result<(String, Vec<String>), String> {
             "codex" => args.extend(["-c".into(), format!("model_reasoning_effort=\"{}\"", s.effort)]),
             "claude" | "agy" => args.extend(["--effort".into(), s.effort.clone()]),
             "opencode" => args.extend(["--variant".into(), s.effort.clone()]),
+            "mistral-vibe" => args.extend(["--thinking".into(), s.effort.clone()]),
             _ => return Err("Ten CLI nie udostępnia parametru effort".into()),
         }
     }
     Ok((program, args))
+}
+
+/// Vibe has no read-only mode: its "ask" still runs the tools that its own settings always allow.
+fn vibe_can_run(agent: &str, mode: PermissionMode) -> Result<(), String> {
+    if agent == "mistral-vibe" && mode == PermissionMode::Read {
+        return Err(tr!(
+            "Mistral Vibe nie ma trybu tylko do odczytu. Wybierz „Pytaj o zgodę” albo pełny dostęp.",
+            "Mistral Vibe has no read-only mode. Choose \"Ask for approval\" or full access."
+        ).to_string());
+    }
+    Ok(())
+}
+
+/// Asks the agent for one JSON record per line, which `run_meter` reads.
+fn stream_output(agent: &str, args: &mut Vec<String>) {
+    match agent {
+        "codex" => args.insert(1, "--json".into()),
+        "claude" => args.extend(["--output-format".into(), "stream-json".into(), "--verbose".into()]),
+        "opencode" | "mistral-vibe" => {} // already in the arguments of `cli_command`
+        _ => args.extend(["--output-format".into(), "stream-json".into()]),
+    }
 }
 
 /// The bot's own words. Before them `execute_with_progress` writes the chosen model ("agent / model / effort: why")
@@ -1018,12 +1047,7 @@ pub(crate) fn run_cli_attempt_cancel(req: &RunRequest, remaining: Option<u64>, p
             return Err("Budżet tokenów nie wystarcza na treść polecenia. Nie uruchomiono agenta.".into());
         }
         let (program, mut args) = cli_command(&req.bot)?;
-        match s.agent.as_str() {
-            "codex" => args.insert(1, "--json".into()),
-            "claude" => args.extend(["--output-format".into(), "stream-json".into(), "--verbose".into()]),
-            "opencode" => {} // `--format json` is already in its arguments
-            _ => args.extend(["--output-format".into(), "stream-json".into()]),
-        }
+        stream_output(&s.agent, &mut args);
         if let Some(computer) = computer {
             let at = args.iter().position(|arg| arg == "-").unwrap_or(args.len());
             args.splice(at..at, computer.arguments());
@@ -2487,7 +2511,9 @@ pub(crate) fn validate_spec(spec: &BotSpec) -> Result<(), String> {
 
 fn validate(spec: &BotSpec) -> Result<(), String> {
     crate::router::validate_choice(&spec.agent, &spec.model, &spec.effort)?;
+    vibe_can_run(&spec.agent, spec.permissions.mode)?;
     if !spec.fallback_agent.is_empty() {
+        vibe_can_run(&spec.fallback_agent, spec.permissions.mode)?;
         crate::router::validate_choice(&spec.fallback_agent, &spec.fallback_model, &spec.fallback_effort)?;
     }
     channels::validate_bot(spec)?;
@@ -2837,6 +2863,37 @@ mod tests {
         let (program, args) = cli_command(&bot).unwrap();
         assert_eq!(program, "opencode");
         assert_eq!(args, ["run", "--format", "json", "--pure", "--auto"]);
+    }
+
+    #[test]
+    fn vibe_runs_headless_and_approves_its_tools_only_with_full_access() {
+        let mut bot = cli_bot("mistral-vibe", PermissionMode::Yolo);
+        bot.spec.model = "spark".into();
+        bot.spec.effort = "high".into();
+        let (program, mut args) = cli_command(&bot).unwrap();
+        assert_eq!(program, "vibe");
+        let full = ["-p", "--output", "streaming", "--approval-policy", "auto-approve", "--model", "spark", "--thinking", "high"];
+        assert_eq!(args, full);
+        // Vibe has its own name for the stream: Claude's flag would stop it before it starts.
+        stream_output("mistral-vibe", &mut args);
+        assert_eq!(args, full);
+        let (_, args) = cli_command(&cli_bot("mistral-vibe", PermissionMode::Ask)).unwrap();
+        assert_eq!(args, ["-p", "--output", "streaming", "--approval-policy", "ask"]);
+        // "ask" still runs the tools that Vibe's own settings always allow, so it is no read-only mode.
+        assert!(cli_command(&cli_bot("mistral-vibe", PermissionMode::Read)).is_err());
+    }
+
+    #[test]
+    fn a_bot_on_vibe_can_be_saved_but_not_as_read_only() {
+        for mode in [PermissionMode::Ask, PermissionMode::Yolo] {
+            assert_eq!(validate(&cli_bot("mistral-vibe", mode).spec), Ok(()));
+        }
+        assert!(validate(&cli_bot("aider", PermissionMode::Yolo).spec).is_err());
+        assert!(validate(&cli_bot("mistral-vibe", PermissionMode::Read).spec).is_err());
+        let mut spec = cli_bot("claude", PermissionMode::Read).spec;
+        assert_eq!(validate(&spec), Ok(()));
+        spec.fallback_agent = "mistral-vibe".into();
+        assert!(validate(&spec).is_err());
     }
 
     use std::sync::atomic::AtomicUsize;
