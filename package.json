@@ -12,7 +12,7 @@
     "test": "pnpm -r test",
     "check:versions": "node scripts/check-versions.mjs",
     "check:rust": "cd apps/desktop/src-tauri && cargo check && cargo test",
-    "check": "pnpm check:versions && pnpm typecheck && pnpm build:web && pnpm check:rust"
+    "check": "node scripts/check.mjs"
   },
   "license": "MIT",
   "devDependencies": {

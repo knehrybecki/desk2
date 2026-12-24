@@ -12,4 +12,13 @@ Use a language server in every session when your tools offer one:
 
 ## Checks
 
-Before you call a task done, run `pnpm typecheck`, `pnpm test` and, after a change in Rust, `cargo test --lib` in `apps/desktop/src-tauri`.
+While you work and before you call a task done, run `pnpm check`. It compares your branch, with uncommitted files, with the nearest `release/*` or `main` and runs only what the change can break: the types of the changed apps, the tests that import the changed files, and Rust only after a change in Rust.
+
+Once before a merge or a release, run `pnpm check --full`: everything, also the web build and all Rust targets.
+
+- Do not run the same tests again by hand. What passed on exactly the same code, in any worktree of this computer, is remembered for 7 days: the command says when and where, and ends at once. `--force` repeats it.
+- `pnpm check --list` says what would run and why. `--base <branch>` compares with another branch.
+- For one test while you write it: `pnpm exec vitest run <file>` in the app, or `cargo test --lib <module>::` in `apps/desktop/src-tauri`.
+- `NOT RUN` in the summary is a check that this computer cannot do, not one that passed. Say so in your report.
+- With `--full` the interface half goes to a Linux machine on Google Colab when `~/.local/bin/colab-test` exists, and Rust stays here. `--local` keeps everything here. When there is no machine (exit code 125), the command runs the tests here with two workers by itself.
+- In a test, wait for an event or a condition, never for a fixed time. When the code under test waits by itself, give it a shorter wait or a clock of the test.

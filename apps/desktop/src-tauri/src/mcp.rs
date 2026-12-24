@@ -800,6 +800,8 @@ pub struct McpEngine {
     stopped: AtomicBool,
     /// Whether the connection from the first address to the second belongs to the person Desk runs for.
     own_connection: fn(SocketAddr, SocketAddr) -> bool,
+    /// Between two tries to get the port from before a restart.
+    port_pause: Duration,
 }
 
 /// While Desk was away, another user of this computer could take its port and be sent the tokens of the
@@ -1737,6 +1739,7 @@ impl McpEngine {
             seq: AtomicU64::new(1),
             stopped: AtomicBool::new(false),
             own_connection,
+            port_pause: Duration::from_millis(100),
         })
     }
 
@@ -1960,7 +1963,7 @@ impl McpEngine {
         let port = load_terminals(&self.support_dir).port;
         // The Desk that an update replaces may still be on its way out.
         let listener = port.and_then(|port| (0..20).find_map(|n| {
-            if n > 0 { std::thread::sleep(Duration::from_millis(100)); }
+            if n > 0 { std::thread::sleep(self.port_pause); }
             StdTcpListener::bind(("127.0.0.1", port)).ok()
         }));
         if listener.is_none() {
@@ -6018,13 +6021,23 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let (desk, home, server) = start_desk(&rt, tmp.path());
         let tile = desk.register_tile_session("tile", "claude", "/fixture", &home, &[], &[]).unwrap().unwrap();
-        let port = desk.bound_port().unwrap();
         desk.shutdown();
         rt.block_on(server).unwrap();
-        let _other = StdTcpListener::bind(("127.0.0.1", port)).unwrap();
-        let (desk, ..) = start_desk(&rt, tmp.path());
-        assert_ne!(desk.bound_port().unwrap(), port);
+        // The port that Desk has just left is free for every test that runs beside this one, so the other program
+        // takes a port of its own, and that is the one Desk remembers.
+        let other = StdTcpListener::bind("127.0.0.1:0").unwrap();
+        let port = other.local_addr().unwrap().port();
+        let mut known = load_terminals(&desk.support_dir);
+        assert_eq!(known.sessions.len(), 1);
+        known.port = Some(port);
+        write_json(&terminals_path(&desk.support_dir), &json!(known)).unwrap();
+
+        let (mut desk, ..) = setup_engine(tmp.path(), 50, Duration::from_secs(5));
+        Arc::get_mut(&mut desk).unwrap().port_pause = Duration::from_millis(1);
+        let (_listener, new_port) = desk.bind_loopback().unwrap();
+        assert_ne!(new_port, port);
         assert_eq!(desk.status().active_sessions, 0);
+        assert!(!terminals_path(&desk.support_dir).exists());
         assert!(desk.authenticate(Some(env_val(&tile, "DESK_MCP_AUTH"))).is_none());
     }
 

@@ -840,6 +840,7 @@ fn close_writer_state(s: &mut WriterState, reason: &str) {
 #[derive(Clone)]
 struct Writer {
     state: Arc<(Mutex<WriterState>, Condvar)>,
+    timeout: Duration,
 }
 
 impl Writer {
@@ -881,7 +882,7 @@ impl Writer {
                     }
                 }
             })?;
-        Ok(Self { state })
+        Ok(Self { state, timeout: WRITE_TIMEOUT })
     }
 
     fn close(&self, reason: &str) {
@@ -891,8 +892,8 @@ impl Writer {
         cv.notify_all();
     }
 
-    fn write(&self, bytes: Vec<u8>, close_after: bool, timeout: Duration) -> Result<(), String> {
-        let deadline = Instant::now() + timeout;
+    fn write(&self, bytes: Vec<u8>, close_after: bool) -> Result<(), String> {
+        let deadline = Instant::now() + self.timeout;
         let (done_tx, done_rx) = mpsc::sync_channel(1);
         let (lock, cv) = &*self.state;
         {
@@ -1543,7 +1544,7 @@ fn write_line(
     close_after: bool,
 ) -> Result<(), String> {
     line.push('\n');
-    let result = input.write(line.into_bytes(), close_after, WRITE_TIMEOUT);
+    let result = input.write(line.into_bytes(), close_after);
     if let Err(error) = result {
         let mut chat = shared.lock().unwrap();
         if chat.current(generation) {
@@ -2957,6 +2958,12 @@ mod tests {
             &shared,
             "chat::tests::blocked_stdin_write_times_out_and_ends_turn",
         );
+        {
+            let mut chat = shared.lock().unwrap();
+            let input = chat.process.as_mut().unwrap().input.as_mut().unwrap();
+            assert_eq!(input.timeout, WRITE_TIMEOUT);
+            input.timeout = Duration::from_millis(300);
+        }
         let payload = "x".repeat(4 * 1024 * 1024);
         let (done_tx, done_rx) = mpsc::channel();
         let sender = {
@@ -2966,7 +2973,6 @@ mod tests {
                 let _ = done_tx.send(res);
             })
         };
-        // Longer than WRITE_TIMEOUT (10s).
         let result = match done_rx.recv_timeout(Duration::from_secs(15)) {
             Ok(res) => res,
             Err(_) => {

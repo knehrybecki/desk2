@@ -746,8 +746,9 @@ Bez niego Cargo używa `target`.
 Inne skróty z `package.json`:
 
 ```bash
+pnpm check        # tylko to, czego dotyka zmiana względem gałęzi bazowej (scripts/check.mjs)
+pnpm check --full # wszystko: raz przed scaleniem i przed wydaniem
 pnpm check:rust   # cargo check i cargo test
-pnpm check        # check:versions, typecheck, build:web i check:rust
 pnpm dev          # desktop dev (Desk Dev, local.desk2.app.dev, desk-dev)
 pnpm dev:web      # sam frontend Vite
 ```

@@ -198,16 +198,33 @@ fn patiently<T>(act: impl Fn() -> Result<T, String>) -> Result<T, String> {
         if !result.as_ref().is_err_and(|e| e.contains("index.lock")) {
             break;
         }
-        std::thread::sleep(Duration::from_millis(400));
+        wait_for_git();
         result = act();
     }
     result
+}
+
+#[cfg(not(test))]
+fn wait_for_git() {
+    std::thread::sleep(Duration::from_millis(400));
+}
+
+/// In a test the other git does its part in place of the wait.
+#[cfg(test)]
+fn wait_for_git() {
+    tests::OTHER_GIT.with_borrow_mut(|act| act());
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
+
+    thread_local! {
+        /// What the other git does while a commit waits for it.
+        pub(super) static OTHER_GIT: std::cell::RefCell<Box<dyn FnMut()>> =
+            std::cell::RefCell::new(Box::new(|| std::thread::sleep(Duration::from_millis(400))));
+    }
 
     const RUN: &str = "nocne-1222-2300";
 
@@ -490,15 +507,21 @@ mod tests {
         fs::write(c.dir.join("a.txt"), "dwa\n").unwrap();
         let lock = PathBuf::from(run_git(&c.dir, &["rev-parse", "--absolute-git-dir"])).join("index.lock");
         fs::write(&lock, "").unwrap();
-        let later = lock.clone();
-        let t = std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(300));
-            fs::remove_file(later).unwrap();
-        });
+        let waits = std::rc::Rc::new(std::cell::Cell::new(0));
+        let (seen, later) = (waits.clone(), lock.clone());
+        // It takes until the last wait.
+        OTHER_GIT.set(Box::new(move || {
+            seen.set(seen.get() + 1);
+            if seen.get() == 4 { fs::remove_file(&later).unwrap(); }
+        }));
         assert!(commit(&p, &c.dir,&c.branch, "Po chwili").unwrap().is_some());
-        t.join().unwrap();
+        assert_eq!(waits.get(), 4);
+        // And one that never ends.
+        let seen = waits.clone();
+        OTHER_GIT.set(Box::new(move || seen.set(seen.get() + 1)));
         fs::write(c.dir.join("a.txt"), "trzy\n").unwrap();
         fs::write(&lock, "").unwrap();
         assert!(commit(&p, &c.dir,&c.branch, "Nigdy").unwrap_err().contains("index.lock"));
+        assert_eq!(waits.get(), 8);
     }
 }

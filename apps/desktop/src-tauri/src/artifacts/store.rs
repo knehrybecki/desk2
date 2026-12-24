@@ -23,6 +23,7 @@ pub struct Store {
     /// Read from the disk at the first use; every change goes to the disk first.
     all: Mutex<Option<BTreeMap<String, Artifact>>>,
     max_total: u64,
+    max_versions: usize,
 }
 
 /// What somebody wants to save.
@@ -124,12 +125,12 @@ fn missing(id: &str) -> String {
 
 impl Store {
     pub fn new(dir: PathBuf) -> Self {
-        Self { dir, all: Mutex::new(None), max_total: MAX_TOTAL }
+        Self { dir, all: Mutex::new(None), max_total: MAX_TOTAL, max_versions: MAX_VERSIONS }
     }
 
     #[cfg(test)]
-    pub fn with_total(dir: PathBuf, max_total: u64) -> Self {
-        Self { dir, all: Mutex::new(None), max_total }
+    pub fn with_limits(dir: PathBuf, max_total: u64, max_versions: usize) -> Self {
+        Self { dir, all: Mutex::new(None), max_total, max_versions }
     }
 
     fn with<T>(&self, f: impl FnOnce(&mut BTreeMap<String, Artifact>) -> T) -> T {
@@ -246,10 +247,11 @@ impl Store {
     }
 
     fn add(&self, all: &BTreeMap<String, Artifact>, artifact: &mut Artifact, draft: &Draft, checked: &Checked, from: Option<u32>) -> Result<(), String> {
-        if artifact.versions.len() >= MAX_VERSIONS {
+        let most = self.max_versions;
+        if artifact.versions.len() >= most {
             return Err(tr!(
-                format!("Ten artefakt ma już {MAX_VERSIONS} wersji. Zapisz dalszą pracę jako nowy."),
-                format!("This artifact already has {MAX_VERSIONS} versions. Save further work as a new one.")
+                format!("Ten artefakt ma już {most} wersji. Zapisz dalszą pracę jako nowy."),
+                format!("This artifact already has {most} versions. Save further work as a new one.")
             ));
         }
         self.room(all, checked.bytes.len() as u64)?;
@@ -531,15 +533,17 @@ pub(super) mod tests {
     #[test]
     fn there_is_a_limit_for_everything_together_and_for_versions() {
         let tmp = tempfile::tempdir().unwrap();
-        let store = Store::with_total(tmp.path().into(), 10);
+        let store = Store::with_limits(tmp.path().into(), 10, MAX_VERSIONS);
         let a = store.create("/p", "A", Kind::Other, html("123456")).unwrap();
         assert!(store.create("/p", "B", Kind::Other, html("12345")).is_err());
         assert!(store.update(&a.id, None, None, html("12345")).is_err());
         assert!(store.update(&a.id, None, None, html("1234")).is_ok());
 
-        let store = Store::new(tmp.path().join("other"));
+        assert_eq!(Store::new(tmp.path().join("other")).max_versions, 200);
+        // Every version goes to the disk for good, so the limit is reached with a few of them.
+        let store = Store::with_limits(tmp.path().join("other"), MAX_TOTAL, 5);
         let a = store.create("/p", "A", Kind::Other, html("0")).unwrap();
-        for i in 1..MAX_VERSIONS {
+        for i in 1..5 {
             store.update(&a.id, None, None, html(&i.to_string())).unwrap();
         }
         assert!(store.update(&a.id, None, None, html("x")).is_err());

@@ -79,6 +79,11 @@ tauri-plugin-updater = "2"
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 sherpa-rs = { version = "0.6.8", default-features = false, features = ["download-binaries", "tts"], optional = true }
 
+# Panics and backtraces keep their file and line. The names of variables, which only a debugger needs, are left out:
+# that is less work for the compiler and a target folder smaller by a fifth.
+[profile.dev]
+debug = "line-tables-only"
+
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]
 codegen-units = 1
