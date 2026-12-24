@@ -8,9 +8,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Changed
 - Start is a new screen. The one thing that waits for you comes first, whole and with its answers; under it the other things that wait, what has stopped, and who works and for how long. At the side: the account that runs out first and when its limit renews, today's runs of the bots, and what has finished. When nothing waits it offers your last conversation, and a new person sees the first steps. The switches of Desk and the default voice open from the link "Funkcje i głos".
 - The list in Rozmowy is split into Today, Yesterday, Last 7 days and Older, by calendar day, in place of one list of recent conversations. It moves on by itself after midnight. Yesterday's conversations show the hour, older ones the date.
+- Phone: a conversation has a new layout. Answers stand without frames, with coloured code, tables and links. One card at the bottom says what the agent does now, with Stop always at hand; a request, a question or a used up limit takes its place. The message field is simple, the rest is under "+". A tap on the line above an answer shows its steps and changes.
 
 ### Added
 - A conversation in the list of Rozmowy, saved ones too, shows what it is doing as a session does: working, waiting for your answer or your yes, stopped by an error, or finished with an answer you have not read.
+- Phone, with this Desk on the computer: the plan of the agent and its sub-agents, steps that failed, line numbers in changes, what each ready answer means, the end of what a command wrote, and pictures that an answer shows, to enlarge, save or send on. A picture needs the phone's right to files and comes only from the folders of your projects. The iPhone asks for permission when you save the first picture.
+- Phone: while an answer is being written, only what is new travels from the computer, not the whole conversation each time.
 
 ## [2.0.10] - 2026-12-24
 
