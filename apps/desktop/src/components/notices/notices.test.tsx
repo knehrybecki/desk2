@@ -11,6 +11,8 @@ const fake = vi.hoisted(() => ({ now: null as unknown }));
 vi.mock("@/state/notices", () => ({ useNotices: () => fake.now }));
 vi.mock("@tanstack/react-query", () => ({ useQuery: () => ({ data: [] }) }));
 vi.mock("@/dc/useTr", () => ({ useTr: () => (text: string) => text }));
+const run = vi.hoisted(() => vi.fn(async (_id: string) => {}));
+vi.mock("@/lib/api", () => ({ api: { automationsRunNow: run, automationsList: async () => [] } }));
 
 import { NoticeBox, StartNotices } from "./NoticeBox";
 import { NoticeCards } from "./NoticeStack";
@@ -112,6 +114,26 @@ describe("the cards", () => {
     await click("Zobacz wszystko");
     expect(notices.act).toHaveBeenCalledWith({ act: "back" });
     expect(notices.setBoxOpen).toHaveBeenCalledWith(true);
+  });
+});
+
+describe("a routine that did not finish", () => {
+  const failed = (id: string) => ({ ...noticeFixture("#/?notices=all"), rows: [{ ...noticeFixture("#/?notices=all").rows[0], id, chat: "bot:bot-1", kind: "failed" as const, part: "waiting" as const, card: true, request: "", text: "Spóźnione, Mac spał. boom" }] });
+
+  it("has a button that runs the bot now and opens its conversation", async () => {
+    set(failed("bot:run-1"));
+    await cards();
+    expect(button("Uruchom teraz").disabled).toBe(true);
+    await act(async () => vi.advanceTimersByTime(800));
+    await click("Uruchom teraz");
+    expect(run).toHaveBeenCalledWith("bot-1");
+    expect(notices.open).toHaveBeenCalledWith("bot:bot-1");
+  });
+
+  it("has no such button for a failure that is not a run", async () => {
+    set(failed("chat-1"));
+    await cards();
+    expect(button("Uruchom teraz")).toBeUndefined();
   });
 });
 

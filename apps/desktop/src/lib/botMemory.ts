@@ -21,6 +21,9 @@ const BULLET_RE = /^\s*[-*•]\s+(.+)$/;
 const NO_ACTION_RE = /^\s*\[(?:NO_ACTION|BRAK_ZMIAN)\]/i;
 const RUN_HEADER_RE = /^[^\n]* \/ [\s\S]*?\nTokeny: [^\n]*\n(?:Uwaga: [^\n]*\n)?/;
 
+/** A run's own words, without the chosen model and the tokens that Desk writes before them. */
+export const runReport = (summary: string): string => summary.replace(RUN_HEADER_RE, "").trim();
+
 /** Checks if a routine run reported nothing requiring the owner's attention. */
 export function isNoActionRun(summary: string | null | undefined): boolean {
   return Boolean(summary && NO_ACTION_RE.test(summary.replace(RUN_HEADER_RE, "")));

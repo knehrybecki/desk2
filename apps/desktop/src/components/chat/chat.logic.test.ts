@@ -22,6 +22,28 @@ function screen(mirror = true, patch: Partial<ThreadMeta> = {}) {
   return { logic, view, html, actions, toast };
 }
 
+describe("cards of what happened beside the conversation", () => {
+  const user = (at: number, text: string) => ({ role: "user" as const, id: String(at), text, attachments: [], at });
+  const event = (at: number, text: string) => ({ at, card: createElement("b", null, text) });
+
+  it("stand where they fall in time", () => {
+    const s = screen(false);
+    s.logic.props.thread.chat.turns = [user(10, "pierwsza"), user(30, "druga")];
+    s.logic.props.events = [event(5, "karta A"), event(20, "karta B"), event(40, "karta C")];
+    const html = s.html();
+    const order = ["karta A", "pierwsza", "karta B", "druga", "karta C"].map((text) => html.indexOf(text));
+    expect(order.every((at) => at >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+  });
+
+  it("show in a conversation that has no message yet", () => {
+    const s = screen(false);
+    s.logic.props.events = [event(5, "karta A")];
+    expect(s.html()).toContain("karta A");
+    expect((s.view() as unknown as { empty: boolean }).empty).toBe(false);
+  });
+});
+
 describe("sending while dictating", () => {
   beforeEach(() => void vi.useFakeTimers());
   afterEach(() => void vi.useRealTimers());

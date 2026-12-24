@@ -6,7 +6,7 @@ import { appendBotMemoryBullet, buildBotSystemContext, parseBotMemoryCommand } f
 import { applyRoutineRequest, routineNote, routineRequest, type RoutineResult } from "./botRoutines";
 import type { Catalog } from "./chatChoices";
 import type { Turn } from "./chatModel";
-import type { ChatStore } from "./chatStore";
+import type { ChatStore, SessionOwner } from "./chatStore";
 import { keepRoom } from "./keepRoom";
 import { keptTurns, reopened } from "./keptChats";
 
@@ -39,12 +39,13 @@ export function botThreadSettings(bot: BotSpec, workspace: string, { catalog, ge
   };
 }
 
-function savedChat(botId: string): { sessionId: string | null; turns: Turn[] } {
+function savedChat(botId: string): { sessionId: string | null; turns: Turn[]; owner?: SessionOwner } {
   try {
-    const raw = JSON.parse(localStorage.getItem(storageKey(botId)) || "null") as { sessionId?: unknown; turns?: unknown } | null;
+    const raw = JSON.parse(localStorage.getItem(storageKey(botId)) || "null") as { sessionId?: unknown; turns?: unknown; owner?: SessionOwner } | null;
     return {
       sessionId: typeof raw?.sessionId === "string" && raw.sessionId ? raw.sessionId : null,
       turns: Array.isArray(raw?.turns) ? raw.turns as Turn[] : [],
+      owner: typeof raw?.owner?.agent === "string" ? raw.owner : undefined,
     };
   } catch {
     return { sessionId: null, turns: [] };
@@ -57,9 +58,10 @@ export function openBotThread(store: ChatStore, bot: Bot, botContext: string, wo
   if (store.get(id)) return true;
   const settings = { ...botThreadSettings(bot, workspace, world), id, title: bot.name, botContext };
   if (!settings.cwd) return false;
-  const { sessionId, turns } = savedChat(bot.id);
+  const { sessionId, turns, owner } = savedChat(bot.id);
   if (turns.length) {
-    store.seed({ ...settings, started: false, createdAt: Date.now(), tile: null, mirror: false, disabledMcp: [] }, { ...reopened(id, turns), sessionId });
+    // A limit may have moved the chat to another agent: the bot's own one cannot resume that session.
+    store.seed({ ...settings, started: false, createdAt: Date.now(), tile: null, mirror: false, disabledMcp: [] }, { ...reopened(id, turns), sessionId }, owner);
   } else {
     store.create({ ...settings, sessionId: sessionId ?? undefined, mirror: false });
   }
@@ -77,7 +79,7 @@ export function keepBotThreads(store: ChatStore): () => void {
       if (written.get(meta.id) === mark) continue;
       written.set(meta.id, mark);
       try {
-        keepRoom(localStorage, storageKey(meta.id.slice(4)), JSON.stringify({ sessionId: chat.sessionId, turns: keptTurns(chat.turns) }));
+        keepRoom(localStorage, storageKey(meta.id.slice(4)), JSON.stringify({ sessionId: chat.sessionId, owner: store.sessionOwner(meta.id), turns: keptTurns(chat.turns) }));
       } catch { /* no storage: the agent still has its own transcript */ }
     }
   };

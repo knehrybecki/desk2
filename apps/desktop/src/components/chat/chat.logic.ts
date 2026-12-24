@@ -57,6 +57,8 @@ export interface ChatPaneProps {
   /** The card of an artifact saved in this conversation, and all of them: some come as files. */
   artifactCard?: (id: string) => ReactNode;
   artifacts?: Artifact[];
+  /** What happened beside the conversation (the runs of a bot), each card where it falls in time. Oldest first. */
+  events?: { at: number; card: ReactNode }[];
   /** How much of the agent's work is shown; the same in every chat. */
   view?: ChatView;
   /** The files the agent changed are open beside the conversation. */
@@ -632,7 +634,13 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     const displayName = this.props.botName || author;
     const displaySub = this.props.botName ? this.props.botName : (meta.mirror && !claudeMirror ? "" : modelName);
     const flowCards = this.flowCards();
-    const turns = chat.turns.map((t, i) =>
+    const events = [...(this.props.events ?? [])];
+    const eventsBefore = (at: number): Vals[] => {
+      const next = events.findIndex((e) => e.at >= at);
+      return events.splice(0, next < 0 ? events.length : next).map((e) => ({ user: false, agentTurn: false, event: true, card: e.card }));
+    };
+    const turns: Vals[] = chat.turns.flatMap((t, i) => [
+      ...eventsBefore(t.at),
       t.role === "user"
         ? {
             user: true,
@@ -647,7 +655,8 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
             quote: () => this.setDraft(t.text.split("\n").map((line) => "> " + line).join("\n") + "\n\n"),
           }
         : this.turnVals(t, t === lastAgent, displayAvatar, displaySub, flowCards[i]),
-    );
+    ]);
+    turns.push(...eventsBefore(Infinity));
     const draft = this.draft;
     const partial = s.partialDraft.trim();
     const displayDraft = partial
@@ -736,7 +745,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
 
     return {
       greeting: owner ? this.tr("Od czego zaczynamy, {name}?", { name: owner }) : this.tr("Od czego zaczynamy?"),
-      hasTurns: turns.length > 0,
+      hasTurns: chat.turns.length > 0,
       stamp: originText,
       empty: !turns.length,
       agent: displayAvatar,

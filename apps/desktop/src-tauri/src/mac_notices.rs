@@ -12,6 +12,8 @@ pub enum Press {
     /// A ready answer of a question.
     Say(String),
     Open,
+    /// Start the bot whose run failed or was skipped.
+    Run,
 }
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -21,6 +23,7 @@ impl Press {
             Self::Allow => "allow".into(),
             Self::Deny => "deny".into(),
             Self::Open => "open".into(),
+            Self::Run => "run".into(),
             Self::Say(text) => format!("say:{text}"),
         }
     }
@@ -29,7 +32,8 @@ impl Press {
             "allow" => Some(Self::Allow),
             "deny" => Some(Self::Deny),
             "open" => Some(Self::Open),
-            _ => id.strip_prefix("say:").map(|text| Self::Say(text.into())),
+            "run" => Some(Self::Run),
+            _ =>id.strip_prefix("say:").map(|text| Self::Say(text.into())),
         }
     }
 }
@@ -262,7 +266,7 @@ mod tests {
 
     #[test]
     fn a_button_is_known_by_its_name() {
-        for press in [Press::Allow, Press::Deny, Press::Open, Press::Say("Tak: pokaż".into())] {
+        for press in [Press::Allow, Press::Deny, Press::Open, Press::Run, Press::Say("Tak: pokaż".into())] {
             assert_eq!(Press::of(&press.id()), Some(press));
         }
         // Closing a notification is no answer.

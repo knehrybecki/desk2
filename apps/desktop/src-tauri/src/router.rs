@@ -286,8 +286,30 @@ pub fn route(p: &Profile, rules: &[Rule], av: &Availability, exclude: &[String])
     Err(if skipped.is_empty() {
         "Żadna reguła Auto nie pasuje do zadania".to_string()
     } else {
-        format!("Brak dostępnego agenta: {}", skipped.join("; "))
+        let limits = limits_of(p, rules, av, exclude);
+        format!("Brak dostępnego agenta: {}", if limits.is_empty() { skipped } else { limits }.join("; "))
     })
+}
+
+/// What holds each account that Auto could take for this task, once each and with the time when that is known. The list
+/// of rules says the same account many times, and calls an agent that this conversation may not use "not installed".
+fn limits_of(p: &Profile, rules: &[Rule], av: &Availability, exclude: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    let mut seen = BTreeSet::new();
+    for r in rules.iter().filter(|r| r.matches(p) && av.installed.contains(&r.agent)) {
+        let ids = if r.account_id.is_empty() { av.accounts.get(&r.agent).cloned().unwrap_or_default() } else { vec![r.account_id.clone()] };
+        for id in if ids.is_empty() { vec![String::new()] } else { ids } {
+            let refused = exclude.contains(&r.agent) || exclude.contains(&format!("account:{id}"));
+            // Some sources name only the window ("7d").
+            let why = av.account_spent(&id, &r.model).or_else(|| av.spent_reason(&r.agent, &r.model))
+                .map(|w| if w.contains("limit") { w.clone() } else { format!("wykorzystany limit ({w})") })
+                .or_else(|| refused.then(|| "limit przy ostatniej próbie".to_string()));
+            let Some(why) = why else { continue };
+            if !seen.insert((r.agent.clone(), id.clone())) { continue; }
+            out.push(if id.is_empty() { format!("{}: {why}", r.agent) } else { format!("{} ({id}): {why}", r.agent) });
+        }
+    }
+    out
 }
 
 /// How many different things in the text (in lower case) belong to work on code. From two on it is such work, whatever

@@ -307,6 +307,10 @@ fn buttons(entry: &Entry, allow: bool) -> Vec<(Press, String)> {
         out.push((Press::Deny, tr!("Odrzuć", "Deny").into()));
     }
     out.extend(entry.answers.iter().filter(|a| entry.may_say(a)).take(4).map(|a| (Press::Say(a.clone()), a.clone())));
+    // A routine that failed or was skipped can be started again from the notification itself.
+    if entry.kind == What::Failed && entry.id.starts_with("bot:run-") {
+        out.push((Press::Run, tr!("Uruchom teraz", "Run now").into()));
+    }
     if entry.kind != What::Mockup || !out.is_empty() {
         out.push((Press::Open, tr!("Otwórz", "Open").into()));
     } else {
@@ -319,6 +323,10 @@ fn buttons(entry: &Entry, allow: bool) -> Vec<(Press, String)> {
 pub fn pressed(app: &AppHandle, chat: String, entry: String, press: Press) {
     let (allow, text) = match press {
         Press::Open => return open(app, &chat),
+        Press::Run => {
+            run_now(app, &chat);
+            return open(app, &chat);
+        }
         Press::Allow => (Some(true), None),
         Press::Deny => (Some(false), None),
         Press::Say(text) => (None, Some(text)),
@@ -331,6 +339,20 @@ pub fn pressed(app: &AppHandle, chat: String, entry: String, press: Press) {
             open(&app, &chat);
         }
         _ => {}
+    });
+}
+
+/// "Run now" of a notification, by the rule of the button in the app: a locked Desk starts nothing.
+fn run_now(app: &AppHandle, chat: &str) {
+    if app.try_state::<crate::lock::Lock>().is_some_and(|l| l.is_locked()) {
+        return;
+    }
+    let (Some(bot), Some(automations)) = (chat.strip_prefix("bot:"), app.try_state::<crate::automations::AppAutomations>()) else { return };
+    let (engine, bot) = (automations.0.clone(), bot.to_string());
+    std::thread::spawn(move || {
+        if let Err(err) = engine.run_blocking(&bot, "manual", false) {
+            eprintln!("notifications: run {bot}: {err}");
+        }
     });
 }
 
@@ -641,6 +663,9 @@ mod tests {
         assert_eq!(pressed(&Entry { via: Via::Terminal, ..asks("ls") }), [Press::Open]);
         let question = Entry { kind: What::Question, answers: vec!["Tak".into(), "Nie".into()], ..asks("") };
         assert_eq!(pressed(&question), [Press::Say("Tak".into()), Press::Say("Nie".into()), Press::Open]);
+        let failed = |id: &str| Entry::new(id.into(), "bot:bot-1".into(), What::Failed, 1);
+        assert_eq!(pressed(&failed("bot:run-1")), [Press::Run, Press::Open]);
+        assert_eq!(pressed(&failed("chat-1")), [Press::Open]);
     }
 
     #[test]

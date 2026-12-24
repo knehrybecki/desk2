@@ -68,6 +68,12 @@ export function Body({ n, actions = true, ready }: { n: Notice; actions?: boolea
     void answer(n, how).finally(() => setBusy(false));
   };
   const asks = can.allow || can.deny || can.ready.length > 0;
+  // A routine that failed or was skipped is started again from here (the same rule as the banner of macOS).
+  const bot = n.kind === "failed" && n.id.startsWith("bot:run-") ? n.chat.slice("bot:".length) : null;
+  const run = () => {
+    setBusy(true);
+    void api.automationsRunNow(bot!).then(() => open(n.chat)).finally(() => setBusy(false));
+  };
   return (
     <>
       <KindLine n={n} />
@@ -79,7 +85,8 @@ export function Body({ n, actions = true, ready }: { n: Notice; actions?: boolea
           {can.allow && <button type="button" className="btn-primary btn-sm" disabled={busy || !ready} onClick={() => say({ allow: true })}>{tr("Zezwól")}</button>}
           {can.deny && <button type="button" className="btn-ghost btn-sm" disabled={busy || !ready} onClick={() => say({ allow: false })}>{tr("Odrzuć")}</button>}
           {can.ready.map((text) => <button key={text} type="button" className="btn-ghost btn-sm" disabled={busy || !ready} onClick={() => say({ text })}>{text}</button>)}
-          <button type="button" className={asks || n.kind === "approval" || n.kind === "question" ? "btn-ghost btn-sm" : "btn-primary btn-sm"} onClick={() => open(n.chat)}>{tr(OPEN_TEXT[n.kind])}</button>
+          {bot && <button type="button" className="btn-primary btn-sm" disabled={busy || !ready} onClick={run}>{tr("Uruchom teraz")}</button>}
+          <button type="button" className={asks || bot || n.kind === "approval" || n.kind === "question" ? "btn-ghost btn-sm" : "btn-primary btn-sm"} onClick={() => open(n.chat)}>{tr(bot ? "Otwórz" : OPEN_TEXT[n.kind])}</button>
         </div>
       )}
     </>

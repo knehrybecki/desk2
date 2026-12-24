@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Bot, BotRun } from "@desk2/protocol";
-import { botView, fmtDuration, fmtRunTime, isJob, jobView, scheduleLabel, draftFromSpec, specFromDraft, specOf, MEMORY_MAX_BYTES, trimMemory, validLimit } from "./automationsModel";
+import { botView, chatRuns, fmtDuration,fmtRunTime, isJob, jobView, scheduleLabel, draftFromSpec, specFromDraft, specOf, MEMORY_MAX_BYTES, trimMemory, validLimit } from "./automationsModel";
 
 const bot = (over: Partial<Bot> = {}): Bot => ({
   id: "b1", createdMs: 0, name: "Poranne", avatar: "#34d399", prompt: "Zbierz commity", host: "local", agent: "claude",
@@ -8,6 +8,31 @@ const bot = (over: Partial<Bot> = {}): Bot => ({
   permissions: { mode: "ask", allowedTools: [] }, replies: ["inApp"], dailyLimit: null, paused: false, ...over,
 });
 const run = (over: Partial<BotRun>): BotRun => ({ id: "r", botId: "b1", trigger: "schedule", startedMs: 0, endedMs: 36_000, status: "ok", summary: "ok", ...over });
+
+describe("the runs in the conversation of a bot", () => {
+  const ids = (runs: BotRun[]) => runs.map((r) => r.id);
+
+  it("shows those since the conversation began, oldest first, and always the newest", () => {
+    const runs = [run({ id: "c", startedMs: 30 }), run({ id: "a", startedMs: 10 }), run({ id: "b", startedMs: 20 })];
+    expect(ids(chatRuns(runs, false, undefined))).toEqual(["a", "b", "c"]);
+    expect(ids(chatRuns(runs, false, 15))).toEqual(["b", "c"]);
+    expect(ids(chatRuns(runs, false, 99))).toEqual(["c"]);
+    const many = Array.from({ length: 30 }, (_, i) => run({ id: String(i), startedMs: i }));
+    expect(ids(chatRuns(many, false, undefined))).toEqual(many.slice(10).map((r) => r.id));
+  });
+
+  it("keeps a quiet run quiet, but not a failed one", () => {
+    const runs = [run({ id: "quiet", summary: "[NO_ACTION] all clear" }), run({ id: "failed", startedMs: 1, status: "failed", summary: "[NO_ACTION] boom" })];
+    expect(ids(chatRuns(runs, true, undefined))).toEqual(["failed"]);
+    expect(ids(chatRuns(runs, false, undefined))).toEqual(["quiet", "failed"]);
+  });
+
+  it("shows a repeated skip once and no skipped event", () => {
+    const skipped = (id: string, startedMs: number, trigger = "schedule") => run({ id, startedMs, trigger, status: "skipped", summary: "daily run limit reached" });
+    expect(ids(chatRuns([skipped("1", 1), skipped("2", 2), skipped("3", 3, "git-push"), run({ id: "4", startedMs: 4 }), skipped("5", 5)], false, undefined)))
+      .toEqual(["2", "4", "5"]);
+  });
+});
 
 describe("automations model", () => {
   it("splits timed bots from event bots and names the schedule", () => {

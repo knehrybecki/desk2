@@ -184,7 +184,22 @@ pub struct Run {
     pub ended_ms: Option<i64>,
     pub status: RunStatus,
     pub summary: String,
+    /// A schedule that fired late: when it was due, and why it did not start then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub late: Option<Late>,
 }
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Late {
+    pub due_ms: i64,
+    /// Desk was running then, so the Mac slept; otherwise Desk was not running.
+    pub asleep: bool,
+}
+
+/// What a run left "running" by a crash or a quit says of itself.
+const INTERRUPTED: &str = "interrupted: the app closed during the run";
+const LIMIT_REACHED: &str = "daily run limit reached";
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -231,6 +246,8 @@ struct StoreState {
     active_runs: BTreeMap<String, String>,
     /// Set when `automations.json` exists but could not be loaded; disables writes.
     init_error: Option<String>,
+    /// Why the fire that is about to be caught up was missed, per bot.
+    late: BTreeMap<String, Late>,
 }
 
 // ── Cron ────────────────────────────────────────────────────────────────────
@@ -362,6 +379,12 @@ pub trait BotRunner: Send + Sync {
     }
 }
 
+/// The full mode of a headless Claude. Where a company policy forbids bypass, Claude silently falls back to asking,
+/// and nobody answers: every command of the run is refused. `auto` is what such a policy leaves.
+fn claude_unattended_mode(full: &str) -> &'static str {
+    if full.ends_with(" auto") { "auto" } else { "bypassPermissions" }
+}
+
 /// Program and arguments of the agent CLI in non-interactive mode.
 /// The prompt is always sent over stdin (never on argv) so multiline prompts
 /// work through Windows `.cmd` shims and never risk option parsing.
@@ -383,7 +406,7 @@ pub fn cli_command(bot: &Bot) -> Result<(String, Vec<String>), String> {
                     if !p.allowed_tools.is_empty() {
                         a.push(format!("--allowedTools={}", p.allowed_tools.join(",")));
                     }
-                    a.extend(["--permission-mode".into(), "bypassPermissions".into()]);
+                    a.extend(["--permission-mode".into(), claude_unattended_mode(crate::agents::claude_full()).into()]);
                 }
             }
             Ok((env::claude_bin().to_string(), a))
@@ -449,6 +472,21 @@ fn answer_of(summary: &str) -> &str {
         }
     }
     answer
+}
+
+/// What a notification says of a run: the bot's own words, or why there are none.
+fn told(run: &Run) -> String {
+    let text = match (run.status, run.summary.as_str()) {
+        (RunStatus::Skipped, LIMIT_REACHED) => tr!("Rutyna pominięta: wyczerpany dzienny limit uruchomień.", "Routine skipped: the daily run limit is used up.").to_string(),
+        (RunStatus::Failed, INTERRUPTED) => tr!("Rutyna przerwana: Desk został zamknięty w trakcie.", "Routine interrupted: Desk was closed while it ran.").to_string(),
+        _ => match answer_of(&run.summary) {
+            "" => run.summary.clone(),
+            answer => answer.to_string(),
+        },
+    };
+    let Some(late) = run.late else { return text };
+    let why = if late.asleep { tr!("Mac spał", "the Mac was asleep") } else { tr!("Desk był wyłączony", "Desk was not running") };
+    format!("{} {}, {why}. {text}", tr!("Spóźnione, miało ruszyć", "Late, was due"), local(late.due_ms).format("%d.%m %H:%M"))
 }
 
 /// Returns true when a proactive routine reports that nothing requires the owner's attention.
@@ -1076,6 +1114,9 @@ pub struct Automations {
     notify: Notify,
     changes: tokio::sync::watch::Sender<()>,
     seq: AtomicU64,
+    /// Runs the last quit cut short, until the scheduler has told of them.
+    interrupted: Mutex<Vec<Run>>,
+    started_ms: i64,
 }
 
 pub fn now_ms() -> i64 {
@@ -1829,14 +1870,6 @@ fn load_store(path: &Path) -> Result<Store, String> {
         ));
     }
     store.version = SCHEMA_VERSION;
-    // A run left "running" by a crash or quit never finishes.
-    for run in store.runs.values_mut().flatten() {
-        if run.status == RunStatus::Running {
-            run.status = RunStatus::Failed;
-            run.ended_ms = Some(run.started_ms);
-            run.summary = "interrupted: the app closed during the run".into();
-        }
-    }
     // Preserve per-day counts from stores written before `daily_counts` existed.
     for (bot_id, runs) in &store.runs {
         let mut from_log: BTreeMap<String, u32> = BTreeMap::new();
@@ -1894,6 +1927,20 @@ fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+/// A run left "running" by a crash or quit never finishes. Returns those, to be told of.
+fn close_interrupted(store: &mut Store) -> Vec<Run> {
+    let mut closed = vec![];
+    for run in store.runs.values_mut().flatten() {
+        if run.status == RunStatus::Running {
+            run.status = RunStatus::Failed;
+            run.ended_ms = Some(run.started_ms);
+            run.summary = INTERRUPTED.into();
+            closed.push(run.clone());
+        }
+    }
+    closed
+}
+
 fn save_store(path: &Path, store: &Store) -> Result<(), String> {
     let json = serde_json::to_string_pretty(store).map_err(|e| e.to_string())?;
     save_private(path, json.as_bytes())
@@ -1924,20 +1971,24 @@ fn save_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
 impl Automations {
     pub fn new(support: &Path, runner: Arc<dyn BotRunner>, notify: Notify) -> Automations {
         let path = support.join("automations.json");
-        let (data, init_error) = match load_store(&path) {
+        let (mut data, init_error) = match load_store(&path) {
             Ok(store) => (store, None),
             Err(err) => {
                 eprintln!("automations: {err}");
                 (Store::default(), Some(err))
             }
         };
+        let interrupted = close_interrupted(&mut data);
         Automations {
             store: Mutex::new(StoreState {
                 webhook_listening: false,
                 data,
                 active_runs: BTreeMap::new(),
                 init_error,
+                late: BTreeMap::new(),
             }),
+            interrupted: Mutex::new(interrupted),
+            started_ms: now_ms(),
             path,
             runner,
             notify,
@@ -2155,7 +2206,7 @@ impl Automations {
     }
 
     /// Records a run: `Running` when started, `Skipped` when not allowed.
-    /// `respect_pause` is false for "run now".
+    /// `respect_pause` is false for "run now": the owner asks, so neither the pause nor the daily limit holds it.
     fn begin(&self, bot_id: &str, trigger: &str, respect_pause: bool, at: i64, event: Option<&events::Event>) -> Result<(Run, Bot), String> {
         let mut run = Run {
             id: self.id("run-"),
@@ -2165,9 +2216,11 @@ impl Automations {
             ended_ms: None,
             status: RunStatus::Running,
             summary: String::new(),
+            late: None,
         };
         let day = local_day_key(at);
-        let bot = {
+        let scheduled = matches!(trigger, "schedule" | "catch-up");
+        let (bot, report) = {
             let mut state = self.store.lock().map_err(|_| "automations state poisoned")?;
             if let Some(err) = &state.init_error {
                 return Err(format!("automations store is unavailable: {err}"));
@@ -2184,6 +2237,9 @@ impl Automations {
                 return Err("event no longer matches".into());
             }
             let bot = bot.clone();
+            if trigger == "catch-up" {
+                run.late = state.late.remove(bot_id);
+            }
             let already_running = state.active_runs.contains_key(bot_id);
             let today_count = state
                 .data
@@ -2196,8 +2252,8 @@ impl Automations {
                 Some("paused")
             } else if already_running {
                 Some("already running")
-            } else if bot.spec.daily_limit.is_some_and(|limit| today_count >= limit) {
-                Some("daily run limit reached")
+            } else if respect_pause && bot.spec.daily_limit.is_some_and(|limit| today_count >= limit) {
+                Some(LIMIT_REACHED)
             } else {
                 None
             };
@@ -2206,6 +2262,13 @@ impl Automations {
                 run.ended_ms = Some(at);
                 run.summary = why.into();
             }
+            // A routine that did not run is not silent. Once: a used-up limit would otherwise ring at every fire.
+            // A bot that is already running will report by itself.
+            let report = scheduled
+                && skip == Some(LIMIT_REACHED)
+                && !state.data.runs.get(bot_id).and_then(|l| l.last()).is_some_and(|last| {
+                    last.summary == LIMIT_REACHED && matches!(last.trigger.as_str(), "schedule" | "catch-up")
+                });
             let mut next = state.data.clone();
             if run.status == RunStatus::Running {
                 let by_day = next.daily_counts.entry(bot_id.to_string()).or_default();
@@ -2226,10 +2289,19 @@ impl Automations {
             if run.status == RunStatus::Running {
                 state.active_runs.insert(bot_id.to_string(), run.id.clone());
             }
-            bot
+            (bot, report)
         };
-        (self.notify)(&run, None);
+        (self.notify)(&run, report.then_some(&bot));
         Ok((run, bot))
+    }
+
+    /// Says what the last quit cut short: the run is in the log as failed, and nobody was told.
+    pub fn tell_interrupted(&self) {
+        let runs = std::mem::take(&mut *self.interrupted.lock().unwrap_or_else(|e| e.into_inner()));
+        let bots = self.list();
+        for run in runs {
+            (self.notify)(&run, bots.iter().find(|b| b.id == run.bot_id));
+        }
     }
 
     fn finish(&self, started: &Run, result: Result<String, String>) -> Result<Run, String> {
@@ -2272,6 +2344,7 @@ impl Automations {
                 ended_ms: Some(ended_ms),
                 status,
                 summary,
+                late: started.late,
             });
             if changed {
                 match save_store(&self.path, &next) {
@@ -2350,6 +2423,10 @@ impl Automations {
                 let Ok(cron) = Cron::parse(cron) else { continue };
                 if let Some(fire) = due_fire(&cron, since_l, now_l) {
                     let late = now_l - fire > Span::minutes(2);
+                    if late {
+                        let due_ms = fire.and_local_timezone(Local).earliest().map_or(since, |t| t.timestamp_millis());
+                        state.late.insert(bot.id.clone(), Late { due_ms, asleep: due_ms >= self.started_ms });
+                    }
                     out.push((bot.id.clone(), if late { "catch-up" } else { "schedule" }.to_string()));
                     break;
                 }
@@ -2590,6 +2667,9 @@ fn make_notify<R: tauri::Runtime>(handle: AppHandle<R>) -> Notify {
         {
             return;
         }
+        // A skipped run asks for the owner as a failed one does.
+        let failed = run.status != RunStatus::Ok;
+        let text = told(run);
         // The bot says where its owner wants to hear of it; their settings and what they look at decide the rest.
         let on_phone = crate::owner_events::bot_ended(&handle, crate::owner_events::BotEnd {
             run: &run.id,
@@ -2597,14 +2677,15 @@ fn make_notify<R: tauri::Runtime>(handle: AppHandle<R>) -> Notify {
             name: &bot.spec.name,
             agent: &bot.spec.agent,
             project: &bot.spec.project_path,
-            text: &run.summary,
-            failed: run.status == RunStatus::Failed,
+            text: &text,
+            failed,
             desk: bot.spec.replies.contains(&Reply::InApp),
             mac: bot.spec.replies.contains(&Reply::Notification),
             phone: bot.spec.replies.contains(&Reply::PhonePush),
         });
-        if bot.spec.replies.contains(&Reply::Call) {
-            let failed = run.status == RunStatus::Failed;
+        // Nobody is rung up about a run that never ran to its end by itself.
+        let ran = run.status != RunStatus::Skipped && run.summary != INTERRUPTED;
+        if ran && bot.spec.replies.contains(&Reply::Call) {
             crate::bot_calls::call(
                 handle.clone(),
                 crate::bot_calls::Caller {
@@ -2620,8 +2701,8 @@ fn make_notify<R: tauri::Runtime>(handle: AppHandle<R>) -> Notify {
             let reply = crate::remote::BotReply {
                 id: run.id.clone(),
                 name: bot.spec.name.chars().take(80).collect(),
-                failed: run.status == RunStatus::Failed,
-                summary: run.summary.clone(),
+                failed,
+                summary: text,
                 ts: crate::remote::now(),
             };
             let handle = handle.clone();
@@ -2666,6 +2747,7 @@ pub fn start(app: &AppHandle, support: &Path) -> Arc<Automations> {
         let mut last_err = e
             .init_error()
             .map(|err| format!("automations store is unavailable: {err}"));
+        e.tell_interrupted();
         // The first tick runs at once: that is where missed fires are caught up.
         loop {
             match e.try_due(now_ms()) {
@@ -2896,6 +2978,8 @@ mod tests {
         assert_eq!(third.status, RunStatus::Skipped);
         assert_eq!(third.summary, "daily run limit reached");
         assert_eq!(fake.calls.load(Ordering::SeqCst), 2);
+        // "Run now" is the owner asking: the limit is for what starts by itself.
+        assert_eq!(e.run_blocking(&bot.id, "manual", false).unwrap().status, RunStatus::Ok);
         // Another day's runs do not count.
         let day = 24 * 3600 * 1000;
         assert_eq!(e.begin(&bot.id, "manual", true, now_ms() + 2 * day, None).unwrap().0.status, RunStatus::Running);
@@ -3242,6 +3326,109 @@ mod tests {
         let row = &told(1)[0];
         assert_eq!(row["kind"], "failed", "it takes the place of the older one of the same bot");
         assert!(row["text"].as_str().unwrap().contains("failed to connect"));
+
+        // 4. A scheduled run that the daily limit skipped is on the list too, with why.
+        *runner.0.lock().unwrap() = Ok("Report.".into());
+        let mut limited = spec("Limited");
+        limited.daily_limit = Some(1);
+        limited.replies = vec![Reply::InApp];
+        let limited = e.create(limited).unwrap();
+        e.run_blocking(&limited.id, "schedule", true).unwrap();
+        told(2);
+        e.run_blocking(&limited.id, "schedule", true).unwrap();
+        let chat = format!("bot:{}", limited.id);
+        let row = (0..100)
+            .find_map(|_| {
+                std::thread::sleep(Duration::from_millis(20));
+                told(2).into_iter().find(|r| r["chat"] == chat.as_str() && r["kind"] == "failed")
+            })
+            .expect("the skipped run is told of");
+        let text = row["text"].as_str().unwrap();
+        assert!(text.contains("limit") && !text.contains(LIMIT_REACHED), "{text}");
+    }
+
+    /// What the owner is told of: the status, the trigger and whether the bot came with it.
+    fn listening(dir: &Path) -> (Automations, Arc<Mutex<Vec<(RunStatus, String, bool)>>>) {
+        let heard = Arc::new(Mutex::new(vec![]));
+        let to = heard.clone();
+        let notify: Notify = Arc::new(move |run: &Run, bot: Option<&Bot>| {
+            if run.status != RunStatus::Running {
+                to.lock().unwrap().push((run.status, run.trigger.clone(), bot.is_some()));
+            }
+        });
+        (Automations::new(dir, Arc::new(Fake { calls: AtomicUsize::new(0), fail: false }), notify), heard)
+    }
+
+    #[test]
+    fn a_skipped_schedule_is_told_of_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (e, heard) = listening(tmp.path());
+        let mut s = spec("Limited");
+        s.daily_limit = Some(1);
+        let bot = e.create(s).unwrap();
+        e.run_blocking(&bot.id, "manual", true).unwrap();
+        for trigger in ["schedule", "schedule", "catch-up"] {
+            e.run_blocking(&bot.id, trigger, true).unwrap();
+        }
+        let skipped: Vec<bool> = heard.lock().unwrap().iter().filter(|h| h.0 == RunStatus::Skipped).map(|h| h.2).collect();
+        assert_eq!(skipped, [true, false, false]);
+    }
+
+    #[test]
+    fn a_run_cut_short_by_a_quit_is_told_of_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let id = {
+            let (e, _) = listening(tmp.path());
+            let mut s = spec("Cut");
+            s.triggers = vec![Trigger::Schedule { cron: "0 9 * * *".into() }];
+            let bot = e.create(s).unwrap();
+            e.begin(&bot.id, "schedule", true, now_ms(), None).unwrap();
+            bot.id
+        };
+        let (e, heard) = listening(tmp.path());
+        e.tell_interrupted();
+        e.tell_interrupted();
+        assert_eq!(*heard.lock().unwrap(), [(RunStatus::Failed, "schedule".to_string(), true)]);
+        assert_eq!(e.runs(&id)[0].summary, INTERRUPTED);
+        // The first tick of the scheduler writes the store down.
+        e.due(now_ms());
+        let (e, heard) = listening(tmp.path());
+        e.tell_interrupted();
+        assert!(heard.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_late_run_says_why_it_was_late() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (e, _) = engine(tmp.path(), false);
+        let mut s = spec("a");
+        s.triggers = vec![Trigger::Schedule { cron: "0 * * * *".into() }];
+        let bot = e.create(s).unwrap();
+        let day = 24 * 3600 * 1000;
+        e.with_store(|s| {
+            s.checked.insert(bot.id.clone(), now_ms() - 2 * day);
+            Ok(())
+        })
+        .unwrap();
+        // The missed fire is from before this start of Desk.
+        assert_eq!(e.due(now_ms()), [(bot.id.clone(), "catch-up".to_string())]);
+        let closed = e.run_blocking(&bot.id, "catch-up", true).unwrap();
+        assert!(closed.late.is_some_and(|l| !l.asleep && l.due_ms < closed.started_ms - day));
+        // Desk runs, and the next look comes a day late: the Mac slept.
+        assert_eq!(e.due(now_ms() + day)[0].1, "catch-up");
+        let slept = e.run_blocking(&bot.id, "catch-up", true).unwrap();
+        assert!(slept.late.is_some_and(|l| l.asleep));
+        // A run that was not late says nothing of it, and the log keeps what a late one said.
+        assert_eq!(e.run_blocking(&bot.id, "manual", true).unwrap().late, None);
+        assert!(e.runs(&bot.id)[1].late.is_some_and(|l| l.asleep));
+        let words = told(&slept);
+        assert!(words.contains(&local(slept.late.unwrap().due_ms).format("%H:%M").to_string()), "{words}");
+        assert!(words.ends_with("done a"), "{words}");
+        // What Desk writes before the bot's words does not push them out of a notification.
+        let headed = Run { summary: "claude / opus / low: Wybór ręczny\nTokeny: 1994\nssh: permission denied".into(), late: None, status: RunStatus::Failed, ..slept.clone() };
+        assert_eq!(told(&headed), "ssh: permission denied");
+        let bare = Run { summary: "claude / opus / low: Wybór ręczny\nTokeny: 7".into(), ..headed };
+        assert_eq!(told(&bare), bare.summary);
     }
 
     fn cli_bot(agent: &str, mode: PermissionMode) -> Bot {
@@ -3293,6 +3480,12 @@ mod tests {
         check("gemini", Ask, &["-p", "", "--approval-mode", "default"]);
         check("gemini", Yolo, &["-p", "", "--yolo"]);
         assert!(cli_command(&cli_bot("aider", Ask)).is_err());
+        // Bypass where it is allowed, `auto` where a company policy forbids it.
+        assert_eq!(claude_unattended_mode("--dangerously-skip-permissions"), "bypassPermissions");
+        assert_eq!(claude_unattended_mode("--permission-mode auto"), "auto");
+        // A routine begins a conversation of its own every time: a lost one cannot stop it.
+        let (_, args) = cli_command(&cli_bot("claude", Yolo)).unwrap();
+        assert!(!args.iter().any(|a| a == "--resume" || a == "--continue"), "{args:?}");
     }
 
     #[test]

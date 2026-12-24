@@ -33,6 +33,7 @@ import { AgentAvatar } from "@/components/AgentAvatar";
 import { ChatPane } from "@/components/chat/ChatPane";
 import { RichMarkdown } from "@/components/chat/RichMarkdown";
 import { BotInspector, type InspectorTab } from "@/components/bots/BotInspector";
+import { RunCard } from "@/components/bots/RunCard";
 import { TeamChannelPane } from "@/components/bots/TeamChannelPane";
 import { effortLabel } from "@/lib/chatChoices";
 import { awaitsDot, dotHistoryKey, dotOutgoingKey, readDotPage, sendToDot, withNewest, withOlder, type DotOutgoing, type DotPage } from "@/lib/dotChat";
@@ -59,6 +60,7 @@ import {
   AGENTS,
   baseName,
   botModelsForAgent,
+  chatRuns,
   detectGeminiProgram,
   draftFromSpec,
   effortsForBotModel,
@@ -640,7 +642,8 @@ export function BotsView() {
     if (hasChatGptDot && !bots.length) {
       setSelectedId(CHATGPT_DOT_ID);
     } else if (bots.length) {
-      setSelectedId(bots[0].id);
+      // A bot that a notice asked for is already on its way: the first one does not take its place.
+      setSelectedId((now) => (bots.some((b) => b.id === now) ? now : bots[0].id));
     } else if (selectedId) {
       setSelectedId("");
     }
@@ -795,6 +798,14 @@ export function BotsView() {
   // Each bot has one dedicated persistent chat (`bot:<id>`), never shared with Rozmowy and with no tabs.
   const threadId = activeBot ? `bot:${activeBot.id}` : "";
   const activeThread = threads.find((t) => t.meta.id === threadId);
+
+  // The runs of the bot show in its own conversation: a report, or why there is none and a button to run it again.
+  const runEvents = activeBot
+    ? chatRuns(activeRuns, !!activeBot.quietWhenNoAction, activeThread?.chat.turns[0]?.at).map((run) => ({
+        at: run.startedMs,
+        card: <RunCard key={run.id} run={run} now={Date.now()} busy={runningBot || activeBotRunning} onRun={() => void runBotNow(activeBot)} />,
+      }))
+    : [];
 
   const activeBotContext = useMemo(() => {
     if (!activeBot) return "";
@@ -1376,6 +1387,7 @@ export function BotsView() {
                     botAvatar={activeBot.avatar || "bot-blob-yellow"}
                     botName={activeBot.name}
                     onUserMessage={handleBotUserMessage}
+                    events={runEvents}
                     go={(to) => void navigate({ to: to === "pliki" ? SCREEN_ROUTE.pliki : SCREEN_ROUTE.workflow })}
                   />
                 )}

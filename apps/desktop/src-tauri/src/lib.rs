@@ -1644,6 +1644,15 @@ async fn routing_resolve(
         routing_runtime::choose(&env::support_dir(), "session", &agent, &model, &effort, &account_id, &profile, &av, &excluded.unwrap_or_default())
     }).await.map_err(|e| e.to_string())?
 }
+/// Why the account cannot take work with this model now, for a chat that Auto moved away from it. None: its limit is back.
+#[tauri::command(async)]
+async fn routing_limited(lock: State<'_, lock::Lock>, agent: String, account_id: String, model: String) -> Result<Option<String>, String> {
+    unlocked(&lock)?;
+    router::validate_choice(&agent, &model, "")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        routing_runtime::limited(&routing_runtime::current_availability(&[agent.as_str()]), &agent, &account_id, &model)
+    }).await.map_err(|e| e.to_string())
+}
 #[tauri::command(async)]
 async fn routing_status(lock: State<'_, lock::Lock>, a: State<'_, automations::AppAutomations>, o: State<'_, orchestrator::AppOrchestrator>) -> Result<routing_runtime::RuntimeStatus, String> {
     unlocked(&lock)?;
@@ -4232,7 +4241,7 @@ pub fn run() {
             model_benchmarks::model_benchmarks_get,
             list_agents,
             claude_discover_all,
-            routing_get, routing_save, routing_resolve, routing_status,
+            routing_get, routing_save, routing_resolve, routing_limited, routing_status,
             cpu_details, thermal_status, thermal_resume, fans_info, fans_install, fans_uninstall,
             accounts_list,
             prepare_account_switch,
@@ -4926,6 +4935,7 @@ mod acl_tests {
             "chat_context",
             "chat_shared_mcp",
             "routing_resolve",
+            "routing_limited",
             "mirror_open",
             "mirror_close",
             "mirror_send",
@@ -5232,5 +5242,30 @@ mod automations_lock_tests {
             super::routing_allowed_agents(Some(super::chat::Permission::Read), Some(true)),
             vec!["claude"]
         );
+    }
+
+    /// Both Claude accounts and Codex are at their limits, Antigravity is free, the bot has YOLO. Auto once could not
+    /// take Antigravity there, so the message was left without an answer.
+    #[test]
+    fn with_yolo_auto_goes_to_antigravity_when_claude_and_codex_are_spent() {
+        use super::router::{default_rules, profile_from_prompt, route, Availability};
+        let said = "zapisz rutynę: raz dziennie analizuj logi i pisz raport";
+        let with = |allowed: &[&str]| {
+            let all = [("claude", vec!["claude-default", "firma2"]), ("codex", vec!["codex-default"]), ("agy", vec!["agy-default"])];
+            let av = Availability {
+                installed: allowed.iter().map(|a| a.to_string()).collect(),
+                accounts: all.into_iter().filter(|(a, _)| allowed.contains(a)).map(|(a, ids)| (a.to_string(), ids.into_iter().map(String::from).collect())).collect(),
+                spent: [
+                    ("account:claude-default", "limit 5h wyczerpany do 23.12 18:00"),
+                    ("account:firma2", "limit 7d wyczerpany do 25.12 23:00"),
+                    ("account:codex-default", "wykorzystany limit konta (7d)"),
+                ].into_iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+            };
+            route(&profile_from_prompt(said), &default_rules(), &av, &["account:claude-default".into(), "account:firma2".into()])
+        };
+        let why = with(&["claude", "codex"]).unwrap_err();
+        assert_eq!(why, "Brak dostępnego agenta: claude (claude-default): limit 5h wyczerpany do 23.12 18:00; claude (firma2): limit 7d wyczerpany do 25.12 23:00; codex (codex-default): wykorzystany limit konta (7d)");
+        let allowed = super::routing_allowed_agents(Some(super::chat::Permission::Yolo), Some(false));
+        assert_eq!(with(&allowed).unwrap().account_id, "agy-default");
     }
 }

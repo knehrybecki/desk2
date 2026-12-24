@@ -43,6 +43,7 @@ export function ChatPane({
   botAvatar,
   botName,
   onUserMessage,
+  events,
   focusInput = true,
   go,
 }: {
@@ -52,6 +53,8 @@ export function ChatPane({
   botName?: string;
   /** Lets the screen act on a message first; resolves to a note for the agent (null: nothing to do). */
   onUserMessage?: (text: string) => Promise<string> | null;
+  /** Cards of what happened beside the conversation, shown where they fall in time. */
+  events?: ChatPaneProps["events"];
   /** This conversation is the one in use: switching to it puts the cursor in its message field. */
   focusInput?: boolean;
   go: (to: "pliki" | "workflow") => void;
@@ -211,6 +214,7 @@ export function ChatPane({
       flowCard,
       artifactCard,
       artifacts,
+      events,
       view,
       changesOpen,
       tile,
@@ -438,7 +442,7 @@ export function ChatPane({
       toast: (t: string) => toast(t),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [thread, layout, updateLayout, ownerFirstName, files, discover, usesSharedMcp, sharedMcp, roots, cleanDir, info, dirtyCounts, agyInstalled, availableAgents, claudeAccounts, persistentOpen, persistentBar, artifacts, view, changesOpen, tile, botAvatar, botName, onUserMessage, callCtx, nativeLive, localCallId, store, queue, tr, lang, cwd, qc]);
+  }, [thread, layout, updateLayout, ownerFirstName, files, discover, usesSharedMcp, sharedMcp, roots, cleanDir, info, dirtyCounts, agyInstalled, availableAgents, claudeAccounts, persistentOpen, persistentBar, artifacts, events, view, changesOpen, tile, botAvatar, botName, onUserMessage, callCtx, nativeLive, localCallId, store, queue, tr, lang, cwd, qc]);
 
   const paneRef = useRef<HTMLDivElement>(null);
   const ready = !!props;

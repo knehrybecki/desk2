@@ -72,8 +72,15 @@ fn apply_runtime_spent(av: &mut Availability) {
     }
 }
 
+/// Each new question of Auto names the accounts that refused before. That is no new refusal: it must not make the
+/// cooldown longer, or an account whose limit is back would stay out for as long as somebody asks.
 fn record_excluded_cooldown(exclude: &[String]) {
-    for item in exclude {
+    let known: Vec<String> = {
+        let now = Instant::now();
+        let map = runtime_spent_map().lock().unwrap_or_else(|e| e.into_inner());
+        map.iter().filter(|(_, entry)| entry.until > now).map(|(key, _)| key.clone()).collect()
+    };
+    for item in exclude.iter().filter(|item| !known.contains(item)) {
         if let Some(account_id) = item.strip_prefix("account:").filter(|s| !s.trim().is_empty()) {
             mark_runtime_spent("", account_id, "limit konta (cooldown)", DEFAULT_RUNTIME_COOLDOWN_SECS);
         } else if matches!(item.as_str(), "claude" | "codex" | "gemini" | "agy" | "opencode") {
@@ -116,6 +123,12 @@ pub fn current_availability(allowed: &[&str]) -> Availability {
     // What the agents said themselves, with the time: also for the accounts that nothing measures.
     av.spent.extend(crate::spent::current(&support).into_iter().map(|s| (s.key(), s.why())));
     av
+}
+
+/// Why this account cannot take work with this model. An empty account is the default one, the first on the list.
+pub fn limited(av: &Availability, agent: &str, account_id: &str, model: &str) -> Option<String> {
+    let account = Some(account_id).filter(|id| !id.is_empty()).or_else(|| av.accounts.get(agent)?.first().map(String::as_str));
+    account.and_then(|id| av.account_spent(id, model)).or_else(|| av.spent_reason(agent, model)).cloned()
 }
 
 fn apply_account_readings(av: &mut Availability, readings: &[crate::accounts::AccountUsage]) {
@@ -533,6 +546,33 @@ mod tests {
         apply(&mut av);
         let d2 = router::route(&prof, &router::default_rules(), &av, &[]).unwrap();
         assert_eq!((d2.agent.as_str(), d2.account_id.as_str()), ("codex", "codex-rt-cooldown-test"));
+    }
+
+    #[test]
+    fn asking_again_does_not_make_a_cooldown_longer() {
+        let _turn = own_cooldowns();
+        let key = "account:claude-rt-once".to_string();
+        let until = || runtime_spent_map().lock().unwrap_or_else(|e| e.into_inner()).get(&key).map(|entry| entry.until);
+        record_excluded_cooldown(std::slice::from_ref(&key));
+        let first = until().expect("a refusal is kept");
+        std::thread::sleep(Duration::from_millis(5));
+        record_excluded_cooldown(std::slice::from_ref(&key));
+        assert_eq!(until(), Some(first));
+    }
+
+    #[test]
+    fn an_account_is_free_again_once_nothing_says_that_it_is_spent() {
+        let mut av = Availability {
+            accounts: [("claude".into(), vec!["claude-default".into(), "firma2".into()])].into(),
+            spent: [("account:claude-default".into(), "limit 5h wyczerpany do 23.12 18:00".into())].into(),
+            ..Default::default()
+        };
+        assert_eq!(limited(&av, "claude", "", "opus").as_deref(), Some("limit 5h wyczerpany do 23.12 18:00"), "no account means the default one");
+        assert_eq!(limited(&av, "claude", "firma2", "opus"), None);
+        av.spent.clear();
+        assert_eq!(limited(&av, "claude", "claude-default", "opus"), None);
+        av.spent.insert("agy/gemini".into(), "7d window full".into());
+        assert!(limited(&av, "agy", "agy-default", "gemini-4-neon").is_some());
     }
 
     #[test]

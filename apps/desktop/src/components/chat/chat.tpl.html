@@ -13,6 +13,7 @@
       </div>
     </sc-if>
     <sc-for list="{{turns}}" as="t">
+      <sc-if value="{{t.event}}"><sc-slot value="{{t.card}}"></sc-slot></sc-if>
       <sc-if value="{{t.user}}">
         <div class="user-turn stack">
           <sc-if value="{{t.hasImages}}"><div class="sent-images"><sc-for list="{{t.images}}" as="im"><img src="{{im.src}}" alt="{{im.name}}" title="{{im.name}}"/></sc-for></div></sc-if>

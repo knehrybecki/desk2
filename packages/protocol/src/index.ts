@@ -1060,6 +1060,8 @@ export interface BotRun {
   endedMs: number | null;
   status: BotRunStatus;
   summary: string;
+  /** A schedule that fired late: when it was due, and whether the Mac slept (false: Desk was not running). */
+  late?: { dueMs: number; asleep: boolean };
 }
 
 export interface BotTemplate {

@@ -1,4 +1,5 @@
 import type { AgentInfo, Bot, BotReply, BotRun, BotSpec, BotTrigger, ChatAgent } from "@desk2/protocol";
+import { isNoActionRun } from "@/lib/botMemory";
 import { CHAT_MODELS } from "@/lib/chatCatalog";
 import { effortLabel, type Catalog, type DiscoveredModel, type SelectedModel } from "@/lib/chatChoices";
 
@@ -86,11 +87,37 @@ export function fmtRunTime(ms: number, now: number, tr: Tr = identity): string {
   return `${String(d.getDate()).padStart(2, "0")}.${String(d.getMonth() + 1).padStart(2, "0")} ${hm}`;
 }
 
-const SKIPS: Record<string, string> = {
+export const SKIPS: Record<string, string> = {
   "daily run limit reached": "Osiągnięto dzienny limit uruchomień",
   "already running": "Uruchomienie już trwa",
   paused: "Wstrzymano",
 };
+
+export const TRIGGER_LABELS: Record<string, string> = {
+  schedule: "Harmonogram",
+  "catch-up": "Zaległe",
+  manual: "Ręcznie",
+  webhook: "Webhook",
+  "git-push": "Git push",
+  "git-pr": "PR otwarty",
+  "file-change": "Zmiana plików",
+};
+
+/** How many runs the conversation of a bot shows. */
+const CHAT_RUNS = 20;
+
+/**
+ * The runs shown in the conversation of a bot, oldest first: those since it began (`since`), and always the newest.
+ * A quiet run stays quiet, a skipped event says nothing, and a skip that repeats is shown once.
+ */
+export function chatRuns(runs: readonly BotRun[], quiet: boolean, since: number | undefined): BotRun[] {
+  const told = runs
+    .filter((r) => !(quiet && r.status === "ok" && isNoActionRun(r.summary)))
+    .filter((r) => r.status !== "skipped" || ["schedule", "catch-up", "manual"].includes(r.trigger))
+    .sort((a, b) => a.startedMs - b.startedMs);
+  const once = told.filter((r, i) => !(r.status === "skipped" && told[i + 1]?.status === "skipped" && told[i + 1].summary === r.summary));
+  return once.filter((r, i) => since === undefined || r.startedMs >= since || i === once.length - 1).slice(-CHAT_RUNS);
+}
 
 export function jobView(bot: Bot, runs: BotRun[], now: number, tr: Tr = identity) {
   const history = runs

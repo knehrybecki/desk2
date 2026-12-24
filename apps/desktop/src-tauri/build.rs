@@ -212,6 +212,7 @@ const COMMANDS: &[&str] = &[
     "chat_context",
     "chat_shared_mcp",
     "routing_resolve",
+    "routing_limited",
     "restore_pending",
     "restore_screen",
     "restore_resume",

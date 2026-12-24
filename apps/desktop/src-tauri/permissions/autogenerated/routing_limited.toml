@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-routing-limited"
+description = "Enables the routing_limited command without any pre-configured scope."
+commands.allow = ["routing_limited"]
+
+[[permission]]
+identifier = "deny-routing-limited"
+description = "Denies the routing_limited command without any pre-configured scope."
+commands.deny = ["routing_limited"]

@@ -49,6 +49,7 @@ import {
   formatBotModelBadge,
   inferEffortFromModelId,
   specOf,
+  TRIGGER_LABELS,
   triggerLabel,
 } from "@/routes/automationsModel";
 
@@ -66,16 +67,6 @@ const ACCESS_LABELS: Record<Bot["permissions"]["mode"], string> = {
   read: "Tylko odczyt",
   ask: "Pytaj o zgodę",
   yolo: "Pełny dostęp",
-};
-
-const TRIGGER_LABELS: Record<string, string> = {
-  schedule: "Harmonogram",
-  "catch-up": "Zaległe",
-  manual: "Ręcznie",
-  webhook: "Webhook",
-  "git-push": "Git push",
-  "git-pr": "PR otwarty",
-  "file-change": "Zmiana plików",
 };
 
 export interface BotInspectorProps {

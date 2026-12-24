@@ -272,13 +272,19 @@ describe("KeptChats", () => {
     });
 
     it("does not try a conversation again that the agent does not have", async () => {
-      const { store, b, talk } = await lost(vi.fn(async () => "sess-1").mockResolvedValueOnce("sess-1").mockResolvedValue(null as unknown as string));
+      const { store, b } = await lost(vi.fn(async () => "sess-1"));
       await store.send("c1", "Dalej");
-      for (const e of [{ type: "turn_start" }, { type: "error", message: "No conversation found with session ID: sess-1" }, { type: "turn_end", sessionId: "sess-1", interrupted: false }]) store.handleEvent({ chatId: "c1", ...e } as ChatEvent);
-      store.flush();
-      await talk("c1", "Jeszcze raz", "Jestem.", "sess-2", 3000);
+      const events = (...list: object[]) => {
+        for (const e of list) store.handleEvent({ chatId: "c1", ...e } as ChatEvent);
+        store.flush();
+      };
+      events({ type: "turn_start" }, { type: "error", message: "No conversation found with session ID: sess-1" }, { type: "turn_end", sessionId: "sess-1", interrupted: false });
+      await new Promise((r) => setTimeout(r, 0));
+      // The same message goes to a new conversation by itself.
       expect(resumed(b)).toEqual(["sess-1", null]);
+      events({ type: "turn_start" }, { type: "text_delta", text: "Jestem." }, { type: "turn_end", sessionId: "sess-2", interrupted: false });
       expect(store.get("c1")!.chat.sessionId).toBe("sess-2");
+      expect(store.get("c1")!.chat.turns.filter((t) => t.role === "user")).toHaveLength(2);
     });
   });
 

@@ -197,6 +197,7 @@
     "allow-chat-context",
     "allow-chat-shared-mcp",
     "allow-routing-resolve",
+    "allow-routing-limited",
     "allow-restore-pending",
     "allow-restore-screen",
     "allow-restore-resume",
