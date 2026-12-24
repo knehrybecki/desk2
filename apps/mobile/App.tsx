@@ -21,6 +21,8 @@ import type { ReadPart } from './src/desk/mockupPage';
 import { MoreScreen, NotificationsScreen, RemoteAccessScreen, SettingsScreen, type MorePlace, type Notice } from './src/desk/MoreScreens';
 import { pickFile, type Pick } from './src/desk/pickFile';
 import { SessionDrawer, SessionsScreen, type TreeProps } from './src/desk/Sessions';
+import { ReportSheet } from './src/desk/ReportSheet';
+import { answerOf, type Answer } from './src/desk/reportText';
 import { ChatScreen, Composer, QueueRow, TerminalScreen, type Ask } from './src/desk/SessionScreens';
 import { AskSheet, BotSheet, ClipboardSheet, ConfirmSheet, ListSheet, ModelSheet, NewSessionSheet, PermissionSheet, QueueSheet, TextSheet, UnlockSheet, type Item } from './src/desk/Sheets';
 import { AccessScreen, HelloScreen } from './src/desk/StartScreens';
@@ -38,6 +40,7 @@ import { noticeText } from './src/ntfy';
 import { DemoShell } from './src/demo/DemoShell';
 import { approvalBlock, describePermission } from './src/permissionView';
 import { policyUrl } from './src/privacyPolicy';
+import { reporter } from './src/report';
 import { CallScreen } from './src/desk/CallScreen';
 import { ThemeProvider, useTheme } from './src/theme';
 import { useDeskTransport, type DeskTransportState } from './src/useDeskTransport';
@@ -63,6 +66,7 @@ type Sheet =
   | { k: 'project'; place: Place }
   | { k: 'queue'; id: string }
   | { k: 'confirm'; title: string; text: string; yes: string; bad: boolean; run: () => void }
+  | { k: 'report'; id: string; answer: Answer; send: (text: string) => Promise<void> }
   | { k: 'menu' | 'rename' | 'move' | 'routines' | 'memory'; slug: string }
   | { k: 'model' | 'permission' | 'clipboard' | 'attach' | 'unlock' | 'theme' };
 interface Attached { id: string; name: string; path: string | null }
@@ -146,6 +150,8 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   /** It keeps no list: the phone shows its own notices, as before. */
   const [noInbox, setNoInbox] = useState(false);
   const [settling, setSettling] = useState(false);
+  /** Answers of an AI that were reported here, till the app is closed. */
+  const [reported, setReported] = useState<ReadonlySet<string>>(() => new Set<string>());
 
   const [chats, setChats] = useState<Record<string, Chat>>({});
   const [chatErrors, setChatErrors] = useState<Record<string, string>>({});
@@ -838,10 +844,13 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     const effort = first ? talkWith?.effort ?? '' : setting('effort');
     const answers = first ? talkWith?.agent ?? '' : (chat?.window && chat.agent) || agent;
     const mine = (written[at1.slug] ?? NONE).map((m) => m.text);
+    // Only what kind of AI it was: a name that the user gave to a bot stays here.
+    const report = (id: string, text: string, model: string) => setSheet({ k: 'report', id, answer: { text, agent: kind === 'dot' ? 'Dot' : kind === 'team' ? w.tabBots : agentName(answers, w), model }, send: reporter() });
     return (
       <ChatScreen
         {...both} key={at1.slug} now={now} terminalHint={on && state === 'waiting' && !card && plain && !chat?.window} onTerminal={() => setStack((s) => [...s.slice(0, -1), { ...at1, terminal: true }])}
         onFiles={(f) => open({ k: 'changes', files: f, title })} onStarter={(text) => setDraft(at1.slug, () => text)}
+        reported={(started) => reported.has(`${at1.slug}:${started}`)} onReport={(turn, model) => report(`${at1.slug}:${turn.started}`, answerOf(turn), model)}
         chat={{
           agent: kind === 'bot' ? '' : kind === 'dot' ? 'dot' : answers, d: kind === 'team' ? ICON.team : first && !answers ? ICON.chat : undefined, bot: bot ?? undefined,
           title, note, state: badge, manager: plain && !!current?.manager, turns: chat?.turns ?? NONE, busy: on && state === 'working', cut: chat?.cut ?? false, from: where || undefined, model: modelName(setting('model')), message, hello, error: chat?.error,
@@ -857,7 +866,16 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
             dictating={dictation.recording} interim={dictation.interim} onDictate={() => { void dictation.toggle(); }} onCall={() => openCall.current()}
             sending={sending || files.some((f) => !f.path)} busy={state === 'working'} onSend={submit}
             onStop={() => { void attempt(() => act({ kind: 'interrupt', slug: at1.slug }), w.stopped).then(askChat); }}
-            queue={queue.length ? <View style={{ gap: 8 }}>{queue.map((q) => <QueueRow key={q.id} w={w} item={q} busy={busy} onOpen={() => setSheet({ k: 'queue', id: q.id })} onRemove={() => { void requeue(q, 'remove'); }} />)}</View> : undefined}
+            queue={queue.length ? (
+              <View style={{ gap: 8 }}>
+                {queue.map((q) => (
+                  <QueueRow
+                    key={q.id} w={w} item={q} busy={busy} onOpen={() => setSheet({ k: 'queue', id: q.id })} onRemove={() => { void requeue(q, 'remove'); }}
+                    reported={reported.has(`${at1.slug}:${q.id}`)} onReport={() => report(`${at1.slug}:${q.id}`, q.answer ?? '', '')}
+                  />
+                ))}
+              </View>
+            ) : undefined}
             where={[name, where || (kind === 'talk' ? w.noProjectSmall : '')].filter(Boolean).join(' · ')} onSessions={() => setTree(true)}
           />
         )}
@@ -1112,6 +1130,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
         />
       );
       case 'confirm': return <ConfirmSheet w={w} title={sheet.title} text={sheet.text} yes={sheet.yes} bad={sheet.bad} onClose={close} onYes={() => { close(); sheet.run(); }} />;
+      case 'report': return <ReportSheet w={w} answer={sheet.answer} send={sheet.send} onSent={() => setReported((all) => new Set([...all, sheet.id]))} onClose={close} />;
       case 'ask': return asked && <AskSheet w={w} agent={asked.agent || 'desk'} ask={askOf(asked)} busy={approvals.answering} onAnswer={(allow) => { void approvals.answer(asked, allow); }} onClose={close} />;
       case 'project': {
         const { place } = sheet;

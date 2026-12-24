@@ -22,6 +22,7 @@ const env = vi.hoisted(() => ({
   known: true,
   opened: [] as string[],
   desk: {} as any,
+  reports: [] as string[],
 }));
 vi.mock('./pushServer', () => ({ allowSending: async () => ({ key: null, registered: Promise.resolve(true) }), stopSending: async () => true, finishStopping: async () => true }));
 vi.mock('./callAlerts', () => ({ startCallAlert: () => () => {} }));
@@ -90,7 +91,9 @@ vi.mock('./desk/MoreScreens', () => names('MoreScreen', 'NotificationsScreen', '
 vi.mock('./desk/Sessions', () => names('SessionsScreen', 'SessionDrawer'));
 vi.mock('./desk/SessionScreens', () => names('ChatScreen', 'TerminalScreen', 'Composer', 'QueueRow'));
 vi.mock('./desk/Sheets', () => names('AskSheet', 'BotSheet', 'ClipboardSheet', 'ConfirmSheet', 'ListSheet', 'ModelSheet', 'NewSessionSheet', 'PermissionSheet', 'QueueSheet', 'TextSheet', 'UnlockSheet'));
-vi.mock('./desk/Talks', () => names('TalksScreen'));
+vi.mock('./desk/ReportSheet', () => names('ReportSheet'));
+vi.mock('./report', () => ({ reporter: () => async (text: string) => { env.reports.push(text); } }));
+vi.mock('./desk/Talks',() => names('TalksScreen'));
 vi.mock('./desk/BotForm', () => ({ ...names('BotFormSheet'), NEW_BOT: {} }));
 vi.mock('./desk/StartScreens', () => names('AccessScreen', 'HelloScreen'));
 
@@ -1161,6 +1164,41 @@ describe('computer', () => {
   it('says that an older Desk is too old', async () => {
     const { get } = await shell({ on: { overview: () => refuse('bad_request'), computer: () => refuse('bad_request') } });
     expect(get('HomeScreen').message).toContain('newer Desk');
+  });
+});
+
+describe('reporting an answer of an AI', () => {
+  const turn = { user: 'private question', started: 7, ended: 9, blocks: [{ kind: 'text', text: 'Bad answer' }], files: [] };
+  it('hands over the answer and the kind of AI, never a name from the computer, and remembers it', async () => {
+    const helper = { id: 'b1', name: 'Secret helper', avatar: '', agent: 'codex', last: null, form: {} };
+    const { get, settle, more } = await shell({ on: { bots: () => ({ type: 'done', data: { bots: [helper] } }), chat: () => ({ type: 'done', data: { ...chatOf(), agent: 'codex', turns: [turn] } }) } });
+    await more('bots');
+    get('BotsScreen').onOpen(helper);
+    await settle();
+    const { reported, onReport, chat } = get('ChatScreen');
+    expect(reported(7)).toBe(false);
+    onReport(chat.turns[0], chat.model);
+    const sheet = get('ReportSheet');
+    expect(sheet.answer).toEqual({ text: 'Bad answer', agent: 'Codex', model: 'Opus 5.6' });
+    await sheet.send('what was shown');
+    expect(env.reports).toEqual(['what was shown']);
+    sheet.onSent();
+    sheet.onClose();
+    expect(!!get('ReportSheet')).toBe(false);
+    expect([get('ChatScreen').reported(7), get('ChatScreen').reported(8)]).toEqual([true, false]);
+  });
+
+  it('works for the answer to a question asked on the side', async () => {
+    const side = { id: 'q1', text: 'by the way', mode: 'btw', state: 'done', answer: 'Side answer' };
+    const { get, settle } = await shell({ on: { chat: () => ({ type: 'done', data: { ...chatOf(), window: true, queue: [side] } }) } });
+    get('HomeScreen').onOpen(slug);
+    await settle();
+    const row = () => findProps({ props: { children: get('ChatScreen').composer.props.queue } }, 'QueueRow');
+    expect(row().reported).toBe(false);
+    row().onReport();
+    expect(get('ReportSheet').answer).toEqual({ text: 'Side answer', agent: 'Claude', model: '' });
+    get('ReportSheet').onSent();
+    expect(row().reported).toBe(true);
   });
 });
 

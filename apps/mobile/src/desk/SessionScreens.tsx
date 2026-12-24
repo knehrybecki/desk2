@@ -6,6 +6,7 @@ import type { ApprovalBlock, PermissionView } from '../permissionView';
 import { BotFace } from './BotFace';
 import { agentName, changes, folderName, lasted } from './logic';
 import { Markdown } from './Markdown';
+import { answerOf } from './reportText';
 import { AgentIcon, Badge, Button, C, Empty, FIELD, Icon, IconButton, ICON, Keyboard, Mark, MEDIUM, Page, Send, Spinner, STRONG, T, TERMINAL, themed, type Tone } from './ui';
 import type { Words } from './words';
 
@@ -115,12 +116,28 @@ function Mine({ text, time, faded }: { text: string; time?: string; faded?: bool
   );
 }
 
-function Turn({ w, turn, model, busy, now, onFiles }: {
+/** At the end of every answer of an AI: Google Play wants a way to report it inside the app. */
+function Report({ w, done, onPress }: { w: Words; done: boolean; onPress: () => void }) {
+  const r = w.report;
+  return (
+    <Pressable
+      accessibilityRole={done ? 'text' : 'button'} accessibilityLabel={done ? r.done : r.say} disabled={done} onPress={onPress}
+      style={({ pressed }) => [s.report, pressed && { opacity: 0.7 }]}
+    >
+      <Icon d={done ? ICON.check : ICON.flag} size={16} color={C.muted} /><T look="sm" muted style={MEDIUM}>{done ? r.done : r.act}</T>
+    </Pressable>
+  );
+}
+
+function Turn({ w, turn, model, busy, now, reported, onReport, onFiles }: {
   w: Words; turn: PhoneTurn;
   /** What answered, when that is known: only of the last one. */
-  model: string; busy: boolean; now: number; onFiles: (files: PhoneTurn['files']) => void;
+  model: string; busy: boolean; now: number; reported: boolean; onReport: () => void; onFiles: (files: PhoneTurn['files']) => void;
 }) {
   const answers = busy || turn.blocks.length > 0 || turn.files.length > 0;
+  const worked = answers && turn.ended > turn.started ? [w.worked(lasted(turn.ended - turn.started, w)), model].filter(Boolean).join(' · ') : '';
+  // An answer that came at once has no time of work, but it can be reported too.
+  const said = turn.ended > 0 && !!answerOf(turn);
   return (
     <>
       {turn.user ? <Mine text={turn.user} time={turn.started ? clock(turn.started) : undefined} /> : null}
@@ -135,7 +152,9 @@ function Turn({ w, turn, model, busy, now, onFiles }: {
       <Files w={w} files={turn.files} onOpen={() => onFiles(turn.files)} />
       {busy ? (
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Spinner size={16} /><T muted style={{ fontSize: 14 }}>{`${w.working1} ${lasted(now - turn.started, w)}`}</T></View>
-      ) : answers && turn.ended > turn.started ? <T color={C.subtle} style={{ marginTop: -4, fontSize: 12.5, lineHeight: 17 }}>{[w.worked(lasted(turn.ended - turn.started, w)), model].filter(Boolean).join(' · ')}</T> : null}
+      ) : said ? (
+        <View style={s.end}><T one color={C.subtle} style={s.worked}>{worked}</T><Report w={w} done={reported} onPress={onReport} /></View>
+      ) : worked ? <T color={C.subtle} style={[s.worked, { marginTop: -4 }]}>{worked}</T> : null}
     </>
   );
 }
@@ -248,7 +267,9 @@ export function AskCard({ w, agent, ask, busy, onAnswer }: { w: Words; agent: st
 }
 
 /** A message that waits for its moment, or an answer given beside the work. */
-export function QueueRow({ w, item, busy, onOpen, onRemove }: { w: Words; item: PhoneQueued; busy: boolean; onOpen: () => void; onRemove: () => void }) {
+export function QueueRow({ w, item, busy, reported, onReport, onOpen, onRemove }: {
+  w: Words; item: PhoneQueued; busy: boolean; reported: boolean; onReport: () => void; onOpen: () => void; onRemove: () => void;
+}) {
   const beside = item.state === 'running' ? w.besideAnswering : item.state === 'failed' ? w.besideFailed : '';
   return (
     <View style={s.queued}>
@@ -262,7 +283,10 @@ export function QueueRow({ w, item, busy, onOpen, onRemove }: { w: Words; item: 
         <IconButton d={ICON.close} size={17} label={w.unqueue} disabled={busy} onPress={onRemove} />
       </View>
       {item.answer ? (
-        <ScrollView nestedScrollEnabled style={{ maxHeight: 180, flexGrow: 0 }} contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: 12 }}><Markdown text={item.answer} /></ScrollView>
+        <>
+          <ScrollView nestedScrollEnabled style={{ maxHeight: 180, flexGrow: 0 }} contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: 12 }}><Markdown text={item.answer} /></ScrollView>
+          {item.state === 'running' ? null : <View style={{ alignItems: 'flex-end', paddingRight: 8 }}><Report w={w} done={reported} onPress={onReport} /></View>}
+        </>
       ) : null}
     </View>
   );
@@ -291,11 +315,13 @@ export interface ChatView {
   waiting: string[];
 }
 
-export function ChatScreen({ w, now, chat, ask, answering, terminalHint, onAnswer, onTerminal, onStarter, composer, onBack, onMenu, onTabs, onFiles }: {
+export function ChatScreen({ w, now, chat, ask, answering, terminalHint, onAnswer, onTerminal, onStarter, composer, reported, onReport, onBack, onMenu, onTabs, onFiles }: {
   w: Words; now: number; chat: ChatView; ask: Ask | null; answering: boolean; terminalHint: boolean;
   onAnswer: OnAnswer; onTerminal: () => void; composer: ReactNode;
   /** One of the ready beginnings. */
   onStarter: (text: string) => void;
+  /** Answers that were reported, by when they began. `model`: only known of the last one. */
+  reported: (started: number) => boolean; onReport: (turn: PhoneTurn, model: string) => void;
   onBack: () => void; onMenu?: () => void; onTabs?: () => void; onFiles: (files: PhoneTurn['files']) => void;
 }) {
   const list = useRef<ComponentRef<typeof ScrollView>>(null);
@@ -325,7 +351,13 @@ export function ChatScreen({ w, now, chat, ask, answering, terminalHint, onAnswe
           {none && chat.message && !chat.hello ? <View style={{ flex: 1, justifyContent: 'center' }}><Empty text={chat.message} /></View> : null}
           {turns.map((turn, i) => {
             const last = i === turns.length - 1;
-            return <Turn key={`${turn.started}:${chat.turns.length - turns.length + i}`} w={w} turn={turn} model={last ? chat.model : ''} busy={chat.busy && last && !chat.waiting.length} now={now} onFiles={onFiles} />;
+            const model = last ? chat.model : '';
+            return (
+              <Turn
+                key={`${turn.started}:${chat.turns.length - turns.length + i}`} w={w} turn={turn} model={model} busy={chat.busy && last && !chat.waiting.length} now={now} onFiles={onFiles}
+                reported={reported(turn.started)} onReport={() => onReport(turn, model)}
+              />
+            );
           })}
           {chat.waiting.map((text, i) => <Mine key={`w${i}`} faded text={text} />)}
           {chat.error ? <T selectable look="sm" color={C.minus}>{chat.error}</T> : null}
@@ -510,6 +542,9 @@ const s = themed(() => StyleSheet.create({
   input: { minHeight: 38, maxHeight: 150, paddingTop: 9, paddingBottom: 5, paddingHorizontal: 10, color: C.text, fontFamily: FONTS.sans, fontSize: 16, textAlignVertical: 'top' },
   model: { flexShrink: 1, minWidth: 0, height: 44, flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 6 },
   chip: { height: 36, borderRadius: 9, borderWidth: 1, borderColor: C.edge, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: C.card },
+  end: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: -12, marginBottom: -10 },
+  worked: { flexGrow: 1, flexShrink: 1, fontSize: 12.5, lineHeight: 17 },
+  report: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 4 },
   under: { minHeight: 44, marginTop: -8, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 6 },
   underButton: { height: 44, flexDirection: 'row', alignItems: 'center', gap: 7 },
   key: { flex: 1, height: 44, borderRadius: 8, borderWidth: 1, borderColor: C.line, backgroundColor: C.card, alignItems: 'center', justifyContent: 'center' },

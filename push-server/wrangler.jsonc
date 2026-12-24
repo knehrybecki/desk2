@@ -8,18 +8,24 @@
   "durable_objects": {
     "bindings": [
       { "name": "PHONES", "class_name": "Phone" },
-      { "name": "SIGNER", "class_name": "Signer" }
+      { "name": "SIGNER", "class_name": "Signer" },
+      { "name": "REPORTS", "class_name": "Reports" }
     ]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Phone", "Signer"] }],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["Phone", "Signer"] },
+    { "tag": "v2", "new_sqlite_classes": ["Reports"] }
+  ],
   // Per address and Cloudflare location; the exact limit of each phone is in `Phone`. A phone registers
   // at every return to the app, and a whole office or mobile network may share one address.
   "ratelimits": [
     { "name": "REGISTER_LIMIT", "namespace_id": "2071", "simple": { "limit": 60, "period": 60 } },
-    { "name": "SEND_LIMIT", "namespace_id": "2072", "simple": { "limit": 120, "period": 60 } }
+    { "name": "SEND_LIMIT", "namespace_id": "2072", "simple": { "limit": 120, "period": 60 } },
+    { "name": "REPORT_LIMIT", "namespace_id": "2073", "simple": { "limit": 10, "period": 60 } }
   ],
   "vars": { "APNS_TEAM_ID": "A2DCXJLSYL", "APNS_TOPIC": "app.desk2.mobile" },
-  // Set with `wrangler secret put`: APNS_KEY (the whole .p8 file) and APNS_KEY_ID.
-  "secrets": { "required": ["APNS_KEY", "APNS_KEY_ID"] },
+  // Set with `wrangler secret put`: APNS_KEY (the whole .p8 file), APNS_KEY_ID, and REPORTS_KEY (64 characters
+  // 0-9 a-f, made by the owner) that reads the reports of AI answers.
+  "secrets": { "required": ["APNS_KEY", "APNS_KEY_ID", "REPORTS_KEY"] },
   "observability": { "enabled": true, "traces": { "enabled": true } }
 }

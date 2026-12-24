@@ -9,6 +9,8 @@ import { BotsScreen, Tabs, UsageScreen, type Tab } from '../desk/ListScreens';
 import { agentName, greeting, places, sessionRows, talkRows, waits, type Wait } from '../desk/logic';
 import { MockupsScreen } from '../desk/Mockups';
 import { MoreScreen, SettingsScreen, type MorePlace } from '../desk/MoreScreens';
+import { ReportSheet } from '../desk/ReportSheet';
+import { answerOf, type Answer } from '../desk/reportText';
 import { SessionsScreen, type TreeProps } from '../desk/Sessions';
 import { ChatScreen, Composer, type Ask } from '../desk/SessionScreens';
 import { ListSheet } from '../desk/Sheets';
@@ -52,6 +54,8 @@ export function DemoShell({ onExit }: { onExit: () => void }) {
   const [written, setWritten] = useState<Record<string, PhoneTurn[]>>({});
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [query, setQuery] = useState('');
+  const [report, setReport] = useState<{ id: string; answer: Answer } | null>(null);
+  const [reported, setReported] = useState<ReadonlySet<string>>(NOTHING);
   const [pointer, setPointer] = useState({ x: DRAWN.w * 0.62, y: DRAWN.h * 0.45 });
 
   const top = (stack[stack.length - 1] ?? null) as Screen | null;
@@ -83,6 +87,7 @@ export function DemoShell({ onExit }: { onExit: () => void }) {
 
   const goBack = useRef((): boolean => false);
   goBack.current = () => {
+    if (report) { setReport(null); return true; }
     if (themes) { setThemes(false); return true; }
     if (top) { back(); return true; }
     if (tab !== 'start') { setTab('start'); return true; }
@@ -112,6 +117,7 @@ export function DemoShell({ onExit }: { onExit: () => void }) {
     return (
       <ChatScreen
         key={id} w={w} now={now} ask={ask} answering={false} terminalHint={false} onAnswer={decide} onTerminal={notHere} onStarter={notHere} onBack={back} onMenu={notHere} onFiles={notHere}
+        reported={(started) => reported.has(`${id}:${started}`)} onReport={(turn, model) => setReport({ id: `${id}:${turn.started}`, answer: { text: answerOf(turn), agent: agentName(agent, w), model } })}
         chat={{
           agent: bot ? '' : agent, bot, title: row?.title ?? bot?.name ?? talks.find((t) => t.talk.id === id)?.title ?? '', note: bot ? `${agentName(agent, w)} · ${where}` : where, state,
           turns: [...chat.turns, ...mine], busy: chat.busy && !mine.length, cut: false, from: row ? where : undefined, began: chat.began, model: DEMO_MODEL[agent], message: null, waiting: NONE,
@@ -184,6 +190,7 @@ export function DemoShell({ onExit }: { onExit: () => void }) {
             items={([['obsidian', ICON.moon], ['light', ICON.sun]] as const).map(([id, d]) => ({ d, name: w.looks[id][0], note: w.looks[id][1], on: look === id, run: () => { setLook(id); setThemes(false); } }))}
           />
         ) : null}
+        {report ? <ReportSheet w={w} answer={report.answer} onSent={() => setReported((all) => new Set([...all, report.id]))} onClose={() => setReport(null)} /> : null}
         <Toast message={toast} bottom={top?.k === 'chat' ? 100 : whole ? 20 : 76} closeLabel={w.close} onDismiss={() => setToast('')} />
       </DemoBar>
     </View>

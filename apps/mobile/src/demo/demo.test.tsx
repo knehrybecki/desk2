@@ -33,7 +33,8 @@ vi.mock('../desk/Mockups', () => env.names('MockupsScreen'));
 vi.mock('../desk/MoreScreens', () => env.names('MoreScreen', 'SettingsScreen'));
 vi.mock('../desk/Sessions', () => env.names('SessionsScreen'));
 vi.mock('../desk/SessionScreens', () => env.names('ChatScreen', 'Composer'));
-vi.mock('../desk/Sheets', () => env.names('ListSheet'));
+vi.mock('../desk/ReportSheet', () => env.names('ReportSheet'));
+vi.mock('../desk/Sheets',() => env.names('ListSheet'));
 vi.mock('../desk/Talks', () => env.names('TalksScreen'));
 
 import { words } from '../desk/words';
@@ -138,6 +139,21 @@ describe('the demo', () => {
     expect(composer().draft).toBe('');
     // An unfinished turn: nothing was answered, so there is nothing to report.
     expect(get('ChatScreen').chat.turns.at(-1).ended).toBe(0);
+  });
+
+  it('shows how an answer is reported, without a way to send it', () => {
+    const { get } = demo();
+    get('HomeScreen').onOpen(RAIN);
+    const [turn] = get('ChatScreen').chat.turns;
+    expect(get('ChatScreen').reported(turn.started)).toBe(false);
+    get('ChatScreen').onReport(turn, 'GPT');
+    expect(get('ReportSheet')).toMatchObject({ answer: { agent: 'Claude', model: 'GPT' } });
+    expect(get('ReportSheet').answer.text).toBeTruthy();
+    expect(get('ReportSheet').send).toBeUndefined();
+    get('ReportSheet').onSent();
+    expect(env.back!()).toBe(true);
+    expect(!!get('ReportSheet')).toBe(false);
+    expect(get('ChatScreen').reported(turn.started)).toBe(true);
   });
 
   it('says what needs a computer, and moves the pointer over the drawing', () => {
