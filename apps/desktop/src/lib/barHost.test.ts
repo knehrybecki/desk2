@@ -7,6 +7,8 @@ import { quickAction } from "./fastCommands";
 import { LiveMic } from "./liveMic";
 import { LiveBlocked, LiveSession } from "./liveSession";
 import { MicLease } from "./micLease";
+import type { QuickPlan, QuickReport } from "./quickBar";
+import type { QuickIntent } from "./quickCommands";
 import type { LiveAction } from "./screenLive";
 
 const shot: ScreenCapture = {
@@ -16,6 +18,10 @@ const shot: ScreenCapture = {
 const click = (why: string, more = {}) => ({ say: "", actions: [{ type: "click", x: 1, y: 1, why }], ...more });
 const answer = (say: string) => ({ say, actions: [], done: true });
 
+const found = (over: Partial<QuickPlan> = {}): QuickPlan => ({
+  id: 1, label: "Wyślij", asks: null, risk: null, x: 400, y: 300, app: "Poczta", window: "Plan", ...over,
+});
+
 /** The bar with a real session, microphone and speech. Only the Mac and the agent are stand-ins. */
 function desk() {
   const mac = {
@@ -23,7 +29,15 @@ function desk() {
     look: async () => mac.front,
     startMic: async () => {},
     run: async (_a: LiveAction) => {},
+    /** What the core finds for a short command, and what came of it. */
+    plan: async (_i: QuickIntent): Promise<QuickPlan | { refused: string } | null> => found(),
+    report: async (): Promise<QuickReport> => ({ state: "done", text: "Zrobione" }),
   };
+  /** What the core was asked to plan, did, and how it was armed. */
+  const planned: QuickIntent[] = [];
+  const ran: number[] = [];
+  const guards: string[] = [];
+  let appeared = 0;
   /** The agent's next answers; without one it keeps thinking. */
   const replies: object[] = [];
   const done: string[] = [];
@@ -91,12 +105,36 @@ function desk() {
     show: (view) => void views.push(JSON.parse(view)),
     draw: (marks) => void drawn.push(marks),
     close: () => void closed++,
+    appear: () => void appeared++,
+    quick: {
+      plan: (intent) => {
+        planned.push(intent);
+        return mac.plan(intent);
+      },
+      run: (id) => {
+        ran.push(id);
+        return mac.report();
+      },
+      guard: async (mode) => void guards.push(mode),
+    },
     settings: () => ({ enabled: mac.enabled, listens: mac.listens, shortcut: "⌃Spacja", lang: "pl" }),
     tr: (text, vars = {}) => text.replace(/\{(\w+)\}/g, (_, key: string) => String(vars[key])),
   });
   const pass = (ms = 1) => vi.advanceTimersByTimeAsync(ms);
   return {
     mac, replies, done, told, spoken, views, drawn, opened, session, mic, host, pass,
+    planned, ran, guards,
+    /** How many times the bar came up without taking the keyboard. */
+    appeared: () => appeared,
+    /** A short command: right ⌘ held, let go, and then the sentence comes. */
+    hold: async (text: string) => {
+      host.quickKey("down");
+      await pass();
+      host.quickKey("up");
+      await pass();
+      mic.handleFinal({ ...heard(), text, durationMs: 1 });
+      await pass();
+    },
     /** How many sessions the bar has started. */
     started: () => started,
     /** What is drawn on the screen now. */
@@ -940,5 +978,121 @@ describe("what Desk draws on the screen", () => {
     expect(t.drawn).toEqual([null, placed("Załącznik")]);
     t.host.lock();
     expect(t.marks()).toBeNull();
+  });
+});
+
+describe("a short command said with right ⌘ held", () => {
+  it("is done without an agent, armed only for that moment, and the bar goes away", async () => {
+    const t = desk();
+    t.mac.report = async () => ({ state: "done", text: "Głośność 30" });
+    t.host.quickKey("down");
+    await t.pass();
+    expect(t.bar()).toMatchObject({ mode: "quick", text: "Słucham", corner: "Szybkie polecenie", app: "Finder" });
+    expect(t.appeared()).toBe(1);
+    t.host.quickKey("cancel");
+    await t.pass();
+
+    await t.hold("Głośność trzydzieści.");
+    expect(t.planned).toEqual([{ kind: "volume", level: 30 }]);
+    expect(t.ran).toEqual([1]);
+    expect(t.guards).toEqual(["working", "off"]);
+    expect(t.bar()).toMatchObject({ mode: "done", ok: true, text: "Głośność 30" });
+    expect(t.started()).toBe(0);
+    await t.pass(3300);
+    expect(t.closed()).toBeGreaterThan(0);
+  });
+
+  it("does nothing when another key joins it", async () => {
+    const t = desk();
+    t.host.quickKey("down");
+    await t.pass();
+    t.host.quickKey("cancel");
+    await t.pass();
+    expect(t.mic.getState().on).toBe(false);
+    expect(t.planned).toEqual([]);
+    expect(t.closed()).toBe(1);
+  });
+
+  it("guesses nothing: the closest command or Claude, and only after a click", async () => {
+    const t = desk();
+    await t.hold("głośno trzydzieści");
+    expect(t.planned).toEqual([]);
+    expect(t.bar()).toMatchObject({
+      mode: "notice", text: "Nie rozumiem „głośno trzydzieści”", detail: "Nic się nie zmieniło. Chodziło o to?",
+      yes: "Głośność 30", no: "Zapytaj Claude",
+    });
+    await t.pass(60_000);
+    expect(t.bar().mode).toBe("notice");
+    await t.order({ type: "quick", pick: "suggest" });
+    expect(t.planned).toEqual([{ kind: "volume", level: 30 }]);
+
+    await t.hold("napisz do nich, że się spóźnię");
+    expect(t.bar()).toMatchObject({ mode: "notice", yes: "", no: "Zapytaj Claude" });
+    await t.order({ type: "quick", pick: "claude" });
+    expect(t.started()).toBe(1);
+    expect(t.told.join()).toContain("napisz do nich, że się spóźnię");
+  });
+
+  it("asks before a risky press, and does it only on a yes to that question", async () => {
+    const t = desk();
+    t.mac.plan = async () => found({ asks: "click", risk: "send" });
+    await t.hold("kliknij wyślij");
+    expect(t.bar()).toMatchObject({ mode: "consent", text: "Kliknąć „Wyślij”?", once: true, frame: "quick:1", yes: "Kliknij", no: "Nie klikaj" });
+    expect(t.marks()).toEqual({ area: { x: 100, y: 100, width: 600, height: 400 }, labels: [], target: { x: 300, y: 200 } });
+    await t.order({ type: "answer", allow: true, always: false, frame: "quick:0" });
+    expect(t.ran).toEqual([]);
+    await t.order({ type: "answer", allow: false, always: false, frame: "quick:1" });
+    expect(t.bar()).toMatchObject({ mode: "done", ok: false, text: "Nie klikam" });
+    expect(t.ran).toEqual([]);
+
+    await t.hold("kliknij wyślij");
+    await t.order({ type: "answer", allow: true, always: false, frame: "quick:1" });
+    expect(t.ran).toEqual([1]);
+    expect(t.marks()).toBeNull();
+  });
+
+  it("takes the yes said with the key held, and nothing else for it", async () => {
+    const t = desk();
+    t.mac.plan = async () => found({ asks: "click", risk: "delete", label: "Usuń" });
+    await t.hold("kliknij usuń");
+    await t.hold("");
+    expect(t.bar().mode).toBe("consent");
+    await t.hold("kliknij");
+    expect(t.ran).toEqual([1]);
+  });
+
+  it("types nothing into a password field and says so", async () => {
+    const t = desk();
+    t.mac.plan = async () => ({ refused: "To pole hasła. Desk nic w nim nie wpisuje." });
+    await t.hold("wpisz abc");
+    expect(t.bar()).toMatchObject({ mode: "notice", text: "Haseł nie wpisuję", detail: "To pole hasła. Wpisz je z klawiatury.", yes: "", no: "" });
+    expect(t.ran).toEqual([]);
+  });
+
+  it("does nothing while control of the computer is off, and leaves a running task alone", async () => {
+    const t = desk();
+    t.mac.enabled = false;
+    t.host.quickKey("down");
+    await t.pass();
+    expect(t.bar().mode).toBe("off");
+    expect(t.mic.getState().on).toBe(false);
+
+    const busyOne = await opened();
+    await busyOne.order(say("wyślij"));
+    expect(busyOne.bar().mode).toBe("working");
+    busyOne.host.quickKey("down");
+    await busyOne.pass();
+    expect(busyOne.bar().mode).toBe("working");
+    expect(busyOne.appeared()).toBe(0);
+  });
+
+  it("stops on the stop button while it is being done", async () => {
+    const t = desk();
+    t.mac.report = () => new Promise(() => {});
+    await t.hold("przewiń w dół");
+    expect(t.bar().mode).toBe("working");
+    await t.order({ type: "stop" });
+    expect(t.bar()).toMatchObject({ mode: "done", ok: false, text: "Zatrzymane" });
+    expect(t.guards.at(-1)).toBe("off");
   });
 });

@@ -46,6 +46,7 @@ export class LiveMic {
   private ending: { again: boolean } | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private last = { text: "", at: 0 };
+  private over: (() => void) | undefined;
 
   constructor(private deps: LiveMicDeps) {}
 
@@ -62,14 +63,27 @@ export class LiveMic {
     if (this.token === null || this.ending) this.begin();
   }
 
-  /** The person has said it all: the sentence still comes, then the microphone is off. */
-  commit(): void {
-    if (this.token !== null) this.finish(false);
+  /**
+   * The person has said it all: the sentence still comes, then the microphone is off.
+   * `over`: when the sentence is there, or none will come.
+   */
+  commit(over?: () => void): void {
+    if (this.token === null) return over?.();
+    this.over = over;
+    this.finish(false);
   }
 
   close(): void {
+    this.over = undefined;
     this.ended = null;
     this.off(true);
+  }
+
+  /** The recording that was committed is through. */
+  private done() {
+    const over = this.over;
+    this.close();
+    over?.();
   }
 
   handleState(ev: VoiceEvents["voice://state"]): void {
@@ -105,7 +119,7 @@ export class LiveMic {
     if (text && !repeated) this.onText(text);
     if (!this.ending || this.token !== token) return;
     if (this.ending.again) this.begin();
-    else this.close();
+    else this.done();
   }
 
   handleError(ev: VoiceEvents["voice://error"]): void {
@@ -146,7 +160,7 @@ export class LiveMic {
   /** Nothing more is recorded, but the sentence still comes. `again`: then it listens for the next one. */
   private expect(again: boolean) {
     this.ending = { again };
-    this.wait(this.state.heard ? LATE_MS : LATE_UNSEEN_MS, () => (again ? this.begin() : this.close()));
+    this.wait(this.state.heard ? LATE_MS : LATE_UNSEEN_MS, () => (again ? this.begin() : this.done()));
   }
 
   private begin() {

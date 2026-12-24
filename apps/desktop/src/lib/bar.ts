@@ -3,10 +3,15 @@
 import type { Lang } from "@/i18n";
 import type { BarTalkState } from "./barTalk";
 import type { LiveOutcome, LiveRisk, LiveState } from "./liveSession";
+import type { QuickState } from "./quickBar";
 import type { LiveAction } from "./screenLive";
 
 export type BarMode =
-  | "idle" | "listening" | "working" | "consent" | "paused" | "done" | "answer" | "off" | "permissions" | "error";
+  | "idle" | "listening" | "working" | "consent" | "paused" | "done" | "answer" | "off" | "permissions" | "error"
+  /** A short command is being said with right ⌘ held. */
+  | "quick"
+  /** What became of a command, when there is something to read or to choose. */
+  | "notice";
 
 export type BarPermissionId = "screen" | "accessibility";
 export interface BarPermission { id: BarPermissionId; name: string; why: string; ok: boolean }
@@ -41,6 +46,8 @@ export interface BarView {
   options: BarOptions;
   /** The question is about this step only: there is no "Nie pytaj więcej". */
   once?: boolean;
+  /** Beside the name of the application, in the other corner. */
+  corner?: string;
 }
 
 /** What comes of it, under a question about something risky. */
@@ -108,6 +115,8 @@ export type BarOrder =
   | { type: "resume" }
   | { type: "retry" }
   | { type: "answer"; allow: boolean; always: boolean; frame: string }
+  /** A button under a command that was not understood. */
+  | { type: "quick"; pick: "suggest" | "claude" }
   | ({ type: "options" } & Partial<Omit<BarOptions, "shortcut">>)
   | { type: "permission"; id: BarPermissionId }
   /** Desk's Options: the switch for control of the computer, or the keys that open the bar. */
@@ -133,6 +142,8 @@ export interface BarState {
   lang: Lang;
   /** Claude leads the conversation itself. */
   talk?: BarTalkState | null;
+  /** A short command: it is shown instead of everything else. */
+  quick?: QuickState | null;
 }
 
 type Tr = (text: string, vars?: Record<string, string | number>) => string;
@@ -210,6 +221,31 @@ function ending(o: LiveOutcome, labels: number, tr: Tr): Pick<BarView, "mode" | 
   return { mode: "answer", ok: false, text: o.say || nothing };
 }
 
+/** The frame of a question about a short command, which has no picture of the screen. */
+export const quickFrame = (id: number) => `quick:${id}`;
+
+/** A short command on the bar, as the mode and what is shown in it. */
+function quickView(q: QuickState, tr: Tr): [BarMode, Partial<BarView>] {
+  switch (q.step) {
+    case "listening":
+      return ["quick", {
+        listening: true, corner: tr("Szybkie polecenie"), text: q.heard || tr("Słucham"),
+        detail: q.heard ? tr("Puść klawisz, żeby wykonać") : tr("Na przykład: głośność 30, pokaż numery, przewiń w dół"),
+      }];
+    case "working":
+      return ["working", { listening: false, text: q.text }];
+    case "done":
+      return ["done", { listening: false, text: q.text, ok: q.ok }];
+    case "notice":
+      return ["notice", { text: q.text, detail: q.detail, yes: q.suggest?.label ?? "", no: q.claude ? tr("Zapytaj Claude") : "" }];
+    case "ask": {
+      const { plan } = q;
+      const risk = { kind: plan.risk!, label: plan.label, about: "" };
+      return ["consent", { ...riskQuestion(risk, plan.window, tr), app: plan.app, frame: quickFrame(plan.id) }];
+    }
+  }
+}
+
 export function barView(s: BarState, tr: Tr): BarView {
   const { live } = s;
   const { ask, free, takeover, draw } = live.options;
@@ -237,6 +273,7 @@ export function barView(s: BarState, tr: Tr): BarView {
       ],
     });
   }
+  if (s.quick) return show(...quickView(s.quick, tr));
   if (live.consent) {
     const { action, target, frame, risk } = live.consent;
     const window = target?.window ?? "";
@@ -264,6 +301,14 @@ export function barView(s: BarState, tr: Tr): BarView {
   const words = s.listening ? s.heard : "";
   if (live.outcome && !words) return show("done", ending(live.outcome, live.labels.length, tr));
   return show(s.listening ? "listening" : "idle", { text: words, app: s.app });
+}
+
+/** Around the place of a short command that waits for a yes; the core draws the ring round the button there. */
+export function quickMarks(q: QuickState | null | undefined): BarMarks | null {
+  if (q?.step !== "ask") return null;
+  const half = { width: 300, height: 200 };
+  const { x, y } = q.plan;
+  return { area: { x: x - half.width, y: y - half.height, width: 2 * half.width, height: 2 * half.height }, labels: [], target: { x: half.width, y: half.height } };
 }
 
 /** Null when there is nothing to draw. */
@@ -306,6 +351,8 @@ export function parseOrder(text: string): BarOrder | null {
       return typeof o.allow === "boolean" && typeof o.always === "boolean" && typeof o.frame === "string"
         ? { type: "answer", allow: o.allow, always: o.always, frame: o.frame }
         : null;
+    case "quick":
+      return o.pick === "suggest" || o.pick === "claude" ? { type: "quick", pick: o.pick } : null;
     case "permission":
       return o.id === "screen" || o.id === "accessibility" ? { type: "permission", id: o.id } : null;
     case "settings":

@@ -1,6 +1,8 @@
 import { isTauriRuntime } from "./runtime";
 import type { BarMarks } from "./bar";
 import type { LiveRisk } from "./liveSession";
+import type { QuickPlan, QuickReport } from "./quickBar";
+import type { QuickIntent } from "./quickCommands";
 import type { ChatAttachment } from "./chatStore";
 import { launchView, setAcpAgents, type TileView } from "./tileChat";
 import type { ResumeItem, ResumePlan } from "./updateResume";
@@ -1591,6 +1593,17 @@ export const api = {
   freefallClose: async (): Promise<void> => {
     if (isTauriRuntime()) await invoke("freefall_close");
   },
+  /** Shows the bar without taking the keyboard from the application in front. */
+  freefallAppear: async (): Promise<void> => {
+    if (isTauriRuntime()) await invoke("freefall_open", { voice: false, quiet: true });
+  },
+  /** Right ⌘ held alone: the start, the end or the giving up of a short command. */
+  onVoiceQuick: async (cb: (phase: "down" | "up" | "cancel") => void): Promise<() => void> =>
+    isTauriRuntime() ? listenLocal<{ phase: "down" | "up" | "cancel" }>("voice://quick", ({ phase }) => cb(phase)) : () => {},
+  /** What a short command means on the screen; null when an agent has to look. Changes nothing. */
+  screenQuickPlan: async (intent: QuickIntent): Promise<QuickPlan | { refused: string } | null> =>
+    isTauriRuntime() ? invoke("screen_quick_plan", { intent }) : null,
+  screenQuickRun: async (id: number): Promise<QuickReport> => invoke("screen_quick_run", { id }),
   /** Registers the keys that call the bar; rejects, with the old ones still working, when they cannot be had. */
   freefallShortcut: async (keys: Record<string, string>): Promise<void> => {
     if (isTauriRuntime()) await invoke("freefall_shortcut", { keys });

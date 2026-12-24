@@ -41,6 +41,21 @@ const TEENS = "dziesiec jedenascie dwanascie trzynascie czternascie pietnascie s
 const TENS = "dwadziescia trzydziesci czterdziesci piecdziesiat szescdziesiat siedemdziesiat osiemdziesiat dziewiecdziesiat".split(" ");
 const ALSO: Record<string, number> = { jedna: 1, jedno: 1, jedynka: 1, dwie: 2, dwojka: 2, trojka: 3 };
 
+/** Cyrillic letters as a Pole would write the same sounds. */
+const LATIN: Record<string, string> = {
+  а: "a", б: "b", в: "w", г: "g", д: "d", е: "e", ё: "io", ж: "ż", з: "z", и: "i", й: "j", к: "k", л: "l", м: "m", н: "n",
+  о: "o", п: "p", р: "r", с: "s", т: "t", у: "u", ф: "f", х: "ch", ц: "c", ч: "cz", ш: "sz", щ: "szcz", ъ: "", ы: "y", ь: "",
+  э: "e", ю: "ju", я: "ja",
+};
+/** The local Parakeet writes short Polish words in Cyrillic now and then ("Так" for "tak"). */
+export const latin = (text: string) =>
+  // A soft "n" before "e" is how Polish "nie" sounds.
+  text.replace(/([Нн])е/gu, (_, n: string) => `${n}ие`).replace(/[\u0400-\u04ff]/gu, (c) => {
+    const plain = LATIN[c.toLocaleLowerCase("pl")];
+    if (plain === undefined) return c;
+    return c === c.toLocaleLowerCase("pl") ? plain : plain.charAt(0).toLocaleUpperCase("pl") + plain.slice(1);
+  });
+
 /** A number said in words or digits, up to 199; null for anything else. */
 export function spokenNumber(said: string): number | null {
   const text = fold(said).trim();

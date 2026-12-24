@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { parseQuick, sayQuick, spokenNumber, suggestQuick, type QuickIntent } from "./quickCommands";
+import { latin, parseQuick, sayQuick, spokenNumber, suggestQuick, type QuickIntent } from "./quickCommands";
 
 const does = (intent: QuickIntent) => ({ kind: "do", intent });
+
+describe("what a local model wrote in Cyrillic", () => {
+  it("is read as the Polish sounds", () => {
+    expect(latin("Так")).toBe("Tak");
+    expect(latin("Не кликай.")).toBe("Nie klikaj.");
+    expect(latin("Głośność 30")).toBe("Głośność 30");
+  });
+});
 
 describe("numbers said aloud", () => {
   it("reads words and digits", () => {

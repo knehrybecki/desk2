@@ -1,9 +1,10 @@
 // Runs the bar over the system from Desk's window: takes the orders of its page, steers the session and the microphone,
 // and sends back what the page should show. Everything outside is injected (see state/bar.tsx). No DOM, no Tauri.
 import type { Lang } from "@/i18n";
-import { barMarks, barView, type BarMarks, type BarOrder, type BarPermissionId, type BarView } from "./bar";
+import { barMarks, barView, quickFrame, quickMarks, type BarMarks, type BarOrder, type BarPermissionId, type BarView } from "./bar";
 import type { BarTalk } from "./barTalk";
 import type { LiveMic } from "./liveMic";
+import { QuickBar, type QuickDeps } from "./quickBar";
 import { plain, spokenAnswer } from "./spokenAnswer";
 import { IDLE_STATE, type LiveOutcome, type LiveSession, type LiveState } from "./liveSession";
 
@@ -50,6 +51,10 @@ export interface BarHostDeps {
   /** Draws over the other applications, instead of what was there; null takes it away. */
   draw(marks: BarMarks | null): void;
   close(): void;
+  /** Short commands without a model; without it the bar has none. */
+  quick?: Pick<QuickDeps, "plan" | "run" | "guard">;
+  /** Shows the bar without taking the keyboard from the application in front. */
+  appear?(): void;
   settings(): {
     /** Control of the computer is on in Options. */
     enabled: boolean;
@@ -88,8 +93,28 @@ export class BarHost {
   private sent = "";
   private drawn = "null";
   private offs: (() => void)[];
+  private quickBar: QuickBar | null = null;
+  /** The bar has come up for a short command only, so it goes with it. */
+  private brought = false;
+  /** Right ⌘ is down and what is said answers the question of the session. */
+  private answering = false;
 
   constructor(private deps: BarHostDeps) {
+    if (deps.quick) {
+      this.quickBar = new QuickBar(
+        { ...deps.quick, mic: deps.mic, tr: (text, vars) => deps.tr(text, vars) },
+        {
+          changed: () => this.refresh(),
+          over: () => this.quickOver(),
+          handOver: (words) => {
+            this.brought = false;
+            this.say(words, true);
+            this.refresh();
+          },
+          rest: () => (deps.session.active ? "listening" : "off"),
+        },
+      );
+    }
     this.live = deps.session.getState();
     this.offs = [deps.session.subscribe(this.sessionChanged), deps.mic.subscribe(this.micChanged)];
     if (deps.talk) this.offs.push(deps.talk.subscribe(() => this.refresh()));
@@ -101,6 +126,47 @@ export class BarHost {
     this.fresh();
     this.deps.talk?.close();
     this.offs.forEach((off) => off());
+  }
+
+  /**
+   * Right ⌘ held alone (voice://quick). `down`: it has been held long enough;
+   * `up`: let go; `cancel`: another key made it an ordinary shortcut.
+   */
+  quickKey(phase: "down" | "up" | "cancel"): void {
+    const quick = this.quickBar;
+    if (!quick) return;
+    const { session, mic, settings } = this.deps;
+    if (phase === "down") {
+      const { consent } = session.getState();
+      // A conversation with Claude has the microphone, and a task that runs has the screen.
+      if (this.talking || (!consent && busy(session.getState()))) return;
+      if (!this.open) {
+        this.open = true;
+        this.brought = true;
+        this.deps.appear?.();
+      }
+      if (consent) {
+        this.answering = true;
+        this.listen(false);
+      } else if (settings().enabled) {
+        this.fresh();
+        void this.look();
+        quick.down();
+      }
+      this.refresh();
+    } else if (this.answering) {
+      this.answering = false;
+      if (phase === "up") mic.commit();
+      else mic.close();
+    } else if (phase === "up") {
+      if (quick.state?.step === "listening" || quick.state?.step === "ask") quick.up();
+    } else quick.cancel();
+  }
+
+  /** The short command is through: the bar shows what it did before, or goes. */
+  private quickOver(): void {
+    if (this.brought) this.shut();
+    else this.refresh();
   }
 
   /** Something it shows may have changed outside: a setting, the language. */
@@ -125,10 +191,17 @@ export class BarHost {
       return;
     }
     // Desk's window may have started again under a bar that was open.
-    const mode = this.open ? this.view?.mode : undefined;
+    let mode = this.open ? this.view?.mode : undefined;
     this.open = true;
     switch (order.type) {
       case "opened":
+        // The person calls the bar itself: the short command gives way.
+        if (this.quickBar?.state) {
+          this.brought = false;
+          this.quickBar.close();
+          mode = undefined;
+        }
+        this.brought = false;
         this.called ||= order.voice;
         if (!mode || mode === "done" || mode === "error") void this.begin();
         else if (order.voice && !this.foreign && (mode === "idle" || mode === "answer")) this.listen(true);
@@ -148,8 +221,12 @@ export class BarHost {
         this.fresh();
         mic.close();
         break;
+      case "quick":
+        this.quickBar?.pick(order.pick);
+        break;
       case "stop":
-        if (this.talking) {
+        if (this.quickBar?.state) this.quickBar.stop();
+        else if (this.talking) {
           this.fresh();
           this.stopped = true;
           this.deps.talk?.close();
@@ -161,10 +238,14 @@ export class BarHost {
       case "retry":
         this.again?.();
         break;
-      case "answer":
-        if (order.allow) this.allow(order.always, order.frame);
+      case "answer": {
+        const asked = this.quickBar?.state;
+        if (asked?.step === "ask") {
+          if (order.frame === quickFrame(asked.plan.id)) this.quickBar!.answer(order.allow);
+        } else if (order.allow) this.allow(order.always, order.frame);
         else session.deny(order.frame);
         break;
+      }
       case "options": {
         const { type: _, ...patch } = order;
         session.updateOptions(patch);
@@ -368,6 +449,9 @@ export class BarHost {
   private shut() {
     const { mic } = this.deps;
     this.open = false;
+    this.brought = false;
+    this.answering = false;
+    this.quickBar?.close();
     this.fresh();
     this.app = "";
     this.called = false;
@@ -392,10 +476,20 @@ export class BarHost {
       return;
     }
     const { on } = mic.getState();
-    if (this.view?.mode === "permissions") this.timer = setTimeout(() => void this.check(), CHECK_MS);
+    const quick = this.quickBar?.state?.step;
+    // A command that is being said or done waits for itself; its "done" goes away like any other.
+    if (quick === "done") this.timer = setTimeout(() => this.quickBar?.close(), DONE_MS);
+    else if (quick) return;
+    else if (this.view?.mode === "permissions") this.timer = setTimeout(() => void this.check(), CHECK_MS);
     else if (this.view?.mode === "done") this.timer = setTimeout(() => this.shut(), on ? DONE_LISTENING_MS : DONE_MS);
     // Not closed at once: a dictation that shows no words on the way may be in the middle of a long sentence.
     else if (on && !this.foreign) this.timer = setTimeout(() => mic.commit(), this.view?.mode === "consent" ? UNANSWERED_MIC_MS : UNUSED_MIC_MS);
+  }
+
+  private shownQuick() {
+    const quick = this.quickBar;
+    if (!this.open || !quick?.state) return null;
+    return quick.state.step === "listening" ? { ...quick.state, heard: quick.heard } : quick.state;
   }
 
   private show() {
@@ -410,6 +504,7 @@ export class BarHost {
       {
         live,
         talk,
+        quick: this.shownQuick(),
         app: this.app,
         listening: talk ? talk.mode === "listening" : this.open && on && !(this.foreign && muted()),
         heard,
@@ -425,7 +520,7 @@ export class BarHost {
     );
     const view = JSON.stringify(this.view);
     if (view !== this.sent) this.deps.show((this.sent = view));
-    const marks = barMarks(live);
+    const marks = quickMarks(this.shownQuick()) ?? barMarks(live);
     const drawing = JSON.stringify(marks);
     if (drawing === this.drawn) return;
     this.drawn = drawing;

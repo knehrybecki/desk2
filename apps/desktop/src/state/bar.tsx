@@ -102,6 +102,8 @@ export function SystemBar() {
         drawing = drawing.then(() => api.freefallDraw(marks)).catch(ignore);
       },
       close: () => void api.freefallClose().catch(ignore),
+      appear: () => void api.freefallAppear().catch(ignore),
+      quick: { plan: api.screenQuickPlan, run: api.screenQuickRun, guard: api.liveGuard },
       settings: () => latest.current.settings,
       tr: (text, vars = {}) => latest.current.tr(text).replace(/\{(\w+)\}/g, (slot, name) => String(vars[name] ?? slot)),
     });
@@ -119,6 +121,7 @@ export function SystemBar() {
     };
     const offs = [
       api.onFreefallOrders(read),
+      api.onVoiceQuick((phase) => bar.quickKey(phase)),
       api.onVoiceLive((ev) => talk.handle(ev as { kind?: string; mode?: string; text?: string })),
       api.onVoiceSpeaking((ev) => speech.handleSpeaking(ev)),
       api.onVoiceError((ev) => speech.handleError(ev)),
