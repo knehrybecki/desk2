@@ -79,6 +79,10 @@ pub struct Question {
     /// The agent that wants to run the command.
     pub agent: u32,
     pub kind: Option<Kind>,
+    /// The shell command as given to Bash, for hooks such as a shared test-result cache.
+    pub command: String,
+    /// The working directory reported by Claude's PreToolUse hook, if present.
+    pub cwd: Option<PathBuf>,
 }
 
 pub struct Gate {
@@ -113,7 +117,12 @@ impl Gate {
 
     pub fn ids(&self) -> Vec<String> {
         let Ok(files) = std::fs::read_dir(&self.dir) else { return Vec::new() };
-        let mut ids: Vec<String> = files.flatten().filter_map(|f| Some(f.file_name().to_str()?.strip_suffix(".req")?.to_string())).collect();
+        let mut ids: Vec<String> = files
+            .flatten()
+            .filter_map(|f| Some(f.file_name().to_str()?.strip_suffix(".req")?.to_string()))
+            // Skip questions already answered: the hook removes `.req` only after reading `.go`.
+            .filter(|id| !self.dir.join(format!("{id}.go")).exists())
+            .collect();
         // They begin with the time.
         ids.sort();
         ids
@@ -123,7 +132,10 @@ impl Gate {
         let text = std::fs::read_to_string(self.dir.join(format!("{id}.req"))).ok()?;
         let (agent, payload) = text.split_once('\n')?;
         let payload: serde_json::Value = serde_json::from_str(payload).unwrap_or_default();
-        Some(Question { id: id.into(), agent: agent.trim().parse().ok()?, kind: payload["tool_input"]["command"].as_str().and_then(super::classify::command) })
+        let command = payload["tool_input"]["command"].as_str().unwrap_or_default().to_string();
+        let cwd = payload["cwd"].as_str().filter(|s| !s.is_empty()).map(PathBuf::from);
+        let kind = (!command.is_empty()).then(|| super::classify::command(&command)).flatten();
+        Some(Question { id: id.into(), agent: agent.trim().parse().ok()?, kind, command, cwd })
     }
 
     /// Lets the command start; the hook prints `text`.
@@ -148,6 +160,20 @@ impl Gate {
     }
 }
 
+/// A plain PreToolUse note for the agent (e.g. from an external test-result cache).
+pub fn note(context: &str) -> String {
+    if context.is_empty() {
+        return String::new();
+    }
+    json!({
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "additionalContext": context,
+        }
+    })
+    .to_string()
+}
+
 /// What the agent and the person read once the command starts. The agent reads English, the person the language of Desk.
 pub fn told(kind: Kind, waited: Duration, reason: Option<Reason>) -> String {
     let (Some(reason), true) = (reason, waited >= NOTABLE) else { return String::new() };
@@ -157,11 +183,13 @@ pub fn told(kind: Kind, waited: Duration, reason: Option<Reason>) -> String {
         Reason::Full { used, limit } => format!("{used} of {limit} {} were already running on this computer", if kind == Kind::Test { "test suites" } else { "builds" }),
         Reason::Power => "the owner needed the full power of the computer".into(),
         Reason::Hot => "the processor was too hot".into(),
+        Reason::Memory => "little memory was left on this computer".into(),
     };
     let short = match reason {
         Reason::Full { used, limit } => tr!(format!("zajęte {used} z {limit}"), format!("{used} of {limit} taken")),
         Reason::Power => tr!("moc dla Ciebie", "power for you").into(),
         Reason::Hot => tr!("za gorąco", "too hot").into(),
+        Reason::Memory => tr!("mało pamięci", "little memory").into(),
     };
     let what = match kind {
         Kind::Test => tr!("testy czekały", "the tests waited"),
@@ -273,5 +301,22 @@ mod tests {
         // Short waits are not worth a word.
         assert_eq!(told(Kind::Build, Duration::from_secs(1), Some(Reason::Power)), "");
         assert_eq!(told(Kind::Build, Duration::from_secs(99), None), "");
+    }
+
+    #[test]
+    fn answered_question_is_not_returned_again_before_hook_cleans_up() {
+        let b = bench();
+        b.gate.open();
+        let req = b.gate.dir().join("100.1.req");
+        std::fs::write(&req, "123\n{\"cwd\":\"/work/app\",\"tool_input\":{\"command\":\"pnpm test\"}}\n").unwrap();
+        assert_eq!(b.gate.ids(), ["100.1"]);
+        let q = b.gate.read("100.1").unwrap();
+        assert_eq!((q.agent, q.kind, q.command.as_str(), q.cwd.as_deref()), (123, Some(Kind::Test), "pnpm test", Some(Path::new("/work/app"))));
+        // Once `.go` is written, `.req` may still be on disk until the hook finishes cleanup.
+        b.gate.answer("100.1", "first");
+        assert!(b.gate.ids().is_empty());
+        // Closing does not overwrite an already answered `.go`.
+        b.gate.close();
+        assert_eq!(std::fs::read_to_string(b.gate.dir().join("100.1.go")).unwrap(), "first");
     }
 }

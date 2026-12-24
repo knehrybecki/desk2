@@ -3795,7 +3795,7 @@ pub fn run() {
             let guard = app.state::<thermal::Guard>();
             guard.read_by(reader);
             let own = app.handle().clone();
-            guard.spawn_work(move || own.state::<thermal::Guard>().step_work(|| work_roots(&own.state::<App>(), &own.state::<chat::Chats>())));
+            guard.spawn_work(move || own.state::<thermal::Guard>().step_work(own.state::<cpu::Monitor>().busy(), || work_roots(&own.state::<App>(), &own.state::<chat::Chats>())));
             app.manage(remote::PendingCalls::default());
             app.manage(ServeTunnels::default());
             app.manage(remote::RemoteState::new(

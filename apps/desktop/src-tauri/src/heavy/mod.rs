@@ -5,6 +5,7 @@
 //! - `classify`: which commands and processes are heavy work;
 //! - `gate`: the hook that makes a command of Claude wait before it starts;
 //! - `queue`: who may start now;
+//! - `pace`: whether the computer has room for more or fewer, enough memory, and a person who works at it;
 //! - `compilers`: the queue of all Rust compilers of the computer.
 //!
 //! Desk never stops or slows a program that it did not start; only compilers that Cargo itself sends to the queue wait.
@@ -13,11 +14,13 @@
 mod classify;
 mod compilers;
 pub mod gate;
+pub mod pace;
 mod queue;
 
 use classify::Verdict;
 use compilers::Compilers;
 use gate::Gate;
+use pace::{Pace, Signs};
 use queue::Queue;
 pub use queue::Reason;
 use serde::{Deserialize, Serialize};
@@ -50,11 +53,15 @@ pub struct Smooth {
     /// Limits of one's own; None: those of the mode.
     pub builds: Option<u32>,
     pub tests: Option<u32>,
+    /// With little memory left nothing heavy starts.
+    pub memory_guard: bool,
+    /// The sessions go slower while the person works at an overloaded computer.
+    pub you_first: bool,
 }
 
 impl Default for Smooth {
     fn default() -> Self {
-        Self { on: true, mode: "balanced".into(), builds: None, tests: None }
+        Self { on: true, mode: "balanced".into(), builds: None, tests: None, memory_guard: true, you_first: true }
     }
 }
 
@@ -137,6 +144,12 @@ pub struct View {
     pub power: Option<u64>,
     /// Processes slowed now, for the heat or for the person.
     pub slowed: usize,
+    /// They are slowed because the person works at an overloaded computer.
+    pub you: bool,
+    /// Fewer may run than the limit says: the computer is overloaded.
+    pub lowered: bool,
+    /// Desk can tell here that a person is at the computer.
+    pub sees_person: bool,
     /// How busy the processor is, %.
     pub cpu: Option<f32>,
     pub memory: Option<crate::memory::Memory>,
@@ -235,17 +248,36 @@ fn owner_of(mut pid: u32, roots: &[(String, u32)], table: &[Proc]) -> Option<Str
     None
 }
 
+/// Decision of an external test-result cache (such as `feat/desk2-fast-tests`'s `desk-check`) consulted before a heavy
+/// test command waits in the queue. Desk does not keep a second cache of its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TestReuse {
+    /// Not cached: queue the command as usual.
+    Run,
+    /// Already passed on the same code: let the command start without waiting, optionally telling the agent.
+    SkipQueue { note: Option<String> },
+}
+
+type TestReuseHook = Box<dyn Fn(&gate::Question) -> TestReuse + Send>;
+
 /// What the guard keeps about heavy work.
 pub struct Work {
     smooth: Smooth,
     queue: Queue,
     gate: Option<Gate>,
     compilers: Option<Compilers>,
+    /// Hook for an external shared test-result cache (no second cache inside Desk).
+    test_reuse: TestReuseHook,
     /// The builds and whether they are eased, as last given to `compilers`, and the limit it answered with.
     limited: Option<((u32, bool), Option<u32>)>,
     compiling: u32,
     looked: Option<Instant>,
     power: Option<Instant>,
+    pace: Pace,
+    /// When the last command was let in.
+    let_in: Option<Instant>,
+    /// More run than the limit, because there was room.
+    extra: bool,
     /// As last told to `step`.
     hot: bool,
     standby: bool,
@@ -264,21 +296,47 @@ impl Work {
             queue: Queue::default(),
             gate: (!cfg!(windows)).then(|| Gate::new(&crate::env::runtime_dir(support))),
             compilers,
+            test_reuse: Box::new(|_| TestReuse::Run),
             limited: None,
             compiling: 0,
             looked: None,
             power: None,
+            pace: Pace::default(),
+            let_in: None,
+            extra: false,
             hot: false,
             standby: false,
             ended: false,
         }
     }
 
+    /// Plugs in a lookup into a shared test-result cache (e.g. `feat/desk2-fast-tests`) so already-passing test runs
+    /// do not wait in the queue.
+    pub fn set_test_reuse(&mut self, hook: impl Fn(&gate::Question) -> TestReuse + Send + 'static) {
+        self.test_reuse = Box::new(hook);
+    }
+
     pub fn configure(&mut self, smooth: Smooth) {
         if !smooth.on {
             self.power = None;
         }
+        if smooth != self.smooth {
+            // What was found out under the old settings no longer counts.
+            (self.pace, self.extra) = (Pace::default(), false);
+        }
         self.smooth = smooth;
+    }
+
+    /// The work in the sessions should go slower, for the person.
+    pub fn eases(&self) -> bool {
+        self.powered() || self.pace.you()
+    }
+
+    /// The limits in force now.
+    fn limits(&self) -> Limits {
+        let Limits { builds, tests } = self.smooth.limits();
+        let fewer = |n: u32| n.saturating_sub(self.pace.lowered()).max(1);
+        Limits { builds: fewer(builds), tests: fewer(tests) }
     }
 
     pub fn need_power(&mut self, on: bool) {
@@ -299,14 +357,26 @@ impl Work {
     }
 
     /// Answers the commands that wait and sets the limit of the compilers. `standby`: the classic Desk is in charge.
-    pub fn step(&mut self, hot: bool, standby: bool, roots: impl Fn() -> Vec<(String, u32)>) {
+    pub fn step(&mut self, hot: bool, standby: bool, signs: &Signs, roots: impl Fn() -> Vec<(String, u32)>) {
         if self.ended {
             return;
         }
         (self.hot, self.standby) = (hot, standby);
         let on = self.smooth.on && !standby;
-        let (limits, powered) = (self.smooth.limits(), self.powered());
-        self.limit_compilers(on.then_some((limits.builds, powered)));
+        if on {
+            self.pace.step(signs, &self.smooth, Instant::now());
+        } else {
+            (self.pace, self.extra) = (Pace::default(), false);
+        }
+        self.answer(on, hot, roots);
+        let (limits, powered) = (self.limits(), self.powered());
+        // A build let in over the limit (or running while CPU and memory are free) gets its compilers too.
+        let builds = if self.extra || self.pace.has_room() { limits.builds.max(self.queue.used(Kind::Build)) } else { limits.builds };
+        self.limit_compilers(on.then_some((builds, powered)));
+    }
+
+    fn answer(&mut self, on: bool, hot: bool, roots: impl Fn() -> Vec<(String, u32)>) {
+        let (limits, powered) = (self.limits(), self.powered());
         if !on {
             if let Some(gate) = &self.gate {
                 gate.close();
@@ -325,11 +395,20 @@ impl Work {
         };
         self.queue.keep(|a| ids.contains(&a.id));
         let new: Vec<_> = ids.iter().filter(|id| !self.queue.waiting().iter().any(|a| a.id == **id)).filter_map(|id| self.gate.as_ref()?.read(id)).collect();
-        let heavy = new.iter().any(|q| q.kind.is_some());
-        if heavy || !self.queue.waiting().is_empty() {
+        let mut reused: HashMap<String, String> = HashMap::new();
+        for q in &new {
+            if q.kind == Some(Kind::Test)
+                && let TestReuse::SkipQueue { note } = (self.test_reuse)(q)
+            {
+                reused.insert(q.id.clone(), note.as_deref().map(gate::note).unwrap_or_default());
+            }
+        }
+        let heavy = new.iter().any(|q| q.kind.is_some() && !reused.contains_key(&q.id));
+        // Also until those over the limit have ended.
+        if heavy || self.extra || !self.queue.waiting().is_empty() {
             let roots = roots();
             let table = self.look(&roots, now);
-            for q in &new {
+            for q in new.iter().filter(|q| !reused.contains_key(&q.id)) {
                 // Not from a tile or a chat of this Desk: not its business.
                 if let Some((kind, owner)) = q.kind.zip(owner_of(q.agent, &roots, &table)) {
                     self.queue.ask(q.id.clone(), owner, kind, now);
@@ -338,20 +417,36 @@ impl Work {
         }
         let Some(gate) = &self.gate else { return };
         for q in new.iter().filter(|q| !self.queue.waiting().iter().any(|a| a.id == q.id)) {
-            gate.answer(&q.id, "");
+            gate.answer(&q.id, reused.get(&q.id).map_or("", String::as_str));
         }
-        let held = if powered { Some(Reason::Power) } else { hot.then_some(Reason::Hot) };
-        for ask in self.queue.decide(held, Some(limits), now) {
+        let held = if powered {
+            Some(Reason::Power)
+        } else if hot {
+            Some(Reason::Hot)
+        } else {
+            self.pace.low().then_some(Reason::Memory)
+        };
+        let mut go = self.queue.decide(held, Some(limits), now);
+        if go.is_empty() && held.is_none() && self.pace.room(self.let_in, now) {
+            go.extend(self.queue.one_more(now));
+            self.extra |= !go.is_empty();
+        }
+        if !go.is_empty() {
+            self.let_in = Some(now);
+        }
+        for ask in go {
             gate.answer(&ask.id, &gate::told(ask.kind, now.duration_since(ask.since), ask.reason));
         }
+        self.extra &= self.pace.lowered() == 0 && (self.queue.used(Kind::Build) > limits.builds || self.queue.used(Kind::Test) > limits.tests);
     }
 
     fn would_wait(&self, kind: Kind) -> bool {
-        self.gate.is_some()
-            && self.smooth.on
-            && !self.standby
-            && !self.ended
-            && (self.hot || self.powered() || self.queue.used(kind) >= self.smooth.limits().of(kind) || self.queue.waiting().iter().any(|a| a.kind == kind))
+        if self.gate.is_none() || !self.smooth.on || self.standby || self.ended {
+            return false;
+        }
+        let full = self.queue.used(kind) >= self.limits().of(kind) && !self.pace.room(self.let_in, Instant::now());
+        let held = self.hot || self.powered() || self.pace.low() && !self.queue.idle();
+        held || full || self.queue.waiting().iter().any(|a| a.kind == kind)
     }
 
     fn limit_compilers(&mut self, want: Option<(u32, bool)>) {
@@ -392,6 +487,9 @@ impl Work {
             full: [Kind::Build, Kind::Test].into_iter().filter(|k| self.would_wait(*k)).collect(),
             power: self.power.and_then(|until| until.checked_duration_since(now)).map(|left| left.as_secs()),
             slowed,
+            you: slowed > 0 && self.pace.you(),
+            lowered: self.pace.lowered() > 0,
+            sees_person: pace::SEES_PERSON,
             cpu,
             memory: crate::memory::read(),
         }
@@ -540,6 +638,90 @@ mod tests {
         assert!(full(&mut work).is_empty());
     }
 
+    /// Questions as the hook leaves them, with the signs of the computer given by the test.
+    #[cfg(unix)]
+    #[test]
+    fn the_signs_of_the_computer_hold_let_in_and_ease() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut work = Work { compilers: None, ..Work::new(Smooth::default(), dir.path()) };
+        let queue = work.watched().unwrap();
+        // An agent of its own: under this process other tests run builds.
+        let mut agent = std::process::Command::new("sleep").arg("600").spawn().unwrap();
+        let pid = agent.id();
+        let roots = || vec![("shop".to_string(), pid)];
+        let calm = Signs { busy: Some(60.0), load: Some(0.5), ..Signs::default() };
+        work.step(false, false, &calm, roots);
+        let ask = |id: &str| std::fs::write(queue.join(format!("{id}.req")), format!("{pid}\n{}", serde_json::json!({ "tool_input": { "command": "cargo build" } }))).unwrap();
+        let let_in = |id: &str| queue.join(format!("{id}.go")).exists();
+        let full = Signs { memory: Some(crate::memory::Memory { used: 97, total: 100 }), ..calm };
+        ask("1");
+        ask("2");
+        work.step(false, false, &full, roots);
+        assert!(let_in("1") && !let_in("2"));
+        assert_eq!(work.view(false, 0, None, roots).waiting[0].reason, Reason::Memory);
+        assert_eq!(work.view(false, 0, None, roots).full, [Kind::Build, Kind::Test]);
+        work.step(false, false, &calm, roots);
+        assert!(let_in("2"));
+        // Both places are taken; a processor with room lets in one more, but not right after the last.
+        ask("3");
+        let free = Signs { busy: Some(10.0), ..calm };
+        work.step(false, false, &free, roots);
+        assert!(!let_in("3") && !work.extra);
+        work.let_in = Instant::now().checked_sub(Duration::from_secs(16));
+        work.step(false, false, &free, roots);
+        assert!(let_in("3") && work.extra);
+        // The person works at an overloaded computer: eases priority, does not hold new work.
+        let over = Signs { busy: Some(99.0), load: Some(3.0), idle: Some(Duration::from_secs(1)), ..Signs::default() };
+        work.step(false, false, &over, roots);
+        assert!(work.eases() && work.view(false, 5, None, roots).you);
+        // A test still starts while "you first" is on (it has a free place, unlike "I need the power").
+        std::fs::write(queue.join("4.req"), format!("{pid}\n{}", serde_json::json!({ "tool_input": { "command": "pnpm test" } }))).unwrap();
+        work.step(false, false, &over, roots);
+        assert!(let_in("4"));
+        work.step(false, true, &over, roots);
+        assert!(!work.eases());
+        work.step(false, false, &over, roots);
+        work.configure(Smooth { you_first: false, ..Smooth::default() });
+        assert!(!work.eases());
+        agent.kill().unwrap();
+        agent.wait().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn external_test_reuse_hook_skips_the_queue_when_cached() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut work = Work { compilers: None, ..Work::new(Smooth { mode: "gentle".into(), ..Smooth::default() }, dir.path()) };
+        work.set_test_reuse(|q| {
+            if q.command.contains("pnpm check") {
+                TestReuse::SkipQueue { note: Some("Cached test result from desk-check.".into()) }
+            } else {
+                TestReuse::Run
+            }
+        });
+        let queue = work.watched().unwrap();
+        let mut agent = std::process::Command::new("sleep").arg("600").spawn().unwrap();
+        let pid = agent.id();
+        let roots = || vec![("shop".to_string(), pid)];
+        let calm = Signs { busy: Some(60.0), load: Some(0.5), ..Signs::default() };
+        work.step(false, false, &calm, roots);
+        // Fill the single test slot in gentle mode, then ask with a cached command.
+        std::fs::write(queue.join("1.req"), format!("{pid}\n{}", serde_json::json!({ "tool_input": { "command": "pnpm test" } }))).unwrap();
+        std::fs::write(queue.join("2.req"), format!("{pid}\n{}", serde_json::json!({ "tool_input": { "command": "pnpm check --full && pnpm test" } }))).unwrap();
+        std::fs::write(queue.join("3.req"), format!("{pid}\n{}", serde_json::json!({ "tool_input": { "command": "pnpm test" } }))).unwrap();
+        work.step(false, false, &calm, roots);
+        assert!(queue.join("1.go").exists());
+        assert!(queue.join("2.go").exists());
+        assert!(!queue.join("3.go").exists());
+        let answered: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(queue.join("2.go")).unwrap()).unwrap();
+        assert_eq!(answered["hookSpecificOutput"]["additionalContext"], "Cached test result from desk-check.");
+        // A second step while `.req` files are still on disk does not re-queue 1 or 2.
+        work.step(false, false, &calm, roots);
+        assert_eq!(work.view(false, 0, None, roots).waiting.len(), 1);
+        agent.kill().unwrap();
+        agent.wait().unwrap();
+    }
+
     /// The whole way: the hook of a real process under this test asks, waits and goes.
     #[cfg(unix)]
     #[test]
@@ -556,7 +738,7 @@ mod tests {
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         let roots = || vec![("shop".to_string(), std::process::id())];
         work.need_power(true);
-        work.step(false, false, roots);
+        work.step(false, false, &Signs::default(), roots);
         let ask = |command: &str| {
             let mut child = Command::new(&script).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
             let payload = serde_json::json!({ "tool_input": { "command": command } }).to_string();
@@ -567,7 +749,7 @@ mod tests {
         let mut light = ask("cargo test --test api");
         // A light one goes at once, whatever holds the heavy ones.
         for _ in 0..100 {
-            work.step(false, false, roots);
+            work.step(false, false, &Signs::default(), roots);
             if work.somebody_waits() && light.try_wait().unwrap().is_some() {
                 break;
             }
@@ -579,7 +761,7 @@ mod tests {
         assert!(view.power.is_some_and(|left| left > 3_500));
         assert!(heavy.try_wait().unwrap().is_none());
         work.need_power(false);
-        work.step(false, false, roots);
+        work.step(false, false, &Signs::default(), roots);
         assert!(heavy.wait().unwrap().success());
         assert!(!work.somebody_waits());
         // Quitting: the next one does not wait at all.

@@ -945,14 +945,20 @@ impl Guard {
     }
 
     /// Lets heavy work start or wait; says whether somebody waits. `roots`: the tiles and chats with their first process.
-    pub fn step_work(&self, roots: impl Fn() -> Vec<(String, u32)>) -> bool {
+    /// `cpu`: how busy the processor is, %.
+    pub fn step_work(&self, cpu: Option<f32>, roots: impl Fn() -> Vec<(String, u32)>) -> bool {
+        let signs = crate::heavy::pace::read(cpu);
         let (hot, stopped) = {
             let g = self.inner.lock().unwrap();
             (g.status.slowed || g.status.halted, g.stopped)
         };
         let mut work = self.work();
         if !stopped {
-            work.step(hot, self.standby.load(Ordering::Relaxed), roots);
+            let eased = work.eases();
+            work.step(hot, self.standby.load(Ordering::Relaxed), &signs, roots);
+            if work.eases() != eased && let Some(reader) = self.reader.get() {
+                reader.unpark();
+            }
         }
         work.somebody_waits()
     }
@@ -1044,7 +1050,7 @@ impl Guard {
         let now = Instant::now();
         let was = g.slowing;
         let hot_now = g.policy.step(celsius, pressure, limit, now);
-        let slow = hot_now || (!standby && self.work().powered());
+        let slow = hot_now || (!standby && self.work().eases());
         let hot = hottest(r.celsius.into_iter().chain(r.cores));
         let halt = g.halt.step(hot, r.critical, emergency);
         // Only while the stop is on does the status show what it watches.

@@ -136,6 +136,8 @@ export interface Smooth {
   /** Null: the limit of the mode. */
   builds: number | null;
   tests: number | null;
+  memoryGuard: boolean;
+  youFirst: boolean;
 }
 
 export interface Layout {

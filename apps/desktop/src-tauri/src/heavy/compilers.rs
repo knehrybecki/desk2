@@ -148,7 +148,7 @@ impl Compilers {
         let limit = if eased { (normal / 4).max(1) } else { normal };
         let done = match self.find() {
             Found::Nothing | Found::Other => return None,
-            Found::Theirs(file) => self.set_theirs(&file, limit),
+            Found::Theirs(file) => self.set_theirs(&file, limit, eased),
             Found::Free => self.install(limit, normal),
             Found::Ours => self.write_own(limit, normal),
         };
@@ -184,25 +184,36 @@ impl Compilers {
         write_file(&self.config(), &doc.to_string(), false)
     }
 
-    fn set_theirs(&self, file: &Path, limit: u32) -> std::io::Result<()> {
+    fn set_theirs(&self, file: &Path, limit: u32, eased: bool) -> std::io::Result<()> {
         let now = std::fs::read_to_string(file).unwrap_or_default();
         let wrote = limit.to_string();
-        if now.trim() == wrote && self.memo.exists() {
+        if let Some((_, prev_wrote, prev_eased)) = self.read_memo()
+            && now.trim() == wrote
+            && prev_wrote == wrote
+            && prev_eased == eased
+        {
             return Ok(());
         }
         let was = match self.read_memo() {
             // Still what Desk wrote: what it was before stays the same.
-            Some((was, wrote)) if wrote == now.trim() => was,
+            Some((was, prev_wrote, _)) if prev_wrote == now.trim() => was,
             _ => now.trim().to_string(),
         };
-        std::fs::write(&self.memo, format!("{was}\n{wrote}\n"))?;
+        let mark = if eased { "eased\n" } else { "" };
+        std::fs::write(&self.memo, format!("{was}\n{wrote}\n{mark}"))?;
         write_file(file, &format!("{wrote}\n"), false)
     }
 
-    fn read_memo(&self) -> Option<(String, String)> {
+    /// `(was, wrote, eased)`: the limit before Desk touched it, what Desk wrote, and whether it was temporarily eased
+    /// ("I need the power"). A crash while eased leaves the lowered number in their file (their script does not know a
+    /// timed entry); the next start puts it back in `tidy`.
+    fn read_memo(&self) -> Option<(String, String, bool)> {
         let text = std::fs::read_to_string(&self.memo).ok()?;
-        let mut lines = text.lines().map(str::to_string);
-        Some((lines.next()?, lines.next()?))
+        let mut lines = text.lines();
+        let was = lines.next()?.to_string();
+        let wrote = lines.next()?.to_string();
+        let eased = lines.next() == Some("eased");
+        Some((was, wrote, eased))
     }
 
     /// As if Desk had never been here. The script stays until Desk starts again: builds that run now still use it.
@@ -210,7 +221,7 @@ impl Compilers {
         let done = match self.find() {
             Found::Ours => self.remove_line().and_then(|()| write_file(&self.own_dir().join("limit"), "0\n", false)),
             Found::Theirs(file) => match self.read_memo() {
-                Some((was, wrote)) if std::fs::read_to_string(&file).is_ok_and(|now| now.trim() == wrote) => {
+                Some((was, wrote, _)) if std::fs::read_to_string(&file).is_ok_and(|now| now.trim() == wrote) => {
                     if was.is_empty() { std::fs::remove_file(&file) } else { write_file(&file, &format!("{was}\n"), false) }
                 }
                 // Somebody chose another limit since.
@@ -236,8 +247,17 @@ impl Compilers {
         if text.trim().is_empty() { std::fs::remove_file(self.config()) } else { write_file(&self.config(), &text, false) }
     }
 
-    /// At the start of Desk: the folder that `undo` left, once nothing points at it.
+    /// At the start of Desk: the folder that `undo` left, once nothing points at it, and the limit of somebody's own
+    /// queue if the previous Desk crashed while "I need the power" held it down.
     pub fn tidy(&self) {
+        if let Found::Theirs(file) = self.find()
+            && let Some((was, wrote, true)) = self.read_memo()
+        {
+            if std::fs::read_to_string(&file).is_ok_and(|now| now.trim() == wrote) {
+                let _ = if was.is_empty() { std::fs::remove_file(&file) } else { write_file(&file, &format!("{was}\n"), false) };
+            }
+            let _ = std::fs::remove_file(&self.memo);
+        }
         if self.find() != Found::Ours && self.document().is_some_and(|d| !d.to_string().contains("desk/rustc-queue")) {
             let _ = std::fs::remove_dir_all(self.own_dir());
         }
@@ -372,6 +392,32 @@ mod tests {
         assert_eq!(read(&limit), "5\n");
         assert_eq!(read(&config), text);
         assert!(!c.own_dir().exists());
+    }
+
+    #[test]
+    fn restores_eased_limit_of_their_queue_on_next_start_after_crash() {
+        let (_dir, c) = home();
+        let theirs = c.home.join("bin/rustc-queue");
+        std::fs::create_dir_all(theirs.parent().unwrap()).unwrap();
+        std::fs::write(&theirs, "# limit in ~/.config/heavy-work/rustc-limit\n").unwrap();
+        let config = c.cargo_home.join("config.toml");
+        std::fs::write(&config, format!("[build]\njobs = 2\nrustc-wrapper = \"{}\"\n", theirs.display())).unwrap();
+        let limit = c.home.join(".config/heavy-work/rustc-limit");
+        std::fs::create_dir_all(limit.parent().unwrap()).unwrap();
+        std::fs::write(&limit, "7\n").unwrap();
+        // Normal limit, then "I need the power" lowers it, then Desk crashes without calling end/undo.
+        assert_eq!(c.set(2, false), Some(4));
+        assert_eq!(c.set(2, true), Some(1));
+        assert_eq!(read(&limit), "1\n");
+        let next = Compilers::new(&c.home, c.cargo_home.clone(), true, &c.home.join("support"));
+        next.tidy();
+        assert_eq!(read(&limit), "7\n");
+        assert!(!next.memo.exists());
+        // If the owner changed the file by hand after the crash, tidy keeps their number.
+        assert_eq!(next.set(2, true), Some(1));
+        std::fs::write(&limit, "6\n").unwrap();
+        next.tidy();
+        assert_eq!(read(&limit), "6\n");
     }
 
     /// Runs the script like Cargo: the program and its arguments.

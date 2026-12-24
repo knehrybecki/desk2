@@ -25,12 +25,15 @@ const heat: ThermalStatus = {
   celsius: 68, limit: 75, fanSteps: [], fanStep: null, fanMargin: 7, slowed: false, processes: 0, cannotSlow: null, fans: null,
   emergency: 0, halted: false, frozen: 0, jobs: 0, hottest: null, cores: null, haltedBy: null, sees: "cores", standby: false,
 };
-const calm: WorkStatus = { on: true, queue: true, compilers: { running: 3, limit: 8 }, running: [], waiting: [], full: [], power: null, slowed: 0, cpu: 28, memory: { used: 15, total: 32 } };
+const calm: WorkStatus = { on: true, queue: true, compilers: { running: 3, limit: 8 }, running: [], waiting: [], full: [], power: null, slowed: 0, you: false, lowered: false, seesPerson: true, cpu: 28, memory: { used: 15, total: 32 } };
 const busy: WorkStatus = {
   ...calm, cpu: 84,
   running: [{ kind: "build", owner: "s2", secs: 360 }],
   waiting: [{ kind: "test", owner: "c1", secs: 130, reason: { why: "full", used: 2, limit: 2 } }, { kind: "build", owner: "s2", secs: 8, reason: { why: "full", used: 2, limit: 2 } }],
 };
+
+/** As they are until the person changes them. */
+const guards = { memoryGuard: true, youFirst: true };
 
 let root: Root;
 let host: HTMLDivElement;
@@ -86,6 +89,22 @@ describe("smooth work in the status bar", () => {
     expect(chip()!.textContent).toBe("Busy · 2 waiting68°");
   });
 
+  it("says when memory is short, when the person comes first and when fewer may run", async () => {
+    const GB = 2 ** 30;
+    const waiting = [{ ...busy.waiting[0], reason: { why: "memory" as const } }];
+    await show({ ...busy, waiting, memory: { used: 30 * GB, total: 32 * GB } });
+    expect(chip()!.textContent).toBe("Desk zwalnia zadania · mało pamięci68°");
+    expect(chip()!.title).toContain("Zostało 2 GB wolnej pamięci z 32 GB.");
+    await show({ ...busy, you: true, slowed: 4 });
+    expect(chip()!.textContent).toBe("Desk zwalnia zadania · najpierw Ty68°");
+    expect(chip()!.title).not.toContain("przeciążony");
+    await show({ ...busy, lowered: true });
+    expect(chip()!.title).toContain("Komputer jest przeciążony");
+    // The heat and "I need the power" are said first.
+    await show({ ...busy, waiting, you: true, power: 60 });
+    expect(chip()!.textContent).toContain("Moc dla Ciebie");
+  });
+
   it("shows what runs and what waits, and why", async () => {
     await show(busy);
     await click(chip());
@@ -135,7 +154,7 @@ describe("smooth work in the status bar", () => {
     await show({ ...calm, on: false });
     await click(chip());
     await click(button("Włącz płynną pracę"));
-    expect(fake.updateLayout).toHaveBeenCalledWith({ smooth: { on: true, mode: "gentle", builds: 3, tests: null } });
+    expect(fake.updateLayout).toHaveBeenCalledWith({ smooth: { on: true, mode: "gentle", builds: 3, tests: null, ...guards } });
   });
 
   it("resumes the work after an emergency stop", async () => {
@@ -174,20 +193,20 @@ describe("Options → Płynna praca", () => {
     const values = () => [...host.querySelectorAll<HTMLInputElement>(".opt-stepper input")].map((i) => i.value);
     expect(values()).toEqual(["2", "2"]);
     await click(button("Testy naraz: więcej"));
-    expect(saved()).toEqual({ smooth: { on: true, mode: "balanced", builds: null, tests: 3 } });
+    expect(saved()).toEqual({ smooth: { on: true, mode: "balanced", builds: null, tests: 3, ...guards } });
     fake.layout = { smooth: { on: true, mode: "balanced", builds: 1, tests: 3 } };
     await open(calm);
     expect(values()).toEqual(["1", "3"]);
     expect((button("Kompilacje naraz: mniej") as HTMLButtonElement).disabled).toBe(true);
     // Back at the limit of the mode it follows the mode again.
     await click(button("Kompilacje naraz: więcej"));
-    expect(saved()).toEqual({ smooth: { on: true, mode: "balanced", builds: null, tests: 3 } });
+    expect(saved()).toEqual({ smooth: { on: true, mode: "balanced", builds: null, tests: 3, ...guards } });
     await click(button("Limity jak w trybie Zrównoważony"));
-    expect(saved()).toEqual({ smooth: { on: true, mode: "balanced", builds: null, tests: null } });
+    expect(saved()).toEqual({ smooth: { on: true, mode: "balanced", builds: null, tests: null, ...guards } });
     await click([...host.querySelectorAll(".opt-choice")][2]);
-    expect(saved()).toEqual({ smooth: { on: true, mode: "full", builds: null, tests: null } });
+    expect(saved()).toEqual({ smooth: { on: true, mode: "full", builds: null, tests: null, ...guards, youFirst: false } });
     await click(host.querySelector("[role='switch']"));
-    expect(saved()).toEqual({ smooth: { on: false, mode: "balanced", builds: 1, tests: 3 } });
+    expect(saved()).toEqual({ smooth: { on: false, mode: "balanced", builds: 1, tests: 3, ...guards } });
     await click(button("Ustawienia temperatury"));
     expect(fake.navigate).toHaveBeenCalledWith({ to: "/settings", search: { tab: "coffee" } });
   });
@@ -196,8 +215,17 @@ describe("Options → Płynna praca", () => {
     await open({ ...calm, compilers: null });
     expect(host.textContent).not.toContain("Kompilacje naraz");
     expect(host.textContent).toContain("gdy na komputerze będzie Rust");
-    await open({ ...calm, compilers: null, queue: false });
-    await settle();
+    await click(host.querySelector("[aria-label='Straż pamięci']"));
+    expect(saved()).toEqual({ smooth: { on: true, mode: "balanced", builds: null, tests: null, ...guards, memoryGuard: false } });
+    await click(host.querySelector("[aria-label='Najpierw Ty']"));
+    expect(saved()).toEqual({ smooth: { on: true, mode: "balanced", builds: null, tests: null, ...guards, youFirst: false } });
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await open({ ...calm, compilers: null, queue: false, cpu: null, seesPerson: false });
+    expect(host.textContent).not.toMatch(/Straż pamięci|Najpierw Ty|Testy naraz|przeciążony/);
+    expect(host.textContent).toContain("Za gorąco");
+    await act(async () => root.unmount());
+    root = createRoot(host);
     fake.layout = { smooth: { on: false, mode: "balanced", builds: null, tests: null } };
     await open(calm);
     expect(host.querySelectorAll(".opt-choice:disabled")).toHaveLength(3);

@@ -7,7 +7,7 @@ export { fill };
 /** What src-tauri/src/heavy keeps: the queue of builds and test suites. */
 export type WorkKind = "build" | "test";
 export interface WorkTask { kind: WorkKind; /** The tile or the chat. */ owner: string; secs: number }
-export type WorkReason = { why: "full"; used: number; limit: number } | { why: "power" | "hot" };
+export type WorkReason = { why: "full"; used: number; limit: number } | { why: "power" | "hot" | "memory" };
 export interface WorkWaiting extends WorkTask { reason: WorkReason }
 export interface WorkStatus {
   on: boolean;
@@ -23,6 +23,12 @@ export interface WorkStatus {
   power: number | null;
   /** Processes slowed now. */
   slowed: number;
+  /** They are slowed because the person works at an overloaded computer. */
+  you: boolean;
+  /** Fewer may run than the limit says: the computer is overloaded. */
+  lowered: boolean;
+  /** Desk can tell here that a person is at the computer. */
+  seesPerson: boolean;
   /** %, null where Desk cannot tell. */
   cpu: number | null;
   /** Bytes. */
@@ -48,7 +54,7 @@ export const MOST_AT_ONCE = 8;
 
 /** The settings, with the defaults of heavy/mod.rs. */
 export function smoothOf(layout: Layout | null) {
-  const saved: Smooth = { on: true, mode: "balanced", builds: null, tests: null, ...layout?.smooth };
+  const saved: Smooth = { on: true, mode: "balanced", builds: null, tests: null, memoryGuard: true, youFirst: true, ...layout?.smooth };
   const mode = WORK_MODES.find((m) => m.id === saved.mode) ?? WORK_MODES[1];
   return { saved, mode, builds: saved.builds ?? mode.limit, tests: saved.tests ?? mode.limit, own: saved.builds !== null || saved.tests !== null };
 }
@@ -64,7 +70,7 @@ export const kindName = (kind: WorkKind) => (kind === "test" ? "Testy" : "Kompil
 
 export function reasonText(reason: WorkReason, tr: Tr): string {
   if (reason.why === "full") return fill(tr("zajęte {used} z {limit}"), { used: reason.used, limit: reason.limit });
-  return tr(reason.why === "power" ? "moc dla Ciebie" : "za gorąco");
+  return tr(reason.why === "power" ? "moc dla Ciebie" : reason.why === "memory" ? "mało pamięci" : "za gorąco");
 }
 
 export const timeText = (secs: number) => (secs < 60 ? `${Math.max(1, secs)} s` : `${Math.round(secs / 60)} min`);
@@ -91,11 +97,26 @@ export function workState(work: WorkStatus, heat: ThermalStatus | null, tr: Tr):
     };
   }
   if (heat?.slowed && !heat.cannotSlow) return { lead: tr("Desk zwalnia zadania"), more: tr("za gorąco"), dot: "amber", lines: stateLines(heat, tr).slice(0, 1) };
+  if (work.memory && work.waiting.some((w) => w.reason.why === "memory")) {
+    const gb = (bytes: number) => Math.round(bytes / 2 ** 30);
+    const { used, total } = work.memory;
+    return {
+      lead: tr("Desk zwalnia zadania"), more: tr("mało pamięci"), dot: "amber",
+      lines: [fill(tr("Zostało {free} GB wolnej pamięci z {total} GB. Nowe ciężkie zadania poczekają, aż się zwolni."), { free: gb(total - used), total: gb(total) })],
+    };
+  }
+  const lowered = work.lowered ? [tr("Komputer jest przeciążony, więc Desk wpuszcza teraz mniej zadań naraz.")] : [];
+  if (work.you) {
+    return {
+      lead: tr("Desk zwalnia zadania"), more: tr("najpierw Ty"), dot: "accent",
+      lines: [tr("Pracujesz przy komputerze, a procesor ma za dużo pracy. Zadania przyspieszą, gdy odejdziesz albo zrobi się luźniej."), ...lowered],
+    };
+  }
   const n = work.waiting.length;
   if (n) {
     return {
       lead: tr("Dużo pracy"), more: fill(tr(n === 1 ? "czeka {n}" : "czekają {n}"), { n }), dot: "accent",
-      lines: [tr("Miejsca na ciężkie zadania są zajęte. Następne ruszą same, po kolei.")],
+      lines: [tr("Miejsca na ciężkie zadania są zajęte. Następne ruszą same, po kolei."), ...lowered],
     };
   }
   if ((work.cpu ?? 0) >= BUSY) return { lead: tr("Dużo pracy"), dot: "accent", lines: [tr("Procesor jest mocno zajęty, ale nic nie czeka.")] };

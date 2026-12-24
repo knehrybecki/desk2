@@ -410,10 +410,17 @@ Ustawienia to pole `smooth` w układzie (tryb i własne limity).
 `gate.rs` to hook `PreToolUse` Claude (`desk-queue.sh`): pyta Deska przez pliki w `desk2-runtime/queue` i czeka na zgodę.
 Czas hooka nie liczy się do limitu czasu polecenia, a po czekaniu agent dostaje o nim informację.
 Bez działającego Deska hook niczego nie wstrzymuje. Codex i inni agenci nie mają tej bramki.
+`Question` zachowuje treść polecenia i `cwd`, a `Work::set_test_reuse` (`TestReuse`) daje czysty punkt zaczepienia pod wspólną pamięć wyników testów (bez budowania drugiej pamięci w Desku).
 `queue.rs` wpuszcza po kolei, a `mod.rs` liczy działające zadania po procesach sesji.
+`pace.rs` ocenia co kilka sekund, jak radzi sobie komputer: pamięć, użycie procesora, liczbę chętnych programów na rdzeń i czas od ostatniego klawisza.
+Poniżej 8% wolnej pamięci nic nowego nie rusza, aż będzie 12%. Gdy nie działa żadne ciężkie zadanie, jedno może ruszyć mimo to.
+Przeciążenie to procesor zajęty w 90% i dwa programy na rdzeń. Po 10 s limit spada o jeden, najniżej do 1, a gdy zrobi się luźniej, wraca.
+Gdy procesor jest zajęty mniej niż w połowie, obciążenie jest niskie i zostaje co najmniej 20% wolnej pamięci, wchodzi zadanie ponad startowy limit trybu (nie w Płynnym i nie przy własnych limitach).
+„Najpierw Ty” tylko obniża pierwszeństwo sesji przy przeciążeniu i obecności użytkownika (nie wstrzymuje nowych zadań — wstrzymują tylko „Potrzebuję mocy”, przegrzanie i brak pamięci). Tryb Pełna moc nie obniża limitu.
+Poza macOS Desk nie zna użycia procesora, więc działa tam z tego tylko straż pamięci.
 `compilers.rs` ogranicza kompilatory Rusta na całym komputerze przez `build.rustc-wrapper` w `config.toml` Cargo.
-Skrypt i limit leżą w `$CARGO_HOME/desk`, więc kompilacje działają też bez Deska. Skrypt czyta limit w trakcie czekania.
-Cudza kolejka `rustc-queue` dostaje tylko nowy limit i po wyłączeniu wraca do poprzedniego. Innego programu (sccache) Desk nie rusza.
+Skrypt i limit leżą w `$CARGO_HOME/desk`, więc kompilacje działają też bez Deska. Skrypt czyta limit w trakcie czekania, a po awarii w trakcie „Potrzebuję mocy” sam wraca do zwykłego limitu po godzinie.
+Cudza kolejka `rustc-queue` dostaje tylko nowy limit i po wyłączeniu wraca do poprzedniego; po awarii Deska w trakcie „Potrzebuję mocy” przywraca go następny start Deska (`tidy`), jeśli plik nie został zmieniony ręcznie (bez ponownego startu Deska cudzy skrypt nie ma własnego wygasania). Innego programu (sccache) Desk nie rusza.
 Wersja deweloperska nie dotyka Cargo użytkownika. Próby na własnym folderze: zmienna `DESK_CARGO_TEST_HOME`.
 Na Windows nie ma bramki ani kolejki kompilatorów, działa tylko „Potrzebuję mocy”.
 Komendy Tauri: `work_status`, `work_power`.

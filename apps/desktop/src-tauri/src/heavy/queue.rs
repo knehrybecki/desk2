@@ -17,6 +17,8 @@ pub enum Reason {
     Power,
     /// The processor is too hot.
     Hot,
+    /// Little memory is left.
+    Memory,
 }
 
 /// A command of an agent that stands before the queue.
@@ -77,14 +79,30 @@ impl Queue {
         (self.running.iter().filter(|t| t.kind == kind).count() + self.started.iter().filter(|s| s.1 == kind).count()) as u32
     }
 
+    /// No heavy work runs or is about to.
+    pub fn idle(&self) -> bool {
+        self.running.is_empty() && self.started.is_empty()
+    }
+
+    /// The first who waits only for a place goes although there is none.
+    pub fn one_more(&mut self, now: Instant) -> Option<Ask> {
+        let i = self.waiting.iter().position(|a| matches!(a.reason, Some(Reason::Full { .. })))?;
+        let ask = self.waiting.remove(i);
+        self.started.push((ask.owner.clone(), ask.kind, now));
+        Some(ask)
+    }
+
     /// Lets in whoever may go now. `held`: nobody may, for this reason; `limits` None: everybody may.
+    /// With little memory one may still go when nothing runs: what fills the memory then is not the work of Desk, and
+    /// the agents would stand still.
     pub fn decide(&mut self, held: Option<Reason>, limits: Option<Limits>, now: Instant) -> Vec<Ask> {
         let mut go = Vec::new();
         for mut ask in std::mem::take(&mut self.waiting) {
             let why = limits.and_then(|limits| {
-                held.or_else(|| {
+                held.filter(|why| *why != Reason::Memory || !self.idle()).or_else(|| {
                     let (used, limit) = (self.used(ask.kind), limits.of(ask.kind));
-                    (used >= limit).then_some(Reason::Full { used, limit })
+                    // More may run than the limit says now: "3 of 2 taken" would look like a mistake.
+                    (used >= limit).then_some(Reason::Full { used, limit: limit.max(used) })
                 })
             });
             match why {
@@ -152,6 +170,24 @@ mod tests {
         assert_eq!(q.used(Kind::Build), 2);
         q.saw(vec![], start + STARTS_WITHIN);
         assert_eq!(ids(&q.decide(None, LIMITS, start + STARTS_WITHIN)), ["b1"]);
+    }
+
+    #[test]
+    fn little_memory_lets_in_one_at_a_time_and_a_free_processor_one_more() {
+        let now = Instant::now();
+        let mut q = Queue::default();
+        for id in ["a", "b", "c"] {
+            q.ask(id.into(), id.into(), Kind::Test, now);
+        }
+        assert_eq!(ids(&q.decide(Some(Reason::Memory), LIMITS, now)), ["a"]);
+        assert!(q.waiting().iter().all(|a| a.reason == Some(Reason::Memory)));
+        // It is no place that they wait for.
+        assert_eq!(q.one_more(now), None);
+        assert_eq!(ids(&q.decide(None, LIMITS, now)), ["b"]);
+        assert_eq!(q.one_more(now).map(|a| a.id).as_deref(), Some("c"));
+        q.ask("d".into(), "d".into(), Kind::Test, now);
+        assert!(q.decide(None, LIMITS, now).is_empty());
+        assert_eq!(q.waiting()[0].reason, Some(Reason::Full { used: 3, limit: 3 }));
     }
 
     #[test]
