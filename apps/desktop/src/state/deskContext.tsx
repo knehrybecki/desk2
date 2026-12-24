@@ -196,7 +196,9 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
 
   const [states, setStates] = useState<SessionState[]>([]);
   useEffect(() => {
-    if (bootstrap?.states) setStates(bootstrap.states);
+    // Also after a change of projects: Rust knows only the last hook, so the start of the work stays from before.
+    const states = bootstrap?.states;
+    if (states) setStates((prev) => states.map((next) => keepSince(prev.find((s) => s.slug === next.slug), next)));
   }, [bootstrap]);
 
   const rawSessions = liveSessions ?? bootstrap?.sessions ?? [];
