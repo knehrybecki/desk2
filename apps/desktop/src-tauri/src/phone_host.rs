@@ -669,7 +669,8 @@ fn usage(app: &AppHandle) -> Value {
         .into_iter()
         .map(|u| {
             let name = named.iter().find(|a| a.id == u.account_id && a.agent == u.agent).map(|a| a.name.clone());
-            json!({ "agent": u.agent, "account": u.account_id, "name": name, "windows": u.windows })
+            // The phone names no model groups, so it gets the windows that decide.
+            json!({ "agent": u.agent, "account": u.account_id, "name": name, "windows": crate::usage::deciding(&u.windows) })
         })
         .collect();
     json!({ "accounts": rows })

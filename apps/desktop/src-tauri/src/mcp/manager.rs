@@ -362,10 +362,11 @@ mod tests {
         d.call("open_session", d.open()).unwrap();
         // The list of what goes without a card is closed: a new write tool has to ask.
         let free = ["open_session", "create_worktree", "send_task", "set_session_model", "close_session"];
-        // Two are tried above, seven are below, and computer_control has its own gate before this rule.
-        assert_eq!(WRITE_TOOLS.iter().filter(|t| !free.contains(t)).count(), 10, "a new write tool: add it to the cases here");
+        // Two are tried above, eight are below, and computer_control has its own gate before this rule.
+        assert_eq!(WRITE_TOOLS.iter().filter(|t| !free.contains(t)).count(), 11, "a new write tool: add it to the cases here");
         for action in [
             WriteAction::AskWebChat { provider: "x".into(), prompt: "x".into() },
+            WriteAction::AskDot { task: "x".into() },
             WriteAction::UpdateBot { id: "bot-1".into(), patch: serde_json::from_value::<Value>(json!({})).map(|_| BotPatch {
                 name: None, avatar: None, prompt: None, agent: None, project_path: None, triggers: None, replies: None, daily_limit: None, paused: None,
             }).unwrap() },
@@ -377,6 +378,13 @@ mod tests {
                 project_path: d.project.clone(), agent: "codex".into(), summary: "x".into(), last_messages: vec![], transcript: String::new(), from_chat: CHAT.into(),
             }),
         ] { assert!(matches!(d.engine.manager_rule(&d.lead, &action, &json!({})), Rule::Usual)); }
+    }
+
+    #[test]
+    fn a_manager_in_yolo_still_asks_before_sending_to_dot() {
+        let d = Desk::new();
+        d.asks("ask_dot", json!({ "task": "Zbadaj temat" }));
+        assert_eq!(d.used(), (None, Some(1)));
     }
 
     #[test]

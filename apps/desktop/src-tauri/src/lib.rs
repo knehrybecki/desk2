@@ -1782,11 +1782,16 @@ fn account_set_default(id: String) -> Result<(), String> {
     accounts::set_default(&env::support_dir(), &id)
 }
 
-/// Limits per account (local files, plus Claude's login for Desk accounts).
+/// Limits per account (local files, plus what each provider tells about itself). `fresh`: ask the providers again.
 #[tauri::command(async)]
-async fn accounts_usage(app: State<'_, App>, agents: Vec<String>) -> Result<Vec<accounts::AccountUsage>, String> {
+async fn accounts_usage(app: State<'_, App>, agents: Vec<String>, fresh: Option<bool>) -> Result<Vec<accounts::AccountReport>, String> {
     let state = app.hooks.state_dir.clone();
-    tauri::async_runtime::spawn_blocking(move || accounts::usage(&env::support_dir(), &env::home(), &state, &agents))
+    tauri::async_runtime::spawn_blocking(move || {
+        if fresh == Some(true) {
+            usage::forget_answers();
+        }
+        accounts::report(&env::support_dir(), &env::home(), &state, &agents)
+    })
         .await
         .map_err(|e| e.to_string())
 }
@@ -2854,6 +2859,12 @@ impl mcp::McpHost for DesktopMcpHost {
     }
     fn web_chat_result(&self, requester: &str, id: &str) -> Result<serde_json::Value, String> {
         serde_json::to_value(api_bots::web_result(requester, id)?).map_err(|e| e.to_string())
+    }
+    fn ask_dot(&self, requester: &str, task: &str) -> Result<serde_json::Value, String> {
+        chatgpt_dot::ask_dot_mcp(&self.app.state::<lock::Lock>(), requester, task)
+    }
+    fn dot_result(&self, requester: &str, id: &str) -> Result<serde_json::Value, String> {
+        chatgpt_dot::dot_result_mcp(&self.app.state::<lock::Lock>(), requester, id)
     }
 
     fn list_projects(&self) -> Vec<discovery::Project> {

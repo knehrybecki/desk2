@@ -123,7 +123,7 @@ pub fn evaluate_usage(
     let high = high_percent.max(warn).min(100.0);
     let mut worst: Option<(f64, String, String, String)> = None;
     for usage in usages {
-        for win in &usage.windows {
+        for win in crate::usage::deciding(&usage.windows) {
             if win.resets_at <= now_secs || !win.used_percent.is_finite() {
                 continue;
             }
@@ -409,11 +409,13 @@ mod tests {
                     label: "5h".into(),
                     used_percent: 98.0,
                     resets_at: 1000, // expired
+                    group: None,
                 },
                 Window {
                     label: "7d".into(),
                     used_percent: 92.0,
                     resets_at: 5000,
+                    group: None,
                 },
             ],
         }];

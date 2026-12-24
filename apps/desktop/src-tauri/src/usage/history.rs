@@ -39,7 +39,8 @@ pub fn record(support: &Path, usage: &[AccountUsage], now: u64) -> Result<(), St
     crate::accounts::with_store_lock(support, "usage-history.json", || {
         let mut samples = read(support, now)?;
         for account in usage {
-            for window in &account.windows {
+            // Limits of single models would pass for the account's own under the same label.
+            for window in account.windows.iter().filter(|w| w.group.is_none()) {
                 let sample = Sample { account_id: account.account_id.clone(), agent: account.agent.clone(),
                     recorded_at: now, label: window.label.clone(), used_percent: window.used_percent, resets_at: window.resets_at };
                 if !retained(&sample, now) { continue; }
@@ -61,7 +62,7 @@ mod tests {
     use super::*;
     fn reading(percent: f64) -> AccountUsage {
         AccountUsage { account_id: "fixture".into(), agent: "claude".into(), windows: vec![
-            crate::usage::Window { label: "5h".into(), used_percent: percent, resets_at: 20_000_000 }
+            crate::usage::Window { label: "5h".into(), used_percent: percent, resets_at: 20_000_000, group: None }
         ] }
     }
     #[test]

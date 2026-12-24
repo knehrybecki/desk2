@@ -222,7 +222,7 @@ pub fn current(support: &Path) -> Vec<Spent> {
 /// The usage readings with what the agents said: such an account is full, also when nothing else is known of it.
 pub fn overlay(readings: &mut Vec<crate::accounts::AccountUsage>, spent: &[Spent], agents: &[String], exists: impl Fn(&Spent) -> bool) {
     for s in spent.iter().filter(|s| s.model.is_none() && agents.contains(&s.agent) && exists(s)) {
-        let full = Window { label: s.label.clone(), used_percent: 100.0, resets_at: s.until as u64 };
+        let full = Window { label: s.label.clone(), used_percent: 100.0, resets_at: s.until as u64, group: None };
         let row = match readings.iter().position(|r| r.agent == s.agent && r.account_id == s.account) {
             Some(i) => &mut readings[i],
             None => {
@@ -230,11 +230,12 @@ pub fn overlay(readings: &mut Vec<crate::accounts::AccountUsage>, spent: &[Spent
                 readings.last_mut().expect("just pushed")
             }
         };
-        match row.windows.iter_mut().find(|w| w.label == s.label) {
+        match row.windows.iter_mut().find(|w| w.label == s.label && w.group.is_none()) {
             Some(w) => *w = full,
             None => row.windows.push(full),
         }
-        row.windows.sort_by_key(|w| w.label != "5h");
+        // The account's own windows first, then the ones of model groups in their order.
+        row.windows.sort_by_key(|w| (w.group.is_some(), w.group.is_none() && w.label != "5h"));
     }
 }
 
@@ -395,14 +396,14 @@ mod tests {
     #[test]
     fn a_stopped_account_is_among_the_limits_even_when_no_reading_knows_it() {
         let spent = |account: &str, model: Option<&str>| Spent { agent: "claude".into(), account: account.into(), model: model.map(Into::into), label: "7d".into(), until: 900, at: 1 };
-        let window = |label: &str, used: f64| Window { label: label.into(), used_percent: used, resets_at: 5 };
+        let window = |label: &str, used: f64| Window { label: label.into(), used_percent: used, resets_at: 5, group: None };
         let mut rows = vec![AccountUsage { account_id: "claude-default".into(), agent: "claude".into(), windows: vec![window("5h", 33.0), window("7d", 64.0)] }];
         let all = [spent("firma2", None), spent("claude-default", Some("opus")), spent("removed", None)];
         overlay(&mut rows, &all, &["codex".into()], |_| true);
         assert_eq!(rows.len(), 1, "another agent was asked about");
         overlay(&mut rows, &all, &["claude".into()], |s| s.account != "removed");
         assert_eq!(rows[0].windows, [window("5h", 33.0), window("7d", 64.0)], "one model is not the whole account");
-        assert_eq!((rows.len(), rows[1].account_id.as_str(), &rows[1].windows), (2, "firma2", &vec![Window { label: "7d".into(), used_percent: 100.0, resets_at: 900 }]));
+        assert_eq!((rows.len(), rows[1].account_id.as_str(), &rows[1].windows), (2, "firma2", &vec![Window { label: "7d".into(), used_percent: 100.0, resets_at: 900, group: None }]));
         overlay(&mut rows, &[spent("claude-default", None)], &["claude".into()], |_| true);
         assert_eq!(rows[0].windows[1].used_percent, 100.0);
     }

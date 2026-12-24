@@ -1,4 +1,5 @@
 import type { Account, AccountUsage, Bot, BotRun, HookState, McpPlanItem, Project, SessionInfo, SessionState } from "@desk2/protocol";
+import { decidingWindows } from "../lib/limits";
 import type { SesModel, SesSession } from "./sessionsModel";
 import { isToday } from "./startText";
 
@@ -25,7 +26,7 @@ export const LOW = 20;
 /** The account that runs out first is first. */
 export function limitsOf(usage: readonly AccountUsage[], accounts: readonly Account[]): Limit[] {
   return usage.flatMap((u): Limit[] => {
-    const [tight, other] = u.windows.filter((w) => Number.isFinite(w.usedPercent))
+    const [tight, other] = decidingWindows(u.windows.filter((w) => Number.isFinite(w.usedPercent)))
       .map((w) => ({ label: w.label, resetsAt: w.resetsAt, left: Math.min(100, Math.max(0, Math.round(100 - w.usedPercent))) }))
       .sort((a, b) => a.left - b.left);
     if (!tight) return [];
