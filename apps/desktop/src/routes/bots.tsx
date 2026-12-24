@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { SHOW_BOT, takeBot } from "@/lib/showBot";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -32,6 +32,7 @@ import { useTr } from "@/dc/useTr";
 import { AgentAvatar } from "@/components/AgentAvatar";
 import { ChatPane } from "@/components/chat/ChatPane";
 import { RichMarkdown } from "@/components/chat/RichMarkdown";
+import { AskDeleteBot } from "@/components/bots/AskDeleteBot";
 import { BotInspector, type InspectorTab } from "@/components/bots/BotInspector";
 import { RunCard } from "@/components/bots/RunCard";
 import { TeamChannelPane } from "@/components/bots/TeamChannelPane";
@@ -500,6 +501,8 @@ export function BotsView() {
   const { projects, layout, home, agents, accounts, locked, paletteOpen, runOpen, newProjectOpen } = useDesk();
   const notices = useNotices();
   const [botMenu, setBotMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  /** The bot asked about before it is removed, and the bin that asked. */
+  const [deleting, setDeleting] = useState<{ id: string; at: "list" | "head"; bin: HTMLElement } | null>(null);
   const native = isTauriRuntime();
 
   const { data: rawAutomations = [], isPending: loading } = useQuery({ queryKey: ["automations"], queryFn: api.automationsList });
@@ -1036,17 +1039,19 @@ export function BotsView() {
     }
   };
 
+  /** Only for the yes in `askDelete`: a bin asks, it never removes. */
   const removeBot = async (bot: Bot) => {
-    try {
-      await api.automationsDelete(bot.id);
-      void store.close(`bot:${bot.id}`);
-      void store.close(`bot-team:${bot.id}`);
-      await qc.invalidateQueries({ queryKey: ["automations"] });
-      toast(tr("Usunięto bota · {name}").replace("{name}", bot.name));
-    } catch (e) {
-      toast(String(e));
-    }
+    await api.automationsDelete(bot.id);
+    void store.close(`bot:${bot.id}`);
+    void store.close(`bot-team:${bot.id}`);
+    await qc.invalidateQueries({ queryKey: ["automations"] });
+    toast(tr("Usunięto bota · {name}").replace("{name}", bot.name));
   };
+  const askDelete = (bot: Bot, at: "list" | "head") => deleting?.id === bot.id && deleting.at === at && (
+    <AskDeleteBot key={bot.id} name={bot.name} onDelete={() => removeBot(bot)}
+      // Back to the bin it came from; after a yes the bin is gone with its bot.
+      onClose={() => { deleting.bin.focus(); setDeleting(null); }} />
+  );
 
   const applyTemplate = (tplId: string) => {
     const quick = OPENBOT_QUICK_PRESETS.find((p) => p.id === tplId);
@@ -1199,7 +1204,8 @@ export function BotsView() {
             const hasRoutine = !bot.paused && bot.triggers.some((t) => t.kind !== "manual");
             const badge = formatBotModelBadge(bot, catalog, geminiProgram);
             return (
-              <div key={bot.id} className="bots-row" data-active={active} data-unread={dots.has(bot.id) || undefined}
+              <Fragment key={bot.id}>
+              <div className="bots-row" data-active={active} data-unread={dots.has(bot.id) || undefined}
                 onContextMenu={(e) => { e.preventDefault(); setBotMenu({ id: bot.id, x: e.clientX, y: e.clientY }); }}
                 onKeyDown={(e) => {
                   if (e.key !== "ContextMenu" && !(e.shiftKey && e.key === "F10")) return;
@@ -1246,11 +1252,13 @@ export function BotsView() {
                   <button type="button" className="icon-btn" title={tr("Edytuj")} aria-label={`${tr("Edytuj")} ${bot.name}`} onClick={() => openEdit(bot)}>
                     <Pencil size={13} />
                   </button>
-                  <button type="button" className="icon-btn" title={tr("Usuń")} aria-label={`${tr("Usuń")} ${bot.name}`} onClick={() => void removeBot(bot)}>
+                  <button type="button" className="icon-btn" title={tr("Usuń")} aria-label={`${tr("Usuń")} ${bot.name}`} onClick={(e) => setDeleting({ id: bot.id, at: "list", bin: e.currentTarget })}>
                     <Trash2 size={13} />
                   </button>
                 </div>
               </div>
+              {askDelete(bot, "list")}
+              </Fragment>
             );
           })}
         </div>
@@ -1374,11 +1382,12 @@ export function BotsView() {
                 <button type="button" className="icon-btn" title={tr("Edytuj bota")} aria-label={tr("Edytuj bota")} onClick={() => openEdit(activeBot)}>
                   <Pencil size={15} />
                 </button>
-                <button type="button" className="icon-btn" title={tr("Usuń bota")} aria-label={tr("Usuń bota")} onClick={() => void removeBot(activeBot)}>
+                <button type="button" className="icon-btn" title={tr("Usuń bota")} aria-label={tr("Usuń bota")} onClick={(e) => setDeleting({ id: activeBot.id, at: "head", bin: e.currentTarget })}>
                   <Trash2 size={15} />
                 </button>
               </div>
             </header>
+            {askDelete(activeBot, "head")}
             <div className="bots-body-split">
               <div className="chat-host grow">
                 {activeThread && (

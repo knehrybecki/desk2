@@ -1566,4 +1566,7 @@ export const screensEn: Record<string, string> = {
   "Ostatnie 7 dni": "Last 7 days",
   "Starsze": "Older",
   "czeka na Ciebie": "waiting for you",
+  "Na pewno usunąć bota {name}?": "Are you sure you want to remove the bot {name}?",
+  "Z Deska znikną jego rozmowa, pamięć, rutyny i historia uruchomień, a tego nie da się cofnąć.": "Its conversation, memory, routines and run history disappear from Desk, and this cannot be undone.",
+  "Bot pracuje. Poczekaj na zakończenie, zanim go usuniesz.": "The bot is working. Wait until it finishes before you remove it.",
 };
