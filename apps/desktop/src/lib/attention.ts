@@ -47,5 +47,30 @@ export function buildAnswers(questions: Question[], picks: Record<string, string
   return Object.keys(out).length ? out : null;
 }
 
+/** Starts of words that name something outward or that cannot be undone. A doubtful question counts as a consent. */
+const OUTWARD = /(^|[^\p{L}])(opublik|publik|wyśl|wysył|wysła|wydać|wydaj|wypuś|wypchn|oświadc|usu[nń]|usuw|skasow|wykasow|zapłac|płac|kupi|kupuj|publish|send|submit|releas|deploy|push|declar|delet|remov|drop |pay|buy|purchas)/iu;
+
+/** A yes to this has to be deliberate: it goes outside or cannot be taken back. */
+export const isConsent = (q: Question): boolean =>
+  /^(zgoda|consent)$/i.test(q.header.trim()) || [q.question, ...q.options, ...q.details].some((text) => OUTWARD.test(text));
+
+const REFUSAL = /^(nie( teraz)?|no|not now|anuluj|cancel|wstrzymaj|poczekaj|później|later)\s*([,.:;(–-].*)?$/i;
+/** "Nie, opublikuj od razu" starts like a no and is none; nor is a "Nie" whose description says it goes out. */
+export const isRefusal = (option: string, detail = ""): boolean => REFUSAL.test(option.trim()) && !OUTWARD.test(option) && !OUTWARD.test(detail);
+
+const RECOMMENDED = /\s*\((recommended|zalecane|polecane)\)\s*$/i;
+/** The name to show for an option, and whether the agent recommends it. The answer keeps the name the agent gave. */
+export const recommended = (option: string): { name: string; rec: boolean } =>
+  RECOMMENDED.test(option) ? { name: option.replace(RECOMMENDED, ""), rec: true } : { name: option, rec: false };
+
+/** The short name of a question: its header, unless that only says that a consent is asked. */
+export const questionLabel = (q: Question): string =>
+  // The question itself loses its mark: a colon may follow.
+  q.header && !/^(zgoda|consent)$/i.test(q.header.trim()) ? q.header : q.question.replace(/[\s?:.]+$/, "");
+
+/** The translation key of "n questions": Polish has two forms. */
+export const questionCount = (n: number): "{n} pytania" | "{n} pytań" =>
+  n % 10 > 1 && n % 10 < 5 && !(n % 100 > 11 && n % 100 < 15) ? "{n} pytania" : "{n} pytań";
+
 const QUESTION_TOOLS = /^(AskUserQuestion|ask_user|request_user_input)$/i;
 export const isQuestionTool = (tool: string): boolean => QUESTION_TOOLS.test(tool);

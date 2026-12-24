@@ -1,5 +1,5 @@
 import type { SessionInfo } from "@desk2/protocol";
-import { isQuestionTool, parseQuestions } from "@/lib/attention";
+import { isConsent, isQuestionTool, parseQuestions } from "@/lib/attention";
 import { approvalText, type PermissionDetails } from "@/lib/chatModel";
 import type { Thread } from "@/lib/chatStore";
 import { chatNow } from "@/lib/childReports";
@@ -40,8 +40,8 @@ function asked(pending: PermissionDetails, tr: Tr): Pick<Said, "text" | "command
   if (isQuestionTool(pending.tool)) {
     const questions = parseQuestions(pending.summary);
     const [one] = questions;
-    // A card answers one plain question; more of them, and a choice of several answers, need the form in the conversation.
-    const ready = questions.length === 1 && !one.multi && one.question.length <= TEXT && one.options.length <= 4;
+    // A card answers one plain question; more of them, a choice of several answers and a consent need the form in the conversation.
+    const ready = questions.length === 1 && !one.multi && !isConsent(one) && one.question.length <= TEXT && one.options.length <= 4;
     return { text: questions.map((q) => q.question).join(" "), answers: ready ? one.options : [], request: pending.id };
   }
   const { title, text } = approvalText(pending.tool, pending.summary, tr);

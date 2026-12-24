@@ -1565,7 +1565,7 @@ export class ChatStore {
     this.answering.add(key);
     try {
       await this.backend.answerQuestion(id, requestId, answers);
-      this.enqueue(id, { type: "permission_answered", id: requestId, allow: true, at: this.now() });
+      this.enqueue(id, { type: "permission_answered", id: requestId, allow: true, answers, at: this.now() });
       this.onAnswer.forEach((fn) => fn(id, requestId, { answer: Object.values(answers).join(", ") }));
       return true;
     } catch (e) {
