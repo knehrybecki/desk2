@@ -1,14 +1,12 @@
 # Polityka prywatności aplikacji Desk na telefon
 
-> Szkic do sprawdzenia przez właściciela i prawnika. Miejsca w nawiasach kwadratowych trzeba uzupełnić przed publikacją, a tę ramkę usunąć.
+Obowiązuje od: 24 grudnia 2026
 
-Obowiązuje od: [DATA]
-
-Ta polityka dotyczy aplikacji Desk na Androida (`app.desk2.mobile`). Opisujemy w niej także powiadomienia na iPhonie, bo działają inaczej. Program Desk na komputerze jest osobnym produktem.
+Ta polityka dotyczy aplikacji Desk na telefon (na Androidzie `app.desk2.mobile`) i zapisów do jej testów. Gdy iPhone działa inaczej niż Android, piszemy o tym osobno. Program Desk na komputerze jest osobnym produktem.
 
 ## 1. Kto odpowiada za dane
 
-Administrator: [NAZWA ADMINISTRATORA], [ADRES]
+Administratorem danych jest osoba prywatna, która tworzy tę aplikację: [NAZWA ADMINISTRATORA]
 Kontakt w sprawach prywatności: [E-MAIL KONTAKTOWY]
 
 ## 2. Najważniejsze
@@ -64,13 +62,26 @@ Te dane są zaszyfrowane kluczem z systemowego magazynu Androida i nie wchodzą 
 
 **iPhone.** Powiadomienia mogą przechodzić przez nasz serwer i Apple. Serwer przekazuje adres telefonu nadany przez Apple, rodzaj zdarzenia i język, bez treści rozmów. Zapisuje skróty SHA-256 adresu i kluczy, liczniki oraz datę ostatniego użycia, i usuwa je po 180 dniach bez użycia. Dostawca serwera, Cloudflare, przez kilka dni przechowuje dzienniki zapytań z adresami IP. Android używa tego serwera tylko do zgłoszeń odpowiedzi AI.
 
-Nie sprzedajemy danych.
+**Zapis do testów na Androidzie.** Jeśli zgłosisz się przez nasz Formularz Google, dostajemy Twój adres e-mail i wpisujemy go na listę testerów w Google Play. Używamy go tylko do testów aplikacji.
 
-## 6. Podstawa i czas przechowywania
+**Sklepy.** Google Play i TestFlight działają na zasadach Google i Apple. Mogą przekazywać nam raporty o awariach, statystyki instalacji i opinie, które wyślesz.
 
-Dane przetwarzamy, żeby aplikacja działała tak, jak tego oczekujesz, a dane serwera powiadomień także po to, by chronić go przed nadużyciami. Podstawa prawna: [DO UZUPEŁNIENIA PRZEZ PRAWNIKA, np. art. 6 ust. 1 lit. b i f RODO].
+**Wiadomości do nas.** Gdy do nas napiszesz, dostajemy Twój adres e-mail i treść wiadomości. Skrzynkę prowadzi Google.
 
-Nie przechowujemy treści Twoich rozmów poza odpowiedziami, które sam zgłosisz. Zgłoszenia usuwamy po 90 dniach. Dane na telefonie i komputerze kontrolujesz sam. Dostawcy z punktu 5 stosują własne okresy przechowywania i mogą działać poza Europejskim Obszarem Gospodarczym.
+Nie sprzedajemy danych i nie używamy ich do reklam ani profilowania.
+
+## 6. Podstawa prawna i czas przechowywania
+
+- **Powiadomienia na iPhonie:** przesyłamy je, żeby działała funkcja, z której korzystasz (art. 6 ust. 1 lit. b RODO). Skróty i liczniki usuwamy po 180 dniach bez użycia.
+- **Ochrona serwera przed nadużyciami:** nasz uzasadniony interes, czyli sprawnie działający serwer (art. 6 ust. 1 lit. f RODO). Skrót adresu IP przy zgłoszeniach usuwamy po końcu doby.
+- **Zgłoszenia odpowiedzi AI:** nasz uzasadniony interes, czyli wykrywanie i ograniczanie niewłaściwych odpowiedzi (art. 6 ust. 1 lit. f RODO). Zgłoszenia usuwamy po 90 dniach.
+- **Zapis do testów:** Twoja zgoda (art. 6 ust. 1 lit. a RODO). Adres usuwamy po zakończeniu testów albo wcześniej, gdy o to poprosisz.
+- **Awarie, statystyki i opinie ze sklepów:** nasz uzasadniony interes, czyli naprawianie aplikacji (art. 6 ust. 1 lit. f RODO). Okres przechowywania ustalają Google i Apple.
+- **Wiadomości do nas:** nasz uzasadniony interes, czyli możliwość odpowiedzi (art. 6 ust. 1 lit. f RODO). Usuwamy je, gdy sprawa jest zakończona i nie są już potrzebne.
+
+Podanie danych jest dobrowolne. Bez nich nie zadziała tylko funkcja, której dotyczą. Nie przechowujemy treści Twoich rozmów poza odpowiedziami, które sam zgłosisz. Dane na telefonie i komputerze kontrolujesz sam.
+
+Dostawcy z punktu 5 mogą przetwarzać dane poza Europejskim Obszarem Gospodarczym, także w USA. Cloudflare, Google i Apple opisują w swoich zasadach zabezpieczenia takiego przekazywania, na przykład standardowe klauzule umowne zatwierdzone przez Komisję Europejską.
 
 ## 7. Jak usunąć dane i cofnąć dostęp
 
@@ -83,7 +94,11 @@ Zgodę na aparat, mikrofon i powiadomienia cofniesz w ustawieniach telefonu. W s
 
 ## 8. Twoje prawa
 
-Możesz poprosić o dostęp do danych, ich poprawienie, usunięcie, ograniczenie przetwarzania lub przeniesienie, a także wnieść sprzeciw. Możesz też złożyć skargę do organu nadzorczego, w Polsce do Prezesa Urzędu Ochrony Danych Osobowych.
+Możesz poprosić o dostęp do danych, ich poprawienie, usunięcie, ograniczenie przetwarzania lub przeniesienie. Możesz wnieść sprzeciw wobec przetwarzania opartego na uzasadnionym interesie. Zgodę możesz cofnąć w każdej chwili, co nie zmienia oceny tego, co działo się wcześniej. Napisz na [E-MAIL KONTAKTOWY], a odpowiemy najpóźniej w ciągu miesiąca.
+
+Zgłoszenia odpowiedzi AI i skróty na serwerze nie zawierają Twojego nazwiska ani adresu e-mail. Żeby je znaleźć, możemy poprosić o szczegóły, na przykład o datę i treść zgłoszenia.
+
+Możesz też złożyć skargę do organu nadzorczego, w Polsce do Prezesa Urzędu Ochrony Danych Osobowych.
 
 ## 9. Dzieci
 

@@ -6,6 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { verifyPolicy } from "../scripts/verify-privacy-policy.mjs";
+import { fill, render } from "./privacy.mjs";
 import { pick } from "./releases.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -24,18 +26,23 @@ const pages = [
   { file: "en/index.html", join: "Join the test", soon: "Opens soon", main: "Test on Android", row: "Test version in Google Play", google: "Sign up with the Google account you use in the Play Store, and the install link comes after you are added to the test.", apple: "You need Apple’s free TestFlight app, where you can turn on automatic updates." },
 ];
 
-/** address: the form to build with; without it, the constant stays as in the repository. */
-function build(t, address) {
+const CONTROLLER = { name: "Example & Person", email: "privacy@example.test" };
+
+/** address: the form to build with; without it, the constant stays as in the repository. controller: what the file outside the repository holds, null when there is no file. */
+function build(t, address, controller = CONTROLLER) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "desk-site-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const site = path.join(dir, "site");
   fs.cpSync(here, site, { recursive: true, filter: (f) => path.basename(f) !== "dist" });
+  fs.cpSync(path.join(here, "..", "docs", "play-store"), path.join(dir, "docs", "play-store"), { recursive: true });
+  const file = path.join(dir, "controller.json");
+  if (controller) fs.writeFileSync(file, JSON.stringify(controller));
   const script = path.join(site, "build.mjs");
   const source = fs.readFileSync(script, "utf8");
   assert.match(source, LINE, "build.mjs has no androidTest constant");
   if (address !== undefined) fs.writeFileSync(script, source.replace(LINE, () => `const androidTest = ${JSON.stringify(address)};`));
   fs.writeFileSync(path.join(dir, "gh"), `#!/bin/sh\ncat <<'END'\n${JSON.stringify(releases)}\nEND\n`, { mode: 0o755 });
-  const run = spawnSync(process.execPath, [script], { encoding: "utf8", env: { ...process.env, PATH: `${dir}${path.delimiter}${process.env.PATH}` } });
+  const run = spawnSync(process.execPath, [script], { encoding: "utf8", env: { ...process.env, DESK_POLICY_CONTROLLER: file, PATH: `${dir}${path.delimiter}${process.env.PATH}` } });
   const dist = path.join(site, "dist");
   const read = (file) => fs.readFileSync(path.join(dist, file), "utf8").replaceAll("\u00a0", " ");
   /** Every file of the built page that is text. */
@@ -80,6 +87,38 @@ test("without the form the Android row says that sign-up opens soon, and offers 
     assert.ok(!html.includes(p.google), `${p.file}: sentence`);
     assert.ok(!html.includes('id="test"'), `${p.file}: empty sentence`);
   }
+});
+
+test("both pages of the privacy policy are finished, and the first page leads to them", (t) => {
+  const { status, stderr, read } = build(t);
+  assert.equal(status, 0, stderr);
+  for (const [lang, home, link, file, other] of [["pl", "index.html", "/prywatnosc/", "prywatnosc/index.html", "/en/privacy/"], ["en", "en/index.html", "/en/privacy/", "en/privacy/index.html", "/prywatnosc/"]]) {
+    assert.ok(read(home).includes(`<a href="${link}">`), `${home}: link`);
+    const html = read(file);
+    verifyPolicy(lang, html);
+    assert.ok(html.includes("Example &amp; Person"), `${file}: controller`);
+    assert.ok(html.includes('<a href="mailto:privacy@example.test">privacy@example.test</a>'), `${file}: contact`);
+    assert.ok(html.includes(`<a href="${other}" lang=`), `${file}: the other language`);
+    assert.equal(html.match(/<h2>/g).length, 10, `${file}: sections`);
+    assert.doesNotMatch(html.replace(/<style[\s\S]*?<\/style>/g, ""), /\*\*|`|^#|<script/m, `${file}: left-over marks`);
+  }
+});
+
+for (const [what, controller, says] of [
+  ["without the file with the controller", null, /needs its controller/],
+  ["without the name", { email: "privacy@example.test" }, /No "name"/],
+  ["with a contact that is not an e-mail", { name: "Example", email: "example" }, /No proper "email"/],
+])
+  test(`does not build ${what}, because publishing would remove the policy`, (t) => {
+    const { status, stderr } = build(t, undefined, controller);
+    assert.notEqual(status, 0);
+    assert.match(stderr, says);
+  });
+
+test("a gap or a block that the page cannot show stops the policy", () => {
+  assert.throws(() => fill("Od: [DATA]", CONTROLLER), /gap: \[DATA\]/);
+  assert.throws(() => render("> A draft"), /cannot show/);
+  assert.equal(render("# A\n\n1. **b** <i>\n2. c"), "<h1>A</h1>\n<ol>\n<li><b>b</b> &lt;i></li>\n<li>c</li>\n</ol>");
 });
 
 test("a short forms.gle address works too", (t) => {
