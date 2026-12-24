@@ -5,6 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [2.0.9] - 2026-12-24
+
 ### Added
 - Manager mode: a Manager with YOLO looks after its own sessions without asking you each time. It opens them with a task, makes their worktrees, gives them further tasks, changes their model and closes them, only in its own project and on accounts that are not paid by use. Desk still asks about everything else, and says on the card why. The conversation and the action log show what was done without asking. You can turn it off in Options, Orchestration.
 - Manager mode: these actions have a daily limit of their own (300 per agent). Above it, with 12 sessions open at once or 30 opened within an hour, Desk asks again instead of refusing. A Manager can always close its own session.
@@ -18,7 +20,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Phone: the messages that wait for an agent can be sent at another moment or taken back.
 - Phone: Mockups has its own place in the bar. Look at every version, accept it or write what to change. A mockup cannot reach the network there.
 - Phone: Start shows what waits for you and what each project is doing.
-- After an update, conversations go on by themselves. Whatever worked when Desk was updated (chats of sessions and sub-sessions, the Manager, Conversations, bots) finishes its answer in the same conversation, with the same model, level, account, permissions and queue. The agent hears that an update interrupted it, that it has to check the state first, and that sessions have new addresses. What asked for an approval or an answer asks again. What stood, what you stopped and what is out of its limit stays as it was. They start one after another, each at most once per update, and wait until Desk is unlocked. A notice says what went on, what did not and why. An ordinary quit and start works as before.
+- After an update, conversations go on by themselves. Whatever worked when Desk was updated (chats of sessions and sub-sessions, the Manager, Conversations, bots) finishes its answer in the same conversation, with the same model, level, account, permissions and queue. The agent hears that an update interrupted it, that it has to check the state first, and that sessions have new addresses. What asked for an approval or an answer asks again. What stood, what you stopped and what is out of its limit stays as it was. They start one after another, each at most once per update, and wait until Desk is unlocked. A notice says what went on, what did not and why. An ordinary quit and start works as before. It works from the update after this one: 2.0.8 does not write down what was at work, so install 2.0.9 when no conversation is working.
 
 ### Fixed
 - Phone: changing to another computer takes seconds also when the old one does not answer. Before, it hung on "Connecting…" for minutes, on Android until the app was restarted. When the new computer does not answer either, a message comes after 20 seconds, and another one can be chosen at any time.
