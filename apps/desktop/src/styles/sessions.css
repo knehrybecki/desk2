@@ -76,7 +76,7 @@
 /* In place of what is folded under a session: how many they are and what they do. */
 .se .se-under .se-state svg{width:11px;height:11px}
 .se .se-under .se-state + .se-meta{margin:0 0 0 -4px}
-.se .se-host:hover,.se .se-project:hover,.se .se-work:hover,.se .se-item:hover{background:var(--hairline)}
+:where(html:not([data-arranging])) .se :is(.se-host,.se-project,.se-work,.se-item):hover{background:var(--hairline)}
 .se .se-task{font-size:12px;line-height:17px;font-weight:500;display:block}
 .se .se-meta{font-size:11px;line-height:16px;display:flex;align-items:center;gap:var(--space-1);margin-top:1px;color:var(--fg-muted)}
 .se .se-cache-timer{margin-left:auto;padding:0 var(--space-1\.5);border-radius:9999px;font-size:10px;line-height:15px;color:var(--amber);background:color-mix(in oklab,var(--amber) 14%,transparent);border:1px solid color-mix(in oklab,var(--amber) 32%,transparent);white-space:nowrap}
@@ -116,6 +116,7 @@
 .se .se-lone .frame[data-state=waiting]{min-height:425px}
 /* Dragging of projects and sessions (lib/arrange.ts). */
 html[data-arranging],html[data-arranging] *{cursor:grabbing!important;user-select:none!important;-webkit-user-select:none!important}
+.arrange-shield{position:fixed;inset:0;z-index:89}
 .arrange-line{position:fixed;display:none;z-index:90;border-radius:2px;background:var(--accent,var(--amber));pointer-events:none}
 .arrange-label{position:fixed;left:0;top:0;z-index:91;max-width:240px;padding:var(--space-1) var(--space-2);border-radius:8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--fg);background:var(--elevated-2);border:1px solid var(--hairline-strong);box-shadow:var(--shadow-2xl);pointer-events:none}
 .se .frame[data-stack=true]{min-height:var(--se-stack)}
