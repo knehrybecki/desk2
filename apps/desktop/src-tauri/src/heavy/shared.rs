@@ -701,7 +701,8 @@ fn looks_built(target: &Path) -> bool {
     if !meta.is_dir() || meta.file_type().is_symlink() {
         return false;
     }
-    ["debug/deps", "release/deps"].iter().any(|sub| {
+    // Since Rust 1.100 everything is in `build`, before that the compiled crates were in `deps`.
+    ["debug/deps", "release/deps", "debug/build", "release/build"].iter().any(|sub| {
         std::fs::read_dir(target.join(sub))
             .ok()
             .is_some_and(|mut it| it.next().is_some())
@@ -815,6 +816,7 @@ fn same_volume(_a: &Path, _b: &Path) -> bool {
 }
 
 /// Non-blocking shared lock on Cargo's lock files so an active build is never cloned mid-write.
+/// Cargo keeps them in the folder of the profile.
 struct TargetLock(#[allow(dead_code)] Vec<std::fs::File>);
 
 impl TargetLock {
@@ -822,8 +824,8 @@ impl TargetLock {
     fn try_shared(target: &Path) -> Option<Self> {
         use std::os::fd::AsRawFd;
         let mut held = Vec::new();
-        for name in [".cargo-lock", ".cargo-build-lock"] {
-            let path = target.join(name);
+        let names = [".cargo-lock", ".cargo-build-lock", ".cargo-artifact-lock"];
+        for path in ["", "debug", "release"].iter().flat_map(|dir| names.map(|name| target.join(dir).join(name))) {
             let Ok(file) = std::fs::File::open(&path) else { continue };
             // SAFETY: non-blocking shared flock on a valid file descriptor we own.
             let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) };
@@ -855,7 +857,18 @@ mod tests {
         if with_target {
             std::fs::create_dir_all(dir.join("target/debug/deps")).unwrap();
             std::fs::write(dir.join("target/debug/deps/libfoo.rlib"), format!("built-for-{lock}")).unwrap();
-            std::fs::write(dir.join("target/.cargo-lock"), "").unwrap();
+            std::fs::write(dir.join("target/debug/.cargo-lock"), "").unwrap();
+        }
+    }
+
+    #[test]
+    fn knows_a_build_in_the_old_and_in_the_new_layout_of_cargo() {
+        for (inside, built) in [("debug/deps/a.rlib", true), ("release/build/a/1f/out/a.rlib", true), ("debug/examples/a", false)] {
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join(inside);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "").unwrap();
+            assert_eq!(looks_built(dir.path()), built, "{inside}");
         }
     }
 
@@ -925,7 +938,7 @@ mod tests {
         fake_crate(&fresh, "same-lock", false);
 
         // Hold an exclusive flock just like a running Cargo build.
-        let lock_file = std::fs::OpenOptions::new().read(true).write(true).open(busy.join("target/.cargo-lock")).unwrap();
+        let lock_file = std::fs::OpenOptions::new().read(true).write(true).open(busy.join("target/debug/.cargo-lock")).unwrap();
         assert_eq!(unsafe { libc::flock(lock_file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) }, 0);
         assert_eq!(clone_target(&busy.join("target"), &fresh.join("target"), 1), CloneOutcome::Busy);
 

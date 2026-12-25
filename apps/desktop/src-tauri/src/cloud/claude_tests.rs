@@ -119,6 +119,8 @@ fn the_settings_of_the_project_stay_and_get_the_hook() {
     assert_eq!(with_hook(Some(json!("odd")))["hooks"]["SessionStart"].as_array().unwrap().len(), 1);
 }
 
+/// The mode of a file and a link are part of what comes back, and Windows has neither.
+#[cfg(unix)]
 #[test]
 fn what_the_agent_made_comes_back_exactly() {
     let tmp = tempfile::tempdir().unwrap();

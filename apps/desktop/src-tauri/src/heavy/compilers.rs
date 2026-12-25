@@ -406,7 +406,9 @@ mod tests {
         std::fs::create_dir_all(limit.parent().unwrap()).unwrap();
         std::fs::write(&limit, "7\n").unwrap();
         // Normal limit, then "I need the power" lowers it, then Desk crashes without calling end/undo.
-        assert_eq!(c.set(2, false), Some(4));
+        // Two builds of two compilers each, on a computer with fewer cores as many as it has.
+        let cores = std::thread::available_parallelism().map_or(4, |n| n.get() as u32);
+        assert_eq!(c.set(2, false), Some(cores.min(4)));
         assert_eq!(c.set(2, true), Some(1));
         assert_eq!(read(&limit), "1\n");
         let next = Compilers::new(&c.home, c.cargo_home.clone(), true, &c.home.join("support"));

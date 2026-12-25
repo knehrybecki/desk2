@@ -5,6 +5,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+- A new working copy of a Rust project starts again with the finished build of the project instead of compiling everything from the beginning. Since Rust 1.100 Cargo keeps its files in other folders, so Desk did not recognise the build. It also looked for Cargo's lock in the wrong folder and could copy a build that was still running.
+
 ## [2.0.12] - 2026-12-25
 
 ### Added
