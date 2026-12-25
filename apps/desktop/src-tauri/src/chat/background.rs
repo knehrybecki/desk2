@@ -121,18 +121,6 @@ struct Tasks {
     temporary: bool,
 }
 
-impl Call {
-    /// Without a description the CLI may give the command as one, also cut.
-    fn says(&self, name: &str) -> bool {
-        name_of(&json!(self.command)).starts_with(name.trim_end_matches(['…', '.']))
-    }
-
-    fn name_for(&self, said: &str, id: &str) -> String {
-        let name = if said.is_empty() || said == id || self.says(said) { &self.name } else { said };
-        if name.is_empty() { id.into() } else { name.into() }
-    }
-}
-
 /// A name also goes to the disk and to the agent, so it has no secret, and nothing of a command but its program.
 fn name_of(description: &Value) -> String {
     line(&json!(crate::automations::redact(description.as_str().unwrap_or_default())), 80)
@@ -160,8 +148,12 @@ impl Tasks {
     }
 
     /// The call a row comes from. The row is there a moment before the CLI says so, but it has the same words.
-    fn call_for(&self, id: &str, said: &str) -> Option<&Call> {
-        self.call_of(id).or_else(|| self.calls.iter().rev().find(|call| call.task.is_none() && !said.is_empty() && (call.name == said || call.says(said))))
+    fn call_for(&self, id: &str, description: &Value) -> Option<&Call> {
+        let said = line(description, 80);
+        let start = said.trim_end_matches(['…', '.']);
+        self.call_of(id).or_else(|| self.calls.iter().rev().find(|call| {
+            call.task.is_none() && !start.is_empty() && (call.name == name_of(description) || line(&json!(call.command), 80).starts_with(start))
+        }))
     }
 
     fn lose(&mut self, name: String) {
@@ -180,8 +172,7 @@ impl Tasks {
             if at.is_some_and(|at| self.list[at].run == run) {
                 continue;
             }
-            let said = name_of(&row["description"]);
-            let call = self.call_for(id, &said);
+            let call = self.call_for(id, &row["description"]);
             let command = call.map(|call| call.command.clone()).unwrap_or_default();
             let kind = match row["task_type"].as_str() {
                 Some("local_bash") if call.is_some_and(|call| call.watch) => Kind::Watch,
@@ -189,12 +180,13 @@ impl Tasks {
                 Some("local_agent") => Kind::Helper,
                 _ => Kind::Other,
             };
-            let name = call.map_or_else(|| if said.is_empty() { id.into() } else { said.clone() }, |call| call.name_for(&said, id));
+            // Without a description of the agent the CLI may give the command as one.
+            let name = call.map_or_else(|| name_of(&row["description"]), |call| call.name.clone());
             let sure = call.is_some() || kind == Kind::Helper;
             let task = Task {
                 id: id.into(),
                 run,
-                name,
+                name: if name.is_empty() { id.into() } else { name },
                 command,
                 kind,
                 since: row["start_time"].as_u64().unwrap_or(now),
@@ -240,7 +232,7 @@ impl Tasks {
             task.kind = Kind::Watch;
         }
         if !task.sure {
-            task.name = call.name_for(&task.name, id);
+            task.name = if call.name.is_empty() { id.into() } else { call.name.clone() };
             task.sure = true;
         }
     }
@@ -733,14 +725,18 @@ mod tests {
     }
 
     fn call(tool: &str, name: &str, command: &str) -> String {
-        json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": tool, "name": name, "input": {"command": command, "run_in_background": true}}]}}).to_string()
+        described(tool, name, command, "")
+    }
+
+    fn described(tool: &str, name: &str, command: &str, description: &str) -> String {
+        json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": tool, "name": name, "input": {"command": command, "description": description, "run_in_background": true}}]}}).to_string()
     }
 
     /// Commands with a description, as Claude tells about them.
     fn begin(all: &Background, chat: &str, rows: &[Value]) {
         for row in rows {
             let tool = format!("of-{}", row["task_id"]);
-            all.see(chat, &json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": tool, "name": "Bash", "input": {"command": "run", "description": row["description"]}}]}}).to_string());
+            all.see(chat, &described(&tool, "Bash", "run", row["description"].as_str().unwrap()));
         }
         all.see(chat, &changed(rows));
         for row in rows {
@@ -767,8 +763,8 @@ mod tests {
     #[test]
     fn the_list_follows_what_claude_tells() {
         let all = Background::default();
-        all.see("a", &call("t1", "Bash", "pnpm dev --port 3000"));
-        all.see("a", &call("t2", "Monitor", "gh run watch"));
+        all.see("a", &described("t1", "Bash", "pnpm dev --port 3000", "Shop preview"));
+        all.see("a", &described("t2", "Monitor", "gh run watch", "Watches the tests"));
         all.see("a", &changed(&[row("b1", "Shop preview", 1_000)]));
         all.see("a", &started("b1", "t1"));
         let helper = json!({"task_id": "h", "run_id": "r1", "task_type": "local_agent", "description": "Reads the docs", "start_time": 3_000});
@@ -891,6 +887,14 @@ mod tests {
         assert_eq!(all.untold("b"), ["b2"]);
         all.agent_gone("b");
         assert_eq!(lost(&all, "b"), ["deploy"]);
+        // A password in an address, cut before the sign that tells it is one, and a row that comes before its call is known.
+        let address = format!("psql postgres://shop:hunter2{}@db/shop", "x".repeat(80));
+        all.see("c", &call("t1", "Bash", &address));
+        all.see("c", &changed(&[row("b1", &address[..60], 1), row("b2", "", 2)]));
+        all.see("c", &call("t2", "Bash", "curl hunter2"));
+        all.see("c", &changed(&[row("b1", &address[..60], 1), row("b2", "", 2), row("b3", "something else hunter2", 3)]));
+        all.see("c", &started("b3", "t2"));
+        assert_eq!(all.view().into_iter().find(|view| view.chat_id == "c").unwrap().tasks.iter().map(|task| task.name.clone()).collect::<Vec<_>>(), ["psql", "b2", "curl"]);
         assert!(!std::fs::read_to_string(dir.path().join("background.json")).unwrap().contains("hunter2"));
     }
 
