@@ -42,6 +42,9 @@ export function nameOf(n: Pick<Notice, 'name' | 'agent' | 'chat'>, i: InboxWords
   return n.chat.startsWith('bot:') ? i.bot : i.talk;
 }
 
+/** What belongs to no conversation: an update of Desk, a workflow, a disk, Guardian. It can only be read here. */
+export const noConversation = (chat: string): boolean => /^(update|flow|disk|guardian):/.test(chat);
+
 /** The same rule as `Layout::is_muted` on the computer. */
 export const isMuted = (muted: readonly string[], chat: string, project = ''): boolean =>
   muted.some((key) => key === chat || (!!project && key === project) || chat === `bot:${key}`);

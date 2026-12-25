@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { defaultParseSearch as parseSearch } from "@tanstack/react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { takeLoose } from "@/lib/keptChats";
 import { takeBot } from "@/lib/showBot";
@@ -21,7 +22,22 @@ describe("a click on a system notification", () => {
     expect([window.location.hash, takeBot()]).toEqual(["#/bots", "b:1"]);
     openChat("flow:", show);
     expect(window.location.hash).toBe("#/workflow");
+    for (const chat of ["disk:d1", "guardian:"]) {
+      window.location.hash = "#/settings";
+      openChat(chat, show);
+      expect(window.location.hash).toBe("#/sessions");
+    }
     expect(show).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens the very workflow it is about, whatever its name", () => {
+    const session = vi.fn();
+    for (const flow of ["nightly-errors", "123"]) {
+      openChat(`flow:/projects/my shop&co\n${flow}\nrun-1`, session);
+      const [path, search] = window.location.hash.slice(1).split("?");
+      expect([path, parseSearch(search)]).toEqual(["/workflow", { flow, project: "/projects/my shop&co" }]);
+    }
+    expect(session).not.toHaveBeenCalled();
   });
 
   it("opens a mockup beside a conversation", () => {

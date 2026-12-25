@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 import type { Notice, NoticeKind, PhoneBot, PhoneInbox } from '@desk2/protocol';
 import { BotFace } from './BotFace';
-import { answersOf, bellOf, KINDS, nameOf, partsOf } from './inboxLogic';
+import { answersOf, bellOf, KINDS, nameOf, noConversation, partsOf } from './inboxLogic';
 import type { InboxWords } from './inboxWords';
 import { ago } from './logic';
 import { Button, C, Count, Empty, Group, Icon, IconButton, ICON, Link, Mark, MEDIUM, Page, Row, Scroll, STRONG, SwitchRow, T, themed, Top } from './ui';
@@ -33,6 +33,9 @@ export function NoticeSwitches({ i, off, disabled, onChange }: { i: InboxWords; 
 
 function Face({ n, bots }: { n: Notice; bots: readonly PhoneBot[] }) {
   if (n.chat.startsWith('mockup:')) return <Mark d={ICON.mockups} />;
+  if (n.chat.startsWith('flow:')) return <Mark d={ICON.workflow} />;
+  if (n.chat.startsWith('disk:')) return <Mark d={ICON.server} />;
+  if (n.chat.startsWith('guardian:')) return <Mark d={ICON.bell} />;
   if (!n.chat.startsWith('bot:')) return <Mark agent={n.agent || 'claude'} />;
   const bot = bots.find((b) => `bot:${b.id}` === n.chat);
   return <BotFace bot={bot ?? { avatar: n.agent.startsWith('bot-') ? n.agent : '' }} row />;
@@ -72,7 +75,8 @@ function WaitingCard({ w, i, n, when, rights, busy, bots, onAnswer, onOpen }: {
           {can.allow ? <Button kind="main" label={w.allow} disabled={busy} onPress={() => onAnswer({ allow: true })} /> : null}
           {can.deny ? <Button label={w.reject} disabled={busy} onPress={() => onAnswer({ allow: false })} /> : null}
           {can.ready.map((text) => <Button key={text} label={text} disabled={busy} onPress={() => onAnswer({ text })} />)}
-          <Button kind={asks ? 'quiet' : 'main'} label={n.kind === 'mockup' ? i.review : asks ? w.openIt : i.openSession} onPress={onOpen} />
+          {/* The question of a workflow is answered on the computer, and waits there until then. */}
+          {asks && noConversation(n.chat) ? null : <Button kind={asks ? 'quiet' : 'main'} label={noConversation(n.chat) ? i.markRead : n.kind === 'mockup' ? i.review : asks ? w.openIt : i.openSession} onPress={onOpen} />}
         </View>
       </View>
     </View>

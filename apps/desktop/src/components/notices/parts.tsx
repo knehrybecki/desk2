@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { BellOff, Check, CircleAlert, MoreHorizontal } from "lucide-react";
+import { BellOff, Check, CircleAlert, HardDrive, MoreHorizontal, ShieldCheck } from "lucide-react";
 import type { Notice } from "@desk2/protocol";
 import { api } from "@/lib/api";
-import { answersOf, KINDS, nameOf, OPEN_TEXT, placeOf } from "@/lib/notices";
+import { answersOf, canMute, KINDS, nameOf, openText, placeOf } from "@/lib/notices";
 import { useTr } from "@/dc/useTr";
 import { ageText } from "@/routes/sessionsModel";
 import { useNotices } from "@/state/notices";
 import { AgentAvatar } from "../AgentAvatar";
-import { IconMockup } from "../icons";
+import { IconMockup, IconWorkflow } from "../icons";
 import "./notices.css";
 
 /** The age of a notice, renewed while it is on the screen. */
@@ -24,11 +24,19 @@ export function Age({ at }: { at: number }) {
   return <span className="mono muted nz-age">{ageText(Math.max(now, Date.now()) - at * 1000, tr)}</span>;
 }
 
-/** Whose notice it is: the agent, the bot with its own face, or a mockup. */
+const THINGS: [string, ReactNode][] = [
+  ["mockup:", <IconMockup key="m" width={16} height={16} />],
+  ["flow:", <IconWorkflow key="f" width={16} height={16} />],
+  ["disk:", <HardDrive key="d" size={16} />],
+  ["guardian:", <ShieldCheck key="g" size={16} />],
+];
+
+/** Whose notice it is: the agent, the bot with its own face, or a thing: a mockup, a workflow, a disk, Guardian. */
 export function Face({ n, size = 28 }: { n: Pick<Notice, "chat" | "agent">; size?: number }) {
   const bot = n.chat.startsWith("bot:");
   const { data } = useQuery({ queryKey: ["automations"], queryFn: api.automationsList, enabled: bot, staleTime: 60_000, retry: false });
-  if (n.chat.startsWith("mockup:")) return <span className="nz-face" aria-hidden="true"><IconMockup width={16} height={16} /></span>;
+  const thing = THINGS.find(([of]) => n.chat.startsWith(of));
+  if (thing) return <span className="nz-face" aria-hidden="true">{thing[1]}</span>;
   const face = bot ? data?.find((b) => `bot:${b.id}` === n.chat)?.avatar || (n.agent.startsWith("bot-") ? n.agent : "bot-blob-yellow") : n.agent || "claude";
   return <span className="nz-face-agent" aria-hidden="true"><AgentAvatar id={face} size={size} /></span>;
 }
@@ -83,7 +91,7 @@ export function useNoticeButtons(n: Notice, ready: boolean): NoticeButton[] {
     ...(can.deny ? [{ text: tr("Odrzuć"), does: "deny" as const, disabled, press: () => say({ allow: false }) }] : []),
     ...can.ready.map((text) => ({ text, does: "ready" as const, disabled, press: () => say({ text }) })),
     ...(bot ? [{ text: tr("Uruchom teraz"), does: "run" as const, disabled, press: run }] : []),
-    { text: tr(bot ? "Otwórz" : OPEN_TEXT[n.kind]), does: "open", disabled: false, press: () => open(n.chat) },
+    { text: tr(bot ? "Otwórz" : openText(n)), does: "open", disabled: false, press: () => open(n.chat) },
   ];
 }
 
@@ -157,7 +165,7 @@ export function NoticeMenu({ n, onSettings }: { n: Notice; onSettings: () => voi
   const tr = useTr();
   const { mute } = useNotices();
   const name = nameOf(n, tr);
-  const muting = !n.chat.startsWith("mockup:") && !n.chat.startsWith("flow:");
+  const muting = canMute(n.chat);
   return (
     <Menu label={tr("Więcej: {name}").replace("{name}", () => name)} icon={<MoreHorizontal size={14} aria-hidden="true" />}>
       {(close) => (

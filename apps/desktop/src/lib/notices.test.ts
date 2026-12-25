@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Layout, Notice, NoticeKind, NoticeView } from "@desk2/protocol";
 import { screensEn } from "@/i18n/screens.en";
 import { tplPl } from "@/i18n/tpl.pl";
-import { answersOf, awayText, isOn, KIND_IDS, KINDS, longText, moreText, nameOf, noticeSettings, OPEN_TEXT, partsOf, placeOf, screensOf, stackOf, threadOf, waitsForYou, withKind, withMute } from "./notices";
+import { answersOf, awayText, canMute, isOn, KIND_IDS, KINDS, longText, moreText, nameOf, noticeSettings, OPEN_TEXT, openText,partsOf, placeOf, screensOf, stackOf, threadOf, waitsForYou, withKind, withMute } from "./notices";
 
 const tr = (text: string) => text;
 let clock = 0;
@@ -90,12 +90,18 @@ describe("words", () => {
   });
   it("has English for every kind and its button", () => {
     const known = new Set<string>([...Object.keys(screensEn), ...Object.values(tplPl)]);
-    const said = KIND_IDS.flatMap((k) => [KINDS[k].name, KINDS[k].option, KINDS[k].hint, OPEN_TEXT[k]]).filter((t): t is string => !!t);
+    const places = ["flow:/p\nnight\nr1", "disk:d1"].map((chat) => openText(note("failed", { chat })));
+    const said = [...places, ...KIND_IDS.flatMap((k) => [KINDS[k].name, KINDS[k].option, KINDS[k].hint, OPEN_TEXT[k]])].filter((t): t is string => !!t);
     expect(said.filter((t) => !known.has(t))).toEqual([]);
   });
 });
 
 describe("conversations, screens and settings", () => {
+  it("knows what is no session: it leads elsewhere and has nothing to mute", () => {
+    const of = (chat: string) => [openText(note("failed", { chat })), canMute(chat)];
+    expect(["crm", "flow:/p\nnight\nr1", "disk:d1", "guardian:"].map(of)).toEqual([["Otwórz sesję", true], ["Otwórz workflow", false], ["Zobacz sesje", false], ["Zobacz sesje", false]]);
+    expect(screensOf(["flow:/p\nnight\nr1", "disk:d1"])).toEqual(new Set(["workflow", "sesje"]));
+  });
   it("finds the conversation and the screen of a notice", () => {
     expect(["talk:c1", "bot:b1", "crm", "mockup:x"].map(threadOf)).toEqual(["c1", "bot:b1", "seschat:crm", null]);
     expect(screensOf(["talk:c1", "bot:b1", "crm", "mockup:x"])).toEqual(new Set(["rozmowa", "boty", "sesje", "makiety"]));

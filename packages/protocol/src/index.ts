@@ -75,7 +75,7 @@ export interface NoticeSettings {
 /** One row of the owner's list (`inbox.rs`), the same in the window and on the phones. */
 export interface Notice {
   id: string;
-  /** A session by its slug, `talk:<id>`, `bot:<id>` or `mockup:<id>`. */
+  /** A session by its slug, `talk:<id>`, `bot:<id>` or `mockup:<id>`; no conversation: `flow:<...>`, `disk:<id>`, `guardian:`, `update:<...>`. */
   chat: string;
   kind: NoticeKind;
   name: string;

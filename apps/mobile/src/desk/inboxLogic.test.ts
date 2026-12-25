@@ -1,6 +1,6 @@
 import type { Notice, PhoneInbox } from '@desk2/protocol';
 import { describe, expect, it } from 'vitest';
-import { afterAct, answersOf, bellOf, KINDS, muteActs, nameOf, newsIn, newsOf, partsOf } from './inboxLogic';
+import { afterAct, answersOf, bellOf, KINDS, muteActs, nameOf, newsIn, newsOf, noConversation, partsOf } from './inboxLogic';
 import { inboxWords } from './inboxWords';
 
 const pl = inboxWords('pl');
@@ -44,6 +44,10 @@ describe('the list of the computer on the phone', () => {
     expect(newsOf(inbox([notice({ chat: 'b' })]), 'a')).toBeNull();
   });
 
+  it('knows what has no conversation to open', () => {
+    expect(['update:2.0.1', 'flow:/p\nnight\nr1', 'disk:d1', 'guardian:'].every(noConversation)).toBe(true);
+    expect(['shop', 'talk:1', 'bot:1', 'mockup:1', 'workflow-notes'].some(noConversation)).toBe(false);
+  });
   it('mutes one conversation and leaves a muted project alone', () => {
     const news = newsIn(inbox([], { muted: ['a', '/p', 'old'], dots: ['b'] }), pl);
     expect([news.muted('a'), news.muted('c', '/p'), news.muted('bot:old'), news.muted('c', '/q'), news.has('b'), news.has('a')]).toEqual([true, true, true, false, true, false]);

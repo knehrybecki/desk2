@@ -16,7 +16,7 @@ import { OptionsSheet, WhenSheet } from './src/desk/ChatSheets';
 import { Composer, QueueRow } from './src/desk/Composer';
 import { HomeScreen, Offline, SearchScreen, StoppedCard } from './src/desk/Home';
 import { Bell, InboxScreen, NoticeSwitches, type Say } from './src/desk/Inbox';
-import { afterAct, bellOf, muteActs, newsIn, newsOf, partsOf } from './src/desk/inboxLogic';
+import { afterAct, bellOf, muteActs, newsIn, newsOf, noConversation, partsOf } from './src/desk/inboxLogic';
 import { inboxWords } from './src/desk/inboxWords';
 import { BotsScreen, Tabs, UsageScreen, type Tab } from './src/desk/ListScreens';
 import { ALL_RIGHTS, NEW_TALK, agentName, ago, allFiles, finished, folderName, greeting, inSession, isShell, kindOf, modelName, places, sessionRows, sessionTitle, talkRows, terminalModels, waits, type Place, type Wait } from './src/desk/logic';
@@ -899,8 +899,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   const openNotice = (n: InboxNotice) => {
     const r = n.request ? approvals.requests.find((x) => x.id === n.request) : undefined;
     if (n.chat.startsWith('mockup:')) open({ k: 'mockup', id: n.chat.slice('mockup:'.length) });
-    // What an update of Desk did to many conversations belongs to none of them.
-    else if (n.chat.startsWith('update:')) void tellInbox({ act: 'seen', chat: n.chat }).catch(() => {});
+    else if (noConversation(n.chat)) void tellInbox({ act: 'seen', chat: n.chat }).catch(() => {});
     // Its conversation cannot show the question.
     else if (r && !inSession(sessions ?? NONE, approvals.requests, r)) setSheet({ k: 'ask', id: r.id });
     else openSession(n.chat, agentOf(n.chat));

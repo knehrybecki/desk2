@@ -137,6 +137,18 @@ describe("a routine that did not finish", () => {
   });
 });
 
+it("a workflow in the list has its own sign and leads to its screen, not to a session", async () => {
+  const base = noticeFixture("#/?notices=all").rows[0];
+  const chat = "flow:/projects/shop\nnight\nrun-1";
+  const row = { ...base, id: "word:1", chat, kind: "failed" as const, name: "Nocne błędy", agent: "", request: "", command: "", answers: [], part: "waiting" as const };
+  set({ locked: false, rows: [row], dots: [chat] }, { boxOpen: true });
+  await show(<NoticeBox locked={false} onSettings={settings} />);
+  expect(host.querySelector(".nz-face svg")).not.toBeNull();
+  expect(host.querySelector(".nz-face-agent")).toBeNull();
+  await click("Otwórz workflow");
+  expect(notices.open).toHaveBeenCalledWith(chat);
+});
+
 describe("the list under the bell", () => {
   it("has its parts with numbers, opens a conversation and marks the finished as read", async () => {
     set(noticeFixture("#/?notices=all"), { boxOpen: true });

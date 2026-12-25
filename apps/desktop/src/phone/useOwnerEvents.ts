@@ -83,7 +83,13 @@ export function useOwnerEvents({ store, queue, reports, showSession }: {
   }, []);
 }
 
-const go = (screen: Screen) => { window.location.hash = `#${SCREEN_ROUTE[screen]}`; };
+const go = (screen: Screen, search = "") => { window.location.hash = `#${SCREEN_ROUTE[screen]}${search}`; };
+
+/** `flow_chat` in `owner_events.rs`: the project and the workflow, one in a line. In quotes, so that no name is read as a number. */
+function flowSearch(id: string): string {
+  const [project, flow] = id.split("\n");
+  return flow ? `?${new URLSearchParams({ flow: JSON.stringify(flow), project: JSON.stringify(project) })}` : "";
+}
 
 /** `chat` as in the events of `owner_events.rs`. */
 export function openChat(chat: string, showSession: (slug: string) => void) {
@@ -95,12 +101,13 @@ export function openChat(chat: string, showSession: (slug: string) => void) {
   } else if (kind === "bot") {
     showBot(id);
     go("boty");
-  } else if (kind === "mockup") {
+  } else if (kind === "team" || kind === "dot") go("boty");
+  else if (kind === "mockup") {
     // Its panel stands beside a conversation.
     if (!([SCREEN_ROUTE.sesje, SCREEN_ROUTE.rozmowa] as string[]).includes(window.location.hash.slice(1).split("?")[0])) go("sesje");
     openArtifact(id);
-  } else if (kind === "flow") go("workflow");
-  // What an update did to many conversations: the list of them.
-  else if (kind === "update") go("sesje");
+  } else if (kind === "flow") go("workflow", flowSearch(id));
+  // An update, a disk and Guardian are about many sessions: the list of them.
+  else if (kind === "update" || kind === "disk" || kind === "guardian") go("sesje");
   else if (kind === "evening") go("start");
 }

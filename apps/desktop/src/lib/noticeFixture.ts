@@ -23,10 +23,19 @@ const ALL: Notice[] = [
   row({ id: "n9", chat: "desk-lead", kind: "summary", name: "Desk 2.0.7", project: "/desk_2.0", text: "Trzy podsesje skończyły, wszystkie zmiany są scalone." }, 25),
 ];
 
-/** `#/…?notices=all|two|short|back|none` picks what the preview shows. */
+/** What a silence collects beside the conversations: without cards. */
+const NIGHT: Notice[] = [
+  row({ id: "w1", chat: "disk:d1", kind: "failed", agent: "", name: "Dysk „Praca” jest odłączony", text: "Wstrzymane sesje: 2. Ruszą same, gdy go podłączysz." }, 40),
+  row({ id: "w2", chat: "flow:/shop-frontend\nceny\nceny-0115-0200", kind: "question", agent: "", name: "Ceny w sklepie", project: "/shop-frontend", text: "Które ceny są aktualne: z pliku czy ze sklepu?" }, 95),
+  row({ id: "w3", chat: "flow:/acme-crm\nnocne-bledy\nnocne-bledy-0115-0100", kind: "finished", agent: "", name: "Nocne błędy", project: "/acme-crm", text: "Zrobione: 2 rundy pod rząd bez nowych pozycji." }, 180),
+  row({ id: "w4", chat: "guardian:", kind: "finished", agent: "", name: "Strażnik Desku", text: "Konto Claude zbliża się do limitu." }, 200),
+  row({ id: "w5", chat: "crm-filters", kind: "finished", name: "Filtry zamówień", project: "/acme-crm", agent: "codex", text: "Wersja testowa: Jest gotowa do obejrzenia." }, 210),
+].map((n) => ({ ...n, card: false }));
+
+/** `#/…?notices=all|two|short|back|night|none` picks what the preview shows. */
 export function noticeFixture(hash = typeof window === "undefined" ? "" : window.location.hash): NoticeView {
   const which = new URLSearchParams(hash.split("?")[1] ?? "").get("notices") ?? "two";
-  const rows = which === "none" ? [] : which === "all" || which === "back" ? ALL
+  const rows = which === "none" ? [] : which === "night" ? NIGHT : which === "all" || which === "back" ? ALL
     : which === "short" ? [row({ id: "n10", chat: "talk:leave", kind: "short", name: "Plan urlopu w sierpniu", text: "Odpowiedź jest gotowa." }, 0)]
       : [ALL[0], ALL[4]];
   return { locked: false, rows, dots: rows.map((r) => r.chat), ...(which === "back" ? { back: [now - 7800, now] as [number, number] } : {}) };

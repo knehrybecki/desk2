@@ -28,6 +28,12 @@ export const OPEN_TEXT: Record<NoticeKind, string> = {
   short: "Otwórz",
 };
 
+/** What is no conversation: a workflow, the disk of the sessions, Guardian. */
+const OPEN_PLACE: [RegExp, string][] = [[/^flow:/, "Otwórz workflow"], [/^(disk|guardian):/, "Zobacz sesje"]];
+export const openText = (n: Pick<Notice, "chat" | "kind">): string => OPEN_PLACE.find(([of]) => of.test(n.chat))?.[1] ?? OPEN_TEXT[n.kind];
+/** Whether it is about something with a voice of its own, which can be muted. */
+export const canMute = (chat: string) => !/^(mockup|flow|disk|guardian|update):/.test(chat);
+
 /** A short answer leaves its card after so long. */
 export const SHORT_MS = 8_000;
 /** Below this width of the window one card stays whole, so the message field is not covered. */
