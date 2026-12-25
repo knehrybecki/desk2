@@ -27,6 +27,16 @@ describe("the runs in the conversation of a bot", () => {
     expect(ids(chatRuns(runs, false, undefined))).toEqual(["quiet", "failed"]);
   });
 
+  it("shows a run with cases for the owner, whatever its marker says", () => {
+    const shown = (summary: string) => ids(chatRuns([run({ summary })], true, undefined)).length === 1;
+    for (const heading of ["Pilne", "Ważne", "Urgent", "Important"]) {
+      expect(shown(`[NO_ACTION]\n## ${heading}\n- **Disk full.**`), heading).toBe(true);
+    }
+    // As in `is_no_action_summary` of automations.rs, which decides about the notification.
+    expect(shown("[NO_ACTION]\n## Do wiadomości\n- Copy done.")).toBe(false);
+    expect(shown("[NO_ACTION]\n## Pilne\nBrak.")).toBe(false);
+  });
+
   it("shows a repeated skip once and no skipped event", () => {
     const skipped = (id: string, startedMs: number, trigger = "schedule") => run({ id, startedMs, trigger, status: "skipped", summary: "daily run limit reached" });
     expect(ids(chatRuns([skipped("1", 1), skipped("2", 2), skipped("3", 3, "git-push"), run({ id: "4", startedMs: 4 }), skipped("5", 5)], false, undefined)))

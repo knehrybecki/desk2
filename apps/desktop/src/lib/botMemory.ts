@@ -1,4 +1,4 @@
-import { splitRun, type Bot, type BotRun, type BotTrigger } from "@desk2/protocol";
+import { parseReport, splitRun, type Bot, type BotRun, type BotTrigger } from "@desk2/protocol";
 import type { Turn } from "./chatModel";
 import { describeCron } from "./routineParser";
 
@@ -23,9 +23,13 @@ const NO_ACTION_RE = /^\s*\[(?:NO_ACTION|BRAK_ZMIAN)\]/i;
 /** The chosen model and the tokens of a run, or "" when Desk wrote none. */
 export const runHeader = (summary: string, status?: BotRun["status"]): string => splitRun(summary, status).head;
 
-/** Checks if a routine run reported nothing requiring the owner's attention. */
+/** Checks if a routine run reported nothing requiring the owner's attention. Cases listed as urgent or important do. */
 export function isNoActionRun(summary: string | null | undefined): boolean {
-  return Boolean(summary && NO_ACTION_RE.test(splitRun(summary).answer));
+  if (!summary) return false;
+  const { answer } = splitRun(summary);
+  if (!NO_ACTION_RE.test(answer)) return false;
+  const { urgent, important } = parseReport(answer);
+  return !urgent.length && !important.length;
 }
 
 /** Measures UTF-8 byte size of a bot's MEMORY.md text. */
