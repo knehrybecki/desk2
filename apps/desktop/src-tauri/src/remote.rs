@@ -48,8 +48,9 @@ pub const MAX_CALLS: usize = 2;
 const CALL_IDLE_SECS: u64 = 10 * 60;
 /// How often abandoned calls are looked for.
 const CALL_REAP_EVERY: Duration = Duration::from_secs(60);
-/// How long a test notification waits for the phone's word. A phone at rest was seen to take up to
-/// ten seconds: it hears nothing until its own next sign of life.
+/// How long a test notification waits for the phone's word. A phone that
+/// sleeps may need a moment to wake up. (The Android emulator took up to ten seconds, but that was its
+/// own network: after a pause it gives packets from 127.0.0.1 a wrong sender, and Android drops them.)
 const TEST_WAIT: Duration = Duration::from_secs(20);
 /// How long an Android phone may stay away when nothing is to be expected (`Bridge::idle`), and how
 /// long that has to last first: between two steps of one piece of work nothing works for a moment.
@@ -2615,17 +2616,21 @@ mod tests {
         let start = now();
         let (token, _) = core.issue_token(start);
         core.handle("a", Request::Pair { token, name: "Android".into() }, start);
-        let rest = |at: u64| {
+        let come = |at: u64| {
             let ask = serde_json::from_str(r#"{"type":"notices","ack":[],"allowed":true,"wait":0,"language":"pl"}"#).unwrap();
             let Response::Done { data } = core.handle("a", ask, at) else { panic!("no answer") };
-            data["rest"].as_u64()
+            data
         };
+        let rest = |at: u64| come(at)["rest"].as_u64();
         assert_eq!(rest(start + QUIET_SECS + 1), None, "an agent works");
         bridge.idle.store(true, Ordering::SeqCst);
         assert_eq!(rest(start + QUIET_SECS + 60), None, "it has just finished, and the next step may follow");
         assert_eq!(rest(start + 2 * QUIET_SECS + 1), Some(PHONE_REST_SECS.into()));
         core.calls.lock().unwrap().insert("call".into(), ("b".into(), start));
         assert_eq!(rest(start + 2 * QUIET_SECS + 2), None, "somebody talks with an agent");
+        assert!(come(start + 2 * QUIET_SECS + 2)["call"].is_null(), "on another phone");
+        core.calls.lock().unwrap().insert("call".into(), ("a".into(), start));
+        assert_eq!(come(start + 2 * QUIET_SECS + 2)["call"], true, "this phone has to hear the agent with its screen off");
         core.calls.lock().unwrap().clear();
         core.push.send("finished:app-1:1", crate::remote_delivery::EventKind::Finished, start + 3 * QUIET_SECS).unwrap();
         assert_eq!(rest(start + 3 * QUIET_SECS + 3), None, "it has to say first that it has shown this one");

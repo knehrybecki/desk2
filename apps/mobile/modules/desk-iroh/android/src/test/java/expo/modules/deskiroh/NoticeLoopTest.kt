@@ -1,6 +1,7 @@
 package expo.modules.deskiroh
 
 import java.io.IOException
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -10,13 +11,15 @@ import org.junit.Test
 /** The real loop with a phone and a computer that only write down what happens. Every pause ends at once. */
 class NoticeLoopTest {
   private val log = mutableListOf<String>()
-  private var clock = 1_000_000L
+  @Volatile private var clock = 1_000_000L
   private var slept = 0L
   private var front = false
   private var network = true
   private var busy = false
   private val states = mutableListOf<LinkState>()
   private lateinit var loop: NoticeLoop
+  /** A long pause has begun. */
+  private val resting = Semaphore(0)
 
   private val phone = object : NoticeLoop.Host {
     override fun canShow() = true
@@ -26,7 +29,7 @@ class NoticeLoopTest {
     override fun told(shows: Boolean) {}
     override fun done(loop: NoticeLoop) {}
     override fun stayAwake(loop: NoticeLoop, ms: Long) { log += "awake $ms" }
-    override fun wakeLater(delay: Long) { log += "alarm $delay" }
+    override fun wakeLater(delay: Long) { log += "alarm $delay"; if (delay >= 600_000) resting.release() }
     override fun inFront() = front
     override fun hasNetwork() = network.also { if (!it) { log += "no network"; network = true; loop.poke() } }
     override fun clock() = clock
@@ -116,6 +119,40 @@ class NoticeLoopTest {
     assertEquals(listOf<Long>(60, 60) + List(6) { 600L } + listOf(1_800L), log.filter { it.startsWith("alarm") }.map { it.substringAfter(' ').toLong() / 1000 }.take(9))
     for (i in log.indices.filter { log[it].startsWith("alarm") }) assertEquals("asleep meanwhile", "awake 0", log[i + 1])
     assertEquals(listOf(LinkState.AWAY), states)
+  }
+
+  @Test fun theScreenEndsARestThatHasLastedAWhile() {
+    val asked = Semaphore(0)
+    val desk = object : NoticeLoop.Desk {
+      override fun acquire(link: Link) = 7L
+      override fun release(pointer: Long) {}
+      override fun isCurrent(pointer: Long) = true
+      override fun sleep(pointer: Long) = true
+      override fun ask(pointer: Long, ack: List<String>, allowed: Boolean, wait: Boolean, english: Boolean) =
+        Answer(true, emptyList(), 0, 0, rest = 600).also { asked.release() }
+    }
+    fun comesBack(ms: Long) = asked.tryAcquire(ms, TimeUnit.MILLISECONDS)
+    fun rests() {
+      assertTrue(resting.tryAcquire(5, TimeUnit.SECONDS))
+      while (!loop.isResting()) Thread.sleep(5)
+    }
+    loop = NoticeLoop(LinkSettings(Link("s", "n", null, emptyList()), notices = true, english = false), phone, desk)
+    loop.start()
+    assertTrue(comesBack(5_000))
+    rests()
+    loop.look(network = false)
+    assertFalse("it has just been there", comesBack(300))
+    clock += 61_000
+    loop.look(network = true)
+    assertFalse("the computer is there, only the network has changed", comesBack(300))
+    loop.look(network = false)
+    assertTrue("the owner looks at the phone", comesBack(5_000))
+    rests()
+    loop.poke()
+    assertTrue("the alarm, or the app was opened", comesBack(5_000))
+    loop.finish()
+    loop.join(5_000)
+    assertFalse(loop.isAlive)
   }
 
   @Test fun withoutANetworkNobodyIsDialed() {
