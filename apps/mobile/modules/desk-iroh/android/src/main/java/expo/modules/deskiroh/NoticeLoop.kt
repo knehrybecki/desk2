@@ -84,6 +84,8 @@ internal class NoticeLoop(val settings: LinkSettings, private val host: Host, pr
   interface Host {
     /** Notifications are allowed in the phone's settings. */
     fun canShow(): Boolean
+    /** True when system settings (e.g. DND without channel bypass or muted call channel) silence call rings. */
+    fun isRingBlocked(): Boolean = false
     /** False when the phone did not show it, so Desk must not hear that it did. */
     fun show(notice: Notice): Boolean
     /** Takes the notice of this group away, when there is one. */
@@ -112,7 +114,7 @@ internal class NoticeLoop(val settings: LinkSettings, private val host: Host, pr
     /** Hangs up until the next question. False while the app has a request on its way. */
     fun sleep(pointer: Long): Boolean
     /** Without `wait` the answer comes at once: the first one tells that the connection works. */
-    fun ask(pointer: Long, ack: List<String>, allowed: Boolean, wait: Boolean, english: Boolean): Answer
+    fun ask(pointer: Long, ack: List<String>, allowed: Boolean, wait: Boolean, english: Boolean, ringBlocked: Boolean = false): Answer
   }
   internal class Refused(val code: String) : Exception(code)
 
@@ -196,7 +198,7 @@ internal class NoticeLoop(val settings: LinkSettings, private val host: Host, pr
             if (!call && host.clock() >= awakeTill) host.stayAwake(this, SEND_MS)
           }
           askedAt = host.clock()
-          val data = desk.ask(pointer, ack, allowed, waits, settings.english)
+          val data = desk.ask(pointer, ack, allowed, waits, settings.english, host.isRingBlocked())
           host.stayAwake(this, WORK_MS)
           if (stopped) return
           failures = 0
@@ -299,9 +301,15 @@ internal object NativeDesk : NoticeLoop.Desk {
   override fun release(pointer: Long) = DeskClients.shared.release(pointer)
   override fun isCurrent(pointer: Long): Boolean = DeskClients.shared.isCurrent(pointer)
   override fun sleep(pointer: Long): Boolean = NativeBridge.sleep(pointer)
-  override fun ask(pointer: Long, ack: List<String>, allowed: Boolean, wait: Boolean, english: Boolean): Answer {
-    val question = JSONObject().put("type", "notices").put("ack", JSONArray(ack)).put("allowed", allowed)
-      .put("wait", if (wait) 25 else 0).put("language", if (english) "en" else "pl")
+  override fun ask(pointer: Long, ack: List<String>, allowed: Boolean, wait: Boolean, english: Boolean, ringBlocked: Boolean): Answer {
+    val question = JSONObject()
+      .put("type", "notices")
+      .put("ack", JSONArray(ack))
+      .put("allowed", allowed)
+      .put("wait", if (wait) 25 else 0)
+      .put("language", if (english) "en" else "pl")
+      .put("ringCap", true)
+      .put("ringBlocked", ringBlocked)
     val answer = JSONObject(NativeBridge.request(pointer, question.toString().toByteArray(Charsets.UTF_8)).toString(Charsets.UTF_8))
     if (answer.getString("type") == "error") throw NoticeLoop.Refused(answer.optString("code"))
     return Answer.from(answer.getJSONObject("data"))

@@ -53,5 +53,7 @@ export interface DeskTransport {
   callProgress?(callId: string): Promise<CallProgress>;
   /** Hangs up, or declines a ring when given its id. */
   callEnd(callId: string): Promise<void>;
+  /** Confirms to the desktop that an incoming call is ringing on this phone (ignored by older Desks). */
+  callRinging?(callId: string, blocked?: boolean): Promise<void>;
   pendingCalls(): Promise<RemotePendingCall[]>;
 }

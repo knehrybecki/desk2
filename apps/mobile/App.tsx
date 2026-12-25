@@ -25,6 +25,7 @@ import { ALL_RIGHTS, NEW_TALK, agentName, ago, allFiles, finished, folderName, g
 import { loadComputer, saveComputer, forgetComputer, type LastComputer } from './src/desk/memory';
 import { MockupRow, MockupScreen, MockupsScreen } from './src/desk/Mockups';
 import type { ReadPart } from './src/desk/mockupPage';
+import { CallReadinessCard } from './src/components/CallReadinessCard';
 import { MoreScreen, NotificationsScreen, RemoteAccessScreen, SettingsScreen, type MorePlace, type Notice } from './src/desk/MoreScreens';
 import { pickFile, type Pick } from './src/desk/pickFile';
 import { pathOf, pictureOf, type OnDemand } from './src/desk/pictures';
@@ -1154,7 +1155,17 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
         <SettingsScreen
           w={w} locale={locale} onLocale={setLocale} look={look} onTheme={() => setSheet({ k: 'theme' })} notices={approvals.enabled && !noticesStopped} onNotices={() => { if (noticesStopped) resumeNotices(); else void approvals.setNotices(!approvals.enabled); }}
           noticesNote={Platform.OS !== 'android' || !approvals.known ? undefined : approvals.blocked ? w.noticesBlockedNote : noticesStopped ? w.noticesStopped : approvals.enabled ? undefined : w.noticesAreOff}
-          onAllowNotices={Platform.OS === 'android' && approvals.blocked ? approvals.allowInPhone : undefined} ntfy={applePush ? null : ntfy} computer={name}
+          onAllowNotices={Platform.OS === 'android' && approvals.blocked ? approvals.allowInPhone : undefined}
+          callReadiness={
+            <CallReadinessCard
+              locale={locale}
+              noticesEnabled={approvals.enabled}
+              noticesStopped={noticesStopped}
+              keepAliveRunning={transport.keepAliveRunning?.()}
+              onEnableNotices={() => { if (noticesStopped) resumeNotices(); else void approvals.setNotices(true); }}
+            />
+          }
+          ntfy={applePush ? null : ntfy} computer={name}
           onRemote={() => open({ k: 'access' })} onPolicy={openPolicy} onBack={back}
           noticeOptions={inbox && !inbox.locked ? <NoticeSwitches i={i} off={inbox.off} disabled={!on || !approvals.enabled} onChange={(what, tell) => { void attempt(() => tellInbox({ act: 'phone', what, on: tell })); }} /> : undefined}
         />

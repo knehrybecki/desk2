@@ -467,7 +467,21 @@ export function GlosView() {
         callBargeIn: callState.bargeInEnabled,
         callStatus,
         saveCallRules,
-        call: (slug: string) => { void agentCalls.test(slug).catch(e => toast(t("toast.failed", {e:String(e)}))); },
+        call: (slug: string) => {
+          if (callStatus?.rules.destination && callStatus.rules.destination !== "mac") {
+            toast(t("agentCalls.testWaiting"));
+          }
+          void agentCalls
+            .test(slug)
+            .then((res) => {
+              if (res?.message) toast(tr(res.message));
+              void qc.invalidateQueries({ queryKey: ["agent-calls"] });
+            })
+            .catch((e) => {
+              toast(t("toast.failed", { e: String(e) }));
+              void qc.invalidateQueries({ queryKey: ["agent-calls"] });
+            });
+        },
         actions,
         toast,
         tr,

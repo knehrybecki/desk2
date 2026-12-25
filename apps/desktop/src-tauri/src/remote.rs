@@ -358,6 +358,12 @@ pub enum Request {
     CallProgress { call_id: String },
     /// Hangs up; for a still-ringing desktop call id, declines it.
     CallEnd { call_id: String },
+    /// Phone confirms that an incoming call is actively ringing (or reports that system settings silenced it).
+    CallRinging {
+        call_id: String,
+        #[serde(default)]
+        blocked: bool,
+    },
     /// Calls the desktop is ringing the phone with.
     PendingCalls,
     PushSubscription,
@@ -365,7 +371,16 @@ pub enum Request {
     PushToken { token: Option<String>, language: Option<String>, key: Option<String> },
     /// An Android phone comes for its notices: `ack` are the ones it has shown, `allowed` whether it
     /// may show any, `wait` how many seconds to hold the answer when there is nothing.
-    Notices { ack: Vec<String>, allowed: bool, wait: u32, language: Option<String> },
+    Notices {
+        ack: Vec<String>,
+        allowed: bool,
+        wait: u32,
+        language: Option<String>,
+        #[serde(default)]
+        ring_cap: bool,
+        #[serde(default)]
+        ring_blocked: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1645,13 +1660,20 @@ impl Core {
                     Err(e) => error("bad_request", e),
                 }
             }
-            Request::Notices { ack, allowed, wait, language } => {
+            Request::Notices { ack, allowed, wait, language, ring_cap, ring_blocked } => {
                 let paired = self.store.lock().unwrap().list().iter().find(|d| d.node_id == peer).map(|d| d.paired_at);
                 let Some(paired_at) = paired else {
                     return error("unauthorized", "device is not paired");
                 };
                 let ask = crate::remote_delivery::Ask {
-                    node: peer, paired_at, may: rights.into(), allowed, english: language.as_deref() == Some("en"), ack: &ack,
+                    node: peer,
+                    paired_at,
+                    may: rights.into(),
+                    allowed,
+                    english: language.as_deref() == Some("en"),
+                    ack: &ack,
+                    ring_cap,
+                    ring_blocked,
                 };
                 let alive = || !self.stopped.load(Ordering::SeqCst) && self.generation(peer) == epoch;
                 let wait = Duration::from_secs(wait.into()).min(CALL_TURN_TIMEOUT);
@@ -1785,6 +1807,7 @@ impl Core {
                         calls.insert(started.call_id.clone(), (peer.to_string(), now));
                         drop(calls);
                         if let Some(ring) = incoming_id.as_deref() {
+                            self.push.mark_call_reach(ring, crate::remote_delivery::CallReach::Confirmed);
                             self.bridge.call_committed(ring);
                         }
                         Response::CallStarted {
@@ -1878,10 +1901,23 @@ impl Core {
                     self.bridge.call_end(&call_id);
                     Response::CallEnded
                 } else if self.bridge.decline_pending_call(&call_id) {
+                    self.push.mark_call_reach(&call_id, crate::remote_delivery::CallReach::Confirmed);
                     Response::CallEnded
                 } else {
                     error("no_call", "no such call")
                 }
+            }
+            Request::CallRinging { call_id, blocked } => {
+                if !terminal_access {
+                    return error("forbidden", "terminal access is disabled for this device");
+                }
+                let reach = if blocked {
+                    crate::remote_delivery::CallReach::Blocked
+                } else {
+                    crate::remote_delivery::CallReach::Confirmed
+                };
+                self.push.mark_call_reach(&call_id, reach);
+                Response::Done { data: serde_json::json!({ "ok": true }) }
             }
             Request::PendingCalls => {
                 if !terminal_access {
@@ -1889,7 +1925,7 @@ impl Core {
                 }
                 let calls = self.bridge.pending_calls();
                 for c in &calls {
-                    self.push.mark_call_reached(&c.id);
+                    self.push.mark_call_reach(&c.id, crate::remote_delivery::CallReach::OldApp);
                 }
                 Response::PendingCalls { calls }
             }
@@ -4738,7 +4774,7 @@ mod tests {
         let ask = |at: u64| {
             let Response::Done { data } = core.handle(
                 "phone",
-                Request::Notices { ack: vec![], allowed: true, wait: 0, language: Some("pl".into()) },
+                Request::Notices { ack: vec![], allowed: true, wait: 0, language: Some("pl".into()), ring_cap: true, ring_blocked: false },
                 at,
             ) else { panic!("notices") };
             data
@@ -4768,9 +4804,26 @@ mod tests {
         assert!(r.get("rest").is_none());
         assert_eq!(r["ringing"], true);
 
-        // Polling `PendingCalls` marks the ring as having reached a phone.
-        assert!(!core.push.was_call_reached("ring-1"));
+        // Polling `PendingCalls` records only OldApp until a newer phone confirms with `CallRinging`.
+        assert_eq!(core.push.call_reach("ring-1"), None);
         assert!(matches!(core.handle("phone", Request::PendingCalls, t), Response::PendingCalls { calls } if calls.len() == 1));
+        assert_eq!(core.push.call_reach("ring-1"), Some(crate::remote_delivery::CallReach::OldApp));
         assert!(core.push.was_call_reached("ring-1"));
+
+        // New phone confirms active ringing -> upgraded to Confirmed.
+        assert!(matches!(
+            core.handle("phone", Request::CallRinging { call_id: "ring-1".into(), blocked: false }, t),
+            Response::Done { .. }
+        ));
+        assert_eq!(core.push.call_reach("ring-1"), Some(crate::remote_delivery::CallReach::Confirmed));
+
+        // Backward compatibility: older Android app omits `ringCap` / `ringBlocked` in `Notices` JSON.
+        let legacy: Request = serde_json::from_value(serde_json::json!({
+            "type": "notices", "ack": [], "allowed": true, "wait": 0, "language": "pl"
+        })).unwrap();
+        assert_eq!(
+            legacy,
+            Request::Notices { ack: vec![], allowed: true, wait: 0, language: Some("pl".into()), ring_cap: false, ring_blocked: false }
+        );
     }
 }

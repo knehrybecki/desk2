@@ -16,6 +16,7 @@ class NoticeLoopTest {
   private var front = false
   private var network = true
   private var busy = false
+  private var ringBlocked = false
   private val states = mutableListOf<LinkState>()
   private lateinit var loop: NoticeLoop
   /** A long pause has begun. */
@@ -23,6 +24,7 @@ class NoticeLoopTest {
 
   private val phone = object : NoticeLoop.Host {
     override fun canShow() = true
+    override fun isRingBlocked() = ringBlocked
     override fun show(notice: Notice) = true.also { log += "show ${notice.id}" }
     override fun hide(group: String) { if (group == ALARM || group == CALL) log += "hide $group" }
     override fun state(loop: NoticeLoop, state: LinkState) { if (states.lastOrNull() != state) states += state }
@@ -44,8 +46,8 @@ class NoticeLoopTest {
       override fun release(pointer: Long) { log += "release" }
       override fun isCurrent(pointer: Long) = true
       override fun sleep(pointer: Long): Boolean { log += "hang up"; loop.poke(); return !busy }
-      override fun ask(pointer: Long, ack: List<String>, allowed: Boolean, wait: Boolean, english: Boolean): Answer {
-        log += (if (wait) "wait" else "ask") + ack.joinToString("") { " $it" }
+      override fun ask(pointer: Long, ack: List<String>, allowed: Boolean, wait: Boolean, english: Boolean, ringBlocked: Boolean): Answer {
+        log += (if (wait) "wait" else "ask") + (if (ringBlocked) " blocked" else "") + ack.joinToString("") { " $it" }
         loop.poke()
         val next = left.removeFirstOrNull()
         if (next == null) { loop.finish(); throw IOException("the end") }
@@ -148,7 +150,7 @@ class NoticeLoopTest {
       override fun release(pointer: Long) {}
       override fun isCurrent(pointer: Long) = true
       override fun sleep(pointer: Long) = true
-      override fun ask(pointer: Long, ack: List<String>, allowed: Boolean, wait: Boolean, english: Boolean) =
+      override fun ask(pointer: Long, ack: List<String>, allowed: Boolean, wait: Boolean, english: Boolean, ringBlocked: Boolean) =
         Answer(true, emptyList(), 0, 0, rest = 600).also { asked.release() }
     }
     fun comesBack(ms: Long) = asked.tryAcquire(ms, TimeUnit.MILLISECONDS)
@@ -180,5 +182,11 @@ class NoticeLoopTest {
     run(answer())
     assertEquals(listOf("no network", "alarm 1800000", "awake 0"), log.filterNot { it == "awake $WORK_MS" }.take(3))
     assertTrue(log.indexOf("dial") > log.indexOf("alarm 1800000"))
+  }
+
+  @Test fun reportsRingBlockedWhenSystemSilencesCalls() {
+    ringBlocked = true
+    run(answer(notices = arrayOf(Notice("loop-dnd", CALL, "text"))), answer())
+    assertTrue("ack carries ringBlocked flag", "wait blocked loop-dnd" in log)
   }
 }

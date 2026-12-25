@@ -29,6 +29,7 @@ export interface IrohNative {
   clearNotices?(): Promise<void>;
   setOpenChat?(chat: string | null): void;
   noticesStopped?(): boolean;
+  keepAliveRunning?(): boolean;
   clearStop?(): void;
 }
 
@@ -198,6 +199,11 @@ export class IrohTransport implements DeskTransport {
     return this.native.noticesStopped?.() ?? false;
   }
 
+  /** Android: whether the keep-alive background service is currently running. */
+  keepAliveRunning(): boolean | undefined {
+    return this.native.keepAliveRunning?.();
+  }
+
   /** The user has decided what happens after the stop; the next `keepAlive` counts again. */
   clearStop(): void {
     this.native.clearStop?.();
@@ -271,6 +277,11 @@ export class IrohTransport implements DeskTransport {
   async callEnd(callId: string): Promise<void> {
     const res = await this.send({ type: 'callEnd', callId });
     if (res.type !== 'callEnded') this.unexpected(res);
+  }
+
+  async callRinging(callId: string, blocked = false): Promise<void> {
+    const res = await this.send({ type: 'callRinging', callId, ...(blocked ? { blocked: true } : {}) });
+    if (res.type !== 'done') this.unexpected(res);
   }
 
   async pendingCalls(): Promise<RemotePendingCall[]> {

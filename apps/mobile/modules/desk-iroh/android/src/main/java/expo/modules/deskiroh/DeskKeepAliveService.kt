@@ -81,6 +81,24 @@ class DeskKeepAliveService : Service() {
         manager.getNotificationChannel(CALL_CHANNEL_ID)?.importance != NotificationManager.IMPORTANCE_NONE)
     }
 
+    /** True when system settings (DND without channel bypass, muted/blocked call channel, or notifications off) silence incoming calls. */
+    internal fun isCallSilenced(context: Context): Boolean {
+      if (!canShowCall(context)) return true
+      val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        val ch = manager.getNotificationChannel(CALL_CHANNEL_ID)
+        if (ch != null && ch.importance < NotificationManager.IMPORTANCE_DEFAULT) return true
+        if (manager.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL && ch?.canBypassDnd() != true) {
+          return true
+        }
+      } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        if (manager.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL) return true
+      }
+      return false
+    }
+
+    internal fun isRunning(): Boolean = running != null
+
     /** The user has decided in the app what happens after a stop; the app then calls `start`. */
     fun clearStop(context: Context) {
       LinkStore(context).stopped = false
@@ -177,6 +195,12 @@ class DeskKeepAliveService : Service() {
     running = null
     end()
     super.onDestroy()
+  }
+
+  /** Swiping Desk out of Recents on OEM builds (e.g. Xiaomi/MIUI) can stop the service; schedule a clean restart. */
+  override fun onTaskRemoved(rootIntent: Intent?) {
+    if (mayRun(this)) wakeLater(2_000L)
+    super.onTaskRemoved(rootIntent)
   }
 
   private fun end() {
@@ -301,6 +325,8 @@ class DeskKeepAliveService : Service() {
   private inner class Hands : NoticeLoop.Host {
     override fun canShow(): Boolean = canShow(this@DeskKeepAliveService)
 
+    override fun isRingBlocked(): Boolean = isCallSilenced(this@DeskKeepAliveService)
+
     override fun told(shows: Boolean) { LinkStore(this@DeskKeepAliveService).expected = shows }
 
     override fun done(loop: NoticeLoop) { main.post { leave(loop) } }
@@ -313,6 +339,17 @@ class DeskKeepAliveService : Service() {
         if (!canShowCall(this@DeskKeepAliveService)) return false
         val open = packageManager.getLaunchIntentForPackage(packageName)
         val tap = open?.let { pending(it, 2) }
+        val ringScreenIntent = Intent("expo.modules.deskcalls.action.RING")
+          .setPackage(packageName)
+          .putExtra("title", "Desk")
+          .putExtra("body", notice.text)
+          .putExtra("tag", notice.kind)
+          .putExtra("notificationId", NOTICE_ID)
+        val fullScreenTarget = if (packageManager.resolveActivity(ringScreenIntent, 0) != null) {
+          pending(ringScreenIntent, 4)
+        } else {
+          tap
+        }
         val builder = builder(CALL_CHANNEL_ID)
           .setContentTitle("Desk")
           .setContentText(notice.text)
@@ -323,9 +360,9 @@ class DeskKeepAliveService : Service() {
           .setTimeoutAfter(60_000)
         if (tap != null) {
           builder.setContentIntent(tap)
-          if (Build.VERSION.SDK_INT < 34 || manager.canUseFullScreenIntent()) {
-            builder.setFullScreenIntent(tap, true)
-          }
+        }
+        if (fullScreenTarget != null && (Build.VERSION.SDK_INT < 34 || manager.canUseFullScreenIntent())) {
+          builder.setFullScreenIntent(fullScreenTarget, true)
         }
         val notification = builder.build()
         notification.flags = notification.flags or Notification.FLAG_INSISTENT
@@ -356,7 +393,12 @@ class DeskKeepAliveService : Service() {
       return true
     }
 
-    override fun hide(group: String) = manager.cancel(group, NOTICE_ID)
+    override fun hide(group: String) {
+      manager.cancel(group, NOTICE_ID)
+      if (group == CALL) {
+        sendBroadcast(Intent("expo.modules.deskcalls.action.DISMISS_RING").setPackage(packageName))
+      }
+    }
 
     override fun state(loop: NoticeLoop, state: LinkState) {
       if (quiet || loop !== this@DeskKeepAliveService.loop || this@DeskKeepAliveService.state == state) return

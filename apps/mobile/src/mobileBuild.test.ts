@@ -83,9 +83,10 @@ describe('mobile distribution contracts', () => {
     expect(read('apps/mobile/src/approvalNotifications.ts')).toContain("APPROVAL_NOTIFICATION_CHANNEL = 'approval_requests'");
     expect(service).toContain('NOTICE_CHANNEL_ID = "approval_requests"');
     // Background/closed incoming calls ring on the dedicated call channel with full-screen intent when allowed.
-    for (const flag of ['CALL_CHANNEL_ID = "desk-incoming-call-v1"', 'CATEGORY_CALL', 'setFullScreenIntent', 'FLAG_INSISTENT', 'setTimeoutAfter(60_000)', 'isInteractive', 'MISSED_CALL', 'desk://open?chat=']) {
+    for (const flag of ['CALL_CHANNEL_ID = "desk-incoming-call-v1"', 'CATEGORY_CALL', 'setFullScreenIntent', 'FLAG_INSISTENT', 'setTimeoutAfter(60_000)', 'isInteractive', 'onTaskRemoved', 'isCallSilenced', 'MISSED_CALL', 'desk://open?chat=']) {
       expect(service).toContain(flag);
     }
+    expect(service).not.toContain('setBypassDnd');
   });
   it('tells iOS that the app speaks Polish, or a Polish iPhone gives it English', () => {
     const config = JSON.parse(read('apps/mobile/app.json')).expo;

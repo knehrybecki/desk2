@@ -190,6 +190,7 @@ fn ring_out<R: Runtime>(app: &AppHandle<R>, id: &str, caller: &Caller, greeting:
             });
         }
         if let Some(remote) = app.try_state::<remote::RemoteState>() {
+            let _ = remote.push().enable_calls();
             let _ = remote.poll_push(&crate::remote_delivery::HttpSender);
         }
     }

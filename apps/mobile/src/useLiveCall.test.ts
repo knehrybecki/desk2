@@ -659,4 +659,22 @@ describe('the call the user starts', () => {
     expect(view().state.phase).toBe('listening');
     expect(view().state.lines.at(-1)?.text).toBe('Pierwsze zdanie. Drugie zdanie. Trzecie zdanie.');
   });
+
+  it('confirms ringing to Desk when a foreground ring starts and ignores older Desk refusal', async () => {
+    const confirmed: string[] = [];
+    const { view } = mount(
+      client({
+        pendingCalls: async () => [{ id: 'ring-confirm-1', title: 'Desk', reason: 'test', ts: 30, project: null, initialPrompt: null }],
+        callRinging: async (id: string) => {
+          confirmed.push(id);
+          throw new DeskRemoteError('bad_request', 'older desk');
+        },
+      })
+    );
+    view();
+    await flush();
+    view();
+    expect(view().state.phase).toBe('ringing');
+    expect(confirmed).toEqual(['ring-confirm-1']);
+  });
 });

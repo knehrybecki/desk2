@@ -28,7 +28,7 @@ const env = vi.hoisted(() => ({
   reports: [] as string[],
 }));
 vi.mock('./pushServer', () => ({ allowSending: async () => ({ key: null, registered: Promise.resolve(true) }), stopSending: async () => true, finishStopping: async () => true }));
-vi.mock('./callAlerts', () => ({ startCallAlert: () => () => {} }));
+vi.mock('./callAlerts', () => ({ startCallAlert: () => () => {}, loadCallAlerts: () => null }));
 vi.mock('react', async () => (await import('./testing/hookRuntime')).reactMock);
 vi.mock('react-native', () => ({
   Platform: { get OS() { return env.os; }, select: (o: any) => o[env.os] },
@@ -80,6 +80,7 @@ vi.mock('./useDeskTransport', () => ({ useDeskTransport: () => env.desk }));
 vi.mock('./demo/DemoShell', () => ({ DemoShell: 'DemoShell' }));
 const names = (...all: string[]) => Object.fromEntries(all.map((n) => [n, n]));
 vi.mock('./components/Toast', () => ({ Toast: 'Toast' }));
+vi.mock('./components/CallReadinessCard', () => ({ CallReadinessCard: 'CallReadinessCard' }));
 vi.mock('./desk/ui', () => ({ C: {}, ICON: {}, Segment: 'Segment' }));
 vi.mock('./desk/pickFile', () => ({
   pickFile: async () => ({ name: 'plan.txt', size: 5, read: async () => new TextEncoder().encode('hello'), close: () => {} }),

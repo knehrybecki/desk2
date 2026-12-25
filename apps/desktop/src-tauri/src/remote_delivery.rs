@@ -8,7 +8,7 @@ use crate::evening::Silence;
 use crate::owner_events::What;
 use chrono::{Local, Timelike};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex};
@@ -436,6 +436,32 @@ pub struct Ask<'a> {
     pub english: bool,
     /// Notices it has shown since the last question.
     pub ack: &'a [String],
+    /// Newer Android apps report `true` when posting incoming calls on the dedicated ring channel.
+    pub ring_cap: bool,
+    /// Newer Android apps report `true` when system settings (e.g. DND or muted channel) silenced the ring.
+    pub ring_blocked: bool,
+}
+/// How far a call ring got toward actually ringing on a phone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CallReach {
+    /// Older app polled `PendingCalls` or acked `Notices` without ring confirmation; Desk cannot prove it rang.
+    OldApp,
+    /// External push relay (APNs / ntfy) accepted the alert, but the phone has not confirmed ringing.
+    SentUnconfirmed,
+    /// Phone received the ring, but system settings (e.g. Do Not Disturb or muted call channel) silenced it.
+    Blocked,
+    /// Phone explicitly confirmed that it started ringing (or answered / declined).
+    Confirmed,
+}
+impl CallReach {
+    fn rank(self) -> u8 {
+        match self {
+            Self::OldApp => 1,
+            Self::SentUnconfirmed => 2,
+            Self::Blocked => 3,
+            Self::Confirmed => 4,
+        }
+    }
 }
 /// What is known of such a phone while Desk runs.
 #[derive(Default)]
@@ -459,9 +485,10 @@ pub struct PushStore {
     open: Mutex<Open>,
     /// "Done for today": only its alarms go out.
     silence: Silence,
-    /// Call ids that at least one phone polled (`PendingCalls`), confirmed showing (Android ack),
-    /// or that an external push service (APNs / ntfy) accepted with HTTP 200.
-    reached_calls: Mutex<HashSet<String>>,
+    /// Delivery / ring-confirmation state per call id.
+    reached_calls: Mutex<HashMap<String, CallReach>>,
+    /// Paired exclusively with `reached_calls` for `wait_call_reach`.
+    call_bell: Condvar,
 }
 /// Of the list in `inbox.rs`. A phone takes away the notice of a group with nothing in it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -626,21 +653,75 @@ impl PushStore {
             bell: Condvar::new(),
             open: Mutex::default(),
             silence: Silence::default(),
-            reached_calls: Mutex::new(HashSet::new()),
+            reached_calls: Mutex::new(HashMap::new()),
+            call_bell: Condvar::new(),
         }
     }
-    pub fn mark_call_reached(&self, call_id: &str) {
+    /// Ensures `EventKind::Call` is enabled in push preferences (used when the owner enables or triggers phone calls).
+    pub fn enable_calls(&self) -> Result<(), String> {
+        self.edit(|d| {
+            if !d.preferences.events.contains(&EventKind::Call) {
+                d.preferences.events.push(EventKind::Call);
+            }
+            Ok(())
+        })
+    }
+    pub fn mark_call_reach(&self, call_id: &str, reach: CallReach) {
         if call_id.is_empty() {
             return;
         }
-        let mut set = self.reached_calls.lock().unwrap();
-        if set.len() >= 256 {
-            set.clear();
+        let changed = {
+            let mut map = self.reached_calls.lock().unwrap();
+            if map.len() >= 256 {
+                map.clear();
+            }
+            let upgrade = map.get(call_id).is_none_or(|cur| reach.rank() > cur.rank());
+            if upgrade {
+                map.insert(call_id.to_string(), reach);
+            }
+            upgrade
+        };
+        if changed {
+            self.call_bell.notify_all();
         }
-        set.insert(call_id.to_string());
+    }
+    pub fn call_reach(&self, call_id: &str) -> Option<CallReach> {
+        self.reached_calls.lock().unwrap().get(call_id).copied()
+    }
+    /// Waits up to `wait` for a phone to confirm ringing (`Confirmed` or `Blocked`).
+    /// If only an unconfirmed signal (`OldApp` or `SentUnconfirmed`) arrives, waits up to `grace`
+    /// for a newer app to upgrade it to `Confirmed` / `Blocked` before returning that state.
+    pub fn wait_call_reach(&self, call_id: &str, wait: Duration, grace: Duration) -> Option<CallReach> {
+        let start = Instant::now();
+        let mut first_soft: Option<Instant> = None;
+        let mut map = self.reached_calls.lock().unwrap();
+        loop {
+            let cur = map.get(call_id).copied();
+            if matches!(cur, Some(CallReach::Confirmed | CallReach::Blocked)) {
+                return cur;
+            }
+            let total_left = wait.saturating_sub(start.elapsed());
+            if total_left.is_zero() {
+                return cur;
+            }
+            let step = if cur.is_some() {
+                let since = *first_soft.get_or_insert_with(Instant::now);
+                let grace_left = grace.saturating_sub(since.elapsed());
+                if grace_left.is_zero() {
+                    return cur;
+                }
+                total_left.min(grace_left)
+            } else {
+                total_left
+            };
+            map = self.call_bell.wait_timeout(map, step).unwrap().0;
+        }
     }
     pub fn was_call_reached(&self, call_id: &str) -> bool {
-        self.reached_calls.lock().unwrap().contains(call_id)
+        matches!(
+            self.call_reach(call_id),
+            Some(CallReach::OldApp | CallReach::SentUnconfirmed | CallReach::Confirmed)
+        )
     }
     pub fn heeding(self, silence: Silence) -> Self {
         Self { silence, ..self }
@@ -867,8 +948,15 @@ impl PushStore {
                     }
                 }
             }
+            let reach = if ask.ring_blocked {
+                CallReach::Blocked
+            } else if ask.ring_cap {
+                CallReach::Confirmed
+            } else {
+                CallReach::OldApp
+            };
             for cid in reached {
-                self.mark_call_reached(&cid);
+                self.mark_call_reach(&cid, reach);
             }
             d.pending.retain(|p| !p.targets.is_empty());
             if shown > 0 {
@@ -1168,7 +1256,7 @@ impl PushStore {
                     if matches!(sent, Sent::Accepted) && pending.kind == EventKind::Call
                         && let Some(cid) = Self::call_id_from_pending(&pending.id)
                     {
-                        self.mark_call_reached(cid);
+                        self.mark_call_reach(cid, CallReach::SentUnconfirmed);
                     }
                     told.extend(device.apple.clone());
                     sent
@@ -1330,7 +1418,7 @@ mod tests {
     fn what_was_read_on_the_computer_leaves_the_phone() {
         let s = PushStore::new(PathBuf::new());
         let ask = |ack: &[String], wait| {
-            let ask = Ask { node: "a", paired_at: 1, may: ALL, allowed: true, english: false, ack };
+            let ask = Ask { node: "a", paired_at: 1, may: ALL, allowed: true, english: false, ack, ring_cap: true, ring_blocked: false };
             s.notices(&ask, 10, Duration::from_secs(wait), &|| true).unwrap()
         };
         assert!(ask(&[], 0).is_empty());
@@ -1447,7 +1535,7 @@ mod tests {
         assert_eq!(sender.alerts.borrow()[0].text, "Próbne powiadomienie z Deska.");
     }
     fn ask<'a>(allowed: bool, ack: &'a [String]) -> Ask<'a> {
-        Ask { node: "a", paired_at: 1, may: ALL, allowed, english: false, ack }
+        Ask { node: "a", paired_at: 1, may: ALL, allowed, english: false, ack, ring_cap: true, ring_blocked: false }
     }
     fn take(s: &PushStore, ask: &Ask, now: u64) -> Vec<Notice> {
         s.notices(ask, now, Duration::ZERO, &|| true).unwrap()
@@ -2006,7 +2094,7 @@ mod tests {
         // 1. Default preferences omit EventKind::Call: phone never receives the ring -> not reached.
         let default_store = PushStore::new(PathBuf::new());
         let ask_android = |s: &PushStore, ack: &[String], at: u64| {
-            let ask = Ask { node: "android", paired_at: 1, may: ALL, allowed: true, english: false, ack };
+            let ask = Ask { node: "android", paired_at: 1, may: ALL, allowed: true, english: false, ack, ring_cap: true, ring_blocked: false };
             s.notices(&ask, at, Duration::ZERO, &|| true).unwrap()
         };
         assert!(ask_android(&default_store, &[], 10).is_empty());
@@ -2050,7 +2138,7 @@ mod tests {
         let paired = [("ios".to_string(), 1, ALL), ("android".to_string(), 1, ALL)];
         s.apple_token("ios", 1, Some(&"cd".repeat(32)), true, None).unwrap();
         let ask_android = |at: u64| {
-            let ask = Ask { node: "android", paired_at: 1, may: ALL, allowed: true, english: false, ack: &[] };
+            let ask = Ask { node: "android", paired_at: 1, may: ALL, allowed: true, english: false, ack: &[], ring_cap: true, ring_blocked: false };
             s.notices(&ask, at, Duration::ZERO, &|| true).unwrap()
         };
         assert!(ask_android(100).is_empty());
@@ -2089,5 +2177,75 @@ mod tests {
         assert_eq!(alerts[0].text, "Missed call: Bot — bot has a result for you.");
         assert!(!alerts[0].text.contains("Morning Bot"));
         assert_eq!(alerts[0].expires_at, 105 + 86400);
+    }
+
+    #[test]
+    fn enable_calls_turns_on_call_events_and_wait_call_reach_distinguishes_confirmed_old_app_blocked_and_unconfirmed() {
+        let s = PushStore::new(PathBuf::new());
+        assert!(!s.view().preferences.events.contains(&EventKind::Call));
+        s.enable_calls().unwrap();
+        assert!(s.view().preferences.events.contains(&EventKind::Call));
+
+        // 1. Older Android app acks Notices without `ring_cap`: recorded as OldApp (never falsely Confirmed).
+        let ask_old = |ack: &[String], at: u64| {
+            let ask = Ask {
+                node: "android-old",
+                paired_at: 1,
+                may: ALL,
+                allowed: true,
+                english: false,
+                ack,
+                ring_cap: false,
+                ring_blocked: false,
+            };
+            s.notices(&ask, at, Duration::ZERO, &|| true).unwrap()
+        };
+        assert!(ask_old(&[], 100).is_empty());
+        s.observe(&[("call-old".into(), 100)], 100);
+        let got = ask_old(&[], 101);
+        assert_eq!(got.len(), 1);
+        assert!(ask_old(&[got[0].id.clone()], 102).is_empty());
+        assert_eq!(s.call_reach("call-old"), Some(CallReach::OldApp));
+        assert_eq!(
+            s.wait_call_reach("call-old", Duration::from_millis(200), Duration::from_millis(20)),
+            Some(CallReach::OldApp)
+        );
+
+        // 2. Newer Android app reports DND/muted channel (`ring_blocked: true`): recorded as Blocked and NOT counted as reached.
+        let ask_blocked = |ack: &[String], at: u64| {
+            let ask = Ask {
+                node: "android-dnd",
+                paired_at: 1,
+                may: ALL,
+                allowed: true,
+                english: false,
+                ack,
+                ring_cap: true,
+                ring_blocked: true,
+            };
+            s.notices(&ask, at, Duration::ZERO, &|| true).unwrap()
+        };
+        assert!(ask_blocked(&[], 200).is_empty());
+        s.observe(&[("call-dnd".into(), 200)], 200);
+        let got = ask_blocked(&[], 201);
+        assert_eq!(got.len(), 1);
+        assert!(ask_blocked(&[got[0].id.clone()], 202).is_empty());
+        assert_eq!(s.call_reach("call-dnd"), Some(CallReach::Blocked));
+        assert!(!s.was_call_reached("call-dnd"));
+
+        // 3. New phone upgrades OldApp (from PendingCalls poll) to Confirmed via wait_call_reach wakeup.
+        let shared = std::sync::Arc::new(PushStore::new(PathBuf::new()));
+        shared.mark_call_reach("call-live", CallReach::OldApp);
+        let bg = shared.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(25));
+            bg.mark_call_reach("call-live", CallReach::Confirmed);
+        });
+        let started = Instant::now();
+        assert_eq!(
+            shared.wait_call_reach("call-live", Duration::from_secs(2), Duration::from_millis(500)),
+            Some(CallReach::Confirmed)
+        );
+        assert!(started.elapsed() < Duration::from_millis(400));
     }
 }

@@ -25,13 +25,18 @@ export function callMinutes(value: string): number | null {
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) return null;
   const [h,m] = value.split(":").map(Number); return h*60+m;
 }
+export interface TestCallResult {
+  status: "mac_only" | "confirmed" | "unknown_old_app";
+  confirmed: boolean;
+  message: string;
+}
 export const agentCalls = {
   status: (): Promise<CallStatus> => isTauriRuntime() ? invoke("agent_calls_status") : Promise.resolve(preview),
   save: async (rules: CallRules): Promise<void> => {
     if (isTauriRuntime()) await invoke("agent_calls_save", { rules });
     else preview = { ...preview, rules };
   },
-  test: (slug: string): Promise<void> => invoke("agent_calls_test", { slug }),
+  test: (slug: string): Promise<TestCallResult> => invoke("agent_calls_test", { slug }),
   finish: (id: string, status: "declined" | "later" | "ended"): Promise<void> => invoke("agent_call_finish", { id, status }),
   answer: (id: string): Promise<string> => invoke("agent_call_answer", { id }),
   say: (id: string, text: string): Promise<string> => invoke("agent_call_say", { id, text }),

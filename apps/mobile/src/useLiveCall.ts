@@ -463,10 +463,12 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
 
   // Rings from the desktop: poll `pendingCalls` while no call is on; an ended one may still be on the screen.
   const phase = state.phase;
-  useEffect(()=>{
+  useEffect(() => {
     if (!real || phase !== 'ringing' || !state.ring || !appActive) return;
-    return startCallAlert();
-  },[real,phase,state.ring?.id,state.ring?.ts,appActive]);
+    const stop = startCallAlert();
+    void live.current.transport.callRinging?.(state.ring.id).catch(() => {});
+    return stop;
+  }, [real, phase, state.ring?.id, state.ring?.ts, appActive]);
   const polling = real && (phase === 'idle' || phase === 'ringing' || phase === 'ended');
   useEffect(() => {
     if (!polling) return;
@@ -501,7 +503,13 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
                 title: l.texts.ringTitle(ring),
                 body: ring.reason,
                 channelName: l.texts.ringChannel,
-              }).catch(() => {});
+              })
+                .then((shown) => {
+                  if (shown === 'full-screen' || shown === 'notification') {
+                    void l.transport.callRinging?.(ring.id).catch(() => {});
+                  }
+                })
+                .catch(() => {});
             }
           }
         } else if (cur.phase === 'ringing' && cur.ring && !rings.some((r) => r.id === cur.ring!.id)) {
