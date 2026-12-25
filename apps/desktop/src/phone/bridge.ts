@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { QueryClient } from "@tanstack/react-query";
 import type { AgentInfo, Account, Bot, HistorySession, Layout, PhoneAccount, PhoneAction, PhoneBotChoices, PhoneBots, PhoneModels, PhoneTalk, Project, SessionInfo } from "@desk2/protocol";
 import { api } from "@/lib/api";
-import { botThreadId, botThreadSettings, manageByMessage, readyBotThread, saveBotMemory, type BotWorld } from "@/lib/botThread";
+import { botThreadId, botThreadSettings, configureChat, manageByMessage, readyBotThread, saveBotMemory, type BotWorld } from "@/lib/botThread";
 import { effortLabel, type Catalog, type SelectedModel } from "@/lib/chatChoices";
 import { effortArg } from "@/lib/chatCatalog";
 import type { ChatStore, PickedAttachment, Thread } from "@/lib/chatStore";
@@ -315,7 +315,7 @@ export class PhoneBridge {
 
   private async setPermission({ slug, permission }: Extract<PhoneAction, { kind: "setPermission" }>) {
     const { meta } = await this.open(slug, "Ta rozmowa działa w terminalu. Uprawnienia zmienisz w nim.");
-    if (!await this.p.store.configure(meta.id, { perm: permission })) throw new Error(this.p.desk().tr("Tej zmiany nie da się zrobić w tej rozmowie."));
+    if (!await configureChat(this.p.store, this.p.qc, meta.id, { perm: permission })) throw new Error(this.p.desk().tr("Tej zmiany nie da się zrobić w tej rozmowie."));
     return {};
   }
 

@@ -1,14 +1,15 @@
 import type { QueryClient } from "@tanstack/react-query";
-import type { Bot, BotSpec, Project } from "@desk2/protocol";
+import type { Bot, BotSpec, ChatPermission, Project } from "@desk2/protocol";
 import { baseName, resolveBotThreadModel, specOf } from "@/routes/automationsModel";
 import { api } from "./api";
 import { appendBotMemoryBullet, buildBotSystemContext, parseBotMemoryCommand } from "./botMemory";
 import { applyRoutineRequest, routineNote, routineRequest, type RoutineResult } from "./botRoutines";
 import type { Catalog } from "./chatChoices";
 import type { Turn } from "./chatModel";
-import type { ChatStore, SessionOwner } from "./chatStore";
+import type { ChatChange, ChatStore, SessionOwner, ThreadMeta } from "./chatStore";
 import { keepRoom } from "./keepRoom";
 import { keptTurns, reopened } from "./keptChats";
+import { asksOnly, isGenericAcp, threadModel } from "./tileChat";
 
 // The one conversation of each bot (`bot:<id>`), the same on the Boty screen and on the phone.
 
@@ -85,6 +86,66 @@ export function keepBotThreads(store: ChatStore): () => void {
   };
   save();
   return store.subscribe(save);
+}
+
+// What a bot may do is one setting, kept with the bot. Its runs start with that, so its chat must show and use the same.
+
+const botOfThread = (threadId: string) => /^bot(?:-team)?:(.+)$/.exec(threadId)?.[1];
+
+/** Changes a chat. The permission chosen in the chat of a bot is saved in the bot; when that fails, the chat keeps the old one. */
+export async function configureChat(store: ChatStore, qc: QueryClient, id: string, patch: ChatChange): Promise<boolean> {
+  const botId = botOfThread(id);
+  const before = store.get(id)?.meta.perm;
+  const done = await store.configure(id, patch);
+  // Together with another agent it is only what that agent can do, and nobody chose it for the bot.
+  if (!done || !botId || !before || !patch.perm || Object.keys(patch).length > 1) return done;
+  try {
+    const bot = (await api.automationsList()).find((b) => b.id === botId);
+    if (!bot) throw new Error("Tego bota już nie ma.");
+    if (bot.permissions.mode !== patch.perm) {
+      await api.automationsUpdate(botId, { ...specOf(bot), permissions: { ...bot.permissions, mode: patch.perm } });
+      await qc.invalidateQueries({ queryKey: ["automations"] });
+    }
+  } catch (e) {
+    await store.configure(id, { perm: before });
+    throw e;
+  }
+  return true;
+}
+
+/** The permission that this chat must have now; none when its agent has only one. */
+function botPermission(meta: ThreadMeta, bots: readonly Bot[]): ChatPermission | undefined {
+  const mode = bots.find((b) => b.id === botOfThread(meta.id))?.permissions.mode;
+  const { agent } = threadModel(meta);
+  if (asksOnly(agent, meta.selectedModel?.program) || (mode === "read" && isGenericAcp(agent))) return undefined;
+  return mode;
+}
+
+/** The chats of the bots follow what changed in the bots, whoever changed it and whichever screen is open. Returns the way to stop. */
+export function followBots(store: ChatStore, qc: QueryClient): () => void {
+  let stopped = false;
+  let last = 0;
+  let off: (() => void) | undefined;
+  const follow = async () => {
+    const turn = ++last;
+    void qc.invalidateQueries({ queryKey: ["automations"] });
+    if (!store.getSnapshot().some((t) => botOfThread(t.meta.id))) return;
+    const bots = await api.automationsList().catch(() => null);
+    if (!bots || stopped || turn !== last) return;
+    for (const { meta } of store.getSnapshot()) {
+      const perm = botPermission(meta, bots);
+      if (perm && perm !== meta.perm) void store.configure(meta.id, { perm });
+    }
+  };
+  void api.onAutomationsChanged(() => void follow()).then((fn) => (stopped ? fn() : (off = fn)));
+  return () => { stopped = true; off?.(); };
+}
+
+/** For a chat that goes on after a restart: its bot may have got other permissions meanwhile. */
+export async function withBotPermission(meta: ThreadMeta): Promise<ThreadMeta> {
+  if (!botOfThread(meta.id)) return meta;
+  const perm = botPermission(meta, await api.automationsList().catch(() => []));
+  return perm ? { ...meta, perm } : meta;
 }
 
 export async function saveRoutines(qc: QueryClient, bot: Bot, result: RoutineResult): Promise<void> {

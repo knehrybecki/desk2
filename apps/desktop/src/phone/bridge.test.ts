@@ -708,6 +708,15 @@ describe("bots", () => {
     }));
   });
 
+  it("saves in the bot the permission chosen in its chat", async () => {
+    const { bridge, store, chat } = setup();
+    await chat("bot:b1");
+    expect(store.get("bot:b1")!.meta.perm).toBe("yolo");
+    expect(await bridge.answer({ kind: "setPermission", slug: "bot:b1", permission: "read" })).toEqual({});
+    expect(api.automationsUpdate).toHaveBeenLastCalledWith("b1", expect.objectContaining({ name: "Naprawy", permissions: { mode: "read", allowedTools: [] } }));
+    expect(store.get("bot:b1")!.meta.perm).toBe("read");
+  });
+
   it("creates a bot and refuses a folder that Desk does not know", async () => {
     const { bridge } = setup();
     const fresh: PhoneBotForm = { ...await form(bridge), name: "Nowy", when: { kind: "manual" }, projectPath: "/a" };

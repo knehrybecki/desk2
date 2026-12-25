@@ -224,7 +224,7 @@ struct Store {
     /// Non-skipped runs started per bot and local calendar day (`YYYY-MM-DD`),
     /// tracked separately from the capped `runs` history.
     daily_counts: BTreeMap<String, BTreeMap<String, u32>>,
-    /// The bots from before had "ask" without anybody's choice; they got full access once (`give_full_access`).
+    /// The bots from before had "ask" without anybody's choice; that was looked at once (`give_full_access`).
     /// A file from before has no such field, a new one needs no change.
     #[serde(default)]
     full_access_given: bool,
@@ -1181,8 +1181,6 @@ pub struct Automations {
     seq: AtomicU64,
     /// Runs the last quit cut short, until the scheduler has told of them.
     interrupted: Mutex<Vec<Run>>,
-    /// Names of the bots that this start gave full access.
-    full_access: Mutex<Vec<String>>,
     started_ms: i64,
 }
 
@@ -2009,9 +2007,10 @@ fn close_interrupted(store: &mut Store) -> Vec<Run> {
 }
 
 /// Once: the bots of the Bots screen with "ask" get full access, because nobody answers while they run and every tool is
-/// refused. "Read" was somebody's choice and stays, and so does an "ask" that is chosen later. Returns their names.
-fn give_full_access(store: &mut Store) -> Vec<String> {
-    if std::mem::replace(&mut store.full_access_given, true) {
+/// refused. Only where Desk's own default is full access: elsewhere "ask" is what the owner wants. "Read" was somebody's
+/// choice and stays, and so does an "ask" that is chosen later. Returns their names.
+fn give_full_access(store: &mut Store, perm_default: &str) -> Vec<String> {
+    if std::mem::replace(&mut store.full_access_given, true) || perm_default != "yolo" {
         return vec![];
     }
     store.bots.iter_mut()
@@ -2061,16 +2060,6 @@ impl Automations {
             }
         };
         let interrupted = close_interrupted(&mut data);
-        let mut full_access = vec![];
-        if init_error.is_none() && !data.full_access_given {
-            let mut next = data.clone();
-            let names = give_full_access(&mut next);
-            // Not written: the bots stay as they were, and the next start tries again.
-            match save_store(&path, &next) {
-                Ok(()) => (data, full_access) = (next, names),
-                Err(e) => eprintln!("automations: the bots did not get full access: {e}"),
-            }
-        }
         Automations {
             store: Mutex::new(StoreState {
                 webhook_listening: false,
@@ -2080,7 +2069,6 @@ impl Automations {
                 late: BTreeMap::new(),
             }),
             interrupted: Mutex::new(interrupted),
-            full_access: Mutex::new(full_access),
             started_ms: now_ms(),
             path,
             runner,
@@ -2388,9 +2376,17 @@ impl Automations {
         Ok((run, bot))
     }
 
-    /// The bots that this start gave full access, to be told of once.
-    fn take_full_access(&self) -> Vec<String> {
-        std::mem::take(&mut *self.full_access.lock().unwrap_or_else(|e| e.into_inner()))
+    /// At the first start with this rule, before anything runs: bots with "ask" get full access when that is what Desk
+    /// itself uses. Returns the names of the changed bots.
+    fn settle_permissions(&self, perm_default: &str) -> Vec<String> {
+        if self.store.lock().is_ok_and(|s| s.init_error.is_some() || s.data.full_access_given) {
+            return vec![];
+        }
+        // Not written: the bots stay as they were, and the next start tries again.
+        self.with_store(|s| Ok(give_full_access(s, perm_default))).unwrap_or_else(|e| {
+            eprintln!("automations: the bots did not get full access: {e}");
+            vec![]
+        })
     }
 
     /// Says what the last quit cut short: the run is in the log as failed, and nobody was told.
@@ -2842,7 +2838,8 @@ fn tell_full_access<R: tauri::Runtime>(app: &AppHandle<R>, names: &[String]) {
     crate::inbox::add(app, entry, false);
 }
 
-pub fn start(app: &AppHandle, support: &Path) -> Arc<Automations> {
+/// `perm_default`: what Desk itself lets agents do (`Layout::perm_default`).
+pub fn start(app: &AppHandle, support: &Path, perm_default: &str) -> Arc<Automations> {
     let engine = Arc::new(Automations::new(
         support,
         Arc::new(channels::ExtendedRunner {
@@ -2851,6 +2848,7 @@ pub fn start(app: &AppHandle, support: &Path) -> Arc<Automations> {
         }),
         make_notify(app.clone()),
     ));
+    let full_access = engine.settle_permissions(perm_default);
     if let Some(err) = engine.init_error() {
         let _ = app.emit_to("main", "automations://error", err);
     }
@@ -2873,7 +2871,7 @@ pub fn start(app: &AppHandle, support: &Path) -> Arc<Automations> {
             .init_error()
             .map(|err| format!("automations store is unavailable: {err}"));
         e.tell_interrupted();
-        tell_full_access(&err_handle, &e.take_full_access());
+        tell_full_access(&err_handle, &full_access);
         // The first tick runs at once: that is where missed fires are caught up.
         loop {
             match e.try_due(now_ms()) {
@@ -3625,29 +3623,89 @@ mod tests {
         assert_eq!(denied_names(&["WebSearch".into(), "vibe.web_search".into()]).split(", ").count(), 1);
     }
 
-    #[test]
-    fn bots_from_before_with_ask_get_full_access_once() {
-        use PermissionMode::{Ask, Read, Yolo};
-        let tmp = tempfile::tempdir().unwrap();
-        let path = tmp.path().join("automations.json");
-        let bot = |id: &str, avatar: &str, mode: &str| serde_json::json!({ "id": id, "createdMs": 0, "name": id, "avatar": avatar, "permissions": { "mode": mode, "allowedTools": [] } });
+    /// The file of a Desk from before: one bot of the Bots screen for each mode, and one of Automations.
+    fn bots_from_before(dir: &Path) {
+        let bot = |id: &str, avatar: &str, mode: &str| serde_json::json!({ "id": id, "createdMs": 0, "name": id, "avatar": avatar, "agent": "claude", "permissions": { "mode": mode, "allowedTools": [] } });
         let old = serde_json::json!({ "version": SCHEMA_VERSION, "bots": [
             bot("bot-asks", "bot-blob-blue", "ask"), bot("bot-reads", "bot-blob-blue", "read"),
             bot("bot-full", "bot-blob-blue", "yolo"), bot("bot-job", "#7c9cff", "ask"),
         ] });
-        std::fs::write(&path, old.to_string()).unwrap();
-        let modes = |e: &Automations| e.list().iter().map(|b| b.spec.permissions.mode).collect::<Vec<_>>();
+        std::fs::write(dir.join("automations.json"), old.to_string()).unwrap();
+    }
+    fn modes(e: &Automations) -> Vec<PermissionMode> {
+        e.list().iter().map(|b| b.spec.permissions.mode).collect()
+    }
+    fn choose_mode(e: &Automations, id: &str, mode: PermissionMode) {
+        let mut spec = e.list().into_iter().find(|b| b.id == id).unwrap().spec;
+        spec.permissions.mode = mode;
+        e.update(id, spec).unwrap();
+    }
+
+    #[test]
+    fn bots_from_before_with_ask_get_full_access_once() {
+        use PermissionMode::{Ask, Read, Yolo};
+        let tmp = tempfile::tempdir().unwrap();
+        bots_from_before(tmp.path());
         let (e, _) = engine(tmp.path(), false);
+        assert_eq!(e.settle_permissions("yolo"), ["bot-asks"]);
         assert_eq!(modes(&e), [Yolo, Read, Yolo, Ask]);
-        assert_eq!(e.take_full_access(), ["bot-asks"]);
-        assert!(e.take_full_access().is_empty());
+        assert!(e.settle_permissions("yolo").is_empty());
         // Chosen after that, "ask" stays, also when Desk starts again.
-        let mut chosen = e.list()[0].spec.clone();
-        chosen.permissions.mode = Ask;
-        e.update("bot-asks", chosen).unwrap();
+        choose_mode(&e, "bot-asks", Ask);
         let (e, _) = engine(tmp.path(), false);
+        assert!(e.settle_permissions("yolo").is_empty());
         assert_eq!(modes(&e), [Ask, Read, Yolo, Ask]);
-        assert!(e.take_full_access().is_empty());
+    }
+
+    #[test]
+    fn a_desk_that_asks_by_default_leaves_its_bots_asking() {
+        use PermissionMode::{Ask, Read, Yolo};
+        for perm_default in ["ask", "edits"] {
+            let tmp = tempfile::tempdir().unwrap();
+            bots_from_before(tmp.path());
+            let (e, _) = engine(tmp.path(), false);
+            assert!(e.settle_permissions(perm_default).is_empty(), "{perm_default}");
+            // The default may change later. By then "ask" may be a choice, so it stays.
+            let (e, _) = engine(tmp.path(), false);
+            assert!(e.settle_permissions("yolo").is_empty(), "{perm_default}");
+            assert_eq!(modes(&e), [Ask, Read, Yolo, Ask], "{perm_default}");
+        }
+    }
+
+    /// Claude without a person beside it: what needs a yes is refused, and the program still ends well.
+    struct AloneClaude(PathBuf);
+    impl BotRunner for AloneClaude {
+        fn run(&self, req: &RunRequest) -> Result<String, String> {
+            crate::routing_runtime::execute_with_progress(&self.0, req, &Default::default(), &|_| {}, |next, _, _| {
+                let (_, args) = cli_command(&next.bot).unwrap();
+                let mode = args.iter().position(|a| a == "--permission-mode").map(|at| args[at + 1].as_str());
+                let refused = if matches!(mode, Some("bypassPermissions" | "auto")) { serde_json::json!([]) } else {
+                    serde_json::json!([{ "tool_name": "WebSearch" }, { "tool_name": "mcp__desk__browser" }])
+                };
+                let mut meter = crate::run_meter::Meter::default();
+                meter.line(&serde_json::json!({ "type": "result", "subtype": "success", "is_error": false, "result": "My report.", "permission_denials": refused }).to_string());
+                crate::routing_runtime::Attempt { text: meter.text, denied: meter.denied, ..Default::default() }
+            })
+        }
+    }
+
+    /// 25 December 2026: Desk had full access by default, its bots were saved with "ask", and their runs were refused the
+    /// web search and the browser.
+    #[test]
+    fn a_bot_saved_with_ask_can_search_and_browse_in_every_kind_of_run() {
+        let tmp = tempfile::tempdir().unwrap();
+        bots_from_before(tmp.path());
+        let e = Automations::new(tmp.path(), Arc::new(AloneClaude(tmp.path().into())), Arc::new(|_, _| {}));
+        e.settle_permissions("yolo");
+        for trigger in ["manual", "schedule", "catch-up"] {
+            let run = e.run_blocking("bot-asks", trigger, true).unwrap();
+            assert_eq!((run.status, denied_of(&run.summary)), (RunStatus::Ok, None), "{trigger}: {}", run.summary);
+        }
+        // An "ask" chosen after that is what a run gets, and it does not say that all went well.
+        choose_mode(&e, "bot-asks", PermissionMode::Ask);
+        let run = e.run_blocking("bot-asks", "manual", true).unwrap();
+        assert_eq!(run.status, RunStatus::Failed, "{}", run.summary);
+        assert_eq!(denied_of(&run.summary).unwrap().split(", ").count(), 2, "{}", run.summary);
     }
 
     #[test]
@@ -3658,11 +3716,12 @@ mod tests {
         s.avatar = "bot-blob-blue".into();
         e.create(s).unwrap();
         let (e, _) = engine(tmp.path(), false);
+        assert!(e.settle_permissions("yolo").is_empty());
         assert_eq!(e.list()[0].spec.permissions.mode, PermissionMode::Ask);
-        assert!(e.take_full_access().is_empty());
         std::fs::write(tmp.path().join("automations.json"), "{ broken").unwrap();
         let (e, _) = engine(tmp.path(), false);
         assert!(e.init_error().is_some());
+        assert!(e.settle_permissions("yolo").is_empty());
         assert_eq!(std::fs::read_to_string(tmp.path().join("automations.json")).unwrap(), "{ broken");
     }
 

@@ -1,6 +1,7 @@
 import { isNaming } from "@/lib/naming";
 import { rememberChoice } from "@/lib/lastChoice";
 import { invoke } from "@tauri-apps/api/core";
+import { configureChat } from "@/lib/botThread";
 import type { PickedAttachment } from "@/lib/chatStore";
 import { attachFiles, preparePicked } from "@/lib/attachments";
 import { createElement, useEffect, useMemo, useRef, useState } from "react";
@@ -220,7 +221,7 @@ export function ChatPane({
         answer: (rid, allow, always) => void store.answer(id, rid, allow, always),
         answerQuestion: (rid, answers) => store.answerQuestion(id, rid, answers),
         configure: async (patch) => {
-          const done = await store.configure(id, patch);
+          const done = await configureChat(store, qc, id, patch).catch(() => false);
           const meta = store.get(id)?.meta;
           if (done && meta?.tile && !meta.mirror && !meta.tileAgent) rememberChoice(meta, patch);
           return done;
