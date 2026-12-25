@@ -1,4 +1,5 @@
 import type { Notice, NoticeAct, NoticeView } from "@desk2/protocol";
+import type { PermissionDetails } from "./chatModel";
 import { withMute } from "./notices";
 
 /** Sample data of the browser preview: what `inbox.rs` holds in the application. */
@@ -32,10 +33,29 @@ const NIGHT: Notice[] = [
   row({ id: "w5", chat: "crm-filters", kind: "finished", name: "Filtry zamówień", project: "/acme-crm", agent: "codex", text: "Wersja testowa: Jest gotowa do obejrzenia." }, 210),
 ].map((n) => ({ ...n, card: false }));
 
-/** `#/…?notices=all|two|short|back|night|none` picks what the preview shows. */
+const ASKED: Record<string, PermissionDetails> = {};
+/** A question of an agent, with what it says about each answer. Of the window "Done for today" (`ask`, `consent`). */
+const question = (id: string, chat: string, name: string, project: string, agent: string, minutes: number, text: string, options: [string, string][]) => {
+  ASKED[id] = { id, tool: "AskUserQuestion", summary: JSON.stringify({ questions: [{ question: text, header: "", options: options.map(([label, description]) => ({ label, description })) }] }) };
+  return row({ id, chat, kind: "question", name, project, agent, text, answers: options.map(([label]) => label) }, minutes);
+};
+const EVENING: Notice[] = [
+  question("e1", "course-pay", "Płatności w kursie", "/kurs-online", "codex", 32, "Raty od razu czy dopiero od 300 zł?", [["Od 300 zł (zalecane)", "Przy małych kwotach prowizja jest wyższa niż zysk."], ["Od razu", ""]]),
+  question("e2", "day-map", "Mapa z trasą dnia", "/mapa-tras", "gemini", 12, "Ile miejsc pokazać na mapie na początku?", [["Najważniejsze (zalecane)", "Wszystkie 64 naraz zasłaniają trasę."], ["Wszystkie", ""]]),
+];
+const CONSENT: Notice[] = [
+  ...EVENING,
+  row({ id: "e3", chat: "shop-fix", kind: "approval", name: "Poprawka koszyka", project: "/sklep-online", text: "Chce wysłać nową wersję na serwer testowy.", command: "npm run deploy -- --env test" }, 4),
+  question("e4", "shop-text", "Opisy w sklepie", "/sklep-online", "claude", 2, "Opublikować nowe opisy?", [["Opublikuj", "Klienci zobaczą je od razu."], ["Nie teraz", ""]]),
+];
+
+/** The whole request behind a notice of the preview. */
+export const noticeFixtureAsked = (n: Notice): PermissionDetails | null => ASKED[n.id] ?? { id: n.request, tool: n.kind === "question" ? "AskUserQuestion" : "Bash", summary: n.kind === "question" ? JSON.stringify({ questions: [{ question: n.text, options: n.answers }] }) : n.command };
+
+/** `#/…?notices=all|two|short|back|night|ask|consent|none` picks what the preview shows. */
 export function noticeFixture(hash = typeof window === "undefined" ? "" : window.location.hash): NoticeView {
   const which = new URLSearchParams(hash.split("?")[1] ?? "").get("notices") ?? "two";
-  const rows = which === "none" ? [] : which === "night" ? NIGHT : which === "all" || which === "back" ? ALL
+  const rows = which === "none" ? [] : which === "night" ? NIGHT : which === "ask" ? EVENING : which === "consent" ? CONSENT : which === "all" || which === "back" ? ALL
     : which === "short" ? [row({ id: "n10", chat: "talk:leave", kind: "short", name: "Plan urlopu w sierpniu", text: "Odpowiedź jest gotowa." }, 0)]
       : [ALL[0], ALL[4]];
   return { locked: false, rows, dots: rows.map((r) => r.chat), ...(which === "back" ? { back: [now - 7800, now] as [number, number] } : {}) };

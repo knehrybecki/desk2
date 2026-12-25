@@ -22,7 +22,7 @@ let root: Root;
 let notices: { [K in keyof Notices]: Notices[K] };
 const settings = vi.fn();
 const set = (view: NoticeView, over: Partial<Notices> = {}) => {
-  notices = { view, parts: partsOf(view), folded: new Set(), boxOpen: false, setBoxOpen: vi.fn(), act: vi.fn(), open: vi.fn(), answer: vi.fn(async () => {}), mute: vi.fn(), ...over };
+  notices = { view, parts: partsOf(view), folded: new Set(), boxOpen: false, setBoxOpen: vi.fn(), act: vi.fn(), open: vi.fn(), answer: vi.fn(async () => "sent" as const), asked: () => null, mute: vi.fn(), ...over };
   fake.now = notices;
 };
 const show = (node: React.ReactNode) => act(async () => root.render(node));
