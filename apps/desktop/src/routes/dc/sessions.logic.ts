@@ -1594,8 +1594,11 @@ export class Component extends DCLogic {
             empty: p.empty || !s.sessions.some((x) => x.projId === p.id),
             reopen: () => this.reopenProject(p.id),
             reopenText: this.reopenText(p),
-            newSession: () => {
-              if (this.props.actions && typeof this.props.actions.launch === 'function') {
+            newSessionTip: this.tr('Nowa sesja w {name}. Shift i kliknięcie: wybór czat albo terminal.', { name: p.name }),
+            newSession: (e) => {
+              if (typeof this.props.actions?.launchFrom === 'function') {
+                this.props.actions.launchFrom(p.path, 'claude', e.currentTarget, e.shiftKey);
+              } else if (this.props.actions && typeof this.props.actions.launch === 'function') {
                 this.props.actions.launch(p.path, 'claude');
               } else {
                 this.reopenProject(p.id);

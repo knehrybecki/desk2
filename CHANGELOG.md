@@ -6,6 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- "+" of a project in the work tree of Sessions asks whether the new session is a chat or a terminal (CLI). With "Remember the choice" it opens that one at once; Shift-click on "+" asks again.
 - "Done for today" on Start: one silence until an hour of the morning, 7:00 unless you choose another one between 5:00 and 9:00. The window shows which sessions work, which wait for you, and the limits of the accounts. Until that hour the phones, the notifications and sounds of the computer and the calls of agents and bots are silent. What sessions, bots and workflows finish, ask or stop at is collected on Start, and so are a disk that was unplugged, the messages of agents and those of the Guardian. A click opens the session or the workflow.
   - Only two things are said at once: all work has stopped and something waits, or the battery is down to 20% while work goes on. Work that has simply finished waits for the morning, a workflow too.
   - At the end, or when you press "I'm back", one notification says how many things wait and how many have finished. Nothing is made up for one by one. When the computer sleeps at that hour, the notification comes after it wakes up.

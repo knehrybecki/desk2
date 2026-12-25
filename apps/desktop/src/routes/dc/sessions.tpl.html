@@ -26,7 +26,7 @@
 <sc-if value="{{proj.groupName}}" hint-placeholder-val="{{false}}"><span class="se-flag cut">{{proj.groupName}}</span></sc-if>
 <span class="se-key" aria-hidden="true">{{proj.key}}</span>
 </button>
-<button class="icon-btn" title="Nowa sesja w {{proj.name}}" aria-label="Nowa sesja w {{proj.name}}" onClick="{{proj.newSession}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+<button class="icon-btn" title="{{proj.newSessionTip}}" aria-label="Nowa sesja w {{proj.name}}" onClick="{{proj.newSession}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
 </div>
 <sc-if value="{{proj.open}}" hint-placeholder-val="{{true}}">
 <sc-for list="{{proj.nodes}}" as="wt" hint-placeholder-count="2">
