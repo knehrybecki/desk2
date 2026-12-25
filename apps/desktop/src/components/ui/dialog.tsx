@@ -10,12 +10,15 @@ export function Dialog({
   className,
   label,
   style,
+  modal,
   children,
 }: {
   onClose: () => void;
   className?: string;
   label?: string;
   style?: React.CSSProperties;
+  /** What is under it is `inert`. */
+  modal?: boolean;
   children: React.ReactNode;
 }) {
   React.useEffect(() => {
@@ -32,6 +35,7 @@ export function Dialog({
         className={cn("dialog", className)}
         role="dialog"
         aria-label={label}
+        aria-modal={modal}
         style={style}
         onClick={(e) => e.stopPropagation()}
       >

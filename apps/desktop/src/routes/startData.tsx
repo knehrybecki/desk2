@@ -15,6 +15,7 @@ import { useChats } from "@/state/chats";
 import { useDesk } from "@/state/deskContext";
 import { useGestures } from "@/state/gestures";
 import { useBarButton } from "@/state/bar";
+import { useEvening } from "@/state/evening";
 import { useNotices } from "@/state/notices";
 import { useOnboardingStatus } from "@/state/onboarding";
 import { useResumeSession } from "@/state/resume";
@@ -34,6 +35,7 @@ export function NativeStartView() {
   const desk = useDesk();
   const gestures = useGestures();
   const bar = useBarButton();
+  const evening = useEvening();
   const toast = useToast();
   const tr = useTr();
   const qc = useQueryClient();
@@ -179,6 +181,8 @@ export function NativeStartView() {
       features={features}
       onEnableAllFeatures={enableAllFeatures}
       bar={bar}
+      evening={evening}
+      onError={toast}
       onNewProject={() => desk.setNewProjectOpen(true)}
       snapshot={snapshot}
       work={work}

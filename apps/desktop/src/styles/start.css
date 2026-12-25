@@ -35,6 +35,48 @@
 .desk-landing .st-top .st-b { background: var(--s1); color: var(--fg-muted); white-space: nowrap; }
 .desk-landing .st-top .st-b:hover { background: var(--s2); color: var(--fg); }
 
+.desk-landing .st-top .st-b.is-end { background: var(--s2); color: var(--fg); }
+.desk-landing .st-top .st-b.is-end:hover { background: var(--s3); }
+
+/* "Done for today": the window over Start, and the field of the silence */
+.kd-moon { width: 40px; height: 40px; flex: none; border-radius: 20px; display: inline-flex; align-items: center; justify-content: center; background: var(--s3); }
+.scrim:has(> .kd-window) { align-items: center; padding: 16px; }
+.dialog.kd-window {
+  --s0: var(--elevated); --s1: color-mix(in srgb, var(--fg) 4%, var(--elevated)); --s2: color-mix(in srgb, var(--fg) 6%, var(--elevated-2)); --s3: color-mix(in srgb, var(--fg) 14%, var(--elevated-2));
+  display: flex; flex-direction: column; width: 640px; max-width: 100%; max-height: 100%; padding: 0; gap: 0; overflow: hidden; font-size: 14px; line-height: 20px; color: var(--fg); text-align: left;
+}
+.kd-window > header { display: flex; align-items: flex-start; gap: 12px; padding: 24px 24px 16px; }
+.kd-hour { display: inline-flex; align-items: center; gap: 8px; color: var(--fg-muted); white-space: nowrap; }
+.kd-hour select { min-height: 32px; padding: 4px 8px; border: 0; border-radius: 8px; background: var(--s3); color: var(--fg); font: 600 14px/20px var(--font-sans); }
+.kd-window :is(select, input):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.kd-x { width: 32px; height: 32px; flex: none; display: inline-flex; align-items: center; justify-content: center; border-radius: 8px; color: var(--fg-muted); }
+.kd-x:hover { background: var(--s3); color: var(--fg); }
+.kd-body { flex: 1; min-height: 0; overflow: auto; padding: 0 24px 24px; display: grid; gap: 24px; grid-template-columns: minmax(0, 1fr); align-content: start; }
+.kd-window > footer { display: flex; align-items: center; gap: 16px; padding: 16px 24px; background: var(--s1); }
+.kd-window > footer .st-acts { flex-wrap: nowrap; }
+.kd-window > footer .st-b { white-space: nowrap; }
+.kd-failed { overflow-wrap: anywhere; }
+.kd-plan { list-style: none; margin: 0; padding: 4px 0 0; }
+.kd-plan li { display: flex; align-items: center; gap: 12px; min-height: 48px; }
+.kd-state { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; color: var(--fg-muted); }
+.kd-state::before { content: ""; width: 8px; height: 8px; border-radius: 4px; background: var(--emerald); }
+.kd-state.is-wait { color: var(--fg); }
+.kd-state.is-wait::before { background: var(--amber); }
+.desk-landing .kd-none { padding-top: 16px; color: var(--fg-muted); }
+.kd-info { display: grid; gap: 8px; }
+.kd-line { display: flex; gap: 12px; color: var(--fg-muted); }
+.kd-line svg { flex: none; margin-top: 2px; }
+.kd-line.is-ok { color: var(--fg); }
+.kd-line.is-ok svg { color: var(--emerald); }
+.kd-warn { background: color-mix(in srgb, var(--amber) 12%, var(--elevated)); border-radius: 16px; padding: 16px; display: grid; gap: 8px; }
+.kd-warn h2 svg { color: var(--amber); }
+.kd-switch { display: flex; align-items: center; gap: 16px; min-height: 48px; font-weight: 600; }
+.kd-switch small { display: block; font-size: 12px; line-height: 16px; font-weight: 400; color: var(--fg-muted); }
+.kd-switch input { appearance: none; flex: none; width: 40px; height: 24px; margin: 0; border-radius: 12px; background: var(--fg-muted); position: relative; }
+.kd-switch input::after { content: ""; position: absolute; left: 4px; top: 4px; width: 16px; height: 16px; border-radius: 8px; background: var(--elevated); transition: left .12s; }
+.kd-switch input:checked { background: var(--emerald); }
+.kd-switch input:checked::after { left: 20px; }
+
 /* The mark of a state: a shape with a sign, always beside its word */
 .st-i { width: 20px; height: 20px; flex: none; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; background: var(--c); color: var(--s0); font-size: 14px; line-height: 20px; font-weight: 700; }
 .st-i.is-wait { --c: var(--amber); }

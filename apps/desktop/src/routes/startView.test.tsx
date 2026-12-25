@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Bot, BotRun, HistorySession, NoticeView } from "@desk2/protocol";
+import type { Bot, BotRun, EveningView, HistorySession, NoticeView } from "@desk2/protocol";
 import { translate, type MessageKey } from "@/i18n";
 import { noticeFixture } from "@/lib/noticeFixture";
 import { partsOf } from "@/lib/notices";
@@ -103,6 +103,71 @@ describe("what waits on Start", () => {
     expect(fake.go).toHaveBeenCalled();
     await show({ snapshot: usage(1) });
     expect(host.querySelector(".st-item")).toBeNull();
+  });
+});
+
+describe("done for today", () => {
+  const at = (hour: number) => Math.floor(new Date(2027, 0, 11, hour).getTime() / 1000);
+  const evening = (over: Partial<EveningView> = {}, start = vi.fn(async () => {})) =>
+    ({ view: { night: null, battery: { percent: 64, charging: true }, lid: false, phone: true, ...over }, start, end: vi.fn(async () => {}) });
+  const works: WorkRow = { slug: "s1", agent: "claude", title: "Poprawka koszyka", place: "sklep-online", since: 1, helper: false, helpers: 0 };
+  const plan = () => [...host.querySelectorAll(".kd-plan li")].map((li) => [li.querySelector(".st-name")!.textContent, li.querySelector(".kd-state")!.textContent]);
+  const go = () => act(async () => host.querySelector<HTMLButtonElement>(".kd-window footer .is-main")!.click());
+
+  it("shows who works and who waits, and is silent until seven unless told otherwise", async () => {
+    set(noticeFixture("#/?notices=all"));
+    const e = evening();
+    const bots = [{ id: "b", name: "Nocne testy" } as Bot, { id: "c", name: "Poczta" } as Bot];
+    const runs = [{ id: "r", botId: "b", status: "running", startedMs: Date.now(), summary: "" } as BotRun];
+    await show({ evening: e, work: [works], snapshot: data({ bots, runs }) });
+    await click("Kończę na dziś");
+    expect(host.querySelector(".scr")!.hasAttribute("inert")).toBe(true);
+    expect(plan()).toEqual([["Poprawka koszyka", "pracuje"], ["Kolejka webhooków", "czeka na zgodę"], ["Koszyk na telefonie", "czeka na odpowiedź"], ["Nocne testy", "pracuje"]]);
+    const text = host.querySelector(".kd-window")!.textContent!;
+    expect(text).toContain("Bez odpowiedzi 2 sesje poczekają do rana.");
+    expect(text).toContain("Mac nie zaśnie, dopóki trwa praca i klapa jest otwarta.");
+    expect(text).not.toMatch(/stron|zalecane|Pracuj też/);
+    const select = host.querySelector<HTMLSelectElement>(".kd-hour select")!;
+    expect([select.value, [...select.options].map((o) => o.text)]).toEqual(["7", ["5:00", "6:00", "7:00", "8:00", "9:00"]]);
+    await go();
+    expect(e.start).toHaveBeenCalledWith(7, false);
+    expect(host.querySelector(".kd-window")).toBeNull();
+  });
+  it("says plainly that nothing is going on", async () => {
+    set(noticeFixture("#/?notices=none"));
+    await show({ evening: evening({ phone: false }) });
+    await click("Kończę na dziś");
+    const text = host.querySelector(".kd-window")!.textContent!;
+    for (const line of ["Nic nie jest w toku.", "Mac może zasnąć, bo nikt nie pracuje.", "Włączy się sama cisza.", "Mac milczy do rana."]) expect(text).toContain(line);
+    expect(text).not.toMatch(/Telefon|Limity/);
+  });
+  it("on battery offers work with the lid closed, off at first, and stays open when it could not begin", async () => {
+    set(noticeFixture("#/?notices=none"));
+    const start = vi.fn(async () => { throw "Nie włączam: bateria 14%"; });
+    await show({ evening: evening({ battery: { percent: 64, charging: false } }, start as never), work: [works] });
+    await click("Kończę na dziś");
+    const lid = host.querySelector<HTMLInputElement>("[role=switch]")!;
+    expect([lid.checked, host.querySelector(".kd-warn h2")!.textContent]).toEqual([false, "Mac działa na baterii: 64%"]);
+    await act(async () => lid.click());
+    await go();
+    expect(start).toHaveBeenCalledWith(7, true);
+    expect(host.querySelector("[role=alert]")!.textContent).toBe("Nie włączam: bateria 14%");
+  });
+  it("in the silence gathers what has come in one field, until the owner is back", async () => {
+    set(noticeFixture("#/?notices=all"));
+    const e = evening({ night: { since: at(1), until: at(6) } });
+    await show({ evening: e, work: [works] });
+    expect(host.querySelector("h1")!.textContent).toBe("Cisza do 6:00");
+    expect(host.querySelector(".st-top")!.textContent).toContain("1 sesja pracuje. Telefon i Mac milczą.");
+    expect(names(".st-hero")).toEqual([`Zebrane na rano: ${fake.now.parts.finished.length} gotowych prac`]);
+    expect(host.querySelector(".st-hero")!.textContent).toContain("Do decyzji: 3. Stanęło: 1.");
+    expect(host.querySelector(".st-item")).toBeNull();
+    expect(button("Kończę na dziś")).toBeUndefined();
+    await click("Zmień godzinę");
+    expect(host.querySelector<HTMLSelectElement>(".kd-hour select")!.value).toBe("6");
+    await click("Anuluj");
+    await click("Wracam");
+    expect(e.end).toHaveBeenCalledTimes(1);
   });
 });
 

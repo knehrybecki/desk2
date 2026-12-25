@@ -102,4 +102,5 @@ export function openChat(chat: string, showSession: (slug: string) => void) {
   } else if (kind === "flow") go("workflow");
   // What an update did to many conversations: the list of them.
   else if (kind === "update") go("sesje");
+  else if (kind === "evening") go("start");
 }

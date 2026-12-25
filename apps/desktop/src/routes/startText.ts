@@ -53,5 +53,13 @@ export function summary(work: number, stopped: number, finished: number, tr: Tr)
   return parts.length ? `${parts.join(", ")}.` : tr("Nic teraz nie pracuje. Gdy agent będzie Cię potrzebował, zobaczysz to tutaj.");
 }
 
+/** "Zebrane na rano: 5 gotowych prac". */
+export function collected(finished: number, tr: Tr): string {
+  const what = finished ? count(finished, [tr("{n} gotowa praca"), tr("{n} gotowe prace"), tr("{n} gotowych prac")]) : tr("nic");
+  return fill(tr("Zebrane na rano: {what}"), { what });
+}
+export const waitTill = (n: number, tr: Tr) =>
+  count(n, [tr("Bez odpowiedzi {n} sesja poczeka do rana."), tr("Bez odpowiedzi {n} sesje poczekają do rana."), tr("Bez odpowiedzi {n} sesji poczeka do rana.")]);
+
 /** The name goes before the line, the way one calls a person. */
 export const called = (name: string | undefined, line: string) => (name?.trim() ? `${name.trim()}, ${line}` : line[0].toUpperCase() + line.slice(1));

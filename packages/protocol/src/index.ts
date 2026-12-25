@@ -438,6 +438,18 @@ export interface CoffeeStatus {
   stoppedBecause: string | null;
 }
 
+/** "Done for today" (`evening.rs`). Times in Unix seconds. */
+export interface EveningView {
+  /** The silence that is on now. */
+  night: { since: number; until: number } | null;
+  /** `null`: this computer has none. */
+  battery: { percent: number; charging: boolean } | null;
+  /** Work goes on also with the lid closed. */
+  lid: boolean;
+  /** At least one phone is told of things. */
+  phone: boolean;
+}
+
 export interface UsageWindow {
   label: string;
   usedPercent: number;

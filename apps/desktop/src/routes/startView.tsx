@@ -1,6 +1,6 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { AudioLines, Check, MessageSquare, Play, Plus, X } from "lucide-react";
+import { AudioLines, Check, MessageSquare, Moon, Play, Plus, X } from "lucide-react";
 import type { HistorySession, Notice } from "@desk2/protocol";
 import { useNotices } from "@/state/notices";
 import { Face, useCutText, useNoticeButtons, useSettled, type NoticeButton } from "@/components/notices/parts";
@@ -12,7 +12,9 @@ import { SCREEN_ROUTE, type Screen } from "@/lib/nav";
 import { nameOf, placeOf } from "@/lib/notices";
 import { ONBOARDING_ROUTE, type OnboardingStep } from "@/lib/onboarding";
 import { agentName } from "@/lib/projectView";
+import type { Evening } from "@/state/evening";
 import { useT } from "@/state/prefs";
+import { EveningHero, EveningWindow } from "./startEvening";
 import { StartFunctions, type StartFeatureToggle } from "./startFunctions";
 import { botsToday, buildStartSnapshot, emptyStartInput, LOW, type Limit, type StartSnapshot, type WorkRow } from "./startModel";
 import { agoText, called, clock, durationText, fill, headline, summary, whenText, type Tr } from "./startText";
@@ -317,6 +319,9 @@ export interface StartContentProps {
   features?: StartFeatureToggle[];
   onEnableAllFeatures?: () => void;
   bar?: { keys: string; open: () => void };
+  /** "Done for today". */
+  evening?: Evening;
+  onError?: (text: string) => void;
   snapshot?: StartSnapshot;
   work?: WorkRow[];
   recent?: HistorySession[];
@@ -329,7 +334,7 @@ export interface StartContentProps {
 }
 
 /** Start: the one thing to decide first, then the rest of what waits, who works, and beside it limits, bots and what has finished. */
-export function NativeStartContent({ onNewProject, ownerName, keys, features = [], onEnableAllFeatures, bar, snapshot = emptySnapshot, work = [], recent = [], steps, loading = false, failed = {}, refresh, openProject, resume }: StartContentProps) {
+export function NativeStartContent({ onNewProject, ownerName, keys, features = [], onEnableAllFeatures, bar, evening, onError = () => {}, snapshot = emptySnapshot, work = [], recent = [], steps, loading = false, failed = {}, refresh, openProject, resume }: StartContentProps) {
   const t = useT();
   const tr = useTr();
   const navigate = useNavigate();
@@ -339,6 +344,7 @@ export function NativeStartContent({ onNewProject, ownerName, keys, features = [
   const [allTasks, setAllTasks] = useState(false);
   const [functions, setFunctions] = useState(false);
   const functionsId = useId();
+  const [ending, setEnding] = useState(false);
   useEffect(() => {
     const id = window.setInterval(() => setNow(Date.now()), 20_000);
     return () => window.clearInterval(id);
@@ -354,16 +360,28 @@ export function NativeStartContent({ onNewProject, ownerName, keys, features = [
   const quiet = !queue.length && !work.length;
   const tasks = allTasks ? snapshot.tasks : snapshot.tasks.slice(0, TASKS);
   const hint = (text: string, combo: string) => (combo ? `${text} (${combo})` : text);
+  const night = evening?.view.night;
+  const silent = evening?.view.phone ? tr("Telefon i Mac milczą.") : tr("Mac milczy.");
+  const title = () => {
+    if (night) return fill(tr("Cisza do {time}"), { time: clock(night.until * 1000) });
+    return first ? startGreeting(t, ownerName) : called(ownerName, line ?? (work.length ? tr("nic na Ciebie nie czeka, agenci pracują") : tr("nic na Ciebie nie czeka")));
+  };
+  const under = () => {
+    if (night) return `${work.length ? summary(work.length, 0, 0, tr) : tr("Nikt nie pracuje.")} ${silent}`;
+    return first ? t(loading ? "data.loading" : "native.summary") : summary(work.length, waits.length ? stopped.length : 0, parts.finished.length, tr);
+  };
 
   return (
-    <div className="scr desk-landing">
+    <>
+    <div className="scr desk-landing" inert={ending}>
       <div className="st-page">
         <header className="st-top">
           <div>
-            <h1>{first ? startGreeting(t, ownerName) : called(ownerName, line ?? (work.length ? tr("nic na Ciebie nie czeka, agenci pracują") : tr("nic na Ciebie nie czeka")))}</h1>
-            <p className="st-dim" aria-live="polite">{first ? t(loading ? "data.loading" : "native.summary") : summary(work.length, waits.length ? stopped.length : 0, parts.finished.length, tr)}</p>
+            <h1>{title()}</h1>
+            <p className="st-dim" aria-live="polite">{under()}</p>
           </div>
           <div className="st-acts">
+            {evening && !night && !first && <button type="button" className="st-b is-end" onClick={() => setEnding(true)}><Moon size={14} aria-hidden="true" /><span>{tr("Kończę na dziś")}</span></button>}
             {!first && <button type="button" className="st-b" title={hint(t("start.newProject"), displayCombo("newProject", keys))} onClick={onNewProject}><Plus size={14} aria-hidden="true" /><span>{t("start.newProject")}</span></button>}
             <button type="button" className="st-b" title={hint(t("start.chat"), displayCombo("chat", keys))} onClick={() => go("rozmowa")}><MessageSquare size={14} aria-hidden="true" /><span>{t("start.chat")}</span></button>
             {bar && <button type="button" className="st-b" title={hint(t("start.barHint"), bar.keys)} onClick={bar.open}><AudioLines size={14} aria-hidden="true" /><span>{t("nav.bar")}</span></button>}
@@ -371,9 +389,10 @@ export function NativeStartContent({ onNewProject, ownerName, keys, features = [
         </header>
 
         <main className="st-col">
-          {(queue.length > 0 || spent.length > 0) && <Queue list={queue} empty={spent} now={now} onAccounts={() => go("konta")} />}
-          {first && !loading && <First steps={steps} onNew={onNewProject} onChat={() => go("rozmowa")} onSteps={() => void navigate({ to: ONBOARDING_ROUTE })} />}
-          {quiet && recent.length > 0 && resume && <Recent list={recent} now={now} resume={resume} onChat={() => go("rozmowa")} onAll={() => go("sesje")} />}
+          {evening && night && <EveningHero evening={evening} waits={waits.length} stopped={stopped.length} finished={parts.finished.length} works={work.length > 0} onHour={() => setEnding(true)} onFailed={onError} />}
+          {!night && (queue.length > 0 || spent.length > 0) && <Queue list={queue} empty={spent} now={now} onAccounts={() => go("konta")} />}
+          {first && !night && !loading && <First steps={steps} onNew={onNewProject} onChat={() => go("rozmowa")} onSteps={() => void navigate({ to: ONBOARDING_ROUTE })} />}
+          {quiet && !night && recent.length > 0 && resume && <Recent list={recent} now={now} resume={resume} onChat={() => go("rozmowa")} onAll={() => go("sesje")} />}
           {work.length > 0 && <Work rows={work} now={now} open={open} onAll={() => go("sesje")} />}
           {(tasks.length > 0 || failed.tasks) && (
             <section aria-label={t("start.tasks")}>
@@ -407,5 +426,7 @@ export function NativeStartContent({ onNewProject, ownerName, keys, features = [
         {functions && <StartFunctions id={functionsId} features={features} onEnableAll={onEnableAllFeatures} />}
       </div>
     </div>
+    {evening && ending && <EveningWindow evening={evening} work={work} waits={waits} snapshot={snapshot} onClose={() => setEnding(false)} />}
+    </>
   );
 }

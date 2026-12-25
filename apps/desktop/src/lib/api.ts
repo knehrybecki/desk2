@@ -80,6 +80,7 @@ import {
 } from "./callFixture";
 import { FLOW_DRAFT_EVENT, FLOW_PLAN_EVENT, FLOW_RUN_EVENT, WORKFLOW_BUS_EVENT, WORKFLOW_STATUS_EVENT, type FlowDraftEvent, type FlowRun, type FlowView } from "@desk2/protocol";
 import { flowFixture } from "./flowFixture";
+import { eveningFixture } from "./eveningFixture";
 import { ARTIFACT_EVENT, type Artifact, type ArtifactEvent, type ArtifactVerdict } from "@desk2/protocol";
 import { artifactFixture } from "./artifactFixture";
 import type {
@@ -133,6 +134,7 @@ import type {
   ClaudeImportSummary,
   CoffeeLevel,
   CoffeeStatus,
+  EveningView,
   ContextReport,
   Conversation,
   GithubRepo,
@@ -1297,6 +1299,11 @@ export const api = {
     isTauriRuntime()
       ? invoke<CoffeeStatus>("coffee_uninstall")
       : { level: "off", helperInstalled: false, sleepDisabled: false, stoppedBecause: null },
+  eveningView: async (): Promise<EveningView> => (isTauriRuntime() ? invoke<EveningView>("evening_view") : eveningFixture()),
+  /** Silence until this hour, or another hour for the one that is on. */
+  eveningStart: async (hour: number, lid: boolean): Promise<EveningView> =>
+    isTauriRuntime() ? invoke<EveningView>("evening_start", { hour, lid }) : eveningFixture({ hour, lid }),
+  eveningEnd: async (): Promise<EveningView> => (isTauriRuntime() ? invoke<EveningView>("evening_end") : eveningFixture("end")),
   lockDesk: async (): Promise<void> => {
     if (isTauriRuntime()) await invoke("lock_desk");
   },
