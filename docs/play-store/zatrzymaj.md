@@ -29,4 +29,4 @@ Stan: makieta przyjęta 24.12.2026, zbudowane na `feat/desk2-play-ready`.
 
 - Po odblokowaniu powiadomień w ustawieniach Androida usługa wraca dopiero po otwarciu Deska.
 - Po „Zatrzymaj” na systemowej liście aplikacja może wrócić wcześniej przez restart telefonu, aktualizację lub ustawiony budzik.
-- Zużycie baterii przy włączonych powiadomieniach się nie zmienia. O tym jest część „Bateria” w `plan-budowy.md`.
+- „Zatrzymaj” nie zmienia zużycia baterii przy włączonych powiadomieniach. To załatwia osobna zmiana, opisana w części „Bateria” w `plan-budowy.md`.

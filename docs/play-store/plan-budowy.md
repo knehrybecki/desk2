@@ -6,7 +6,7 @@ Stan: 24.12.2026. Właściciel przyjął makietę „Telefon: przykład, prywatn
 
 1. **Wdrożenie serwera** ze zgłoszeniami: [push-server/README.md](../../push-server/README.md). Do tego czasu zgłoszenie kończy się błędem.
 2. **Strony z polityką prywatności** pod adresami z `src/privacyPolicy.ts`, z uzupełnionymi danymi administratora.
-3. **Usługa w tle:** czy zrobić punkt 1 z części „Bateria”. Zalecam tak; wymaga małej makiety powiadomienia.
+3. **Bateria:** próba na prawdziwym telefonie z części „Bateria”, a po niej decyzja, czy przejść na powiadomienia przez Google (FCM).
 
 Skrypt wydania dla Google Play sprawdza punkty 1 i 2 i bez nich nie zbuduje pliku.
 
@@ -102,27 +102,60 @@ Najpierw musi działać serwer, dopiero potem wydanie. Inaczej każde zgłoszeni
 | Zmiana ekranu podłączy przykład do prawdziwego kodu | test importów i test bez wywołań |
 | W zgłoszeniu znajdzie się hasło lub kod z odpowiedzi | pełny podgląd, wyłącznik treści, usuwanie po 90 dniach |
 | Fałszywe zgłoszenia zapchają serwer | limit na adres, mały rozmiar |
-| Usługa w tle nadal może zostać odrzucona | część „Bateria”, punkt 1, i film |
+| Usługa w tle nadal może zostać odrzucona | „Zatrzymaj” w powiadomieniu i film; w razie odrzucenia FCM, część „Bateria” |
 
 ## Bateria: stałe połączenie w tle
 
-Tylko opis, bez zmian w kodzie.
+**Do 2.0.11 włącznie** usługa trzymała blokadę `WAKE_LOCK` bez przerwy, czyli 24 godziny na dobę, gdy powiadomienia były włączone i komputer odpowiadał. Google uznaje za nadmierne [2 godziny na dobę](https://developer.android.com/google/play/vitals/excessive-wakelock). Samo połączenie wysyła też co 5 sekund znak życia w obie strony, więc radio nie odpoczywało. Tego odstępu nie da się wydłużyć ustawieniem biblioteki iroh.
 
-**Dziś.** Gdy powiadomienia są włączone i komputer odpowiada, usługa trzyma blokadę `WAKE_LOCK` bez przerwy (`NoticeLoop.kt`, `run`). Dzięki temu powiadomienie przychodzi od razu. Blokada puszcza przy wyłączonych powiadomieniach i po około 10 minutach bez komputera. Google uznaje za nadmierne [2 godziny na dobę](https://developer.android.com/google/play/vitals/excessive-wakelock), a Desk zbliża się do 24.
+**Od następnego wydania** są trzy zmiany (`NoticeLoop.kt`, zasady w [remote-delivery.md](../remote-delivery.md#android)):
 
-| Zmiana | Bateria | Powiadomienia | Ryzyko odrzucenia |
+1. Blokada trwa tylko tyle, ile wysłanie pytania i obsługa odpowiedzi, i zawsze ma limit czasu.
+2. Gdy na komputerze nic się nie dzieje, telefon rozłącza się i pyta co 10 minut.
+3. Do wyłączonego komputera telefon dzwoni coraz rzadziej, a bez sieci wcale.
+
+**Pomiar w emulatorze** (25.12.2026, Android w głębokim uśpieniu Doze, ekran zgaszony, przed = wydana 2.0.11):
+
+| Stan | Blokada na dobę, przed | Blokada na dobę, po | Ruch przed → po |
 | --- | --- | --- | --- |
-| 1. Usługa kończy się przy wyłączonych powiadomieniach, a stałe powiadomienie ma „Zatrzymaj” | bez zmian, gdy powiadomienia są włączone | bez zmian | **wyraźnie mniejsze:** użytkownik może ją zatrzymać i nie działa bez potrzeby |
-| 2. Blokada tylko wtedy, gdy agent pracuje lub coś czeka; poza tym budzik co 15 minut | dużo lepiej przy bezczynnym komputerze; przy pracy ponad 2 godziny dziennie próg nadal przekroczony | w czasie pracy od razu; po ciszy pierwsze do około 15 minut później | trochę mniejsze |
-| 3. Budzik zawsze, bez stałej blokady | około 8 minut na dobę przy 96 pobudkach po 5 sekund | wszystkie do około 15 minut później | trochę mniejsze |
-| 4. Powiadomienia przez Google (FCM) zamiast stałego połączenia | najlepiej, bez blokady i bez usługi | zwykle od razu | **najmniejsze:** znika deklaracja usługi w tle |
+| Agent pracuje | 24 h | **0,6 h** | bez zmian: około 3600 pakietów na godzinę, co 5 s |
+| Komputer bezczynny | 24 h | **0,23 h** (jedna wizyta w 11 minut, 6 s) | co 5 s → tylko podczas wizyty, około 6 razy na godzinę |
+| Komputer wyłączony | bez przerwy w zmierzonych pierwszych 6 minutach | **około 0,5 h** | seria prób na początku, potem 2 próby po 30 s na godzinę |
+| Brak sieci | 24 h | **0** | bez ruchu |
 
-Ważne ograniczenia:
+Wartości na dobę są przeliczone z prób trwających od 1 do 11 minut. Przy wyłączonym komputerze zmierzone jest pierwsze 6 minut (110 s blokady zamiast 361 s) i długość jednej próby, a reszta doby wynika z odstępów między próbami.
 
-- W sesjach terminala Desk czeka na zgodę **55 sekund** (`apps/desktop/src-tauri/src/hooks.rs:70`), potem pytanie zostaje w terminalu. Zmiana 3 sprawiłaby, że większość takich zgód przyjdzie za późno. Dlatego jej nie polecam.
-- Budzik w uśpionym telefonie działa [najczęściej co 9 minut](https://developer.android.com/training/monitoring-device-state/doze-standby), a 15 minut to czas orientacyjny. Rzeczywiste opóźnienie trzeba zmierzyć na telefonie.
-- Zmiana 4 wymaga projektu Firebase i rozbudowy serwera, dodaje Google jako odbiorcę danych i zmienia politykę prywatności.
+**Jak szybko przychodzą powiadomienia w Doze:** gdy agent pracuje, od razu, tak samo jak w 2.0.11. Z 22 prób 19 przyszło w mniej niż 0,3 s, a trzy po 2,0, 3,8 i 5,7 s, gdy komputer z emulatorem był bardzo obciążony. Na zgodę w terminalu jest 55 s. Powiadomienie, które przyszło w czasie odpoczynku, pokazało się 5 s po włączeniu ekranu.
 
-**Czy to pomoże w przyjęciu aplikacji?** Samo zużycie baterii nie jest powodem odrzucenia. Grozi słabszą widocznością w sklepie, gdy próg przekroczy ponad 5% sesji w 28 dni. O przyjęciu decyduje raczej [zasada usług w tle](https://support.google.com/googleplay/android-developer/answer/16559646?hl=en): użytkownik musi móc ją zatrzymać, a ona ma działać tylko tak długo, jak trzeba.
+**Czego emulator nie pokaże.** Jego procesor nigdy naprawdę nie zasypia. Nie wiadomo więc, ile procent baterii to oszczędza ani czy każdy telefon obudzi się od przychodzącego pakietu. Na wypadek, gdyby się nie obudził, są dwa zabezpieczenia: budzik kontrolny co 10 minut i okres bez snu po przespanym powiadomieniu.
 
-**Zalecenie:** zmiana 1 przed testem zamkniętym, zmiana 2 po pomiarze na telefonie. Zmianę 4 rozważyć, jeśli Google odrzuci usługę.
+**Co się pogarsza:**
+
+- Po dłuższej ciszy pierwsze powiadomienie może przyjść około 10 minut później, chyba że wcześniej włączysz ekran. Android może opóźnić taki [budzik](https://developer.android.com/training/monitoring-device-state/doze-standby) jeszcze o 7–8 minut.
+- W czasie odpoczynku Desk pokazuje telefon jako niepołączony. Jeśli agent w terminalu właśnie wtedy zacznie pracę i poprosi o zgodę, pytanie zostaje w terminalu. Dotyczy to tylko pracy, która ruszyła sama, gdy nie było Cię przy komputerze od 10 minut.
+- W czasie pracy agenta połączenie zostaje otwarte, więc radio nadal pracuje co 5 sekund.
+
+### Próba na prawdziwym telefonie (niewykonana)
+
+Potrzebne są nowa aplikacja i nowy Desk na Macu.
+
+1. Naładuj telefon, odłącz go i zostaw na noc ze zgaszonym ekranem. Na komputerze nic nie uruchamiaj.
+2. Rano sprawdź: Ustawienia → Bateria → Desk. Zapisz procent i czas działania w tle.
+3. W dzień uruchom w Desku zadanie na kilka minut, zgaś ekran telefonu i odejdź od niego. Sprawdź, po ilu sekundach od końca pracy przyszło powiadomienie. Powtórz 5 razy, także po godzinie leżenia telefonu.
+4. Uruchom w terminalu agenta, który poprosi o zgodę. Masz 55 sekund na odpowiedź z telefonu.
+5. Wyłącz komputer na godzinę i włącz go ponownie. Powiadomienia mają wrócić same najpóźniej po około 30 minutach albo od razu po włączeniu ekranu.
+
+Jeśli w punkcie 3 powiadomienia przychodzą późno, ten telefon nie budzi się od pakietu i potrzebne jest FCM.
+
+### Propozycja: powiadomienia przez Google (FCM)
+
+Nic z tego nie jest zrobione. Decyzja należy do właściciela.
+
+- **Co by dało:** usługa w tle, blokada i stałe połączenie znikają zupełnie: 0 h blokady zamiast 0,2–0,6 h i 0 własnych pakietów zamiast około 3600 na godzinę podczas pracy agenta. Powiadomienie budzi telefon także po dłuższej ciszy, zwykle w kilka sekund, a nie po 10–18 minutach. Znika też deklaracja usługi, która jest największym ryzykiem odrzucenia w sklepie.
+- **Co musi zrobić właściciel:** założyć projekt Firebase, dodać w nim aplikację `app.desk2.mobile`, wgrać klucz konta usługi do sekretów Cloudflare i zaakceptować zmianę polityki prywatności oraz formularza danych. Google staje się odbiorcą adresu telefonu i rodzaju zdarzenia.
+- **Co z `push-server/`:** obok `apple.js` dochodzi podobny moduł dla Google. Rejestracja, klucze, limity i ogólne teksty zostają te same. W aplikacji potrzebna jest biblioteka Firebase i przekazywanie adresu telefonu jak na iPhonie.
+- **Ograniczenie:** telefony bez usług Google nadal potrzebują obecnej drogi.
+
+**Zalecenie:** najpierw próba na prawdziwym telefonie. FCM rozważyć, gdy powiadomienia przychodzą za późno, zużycie nadal przeszkadza albo Google odrzuci usługę.
+
+**Czy to pomoże w przyjęciu aplikacji?** Samo zużycie baterii nie jest powodem odrzucenia. Grozi słabszą widocznością w sklepie, gdy próg przekroczy ponad 5% sesji w 28 dni. O przyjęciu decyduje raczej [zasada usług w tle](https://support.google.com/googleplay/android-developer/answer/16559646?hl=en): użytkownik musi móc ją zatrzymać, a ona ma działać tylko tak długo, jak trzeba. „Zatrzymaj” w powiadomieniu już jest.
