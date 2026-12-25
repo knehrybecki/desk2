@@ -334,6 +334,10 @@ export const en: Record<MessageKey, string> = {
   "np.gh": "Or clone from GitHub (gh)",
   "np.agent": "Agent",
   "np.create": "Create and open a session",
+  "np.clone": "Clone and open a session",
+  "np.openExisting": "Open the existing one",
+  "np.exists": "This folder already exists. Open it or change the name.",
+  "np.existsClone": "This folder already exists. Open it, or change the name to clone {repo} beside it.",
   "np.autostart": "Start with the app",
 
   // --- run targets dialog (⌘U) ---

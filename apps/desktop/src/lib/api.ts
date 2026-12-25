@@ -1215,6 +1215,9 @@ export const api = {
     isTauriRuntime()
       ? invoke<GithubRepo[]>("github_repos")
       : ["acme-crm", "shop-frontend", "desk"].map((name): GithubRepo => ({ fullName: `adam/${name}`, description: null, private: true })),
+  /** The path of `parent/name` when that folder already exists. */
+  existingProject: async (parent: string, name: string): Promise<string | null> =>
+    isTauriRuntime() ? invoke<string | null>("existing_project", { parent, name }) : null,
   cloneProject: async (parent: string, name: string, repo: string): Promise<string> =>
     invoke<string>("clone_project", { parent, name, repo }),
   killSession: async (slug: string): Promise<void> => {

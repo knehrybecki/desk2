@@ -334,6 +334,10 @@ export const pl = {
   "np.gh": "Albo sklonuj z GitHuba (gh)",
   "np.agent": "Agent",
   "np.create": "Utwórz i otwórz sesję",
+  "np.clone": "Sklonuj i otwórz sesję",
+  "np.openExisting": "Otwórz istniejący",
+  "np.exists": "Ten folder już istnieje. Otwórz go albo zmień nazwę.",
+  "np.existsClone": "Ten folder już istnieje. Otwórz go albo zmień nazwę, żeby sklonować {repo} obok.",
   "np.autostart": "Start z aplikacją",
 
   // --- run targets dialog (⌘U) ---

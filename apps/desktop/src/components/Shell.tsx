@@ -311,13 +311,26 @@ function ShellInner() {
   );
 
   const cloneProject = useCallback(
-    async (repo: string, agent: string) => {
+    async (repo: string, name: string, agent: string) => {
       if (locked) return;
       try {
-        const name = repo.split("/").pop() ?? repo;
         const cloned = await api.cloneProject(desk.projectsDir, name, repo);
         setNewProjectOpen(false);
         await desk.openProjectSession(cloned, agent);
+        go("sesje");
+      } catch (e) {
+        toast(t("toast.failed", { e: String(e) }));
+      }
+    },
+    [desk, go, locked, setNewProjectOpen, t, toast],
+  );
+
+  const openExisting = useCallback(
+    async (path: string, agent: string) => {
+      if (locked) return;
+      try {
+        setNewProjectOpen(false);
+        await desk.openProjectSession(path, agent);
         go("sesje");
       } catch (e) {
         toast(t("toast.failed", { e: String(e) }));
@@ -691,7 +704,8 @@ function ShellInner() {
           projectsDir={desk.projectsDir}
           onClose={closeAll}
           onCreate={(o) => void createProject(o)}
-          onClone={(repo, agent) => void cloneProject(repo, agent)}
+          onClone={(repo, name, agent) => void cloneProject(repo, name, agent)}
+          onOpen={(path, agent) => void openExisting(path, agent)}
         />
       )}
       {dlg?.kind === "news" && !locked && <NewsDialog onClose={closeAll} onShow={go} />}

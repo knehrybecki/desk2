@@ -1420,6 +1420,12 @@ async fn github_repos() -> Result<Vec<github::Repo>, String> {
         .map_err(|e| e.to_string())?
 }
 
+/// The folder a new project of this name would collide with, to open it instead.
+#[tauri::command(async)]
+fn existing_project(parent: String, name: String) -> Option<String> {
+    new_project::existing(Path::new(&parent), &name).map(|p| p.display().to_string())
+}
+
 #[tauri::command]
 async fn clone_project(parent: String, name: String, repo: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -4513,6 +4519,7 @@ pub fn run() {
             create_project,
             github_repos,
             clone_project,
+            existing_project,
             dropped_paths,
             pasted_paths,
             recent_conversations,

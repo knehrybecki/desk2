@@ -16,6 +16,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - The agent has three tries for a branch. Then the matter waits for you on Start, with the changes that did not help. Tests that pass, or your own message in the session, begin the count again. Review shows the state, for example "The agent is fixing the failed tests, try 2 of 3", and stops it for the branch.
   - Desk waits while the session works or asks, while the limit of the account is used up and while Desk is locked. A test that fails on the target branch too goes to you and not to the agent, and so does a change that was not made on this computer. A cancelled run, or one GitHub had no machine for, starts once more and costs no try.
   - Desk merges and pushes nothing by itself and does not change the permissions of the session. After "Done for today" the agent goes on, and what needs you waits for the morning. Needs `gh` that is signed in; without it, or without a network, nothing happens and no error is shown.
+- "New project" says when a folder of that name already exists and opens a session in it. A repository from GitHub whose folder is taken can be cloned beside it under another name. Before, both ended with "already exists".
 
 ### Fixed
 - "New project" works before a projects folder was ever saved, also when it clones from GitHub. Desk now uses the folder it finds on the computer, such as `~/Projects`, and shows it in the window. Before, it showed one that might not exist and ended with "the parent folder does not exist".
