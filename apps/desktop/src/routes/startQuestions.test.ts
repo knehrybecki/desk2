@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Account, Bot, BotRun, FlowView, Notice } from "@desk2/protocol";
 import type { PermissionDetails } from "@/lib/chatModel";
 import type { WorkRow } from "./startModel";
-import { cardOf, limitCards, limitEnds, nextHour, nightStarts, picksOf, shownCards, type Card } from "./startQuestions";
+import { cardOf, limitCards, limitEnds, nextHour, nightStarts, picksOf, requestText, shownCards, type Card } from "./startQuestions";
 
 const NOW = new Date(2027, 0, 10, 22).getTime();
 const at = (hour: number, day = 11) => new Date(2027, 0, day, hour).getTime();
@@ -41,6 +41,18 @@ describe("which requests the window can answer", () => {
     expect(card(n, { id: "r", tool: "Bash", summary: long })).toMatchObject({ kind: "approval", command: long, whole: true });
     expect(card(notice({ kind: "approval", via: "tool", command: "x" }))).toMatchObject({ whole: true });
     expect(card(notice({ kind: "approval", via: "tool", command: "x", cut: true }))).toMatchObject({ whole: false });
+  });
+});
+
+describe("the content of a request", () => {
+  it("is the command as it is, then every other field by its name", () => {
+    expect(requestText('{"command":"cd app\\npnpm test","description":"Testy","timeout":5000}')).toBe("cd app\npnpm test\ndescription: Testy\ntimeout: 5000");
+    expect(requestText('{"file_path":"/p/a.txt","edits":[{"old":"a"}]}')).toBe('file_path: /p/a.txt\nedits: [{"old":"a"}]');
+    expect(requestText("pnpm test")).toBe("pnpm test");
+    expect(requestText("{}")).toBe("{}");
+  });
+  it("writes out signs that would hide or turn a part of it", () => {
+    expect(requestText(JSON.stringify({ command: "ls \u202e\u200b\r# x" }))).toBe("ls \\u{202e}\\u{200b}\\u{d}# x");
   });
 });
 

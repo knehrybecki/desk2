@@ -20,6 +20,20 @@ export interface LimitCard extends Base { kind: "limit"; from: string; to: Room;
 export type Card = ApprovalCard | QuestionCard | LimitCard;
 export type Asked = (n: Notice) => PermissionDetails | null;
 
+const UNSEEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
+const seen = (text: string) => text.replace(UNSEEN, (c) => (c === "\n" || c === "\t" ? c : `\\u{${c.codePointAt(0)!.toString(16)}}`));
+
+/** All that a tool was given, for reading: the command as it is, then the other fields by name. Signs that cannot be seen are written out. */
+export function requestText(summary: string): string {
+  let input: unknown;
+  try { input = JSON.parse(summary); } catch { return seen(summary); }
+  if (!input || typeof input !== "object" || Array.isArray(input)) return seen(summary);
+  const { command, ...rest } = input as Record<string, unknown>;
+  const said = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v));
+  const lines = Object.entries(rest).map(([name, v]) => `${name}: ${said(v)}`);
+  return seen((command === undefined ? lines : [said(command), ...lines]).join("\n")) || summary;
+}
+
 /** Null: it cannot be answered from the window, so it stays in the plan. */
 export function cardOf(n: Notice, asked: Asked): ApprovalCard | QuestionCard | null {
   if (n.part !== "waiting" || (n.kind !== "approval" && n.kind !== "question") || n.via === "terminal" || !n.request) return null;
@@ -34,7 +48,7 @@ export function cardOf(n: Notice, asked: Asked): ApprovalCard | QuestionCard | n
     return { ...base, kind: "question", text: q.question, consent: isConsent(q), options: q.options.map((text, i) => ({ text, ...recommended(text), detail: q.details[i] })) };
   }
   if (!answersOf(n).deny) return null;
-  return { ...base, kind: "approval", text: n.text, command: request?.summary ?? n.command, whole: request ? true : !n.cut };
+  return { ...base, kind: "approval", text: n.text, command: request ? requestText(request.summary) : n.command, whole: request ? true : !n.cut };
 }
 
 /** 0: consents, 1: a limit, 2: the rest. */

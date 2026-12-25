@@ -50,7 +50,7 @@ const CONSENT: Notice[] = [
 ];
 
 /** The whole request behind a notice of the preview. */
-export const noticeFixtureAsked = (n: Notice): PermissionDetails | null => ASKED[n.id] ?? { id: n.request, tool: n.kind === "question" ? "AskUserQuestion" : "Bash", summary: n.kind === "question" ? JSON.stringify({ questions: [{ question: n.text, options: n.answers }] }) : n.command };
+export const noticeFixtureAsked = (n: Notice): PermissionDetails | null => ASKED[n.id] ?? { id: n.request, tool: n.kind === "question" ? "AskUserQuestion" : "Bash", summary: n.kind === "question" ? JSON.stringify({ questions: [{ question: n.text, options: n.answers }] }) : JSON.stringify({ command: n.command }) };
 
 /** `#/…?notices=all|two|short|back|night|ask|consent|none` picks what the preview shows. */
 export function noticeFixture(hash = typeof window === "undefined" ? "" : window.location.hash): NoticeView {
