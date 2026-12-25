@@ -559,7 +559,8 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   const files = slug ? attached[slug] ?? NONE : NONE;
   const setFiles = (id: string, change: (old: Attached[]) => Attached[]) => setAttached((all) => ({ ...all, [id]: change(all[id] ?? []) }));
 
-  const say = async (id: string, text: string, paths: string[]) => { await act({ kind: 'say', slug: id, text, files: paths }); };
+  /** `quote`: the words are a bot's own report, so the computer takes no order from them. */
+  const say = async (id: string, text: string, paths: string[], quote?: true) => { await act({ kind: 'say', slug: id, text, files: paths, quote }); };
 
   const decidingRef = useRef(false);
   /** To the question of a chat in the window. Resolves to false when it did not arrive. */
@@ -1016,7 +1017,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
         run={bot && run ? {
           at: run.started,
           card: <RunCard key={run.id} w={w} locale={locale} now={now} run={run} busy={busy || run.status === 'running'}
-            onRun={() => { void runBot(bot); }} onDiscuss={(what) => { void attempt(() => say(at1.slug, what, [])).then(askChat); }} onCopy={copy} />,
+            onRun={() => { void runBot(bot); }} onDiscuss={(what) => { void attempt(() => say(at1.slug, what, [], true)).then(askChat); }} onCopy={copy} />,
         } : undefined}
         // Answers are remembered with their colours: another look draws them anew.
         {...both} key={`${at1.slug}:${look}`} locale={locale} now={now} terminalHint={on && state === 'waiting' && !card && plain && !chat?.window} onTerminal={() => setStack((s) => [...s.slice(0, -1), { ...at1, terminal: true }])}

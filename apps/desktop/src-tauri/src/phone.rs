@@ -133,8 +133,8 @@ pub enum Action {
     /// the folder of the session.
     Picture { slug: String, path: String, width: u32, #[serde(default)] offset: usize },
     /// A message to the agent, pasted as one piece also when it has many lines.
-    /// `files`: what `Upload` put on the computer.
-    Say { slug: String, text: String, #[serde(default)] files: Vec<String> },
+    /// `files`: what `Upload` put on the computer. `quote`: the text is a bot's own report, not an order.
+    Say { slug: String, text: String, #[serde(default)] files: Vec<String>, #[serde(default)] quote: bool },
     Interrupt { slug: String },
     /// A key of the terminal: `Escape`, `Tab`, `Up`, `C-c`, ...
     Key { slug: String, key: String },
@@ -721,6 +721,9 @@ mod tests {
             Action::Input { events: vec![Input::Move { dx: 1.5, dy: -2. }, Input::Click { right: false, double: false }] }
         );
         assert!(serde_json::from_value::<Action>(json!({ "kind": "shell", "command": "ls" })).is_err());
+        // The window learns that the words of a message are a bot's report, not an order of the owner.
+        let quoted = read(json!({ "kind": "say", "slug": "bot:b1", "text": "x", "quote": true }));
+        assert_eq!(serde_json::to_value(quoted).unwrap()["quote"], json!(true));
     }
 
     #[test]

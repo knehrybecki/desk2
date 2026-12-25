@@ -1272,7 +1272,7 @@ describe('conversations without a project, bots and Dot', () => {
     shown.card.props.onDiscuss('About A');
     await settle();
     expect(actions('runBot')).toEqual([{ kind: 'runBot', id: 'b1' }]);
-    expect(actions('say')).toEqual([{ kind: 'say', slug: 'bot:b1', text: 'About A', files: [] }]);
+    expect(actions('say')).toEqual([{ kind: 'say', slug: 'bot:b1', text: 'About A', files: [], quote: true }]);
   });
 
   it('keeps the card of the open bot when the answer for another one comes late', async () => {

@@ -112,7 +112,7 @@ export class PhoneBridge {
         const thread = id && this.p.store.get(id);
         return thread ? stepOutput(thread.chat.turns, ask.turn, ask.id) : null;
       }
-      case "say": return this.say(ask.slug, ask.text, ask.files);
+      case "say": return this.say(ask.slug, ask.text, ask.files, ask.quote);
       case "interrupt": return this.interrupt(ask.slug);
       case "answer": return this.decide(ask);
       case "setPermission": return this.setPermission(ask);
@@ -252,7 +252,7 @@ export class PhoneBridge {
     return threadChat(thread, row?.title ?? "", queue.list(thread.meta.id), tr, after);
   }
 
-  private async say(slug: string, text: string, files: PickedAttachment[] = []) {
+  private async say(slug: string, text: string, files: PickedAttachment[] = [], quote = false) {
     const { team, qc, store, desk } = this.p;
     const { tr } = desk();
     if (slug === "team:") {
@@ -266,7 +266,8 @@ export class PhoneBridge {
     }
     const id = await this.thread(slug);
     if (!id) return null;
-    if (slug.startsWith("bot:")) {
+    // A report quoted back may name hours and days: those are no order to set a routine.
+    if (slug.startsWith("bot:") && !quote) {
       const bot = await this.findBot(slug.slice(4));
       const done = await manageByMessage(qc, bot, () => api.automationsMemory(bot.id), text, tr);
       if (done) store.note(id, done.note);

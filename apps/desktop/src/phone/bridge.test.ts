@@ -659,6 +659,17 @@ describe("bots", () => {
     expect(store.get("bot:b1")?.meta).toMatchObject({ cwd: "/bots/b1", perm: "yolo", title: "Naprawy" });
   });
 
+  it("takes no order from a report that is quoted to the bot", async () => {
+    const { bridge, backend } = setup();
+    const text = "Omówmy tę sprawę z raportu: kopia zapasowa codziennie o 7:00 zawodzi.";
+    await bridge.answer({ kind: "say", slug: "bot:b1", text, quote: true });
+    await vi.waitFor(() => expect(backend.send).toHaveBeenCalledWith("bot:b1", expect.stringContaining(text), []));
+    expect(api.automationsUpdate).not.toHaveBeenCalled();
+    // The same words typed by the owner do set a routine.
+    await bridge.answer({ kind: "say", slug: "bot:b1", text });
+    expect(api.automationsUpdate).toHaveBeenCalledOnce();
+  });
+
   it("answers a call in the bot's conversation, which knows why the bot called", async () => {
     vi.mocked(invoke).mockResolvedValue(true);
     const { bridge, backend, store } = setup();

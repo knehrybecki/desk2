@@ -1432,7 +1432,8 @@ export type PhoneAction =
    * Only from the folders whose files the phone may read. Answers `PhoneMockupPart`; `offset` is the `next` of the piece before.
    */
   | { kind: "picture"; slug: string; path: string; width: number; offset: number }
-  | { kind: "say"; slug: string; text: string; files?: string[] }
+  /** `quote`: the text is a bot's own report sent back to it: Desk reads no order for itself in it. */
+  | { kind: "say"; slug: string; text: string; files?: string[]; quote?: boolean }
   | { kind: "interrupt"; slug: string }
   /**
    * Yes or no to `PhoneChat.pending`, or the answers by the text of each question. `always`: also the next requests of
