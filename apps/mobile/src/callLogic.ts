@@ -3,6 +3,8 @@
 
 export interface PendingRing {
   id: string;
+  /** Who is calling. */
+  agent?: string;
   title: string;
   reason: string;
   project: string | null;
@@ -37,6 +39,18 @@ export interface CallState {
   sec: number;
   /** Last failure, cleared by the next thing the user says. */
   error: string | null;
+  /** What can be done about it: collect the reply of a turn that still runs, or send refused words again. */
+  again: 'collect' | 'send' | null;
+  /** Why the call ended before anyone could talk, when the screen has a way out. */
+  failure: 'mic' | 'offline' | null;
+  /** The user writes: the microphone waits and nothing is read aloud. */
+  typing: boolean;
+  /** Words that are still being said. */
+  heard: string;
+  /** The reading of the last reply was stopped. */
+  cut: boolean;
+  /** `sec` when the agent began to think. */
+  since: number;
   seq: number;
   /** The agent said only that it is working: its answer is still to come. */
   working?: boolean;
@@ -47,14 +61,20 @@ export type CallEvent =
   | { type: 'ring_gone'; id: string }
   | { type: 'answer' }
   | { type: 'connected'; callId: string; greeting: string | null }
-  | { type: 'heard'; text: string }
+  | { type: 'heard'; text: string; typed?: boolean }
+  | { type: 'interim'; text: string }
+  | { type: 'typing'; on: boolean }
   | { type: 'reply'; text: string }
   /** A longer job: say so once, then wait on. */
   | { type: 'working'; text: string }
   | { type: 'spoken' }
   | { type: 'barge_in' }
   /** `fatal`: the call cannot go on (it is gone on the desktop, or access was withdrawn). */
-  | { type: 'fail'; message: string; fatal?: boolean }
+  | { type: 'fail'; message: string; fatal?: boolean; again?: CallState['again']; failure?: CallState['failure'] }
+  /** Something went wrong beside the talk itself: the call goes on as it is. */
+  | { type: 'note'; message: string }
+  | { type: 'retry' }
+  | { type: 'dismiss' }
   | { type: 'toggle_mute' }
   | { type: 'tick' }
   | { type: 'decline' }
@@ -62,7 +82,7 @@ export type CallEvent =
   | { type: 'reset' };
 
 export function initialCallState(): CallState {
-  return { phase: 'idle', ring: null, callId: null, lines: [], muted: false, sec: 0, error: null, seq: 0 };
+  return { phase: 'idle', ring: null, callId: null, lines: [], muted: false, sec: 0, error: null, again: null, failure: null, typing: false, heard: '', cut: false, since: 0, seq: 0 };
 }
 
 const LIVE: ReadonlySet<CallPhase> = new Set(['listening', 'thinking', 'speaking']);
@@ -89,8 +109,16 @@ export function callReducer(s: CallState, e: CallEvent): CallState {
     }
     case 'heard': {
       const text = e.text.trim();
-      if (s.phase !== 'listening' || s.muted || !text) return s;
-      return { ...withLine(s, 'u', text), phase: 'thinking', error: null };
+      // Written words are sent whatever the microphone does.
+      if (s.phase !== 'listening' || !text || (!e.typed && (s.muted || s.typing))) return s;
+      return { ...withLine(s, 'u', text), phase: 'thinking', since: s.sec, error: null, again: null, heard: '', cut: false };
+    }
+    case 'interim':
+      return s.phase === 'listening' && !s.muted && !s.typing ? { ...s, heard: e.text.trim() } : s;
+    case 'typing': {
+      const next = { ...s, typing: e.on, heard: '' };
+      // Whoever writes does not want to be read to.
+      return e.on && s.phase === 'speaking' ? { ...next, phase: s.working ? 'thinking' : 'listening' } : next;
     }
     case 'reply': {
       if (s.phase !== 'thinking' && !s.working) return s;
@@ -102,17 +130,22 @@ export function callReducer(s: CallState, e: CallEvent): CallState {
       return s.phase === 'thinking' ? { ...withLine(s, 'a', e.text), phase: 'speaking', working: true } : s;
     case 'spoken':
     case 'barge_in':
-      return s.phase === 'speaking' ? { ...s, phase: s.working ? 'thinking' : 'listening' } : s;
-    case 'fail':
+      return s.phase === 'speaking' ? { ...s, phase: s.working ? 'thinking' : 'listening', cut: e.type === 'barge_in' } : s;
+    case 'fail': {
       if (s.working) return callReducer({ ...s, phase: 'thinking', working: false }, e);
-      if (e.fatal && (s.phase === 'connecting' || LIVE.has(s.phase))) {
-        return { ...s, phase: 'ended', error: e.message };
-      }
-      if (s.phase === 'connecting') return { ...s, phase: 'ended', error: e.message };
-      if (s.phase === 'thinking') return { ...s, phase: 'listening', error: e.message };
-      return LIVE.has(s.phase) ? { ...s, error: e.message } : s;
+      const why = { error: e.message, again: e.again ?? null, failure: e.failure ?? null, heard: '' };
+      if (s.phase === 'connecting' || (e.fatal && LIVE.has(s.phase))) return { ...s, ...why, phase: 'ended' };
+      if (!LIVE.has(s.phase)) return s;
+      return { ...s, ...why, phase: s.phase === 'thinking' ? 'listening' : s.phase };
+    }
+    case 'note':
+      return LIVE.has(s.phase) ? { ...s, error: e.message, again: null } : s;
+    case 'retry':
+      return s.phase === 'listening' && s.again ? { ...s, phase: 'thinking', since: s.sec, error: null, again: null } : s;
+    case 'dismiss':
+      return { ...s, error: null, again: null };
     case 'toggle_mute':
-      return { ...s, muted: !s.muted };
+      return { ...s, muted: !s.muted, heard: '' };
     case 'tick':
       return LIVE.has(s.phase) ? { ...s, sec: s.sec + 1 } : s;
     case 'decline':

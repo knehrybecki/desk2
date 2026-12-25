@@ -10,7 +10,7 @@ vi.mock('./callNotifications', () => ({
   presentIncomingCallNotification: async () => {},
 }));
 const voiceRef: { current: unknown } = { current: null };
-vi.mock('./callVoice', () => ({ loadCallVoice: () => voiceRef.current }));
+vi.mock('./callVoice', () => ({ CALL_LANG: 'pl-PL', loadCallVoice: () => voiceRef.current }));
 
 import { DeskRemoteError } from './irohTransport';
 import { useLiveCall } from './useLiveCall';
@@ -36,8 +36,7 @@ function mount(transport: any, voice: any = null) {
   const opts: any = { transport, appActive: true, speaker: false, notificationsEnabled: false, texts: {} };
   const view = () => rt.render(() => useLiveCall(opts));
   const connect = async () => {
-    view().open();
-    view().answer(true);
+    view().open(true);
     await flush();
     expect(view().state.phase).toBe('listening');
   };
@@ -49,7 +48,9 @@ function fakeVoice() {
     handlers: null as any,
     listens: 0,
     requestPermissions: async () => true,
-    listen: (h: any) => {
+    options: null as unknown,
+    listen: (h: any, o: unknown) => {
+      v.options = o;
       v.handlers = h;
       v.listens++;
     },
@@ -75,7 +76,6 @@ describe('live call: ownership of attempts, peers and turns', () => {
     const voice = fakeVoice();
     const { view, opts } = mount(client({ callEnd: async (id: string) => void ended.push(id) }), voice);
     view().open();
-    view().answer();
     await flush();
     view();
     expect(voice.handlers).toBeTruthy();
@@ -92,11 +92,9 @@ describe('live call: ownership of attempts, peers and turns', () => {
   it('M02 a late callStart of an older attempt cannot claim the new attempt', async () => {
     const a = deferred<any>(), b = deferred<any>(), q = [a, b], ended: string[] = [];
     const { view } = mount(client({ callStart: () => q.shift()!.promise, callEnd: async (id: string) => void ended.push(id) }));
-    view().open();
-    view().answer(true);
+    view().open(true);
     view().end();
-    view().open();
-    view().answer(true);
+    view().open(true);
     a.resolve({ callId: 'A' });
     await flush();
     b.resolve({ callId: 'B' });
@@ -143,7 +141,6 @@ describe('live call: ownership of attempts, peers and turns', () => {
     }), voice);
     opts.texts = { working: 'Pracuję nad tym.' };
     view().open();
-    view().answer();
     await flush();
     view();
     voice.handlers.onFinal('Popraw testy');
@@ -164,7 +161,6 @@ describe('live call: ownership of attempts, peers and turns', () => {
     const voice = fakeVoice();
     const { view } = mount(client({ callSay: () => turn.promise }), voice);
     view().open();
-    view().answer();
     await flush();
     view();
     voice.handlers.onFinal('text');
@@ -180,8 +176,7 @@ describe('live call: ownership of attempts, peers and turns', () => {
   it('M07 hangup during callStart without redial closes the late call', async () => {
     const start = deferred<any>(), ended: string[] = [];
     const { view } = mount(client({ callStart: () => start.promise, callEnd: async (id: string) => void ended.push(id) }));
-    view().open();
-    view().answer(true);
+    view().open(true);
     view().end();
     start.resolve({ callId: 'A' });
     await flush();
@@ -205,8 +200,7 @@ describe('live call: ownership of attempts, peers and turns', () => {
     rings = [];
     late.resolve({ callId: 'A' });
     await flush();
-    view().open();
-    view().answer(true);
+    view().open(true);
     await flush();
     view();
     await flush();
@@ -218,7 +212,6 @@ describe('live call: ownership of attempts, peers and turns', () => {
     const voice = { ...fakeVoice(), requestPermissions: () => permission.promise };
     const { view } = mount(client({ callStart: async () => (starts.push('started'), { callId: 'A' }) }), voice);
     view().open();
-    view().answer();
     view().end();
     view();
     permission.resolve(true);
@@ -250,8 +243,7 @@ describe('live call: ownership of attempts, peers and turns', () => {
     view().end();
     view();
     rings = [];
-    view().open();
-    view().answer(true);
+    view().open(true);
     await flush();
     view().submitText('B only');
     await flush();
@@ -298,7 +290,7 @@ describe('live call: ownership of attempts, peers and turns', () => {
 
 describe('text-only reply to an incoming call', () => {
   it('uses the call id without microphone permissions, listening or speech output', async () => {
-    const voice = { ...fakeVoice(), requestPermissions: vi.fn(async () => true), speak: vi.fn() };
+    const voice = Object.assign(fakeVoice(), { requestPermissions: vi.fn(async () => true), speak: vi.fn() });
     const sent: unknown[] = [];
     const {view} = mount(client({
       pendingCalls: async () => [{id:'incoming',title:'Real agent',reason:'Question',ts:1,project:null,initialPrompt:null}],
@@ -325,4 +317,170 @@ it('an authenticated incoming call rings only in foreground and stops on decline
  opts.appActive=false;view();expect(alerts.stop).toHaveBeenCalledOnce();
  opts.appActive=true;view();expect(alerts.start).toHaveBeenCalledTimes(2);
  view().decline();view();expect(alerts.stop).toHaveBeenCalledTimes(2);
+});
+
+describe('the call the user starts', () => {
+  const connecting = async (view: () => ReturnType<typeof useLiveCall>) => { await flush(); view(); view(); await flush(); view(); };
+
+  it('goes straight to connecting and listening, without a ring to answer', async () => {
+    const voice = fakeVoice();
+    const starts: unknown[] = [];
+    const { view } = mount(client({ callStart: async (o: unknown) => (starts.push(o), { callId: 'own', greeting: null }) }), voice);
+    view().open();
+    expect(view().state.phase).toBe('connecting');
+    await connecting(view);
+    expect(view().state.phase).toBe('listening');
+    expect(starts).toEqual([{ incomingId: null }]);
+    expect(voice.handlers).toBeTruthy();
+  });
+
+  it('never answers a real ring by itself', async () => {
+    const starts: unknown[] = [];
+    const { view } = mount(client({
+      pendingCalls: async () => [{ id: 'r', agent: 'codex', title: 'Deploy', reason: 'ready', ts: 1, project: null, initialPrompt: null }],
+      callStart: async () => (starts.push('start'), { callId: 'A' }),
+    }), fakeVoice());
+    view(); await flush();
+    view().open();
+    await flush();
+    expect(view().state.phase).toBe('ringing');
+    expect(view().state.ring?.agent).toBe('codex');
+    expect(starts).toEqual([]);
+  });
+
+  it('can be written instead of said: no permission, no listening, no reading aloud', async () => {
+    const voice = Object.assign(fakeVoice(), { requestPermissions: vi.fn(async () => true), speak: vi.fn() });
+    const { view } = mount(client({ callStart: async () => ({ callId: 'own', greeting: 'Hello' }) }), voice);
+    view().open(true);
+    await connecting(view);
+    expect(view().state).toMatchObject({ phase: 'listening', typing: true });
+    expect(voice.requestPermissions).not.toHaveBeenCalled();
+    expect(voice.speak).not.toHaveBeenCalled();
+    expect(voice.listens).toBe(0);
+  });
+
+  it('switches between speaking and writing at any time, also when muted', async () => {
+    const voice = Object.assign(fakeVoice(), { requestPermissions: vi.fn(async () => true) });
+    const sent: string[] = [];
+    const { view } = mount(client({ callSay: async (_: string, text: string) => (sent.push(text), 'ok') }), voice);
+    view().open();
+    await connecting(view);
+    view().toggleMute(); view();
+    view().setTyping(true); await flush(); view(); view();
+    expect(voice.handlers).toBeNull();
+    view().submitText('napisane');
+    await connecting(view);
+    expect(sent).toEqual(['napisane']);
+    view().toggleMute(); view();
+    view().setTyping(false); await flush(); view(); view();
+    expect(view().state.typing).toBe(false);
+    expect(voice.requestPermissions).toHaveBeenCalledTimes(2);
+    expect(voice.handlers).toBeTruthy();
+  });
+
+  it('stays in writing, and says why, when the microphone is not allowed after all', async () => {
+    const voice = { ...fakeVoice(), requestPermissions: async () => false };
+    const { view, opts } = mount(client(), voice);
+    opts.texts = { noPermission: 'Brak zgody.' };
+    view().open(true);
+    await connecting(view);
+    view().setTyping(false);
+    await connecting(view);
+    expect(view().state).toMatchObject({ typing: true, error: 'Brak zgody.', phase: 'listening' });
+  });
+
+  it('shows the words while they are said and passes on how loud the voice is', async () => {
+    const voice = fakeVoice();
+    const { view, opts } = mount(client(), voice);
+    opts.lang = 'en-US';
+    view().open();
+    await connecting(view);
+    const heard: number[] = [];
+    const off = view().onLevel((v) => heard.push(v));
+    voice.handlers.onInterim('check the');
+    expect(view().state.heard).toBe('check the');
+    voice.handlers.onLevel(0.5);
+    off();
+    voice.handlers.onLevel(0.9);
+    expect(heard).toEqual([0.5]);
+    expect(voice.options).toMatchObject({ lang: 'en-US' });
+  });
+
+  it('reads the reply in the language of the app', async () => {
+    const voice = fakeVoice();
+    const said: unknown[] = [];
+    voice.speak = (chunks: string[], done: () => void, lang: string) => { said.push([chunks, lang]); done(); };
+    const { view, opts } = mount(client({ callStart: async () => ({ callId: 'own', greeting: 'Hi.' }) }), voice);
+    opts.lang = 'en-US';
+    view().open();
+    await connecting(view);
+    expect(said).toEqual([[['Hi.'], 'en-US']]);
+  });
+
+  it('a turn that outlasts every wait can be collected later, without sending the words again', async () => {
+    const sent: string[] = [];
+    let ready = false;
+    const { view } = mount(client({ callSay: async (_: string, text: string) => { sent.push(text); if (!ready) throw new DeskRemoteError('timeout', 'x'); return 'late answer'; } }));
+    view().open(true);
+    await connecting(view);
+    view().submitText('long job');
+    for (let i = 0; i < 5; i++) await flush();
+    view();
+    expect(view().state).toMatchObject({ phase: 'listening', again: 'collect' });
+    ready = true;
+    sent.length = 0;
+    view().tryAgain();
+    await connecting(view);
+    expect(sent).toEqual(['']);
+    expect(view().state.lines.map((l) => l.text)).toEqual(['long job', 'late answer']);
+  });
+
+  it('refused words can be sent again, once on the screen', async () => {
+    const sent: string[] = [];
+    let busy = true;
+    const { view } = mount(client({ callSay: async (_: string, text: string) => { sent.push(text); if (busy) throw new DeskRemoteError('busy', 'x'); return 'ok'; } }));
+    view().open(true);
+    await connecting(view);
+    view().submitText('again');
+    await connecting(view);
+    expect(view().state.again).toBe('send');
+    busy = false;
+    view().tryAgain();
+    await connecting(view);
+    expect(sent).toEqual(['again', 'again']);
+    expect(view().state.lines.map((l) => l.text)).toEqual(['again', 'ok']);
+  });
+
+  it('a computer that cannot be reached and a refused microphone leave a way out', async () => {
+    const { view } = mount(client({ callStart: async () => { throw new DeskRemoteError('unreachable', 'x'); } }));
+    view().open(true);
+    await connecting(view);
+    expect(view().state).toMatchObject({ phase: 'ended', failure: 'offline' });
+
+    const starts: unknown[] = [];
+    const second = mount(client({ callStart: async () => (starts.push('s'), { callId: 'A' }) }), { ...fakeVoice(), requestPermissions: async () => false });
+    second.view().open();
+    await connecting(second.view);
+    expect(second.view().state).toMatchObject({ phase: 'ended', failure: 'mic' });
+    expect(starts).toEqual([]);
+  });
+
+  it('keeps an ended call on the screen until it is closed, and still hears a new ring', async () => {
+    let rings: any[] = [];
+    const { view } = mount(client({ pendingCalls: async () => rings, callStart: async () => ({ callId: 'own', greeting: 'Hello' }) }));
+    view().open(true);
+    await connecting(view);
+    view().end(); view();
+    await vi.advanceTimersByTimeAsync(10_000);
+    view();
+    expect(view().state.phase).toBe('ended');
+    expect(view().state.lines).toHaveLength(1);
+    rings = [{ id: 'r', agent: 'claude', title: 'Deploy', reason: 'ready', ts: 2, project: null, initialPrompt: null }];
+    await vi.advanceTimersByTimeAsync(10_000);
+    view();
+    expect(view().state).toMatchObject({ phase: 'ringing', lines: [] });
+    view().decline(); view();
+    view().close();
+    expect(view().state.phase).toBe('idle');
+  });
 });

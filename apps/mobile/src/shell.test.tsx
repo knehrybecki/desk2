@@ -52,7 +52,7 @@ vi.mock('expo-secure-store', () => ({
 vi.mock('expo-clipboard', () => ({ getStringAsync: async () => env.clipboard, setStringAsync: async (t: string) => { env.clipboard = t; return true; } }));
 vi.mock('expo-status-bar', () => ({ StatusBar: 'StatusBar' }));
 vi.mock('react-native-safe-area-context', () => ({ SafeAreaProvider: 'SafeAreaProvider', initialWindowMetrics: null }));
-vi.mock('./callVoice', () => ({ loadCallVoice: () => null }));
+vi.mock('./callVoice', async (actual) => ({ ...await actual<typeof import('./callVoice')>(), loadCallVoice: () => null }));
 vi.mock('./callNotifications', () => ({ dismissIncomingCallNotification: async () => {}, presentIncomingCallNotification: async () => {} }));
 vi.mock('./approvalNotificationService', () => ({
   configureApprovalNotificationHandler: () => {},
@@ -1228,8 +1228,9 @@ describe('conversations without a project, bots and Dot', () => {
     get('HomeScreen').onVoice();
     await settle();
     expect(get('CallScreen')).toBeTruthy();
-    get('CallScreen').onEnd();
+    get('CallScreen').call.end();
     await settle();
+    expect(get('CallScreen')).toBeUndefined();
     await more('bots');
     get('BotsScreen').onOpen(get('BotsScreen').data.bots[0]);
     await settle();
@@ -1640,16 +1641,41 @@ describe('first start', () => {
   });
 });
 
-describe('answer call by text', () => {
-  it('keeps the call and sends text through callSay instead of a session', async () => {
+describe('talking to Desk', () => {
+  it('connects at once, without a call to answer, and sends written words through callSay', async () => {
     const { get, requests, settle, more } = await shell();
     await more('voice');
-    get('CallScreen').onReplyText();
+    expect(requests.find((r) => r.type === 'callStart')).toMatchObject({ incomingId: null });
+    expect(get('CallScreen').call.state.phase).toBe('listening');
+    get('CallScreen').call.setTyping(true);
     await settle();
-    get('CallScreen').textReply.onChange('My call reply');
-    get('CallScreen').textReply.onSend();
+    get('CallScreen').call.submitText('My call reply');
     await settle();
     expect(requests.find((r) => r.type === 'callSay')).toMatchObject({ callId: 'text-call', text: 'My call reply' });
     expect(requests.some((r) => r.type === 'sendText')).toBe(false);
+  });
+
+  it('leaves at once a call in which nothing was said', async () => {
+    const { get, settle, more } = await shell();
+    await more('voice');
+    get('CallScreen').call.end();
+    await settle();
+    expect(get('CallScreen')).toBeUndefined();
+  });
+
+  it('keeps a talk on the screen after its end until it is closed', async () => {
+    const { get, settle, more } = await shell();
+    await more('voice');
+    get('CallScreen').call.submitText('Run the tests');
+    await settle();
+    get('CallScreen').call.end();
+    await settle();
+    expect(get('CallScreen').call.state).toMatchObject({ phase: 'ended' });
+    expect(get('CallScreen').call.state.lines).toHaveLength(2);
+    get('CallScreen').onClose();
+    await settle();
+    expect(get('CallScreen')).toBeUndefined();
+    await more('voice');
+    expect(get('CallScreen').call.state.lines).toEqual([]);
   });
 });

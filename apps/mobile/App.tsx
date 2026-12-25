@@ -41,9 +41,8 @@ import { RunCard } from './src/desk/RunCard';
 import { useClock, usePoll } from './src/desk/usePoll';
 import { useHand, useScreen } from './src/desk/useRemote';
 import { words } from './src/desk/words';
-import { I18nProvider, formatString, useI18n } from './src/i18n';
+import { I18nProvider, useI18n } from './src/i18n';
 import { DeskRemoteError, type IrohTransport } from './src/irohTransport';
-import { liveTexts } from './src/liveTexts';
 import { noticeText } from './src/ntfy';
 import { DemoShell } from './src/demo/DemoShell';
 import { approvalBlock, describePermission } from './src/permissionView';
@@ -54,6 +53,7 @@ import { ThemeProvider, useTheme } from './src/theme';
 import { useDeskTransport, type DeskTransportState } from './src/useDeskTransport';
 import { useDictation } from './src/useDictation';
 import { useLiveCall } from './src/useLiveCall';
+import { speechLang } from './src/callVoice';
 import { useApplePush } from './src/useApplePush';
 import { useBackgroundNotices } from './src/useBackgroundNotices';
 import { useStoppedNotices } from './src/useStoppedNotices';
@@ -105,7 +105,6 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   const { t, locale, setLocale } = useI18n();
   const { look, setLook } = useTheme();
   const w = words(locale);
-  const voice = liveTexts(locale);
   const node = transport.host?.node ?? null;
   const ntfy = useNtfy(transport);
 
@@ -180,8 +179,6 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   const [lineError, setLineError] = useState('');
 
   const [speaker, setSpeaker] = useState(false);
-  const [callText, setCallText] = useState(false);
-  const [callDraft, setCallDraft] = useState('');
   const [dictated, setDictated] = useState<{ text: string; id: number } | null>(null);
 
   const notify = useCallback((text: string) => {
@@ -819,24 +816,27 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     noPermission: t.callNoPermission, unreachable: t.callUnreachable, timeout: t.callTimeout, working: t.callWorking,
   }), [t.callNoPermission, t.callRingChannel, t.callTimeout, t.callUnreachable, t.callWorking]);
   const openCall = useRef(() => {});
-  const live = useLiveCall({ transport, appActive: approvals.active, speaker, notificationsEnabled: approvals.enabled, texts: callTexts, onDevOpen: () => openCall.current() });
+  const live = useLiveCall({ transport, appActive: approvals.active, speaker, lang: speechLang(locale), notificationsEnabled: approvals.enabled, texts: callTexts, onDevOpen: () => openCall.current() });
   const showCall = useCallback(() => {
     setSheet(null);
     setTree(false);
-    setCallText(false);
-    setCallDraft('');
     setStack((s) => [...s.filter((x) => x.k !== 'call'), { k: 'call' }]);
   }, []);
   openCall.current = () => { showCall(); live.open(); };
-  const { phase, error: callError } = live.state;
+  const { phase } = live.state;
   const ringId = phase === 'ringing' ? live.state.ring?.id ?? null : null;
   const calling = top?.k === 'call';
   useEffect(() => { if (ringId && approvals.active && !calling) showCall(); }, [approvals.active, calling, ringId, showCall]);
+  // An ended call stays when there is something to read or to do about it; else its screen closes by itself.
+  const nothingLeft = phase === 'ended' && !live.state.lines.length && !live.state.failure && !live.state.error;
   useEffect(() => {
-    if (phase !== 'ended' || !calling) return;
+    if (!calling || !(nothingLeft || phase === 'idle')) return;
     back();
-    notify(callError ? formatString(t.callFailedToast, { error: callError }) : t.callEndedRealToast);
-  }, [back, callError, calling, notify, phase, t.callEndedRealToast, t.callFailedToast]);
+    if (nothingLeft) notify(t.callEndedRealToast);
+  }, [back, calling, nothingLeft, notify, phase, t.callEndedRealToast]);
+  const onStack = stack.some((x) => x.k === 'call');
+  const closeCall = live.close;
+  useEffect(() => { if (phase === 'ended' && !onStack) closeCall(); }, [closeCall, onStack, phase]);
 
   // ---------------------------------------------------------- navigation ----
 
@@ -845,7 +845,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     if (link) { cancelAsk(); return true; }
     if (sheet) { setSheet(null); return true; }
     if (tree) { setTree(false); return true; }
-    if (calling) { if (phase === 'ringing') live.decline(); else live.end(); return true; }
+    if (calling && phase !== 'ended') { if (phase === 'ringing') live.decline(); else live.end(); return true; }
     if (top?.k === 'files' && trail.length) { setTrail(trail.slice(0, -1)); return true; }
     if (top) { back(); return true; }
     if (tab !== 'start') { setTab('start'); return true; }
@@ -1140,21 +1140,10 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
       );
       case 'call': return (
         <CallScreen
-          callState={phase === 'ringing' || phase === 'idle' ? 'ringing' : 'live'} callSec={live.state.sec} callLines={live.state.lines} callMuted={live.state.muted} callSpeaker={speaker}
-          title={live.state.ring?.title ?? t.callRealTitle} liveTitle={live.state.ring?.title ?? t.callLiveAgent} phase={phase} error={callError} computer={name}
-          // What the other side asks for is shown before it is answered.
-          subtitle={live.state.ring ? [live.state.ring.reason, live.state.ring.project, live.state.ring.initialPrompt].filter((x) => x?.trim()).join('\n') : t.callRealSub}
-          status={callError && phase !== 'ended' ? callError
-            : phase === 'connecting' ? t.callConnecting
-              : phase === 'listening' ? (callText ? voice.callTextReady : live.state.muted ? t.callMuteHint : t.callListening)
-                : phase === 'thinking' ? t.callThinking : phase === 'speaking' ? t.callTapToInterrupt : null}
-          onBargeIn={live.bargeIn}
-          textReply={callText ? {
-            value: callDraft, busy: phase !== 'listening', onChange: setCallDraft,
-            onSend: () => { if (phase === 'listening' && callDraft.trim()) { live.submitText(callDraft); setCallDraft(''); } },
-          } : undefined}
-          onDecline={live.decline} onAnswer={() => live.answer()} onToggleMute={live.toggleMute} onToggleSpeaker={() => setSpeaker((v) => !v)} onEnd={live.end}
-          onReplyText={() => { setCallText(true); setCallDraft(''); live.answer(true); }}
+          w={w} call={live} computer={name}
+          note={wakeText ?? (last?.seen ? w.seen(when(last.seen)) : null)} canWake={canWake} waking={waking > 0} onWake={wake}
+          speaker={speaker} onSpeaker={() => setSpeaker((v) => !v)} onCopy={copy} onClose={back}
+          onSettings={() => { Linking.openSettings().catch(() => {}); }}
         />
       );
     }

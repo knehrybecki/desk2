@@ -1,8 +1,10 @@
 // The phone's voice for a call: the platform speech recognizer (expo-speech-recognition)
-// and the platform voice for the reply (expo-speech), both in Polish. Kept behind a small
+// and the platform voice for the reply (expo-speech), both in the language of the app. Kept behind a small
 // interface so the call hook and its logic never touch the native modules directly.
 
 export const CALL_LANG = 'pl-PL';
+/** The language to hear and to speak for the language of the app. */
+export const speechLang = (locale: string) => (locale === 'en' ? 'en-US' : CALL_LANG);
 
 export interface ListenHandlers {
   onInterim(text: string): void;
@@ -10,14 +12,16 @@ export interface ListenHandlers {
   /** `code` is the recognizer's error code (`no-speech`, `not-allowed`, ...). */
   onError(code: string, message: string): void;
   onEnd(): void;
+  /** How loud the voice is now, 0 to 1. */
+  onLevel?(level: number): void;
 }
 
 export interface CallVoice {
   requestPermissions(): Promise<boolean>;
-  listen(handlers: ListenHandlers, opts: { speaker: boolean }): void;
+  listen(handlers: ListenHandlers, opts: { speaker: boolean; lang?: string }): void;
   stopListening(): void;
   /** Speaks the pieces one after another; `onDone` fires after the last (or on an error), not after `stopSpeaking`. */
-  speak(chunks: string[], onDone: () => void): void;
+  speak(chunks: string[], onDone: () => void, lang: string): void;
   stopSpeaking(): void;
 }
 
@@ -59,6 +63,8 @@ export function loadCallVoice(): CallVoice | null {
           if (e.isFinal) h.onFinal(text);
           else h.onInterim(text);
         }),
+        // From -2 to 10; below 0 nothing can be heard.
+        Recognition.addListener('volumechange', (e) => h.onLevel?.(Math.min(1, Math.max(0, e.value / 10)))),
         Recognition.addListener('error', (e) => h.onError(e.error, e.message)),
         Recognition.addListener('end', () => {
           dropListeners();
@@ -67,8 +73,9 @@ export function loadCallVoice(): CallVoice | null {
       ];
       try {
         Recognition.start({
-          lang: CALL_LANG,
+          lang: opts.lang ?? CALL_LANG,
           interimResults: true,
+          volumeChangeEventOptions: { enabled: true, intervalMillis: 100 },
           continuous: false,
           addsPunctuation: true,
           // Cancels the agent's own voice picked up by the microphone (barge-in by speaking).
@@ -95,7 +102,7 @@ export function loadCallVoice(): CallVoice | null {
       }
     },
 
-    speak(chunks, onDone) {
+    speak(chunks, onDone, lang) {
       if (chunks.length === 0) {
         onDone();
         return;
@@ -103,7 +110,7 @@ export function loadCallVoice(): CallVoice | null {
       chunks.forEach((text, i) => {
         const last = i === chunks.length - 1;
         Speech.speak(text, {
-          language: CALL_LANG,
+          language: lang,
           ...(last ? { onDone, onError: onDone } : { onError: onDone }),
         });
       });
