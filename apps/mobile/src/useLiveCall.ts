@@ -16,7 +16,7 @@ import {
   type CallState,
   type PendingRing,
 } from './callLogic';
-import { loadCallVoice } from './callVoice';
+import { CALL_LANG, loadCallVoice } from './callVoice';
 import {
   dismissIncomingCallNotification,
   presentIncomingCallNotification,
@@ -40,6 +40,8 @@ export interface UseLiveCallOptions {
   /** The app is in the foreground. */
   appActive: boolean;
   speaker: boolean;
+  /** What is heard and spoken: the language of the app. */
+  lang: string;
   /** Local notifications are allowed (the same switch as approvals). */
   notificationsEnabled: boolean;
   texts: LiveCallTexts;
@@ -51,13 +53,22 @@ export interface LiveCall {
   /** The real call is in charge (a paired desktop); otherwise the screen shows the simulated demo. */
   real: boolean;
   state: CallState;
-  /** The call screen was opened: the user's own call, or the ring that is already showing. */
-  open(): void;
+  /** The user starts a call: it connects at once. A ring that is already showing waits to be answered. */
+  open(textOnly?: boolean): void;
   /** Answer using text only, without microphone permissions or speech output. */
   answer(textOnly?: boolean): void;
   decline(): void;
   end(): void;
+  /** The screen of an ended call was left. */
+  close(): void;
   toggleMute(): void;
+  /** To write instead of speaking, and back. */
+  setTyping(on: boolean): void;
+  /** Collects a reply that took too long, or sends refused words again. */
+  tryAgain(): void;
+  dismissProblem(): void;
+  /** How loud the user speaks, 0 to 1, many times a second; returns how to stop listening to it. */
+  onLevel(listener: (level: number) => void): () => void;
   /** Tapping the call stops the agent talking and listens. */
   bargeIn(): void;
   /** Speech as text (the dev hook, and anything that already has the words). */
@@ -100,26 +111,25 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
   }, []);
 
   // Latest values for callbacks that outlive a render.
-  const live = useRef({ transport, appActive, notificationsEnabled, texts, speaker, onDevOpen });
-  live.current = { transport, appActive, notificationsEnabled, texts, speaker, onDevOpen };
+  const lang = opts.lang ?? CALL_LANG;
+  const live = useRef({ transport, appActive, notificationsEnabled, texts, speaker, lang, onDevOpen });
+  live.current = { transport, appActive, notificationsEnabled, texts, speaker, lang, onDevOpen };
+  const levels = useRef(new Set<(level: number) => void>());
   const turnGen = useRef(0);
   /** Bumped by every new call attempt and every hang-up: a continuation of an older one is void. */
   const attemptGen = useRef(0);
   /** The desktop this call was dialed on; every later step of the call goes to it, never to a newer pairing. */
   const callTransport = useRef<DeskTransport | null>(null);
   const seenRings = useRef<Set<string>>(new Set());
-  // Dev hook only: the simulator has no microphone, so the call runs without listening.
-  const noMic = useRef(false);
-
   const runTurn = useCallback(
     async (callId: string, text: string) => {
       const gen = ++turnGen.current;
       const peer = callTransport.current;
       const current = () => turnGen.current === gen && stateRef.current.callId === callId && callTransport.current === peer;
       if (!peer) return;
+      let say = text;
       try {
         let reply = '';
-        let say = text;
         for (let wait = 0; ; wait++) {
           try {
             reply = await peer.callSay(callId, say);
@@ -136,16 +146,18 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
         }
         if (current()) send({ type: 'reply', text: reply });
       } catch (e) {
-        if (current()) send({ type: 'fail', message: describe(e, live.current.texts), fatal: isFatalCallError(e) });
+        if (!current()) return;
+        const again = isTurnTimeout(e) || (say === '' && isNotAdmitted(e)) ? 'collect' : isNotAdmitted(e) ? 'send' : null;
+        send({ type: 'fail', message: describe(e, live.current.texts), fatal: isFatalCallError(e), again });
       }
     },
     [send]
   );
 
   const submit = useCallback(
-    (text: string) => {
+    (text: string, typed = false) => {
       const before = stateRef.current;
-      const next = send({ type: 'heard', text });
+      const next = send({ type: 'heard', text, typed });
       if (next !== before && next.phase === 'thinking' && next.callId) {
         runTurn(next.callId, text.trim()).catch(() => {});
       }
@@ -159,30 +171,22 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
     send({ type: 'barge_in' });
   }, [send, voice]);
 
-  const open = useCallback(() => {
-    const phase = stateRef.current.phase;
-    if (phase === 'idle' || phase === 'ended') {
-      send({ type: 'reset' });
-      send({ type: 'ring', ring: null });
-    }
-  }, [send]);
-
   const answer = useCallback((textOnly = false) => {
     const ring = stateRef.current.ring;
     if (stateRef.current.phase !== 'ringing') return;
-    noMic.current = textOnly;
     // This attempt belongs to the desktop it starts on and to no other attempt.
     const peer = live.current.transport;
     const attempt = ++attemptGen.current;
     callTransport.current = peer;
     const mine = () => attemptGen.current === attempt;
     send({ type: 'answer' });
+    if (textOnly) send({ type: 'typing', on: true });
     (async () => {
       if (voice && !textOnly) {
         const allowed = await voice.requestPermissions();
         if (!mine()) return; // hung up (or redialed) while the permission dialog was open
         if (!allowed) {
-          send({ type: 'fail', message: live.current.texts.noPermission });
+          send({ type: 'fail', message: live.current.texts.noPermission, failure: 'mic' });
           if (ring) peer.callEnd(ring.id).catch(() => {});
           return;
         }
@@ -198,10 +202,20 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
         const next = send({ type: 'connected', callId: started.callId, greeting: started.greeting });
         if (next.callId !== started.callId) peer.callEnd(started.callId).catch(() => {});
       } catch (e) {
-        if (mine()) send({ type: 'fail', message: describe(e, live.current.texts), fatal: isFatalCallError(e) });
+        if (!mine()) return;
+        const code = e instanceof DeskRemoteError ? e.code : '';
+        send({ type: 'fail', message: describe(e, live.current.texts), fatal: isFatalCallError(e), failure: code === 'unreachable' || code === 'timeout' ? 'offline' : null });
       }
     })().catch(() => {});
   }, [send, voice]);
+
+  const open = useCallback((textOnly = false) => {
+    const phase = stateRef.current.phase;
+    if (phase !== 'idle' && phase !== 'ended') return;
+    send({ type: 'reset' });
+    send({ type: 'ring', ring: null });
+    answer(textOnly);
+  }, [answer, send]);
 
   const decline = useCallback(() => {
     const ring = stateRef.current.ring;
@@ -241,23 +255,57 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
     };
   }, [transport, voice, send]);
 
+  const close = useCallback(() => {
+    if (stateRef.current.phase === 'ended') send({ type: 'reset' });
+  }, [send]);
+
   const toggleMute = useCallback(() => send({ type: 'toggle_mute' }), [send]);
+
+  const setTyping = useCallback((on: boolean) => {
+    if (on) {
+      voice?.stopSpeaking();
+      voice?.stopListening();
+      send({ type: 'typing', on: true });
+      return;
+    }
+    const attempt = attemptGen.current;
+    (async () => {
+      const allowed = voice ? await voice.requestPermissions() : true;
+      if (attemptGen.current !== attempt) return;
+      if (allowed) send({ type: 'typing', on: false });
+      else send({ type: 'note', message: live.current.texts.noPermission });
+    })().catch(() => {});
+  }, [send, voice]);
+
+  const tryAgain = useCallback(() => {
+    const { again, callId, lines } = stateRef.current;
+    if (!again || !callId) return;
+    const words = again === 'send' ? lines.filter((l) => l.who === 'u').at(-1)?.text ?? '' : '';
+    if (send({ type: 'retry' }).phase === 'thinking') runTurn(callId, words).catch(() => {});
+  }, [runTurn, send]);
+
+  const dismissProblem = useCallback(() => send({ type: 'dismiss' }), [send]);
+
+  const onLevel = useCallback((listener: (level: number) => void) => {
+    levels.current.add(listener);
+    return () => void levels.current.delete(listener);
+  }, []);
 
   const submitText = useCallback(
     (text: string) => {
       bargeIn();
-      submit(text);
+      submit(text, true);
     },
     [bargeIn, submit]
   );
 
-  // Rings from the desktop: poll `pendingCalls` while idle or ringing.
+  // Rings from the desktop: poll `pendingCalls` while no call is on; an ended one may still be on the screen.
   const phase = state.phase;
   useEffect(()=>{
     if (!real || phase !== 'ringing' || !state.ring || !appActive) return;
     return startCallAlert();
   },[real,phase,state.ring?.id,state.ring?.ts,appActive]);
-  const polling = real && (phase === 'idle' || phase === 'ringing');
+  const polling = real && (phase === 'idle' || phase === 'ringing' || phase === 'ended');
   useEffect(() => {
     if (!polling) return;
     let failures = 0;
@@ -269,18 +317,20 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
         if (!alive) return;
         failures = 0;
         const cur = stateRef.current;
-        if (cur.phase === 'idle') {
+        if (cur.phase === 'idle' || cur.phase === 'ended') {
           const fresh = rings.find((r) => !seenRings.current.has(ringKey(r)));
           if (fresh) {
             rememberRing(seenRings.current, ringKey(fresh));
             const ring: PendingRing = {
               id: fresh.id,
+              agent: fresh.agent,
               title: fresh.title,
               reason: fresh.reason,
               project: fresh.project,
               initialPrompt: fresh.initialPrompt,
               ts: fresh.ts,
             };
+            if (cur.phase === 'ended') send({ type: 'reset' });
             send({ type: 'ring', ring });
             const l = live.current;
             if (!l.appActive && l.notificationsEnabled) {
@@ -308,15 +358,6 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
     };
   }, [polling, send, transport]);
 
-  // Once the screen has shown how the call ended, go back to idle so rings are polled again.
-  useEffect(() => {
-    if (!real || phase !== 'ended') return;
-    const id = setTimeout(() => {
-      if (stateRef.current.phase === 'ended') send({ type: 'reset' });
-    }, 1500);
-    return () => clearTimeout(id);
-  }, [real, phase, send]);
-
   // Call clock.
   const isLive = phase === 'listening' || phase === 'thinking' || phase === 'speaking';
   useEffect(() => {
@@ -330,16 +371,16 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
   useEffect(() => {
     if (phase !== 'speaking') return;
     const text = stateRef.current.lines.at(-1)?.text ?? '';
-    if (!voice || noMic.current) {
+    if (!voice || stateRef.current.typing) {
       send({ type: 'spoken' });
       return;
     }
-    voice.speak(splitSentences(text), () => send({ type: 'spoken' }));
+    voice.speak(splitSentences(text), () => send({ type: 'spoken' }), live.current.lang);
     return () => voice.stopSpeaking();
   }, [phase, lastAgentLine, send, voice]);
 
   // Listening: while the call is live (also while the agent talks, so speaking over it interrupts it).
-  const wantListen = real && !!voice && !noMic.current && (phase === 'listening' || phase === 'speaking') && !state.muted && appActive;
+  const wantListen = real && !!voice && !state.typing && (phase === 'listening' || phase === 'speaking') && !state.muted && appActive;
   useEffect(() => {
     if (!wantListen || !voice) return;
     let stopped = false;
@@ -351,7 +392,9 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
         {
           onInterim: (text) => {
             if (stateRef.current.phase === 'speaking' && text.trim().length >= 4) bargeIn();
+            send({ type: 'interim', text });
           },
+          onLevel: (level) => levels.current.forEach((listener) => listener(level)),
           onFinal: (text) => {
             errors = 0;
             if (stateRef.current.phase === 'speaking') bargeIn();
@@ -360,7 +403,8 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
           onError: (code, message) => {
             if (code === 'not-allowed' || code === 'service-not-allowed') {
               stopped = true;
-              send({ type: 'fail', message: live.current.texts.noPermission });
+              send({ type: 'typing', on: true });
+              send({ type: 'note', message: live.current.texts.noPermission });
               return;
             }
             if (code !== 'no-speech' && code !== 'aborted' && code !== 'busy') errors += 1;
@@ -371,7 +415,7 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
             timer = setTimeout(begin, Math.min(5000, 250 * 2 ** Math.min(errors, 5)));
           },
         },
-        { speaker: live.current.speaker }
+        { speaker: live.current.speaker, lang: live.current.lang }
       );
     };
     begin();
@@ -380,7 +424,7 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
       if (timer) clearTimeout(timer);
       voice.stopListening();
     };
-  }, [wantListen, voice, speaker, bargeIn, submit, send]);
+  }, [wantListen, voice, speaker, lang, bargeIn, submit, send]);
 
   // Dev builds only, iOS simulator: the simulator has no microphone, so a script on the Mac can
   // drive a call. The app polls http://127.0.0.1:8765/ for one command per request:
@@ -409,5 +453,5 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
     return () => clearInterval(id);
   }, [real, answer, end, submitText]);
 
-  return { real, state, open, answer, decline, end, toggleMute, bargeIn, submitText };
+  return { real, state, open, answer, decline, end, close, toggleMute, setTyping, tryAgain, dismissProblem, onLevel, bargeIn, submitText };
 }

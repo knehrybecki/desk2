@@ -148,6 +148,67 @@ describe('call state machine', () => {
   });
 });
 
+const connected = (greeting: string | null = null) => run([{ type: 'ring', ring: null }, { type: 'answer' }, { type: 'connected', callId: 'c', greeting }]);
+
+describe('what the screen shows of a call', () => {
+  it('keeps the words that are still being said, only while it listens', () => {
+    const live = connected();
+    const saying = run([{ type: 'interim', text: ' Sprawdź te ' }], live);
+    expect(saying.heard).toBe('Sprawdź te');
+    expect(run([{ type: 'heard', text: 'Sprawdź testy' }], saying).heard).toBe('');
+    const thinking = run([{ type: 'heard', text: 'hej' }], live);
+    expect(run([{ type: 'interim', text: 'echo' }], thinking)).toBe(thinking);
+    expect(run([{ type: 'toggle_mute' }], saying).heard).toBe('');
+    expect(run([{ type: 'typing', on: true }], saying).heard).toBe('');
+  });
+
+  it('while the user types it stops reading, takes typed words also when muted and none from the microphone', () => {
+    const speaking = run([{ type: 'toggle_mute' }], connected('Długie powitanie.'));
+    const typing = run([{ type: 'typing', on: true }], speaking);
+    expect(typing).toMatchObject({ phase: 'listening', typing: true });
+    expect(run([{ type: 'heard', text: 'z mikrofonu' }], typing)).toBe(typing);
+    const sent = run([{ type: 'heard', text: 'napisane', typed: true }], typing);
+    expect(sent.phase).toBe('thinking');
+    expect(sent.lines.at(-1)).toMatchObject({ who: 'u', text: 'napisane' });
+    expect(run([{ type: 'typing', on: false }], sent).typing).toBe(false);
+  });
+
+  it('a job that goes on keeps thinking when the user starts to type', () => {
+    const working = run([{ type: 'heard', text: 'hej' }, { type: 'working', text: 'Pracuję.' }], connected());
+    expect(run([{ type: 'typing', on: true }], working).phase).toBe('thinking');
+  });
+
+  it('remembers that the reading was stopped, until the next words', () => {
+    const stopped = run([{ type: 'barge_in' }], connected('Powitanie.'));
+    expect(stopped.cut).toBe(true);
+    expect(run([{ type: 'heard', text: 'dalej' }], stopped).cut).toBe(false);
+    expect(run([{ type: 'spoken' }], connected('Powitanie.')).cut).toBe(false);
+  });
+
+  it('counts how long it has been thinking', () => {
+    const s = run([{ type: 'tick' }, { type: 'tick' }, { type: 'heard', text: 'hej' }, { type: 'tick' }, { type: 'tick' }, { type: 'tick' }], connected());
+    expect(s.sec - s.since).toBe(3);
+  });
+
+  it('a turn that is still running can be collected, refused words can be sent again, without a second line', () => {
+    const thinking = run([{ type: 'heard', text: 'hej' }], connected());
+    const late = run([{ type: 'fail', message: 'slow', again: 'collect' }], thinking);
+    expect(late).toMatchObject({ phase: 'listening', error: 'slow', again: 'collect' });
+    const again = run([{ type: 'retry' }], late);
+    expect(again).toMatchObject({ phase: 'thinking', error: null, again: null });
+    expect(again.lines).toHaveLength(1);
+    expect(run([{ type: 'dismiss' }], late)).toMatchObject({ phase: 'listening', error: null, again: null });
+    expect(run([{ type: 'retry' }], thinking)).toBe(thinking);
+    expect(run([{ type: 'heard', text: 'inne' }], late)).toMatchObject({ error: null, again: null });
+  });
+
+  it('says why a call never began, so the screen can offer a way out', () => {
+    const connecting = run([{ type: 'ring', ring: null }, { type: 'answer' }]);
+    expect(run([{ type: 'fail', message: 'x', failure: 'offline' }], connecting)).toMatchObject({ phase: 'ended', failure: 'offline' });
+    expect(run([{ type: 'fail', message: 'x', failure: 'mic' }], connecting)).toMatchObject({ phase: 'ended', failure: 'mic' });
+  });
+});
+
 describe('splitSentences', () => {
   it('splits on sentence ends and keeps Polish abbreviations together', () => {
     expect(splitSentences('Gotowe. Uruchomiłem testy! Czy wdrożyć?')).toEqual([
