@@ -39,10 +39,10 @@ pub fn check(tool: &str, input: &Value, place: &Place) -> Option<Stop> {
 }
 
 const TOO_LONG: &str = "Desk's safety brake: this command is too deeply nested or too long to check. Split it into simple commands.";
-const GUARDED: &str = "Desk's safety brake: these files belong to Desk and an agent must not change them. Leave them as they are and go on with the rest of the task.";
+pub(super) const GUARDED: &str = "Desk's safety brake: these files belong to Desk and an agent must not change them. Leave them as they are and go on with the rest of the task.";
 
 pub fn command(text: &str, dialect: Dialect, place: &Place) -> Option<Stop> {
-    let mut run = Run { place, hits: Vec::new(), outside: Vec::new(), unknown: false, refuse: None, remotes: Vec::new(), cloned: false, known: 0, others: false, count: 0 };
+    let mut run = Run { place, hits: Vec::new(), outside: Vec::new(), unknown: false, refuse: None, remotes: Vec::new(), cloned: false, known: 0, others: false, moved: false, loose: false, count: 0 };
     let mut vars = Vars::default();
     for (name, value) in [("HOME", &place.home), ("USERPROFILE", &place.home), ("PWD", &place.cwd), ("CLAUDE_PROJECT_DIR", &place.root)] {
         vars.set(name, vec![value.display().to_string()]);
@@ -84,6 +84,9 @@ struct Run<'a> {
     /// Commands that said everything they touch, and whether there are any beside them that may change that.
     known: usize,
     others: bool,
+    /// A `cd` stands there, and not every command is tied to the one before it with `&&`: it may not have moved at all.
+    moved: bool,
+    loose: bool,
     count: usize,
 }
 
@@ -212,7 +215,7 @@ fn options(args: &[String], taking: &[&str]) -> usize {
 }
 
 /// The words of a name: `create_comment`, `create-comment` and `createComment` alike.
-fn parts(name: &str) -> Vec<String> {
+pub(super) fn parts(name: &str) -> Vec<String> {
     let mut all = vec![String::new()];
     let mut small = false;
     for c in name.chars() {
@@ -327,7 +330,7 @@ impl Run<'_> {
         // Beside a known command there may stand nothing that changes what it does. A release may have several commands;
         // anything else is allowed once, so it has to be there once.
         let releases = self.hits.iter().all(|hit| hit.kind == Kind::Publish);
-        if self.others || (!releases && self.known != 1) {
+        if self.others || (self.moved && self.loose) || (!releases && self.known != 1) {
             self.hits.iter_mut().for_each(|hit| hit.named.clear());
         }
         (!self.hits.is_empty()).then_some(Stop::Ask(self.hits))
@@ -418,6 +421,8 @@ impl Run<'_> {
         let raw = cmd.words.iter().cloned().chain(cmd.subs.iter().map(|sub| format!("$({sub})"))).collect::<Vec<_>>().join(" ");
         let turns = words.iter().map(Vec::len).max().unwrap_or(0);
         let mut last = Vec::new();
+        self.loose |= self.count > 0 && !cmd.and;
+        self.moved |= words.first().is_some_and(|w| w[0] == "cd");
         for turn in 0..turns {
             self.count += 1;
             let of_turn: Vec<String> = words.iter().map(|w| w[turn.min(w.len() - 1)].clone()).collect();
@@ -917,10 +922,12 @@ impl Run<'_> {
                 let notes: Vec<&str> = value(args, &["-F", "--notes-file"]).into_iter().collect();
                 let known = ["-R", "--repo", "-t", "--title", "-n", "--notes", "-F", "--notes-file", "--generate-notes", "--verify-tag", "--draft", "-d", "--latest", "--prerelease", "-p", "--clobber"];
                 let options: Vec<&str> = args.iter().filter(|a| a.starts_with('-')).map(|a| a.split('=').next().unwrap_or_default()).collect();
+                // `--notes -R`: there the option is a text, and what follows it is not its value.
+                let texts = args.windows(2).any(|w| ["-R", "--repo", "-t", "--title", "-n", "--notes", "-F", "--notes-file"].contains(&w[0].as_str()) && w[1].starts_with('-'));
                 // Of an option written twice gh takes the last one.
                 let once = |names: [&str; 2]| options.iter().filter(|o| names.contains(o)).count();
                 let told = once(["-R", "--repo"]) == 1 || Repo::find(scope.cwd.as_deref().unwrap_or(&self.place.root), &self.place.home).is_some_and(|r| r.remotes(&self.place.home).only_one());
-                let plain = verb != "edit" && told && self.plain(args, around, scope) && own_files(files) && own_files(&notes) && options.iter().all(|o| known.contains(o)) && once(["-R", "--repo"]) < 2 && once(["-F", "--notes-file"]) < 2
+                let plain = verb != "edit" && told && !texts && self.plain(args, around, scope) && own_files(files) && own_files(&notes) && options.iter().all(|o| known.contains(o)) && once(["-R", "--repo"]) < 2 && once(["-F", "--notes-file"]) < 2
                     && ["GH_REPO", "GH_HOST"].iter().all(|name| std::env::var_os(name).is_none());
                 self.hit_named(Kind::Publish, tr!("Wydanie na GitHubie", "A release on GitHub"), format!("{repo} {what} {}", files.join(" ")), plain.then(|| vec![Word::Repo(repo.clone()), Word::Version(what.into())]));
             }
@@ -1162,12 +1169,13 @@ impl Run<'_> {
                 || (httpie && (a == "--raw" || a.starts_with("--raw=")))
                 || (taking.is_empty() && ["-body", "-infile", "-form"].contains(&low.as_str()))
         };
-        let (mut urls, mut body, mut sent, mut method, mut i) = (Vec::new(), false, Vec::new(), String::new(), 0);
+        let (mut urls, mut body, mut sent, mut by, mut method, mut i) = (Vec::new(), false, Vec::new(), Vec::new(), String::new(), 0);
         while let Some(a) = args.get(i) {
             i += 1;
             let next = args.get(i).cloned().unwrap_or_default();
             if body_option(a) {
                 body = true;
+                by.push(a);
                 let glued = a.split_once('=').filter(|_| a.starts_with("--")).map(|(_, v)| v.to_string());
                 i += usize::from(glued.is_none());
                 sent.push(glued.unwrap_or(next));
@@ -1207,7 +1215,7 @@ impl Run<'_> {
             "-F" | "--form" => part.split_once('=').filter(|(name, _)| name.len() <= 32 && is_name(name)).and_then(|(_, f)| f.strip_prefix('@')).map(String::from),
             _ => part.strip_prefix('@').map(String::from),
         };
-        let files: Option<Vec<String>> = sent.iter().zip(args.iter().filter(|a| body_option(a))).map(whole).collect();
+        let files: Option<Vec<String>> = sent.iter().zip(by).map(whole).collect();
         let files = files.filter(|f| curl && urls.len() == 1 && self.plain(args, around, scope) && self.sends_from_here(&f.iter().map(String::as_str).collect::<Vec<_>>(), scope) && args.iter().all(|a| !a.starts_with('-') || known.contains(&a.split('=').next().unwrap_or_default())));
         let sent = sent.join(" ");
         let writes = body || matches!(method.as_str(), "POST" | "PUT" | "PATCH");

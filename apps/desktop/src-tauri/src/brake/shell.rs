@@ -37,6 +37,8 @@ pub struct Cmd {
     pub subs: Vec<String>,
     /// Its input comes from the command before it.
     pub piped: bool,
+    /// It stands behind `&&`: it runs only when the command before it did.
+    pub and: bool,
     /// Files it writes with `>` or `>>`.
     pub writes: Vec<String>,
     /// The text of a here-document or a here-string.
@@ -160,6 +162,7 @@ impl Lexer<'_> {
                 ';' | '&' | '|' => {
                     let twice = self.at(1) == Some(c);
                     self.end_cmd(c == '|' && !twice);
+                    self.cmd.and = c == '&' && twice;
                     self.i += if twice { 2 } else { 1 };
                     // `|&` is a pipe too.
                     if c == '|' && !twice && self.at(0) == Some('&') {

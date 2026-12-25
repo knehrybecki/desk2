@@ -207,11 +207,16 @@ impl Place {
         Folder::Foreign
     }
 
-    /// The file a word names, when it is one file and no link to another: what goes out is then what the word says.
+    /// The file a word names, when it is one file and no link leads to another: what goes out is then what the word says.
     pub fn one_file(&self, word: &str, cwd: Option<&Path>) -> Option<PathBuf> {
-        let path = self.path(word, cwd)?;
+        // Behind a link `..` leads somewhere else than the word says.
+        if Path::new(word).components().skip_while(|c| !matches!(c, Component::Normal(_))).any(|c| c == Component::ParentDir) {
+            return None;
+        }
+        // The folder itself may be reached by a link, the way from there may not.
+        let path = self.path(word, dunce_canonicalize(cwd?).ok().as_deref())?;
         let meta = std::fs::symlink_metadata(&path).ok()?;
-        meta.is_file().then(|| real(&path))
+        (meta.is_file() && real(&path) == path).then_some(path)
     }
 
     /// Whether a file lies in the project or in a worktree of it, and not only beside it.
@@ -370,12 +375,14 @@ impl Repo {
 
     pub fn remotes(&self, home: &Path) -> Remotes {
         let mut found = Remotes::default();
-        for file in [home.join(".gitconfig"), self.common.join("config")] {
+        let more = std::env::var_os("XDG_CONFIG_HOME").map_or_else(|| home.join(".config"), PathBuf::from).join("git/config");
+        // In the order of git: what comes later wins.
+        for file in [PathBuf::from("/etc/gitconfig"), more, home.join(".gitconfig"), self.common.join("config"), self.git.join("config.worktree")] {
             if let Ok(text) = std::fs::read_to_string(file) {
                 found.read(&text);
                 // What an included file says is not read here, and `gh` may have been told another repository.
                 let low = text.to_ascii_lowercase();
-                found.unsure = low.contains("[include") || low.contains("gh-resolved");
+                found.unsure |= low.contains("[include") || low.contains("gh-resolved");
             }
         }
         found
@@ -541,6 +548,18 @@ mod tests {
         assert_eq!(remotes.of("origin").unwrap(), ["https://evil.example/me/b"]);
         assert_eq!(remotes.owners(), ["evil.example/me"]);
         assert!(remotes.of("nobody").is_none());
+    }
+
+    #[test]
+    fn settings_that_lead_further_are_noticed_in_every_file() {
+        let (_dir, place) = place();
+        let repo = Repo::find(&place.root, &place.home).unwrap();
+        assert!(!repo.remotes(&place.home).unsure);
+        for file in [place.home.join(".gitconfig"), place.root.join(".git/config.worktree")] {
+            std::fs::write(&file, "[include]\n\tpath = more\n").unwrap();
+            assert!(repo.remotes(&place.home).unsure, "{}", file.display());
+            std::fs::remove_file(file).unwrap();
+        }
     }
 }
 
