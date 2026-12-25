@@ -48,10 +48,9 @@ export function runNotes(run: BotRun, view: RunView, now: number, tr: Tr): strin
 /** Of a failed run: what happened and what the owner can do. */
 export function runTrouble(view: RunView, tr: Tr): { what: string; advice: string } {
   const { kind, minutes } = view.error!;
-  return {
-    what: kind === "other" ? clipText(view.text.answer.split("\n")[0], 200) : tr(ERRORS[kind].what).replace("{n}", String(minutes)),
-    advice: tr(ERRORS[kind].advice),
-  };
+  const what = kind === "other" ? clipText(view.text.answer.split("\n")[0], 200) : tr(ERRORS[kind].what).replace("{n}", String(minutes));
+  // Where it stopped comes in the language of Desk already.
+  return { what: [what, view.outOfTime?.where].filter(Boolean).join(" "), advice: tr(ERRORS[kind].advice) };
 }
 
 export function runTitle(run: BotRun, view: RunView, now: number, tr: Tr): string {

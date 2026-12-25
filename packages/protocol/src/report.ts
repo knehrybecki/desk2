@@ -113,15 +113,19 @@ export function splitRun(summary: string, status: BotRun["status"] = "ok"): RunT
   };
 }
 
-/** An error of an agent or of Desk, when it is one Desk can explain. A long text is a report, not an error. */
+/** How Desk starts the error of a run that ran out of time. */
+const OUT_OF_TIME = /^(?:timed out after (\d+) minutes|przekroczono czas uruchomienia \((\d+) min\))\.?/i;
+
+/** An error of an agent or of Desk, when it is one Desk can explain. A long text is a report, not an error,
+ *  unless it starts as Desk does when the time is up: then what the agent had done follows. */
 export function humanError(raw: string): { kind: RunErrorKind; minutes: number } {
   const text = raw.trim().toLowerCase();
   const of = (kind: RunErrorKind, minutes = 0) => ({ kind, minutes });
+  const timeout = OUT_OF_TIME.exec(text);
+  if (timeout) return of("timeout", Number(timeout[1] ?? timeout[2]));
   if (text.length > 400) return of("other");
   const silent = /no output within (\d+) seconds/.exec(text);
   if (silent) return of("silent", Math.round(Number(silent[1]) / 60));
-  const timeout = /^(?:timed out after (\d+) minutes|przekroczono czas uruchomienia \((\d+) min\))/.exec(text);
-  if (timeout) return of("timeout", Number(timeout[1] ?? timeout[2]));
   if (text.startsWith("interrupted: the app closed")) return of("closed");
   if (/usage limit|rate.?limit|hit your (?:weekly )?limit|limit reached|quota|too many requests|\b429\b|resource_exhausted|out of credits|weekly limit|5-hour limit/.test(text)) {
     return of("limit");
@@ -314,6 +318,8 @@ export interface RunView {
   report: Report;
   /** For a failed run only. */
   error?: { kind: RunErrorKind; minutes: number };
+  /** For a run that ran out of time: where it stopped, and what it had done until then. "" when not known. */
+  outOfTime?: { where: string; done: string };
 }
 
 export function readRun(run: Pick<BotRun, "status" | "summary">): RunView {
@@ -322,7 +328,10 @@ export function readRun(run: Pick<BotRun, "status" | "summary">): RunView {
   if (run.status === "running" || run.status === "skipped") return { state: run.status, text, report };
   if (run.status === "failed") {
     if (text.denied) return { state: "denied", text, report };
-    return { state: "failed", text, report, error: humanError(text.answer) };
+    const error = humanError(text.answer);
+    if (error.kind !== "timeout") return { state: "failed", text, report, error };
+    const [first, ...rest] = text.answer.split("\n");
+    return { state: "failed", text, report, error, outOfTime: { where: first.replace(OUT_OF_TIME, "").trim(), done: rest.join("\n").trim() } };
   }
   return { state: NO_ACTION.test(text.answer) && !report.count ? "quiet" : reportVerdict(report).kind, text, report };
 }

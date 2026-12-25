@@ -175,6 +175,27 @@ describe("a run without a report", () => {
     expect(host.querySelector(".br-body")?.textContent).not.toContain("at line 4");
   });
 
+  it("says where a run out of time stopped and what it had done", async () => {
+    // More than a line of an error usually has: what the bot wrote last goes with it.
+    const last = `Sprawdzone dwa źródła. ${"Trzecie w toku. ".repeat(40)}`;
+    await show({ status: "failed", summary: `claude / opus / low: Wybór ręczny\nPrzekroczono czas uruchomienia (30 min). W chwili przerwania model streszczał długą rozmowę.\nWykonane kroki: 4 (polecenia w terminalu).\n\nOstatnio bot napisał:\n\n${last}` });
+    expect(title()).toBe("Raport nie powstał: przebieg trwał za długo");
+    expect(state()).toBe("failed");
+    const said = host.querySelector(".br-body")?.textContent;
+    expect(said).toContain("Desk przerywa przebieg po 30 minutach. W chwili przerwania model streszczał długą rozmowę.");
+    expect(said).not.toContain("Sprawdzone");
+    const done = host.querySelector(".br-partial");
+    expect(done?.querySelector("h4")?.textContent).toBe("Co bot zdążył zrobić");
+    expect(done?.textContent).toContain("Wykonane kroki: 4 (polecenia w terminalu).");
+    expect(done?.textContent).toContain("Sprawdzone dwa źródła.");
+  });
+
+  it("adds nothing when a run out of time left nothing", async () => {
+    await show({ status: "failed", summary: "timed out after 30 minutes" });
+    expect(host.querySelector(".br-body")?.textContent).toContain("Desk przerywa przebieg po 30 minutach.");
+    expect(host.querySelector(".br-partial")).toBeNull();
+  });
+
   it("says Desk was closed", async () => {
     await show({ status: "failed", summary: "interrupted: the app closed during the run" });
     expect(host.textContent).toContain("Desk został zamknięty w trakcie.");

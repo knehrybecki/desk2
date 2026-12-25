@@ -113,6 +113,8 @@ function Trouble({ w, run, view, busy, onRun, onCopy, full }: Omit<Acts, 'onDisc
   const [raw, setRaw] = useState(false);
   const { state, text } = view;
   const answer = text.answer ? <Markdown w={w} text={text.answer} onCopy={onCopy} /> : null;
+  const done = view.outOfTime?.done;
+  const partial = state === 'denied' ? answer : done ? <Markdown w={w} text={done} onCopy={onCopy} /> : null;
   if (state === 'running') return full ? answer ?? <Txt>{w.runs.soon}</Txt> : <View style={s.clamp}>{answer ?? <Txt>{w.runs.soon}</Txt>}</View>;
   if (state === 'skipped') {
     return (
@@ -131,10 +133,10 @@ function Trouble({ w, run, view, busy, onRun, onCopy, full }: Omit<Acts, 'onDisc
         </>
       )}
       <Act kind="main" label={w.runs.again} disabled={busy} onPress={onRun} />
-      {state === 'denied' && answer ? (
+      {partial ? (
         <View style={{ gap: 8 }}>
           <Txt strong accessibilityRole="header">{w.runs.partial}</Txt>
-          {full ? answer : <View style={s.clamp}>{answer}</View>}
+          {full ? partial : <View style={s.clamp}>{partial}</View>}
         </View>
       ) : null}
       {state === 'failed' && text.answer ? (
