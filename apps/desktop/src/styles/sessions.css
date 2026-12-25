@@ -38,12 +38,14 @@
 .se .se-project{height:30px;font-weight:600;font-size:13px;gap:6px;padding:0 var(--space-1\.5)}
 .se .se-proj{margin:var(--space-1) 0 0 var(--space-2);gap:0}
 .se .se-work{padding:var(--space-1) var(--space-2);gap:6px;color:var(--fg-muted);font:11px/15px var(--font-mono)}
-.se .se-work .badge{padding:0 var(--space-1\.5);font:10px/15px var(--font-sans)}
-.se .se-node{margin:1px 0 2px 20px;position:relative;border-radius:10px;padding:1px}
+.se .se-work .badge{padding:0;border:0;background:none;color:var(--fg-muted);font:10px/15px var(--font-sans)}
+.se .se-node{margin:0 0 var(--space-1) 20px;position:relative}
+.se .se-item-row{margin-top:var(--space-0\.5)}
 .se .se-node::before{content:"";position:absolute;left:-9px;top:-2px;bottom:-3px;border-left:1px solid var(--hairline)}
-.se .se-node[data-on=true]{background:var(--elevated-2);box-shadow:var(--specular),0 3px 9px color-mix(in srgb,var(--stage) 25%,transparent)}
+/* The open branch has a brighter line; only the open session has a background. */
+.se .se-node[data-on=true]::before{border-color:var(--se-line)}
 .se .se-node[data-on=true] .se-work{color:var(--fg)}
-.se .se-item{padding:var(--space-1) var(--space-2) var(--space-1\.5) var(--space-4);gap:var(--space-2)}
+.se .se-item{padding:var(--space-1\.5) var(--space-2);gap:var(--space-2)}
 /* The crown of a session in Manager mode sits on top of its avatar, clear of the logo. */
 .se .se-face{position:relative;display:inline-flex;flex:none}
 .se .se-crown{position:absolute;left:0;right:0;bottom:calc(100% - 4px);display:flex;justify-content:center;color:var(--amber)}
@@ -66,7 +68,9 @@
 .se-helper-work{min-height:0;overflow:hidden auto}
 .se .se-helper[data-status=working] .se-meta{color:var(--amber)}
 .se .se-helper[data-status=error] .se-meta{color:var(--rose)}
-.se .se-item[aria-current=true]{background:var(--se-tint)}
+.se .se-item[aria-current=true]{background:var(--se-tint);box-shadow:inset 0 0 0 1px var(--hairline)}
+.se .se-item[aria-current=true]:hover{background:color-mix(in srgb,var(--fg) 4%,var(--se-tint))}
+.se .se-item .se-meta{font-family:var(--font-sans);font-variant-numeric:tabular-nums}
 /* A folded row with the open session inside. */
 .se :is(.se-project,.se-work)[aria-current=true],.se .se-under[data-holds=true]{background:var(--se-tint);color:var(--fg)}
 /* In place of what is folded under a session: how many they are and what they do. */
@@ -120,7 +124,7 @@ html[data-arranging],html[data-arranging] *{cursor:grabbing!important;user-selec
 .se .se-name:hover{color:var(--accent)}
 .se .se-rename{min-width:60px;width:33%;padding:4px 6px}
 .se .se-rename-session{flex:1;width:auto;height:26px;font-size:12px}
-.se .se-item-row .se-rename-session{margin:var(--space-1\.5) var(--space-1) var(--space-1\.5) var(--space-4)}
+.se .se-item-row .se-rename-session{margin:var(--space-1\.5) var(--space-1) var(--space-1\.5) var(--space-2)}
 .se .se-agent-name{max-width:220px}
 .se button.branch{min-width:36px;max-width:42%;padding:var(--space-0\.5) var(--space-1);gap:4px;font:11px var(--font-mono);color:var(--fg-muted)}
 .se button.branch:hover{background:var(--elevated-2);color:var(--fg)}

@@ -200,6 +200,7 @@ export class Component extends DCLogic {
     this.seq = 1;
     this.toastSeq = 0;
     this.rootEl = null;
+    this.revealed = null;
     this.syncedModel = null;
     this.syncedActiveSlug = null;
     this.previewReturn = { mode: startMode, split: false };
@@ -232,6 +233,22 @@ export class Component extends DCLogic {
       }
     }
     this.syncNativePreview();
+    this.revealFocused();
+  }
+
+  /** Scrolls the work tree to a session that has just become active, with its project row when both fit. */
+  revealFocused() {
+    const tree = this.rootEl?.querySelector('.se-tree');
+    const id = tree ? this.state.focusedSess : null;
+    if (id === this.revealed) return;
+    this.revealed = id;
+    const sess = this.state.sessions.find((x) => x.id === id);
+    if (!sess) return;
+    // What is folded has no row of its own: then the row that holds it.
+    const project = [...tree.querySelectorAll('.se-proj')].find((el) => el.dataset.ctxId === sess.projId);
+    const own = tree.querySelector('.se-item[aria-current=true],.se-work[aria-current=true],.se-under[data-holds=true]');
+    project?.scrollIntoView?.({ block: 'nearest' });
+    (own?.closest('.se-item-row,.se-work-row') ?? own)?.scrollIntoView?.({ block: 'nearest' });
   }
 
   componentWillUnmount() {
@@ -901,11 +918,11 @@ export class Component extends DCLogic {
     return n > 0 && n <= 9 ? fmtKey('⌘' + n) : '';
   }
 
-  /** The open project before or after the shown one, in the order of the work tree, without wrapping round. */
+  /** The open project before or after the shown one, in the order of the work tree; the ends of the list meet. */
   neighbourProject(step) {
     const open = this.state.projects.filter((p) => this.state.sessions.some((x) => x.projId === p.id));
     const at = open.findIndex((p) => p.id === this.shownProject());
-    return at < 0 ? undefined : open[at + step];
+    return at < 0 || open.length < 2 ? undefined : open[(at + step + open.length) % open.length];
   }
 
   /** ⌘← / ⌘→: to the session last used in that project. */
@@ -1571,7 +1588,7 @@ export class Component extends DCLogic {
             unread: !!p.unread,
             muted: !!p.muted,
             groupName: p.groupName || '',
-            key: p.id === prevProj?.id ? displayCombo('prevProject', this.props.keys) : p.id === nextProj?.id ? displayCombo('nextProject', this.props.keys) : '',
+            key: p.id === nextProj?.id ? displayCombo('nextProject', this.props.keys) : p.id === prevProj?.id ? displayCombo('prevProject', this.props.keys) : '',
             open: !s.folds.has('project:' + p.id),
             holds: s.folds.has('project:' + p.id) && pSess.some((x) => x.id === s.focusedSess),
             empty: p.empty || !s.sessions.some((x) => x.projId === p.id),
