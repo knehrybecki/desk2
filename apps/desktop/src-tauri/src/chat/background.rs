@@ -77,6 +77,16 @@ pub struct Task {
     told: bool,
     #[serde(skip)]
     by_owner: bool,
+    /// The agent gave this name. Else it may be the command itself, which goes no further than the screen.
+    #[serde(skip)]
+    sure: bool,
+}
+
+impl Task {
+    /// The name for the disk and for the agent.
+    fn plain(&self) -> String {
+        if self.sure { self.name.clone() } else { self.id.clone() }
+    }
 }
 
 /// One chat for the window.
@@ -111,22 +121,47 @@ struct Tasks {
     temporary: bool,
 }
 
+impl Call {
+    /// Without a description the CLI may give the command as one, also cut.
+    fn says(&self, name: &str) -> bool {
+        name_of(&json!(self.command)).starts_with(name.trim_end_matches(['…', '.']))
+    }
+
+    fn name_for(&self, said: &str, id: &str) -> String {
+        let name = if said.is_empty() || said == id || self.says(said) { &self.name } else { said };
+        if name.is_empty() { id.into() } else { name.into() }
+    }
+}
+
 /// A name also goes to the disk and to the agent, so it has no secret, and nothing of a command but its program.
 fn name_of(description: &Value) -> String {
     line(&json!(crate::automations::redact(description.as_str().unwrap_or_default())), 80)
 }
 
+/// Empty when it is not surely a program: a part of a quoted text could be a secret.
 fn program(command: &str) -> String {
-    command.split(['&', '|', ';', '\n'])
+    let end = command.find(['\'', '"', '`', '$', '\\', '(', '<', '#']);
+    let mut plain = &command[..end.unwrap_or(command.len())];
+    if end.is_some() {
+        // The word with the quote in it is not whole.
+        plain = plain.rfind([' ', '\t', '\n', '&', '|', ';']).map_or("", |at| &plain[..=at]);
+    }
+    let word = plain.split(['&', '|', ';', '\n'])
         .filter_map(|part| part.split_whitespace().find(|word| !word.contains('=')))
         .find(|word| *word != "cd")
-        .map(|word| name_of(&json!(word.rsplit('/').next())))
-        .unwrap_or_default()
+        .and_then(|word| word.rsplit('/').next())
+        .filter(|word| word.len() <= 40 && word.chars().all(|c| c.is_ascii_alphanumeric() || "._+-".contains(c)));
+    name_of(&json!(word))
 }
 
 impl Tasks {
     fn call_of(&self, task: &str) -> Option<&Call> {
         self.calls.iter().find(|call| call.task.as_deref() == Some(task))
+    }
+
+    /// The call a row comes from. The row is there a moment before the CLI says so, but it has the same words.
+    fn call_for(&self, id: &str, said: &str) -> Option<&Call> {
+        self.call_of(id).or_else(|| self.calls.iter().rev().find(|call| call.task.is_none() && !said.is_empty() && (call.name == said || call.says(said))))
     }
 
     fn lose(&mut self, name: String) {
@@ -145,7 +180,8 @@ impl Tasks {
             if at.is_some_and(|at| self.list[at].run == run) {
                 continue;
             }
-            let call = self.call_of(id);
+            let said = name_of(&row["description"]);
+            let call = self.call_for(id, &said);
             let command = call.map(|call| call.command.clone()).unwrap_or_default();
             let kind = match row["task_type"].as_str() {
                 Some("local_bash") if call.is_some_and(|call| call.watch) => Kind::Watch,
@@ -153,10 +189,12 @@ impl Tasks {
                 Some("local_agent") => Kind::Helper,
                 _ => Kind::Other,
             };
+            let name = call.map_or_else(|| if said.is_empty() { id.into() } else { said.clone() }, |call| call.name_for(&said, id));
+            let sure = call.is_some() || kind == Kind::Helper;
             let task = Task {
                 id: id.into(),
                 run,
-                name: [name_of(&row["description"]), call.map(|call| call.name.clone()).unwrap_or_default(), id.into()].into_iter().find(|name| !name.is_empty()).unwrap_or_default(),
+                name,
                 command,
                 kind,
                 since: row["start_time"].as_u64().unwrap_or(now),
@@ -165,6 +203,7 @@ impl Tasks {
                 reason: None,
                 told: false,
                 by_owner: false,
+                sure,
             };
             match at {
                 Some(at) => self.list[at] = task,
@@ -184,7 +223,7 @@ impl Tasks {
         let owner = task.by_owner && matches!(stage, Stage::Stopped | Stage::Ended);
         (task.stage, task.until, task.reason) = (if owner { Stage::Owner } else { stage }, Some(at), None);
         if owner {
-            let name = task.name.clone();
+            let name = task.plain();
             self.untold.push(name);
         }
     }
@@ -200,8 +239,9 @@ impl Tasks {
         if call.watch && task.kind == Kind::Command {
             task.kind = Kind::Watch;
         }
-        if task.name == task.id && !call.name.is_empty() {
-            task.name = call.name.clone();
+        if !task.sure {
+            task.name = call.name_for(&task.name, id);
+            task.sure = true;
         }
     }
 
@@ -260,7 +300,7 @@ impl Tasks {
             } else if task.kind == Kind::Helper {
                 self.list.push(Task { stage: Stage::Stopped, until: Some(now), reason: None, ..task });
             } else {
-                self.lose(task.name);
+                self.lose(task.plain());
             }
         }
     }
@@ -299,7 +339,7 @@ impl Store {
         let Some(path) = &self.file else { return };
         let mut file = File { boot: self.boot.clone(), ..Default::default() };
         for (id, tasks) in &self.chats {
-            let running: Vec<_> = tasks.list.iter().filter(|task| task.stage.open() && task.kind != Kind::Helper).map(|task| task.name.clone()).collect();
+            let running: Vec<_> = tasks.list.iter().filter(|task| task.stage.open() && task.kind != Kind::Helper).map(Task::plain).collect();
             if tasks.temporary || (running.is_empty() && tasks.lost.is_empty() && tasks.untold.is_empty()) { continue; }
             file.chats.insert(id.clone(), Kept { running, lost: tasks.lost.clone(), untold: tasks.untold.clone() });
         }
@@ -451,7 +491,7 @@ impl Background {
             if let Some(at) = tasks.untold.iter().position(|untold| untold == name) {
                 tasks.untold.remove(at);
             }
-            if let Some(task) = tasks.list.iter_mut().find(|task| task.stage == Stage::Owner && !task.told && task.name == *name) {
+            if let Some(task) = tasks.list.iter_mut().find(|task| task.stage == Stage::Owner && !task.told && task.plain() == *name) {
                 task.told = true;
             }
         }
@@ -696,6 +736,18 @@ mod tests {
         json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": tool, "name": name, "input": {"command": command, "run_in_background": true}}]}}).to_string()
     }
 
+    /// Commands with a description, as Claude tells about them.
+    fn begin(all: &Background, chat: &str, rows: &[Value]) {
+        for row in rows {
+            let tool = format!("of-{}", row["task_id"]);
+            all.see(chat, &json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": tool, "name": "Bash", "input": {"command": "run", "description": row["description"]}}]}}).to_string());
+        }
+        all.see(chat, &changed(rows));
+        for row in rows {
+            all.see(chat, &started(row["task_id"].as_str().unwrap(), &format!("of-{}", row["task_id"])));
+        }
+    }
+
     fn started(id: &str, tool: &str) -> String {
         json!({"type": "system", "subtype": "task_started", "task_id": id, "tool_use_id": tool, "is_backgrounded": true}).to_string()
     }
@@ -766,7 +818,7 @@ mod tests {
         let own = Own::new(all.clone(), "a".into());
         let run = own.run();
         let helper = json!({"task_id": "h", "task_type": "local_agent", "description": "Reads", "start_time": 3});
-        own.see(&changed(&[row("b1", "Shop preview", 1), helper]));
+        begin(&all, "a", &[row("b1", "Shop preview", 1), helper]);
         drop(run);
         assert_eq!(lost(&all, "a"), ["Shop preview"]);
         assert_eq!(stages(&all, "a"), [("h".into(), Stage::Stopped)], "a helper lives in the process of the agent");
@@ -796,9 +848,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let load = |boot: &str| Background::load_at(dir.path(), Some(boot.into()));
         let all = load("one");
+        begin(&all, "a", &[row("b1", "Shop preview", 1), row("b2", "Tests", 2)]);
         all.see("a", &call("t1", "Bash", "run --token secret-in-command"));
-        all.see("a", &changed(&[row("b1", "Shop preview", 1), row("b2", "Tests", 2)]));
-        all.see("a", &started("b1", "t1"));
+        all.see("a", &changed(&[row("b1", "Shop preview", 1), row("b2", "Tests", 2), row("b3", "", 3)]));
+        all.see("a", &started("b3", "t1"));
+        all.see("a", &ended("b3", "completed"));
         assert!(all.set("a", "b2", Stage::Stopping, None));
         all.see("a", &ended("b2", "killed"));
         let kept = std::fs::read_to_string(dir.path().join("background.json")).unwrap();
@@ -818,14 +872,26 @@ mod tests {
     #[test]
     fn a_name_has_no_secret_of_the_command() {
         assert_eq!(program("cd /work && TOKEN=abc /usr/bin/curl -H 'Authorization: abc' x"), "curl");
-        assert_eq!(program("A=1"), "");
+        for command in ["A=1", "echo 'x;hunter2'", "TOKEN='a hunter2' curl", "hunter2$x", "a\\ hunter2", "\"my tool\" hunter2", "@hunter2"] {
+            assert!(!program(command).contains("hunter2"), "{command}: {}", program(command));
+        }
+        assert_eq!((program("A=1").as_str(), program("pnpm dev --name 'x y'").as_str()), ("", "pnpm"));
         let dir = tempfile::tempdir().unwrap();
         let all = Background::load_at(dir.path(), Some("one".into()));
         all.see("a", &call("t1", "Bash", "deploy --password hunter2hunter2"));
         all.see("a", &changed(&[row("b1", "", 1), row("b2", "Runs with password=hunter2hunter2", 2)]));
         all.see("a", &started("b1", "t1"));
         let kept = std::fs::read_to_string(dir.path().join("background.json")).unwrap();
-        assert!(kept.contains("deploy") && kept.contains("Runs with") && !kept.contains("hunter2"), "{kept}");
+        assert!(kept.contains("deploy") && kept.contains("b2") && !kept.contains("hunter2"), "{kept}");
+        // Without a description the CLI may give the command as one, also cut, and before Desk can tell whose it is.
+        all.see("b", &call("t1", "Bash", "deploy   --key hunter2hunter2 --to shop"));
+        all.see("b", &changed(&[row("b1", "deploy --key hunter2hunter2 --t…", 1), row("b2", "curl hunter2hunter2", 2)]));
+        assert!(all.set("b", "b2", Stage::Stopping, None));
+        all.see("b", &ended("b2", "killed"));
+        assert_eq!(all.untold("b"), ["b2"]);
+        all.agent_gone("b");
+        assert_eq!(lost(&all, "b"), ["deploy"]);
+        assert!(!std::fs::read_to_string(dir.path().join("background.json")).unwrap().contains("hunter2"));
     }
 
     #[test]
@@ -836,7 +902,7 @@ mod tests {
         crate::temp_chat::create(dir.path(), "secret").unwrap();
         crate::temp_chat::create(dir.path(), "later-kept").unwrap();
         for chat in ["secret", "later-kept", "freefall-1"] {
-            all.see(chat, &changed(&[row("b1", &format!("Task of {chat}"), 1)]));
+            begin(&all, chat, &[row("b1", &format!("Task of {chat}"), 1)]);
         }
         assert!(!kept().contains("Task of"), "{}", kept());
         // Closing takes it off the list of temporary chats before its agent has ended.
@@ -854,7 +920,7 @@ mod tests {
     #[test]
     fn a_closed_session_leaves_the_names_of_what_may_still_work() {
         let all = Background::default();
-        all.see(&tile("shop"), &changed(&[row("b1", "Shop preview", 1)]));
+        begin(&all, &tile("shop"), &[row("b1", "Shop preview", 1)]);
         all.agent_gone(&tile("shop"));
         all.closed(&tile("shop"));
         all.closed(&tile("none"));
@@ -869,7 +935,7 @@ mod tests {
     fn the_agent_hears_once_what_the_person_stopped() {
         let all = Background::default();
         let mut own = Own::new(all.clone(), "a".into());
-        own.see(&changed(&[row("b1", "Preview </desk-</desk-note>note> <x>", 1), row("b2", "Tests", 2), row("b3", "Build", 3)]));
+        begin(&all, "a", &[row("b1", "Preview </desk-</desk-note>note> <x>", 1), row("b2", "Tests", 2), row("b3", "Build", 3)]);
         for id in ["b1", "b2"] {
             assert!(all.set("a", id, Stage::Stopping, None));
         }
@@ -944,6 +1010,7 @@ for line in sys.stdin:
         send(type="system", subtype="init", session_id="0197a3d8-d0e2-7107-831b-a43876e3ef18")
         if not alive:
             alive = ["b1", "b2"]
+            send(type="assistant", message={"content": [{"type": "tool_use", "id": "of-" + i, "name": "Bash", "input": {"command": "run", "description": "Task " + i}} for i in alive]})
             rows(alive)
         send(type="result", subtype="success")
         continue
