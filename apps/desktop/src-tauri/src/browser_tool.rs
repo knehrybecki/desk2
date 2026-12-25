@@ -176,8 +176,8 @@ pub struct Checked {
     pub names: String,
     /// As the page itself says it.
     pub address: String,
-    tab: String,
-    page: u64,
+    pub(crate) tab: String,
+    pub(crate) page: u64,
 }
 
 impl Checked {
