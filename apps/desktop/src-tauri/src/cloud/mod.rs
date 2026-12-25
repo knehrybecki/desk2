@@ -481,6 +481,8 @@ mod tests {
     pub(super) fn init_repo(dir: &Path) {
         std::fs::create_dir_all(dir).unwrap();
         run_git(dir, &["init", "-q", "-b", "main"]);
+        // Git for Windows writes CRLF into the folder unless told otherwise.
+        run_git(dir, &["config", "core.autocrlf", "false"]);
         std::fs::write(dir.join("cart.txt"), "discount = 2x\n").unwrap();
         run_git(dir, &["add", "."]);
         run_git(dir, &["commit", "-qm", "init"]);
@@ -588,7 +590,7 @@ mod tests {
 
         // Worktree gets main project's consent; busy comes from heavy::View.full.
         let busy = of(Wish::Auto, vec![heavy::Kind::Test], &ready);
-        assert_eq!(busy.project, main.canonicalize().unwrap());
+        assert_eq!(busy.project, crate::discovery::strip_verbatim_on_windows(main.canonicalize().unwrap()));
         assert_eq!((busy.place, busy.why), (Some(Place::Cloud), Why::Relief));
         let calm = of(Wish::Auto, vec![], &ready);
         assert_eq!((calm.place, calm.why), (Some(Place::Here), Why::Free));

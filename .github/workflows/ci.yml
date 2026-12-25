@@ -123,4 +123,5 @@ jobs:
           export LD_LIBRARY_PATH="$PWD/target/debug/deps${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
           export PATH="$PWD/target/debug/deps:$PATH"
           cargo check --all-targets
-          cargo test
+          # Every test file runs, so one run shows all that is wrong on this system.
+          cargo test --no-fail-fast

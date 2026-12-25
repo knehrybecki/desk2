@@ -36,7 +36,8 @@ mod mac {
     use tauri::{AppHandle, Manager};
 
     pub const PORT: &str = "DESK_UPLOAD_TEST_PORT";
-    const PATIENCE: Duration = Duration::from_secs(60);
+    /// Only stops a test that hangs.
+    const PATIENCE: Duration = Duration::from_secs(180);
 
     // Minimal valid 1x1 PNG header + bytes (distinct per index via trailing comment bytes).
     fn write_png(dir: &Path, idx: usize) -> PathBuf {

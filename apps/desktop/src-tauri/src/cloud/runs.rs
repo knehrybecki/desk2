@@ -267,7 +267,7 @@ impl Runtime {
                 sum,
             },
             Err(why) => {
-                let file = self.support.join("cloud/results").join(format!("{}-{}.patch", rec.id, &sum[..8]));
+                let file = self.support.join("cloud").join("results").join(format!("{}-{}.patch", rec.id, &sum[..8]));
                 let kept = std::fs::create_dir_all(file.parent().unwrap()).map_err(|e| e.to_string()).and_then(|()| crate::accounts::write_atomic(&file, diff));
                 Came::Stuck(match kept {
                     Ok(()) => tr!(

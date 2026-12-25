@@ -433,18 +433,16 @@ mod tests {
     fn the_script_runs_so_many_at_once_and_follows_the_limit() {
         let (_dir, c) = home();
         c.write_own(1, 1).unwrap();
-        let slow = ["/bin/sh", "-c", "sleep 1", "x", "--crate-name", "a"];
         let start = Instant::now();
-        let mut first = queued(&c, &slow).spawn().unwrap();
+        let mut first = queued(&c, &["/bin/sh", "-c", "sleep 3", "x", "--crate-name", "a"]).spawn().unwrap();
         std::thread::sleep(Duration::from_millis(300));
-        let mut second = queued(&c, &slow).spawn().unwrap();
-        // A question is no compilation and never waits.
-        let asked = Instant::now();
+        let mut second = queued(&c, &["/bin/sh", "-c", "sleep 1", "x", "--crate-name", "a"]).spawn().unwrap();
+        // A question is no compilation and never waits: the answer comes while the only place is still taken.
         assert_eq!(queued(&c, &["/bin/echo", "a b"]).output().unwrap().stdout, b"a b\n");
-        assert!(asked.elapsed() < Duration::from_millis(600));
+        assert!(first.try_wait().unwrap().is_none(), "answered after {:?}", start.elapsed());
         first.wait().unwrap();
         second.wait().unwrap();
-        assert!(start.elapsed() >= Duration::from_secs(2), "{:?}", start.elapsed());
+        assert!(start.elapsed() >= Duration::from_secs(4), "{:?}", start.elapsed());
 
         // A higher limit lets in who already waits.
         let mut long = queued(&c, &["/bin/sh", "-c", "sleep 8", "x", "--crate-name", "a"]).spawn().unwrap();

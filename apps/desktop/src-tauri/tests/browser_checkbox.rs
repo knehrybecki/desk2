@@ -31,7 +31,8 @@ mod mac {
     use tauri::AppHandle;
 
     pub const PORT: &str = "DESK_CHECKBOX_TEST_PORT";
-    const PATIENCE: Duration = Duration::from_secs(30);
+    /// Only stops a test that hangs. A small machine with three cores needs over 30 seconds for all the steps.
+    const PATIENCE: Duration = Duration::from_secs(180);
 
     fn page_html() -> String {
         r#"<!doctype html>

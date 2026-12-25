@@ -42,7 +42,8 @@ mod mac {
     use tauri::window::WindowBuilder;
 
     pub const PORT: &str = "DESK_FOCUS_TEST_PORT";
-    const PATIENCE: Duration = Duration::from_secs(60);
+    /// Only stops a test that hangs.
+    const PATIENCE: Duration = Duration::from_secs(180);
 
     // ── Local test server ───────────────────────────────────────────────────
 

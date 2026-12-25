@@ -231,7 +231,8 @@ fn a_result_that_does_not_apply_is_kept_in_a_file() {
     let id = desk.running("Testy");
     let odd = PATCH.replace("2x", "7x");
     let RunState::Failed { message, can_fetch: true, .. } = desk.done(&id, &odd).state else { panic!() };
-    let kept: Vec<_> = std::fs::read_dir(desk.tmp.path().join("support/cloud/results")).unwrap().flatten().map(|f| f.path()).collect();
+    let results = desk.tmp.path().join("support").join("cloud").join("results");
+    let kept: Vec<_> = std::fs::read_dir(results).unwrap().flatten().map(|f| f.path()).collect();
     assert_eq!(kept.len(), 1);
     assert!(message.contains(&kept[0].display().to_string()), "{message}");
     assert_eq!(std::fs::read_to_string(&kept[0]).unwrap(), odd);
