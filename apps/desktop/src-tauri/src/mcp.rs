@@ -3454,8 +3454,14 @@ impl McpEngine {
                 if changes.is_empty() {
                     return Err("update_bot specifies no changes".into());
                 }
+                // A new prompt or trigger weighs more in a bot that asks nobody, so the owner sees what it may do.
+                let mode = match existing.spec.permissions.mode {
+                    automations::PermissionMode::Yolo => "yolo (full access, works without asking)",
+                    automations::PermissionMode::Ask => "ask",
+                    automations::PermissionMode::Read => "read",
+                };
                 let details = format!(
-                    "Update bot {} ({})\npermissions: unchanged\n{}",
+                    "Update bot {} ({})\npermissions: {mode}, unchanged\n{}",
                     line(&existing.spec.name),
                     line(&id),
                     changes.join("\n")
@@ -6889,6 +6895,7 @@ mod tests {
             assert_eq!(seen.tool, *tool);
             // The owner says yes to a bot with full access knowing that it has it.
             assert_eq!(seen.details.contains("permissions: yolo (full access"), *tool == "create_bot", "{}", seen.details);
+            assert_eq!(seen.details.contains("permissions: read, unchanged"), *tool == "update_bot", "{}", seen.details);
             assert_eq!(seen.agent, "claude");
             assert_eq!(seen.session_slug, "s1");
             assert!(res.is_ok(), "{tool} failed: {res:?}");
