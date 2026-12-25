@@ -23,7 +23,8 @@ export function planOf(rows: SessionRow[], waiting: Wait[], bots: PhoneBot[], w:
   return [
     ...rows.filter((r) => r.group === 'working').map((r): PlanRow => ({ key: r.session.slug, title: r.title, note: place(r), state: 'works', agent: r.session.agent })),
     ...stands,
-    ...bots.filter((b) => b.state === 'working' || b.state === 'waiting').map((b): PlanRow => ({ key: `bot:${b.id}`, title: b.name, note: w.evening.bot, state: b.state === 'working' ? 'works' : 'answer', bot: b })),
+    // A bot that waits starts again at its own hour, so it does not stand. The same as on the computer.
+    ...bots.filter((b) => b.state === 'working').map((b): PlanRow => ({ key: `bot:${b.id}`, title: b.name, note: w.evening.bot, state: 'works', bot: b })),
   ];
 }
 

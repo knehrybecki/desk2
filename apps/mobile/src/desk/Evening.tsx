@@ -44,7 +44,7 @@ function Plan({ w, row }: { w: Words; row: PlanRow }) {
     <View accessible accessibilityLabel={[row.title, row.note, says].filter(Boolean).join(', ')} style={s.plan}>
       {row.bot ? <View style={s.face}><BotFace row bot={row.bot} busy={row.state === 'works'} /></View> : <Mark agent={row.agent} d={row.agent ? undefined : ICON.chat} />}
       <View style={{ flex: 1, minWidth: 0 }}>
-        <T one style={MEDIUM}>{row.title}</T>
+        <T numberOfLines={2} style={MEDIUM}>{row.title}</T>
         {row.note ? <T look="sm" one muted>{row.note}</T> : null}
       </View>
       <View style={s.state}>

@@ -419,7 +419,20 @@ impl Bridge for DemoBridge {
                 "path": path, "cut": false, "entries": [{ "name": "src", "folder": true, "size": 0 }, { "name": "README.md", "folder": false, "size": 2048 }],
             }),
             Action::ReadFile { path } => json!({ "path": path, "size": 2048, "text": "# Desk\n\nPlik z komputera.", "cut": false }),
-            Action::Inbox { .. } => json!({ "locked": false, "rows": [], "dots": [], "muted": [], "off": [] }),
+            // DEMO_INBOX=1: a question, stopped work and two finished ones are in the list.
+            Action::Inbox { .. } => {
+                let row = |id: &str, kind: &str, part: &str, name: &str, text: &str| json!({
+                    "id": id, "chat": format!("demo-{id}"), "kind": kind, "name": name, "project": "/x/docs", "agent": "claude", "child": false, "at": now() - 600,
+                    "text": text, "command": "", "answers": [], "request": "", "via": "chat", "cut": false, "fresh": true, "done": null, "part": part, "card": false, "muted": false,
+                });
+                let rows = if std::env::var_os("DEMO_INBOX").is_none() { vec![] } else {
+                    vec![
+                        row("1", "question", "waiting", "Porządek w dokumentach", "Który układ zostawić?"), row("2", "failed", "waiting", "Testy koszyka", "Skończył się limit konta."),
+                        row("3", "finished", "finished", "Opis instalacji", "Opis jest gotowy."), row("4", "finished", "finished", "Poranny raport", "Raport jest gotowy."),
+                    ]
+                };
+                json!({ "locked": false, "rows": rows, "dots": [], "muted": [], "off": [] })
+            }
             Action::Clipboard => json!({ "text": "tekst ze schowka komputera" }),
             Action::Upload { name, .. } => json!({ "path": format!("/tmp/{name}") }),
             other => {

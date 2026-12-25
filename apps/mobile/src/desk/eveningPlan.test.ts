@@ -20,11 +20,11 @@ describe('the silence as the phone knows it', () => {
     expect(nightOf(null, now * 1000)).toBeNull();
   });
 
-  it('lists what works, what stands and the bots that do something', () => {
+  it('lists what works, what stands and the bots that work', () => {
     const row = (slug: string, group: string) => ({ title: slug, group, session: { slug, agent: 'claude', project: { name: 'flower-shop' } } }) as unknown as SessionRow;
     const wait = (slug: string, kind: string) => ({ id: `w-${slug}`, slug, title: slug, kind }) as unknown as Wait;
     const bot = (id: string, state: string) => ({ id, name: id, state }) as unknown as PhoneBot;
-    const plan = planOf([row('a', 'working'), row('b', 'waiting'), row('c', 'ready')], [wait('b', 'approval'), wait('gone', 'question')], [bot('x', 'working'), bot('y', 'idle')], w);
+    const plan = planOf([row('a', 'working'), row('b', 'waiting'), row('c', 'ready')], [wait('b', 'approval'), wait('gone', 'question')], [bot('x', 'working'), bot('y', 'idle'), bot('z', 'waiting')], w);
     expect(plan.map((r) => [r.title, r.note, r.state])).toEqual([
       ['a', 'flower-shop', 'works'], ['b', 'flower-shop', 'approval'], ['gone', '', 'answer'], ['x', 'bot', 'works'],
     ]);
