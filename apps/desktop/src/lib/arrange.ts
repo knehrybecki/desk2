@@ -81,17 +81,19 @@ const SLIP_MS = 350;
 export function watchArrange(onDrop: (drop: ArrangeDrop) => void): () => void {
   const life = new AbortController();
   const on = { capture: true, signal: life.signal };
-  let drag: { kind: ArrangeKind; id: string; scope: string; name: string; x: number; y: number; at: number; moving: boolean } | null = null;
+  let drag: { handle: HTMLElement; kind: ArrangeKind; id: string; scope: string; name: string; x: number; y: number; at: number; moving: boolean } | null = null;
   let drop: ArrangeDrop | null = null;
   let line: HTMLElement | null = null;
   let label: HTMLElement | null = null;
+  let shield: HTMLElement | null = null;
 
   const end = () => {
     drag = null;
     drop = null;
     line?.remove();
     label?.remove();
-    line = label = null;
+    shield?.remove();
+    line = label = shield = null;
     document.documentElement.removeAttribute("data-arranging");
   };
 
@@ -99,17 +101,43 @@ export function watchArrange(onDrop: (drop: ArrangeDrop) => void): () => void {
     if (line) Object.assign(line.style, { display: "block", left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px` });
   };
 
+  /** What is under the pointer, below the shield. */
+  const under = (x: number, y: number) => {
+    if (shield) shield.style.pointerEvents = "none";
+    const at = document.elementFromPoint(x, y);
+    if (shield) shield.style.pointerEvents = "";
+    return at;
+  };
+
+  const scroller = (at: Element) => {
+    for (let box = at.parentElement; box; box = box.parentElement) {
+      if (box.scrollHeight > box.clientHeight && /auto|scroll/.test(getComputedStyle(box).overflowY)) return box;
+    }
+    return null;
+  };
+
+  /** Lies over the window, so that no row on the way takes the hover. The wheel still reaches the list below. */
+  const cover = () => {
+    shield = document.body.appendChild(document.createElement("div"));
+    shield.className = "arrange-shield";
+    shield.addEventListener("wheel", (e) => {
+      const at = under(e.clientX, e.clientY);
+      at && scroller(at)?.scrollBy(0, e.deltaY);
+    }, { passive: true });
+  };
+
   const find = (x: number, y: number) => {
     drop = null;
     if (line) line.style.display = "none";
-    const at = document.elementFromPoint(x, y);
+    const at = under(x, y);
     if (!drag || !at) return;
-    for (let box = at.parentElement; box; box = box.parentElement) {
-      if (box.scrollHeight <= box.clientHeight || !/auto|scroll/.test(getComputedStyle(box).overflowY)) continue;
+    // Not over its own row: a click with a slip of the hand has to reach it.
+    if (!shield && !drag.handle.contains(at)) cover();
+    const box = scroller(at);
+    if (box) {
       const r = box.getBoundingClientRect();
       if (y < r.top + EDGE_PX) box.scrollTop -= 12;
       else if (y > r.bottom - EDGE_PX) box.scrollTop += 12;
-      break;
     }
     const laneEl = drag.kind === "project" ? at.closest<HTMLElement>("[data-drop-lane]") : null;
     const lane = laneEl ? Number(laneEl.dataset.dropLane) : null;
@@ -139,7 +167,7 @@ export function watchArrange(onDrop: (drop: ArrangeDrop) => void): () => void {
     const handle = e.target.closest<HTMLElement>('[data-drag="project"], [data-drag="session"]');
     if (!handle) return;
     drag = {
-      kind: handle.dataset.drag as ArrangeKind, id: handle.dataset.dragId ?? "", scope: handle.dataset.dragScope ?? "",
+      handle, kind: handle.dataset.drag as ArrangeKind, id: handle.dataset.dragId ?? "", scope: handle.dataset.dragScope ?? "",
       name: handle.dataset.dragName ?? "", x: e.clientX, y: e.clientY, at: performance.now(), moving: false,
     };
   }, on);

@@ -45,3 +45,23 @@ it("a drop on another row still moves it", () => {
   press(40, "b", 120);
   expect(onDrop).toHaveBeenCalledWith(expect.objectContaining({ kind: "project", id: "a", target: "b" }));
 });
+
+it("a shield keeps the rows on the way from being hovered, and goes away with the drag", () => {
+  const shield = () => document.querySelector<HTMLElement>(".arrange-shield");
+  let over = "a";
+  const seen: (string | undefined)[] = [];
+  document.elementFromPoint = () => { seen.push(shield()?.style.pointerEvents); return row(over); };
+  const send = (type: string, x: number) => row("a").dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, button: 0, pointerType: "mouse", clientX: x, clientY: 5 }));
+  send("pointerdown", 0);
+  send("pointermove", 10);
+  expect(shield()).toBeNull();
+  over = "b";
+  send("pointermove", 40);
+  expect(shield()).toBeTruthy();
+  send("pointermove", 50);
+  expect(seen).toEqual([undefined, undefined, "none"]);
+  expect(shield()!.style.pointerEvents).toBe("");
+  send("pointerup", 50);
+  expect(shield()).toBeNull();
+  expect(onDrop).toHaveBeenCalledWith(expect.objectContaining({ id: "a", target: "b" }));
+});

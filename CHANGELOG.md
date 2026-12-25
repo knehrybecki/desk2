@@ -12,7 +12,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - The computer does not fall asleep while work goes on, and may sleep afterwards. On battery the window also has a switch for working with the lid closed; it is off until you turn it on.
   - The silence survives a restart of Desk. The quiet hours of the phones and of the calls stay as they are beside it. The phone app does not need an update.
 
+### Changed
+- Cmd+Left / Cmd+Right go round: after the last project comes the first one, and the other way. The work tree scrolls to the session that becomes active when it is out of sight, or to the row it is folded in.
+- The question before closing a session or a project starts at "End", so Enter answers it. Removing a project from Desk still starts at "Cancel".
+- The work tree of Sessions is calmer: no card around the open branch, one clear background for the open session, and the icons of sessions in line with their branch.
+
 ### Fixed
+- Dragging a project or a session over the work tree no longer leaves the rows on its way highlighted.
 - A new working copy of a Rust project starts again with the finished build of the project instead of compiling everything from the beginning. Since Rust 1.100 Cargo keeps its files in other folders, so Desk did not recognise the build. It also looked for Cargo's lock in the wrong folder and could copy a build that was still running.
 
 ## [2.0.12] - 2026-12-25
