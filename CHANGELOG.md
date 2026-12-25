@@ -5,6 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [2.0.12] - 2026-12-25
+
 ### Added
 - Phone: the Claude account of a conversation can be changed, and chosen for a new one. It is in the menu of a session, a conversation and a bot, beside the model, and in "New session". The list has the accounts of the computer with their limits, marks the one in use, and marks an account that is signed out or has used up its limit. A session starts again on the new account after a yes and its conversation stays; while the agent works or waits for an answer it is not restarted and the phone says why. A conversation without a session lets a running answer finish first. A change shows on the computer at once, and an open session on the phone follows a change made on the computer. Needs the new phone app and the new Desk; an older one of either works as before, without the choice.
 - Claude in the cloud: a new session can run on Anthropic's machines instead of this computer. Write the task, choose "Cloud" and Desk sends it there. The options are visible only when Claude Code on this computer can do it, and only for projects you gave consent for in Options → Smooth work → Cloud. An agent cannot give that consent.
