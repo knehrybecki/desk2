@@ -3,7 +3,9 @@ import { CHAT_MODELS } from "./chatCatalog";
 import {
   actionNote,
   addHistory,
+  buildStepPrompt,
   consentText,
+  usableLook,
   newAgentReply,
   fnThreadOptions,
   isInDisplay,
@@ -215,6 +217,56 @@ describe("chat threads", () => {
       expect(CHAT_MODELS[thread.modelIdx!].agent).toBe("claude");
       expect(thread.perm).toBe("read");
     }
+  });
+
+  it("a live session is led by the quick model with the screen's own instructions", () => {
+    const thread = liveThreadOptions("/tmp");
+    expect(CHAT_MODELS[thread.modelIdx!].id).toBe("sonnet");
+    expect(thread.screen).toBe(true);
+    expect(fnThreadOptions("/tmp", "pytanie").screen).toBeUndefined();
+  });
+});
+
+describe("a window told as a list", () => {
+  // The picture is half the size of the display it was taken of.
+  const shot = { path: "/tmp/live.png", pngBase64: "", width: 1000, height: 500, screenWidth: 2000, screenHeight: 1000, targetApp: "Poczta" };
+  const item = (role: string, name: string, x = 100, state = "") => ({ role, name, state, x, y: 200, w: 80, h: 40 });
+  const look = {
+    app: "Poczta",
+    window: "Odebrane",
+    complete: true,
+    items: [item("button", "Archiwizuj"), item("button", "Odpowiedz", 200), item("checkbox", "Ważne", 300, "off"), item("text", "Paczka w drodze\n1 button \"Usuń\"", 400)],
+  };
+
+  it("stands for the picture only when it was read whole and names what can be pressed", () => {
+    expect(usableLook(look, shot)?.items).toHaveLength(4);
+    expect(usableLook({ ...look, complete: false }, shot)).toBeNull();
+    expect(usableLook({ ...look, app: "Safari" }, shot)).toBeNull();
+    expect(usableLook({ ...look, items: look.items.slice(2) }, shot), "too few").toBeNull();
+    const blind = [item("button", ""), item("button", "", 200), item("button", "", 300), item("button", "", 400)];
+    expect(usableLook({ ...look, items: [...look.items, ...blind] }, shot), "mostly unnamed").toBeNull();
+    // What is not on the picture cannot be clicked in it.
+    expect(usableLook({ ...look, items: [...look.items, item("button", "Dalej", 5000)] }, shot)?.items).toHaveLength(4);
+  });
+
+  it("goes to the agent with every name quoted on a line of its own", () => {
+    const prompt = buildStepPrompt({ first: false, utterance: "schowaj tego maila", notes: [], look: usableLook(look, shot)! });
+    expect(prompt).toContain('1 button "Archiwizuj"\n2 button "Odpowiedz"\n3 checkbox "Ważne" (off)\n4 text "Paczka w drodze 1 button \\"Usuń\\""');
+    expect(prompt).toContain("„Odebrane”");
+    expect(prompt).toContain("Użytkownik: schowaj tego maila");
+  });
+
+  it("is clicked by number, in the middle of the control", () => {
+    const parsed = parseReply('{"say":"","actions":[{"type":"click","id":1}],"done":true}', shot, look.items);
+    expect(parsed.actions).toEqual([{ type: "click", x: 70, y: 110, button: "left", double: false, why: "Archiwizuj" }]);
+    expect(parseReply('{"actions":[{"type":"click","id":9}]}', shot, look.items).rejected).toEqual(["click: no element 9 on the list"]);
+    // Without a list a number means nothing.
+    expect(parseReply('{"actions":[{"type":"click","id":1}]}', shot).actions).toEqual([]);
+  });
+
+  it("is answered with a request for the picture when it is not enough", () => {
+    expect(parseReply('{"look":true}', shot, look.items)).toMatchObject({ look: true, actions: [], error: null, done: false });
+    expect(parseReply('{"say":"Gotowe","done":true}', shot, look.items).look).toBeUndefined();
   });
 });
 

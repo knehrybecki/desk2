@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-screen-quick-look"
+description = "Enables the screen_quick_look command without any pre-configured scope."
+commands.allow = ["screen_quick_look"]
+
+[[permission]]
+identifier = "deny-screen-quick-look"
+description = "Denies the screen_quick_look command without any pre-configured scope."
+commands.deny = ["screen_quick_look"]

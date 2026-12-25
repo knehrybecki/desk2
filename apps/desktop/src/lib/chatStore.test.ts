@@ -25,6 +25,72 @@ const mk = (fileBases?: string[]) => {
   return { s, id, calls, b };
 };
 
+describe("starting an agent ahead of the first message", () => {
+  it("starts it once, and the message goes to the one that is there", async () => {
+    const { b, calls } = backend();
+    let started = () => {};
+    b.warm = vi.fn(async (id) => void calls.push(`warm ${id}`));
+    b.start = vi.fn(async (id, ...rest) => {
+      calls.push(`start ${id} screen=${(rest[6] as { screen?: boolean } | undefined)?.screen}`);
+      await new Promise<void>((r) => (started = r));
+      return null;
+    });
+    const s = new ChatStore(b, () => 1000);
+    const id = s.create({ id: "live", cwd: "", projectPath: null, projectName: "", perm: "read", screen: true });
+    const warming = s.warm(id);
+    void s.warm(id);
+    // Said before the program has started: it waits for that one.
+    const sent = s.send(id, "co widać");
+    started();
+    await warming;
+    await sent;
+    expect(calls).toEqual(["start live screen=true", "warm live", "send live co widać"]);
+  });
+
+  it("leaves a failed start to the message", async () => {
+    const { b, calls } = backend();
+    b.warm = vi.fn(async () => {
+      throw new Error("no program");
+    });
+    const s = new ChatStore(b, () => 1000);
+    const id = s.create({ id: "live", cwd: "", projectPath: null, projectName: "", perm: "read" });
+    await s.warm(id);
+    await s.send(id, "co widać");
+    expect(calls.filter((c) => c.startsWith("send"))).toEqual(["send live co widać"]);
+  });
+
+  it("closes what starts after its chat was closed", async () => {
+    const { b, calls } = backend();
+    b.warm = vi.fn(async (id) => void calls.push(`warm ${id}`));
+    const s = new ChatStore(b, () => 1000);
+    const id = s.create({ id: "live", cwd: "", projectPath: null, projectName: "", perm: "read" });
+    const warming = s.warm(id);
+    await s.close(id);
+    await warming;
+    expect(calls).not.toContain("warm live");
+    expect(calls).toContain("close live");
+  });
+
+  it("lets a chat put away while its agent starts be used again", async () => {
+    const { b, calls } = backend();
+    b.warm = vi.fn(async () => {});
+    let started = () => {};
+    b.start = vi.fn(async () => {
+      await new Promise<void>((r) => (started = r));
+      return null;
+    });
+    const s = new ChatStore(b, () => 1000);
+    const id = s.create({ id: "live", cwd: "", projectPath: null, projectName: "", perm: "read" });
+    const warming = s.warm(id);
+    let away = false;
+    void s.suspend(id).then(() => (away = true));
+    started();
+    await warming;
+    await vi.waitFor(() => expect(away).toBe(true));
+    expect(calls).toContain("close live");
+  });
+});
+
 describe("the title of a conversation", () => {
   const first = "dalej nie mgoe odpalić mmcad bo nie widać sesji pod command +p";
   const named = (title: ChatBackend["title"]) => {

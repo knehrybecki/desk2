@@ -759,6 +759,8 @@ export const tplPl = {
   "bar.quiet": "Przestań słuchać",
   "bar.listening": "Słucham",
   "bar.looking": "Patrzę na ekran",
+  "bar.connecting": "Łączę z Claude",
+  "bar.thinking": "Myślę",
   "bar.checking": "Sprawdzam, co się zmieniło",
   "bar.clicks": "Klikam „{x}”",
   "bar.clicksTwice": "Klikam dwa razy „{x}”",

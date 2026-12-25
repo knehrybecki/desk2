@@ -3,7 +3,6 @@ import type { ScreenCapture } from "@desk2/protocol";
 import type { BarMarks, BarOrder, BarPermissionId, BarView } from "./bar";
 import { BarHost } from "./barHost";
 import { BarSpeech } from "./barSpeech";
-import { quickAction } from "./fastCommands";
 import { LiveMic } from "./liveMic";
 import { LiveBlocked, LiveSession } from "./liveSession";
 import { MicLease } from "./micLease";
@@ -61,15 +60,26 @@ function desk() {
   let capture = 0;
   const speech = new BarSpeech(async (words) => void spoken.push(words), async () => void cut++);
 
+  /** The application the core has found for the sentence of the session, until it is run. */
+  let opening = "";
   const session = new LiveSession({
     capture: async () => shot,
+    // The core does "otwórz …" by itself and leaves everything else to the agent.
+    rules: {
+      plan: async (intent) => (intent.kind === "open" ? found({ label: (opening = intent.app), asks: null }) : null),
+      run: async () => {
+        await mac.run({ type: "open", app: opening, why: "" });
+        mac.front = opening;
+        done.push(`open ${opening}`);
+        return { state: "done", text: "" };
+      },
+    },
     exec: async (a) => {
       await mac.run(a);
       if (a.type === "open") mac.front = a.app;
       done.push(a.type === "click" ? `click ${a.why}` : a.type === "open" ? `open ${a.app}` : a.type);
     },
     activity: async () => ({ x: 0, y: 0, keyIdleSecs: 999 }),
-    quick: (text, picture) => quickAction(text, picture, async () => null),
     ask: async (prompt) => {
       told.push(prompt);
       const next = replies.shift();

@@ -631,7 +631,7 @@ export class Component extends DCLogic {
         error: live.error,
         speaking: s.speaking,
         waitingForApproval: !!live.consent,
-        status: live.phase === "paused" ? "idle" : live.status,
+        status: live.phase === "paused" ? "idle" : live.status === "connecting" ? "thinking" : live.status,
       }),
       liveStatus:
         live.phase === "paused"
@@ -641,6 +641,7 @@ export class Component extends DCLogic {
                 idle: "Gotowy",
                 listening: "Słucham i patrzę",
                 looking: "Patrzę na ekran",
+                connecting: "Łączę z Claude",
                 thinking: "Myślę",
                 acting: "Działam na ekranie",
               }[live.status],

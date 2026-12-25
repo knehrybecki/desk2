@@ -14,6 +14,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The bar of a cloud session says whether it is starting, works, waits for your answer, has finished, ended without changes or failed, and why. A lost connection, a used up limit or a result that cannot be applied does not lose the work: Desk tries again or leads to the session in Claude.
 
 ### Changed
+- "Ekran na żywo" and the bar over the system act much sooner. A simple command ("kliknij Archiwizuj", "przewiń w dół", "otwórz nową kartę", "otwórz Kalendarz", "wpisz …") is done by Desk itself, without a picture and without asking Claude. For anything else Claude first gets the list of the controls of the window instead of a picture of the screen, and asks for the picture only when the list is not enough.
+- The screen is driven by Claude Sonnet without thinking instead of Opus, with short instructions of its own, and its agent starts together with the session, not with the first command. On made-up screens the first action of a command that needs Claude came after about 1.1 s in the middle case instead of 4.6 s; single answers of Claude still took up to 15 s.
+- The bar and "Ekran na żywo" say at once what happens: connecting, looking, thinking, clicking. Risky steps are asked about as before, password fields stay blocked, and Stop, two times Esc and moving the mouse stop the quick steps too.
 - Consents for the cloud given in 2.0.11 have to be given again, because the question now says exactly what is sent and what Desk answers for you.
 
 ### Fixed

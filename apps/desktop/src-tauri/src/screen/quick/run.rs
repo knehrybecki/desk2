@@ -40,7 +40,10 @@ impl App {
         Some(Self { node: Node::application(pid)?.answer_within(0.5), name })
     }
     pub fn read(&self) -> Tree {
-        tree::read(&self.node, READ)
+        self.read_within(READ)
+    }
+    pub fn read_within(&self, most: Duration) -> Tree {
+        tree::read(&self.node, most)
     }
 }
 

@@ -10,6 +10,9 @@ export type QuickIntent =
   | { kind: "click"; name: string }
   | { kind: "type"; text: string; field?: string }
   | { kind: "scroll"; to: ScrollTo }
+  | { kind: "menu"; item: "newTab" | "back" | "forward" }
+  | { kind: "tab"; step: "next" | "previous" }
+  | { kind: "check"; name: string; on: boolean }
   | { kind: "arrange"; left?: string; right?: string };
 
 export type QuickCommand =
@@ -113,6 +116,15 @@ function scroll(text: string): QuickIntent | null {
   return to ? { kind: "scroll", to } : null;
 }
 
+/** Items of the menu and tabs of the program in front: whole sentences only. */
+const AT_HAND: [RegExp, QuickIntent][] = [
+  [/^(?:(?:otworz )?nowa karte|nowa karta|otworz karte)$/u, { kind: "menu", item: "newTab" }],
+  [/^(?:wstecz|cofnij strone|poprzednia strona|wroc na poprzednia strone)$/u, { kind: "menu", item: "back" }],
+  [/^(?:do przodu|nastepna strona)$/u, { kind: "menu", item: "forward" }],
+  [/^nastepna karta$/u, { kind: "tab", step: "next" }],
+  [/^poprzednia karta$/u, { kind: "tab", step: "previous" }],
+];
+
 /** Words that no name of an application or a button starts a longer sentence with. */
 const SENTENCE = /(?:^| )(?:i|oraz|a|zeby|aby|bo|gdzie|jak|czy|ktory|ktora|co)(?: |$)/u;
 
@@ -156,6 +168,8 @@ const OPEN = /^(?:otworz|uruchom|odpal) (?:(?:aplikacje|apke|program) )?(.+)$/du
 const CLICK = /^(?:kliknij|nacisnij|wcisnij|wybierz) (?:na )?(?:(?:przycisk|ikone|link|zakladke|pole) )?(.+)$/du;
 const TYPE_INTO = /^wpisz (.+) w pol[eu] (.+)$/du;
 const TYPE = /^wpisz (.+)$/du;
+// "włącz" is left out here too: a mode is often not a box.
+const CHECK = /^(zaznacz|odznacz) (?:(?:pole|opcje) )?(.+)$/du;
 
 /** The numbers on the screen, and what ends a step. */
 function screen(text: string): QuickCommand | null {
@@ -221,9 +235,14 @@ export function parseQuick(raw: string): QuickCommand | null {
     return words ? run({ kind: "type", text: words }) : null;
   }
 
-  const known = volume(text) ?? scroll(text) ?? arrange(said, text);
+  const known = volume(text) ?? scroll(text) ?? AT_HAND.find(([shape]) => shape.test(text))?.[1] ?? arrange(said, text);
   if (known) return run(known);
 
+  const box = CHECK.exec(text);
+  if (box) {
+    const name = named(said, box, 2)!;
+    return isName(name) ? run({ kind: "check", name, on: box[1] === "zaznacz" }) : null;
+  }
   const open = OPEN.exec(text);
   if (open) {
     const app = named(said, open, 1)!;
@@ -259,6 +278,12 @@ export function sayQuick(command: QuickCommand): string {
       return `Wpisz ${intent.text}`;
     case "scroll":
       return SCROLL_SAID[intent.to];
+    case "menu":
+      return { newTab: "Nowa karta", back: "Wstecz", forward: "Do przodu" }[intent.item];
+    case "tab":
+      return intent.step === "next" ? "Następna karta" : "Poprzednia karta";
+    case "check":
+      return `${intent.on ? "Zaznacz" : "Odznacz"} ${intent.name}`;
     case "arrange":
       return [intent.left && `${intent.left} po lewej`, intent.right && `${intent.right} po prawej`].filter(Boolean).join(", ");
   }

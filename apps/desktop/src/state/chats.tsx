@@ -40,6 +40,7 @@ interface ChatsValue {
 
 const agentChats: ChatBackend = {
   start: api.chatStart,
+  warm: api.chatWarm,
   resolveAuto: (prompt, options) => chooseAuto(invoke, prompt, options),
   limited: api.routingLimited,
   send: api.chatSend,
