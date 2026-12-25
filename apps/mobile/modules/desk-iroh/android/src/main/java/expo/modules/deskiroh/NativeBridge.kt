@@ -19,6 +19,8 @@ internal object NativeBridge {
   external fun publicId(secret: ByteArray): ByteArray
   external fun connect(secret: ByteArray, node: ByteArray, relay: ByteArray?, addrs: ByteArray): Long
   external fun request(pointer: Long, json: ByteArray): ByteArray
+  /** Hangs up until the next request, which dials again. False when a request is on its way. */
+  external fun sleep(pointer: Long): Boolean
   external fun close(pointer: Long)
   /** Throws when no packet left the phone. */
   external fun wake(mac: ByteArray, targets: ByteArray)

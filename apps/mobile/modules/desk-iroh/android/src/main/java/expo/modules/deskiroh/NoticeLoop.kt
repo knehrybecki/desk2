@@ -18,7 +18,23 @@ internal fun settledGroups(waiting: Int, finished: Int, arrived: List<Notice>): 
   listOf("desk-approval" to waiting, "desk-finished" to finished)
     .filter { (group, count) -> count == 0 && arrived.none { it.kind == group } }.map { it.first }
 
-internal enum class LinkState { ON, OFF, OLD_DESK, AWAY }
+/** `QUIET`: nothing works on the computer, so the phone has hung up and looks again later. */
+internal enum class LinkState { ON, OFF, OLD_DESK, AWAY, QUIET }
+
+/** What Desk says to one question. `rest`: seconds in which nothing is to be expected, 0 from an older Desk. */
+internal class Answer(val on: Boolean, val notices: List<Notice>, val waiting: Int?, val finished: Int?, val rest: Int = 0, val call: Boolean = false) {
+  companion object {
+    fun from(data: JSONObject): Answer {
+      val list = data.getJSONArray("notices")
+      // An older Desk does not count them: then only the owner takes a notice away.
+      val open = data.optJSONObject("open")
+      return Answer(
+        data.optBoolean("on", true), List(list.length()) { i -> Notice.from(list.getJSONObject(i)) },
+        open?.getInt("waiting"), open?.getInt("finished"), data.optInt("rest"), data.optBoolean("call")
+      )
+    }
+  }
+}
 
 /** With notices off: Desk knows it, or does not answer the second time either. */
 internal fun isOver(told: Boolean?, tries: Int): Boolean = told == false || tries >= 2
@@ -29,18 +45,34 @@ internal fun retryDelay(failures: Int): Long = when {
   failures == 2 -> 3_000L
   failures == 3 -> 10_000L
   failures < LONG_AWAY -> 60_000L
-  else -> 600_000L
+  failures < LONG_AWAY + 6 -> 600_000L
+  // Off since an hour. The screen and a new network bring a try at once (`look`).
+  else -> 1_800_000L
 }
 
-/** So many failures mean a computer that is off, about ten minutes: the phone may sleep between tries. */
-internal const val LONG_AWAY = 12
+/** So many failures mean a computer that is off. */
+internal const val LONG_AWAY = 6
+
+/** For how long this phone stays awake with its questions, after it slept through an answer so often. */
+internal fun awakeFor(missed: Int): Long = minOf(1_800_000L shl (missed - 1).coerceIn(0, 4), 28_800_000L)
+
+/** One question or one dial takes less, also with a computer that is silent. */
+internal const val WORK_MS = 70_000L
+/** Till a question has left the phone. */
+internal const val SEND_MS = 500L
+/** While connected, an alarm looks so often whether the connection is still there. */
+internal const val GUARD_MS = 600_000L
 
 /**
  * Comes to Desk for notices and shows them, all in Kotlin: React Native stops its timers as soon as
  * the app leaves the screen. One question waits up to 25 s on the computer, so a notice arrives at
  * once. A notice is confirmed with the next question, after it has been shown.
+ *
+ * The phone sleeps while a question waits: a foreground service keeps its network in Doze, and the
+ * packet with the answer wakes the processor. With nothing to expect (`Answer.rest`) it hangs up, for the
+ * connection alone sends a packet every 5 s, both ways.
  */
-internal class NoticeLoop(val settings: LinkSettings, private val host: Host) : Thread("desk-notices") {
+internal class NoticeLoop(val settings: LinkSettings, private val host: Host, private val desk: Desk = NativeDesk) : Thread("desk-notices") {
   interface Host {
     /** Notifications are allowed in the phone's settings. */
     fun canShow(): Boolean
@@ -53,17 +85,51 @@ internal class NoticeLoop(val settings: LinkSettings, private val host: Host) : 
     fun told(shows: Boolean)
     /** Nothing may be shown any more, so there is nothing left to do. */
     fun done(loop: NoticeLoop)
-    /** The processor must stay awake, or the connection dies while the screen is off. */
-    fun stayAwake(loop: NoticeLoop, on: Boolean)
+    /** The processor may not sleep for so long; 0 ends it. */
+    fun stayAwake(loop: NoticeLoop, ms: Long)
     fun wakeLater(delay: Long)
+    /** The app is on the screen, and asks for itself every few seconds. */
+    fun inFront(): Boolean
+    fun hasNetwork(): Boolean
+    /** Since the start of the phone, with its sleep. */
+    fun clock(): Long
+    /** How much of `clock` the processor has slept. */
+    fun slept(): Long
   }
-  private class Refused(val code: String) : Exception(code)
+  /** The connection. */
+  interface Desk {
+    fun acquire(link: Link): Long
+    fun release(pointer: Long)
+    fun isCurrent(pointer: Long): Boolean
+    /** Hangs up until the next question. False while the app has a request on its way. */
+    fun sleep(pointer: Long): Boolean
+    /** Without `wait` the answer comes at once: the first one tells that the connection works. */
+    fun ask(pointer: Long, ack: List<String>, allowed: Boolean, wait: Boolean, english: Boolean): Answer
+  }
+  internal class Refused(val code: String) : Exception(code)
 
   private val lock = Object()
   private var poked = false
   @Volatile private var stopped = false
 
   fun finish() { stopped = true; poke() }
+
+  /** In a pause in which the phone may sleep, and since when; `away` when the computer did not answer. */
+  @Volatile private var restingSince = 0L
+  @Volatile private var away = false
+  /** When the last question left. A computer that is there answers it within 25 s. */
+  @Volatile private var askedAt = 0L
+
+  fun isResting(): Boolean = restingSince != 0L
+
+  /** Not at rest, and yet no answer for longer than one may take. */
+  fun isLost(): Boolean = restingSince == 0L && host.clock() - askedAt > 60_000
+
+  /** A good moment to look: the screen went on (`network` false) or the phone has a network again. */
+  fun look(network: Boolean) {
+    val since = restingSince
+    if (since != 0L && (if (network) away else host.clock() - since > 60_000)) poke()
+  }
 
   /** Tries now instead of at the end of a pause. */
   fun poke() = synchronized(lock) { poked = true; lock.notifyAll() }
@@ -79,6 +145,13 @@ internal class NoticeLoop(val settings: LinkSettings, private val host: Host) : 
     var told: Boolean? = null
     var goodbyes = 0
     var ack = emptyList<String>()
+    /** After a rest the first answer comes at once, and may send the phone to rest again. */
+    var rested = false
+    var guardedTill = 0L
+    /** This phone has slept through so many answers, and stays awake with its questions until then. */
+    var missed = 0
+    var awakeTill = 0L
+    var call = false
     try {
       while (!stopped) {
         val allowed = settings.notices && host.canShow()
@@ -86,32 +159,62 @@ internal class NoticeLoop(val settings: LinkSettings, private val host: Host) : 
           host.done(this)
           return
         }
-        host.stayAwake(this, true)
+        host.stayAwake(this, WORK_MS)
+        val slept = host.slept()
+        var waits = false
         try {
+          if (allowed && !host.hasNetwork()) {
+            host.state(this, LinkState.AWAY)
+            told = null
+            if (pointer != 0L) desk.sleep(pointer)
+            rest(retryDelay(Int.MAX_VALUE), true)
+            continue
+          }
           // The app has connected anew: two clients with one key would push each other off the relay.
-          if (pointer != 0L && !DeskClients.shared.isCurrent(pointer)) {
-            DeskClients.shared.release(pointer)
+          if (pointer != 0L && !desk.isCurrent(pointer)) {
+            desk.release(pointer)
             pointer = 0L
           }
-          if (pointer == 0L) pointer = DeskClients.shared.acquire(settings.link)
+          if (pointer == 0L) pointer = desk.acquire(settings.link)
           // Dialing takes long: a newer loop may have told Desk something else by now.
           if (stopped) return
-          val data = ask(pointer, ack, allowed, told == allowed)
+          waits = told == allowed && !rested
+          if (waits) {
+            if (host.clock() >= guardedTill) {
+              host.wakeLater(GUARD_MS)
+              guardedTill = host.clock() + GUARD_MS
+            }
+            // A call that is open stays awake as a whole.
+            if (!call && host.clock() >= awakeTill) host.stayAwake(this, SEND_MS)
+          }
+          askedAt = host.clock()
+          val data = desk.ask(pointer, ack, allowed, waits, settings.english)
+          host.stayAwake(this, WORK_MS)
           if (stopped) return
           failures = 0
+          rested = false
+          call = data.call
+          // It slept and heard the answer all the same.
+          if (waits && host.slept() - slept > 1_000) missed = 0
           if (told != allowed) host.told(allowed)
           told = allowed
-          host.state(this, if (allowed && data.optBoolean("on", true)) LinkState.ON else LinkState.OFF)
-          val list = data.getJSONArray("notices")
-          val arrived = List(list.length()) { i -> Notice.from(list.getJSONObject(i)) }
-          // An older Desk does not count them: then only the owner takes a notice away.
-          data.optJSONObject("open")?.let { open -> settledGroups(open.getInt("waiting"), open.getInt("finished"), arrived).forEach(host::hide) }
-          ack = arrived.filter { showOnce(it, host) }.map { it.id }
+          val quiet = allowed && data.rest > 0 && data.notices.isEmpty() && !host.inFront() && desk.sleep(pointer)
+          host.state(this, if (!allowed || !data.on) LinkState.OFF else if (quiet) LinkState.QUIET else LinkState.ON)
+          if (data.waiting != null && data.finished != null) settledGroups(data.waiting, data.finished, data.notices).forEach(host::hide)
+          ack = data.notices.filter { showOnce(it, host) }.map { it.id }
+          if (quiet) {
+            rest(data.rest.coerceIn(60, 1_800) * 1_000L, false)
+            guardedTill = 0L
+            rested = true
+          }
         } catch (e: Exception) {
+          host.stayAwake(this, WORK_MS)
           if (stopped) return
+          rested = false
+          call = false
           if (!allowed) {
             // Only a goodbye: one more try on a new client, not the long wait for a computer that is off.
-            if (pointer != 0L) DeskClients.shared.release(pointer)
+            if (pointer != 0L) desk.release(pointer)
             pointer = 0L
             pause(1_000)
             continue
@@ -120,13 +223,19 @@ internal class NoticeLoop(val settings: LinkSettings, private val host: Host) : 
           if (code == "bad_request" || code == "unauthorized") {
             host.state(this, if (code == "bad_request") LinkState.OLD_DESK else LinkState.AWAY)
             told = null
-            rest(600_000)
+            guardedTill = 0L
+            if (pointer != 0L) desk.sleep(pointer)
+            rest(600_000, true)
             continue
           }
+          // The computer spoke and the phone did not wake up, or the network was gone and nothing said so.
+          if (waits && host.slept() - slept > 30_000) awakeTill = host.clock() + awakeFor(++missed)
           failures++
           // A few tries on the same client first: it dials again by itself.
           if (pointer != 0L && failures % 3 == 0) {
-            DeskClients.shared.release(pointer)
+            // Also what the app may still hold: it would look for the computer all the time.
+            desk.sleep(pointer)
+            desk.release(pointer)
             pointer = 0L
           }
           if (failures >= 3) {
@@ -134,14 +243,18 @@ internal class NoticeLoop(val settings: LinkSettings, private val host: Host) : 
             // The next answer comes at once then, and with it the news that the computer is back.
             told = null
           }
-          if (failures < LONG_AWAY) pause(retryDelay(failures)) else rest(retryDelay(failures))
+          if (failures <= 3) pause(retryDelay(failures)) else {
+            guardedTill = 0L
+            if (pointer != 0L) desk.sleep(pointer)
+            rest(retryDelay(failures), true)
+          }
         }
       }
     } catch (_: LinkageError) {
       // A build without the native library has no connection at all.
     } finally {
-      host.stayAwake(this, false)
-      if (pointer != 0L) DeskClients.shared.release(pointer)
+      host.stayAwake(this, 0)
+      if (pointer != 0L) desk.release(pointer)
     }
   }
 
@@ -160,18 +273,27 @@ internal class NoticeLoop(val settings: LinkSettings, private val host: Host) : 
   }
 
   /** A long pause in which the phone may sleep; an alarm ends it. */
-  private fun rest(ms: Long) {
-    host.stayAwake(this, false)
+  private fun rest(ms: Long, away: Boolean) {
+    this.away = away
+    restingSince = host.clock()
     host.wakeLater(ms)
+    host.stayAwake(this, 0)
     pause(ms)
+    restingSince = 0L
   }
+}
 
-  /** Without `wait` the answer comes at once: the first one tells that the connection works. */
-  private fun ask(pointer: Long, ack: List<String>, allowed: Boolean, wait: Boolean): JSONObject {
+/** The client that the app uses too. */
+internal object NativeDesk : NoticeLoop.Desk {
+  override fun acquire(link: Link): Long = DeskClients.shared.acquire(link)
+  override fun release(pointer: Long) = DeskClients.shared.release(pointer)
+  override fun isCurrent(pointer: Long): Boolean = DeskClients.shared.isCurrent(pointer)
+  override fun sleep(pointer: Long): Boolean = NativeBridge.sleep(pointer)
+  override fun ask(pointer: Long, ack: List<String>, allowed: Boolean, wait: Boolean, english: Boolean): Answer {
     val question = JSONObject().put("type", "notices").put("ack", JSONArray(ack)).put("allowed", allowed)
-      .put("wait", if (wait) 25 else 0).put("language", if (settings.english) "en" else "pl")
+      .put("wait", if (wait) 25 else 0).put("language", if (english) "en" else "pl")
     val answer = JSONObject(NativeBridge.request(pointer, question.toString().toByteArray(Charsets.UTF_8)).toString(Charsets.UTF_8))
-    if (answer.getString("type") == "error") throw Refused(answer.optString("code"))
-    return answer.getJSONObject("data")
+    if (answer.getString("type") == "error") throw NoticeLoop.Refused(answer.optString("code"))
+    return Answer.from(answer.getJSONObject("data"))
   }
 }

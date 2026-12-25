@@ -1,0 +1,127 @@
+package expo.modules.deskiroh
+
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** The real loop with a phone and a computer that only write down what happens. Every pause ends at once. */
+class NoticeLoopTest {
+  private val log = mutableListOf<String>()
+  private var clock = 1_000_000L
+  private var slept = 0L
+  private var front = false
+  private var network = true
+  private var busy = false
+  private val states = mutableListOf<LinkState>()
+  private lateinit var loop: NoticeLoop
+
+  private val phone = object : NoticeLoop.Host {
+    override fun canShow() = true
+    override fun show(notice: Notice) = true.also { log += "show ${notice.id}" }
+    override fun hide(group: String) {}
+    override fun state(loop: NoticeLoop, state: LinkState) { if (states.lastOrNull() != state) states += state }
+    override fun told(shows: Boolean) {}
+    override fun done(loop: NoticeLoop) {}
+    override fun stayAwake(loop: NoticeLoop, ms: Long) { log += "awake $ms" }
+    override fun wakeLater(delay: Long) { log += "alarm $delay" }
+    override fun inFront() = front
+    override fun hasNetwork() = network.also { if (!it) { log += "no network"; network = true; loop.poke() } }
+    override fun clock() = clock
+    override fun slept() = slept
+  }
+
+  /** Runs the loop until the answers are used up. */
+  private fun run(vararg answers: () -> Answer): List<String> {
+    val left = ArrayDeque(answers.toList())
+    val desk = object : NoticeLoop.Desk {
+      override fun acquire(link: Link) = 7L.also { log += "dial" }
+      override fun release(pointer: Long) { log += "release" }
+      override fun isCurrent(pointer: Long) = true
+      override fun sleep(pointer: Long): Boolean { log += "hang up"; loop.poke(); return !busy }
+      override fun ask(pointer: Long, ack: List<String>, allowed: Boolean, wait: Boolean, english: Boolean): Answer {
+        log += (if (wait) "wait" else "ask") + ack.joinToString("") { " $it" }
+        loop.poke()
+        val next = left.removeFirstOrNull()
+        if (next == null) { loop.finish(); throw IOException("the end") }
+        return next()
+      }
+    }
+    loop = NoticeLoop(LinkSettings(Link("s", "n", null, emptyList()), notices = true, english = false), phone, desk)
+    loop.start()
+    loop.join(TimeUnit.SECONDS.toMillis(10))
+    assertFalse("the loop ends", loop.isAlive)
+    return log
+  }
+
+  private fun answer(rest: Int = 0, call: Boolean = false, vararg notices: Notice): () -> Answer =
+    { Answer(true, notices.toList(), 0, 0, rest, call) }
+  /** What held the processor when each waiting question went out. */
+  private fun holds(): List<String> = log.indices.filter { log[it].startsWith("wait") }.map { i -> log.take(i).last { it.startsWith("awake") } }
+
+  @Test fun whileAQuestionWaitsThePhoneMaySleep() {
+    run(answer(), answer(), answer(notices = arrayOf(Notice("loop-1", "desk-finished", "text"))))
+    assertEquals(listOf("awake $SEND_MS"), holds().distinct())
+    val shown = log.indexOf("show loop-1")
+    assertEquals("awake to show it", "awake $WORK_MS", log.take(shown).last { it.startsWith("awake") })
+    assertTrue("confirmed with the next question", "wait loop-1" in log)
+    assertFalse("the connection stays", "hang up" in log)
+    assertEquals("one alarm guards it", 1, log.count { it == "alarm $GUARD_MS" })
+    assertEquals("the processor is let go at the end", "awake 0", log.last { it.startsWith("awake") })
+  }
+
+  @Test fun withNothingToExpectThePhoneHangsUpAndLooksAgainLater() {
+    run(answer(rest = 600), answer(rest = 600), answer())
+    val steps = log.filterNot { it.startsWith("awake") && it != "awake 0" }
+    assertEquals(listOf("dial", "ask", "hang up", "alarm 600000", "awake 0", "ask", "hang up", "alarm 600000", "awake 0", "ask", "alarm $GUARD_MS", "wait"), steps.take(12))
+    assertEquals(listOf(LinkState.QUIET, LinkState.ON), states)
+  }
+
+  @Test fun noRestWithTheAppOnTheScreenNorInTheMiddleOfItsRequest() {
+    front = true
+    run(answer(rest = 600), answer(rest = 600))
+    assertFalse("hang up" in log)
+    front = false
+    busy = true
+    log.clear()
+    run(answer(rest = 700), answer(rest = 700))
+    assertTrue("it has asked whether it may", "hang up" in log)
+    assertFalse("alarm 700000" in log)
+    assertEquals(LinkState.ON, states.last())
+  }
+
+  @Test fun anOpenCallKeepsThePhoneAwake() {
+    run(answer(call = true), answer(call = true), answer())
+    assertEquals(listOf("awake $WORK_MS", "awake $WORK_MS", "awake $SEND_MS"), holds())
+  }
+
+  @Test fun aPhoneThatDoesNotHearInItsSleepStaysAwakeWithItsQuestions() {
+    val deaf = { slept += 500_000; clock += 530_000; throw IOException("lost") }
+    run(answer(), deaf, answer(), answer(), { clock += awakeFor(1); Answer(true, emptyList(), 0, 0) }, answer())
+    // The fourth one left before the half hour was over.
+    assertEquals(listOf(SEND_MS, WORK_MS, WORK_MS, WORK_MS, SEND_MS).map { "awake $it" }, holds().take(5))
+    assertEquals(listOf(30L, 60, 120, 240, 480, 480), (1..6).map { awakeFor(it) / 60_000 })
+  }
+
+  @Test fun aConnectionLostWhileAwakeSaysNothingAboutTheSleep() {
+    run(answer(), { clock += 30_000; throw IOException("lost") }, answer(), answer())
+    assertEquals(listOf("awake $SEND_MS"), holds().distinct())
+  }
+
+  @Test fun aComputerThatIsOffIsLookedForLessAndLess() {
+    val off = { throw IOException("off") }
+    run(*Array(LONG_AWAY + 7) { off })
+    assertEquals(listOf<Long>(60, 60) + List(6) { 600L } + listOf(1_800L), log.filter { it.startsWith("alarm") }.map { it.substringAfter(' ').toLong() / 1000 }.take(9))
+    for (i in log.indices.filter { log[it].startsWith("alarm") }) assertEquals("asleep meanwhile", "awake 0", log[i + 1])
+    assertEquals(listOf(LinkState.AWAY), states)
+  }
+
+  @Test fun withoutANetworkNobodyIsDialed() {
+    network = false
+    run(answer())
+    assertEquals(listOf("no network", "alarm 1800000", "awake 0"), log.filterNot { it == "awake $WORK_MS" }.take(3))
+    assertTrue(log.indexOf("dial") > log.indexOf("alarm 1800000"))
+  }
+}

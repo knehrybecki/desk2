@@ -7,10 +7,14 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Build
 import android.net.Uri
 import android.os.Handler
@@ -91,9 +95,15 @@ class DeskKeepAliveService : Service() {
     internal fun poke(): Boolean {
       val service = running ?: return false
       val loop = service.loop ?: return false
-      // Before the alarm's own hold on the processor ends; the loop lets go when it rests again.
-      service.hold(loop, true)
-      loop.poke()
+      if (loop.isResting()) {
+        // Before the alarm's own hold on the processor ends; the loop lets go when it rests again.
+        service.hold(loop, WORK_MS)
+        loop.poke()
+      } else {
+        // Only awake does the phone learn that the connection is gone, and then the loop dials.
+        if (loop.isLost()) service.hold(loop, WORK_MS)
+        service.wakeLater(GUARD_MS)
+      }
       return true
     }
 
@@ -130,9 +140,30 @@ class DeskKeepAliveService : Service() {
   private var lastId = 0
   private val main = Handler(Looper.getMainLooper())
 
+  private val screen = object : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) { loop?.look(network = false) }
+  }
+  private val network = object : ConnectivityManager.NetworkCallback() {
+    override fun onAvailable(network: Network) {
+      val loop = loop ?: return
+      // From Wi-Fi to the mobile network: the old connection is silent, and only awake does the phone notice.
+      if (!loop.isResting()) hold(loop, WORK_MS)
+      loop.look(network = true)
+    }
+  }
+  private val networks get() = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+
   override fun onBind(intent: Intent?): IBinder? = null
 
+  override fun onCreate() {
+    super.onCreate()
+    registerReceiver(screen, IntentFilter(Intent.ACTION_SCREEN_ON))
+    networks.registerDefaultNetworkCallback(network)
+  }
+
   override fun onDestroy() {
+    unregisterReceiver(screen)
+    networks.unregisterNetworkCallback(network)
     running = null
     end()
     super.onDestroy()
@@ -231,12 +262,24 @@ class DeskKeepAliveService : Service() {
     stopSelf(lastId)
   }
 
-  @Synchronized private fun hold(loop: NoticeLoop, on: Boolean) {
+  /** Always with an end: whatever happens to the loop, the phone falls asleep again. */
+  @Synchronized private fun hold(loop: NoticeLoop, ms: Long) {
     if (loop !== this.loop || !loop.isAlive) return
     val lock = awake ?: (getSystemService(Context.POWER_SERVICE) as PowerManager)
       .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "desk:notices").apply { setReferenceCounted(false) }.also { awake = it }
-    if (on && !lock.isHeld) lock.acquire() else if (!on && lock.isHeld) lock.release()
+    // Without counting: a new time takes the place of the old one, also a shorter one.
+    if (ms > 0) lock.acquire(ms) else if (lock.isHeld) lock.release()
   }
+
+  private fun wakeLater(delay: Long) {
+    val intent = Intent(this, DeskWakeReceiver::class.java).setAction(DeskWakeReceiver.ACTION_POKE)
+    val alarm = PendingIntent.getBroadcast(this, 3, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    (getSystemService(Context.ALARM_SERVICE) as AlarmManager)
+      .setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + delay, alarm)
+  }
+
+  private fun isInFront(): Boolean = ActivityManager.RunningAppProcessInfo().also { ActivityManager.getMyMemoryState(it) }
+    .importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
 
   private val manager get() = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
@@ -249,8 +292,7 @@ class DeskKeepAliveService : Service() {
     override fun done(loop: NoticeLoop) { main.post { leave(loop) } }
 
     override fun show(notice: Notice): Boolean {
-      val process = ActivityManager.RunningAppProcessInfo().also { ActivityManager.getMyMemoryState(it) }
-      if (notice.isOnScreen(process.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND, openChat)) return true
+      if (notice.isOnScreen(isInFront(), openChat)) return true
       // Switched off while the question waited: Android would drop it without a word.
       if (!canShow()) return false
       // A call rings in the app itself; everything else is on the list.
@@ -280,20 +322,24 @@ class DeskKeepAliveService : Service() {
       manager.notify(NOTIFICATION_ID, buildNotification(stateText()))
     }
 
-    override fun stayAwake(loop: NoticeLoop, on: Boolean) = hold(loop, on)
+    override fun stayAwake(loop: NoticeLoop, ms: Long) = hold(loop, ms)
 
-    override fun wakeLater(delay: Long) {
-      val intent = Intent(this@DeskKeepAliveService, DeskWakeReceiver::class.java).setAction(DeskWakeReceiver.ACTION_POKE)
-      val alarm = PendingIntent.getBroadcast(this@DeskKeepAliveService, 3, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-      (getSystemService(Context.ALARM_SERVICE) as AlarmManager)
-        .setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + delay, alarm)
-    }
+    override fun wakeLater(delay: Long) = this@DeskKeepAliveService.wakeLater(delay)
+
+    override fun inFront(): Boolean = isInFront()
+
+    override fun hasNetwork(): Boolean = networks.activeNetwork != null
+
+    override fun clock(): Long = SystemClock.elapsedRealtime()
+
+    override fun slept(): Long = SystemClock.elapsedRealtime() - SystemClock.uptimeMillis()
   }
 
   private fun stateText(): String = when (state) {
     LinkState.ON -> inAppLanguage("Połączono z komputerem, powiadomienia działają", "Connected to the computer, notifications work")
     LinkState.OFF -> inAppLanguage("Połączono z komputerem, powiadomienia wyłączone", "Connected to the computer, notifications are off")
     LinkState.OLD_DESK -> inAppLanguage("Zaktualizuj Desk na komputerze, żeby dostawać powiadomienia", "Update Desk on the computer to get notifications")
+    LinkState.QUIET -> inAppLanguage("Na komputerze nic nie pracuje, sprawdzam co kilka minut", "Nothing works on the computer, checking every few minutes")
     LinkState.AWAY -> inAppLanguage("Brak połączenia z komputerem", "No connection to the computer")
     null -> inAppLanguage("Łączę z komputerem", "Connecting to the computer")
   }

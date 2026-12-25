@@ -15,6 +15,8 @@ char *desk_iroh_generate_key(void);
 char *desk_iroh_public_id(const char *secret_hex, char **err);
 DeskIrohClient *desk_iroh_connect(const char *secret_hex, const char *node, const char *relay, const char *addrs, char **err);
 char *desk_iroh_request(DeskIrohClient *client, const char *json, char **err);
+// Hangs up until the next request, which dials again. False when a request is on its way.
+bool desk_iroh_sleep(DeskIrohClient *client);
 void desk_iroh_close(DeskIrohClient *client);
 // Wake-on-LAN for `mac`, to comma-separated IPv4 addresses. Needs no client.
 bool desk_iroh_wake(const char *mac, const char *targets, char **err);
