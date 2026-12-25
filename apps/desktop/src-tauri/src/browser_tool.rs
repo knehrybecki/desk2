@@ -4,6 +4,7 @@
 //! A bot works in its own browser (its tabs and logins), every other chat in the shared one. There it sees
 //! and uses only its own tab, until `switch` takes it to a page the person has open.
 
+use crate::brake::Hit;
 use crate::chat::ChatEvent;
 use crate::native_browser::{self as pages, Tab};
 use base64::Engine;
@@ -168,6 +169,24 @@ struct Memory {
     turns: HashMap<String, Arc<Mutex<()>>>,
 }
 
+/// The button a step is about to press: all names it has, and the page it stands on. Only `pressed` makes one that
+/// names a button; an empty one lets nothing be pressed that has a name.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Checked {
+    pub names: String,
+    /// As the page itself says it.
+    pub address: String,
+    pub(crate) tab: String,
+    pub(crate) page: u64,
+}
+
+impl Checked {
+    /// What the safety brake says to it.
+    pub fn hit(&self) -> Option<Hit> {
+        crate::brake::page::check(&self.names, &host_of(&self.address))
+    }
+}
+
 #[derive(Default)]
 struct Seen {
     /// The document the rest is about.
@@ -235,18 +254,54 @@ fn current_of<'a>(session: &str, tabs: &'a [Tab], own: Option<&str>) -> Option<&
     tabs.iter().find(|t| Some(t.id.as_str()) == own).or_else(|| tabs.iter().find(|t| t.current && session != SHARED))
 }
 
-pub fn run(app: &AppHandle, chat: &str, args: &Value) -> Result<Value, String> {
+/// Does a step. One that presses a button needs what `pressed` said to it: only that button is pressed.
+pub fn run(app: &AppHandle, chat: &str, args: &Value, checked: &Checked) -> Result<Value, String> {
     let step: Step = serde_json::from_value(args.clone()).map_err(|e| format!("Invalid browser call: {e}"))?;
     let session = session_of(chat);
     let turn = memory().turns.entry(session.clone()).or_default().clone();
     let _turn = turn.lock().unwrap_or_else(|e| e.into_inner());
-    Worker { app, chat, session }.run(&step)
+    Worker { app, chat, session, checked }.run(&step)
+}
+
+/// The button a step would press now. A step that presses none, or will fail anyway, has an empty one.
+pub fn pressed(app: &AppHandle, chat: &str, args: &Value) -> Result<Checked, String> {
+    let step: Step = serde_json::from_value(args.clone()).map_err(|e| format!("Invalid browser call: {e}"))?;
+    let Some(of) = presses(&step) else { return Ok(Checked::default()) };
+    let session = session_of(chat);
+    let turn = memory().turns.entry(session.clone()).or_default().clone();
+    let _turn = turn.lock().unwrap_or_else(|e| e.into_inner());
+    let own = memory().current.get(chat).cloned();
+    let tabs = pages::tabs(&session);
+    let Some(tab) = current_of(&session, &tabs, own.as_deref()).filter(|t| !t.failed) else { return Ok(Checked::default()) };
+    pages::keep_awake(app, &tab.id);
+    let input = json!({ "action": "pressed", "of": of, "ref": step.r#ref, "text": step.text });
+    let worker = Worker { app, chat, session, checked: &Checked::default() };
+    let seen = worker.script(&tab.id, input).map_err(|reason| framed("The step did not work.", &[&reason], rand::random()))?;
+    let (address, names) = seen.split_once('\n').ok_or("The page gave no answer.")?;
+    Ok(Checked { names: names.into(), address: address.into(), tab: tab.id.clone(), page: tab.page })
+}
+
+/// Empty for a page without one, such as `about:blank`, which another page may have written.
+fn host_of(url: &str) -> String {
+    tauri::Url::parse(url).ok().and_then(|u| u.host_str().map(String::from)).unwrap_or_default()
+}
+
+/// How a step presses a button, if it does.
+fn presses(step: &Step) -> Option<&'static str> {
+    match (step.action, step.key.as_deref()) {
+        (Action::Click, _) => Some("click"),
+        (Action::Type, _) if step.submit => Some("type"),
+        (Action::Press, Some("Enter")) => Some("enter"),
+        (Action::Press, Some("Space" | " ")) => Some("space"),
+        _ => None,
+    }
 }
 
 struct Worker<'a> {
     app: &'a AppHandle,
     chat: &'a str,
     session: String,
+    checked: &'a Checked,
 }
 
 impl Worker<'_> {
@@ -395,11 +450,19 @@ impl Worker<'_> {
 
     /// One action of browser_page.js.
     fn page(&self, id: &str, step: &Step) -> Result<String, String> {
-        let input = json!({
+        let mut input = json!({
             "action": format!("{:?}", step.action).to_lowercase(),
             "ref": step.r#ref, "text": step.text, "key": step.key, "value": step.value,
             "to": step.to, "from": step.from, "submit": step.submit,
         });
+        if let Some(of) = presses(step) {
+            // On another page the same name says nothing.
+            let same = self.checked.tab == id && pages::tabs(&self.session).iter().any(|t| t.id == id && t.page == self.checked.page);
+            let known = if same { &self.checked.names } else { "" };
+            input["address"] = json!(self.checked.address);
+            input["of"] = json!(of);
+            input["pressed"] = json!(known);
+        }
         // The reason names things of the page too.
         self.script(id, input).map_err(|reason| framed("The step did not work.", &[&reason], rand::random()))
     }

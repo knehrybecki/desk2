@@ -9,6 +9,8 @@ import { useNavigate } from "@tanstack/react-router";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, isTauriRuntime } from "@/lib/api";
+import { takesConsents } from "@/lib/attention";
+import { isMac } from "@/lib/platform";
 import { DcView } from "@/dc/logic";
 import { useTr } from "@/dc/useTr";
 import { useDesk } from "@/state/deskContext";
@@ -158,6 +160,7 @@ export function ChatPane({
     [agents],
   );
   const availableAgents = useMemo(() => chatPeers(agents), [agents]);
+  const brakedAgents = useMemo(() => agents.filter((a) => a.brake).map((a) => a.id), [agents]);
   const claudeAccounts = useMemo(
     () => accounts.filter((a) => a.agent === "claude"),
     [accounts],
@@ -199,7 +202,7 @@ export function ChatPane({
       branch,
       dirtyCount,
       agyInstalled,
-      availableAgents,
+      availableAgents, brakedAgents,
       claudeAccounts,
       persistentOpen,
       persistentStatus: thread.chat.persistent?.status ?? "idle",
@@ -221,6 +224,7 @@ export function ChatPane({
         interrupt: () => void store.interrupt(id),
         answer: (rid, allow, always) => void store.answer(id, rid, allow, always),
         answerQuestion: (rid, answers) => store.answerQuestion(id, rid, answers),
+        holdOption: isMac() && takesConsents(threadModel(thread.meta).agent) ? (rid, question, option) => api.chatHoldOption(id, rid, question, option) : undefined,
         configure: async (patch) => {
           const done = await configureChat(store, qc, id, patch).catch(() => false);
           const meta = store.get(id)?.meta;
@@ -438,7 +442,7 @@ export function ChatPane({
       toast: (t: string) => toast(t),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [thread, layout, updateLayout, ownerFirstName, files, discover, usesSharedMcp, sharedMcp, roots, cleanDir, branch, dirtyCount, setAccountSwitchSlug, agyInstalled, availableAgents, claudeAccounts, persistentOpen, persistentBar, artifacts, events, view, changesOpen, tile, botAvatar, botName, onUserMessage, callCtx, nativeLive, localCallId, store, queue, tr, lang, cwd, qc]);
+  }, [thread, layout, updateLayout, ownerFirstName, files, discover, usesSharedMcp, sharedMcp, roots, cleanDir, branch, dirtyCount, setAccountSwitchSlug, agyInstalled, availableAgents, brakedAgents, claudeAccounts, persistentOpen, persistentBar, artifacts, events, view, changesOpen, tile, botAvatar, botName, onUserMessage, callCtx, nativeLive, localCallId, store, queue, tr, lang, cwd, qc]);
 
   const paneRef = useRef<HTMLDivElement>(null);
   const ready = !!props;

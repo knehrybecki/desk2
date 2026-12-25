@@ -307,6 +307,8 @@ export interface AgentInfo {
   acp: boolean;
   /** Its ACP chat has all the permission modes, so it is a choice in the model picker. */
   acpModes?: boolean;
+  /** Where the safety brake looks at its steps: in its chats only, or in terminals, bots and workflows too. */
+  brake?: "chat" | "everywhere";
   /** How to install a missing agent: the command, or the page to read. */
   installHint: string;
 }
@@ -543,6 +545,9 @@ export interface PlanStep {
   status: "pending" | "running" | "done";
 }
 
+/** One thing the safety brake holds until the person decides. `target` is taken from the command, not from the words of the agent. */
+export interface BrakeHit { kind: "send" | "pay" | "publish" | "delete"; what: string; target: string }
+
 /** Payload of chat://event. Text and thinking are incremental, usage is a snapshot. */
 export type ChatEvent = { chatId: string } & ChatEventBody;
 /** An event of a kept conversation; `at` in ms. */
@@ -577,8 +582,8 @@ export type ChatEventBody =
   | { type: "subagent_text"; parentToolId: string; text: string }
   | { type: "subagent_start"; parentToolId: string; agent: string }
   | { type: "subagent_end"; parentToolId: string; agent: string }
-  /** `alwaysRule`: scope (`Tool(scope)`) of the rule "always" adds; absent = "always" is not offered. */
-  | { type: "permission_request"; id: string; tool: string; summary: string; cwd?: string; alwaysRule?: string }
+  /** `alwaysRule`: scope (`Tool(scope)`) of the rule "always" adds; absent = "always" is not offered. `brake`: what the safety brake stopped. */
+  | { type: "permission_request"; id: string; tool: string; summary: string; cwd?: string; alwaysRule?: string; brake?: BrakeHit[] }
   | { type: "permission_cancelled"; id: string }
   | {
       type: "usage";
@@ -1649,9 +1654,10 @@ export interface PhoneAsk {
   /**
    * Questions with ready answers; empty for a yes or no. `details`: what the agent says about each option, in the same
    * order; empty where it says nothing. `consent`: a yes goes outside or cannot be taken back, so nothing is chosen for
-   * the owner; an older Desk does not say it.
+   * the owner; an older Desk does not say it. `brake`: what the safety brake of the computer lets through after a yes, or
+   * that it asks once more, in words to show.
    */
-  questions: { question: string; header: string; options: string[]; details?: string[]; multi: boolean; consent?: true }[];
+  questions: { question: string; header: string; options: string[]; details?: string[]; multi: boolean; consent?: true; brake?: string }[];
 }
 
 export interface PhoneModel {

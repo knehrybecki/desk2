@@ -93,7 +93,7 @@ impl Pending {
             let id = format!("perm:{:032x}", rand::random::<u128>());
             out.push(ChatEvent::PermissionRequest {
                 id: id.clone(), tool: pane.agent.clone(), summary: dialog.body.clone(),
-                cwd: Some(pane.cwd.display().to_string()), always_rule: None,
+                cwd: Some(pane.cwd.display().to_string()), always_rule: None, brake: Vec::new(),
             });
             self.shown = Some((id, dialog));
         }

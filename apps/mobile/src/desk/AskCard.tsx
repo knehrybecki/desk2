@@ -54,6 +54,7 @@ function Questions({ w, who, questions, busy, ready, onAnswer }: { w: Words; who
         {questions.map((q) => (
           <View key={q.question} accessibilityRole={q.multi ? undefined : 'radiogroup'} accessibilityLabel={q.question} style={{ gap: 8 }}>
             {questions.length > 1 ? <Txt strong size="sm" style={{ paddingHorizontal: 4 }}>{q.question}</Txt> : null}
+            {q.brake ? <Txt size="sm" muted style={{ paddingHorizontal: 4 }}>{q.brake}</Txt> : null}
             {q.options.length ? (
               <Stack>
                 {q.options.map((option, i) => {

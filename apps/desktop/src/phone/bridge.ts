@@ -479,7 +479,7 @@ export class PhoneBridge {
       const id = this.tile(s.slug);
       const thread = id ? store.get(id) : undefined;
       const effort = thread && threadEffort(thread.meta);
-      const ask = phoneAsk(thread?.chat.pending ?? null, tr);
+      const ask = phoneAsk(thread?.chat.pending ?? null, tr, thread && threadModel(thread.meta).agent);
       const was = earlierSlugs(s.slug);
       return {
         slug: s.slug,

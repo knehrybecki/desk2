@@ -375,7 +375,7 @@ export function SessionsView() {
     if (p && !isQuestionTool(p.tool)) {
       chatPending[slug] = {
         id: p.id,
-        text: approvalLine(p.tool, p.summary, tr),
+        text: approvalLine(p.tool, p.summary, tr, p.brake),
         cwd: p.cwd,
         raw: p.summary,
         // A step of the browser is told whole in words.

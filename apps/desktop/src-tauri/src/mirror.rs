@@ -511,7 +511,7 @@ impl Replay {
             if let Some(old) = self.asked.replace(key.clone()) {
                 out.push(ChatEvent::PermissionCancelled { id: perm_id(&old) });
             }
-            out.push(ChatEvent::PermissionRequest { id: perm_id(&key), tool, summary, cwd: None, always_rule: None });
+            out.push(ChatEvent::PermissionRequest { id: perm_id(&key), tool, summary, cwd: None, always_rule: None, brake: Vec::new() });
             return;
         }
         if let Some(old) = self.asked.take() {
@@ -1550,7 +1550,7 @@ mod tests {
     fn permission_snapshot_tracks_only_detailed_displayed_requests() {
         let mirror = Mirror { pane: ChatPane::default(), dialog: Mutex::default(), stop: AtomicBool::new(false), echoes: Mutex::default(), asked: Mutex::new(None), busy: AtomicBool::new(false), observed_hook: Mutex::new(None) };
         let request = || ChatEvent::PermissionRequest {
-            id: "perm:read-1".into(), tool: "Read".into(), summary: "notes.txt".into(), cwd: None, always_rule: None,
+            id: "perm:read-1".into(), tool: "Read".into(), summary: "notes.txt".into(), cwd: None, always_rule: None, brake: Vec::new(),
         };
         let state = HookState {
             event: "PermissionRequest".into(),

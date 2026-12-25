@@ -86,6 +86,18 @@ describe("ACP composer rendering", () => {
     expect(vals("mistral-vibe")).toMatchObject({ canConfigure: true, perms: { length: 2 } });
   });
 
+  it("says at full access whether the safety brake looks at this agent", () => {
+    const note = (agent: string, meta = {}) => {
+      const logic = pane();
+      logic.props.brakedAgents = ["claude", "mistral-vibe"];
+      Object.assign(logic.props.thread.meta, { selectedModel: { agent, id: "", name: agent, efforts: [], effort: null }, ...meta });
+      return (logic.renderVals().perms as { note: string }[]).at(-1)!.note;
+    };
+    expect(note("mistral-vibe")).toContain("Asks only before");
+    expect(note("codex")).toContain("No safety brake");
+    expect(note("claude", { autoModel: true })).toContain("No safety brake");
+  });
+
   it("shows Auto before routing and names the routed agent and CLI-reported model afterward", () => {
     const logic = pane();
     const { meta, chat } = logic.props.thread;

@@ -261,6 +261,7 @@
     "allow-chat-title",
     "allow-chat-answer-permission",
     "allow-chat-answer-question",
+    "allow-chat-hold-option",
     "allow-chat-close",
     "allow-persistent-get",
     "allow-persistent-start",

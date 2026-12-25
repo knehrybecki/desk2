@@ -235,7 +235,7 @@ fn resolve_desk_exe_for(
     current_exe
 }
 
-fn desk_exe() -> Option<PathBuf> {
+pub(crate) fn desk_exe() -> Option<PathBuf> {
     let appimage = std::env::var_os("APPIMAGE");
     resolve_desk_exe_for(
         cfg!(target_os = "linux"),

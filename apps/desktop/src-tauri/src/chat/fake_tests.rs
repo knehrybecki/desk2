@@ -636,7 +636,7 @@ fn a_catalog_acp_agent_never_starts_wider_than_ask() {
 
 #[test]
 fn an_agent_with_known_modes_works_in_the_mode_of_the_permission() {
-    for (permission, mode, answer) in [(Permission::Ask, "ask", "no"), (Permission::Edit, "accept-edits", "no"), (Permission::Yolo, "auto-approve", "yes")] {
+    for (permission, mode, answer) in [(Permission::Ask, "ask", "no"), (Permission::Edit, "accept-edits", "no"), (Permission::Yolo, "ask", "yes")] {
         let dir = tempfile::tempdir().unwrap();
         let chats = Chats::default();
         let rx = start_acp(&chats, dir.path(), "mistral-vibe", permission, &[("TEST_POLICY", mode), ("TEST_ANSWER", answer)]).unwrap();
@@ -746,7 +746,7 @@ fn an_antigravity_question_waits_for_the_owner_in_every_mode_and_the_answer_goes
         assert!(chats.answer("agy-test", &id, true).is_err(), "{permission:?}");
         let shared = chats.get("agy-test").unwrap();
         let answers = json!({"Which fruit?": "pear, ripe", "Which colors?": "red, blue, green"});
-        Chat::answer_question(&shared, &id, answers.as_object().unwrap()).unwrap();
+        Chat::answer_question(&shared, &id, answers.as_object().unwrap(), &Default::default()).unwrap();
         let events = rest_of_turn(&rx);
         assert_eq!(said(&events), r#"reply: {"action": "accept", "content": {"q1": "2", "q2": ["1", "2"], "q2_other": "green"}}"#);
         assert!(events.iter().any(|e| matches!(e, ToolResult { id, ok: true, .. } if id == "call_1")), "{events:?}");

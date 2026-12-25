@@ -1,4 +1,4 @@
-import { goesOut } from "@desk2/protocol";
+import { goesOut, passesLong, passesOf, type Passes } from "@desk2/protocol";
 
 /** A yes to this has to be deliberate: it goes outside or cannot be taken back. */
 export { isConsent } from "@desk2/protocol";
@@ -56,7 +56,27 @@ const REFUSAL = /^(nie( teraz)?|no|not now|anuluj|cancel|wstrzymaj|poczekaj|pó�
 /** "Nie, opublikuj od razu" starts like a no and is none; nor is a "Nie" whose description says it goes out. */
 export const isRefusal = (option: string, detail = ""): boolean => REFUSAL.test(option.trim()) && !goesOut(option) && !goesOut(detail);
 
-const RECOMMENDED = /\s*\((recommended|zalecane|polecane)\)\s*$/i;
+/** Agents whose commands the safety brake compares with a consent. */
+export const takesConsents = (agent: string): boolean => agent === "claude";
+
+/** What the safety brake lets through with this answer, null when it asks by itself. */
+export const letsThrough = (q: Question, answer: string): Passes | null => {
+  const at = q.options.indexOf(answer);
+  return at < 0 || isRefusal(answer, q.details[at]) ? null : passesOf(q, answer);
+};
+
+const KIND = { send: "wysłanie", pay: "płatność", publish: "publikacja", delete: "usunięcie" } as const;
+/** What a yes to this question lets through, in words to show before it is given; empty when it is no consent. */
+export function passText(q: Question, tr: (pl: string) => string): string {
+  if (!/^\s*(zgoda|consent)\s*$/i.test(q.header)) return "";
+  const passes = q.options.flatMap((o) => letsThrough(q, o) ?? []);
+  if (passes.length !== 1) return tr("Hamulec bezpieczeństwa i tak zapyta przed wykonaniem.");
+  const [one] = passes;
+  return tr(passesLong(one) ? "Desk przepuści: {what} ({targets}), przez 12 godzin." : "Desk przepuści: {what} ({targets}), jeden raz w ciągu godziny.")
+    .replace("{what}", () => tr(KIND[one.kind])).replace("{targets}", () => one.targets.join(", "));
+}
+
+const RECOMMENDED =/\s*\((recommended|zalecane|polecane)\)\s*$/i;
 /** The name to show for an option, and whether the agent recommends it. The answer keeps the name the agent gave. */
 export const recommended = (option: string): { name: string; rec: boolean } =>
   RECOMMENDED.test(option) ? { name: option.replace(RECOMMENDED, ""), rec: true } : { name: option, rec: false };

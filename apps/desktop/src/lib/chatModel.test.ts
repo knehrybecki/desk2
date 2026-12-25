@@ -331,6 +331,13 @@ describe("questions of the agents", () => {
       .toEqual({ title: "Zezwolić: zmiany w plikach?", text: "/p/a.ts · nowy\n/p/b.ts → /p/c.ts\n/p/d.ts · do usunięcia" });
   });
 
+  it("names what the safety brake stopped and its target before the command", () => {
+    const summary = JSON.stringify({ command: "gh release create v1.2" });
+    const one = { kind: "publish" as const, what: "Wydanie na GitHubie", target: "me/app v1.2" };
+    expect(approvalText("Bash", summary, same, [one])).toEqual({ title: "Zezwolić: Wydanie na GitHubie?", text: "me/app v1.2\ngh release create v1.2" });
+    expect(approvalText("Bash", summary, same, [one, { kind: "send", what: "Wysłanie", target: "a.example" }]).text).toBe("Wydanie na GitHubie: me/app v1.2\nWysłanie: a.example\ngh release create v1.2");
+  });
+
   it("shows the whole request when something in it is not known here, or it says nothing", () => {
     for (const request of [{ ...codex, command: "ls", grantRoot: "/" }, { ...codex }]) expect(asked("commandExecution", request).text).toBe(JSON.stringify(request));
   });

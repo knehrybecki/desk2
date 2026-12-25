@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-chat-hold-option"
+description = "Enables the chat_hold_option command without any pre-configured scope."
+commands.allow = ["chat_hold_option"]
+
+[[permission]]
+identifier = "deny-chat-hold-option"
+description = "Denies the chat_hold_option command without any pre-configured scope."
+commands.deny = ["chat_hold_option"]

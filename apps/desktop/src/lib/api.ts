@@ -82,7 +82,7 @@ import {
 import { FLOW_DRAFT_EVENT, FLOW_PLAN_EVENT, FLOW_RUN_EVENT, WORKFLOW_BUS_EVENT, WORKFLOW_STATUS_EVENT, type FlowDraftEvent, type FlowRun, type FlowView } from "@desk2/protocol";
 import { flowFixture } from "./flowFixture";
 import { eveningFixture, usageFixture } from "./eveningFixture";
-import { ARTIFACT_EVENT, type Artifact, type ArtifactEvent, type ArtifactVerdict } from "@desk2/protocol";
+import { ARTIFACT_EVENT, type Artifact, type ArtifactEvent, type ArtifactVerdict, type Passes } from "@desk2/protocol";
 import { artifactFixture } from "./artifactFixture";
 import type {
   ScreenActivity,
@@ -1781,10 +1781,14 @@ export const api = {
     if (isTauriRuntime()) await invoke("chat_answer_permission", { chatId, requestId, allow, always });
     else fixtureAnswer(chatId, allow);
   },
-  chatAnswerQuestion: async (chatId: string, requestId: string, answers: Record<string, string>): Promise<void> => {
-    if (isTauriRuntime()) await invoke("chat_answer_question", { chatId, requestId, answers });
+  /** `passes`: what the safety brake then lets through, by question. */
+  chatAnswerQuestion: async (chatId: string, requestId: string, answers: Record<string, string>, passes?: Record<string, Passes>): Promise<void> => {
+    if (isTauriRuntime()) await invoke("chat_answer_question", { chatId, requestId, answers, passes });
     else fixtureAnswer(chatId, true);
   },
+  /** An option of a question is held down right now; false: Desk saw no real press. */
+  chatHoldOption: async (chatId: string, requestId: string, question: string, option: string): Promise<boolean> =>
+    isTauriRuntime() ? await invoke<boolean>("chat_hold_option", { chatId, requestId, question, option }) : true,
   // --- persistent mode (persistent.rs) and the local worker (local_worker.rs). No demo data in the browser preview. ---
   persistentGet: async (chatId: string): Promise<PersistentStatus> =>
     isTauriRuntime() ? invoke<PersistentStatus>("persistent_get", { chatId }) : { status: "idle" },

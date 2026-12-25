@@ -7,6 +7,8 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("--desk-hook") => desk_lib::hooks::run_hook(args.get(1).map_or("", String::as_str)),
+        // The safety brake before every tool call of Claude (brake/hook.rs).
+        Some("--desk-brake") => std::process::exit(desk_lib::brake::hook::run(&args[1..])),
         Some("--desk-thread") => desk_lib::hooks::record_thread(args.get(1).map_or("", String::as_str)),
         Some("--desk-statusline") => desk_lib::usage::run_statusline(),
         Some("--desk-api-session") => {

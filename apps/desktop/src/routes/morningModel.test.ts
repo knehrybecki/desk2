@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { EveningStep, Notice } from "@desk2/protocol";
 import { noticeFixture, noticeFixtureAsked } from "@/lib/noticeFixture";
+import { answersOf } from "@/lib/notices";
 import { countOf, decisionsOf, doneOf, keepSent, minutesOf, readSent, stoppedOf, wentOn, withSent, type Result, type Sent } from "./morningModel";
 
 const many = noticeFixture("#/?notices=morning-many").rows;
@@ -27,6 +28,16 @@ describe("the page of the morning", () => {
     // A question that came as a request for a consent is no "Allow".
     expect(inside(notice({ kind: "approval" }), (n) => ({ id: n.request, tool: "AskUserQuestion", summary: two }))).toBe(1);
     expect(decisionsOf([notice({ kind: "approval", via: "tool", command: "x" })], () => null).apart).toHaveLength(1);
+  });
+
+  it("answers what the safety brake holds alone, and only opens what it refused at night", () => {
+    const held = notice({ kind: "approval", via: "chat", request: "r", text: "A release on GitHub: me/app v1.0" });
+    const d = decisionsOf([held], () => ({ id: "r", tool: "Bash", summary: JSON.stringify({ command: "gh release create v1.0" }) }));
+    expect([d.apart.length, countOf(d)]).toEqual([1, 1]);
+    expect(answersOf(held)).toEqual({ allow: true, deny: true, ready: [], cut: false });
+    const refused = notice({ id: "brake:1", kind: "approval", via: "terminal", request: "", text: "Not done, waits for your approval. A release on GitHub: me/app v1.0" });
+    expect(decisionsOf([refused], () => null).inside).toEqual([refused]);
+    expect(answersOf(refused)).toEqual({ allow: false, deny: false, ready: [], cut: false });
   });
 
   it("keeps what was read this morning and still stands, and drops what stood before that night", () => {

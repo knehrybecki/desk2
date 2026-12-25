@@ -240,6 +240,13 @@ export const screensEn: Record<string, string> = {
   "Przytrzymaj:": "Hold:",
   "Potwierdź:": "Confirm:",
   "Wychodzi na zewnątrz albo nie da się tego cofnąć.": "This goes outside or cannot be undone.",
+  "Hamulec bezpieczeństwa i tak zapyta przed wykonaniem.": "The safety brake will still ask before it is done.",
+  "Desk przepuści: {what} ({targets}), przez 12 godzin.": "Desk will let through: {what} ({targets}), for 12 hours.",
+  "Desk przepuści: {what} ({targets}), jeden raz w ciągu godziny.": "Desk will let through: {what} ({targets}), once within an hour.",
+  "wysłanie": "sending",
+  "płatność": "payment",
+  "publikacja": "publishing",
+  "usunięcie": "deleting",
   "Zgodę daje przytrzymanie przycisku. Zwykłe kliknięcie nic nie wysyła.": "Hold the button to consent. A plain click sends nothing.",
   "Wybierz odpowiedź albo wpisz własną.": "Pick an answer or type your own.",
   "Odpowiedzi {n} z {all}. Pominięte zostaną bez odpowiedzi.": "{n} of {all} answered. Skipped ones stay without an answer.",
@@ -846,6 +853,13 @@ export const screensEn: Record<string, string> = {
   "Domyślne": "Default",
   "Edytuj bez pytania": "Edit without asking",
   "Pełny dostęp (YOLO)": "Full access (YOLO)",
+  "Pełny dostęp (YOLO), bez hamulca": "Full access (YOLO), no safety brake",
+  "Agent pracuje bez pytania. Claude pyta tylko przed wysłaniem na obcy adres, płatnością, publikacją i trwałym usunięciem; inni agenci są w terminalu bez hamulca.":
+    "The agent works without asking. Claude asks only before sending to a foreign address, paying, publishing and deleting for good; other agents have no safety brake in a terminal.",
+  "Domyślnie. Pracuje bez pytania. Pyta tylko przed wysłaniem na obcy adres, płatnością, publikacją i trwałym usunięciem.":
+    "Default. Works without asking. Asks only before sending to a foreign address, paying, publishing and deleting for good.",
+  "Domyślnie. Zmienia pliki i uruchamia polecenia bez pytania. Bez hamulca: nie pyta też przed publikacją, płatnością ani usunięciem.":
+    "Default. Changes files and runs commands without asking. No safety brake: it does not ask before publishing, paying or deleting either.",
   "Aktualizacje CLI agentów": "Updates of agent CLIs",
   "Licznik cache promptów": "Prompt cache timer",
   "Po wygaśnięciu cache Claude kolejna wiadomość wysyła całą rozmowę ponownie i może kosztować więcej.": "After Claude's cache expires, the next message sends the whole conversation again and can cost more.",
@@ -1635,6 +1649,7 @@ export const screensEn: Record<string, string> = {
   "Kim jest, jaką ma rolę i jak ma odpowiadać (stała instrukcja)": "Who it is, what its role is and how it should answer (permanent instruction)",
   "Tylko odczyt (raporty)": "Read only (reports)",
   "Pełny dostęp (autonomiczny)": "Full access (autonomous)",
+  "Pełny dostęp (autonomiczny), bez hamulca": "Full access (autonomous), no safety brake",
   "Brak uprawnień": "No permission",
   "Zabrakło uprawnień: {tools}.": "Permissions were missing: {tools}.",
   "Bot pracuje sam i nikt nie mógł się zgodzić. Aby to zmienić, wybierz: Edytuj bota → Uprawnienia → Pełny dostęp.":

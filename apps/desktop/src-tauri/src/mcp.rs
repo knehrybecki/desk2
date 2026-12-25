@@ -29,6 +29,7 @@ use crate::accounts::{
 use crate::automations::{
     self, Bot, BotSpec, Reply, Trigger,
 };
+use crate::browser_tool::Checked;
 use crate::claude_import::{self, McpScope, McpSpec};
 use crate::delegation::{Advice, Fit, Payer, Suggestion};
 use crate::discovery::Project;
@@ -163,10 +164,18 @@ fn tile_of(session: &ActiveSession) -> Option<String> {
 
 /// The id of the conversation in the lists of the phone.
 fn conversation_of(session: &ActiveSession) -> String {
-    tile_of(session).unwrap_or_else(|| {
-        let id = session.chat.as_ref().map_or("", |chat| chat.id.as_str());
-        if ["bot:", "team:", "dot:", "voice-live-"].iter().any(|kind| id.starts_with(kind)) { id.into() } else { format!("talk:{id}") }
-    })
+    tile_of(session).unwrap_or_else(|| conversation_key(session.chat.as_ref().map_or("", |chat| chat.id.as_str())))
+}
+
+/// The same for the id of a chat. A tile goes by its slug.
+pub(crate) fn conversation_key(id: &str) -> String {
+    if let Some(slug) = ["seschat:", "tile:"].iter().find_map(|kind| id.strip_prefix(kind)) {
+        slug.into()
+    } else if ["bot:", "team:", "dot:", "voice-live-"].iter().any(|kind| id.starts_with(kind)) {
+        id.into()
+    } else {
+        format!("talk:{id}")
+    }
 }
 
 thread_local! {
@@ -613,6 +622,14 @@ pub trait McpHost: Send + Sync + 'static {
     /// A chat agent's own tool (persistent mode, local worker).
     fn chat_tool(&self, _chat_id: &str, _tool: &str, _args: &Value) -> Result<Value, String> {
         Err("Chat tools are not available".into())
+    }
+    /// The button a step in the browser would press, for the safety brake.
+    fn browser_pressed(&self, _chat_id: &str, _args: &Value) -> Result<Checked, String> {
+        Err("The browser is not available".into())
+    }
+    /// A step in the browser. It presses nothing but the button in `checked`.
+    fn browser(&self, _chat_id: &str, _args: &Value, _checked: &Checked) -> Result<Value, String> {
+        Err("The browser is not available".into())
     }
     /// A workflow tool, called by the session `slug` from its own folder `project`.
     fn flow_tool(&self, _slug: &str, _project: &str, _tool: &str, _args: &Value) -> Result<Value, String> {
@@ -1084,10 +1101,15 @@ fn remove_gemini_config_entry(path: &Path) -> Result<(), String> {
     write_json(path, &merged)
 }
 
+/// Whether Desk itself has a tool of this name.
+pub fn is_own_tool(tool: &str) -> bool {
+    tool == LOOK_TOOL || [READ_TOOLS, WRITE_TOOLS, CHAT_TOOLS, FLOW_TOOLS, crate::artifacts::tools::ALL].iter().any(|known| known.contains(&tool))
+}
+
 /// Hard-limit guard enforced in Rust for every MCP tool call.
 /// Refuses unknown/forbidden tool names and forbidden keys anywhere in arguments.
 pub fn check_hard_limits(tool: &str, args: &Value) -> Result<(), String> {
-    if ![READ_TOOLS, WRITE_TOOLS, CHAT_TOOLS, FLOW_TOOLS, crate::artifacts::tools::ALL].iter().any(|known| known.contains(&tool)) && tool != LOOK_TOOL {
+    if !is_own_tool(tool) {
         return Err(format!(
             "hard limit: tool '{tool}' is forbidden or does not exist"
         ));
@@ -3032,7 +3054,34 @@ impl McpEngine {
         if (delegates || browser) && self.host.is_locked() {
             return refuse(ActionDecision::Denied, Some("lock"), "Desk is locked; action aborted.");
         }
-        let approved_by = if delegates && asks {
+        // The button goes along to the step itself, so no other call can put its own in the place of it.
+        let mut checked = Checked::default();
+        if browser {
+            match self.host.browser_pressed(id, args) {
+                Ok(button) => checked = button,
+                Err(reason) => return refuse(ActionDecision::Blocked, None, &reason),
+            }
+        }
+        let approved_by = if let Some(hit) = checked.hit() {
+            use crate::brake::hook::{self, Mode};
+            // A bot that runs by itself has nobody to ask, and in the quiet of the evening nobody is asked.
+            let nobody = if session.computer_only { Some(Mode::Alone) } else { crate::brake::desk::is_quiet().then_some(Mode::Chat) };
+            if let Some(mode) = nobody {
+                let reason = hook::refused(std::slice::from_ref(&hit), mode, true);
+                let undone = hook::Stopped { hits: vec![hit], chat: id.clone(), conversation: String::new(), cwd: session.project_path.clone() };
+                hook::note(&crate::env::runtime_dir(&self.support_dir), &undone);
+                return refuse(ActionDecision::Denied, Some("brake"), &reason);
+            }
+            match self.wait_for_approval(session, tool, format!("{}: {}", session.agent, hit.what), hit.target.clone()) {
+                Ok(d) if !d.allow => return refuse(ActionDecision::Denied, Some(&d.decided_by), "Owner denied this step. Do not try it another way."),
+                // The page went on while the card waited.
+                Ok(_) if self.host.browser_pressed(id, args).as_ref() != Ok(&checked) => {
+                    return refuse(ActionDecision::Denied, Some("brake"), "The page has changed since the owner allowed this step, so it was not done. Take a new snapshot.");
+                }
+                Ok(d) => Some(d.decided_by),
+                Err(reason) => return refuse(ActionDecision::Timeout, None, &reason),
+            }
+        } else if delegates && asks {
             let title = format!("{} ({id}) → {tool}", session.agent);
             let details = redact_json_value(args, Some(&session.token)).to_string();
             match self.wait_for_approval(session, tool, title, details) {
@@ -3046,10 +3095,10 @@ impl McpEngine {
         if let Err(reason) = self.check_session(session) {
             return refuse(ActionDecision::Denied, Some("system"), &reason);
         }
-        if delegates && self.host.is_locked() {
+        if (delegates || approved_by.is_some()) && self.host.is_locked() {
             return refuse(ActionDecision::Denied, Some("lock"), "Desk is locked; action aborted.");
         }
-        let result = self.host.chat_tool(id, tool, args);
+        let result = if browser { self.host.browser(id, args, &checked) } else { self.host.chat_tool(id, tool, args) };
         let decision = if approved_by.is_some() { ActionDecision::Approved } else { ActionDecision::Automatic };
         let summary = match &result {
             Ok(value) if value["accepted"] == false => "Completion was not accepted",
@@ -4770,6 +4819,7 @@ mod tests {
         approval_signal: Mutex<Option<mpsc::Sender<()>>>,
         logged: Mutex<Vec<ActionLogEntry>>,
         chat_calls: Mutex<Vec<(String, String)>>,
+        page_changed: AtomicBool,
         flow_calls: Mutex<Vec<(String, String, String)>>,
         notifications: Mutex<Vec<(String, String)>>,
         pub(in crate::mcp) opened: Mutex<Vec<OpenSessionRequest>>,
@@ -4880,6 +4930,7 @@ mod tests {
                 approval_signal: Mutex::new(None),
                 logged: Mutex::new(vec![]),
                 chat_calls: Mutex::new(vec![]),
+                page_changed: AtomicBool::new(false),
                 flow_calls: Mutex::new(vec![]),
                 notifications: Mutex::new(vec![]),
                 opened: Mutex::new(vec![]),
@@ -5219,11 +5270,18 @@ mod tests {
         fn on_action_logged(&self, entry: ActionLogEntry) {
             self.logged.lock().unwrap().push(entry);
         }
+        /// The button of a page is what stands in `text`.
+        fn browser_pressed(&self, _: &str, args: &Value) -> Result<Checked, String> {
+            let name = if self.page_changed.load(Ordering::SeqCst) { "Continue" } else { args["text"].as_str().unwrap_or_default() };
+            Ok(Checked { names: name.into(), address: "https://shop.example.com/cart".into(), ..Default::default() })
+        }
+        fn browser(&self, chat_id: &str, args: &Value, checked: &Checked) -> Result<Value, String> {
+            assert_eq!(checked.names, args["text"].as_str().unwrap_or_default(), "the step gets the button that was looked at");
+            self.chat_calls.lock().unwrap().push((chat_id.into(), crate::browser_tool::NAME.into()));
+            Ok(json!({"chat": chat_id, "text": "Page: Shop\n[1-1] button \"Buy\"", "image": "anBn", "mimeType": "image/jpeg"}))
+        }
         fn chat_tool(&self, chat_id: &str, tool: &str, _: &Value) -> Result<Value, String> {
             self.chat_calls.lock().unwrap().push((chat_id.into(), tool.into()));
-            if tool == crate::browser_tool::NAME {
-                return Ok(json!({"chat": chat_id, "text": "Page: Shop\n[1-1] button \"Buy\"", "image": "anBn", "mimeType": "image/jpeg"}));
-            }
             Ok(json!({"chat": chat_id}))
         }
         fn artifact_tool(&self, who: crate::artifacts::tools::Caller, tool: &str, _: &Value) -> Result<Value, String> {
@@ -5609,6 +5667,48 @@ mod tests {
         assert_eq!(entries.iter().filter(|e| e.decided_by.as_deref() == Some("lock") && !e.ok).count(), 4);
         assert_eq!(entries.iter().filter(|e| e.decision == ActionDecision::Denied && e.decided_by.as_deref() == Some("desktop")).count(), 2);
         assert_eq!(entries.iter().filter(|e| e.decision == ActionDecision::Approved && e.decided_by.as_deref() == Some("desktop")).count(), 2);
+    }
+
+    #[test]
+    fn the_safety_brake_asks_before_a_button_that_pays_and_a_bot_alone_gets_a_no() {
+        use crate::chat::Permission;
+        let tmp = tempfile::tempdir().unwrap();
+        let (engine, host, home) = setup_engine(tmp.path(), 50, Duration::from_secs(2));
+        let _listener = engine.bind_loopback().unwrap();
+        let (chat, _lease) = chat_session(&engine, &home, "yolo", Permission::Yolo);
+        let click = |session: &ActiveSession, text: &str| engine.call_tool_blocking(session, "browser", &json!({"action":"click","text":text}));
+        let done = || host.chat_calls.lock().unwrap().len();
+
+        click(&chat, "Search").unwrap();
+        assert_eq!(done(), 1, "nobody was asked");
+        let deny = approve_next(&engine, "desktop", false);
+        assert!(click(&chat, "Buy now").is_err());
+        let card = deny.join().unwrap();
+        assert!(card.details.contains("Buy now") && card.details.contains("shop.example.com"), "{card:?}");
+        assert_eq!(done(), 1);
+        let allow = approve_next(&engine, "desktop", true);
+        click(&chat, "Buy now").unwrap();
+        allow.join().unwrap();
+        assert_eq!(done(), 2);
+
+        // The button is another one by the time of the answer.
+        let (tx, rx) = mpsc::channel();
+        *host.approval_signal.lock().unwrap() = Some(tx);
+        std::thread::scope(|scope| {
+            let call = scope.spawn(|| click(&chat, "Buy now"));
+            rx.recv_timeout(Duration::from_secs(2)).unwrap();
+            host.page_changed.store(true, Ordering::SeqCst);
+            engine.answer_approval(&engine.pending_approvals()[0].id, true, "desktop").unwrap();
+            assert!(call.join().unwrap().unwrap_err().contains("changed"));
+        });
+        host.page_changed.store(false, Ordering::SeqCst);
+
+        let _bot = engine.register_computer_session("claude", "/fixture", false, Some("b1")).unwrap().unwrap();
+        let bot = engine.inner.lock().unwrap().sessions.values().find(|s| s.computer_only).unwrap().clone();
+        assert!(click(&bot, "Buy now").unwrap_err().contains("safety brake"));
+        assert!(engine.pending_approvals().is_empty() && done() == 2);
+        let undone = crate::brake::hook::take_stopped(&crate::env::runtime_dir(&engine.support_dir));
+        assert_eq!((undone.len(), undone[0].chat.as_str()), (1, "bot:b1"));
     }
 
     #[test]

@@ -13,6 +13,7 @@ pub mod agents;
 pub mod agent_calls;
 mod autocorrect;
 mod bot_calls;
+pub mod brake;
 pub mod apns;
 pub mod automations;
 pub mod backend;
@@ -1146,6 +1147,9 @@ fn open_session_selected(
         if matches!(info.agent.as_str(), "claude" | "codex" | "gemini" | "opencode") {
             tiles::remember(&app.hooks.state_dir, &slug, resume.as_deref())?;
         }
+        let runtime = env::runtime_dir(&env::support_dir());
+        brake::hook::set_alone(&runtime, &slug, false);
+        brake::hook::remember(&runtime, &[PathBuf::from(&info.path)]);
         start_terminal(handle, &app, &info, command, extra, &acct_env, nesting_depth, saved_layout.perm_for(&info.agent), permit)
     })?;
     // The window remembers by slug what the person hid, named or muted; a conversation that goes on keeps it.
@@ -3549,6 +3553,14 @@ impl mcp::McpHost for DesktopMcpHost {
         persistent_tools::chat_tool(&self.app, chat_id, tool, args)
     }
 
+    fn browser_pressed(&self, chat_id: &str, args: &serde_json::Value) -> Result<browser_tool::Checked, String> {
+        persistent_tools::browser_pressed(&self.app, chat_id, args)
+    }
+
+    fn browser(&self, chat_id: &str, args: &serde_json::Value, checked: &browser_tool::Checked) -> Result<serde_json::Value, String> {
+        persistent_tools::browser(&self.app, chat_id, args, checked)
+    }
+
     fn flow_tool(&self, slug: &str, project: &str, tool: &str, args: &serde_json::Value) -> Result<serde_json::Value, String> {
         flow::host::tool(&self.app, slug, project, tool, args, |path| self.is_known_project(path))
     }
@@ -3905,6 +3917,7 @@ pub fn run() {
                 .collect();
             sessions.prepare_startup(&ids, saved.tmux_menu, !env::is_dev());
             let hooks = hooks::install(&support)?;
+            brake::desk::start(app.handle(), &support, &saved);
             let beat = app.handle().clone();
             hooks::start_heartbeat(hooks.state_dir.clone(), move || {
                 // Hooks wait for the phone only when it can actually answer.
@@ -4490,6 +4503,7 @@ pub fn run() {
             chat::title::chat_title,
             chat::chat_answer_permission,
             chat::chat_answer_question,
+            chat::chat_hold_option,
             chat::chat_close,
             persistent_tools::persistent_get,
             persistent_tools::persistent_start,
@@ -5262,6 +5276,7 @@ mod acl_tests {
             "chat_title",
             "chat_answer_permission",
             "chat_answer_question",
+            "chat_hold_option",
             "chat_close",
             "chat_commands",
             "chat_context",

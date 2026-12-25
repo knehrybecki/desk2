@@ -17,7 +17,7 @@ const PERM_DEFAULTS = [
   { id: 'ask', name: 'Pytaj o zgodę', hint: 'Agent pyta przed każdą zmianą pliku i poleceniem.' },
   { id: 'edits', name: 'Edytuj bez pytania', hint: 'Zmienia pliki sam, o polecenia w terminalu pyta.' },
   { id: 'auto', name: 'Auto', hint: 'Agent sam zatwierdza bezpieczne akcje, o ryzykowne pyta. Agenci bez trybu Auto pytają jak zwykle.' },
-  { id: 'yolo', name: 'Pełny dostęp (YOLO)', hint: 'Agent robi wszystko bez pytania. Zalecane tylko w worktree.' }
+  { id: 'yolo', name: 'Pełny dostęp (YOLO)', hint: 'Agent pracuje bez pytania. Claude pyta tylko przed wysłaniem na obcy adres, płatnością, publikacją i trwałym usunięciem; inni agenci są w terminalu bez hamulca.' }
 ];
 const CLI_UPDATE_MODES = [
   { id: 'off', name: 'Wył.', hint: 'Nie sprawdzaj aktualizacji CLI agentów.' },
@@ -212,6 +212,7 @@ export class Component extends DCLogic {
         acp: !!a.acp,
         perm: agentPerms[a.id] || '',
         permLabel: this.tr('Uprawnienia · {name}', { name: title }),
+        yoloName: this.tr(a.brake === 'everywhere' || a.id === 'shell' ? 'Pełny dostęp (YOLO)' : 'Pełny dostęp (YOLO), bez hamulca'),
         pickPerm: e => setAgentPerm(a.id, e.target.value),
         leader: leader === a.id, leaderLabel: this.tr('Lider · {name}', { name: title }),
         pick: () => setLeader(a.id),

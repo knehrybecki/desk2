@@ -217,7 +217,7 @@ fn at_window<R: Runtime>(app: &AppHandle<R>) -> bool {
 }
 
 /// The session behind a chat, when it is one.
-fn tile_of<R: Runtime>(app: &AppHandle<R>, chat: &str) -> Option<tiles::Tile> {
+pub(crate) fn tile_of<R: Runtime>(app: &AppHandle<R>, chat: &str) -> Option<tiles::Tile> {
     let (state, chats) = (app.try_state::<App>()?, app.try_state::<crate::chat::Chats>()?);
     if of_a_session(chat) { state.tiles(&chats).into_iter().find(|t| t.info.slug == chat) } else { None }
 }

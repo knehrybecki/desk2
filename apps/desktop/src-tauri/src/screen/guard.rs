@@ -229,7 +229,8 @@ fn apply_guard(app: &AppHandle) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
         let watch = live() != Live::Off || COMPUTER.load(Ordering::SeqCst);
-        if !monitor::watch_own_windows(app, watch) {
+        // Always: a consent for the safety brake needs a press that a program cannot make (brake/consent.rs).
+        if !monitor::watch_own_windows(app, true) {
             crate::computer::clear_local_gesture(app);
         }
         NATIVE.store(
@@ -297,6 +298,7 @@ mod monitor {
     }
 
     fn local_event(app: &AppHandle, event: &NSEvent) {
+        use crate::brake::consent;
         use crate::computer::{
             GestureKind as Gesture, GesturePhase as Phase, record_local_gesture as record,
         };
@@ -314,11 +316,20 @@ mod monitor {
         }
         if !physical(event) || !main_window_event(app, event) {
             crate::computer::clear_local_gesture(app);
+            consent::no_press();
             return;
         }
         let plain = !event
             .modifierFlags()
             .intersects(Mods::Command | Mods::Control | Mods::Option);
+        let now = std::time::Instant::now();
+        match (kind, key) {
+            // A key that is held repeats; it is still the first press.
+            (Kind::KeyDown, Some(0x24 | 0x4c | 0x31)) if plain && event.isARepeat() => {}
+            (Kind::LeftMouseDown, _) | (Kind::KeyDown, Some(0x24 | 0x4c | 0x31)) if plain => consent::pressed(now),
+            (Kind::LeftMouseUp, _) | (Kind::KeyUp, Some(0x24 | 0x4c | 0x31)) if plain => consent::released(now),
+            _ => consent::no_press(),
+        }
         match (kind, key) {
             (Kind::LeftMouseDown, _) if plain => record(app, Gesture::Pointer, Phase::Press),
             (Kind::LeftMouseUp, _) if plain => record(app, Gesture::Pointer, Phase::Release),

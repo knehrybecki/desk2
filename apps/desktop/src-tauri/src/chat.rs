@@ -19,10 +19,12 @@ pub(crate) mod short;
 #[cfg(all(test, unix))]
 mod fake_tests;
 
+use crate::brake::consent::{self, Consents, Passes};
+use crate::brake::hook::{self, Mode};
 use parse::Turn;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -167,6 +169,9 @@ pub enum ChatEvent {
         /// Scope of the rule "always" would add (`Tool(scope)`); `None` = "always" is not offered.
         #[serde(skip_serializing_if = "Option::is_none")]
         always_rule: Option<String>,
+        /// What the safety brake stopped (brake/), with the target from the command itself. Never offered as "always".
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        brake: Vec<crate::brake::Hit>,
     },
     PermissionCancelled {
         id: String,
@@ -504,7 +509,7 @@ pub(crate) const CLAUDE_READ_TOOLS: &[&str] = &[
 
 /// Without this Claude tends to end an answer with a list of questions in text, which the owner has to retype.
 /// The panel above the message field shows the questions of the tool only; `lib/attention.ts` reads this shape.
-const ASK_WITH_THE_TOOL: &str = "When you wait for a decision of the user, ask with the AskUserQuestion tool instead of listing questions in your reply. This does not mean asking more often than you otherwise would. Put the option you recommend first, end its label with (Recommended) or (Zalecane) in the language of the conversation, and say why in one sentence in its description. Ask for consent to publish, send, pay, delete or declare anything as its own question with the header Zgoda or Consent: label the consenting option with the action itself, say in its description what will happen, and label the refusal Nie teraz or Not now.";
+const ASK_WITH_THE_TOOL: &str = "When you wait for a decision of the user, ask with the AskUserQuestion tool instead of listing questions in your reply. This does not mean asking more often than you otherwise would. Put the option you recommend first, end its label with (Recommended) or (Zalecane) in the language of the conversation, and say why in one sentence in its description. Ask for consent to publish, send, pay, delete or declare anything as its own question with the header Zgoda or Consent: label the consenting option with the action itself, name in the question everything it touches exactly as the commands will (repository as owner/name, version, branch, address, file, package), say in its description what will happen, and label the refusal Nie teraz or Not now. Desk's safety brake compares the consent with the commands and asks once more when something was not named.";
 
 pub(crate) const CLAUDE_NO_TOOLS: &[&str] = &[
     "--restricted", "--tools", "", "--permission-mode", "dontAsk", "--permission-prompts", "none",
@@ -569,9 +574,10 @@ impl Config {
             Permission::Read => cmd.args(CLAUDE_NO_TOOLS),
         };
         if self.permission != Permission::Read {
-            let queue = crate::hooks::queue_settings(&crate::env::support_dir());
-            if queue.is_file() {
-                cmd.arg("--settings").arg(queue);
+            // Without the file Claude does not start, and that is meant: the safety brake is in it.
+            let settings = crate::hooks::queue_settings(&crate::env::support_dir());
+            if settings.is_file() || !cfg!(test) {
+                cmd.arg("--settings").arg(settings);
             }
         }
         if let Some(id) = resume.filter(|id| valid_session(id)) {
@@ -1007,6 +1013,8 @@ struct DeskMcpLaunch {
 }
 
 struct Chat {
+    /// Its place in the list of the owner; empty when nobody can open it.
+    key: String,
     config: Config,
     desk_mcp: Option<DeskMcpLaunch>,
     emit: Box<dyn Fn(ChatEvent) + Send>,
@@ -1034,6 +1042,8 @@ struct Chat {
     /// Messages given to the working agent that it has not read yet, by the id Claude repeats when it reads one.
     given: HashMap<String, (String, Vec<PathBuf>)>,
     background: background::Own,
+    /// What the person has already allowed; gone with the process of the agent.
+    consents: Consents,
     /// Dropped with the chat, after its process.
     _isolated_dir: Option<tempfile::TempDir>,
 }
@@ -1052,9 +1062,18 @@ fn settled(mut events: Vec<ChatEvent>, interrupting: bool) -> Vec<ChatEvent> {
     events
 }
 
+/// For the list of the owner (brake/desk.rs).
+fn left_undone(key: &str, turn: &Turn, config: &Config, hits: Vec<crate::brake::Hit>) {
+    if !hits.is_empty() {
+        let stopped = hook::Stopped { hits, chat: key.into(), conversation: turn.session_id.clone().unwrap_or_default(), cwd: config.cwd.display().to_string() };
+        hook::note(&crate::env::runtime_dir(&crate::env::support_dir()), &stopped);
+    }
+}
+
 impl Chat {
     fn spawn(&mut self, shared: &Shared, images: &[tempfile::NamedTempFile]) -> Result<(), String> {
         let agent = self.config.agent;
+        crate::brake::hook::remember(&crate::env::runtime_dir(&crate::env::support_dir()), std::slice::from_ref(&self.config.cwd));
         let mut lease = None;
         if let Some(desk) = &self.desk_mcp {
             self.config.mcp = Default::default();
@@ -1087,7 +1106,7 @@ impl Chat {
                     .args(["--acp", "--approval-mode", "default"])
                     .env("NO_BROWSER", "true"),
                 Agent::Opencode => policy::opencode_command(&mut cmd),
-                Agent::Acp => cmd.args(self.config.acp.iter().flat_map(|a| a.args.iter())),
+                Agent::Acp => policy::acp_command(&mut cmd, &self.config),
                 Agent::Claude => unreachable!(),
             };
             self.config.mcp_args(&mut cmd);
@@ -1152,6 +1171,7 @@ impl Chat {
             })?;
 
         self.generation += 1;
+        self.consents = Consents::default();
         let generation = self.generation;
         let weak = Arc::downgrade(shared);
         std::thread::Builder::new()
@@ -1186,11 +1206,22 @@ impl Chat {
         let turn = self.turn.as_mut().unwrap();
         let process = self.process.as_mut().unwrap();
         let mut events = Vec::new();
+        let nobody = if self.headless { Some(Mode::Alone) } else { crate::brake::desk::is_quiet().then_some(Mode::Chat) };
         let response = if let Some(rpc) = &mut process.rpc {
-            rpc.receive(line, &self.config, &process.images, turn, &mut events)?
+            let reply = rpc.receive(line, &self.config, &process.images, turn, &mut events)?;
+            match rpc.brake(&mut events, nobody, &mut self.consents) {
+                Some((answer, undone)) => {
+                    left_undone(&self.key, turn, &self.config, undone);
+                    Some(answer)
+                }
+                None => reply,
+            }
         } else {
             (*turn, events) = parse::line(self.config.agent, std::mem::take(turn), line);
-            if self.config.permission == Permission::Yolo {
+            if let Some((refusal, undone)) = turn.brake(&mut events, &self.config.cwd, nobody, &mut self.consents) {
+                left_undone(&self.key, turn, &self.config, undone);
+                Some(refusal)
+            } else if self.config.permission == Permission::Yolo {
                 turn.allow_yolo(&mut events)
             } else {
                 turn.allow_looking(&mut events)
@@ -1428,8 +1459,9 @@ impl Chat {
         write_line(shared, input, generation, line, false)
     }
 
-    /// Answers the questions of the agent with the chosen options or typed text.
-    fn answer_question(shared: &Shared, id: &str, answers: &serde_json::Map<String, serde_json::Value>) -> Result<(), String> {
+    /// Answers the questions of the agent with the chosen options or typed text. `passes`: what the safety brake then lets
+    /// through, by question.
+    fn answer_question(shared: &Shared, id: &str, answers: &serde_json::Map<String, serde_json::Value>, passes: &BTreeMap<String, Passes>) -> Result<(), String> {
         let (input, generation, response) = {
             let mut chat = shared.lock().unwrap();
             if chat.turn.is_none() || chat.interrupting {
@@ -1438,8 +1470,9 @@ impl Chat {
             let response = if let Some(rpc) = chat.process.as_mut().and_then(|p| p.rpc.as_mut()) {
                 rpc.answer_question(id, answers)?
             } else {
-                chat.turn.as_mut().and_then(|turn| turn.pending.remove(id))
-                    .ok_or("Unknown or expired permission request")?.answered(id, answers)
+                let request = chat.turn.as_mut().and_then(|turn| turn.pending.remove(id)).ok_or("Unknown or expired permission request")?;
+                chat.consents.answered(id, request.asked(), answers, passes, Instant::now());
+                request.answered(id, answers)
             };
             let input = chat.process.as_ref().and_then(|p| p.input.clone()).ok_or("Chat closed")?;
             (input, chat.generation, response)
@@ -1457,10 +1490,18 @@ impl Chat {
                 return Err("Unknown or expired permission request".into());
             }
             let response = if let Some(rpc) = chat.process.as_mut().and_then(|p| p.rpc.as_mut()) {
-                rpc.answer(id, allow, always)?
+                let braked = rpc.braked(id).to_vec();
+                let line = rpc.answer(id, allow, always)?;
+                if allow && !braked.is_empty() && consent::take_click(Instant::now()) {
+                    chat.consents.allowed(&braked, Instant::now());
+                }
+                line
             } else {
-                chat.turn.as_mut().and_then(|turn| turn.pending.remove(id))
-                    .ok_or("Unknown or expired permission request")?.response(id, allow, always)
+                let request = chat.turn.as_mut().and_then(|turn| turn.pending.remove(id)).ok_or("Unknown or expired permission request")?;
+                if allow && !request.braked().is_empty() && consent::take_click(Instant::now()) {
+                    chat.consents.allowed(request.braked(), Instant::now());
+                }
+                request.response(id, allow, always)
             };
             let input = chat
                 .process
@@ -1643,6 +1684,7 @@ impl Chats {
         {
             return Err("Invalid session id".into());
         }
+        let key = crate::mcp::conversation_key(&id);
         let mut chats = self.0.lock().unwrap();
         if chats.contains_key(&id) {
             return Err("Chat already open".into());
@@ -1651,6 +1693,7 @@ impl Chats {
         chats.insert(
             id,
             Arc::new(Mutex::new(Chat {
+                key,
                 config,
                 desk_mcp,
                 emit: Box::new(emit),
@@ -1672,6 +1715,7 @@ impl Chats {
                 asked: HashMap::new(),
                 given: HashMap::new(),
                 background,
+                consents: Consents::default(),
                 _isolated_dir: isolated_dir,
             })),
         );
@@ -1718,7 +1762,9 @@ impl Chats {
         emit: impl Fn(ChatEvent) + Send + 'static,
     ) -> Result<(), String> {
         self.start(id.clone(), config, None, emit)?;
-        self.get(&id)?.lock().unwrap().headless = true;
+        let shared = self.get(&id)?;
+        let mut chat = shared.lock().unwrap();
+        (chat.headless, chat.key) = (true, String::new());
         Ok(())
     }
 
@@ -1743,6 +1789,29 @@ impl Chats {
 
     pub(crate) fn answer(&self, id: &str, request: &str, allow: bool) -> Result<(), String> {
         Chat::answer(&self.get(id)?, request, allow, false)
+    }
+
+    /// The owner is done for today: what still waits with the safety brake is refused, and the agents go on.
+    pub(crate) fn refuse_braked(&self) {
+        let chats: Vec<Shared> = self.0.lock().unwrap().values().cloned().collect();
+        for shared in chats {
+            let (input, generation, lines) = {
+                let mut chat = shared.lock().unwrap();
+                let Chat { key, config, turn: Some(turn), emit, process: Some(process), interrupting: false, .. } = &mut *chat else { continue };
+                let Some(input) = process.input.clone() else { continue };
+                let mut lines = Vec::new();
+                let refused = process.rpc.as_mut().map_or_else(|| turn.refuse_braked(), |rpc| rpc.refuse_braked());
+                for (id, line, undone) in refused {
+                    left_undone(key, turn, config, undone);
+                    emit(ChatEvent::PermissionCancelled { id });
+                    lines.push(line);
+                }
+                (input, chat.generation, lines)
+            };
+            if !lines.is_empty() {
+                let _ = write_line(&shared, input, generation, lines.join("\n"), false);
+            }
+        }
     }
 
     pub(crate) fn interrupt(&self, id: &str) -> Result<(), String> {
@@ -2199,9 +2268,23 @@ pub fn chat_answer_question(
     chat_id: String,
     request_id: String,
     answers: serde_json::Map<String, serde_json::Value>,
+    passes: Option<BTreeMap<String, Passes>>,
 ) -> Result<(), String> {
     unlocked(&lock)?;
-    Chat::answer_question(&chats.get(&chat_id)?, &request_id, &answers)
+    Chat::answer_question(&chats.get(&chat_id)?, &request_id, &answers, &passes.unwrap_or_default())
+}
+
+/// The person holds an option of a question down. False when no press of the mouse or the keyboard is seen: then the answer
+/// goes to the agent like any other, and the safety brake asks by itself.
+#[tauri::command(async)]
+pub fn chat_hold_option(webview: tauri::Webview, chats: State<Chats>, lock: State<crate::lock::Lock>, chat_id: String, request_id: String, question: String, option: String) -> Result<bool, String> {
+    unlocked(&lock)?;
+    let window = webview.window();
+    if webview.label() != "main" || window.label() != "main" || !window.is_focused().unwrap_or(false) || !consent::take_held(Instant::now()) {
+        return Ok(false);
+    }
+    chats.get(&chat_id)?.lock().unwrap().consents.hold(&request_id, &question, &option);
+    Ok(true)
 }
 
 #[tauri::command(async)]

@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ChevronDown, ChevronUp, Clock, TriangleAlert } from "lucide-react";
-import { buildAnswers, isConsent, isQuestionTool, isRefusal, parseQuestions, questionCount, questionLabel, recommended, type Question } from "@/lib/attention";
+import { buildAnswers, isConsent, isQuestionTool, isRefusal, parseQuestions, passText, questionCount, questionLabel, recommended, type Question } from "@/lib/attention";
 import type { PermissionDetails } from "@/lib/chatModel";
 import { useTr } from "@/dc/useTr";
 import "./questions.css";
@@ -26,6 +26,8 @@ interface Props {
   /** False: the answer did not reach the agent. */
   onAnswer: (requestId: string, answers: Record<string, string>) => Promise<boolean>;
   onReject: (requestId: string) => void;
+  /** Where the safety brake works: tells Desk that a consent is held down. False: Desk saw no press of its own. */
+  onHold?: (requestId: string, question: string, option: string) => Promise<boolean>;
 }
 
 /** The agent's questions, grown out of the message field. Slides out when they come and back once they are answered. */
@@ -78,13 +80,15 @@ function Hold({ onHold, children }: { onHold: () => void; children: (ask: ReactN
   );
 }
 
-function QuestionForm({ threadId, pending, mirror, leaving, onAnswer, onReject }: Props & { pending: PermissionDetails; leaving: boolean }) {
+function QuestionForm({ threadId, pending, mirror, leaving, onAnswer, onReject, onHold }: Props & { pending: PermissionDetails; leaving: boolean }) {
   const tr = useTr();
   const id = useId();
   const form = useRef<HTMLFormElement>(null);
   const key = `${threadId}\n${pending.id}`;
   const [draft, setDraft] = useState(() => drafts.get(key) ?? EMPTY);
   const [state, setState] = useState<"" | "counting" | "sending" | "failed">("");
+  /** Consents without a press that Desk could see, for example of a screen reader: the brake asks for these by itself. */
+  const [unseen, setUnseen] = useState<Record<string, boolean>>({});
   /** A choice was just made: see whether the answers can go on their own. A restored draft never does. */
   const chose = useRef(false);
   const parsed = parseQuestions(pending.summary);
@@ -109,6 +113,10 @@ function QuestionForm({ threadId, pending, mirror, leaving, onAnswer, onReject }
       const picks = now.includes(option) ? now.filter((o) => o !== option) : q.multi ? [...now, option] : [option];
       return { ...d, picks: { ...d.picks, [q.question]: picks }, typed: q.multi ? d.typed : { ...d.typed, [q.question]: "" } };
     });
+  };
+  const give = (q: Question, option: string) => {
+    pick(q, option);
+    void onHold?.(pending.id, q.question, option).catch(() => false).then((seen) => setUnseen((u) => ({ ...u, [q.question]: !seen })));
   };
   const type = (q: Question, text: string) => {
     stopCount();
@@ -234,6 +242,7 @@ function QuestionForm({ threadId, pending, mirror, leaving, onAnswer, onReject }
           const rest = options.filter((o) => o !== effect && o.detail);
           const why = rest.length === 1 && rest[0].rec ? rest[0].detail : "";
           const column = !why && rest.length > 0;
+          const brake = consent && onHold && !mirror ? passText(unseen[q.question] ? { ...q, options: [] } : q, tr) : "";
           return (
             <fieldset key={`${i}:${q.question}`} data-q={i} disabled={mirror || sending} aria-labelledby={`${id}-q${i}`}>
               <div className="question-title">
@@ -249,6 +258,7 @@ function QuestionForm({ threadId, pending, mirror, leaving, onAnswer, onReject }
                 {consent && (
                   <p className="question-risk"><TriangleAlert size={16} aria-hidden="true" /><span>{effect?.detail || tr("Wychodzi na zewnątrz albo nie da się tego cofnąć.")}</span></p>
                 )}
+                {brake && <p className="muted">{brake}</p>}
                 {why && <p className="muted">{why}</p>}
                 {q.multi && <p className="muted">{tr("Można wybrać kilka.")}</p>}
                 <div className={column ? "question-options question-column" : "question-options"}>
@@ -267,7 +277,7 @@ function QuestionForm({ threadId, pending, mirror, leaving, onAnswer, onReject }
                     );
                     // Taking a consent back is safe, so a plain click does it.
                     return o.yes && !on && !mirror
-                      ? <Hold key={o.value} onHold={() => pick(q, o.value)}>{inside}</Hold>
+                      ? <Hold key={o.value} onHold={() => give(q, o.value)}>{inside}</Hold>
                       : <button key={o.value} type="button" className="question-option" aria-pressed={on} onClick={() => pick(q, o.value)}>{inside()}</button>;
                   })}
                   {!mirror && (

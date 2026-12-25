@@ -26,7 +26,10 @@ export interface ChatPermOption { id: ChatPermission; name: string; note: string
 export const CHAT_PERMS: ChatPermOption[] = [
   { id: "ask", name: "Pytaj o zgodę", note: "Agent pyta przed każdą zmianą pliku i poleceniem." },
   { id: "read", name: "Tylko odczyt", note: "Agent czyta i planuje, niczego nie zmienia." },
-  { id: "yolo", name: "YOLO", note: "Domyślnie. Zmienia pliki i uruchamia polecenia bez pytania." },
+  { id: "yolo", name: "YOLO", note: "Domyślnie. Pracuje bez pytania. Pyta tylko przed wysłaniem na obcy adres, płatnością, publikacją i trwałym usunięciem." },
 ];
+
+/** YOLO of an agent whose steps the safety brake does not see. */
+export const NO_BRAKE_NOTE = "Domyślnie. Zmienia pliki i uruchamia polecenia bez pytania. Bez hamulca: nie pyta też przed publikacją, płatnością ani usunięciem.";
 
 export const DEFAULT_CHAT = { modelIdx: 0, effort: 2, perm: "yolo" as ChatPermission };

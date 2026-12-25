@@ -764,9 +764,15 @@ pub struct HookFiles {
     pub state_dir: PathBuf,
 }
 
-/// For `--settings` of a chat: Desk hears its events another way, so only the queue of heavy work (heavy/gate.rs).
+/// For `--settings` of a chat: Desk hears its events another way, so only the queue of heavy work (heavy/gate.rs) and the
+/// safety brake.
 pub fn queue_settings(support_dir: &Path) -> PathBuf {
     crate::env::runtime_dir(support_dir).join("claude-queue.json")
+}
+
+/// For `--settings` of a bot, which nobody can ask: the safety brake alone.
+pub fn alone_settings(support_dir: &Path) -> PathBuf {
+    crate::env::runtime_dir(support_dir).join("claude-alone.json")
 }
 
 /// (Re)write the hook script and the settings file passed to `--settings`.
@@ -777,10 +783,19 @@ pub fn install(support_dir: &Path) -> std::io::Result<HookFiles> {
     let runtime = crate::env::runtime_dir(support_dir);
     std::fs::create_dir_all(&runtime)?;
     let settings = runtime.join("claude-hooks.json");
+    let exe = crate::agent_browser::desk_exe().ok_or(std::io::ErrorKind::NotFound)?;
+    let brake = |mode| crate::brake::hook::entry(&exe, &runtime, mode);
+    // Settings of a project could switch all hooks off; what is given on the command line wins over them.
+    let only = |entries: serde_json::Value| serde_json::json!({ "disableAllHooks": false, "hooks": { "PreToolUse": entries } }).to_string();
+    use crate::brake::hook::Mode;
+    std::fs::write(alone_settings(support_dir), only(serde_json::json!([brake(Mode::Alone)])))?;
     if cfg!(windows) {
         // No sh: hooks run desk.exe itself (exec form, no shell involved).
-        let exe = std::env::current_exe()?;
-        std::fs::write(&settings, settings_json_exe(&exe, git_bash()).to_string())?;
+        let mut all = settings_json_exe(&exe, git_bash());
+        all["hooks"]["PreToolUse"] = serde_json::json!([brake(Mode::Terminal)]);
+        all["disableAllHooks"] = false.into();
+        std::fs::write(&settings, all.to_string())?;
+        std::fs::write(queue_settings(support_dir), only(serde_json::json!([brake(Mode::Chat)])))?;
         return Ok(HookFiles {
             settings,
             state_dir,
@@ -802,9 +817,15 @@ pub fn install(support_dir: &Path) -> std::io::Result<HookFiles> {
         }
     }
     let mut all = settings_json(&script, &statusline);
-    all["hooks"]["PreToolUse"] = crate::heavy::gate::hook(&queue);
+    let with_queue = |mode| {
+        let mut entries = crate::heavy::gate::hook(&queue);
+        entries.as_array_mut().unwrap().push(brake(mode));
+        entries
+    };
+    all["hooks"]["PreToolUse"] = with_queue(Mode::Terminal);
+    all["disableAllHooks"] = false.into();
     std::fs::write(&settings, all.to_string())?;
-    std::fs::write(queue_settings(support_dir), serde_json::json!({ "hooks": { "PreToolUse": crate::heavy::gate::hook(&queue) } }).to_string())?;
+    std::fs::write(queue_settings(support_dir), only(with_queue(Mode::Chat)))?;
     Ok(HookFiles {
         settings,
         state_dir,

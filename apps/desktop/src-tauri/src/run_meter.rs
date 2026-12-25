@@ -11,6 +11,8 @@ pub struct Meter {
     pub used: Vec<String>,
     messages: std::collections::BTreeMap<String, u64>,
     chars: u64,
+    /// Calls the safety brake refused. The bot has its permissions, and each of these waits on Start by itself.
+    braked: Vec<String>,
 }
 impl Meter {
     pub fn line(&mut self, line: &str) {
@@ -55,10 +57,15 @@ impl Meter {
                 .or_else(|| v.get("message").and_then(Value::as_str))
                 .or_else(|| v.get("result").and_then(Value::as_str)).unwrap_or("Błąd agenta").into());
         }
+        for block in v.pointer("/message/content").filter(|_| kind == "user").and_then(Value::as_array).into_iter().flatten() {
+            let of_brake = block["is_error"] == true && block["content"].to_string().contains(crate::brake::hook::NAME);
+            if let Some(id) = block["tool_use_id"].as_str().filter(|_| of_brake) { self.braked.push(id.into()); }
+        }
         // Claude lists them in its result; Vibe says it of each call.
-        let refused = v.get("permission_denials").and_then(Value::as_array).into_iter().flatten().filter_map(|d| d.get("tool_name"))
+        let refused = v.get("permission_denials").and_then(Value::as_array).into_iter().flatten()
+            .filter(|d| !self.braked.iter().any(|id| d["tool_use_id"] == id.as_str())).filter_map(|d| d.get("tool_name"))
             .chain(v.get("title").filter(|_| kind == "effect" && v.pointer("/state/error/code").and_then(Value::as_str) == Some("tool_denied")));
-        for tool in refused.filter_map(Value::as_str) { self.refused(tool); }
+        for tool in refused.filter_map(Value::as_str).map(String::from).collect::<Vec<_>>() { self.refused(&tool); }
         if kind == "effect" {
             self.steps = self.steps.saturating_add(1);
             if let Some(tool) = v.get("title").and_then(Value::as_str).filter(|t| self.used.len() < 8 && !self.used.iter().any(|u| u == t)) {
@@ -145,6 +152,17 @@ mod tests {
         let mut m = Meter::default();
         m.line(r#"{"type":"result","result":"done","permission_denials":[]}"#);
         assert!(m.denied.is_empty());
+    }
+    #[test]
+    fn what_the_safety_brake_refused_is_no_missing_permission() {
+        let refusal = |id: &str, text: &str| serde_json::json!({"type":"user","message":{"role":"user","content":[{"type":"tool_result","is_error":true,"tool_use_id":id,"content":text}]}}).to_string();
+        let mut m = Meter::default();
+        m.line(&refusal("a", "PreToolUse:Bash hook error: Desk's safety brake: not done. A release on GitHub: me/app v1."));
+        m.line(&refusal("b", "Claude requested permissions to use Bash, but you haven't granted it yet."));
+        m.line(r#"{"type":"result","is_error":false,"result":"done","permission_denials":[{"tool_name":"Bash","tool_use_id":"a"}]}"#);
+        assert!(m.denied.is_empty() && m.text == "done");
+        m.line(r#"{"type":"result","is_error":false,"result":"done","permission_denials":[{"tool_name":"Bash","tool_use_id":"b"}]}"#);
+        assert_eq!(m.denied, ["Bash"]);
     }
     #[test]
     fn antigravity_says_all_in_its_last_record() {

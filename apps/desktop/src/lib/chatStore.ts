@@ -1,6 +1,6 @@
-import type { ChangeApplies, ChatAgent, ChatEvent, ChatPermission } from "@desk2/protocol";
+import type { ChangeApplies, ChatAgent, ChatEvent, ChatPermission, Passes } from "@desk2/protocol";
 import { chatReducer, emptyChat, type ChatAction, type ChatState, type ChatUsage, type Turn } from "./chatModel";
-import { isQuestionTool } from "./attention";
+import { isQuestionTool, letsThrough, parseQuestions } from "./attention";
 import { CHAT_MODELS, DEFAULT_CHAT, effortArg } from "./chatCatalog";
 import { isAccountNote } from "./accountNote";
 import { isCiNote } from "./ciNote";
@@ -90,7 +90,8 @@ export interface ChatBackend {
   steer?(chatId: string, messageId: string, text: string, attachments: ChatAttachment[]): Promise<void>;
   answer(chatId: string, requestId: string, allow: boolean, always: boolean): Promise<void>;
   /** Answers an AskUserQuestion request: question text to the chosen option label or typed text. */
-  answerQuestion?(chatId: string, requestId: string, answers: Record<string, string>): Promise<void>;
+  /** `passes`: what the safety brake then lets through, by question. */
+  answerQuestion?(chatId: string, requestId: string, answers: Record<string, string>, passes?: Record<string, Passes>): Promise<void>;
   /** Changes a working agent at once. False: this change needs a new process. */
   adjust?(chatId: string, change: { model?: string; effort?: string; perm?: ChatPermission }): Promise<boolean>;
   /** Names a conversation by its first message; null: keep the beginning of the message. */
@@ -1763,7 +1764,11 @@ export class ChatStore {
     if (!pending || pending.id !== requestId || this.answering.has(key) || this.isMirror(id) || !this.backend.answerQuestion) return false;
     this.answering.add(key);
     try {
-      await this.backend.answerQuestion(id, requestId, answers);
+      const passes = Object.fromEntries(parseQuestions(pending.summary).flatMap((q) => {
+        const one = letsThrough(q, answers[q.question] ?? "");
+        return one ? [[q.question, one]] : [];
+      }));
+      await this.backend.answerQuestion(id, requestId, answers, ...(Object.keys(passes).length ? [passes] : []));
       this.enqueue(id, { type: "permission_answered", id: requestId, allow: true, answers, at: this.now() });
       this.onAnswer.forEach((fn) => fn(id, requestId, { answer: Object.values(answers).join(", ") }));
       return true;
