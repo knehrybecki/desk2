@@ -1,0 +1,97 @@
+// Which questions of an agent ask for a consent: the answer goes outside, costs money, gives somebody access or cannot
+// be taken back. The one rule for everything that offers, picks or passes on a ready answer, on the computer and on the
+// phone. A doubtful question counts as a consent: then a person only has to press once more.
+//
+// The patterns read folded text: small letters without Polish marks. In Polish they name the start of a word, because
+// the end of it changes; in English the whole word, because its start is often a part of another one.
+
+const fold = (text: string) => text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replace(/ł/g, "l");
+
+/** Up to `n` characters of the same sentence. */
+const near = (n = 40) => `[^.?!\\n]{0,${n}}?`;
+const any = (...parts: string[]) => `(?:${parts.join("|")})`;
+
+/** Ordinary phrases with a word that would count alone. They are taken out first; the rest of the text still counts. */
+const HARMLESS = new RegExp([
+  // Polish
+  `\\bwydaj\\w* (?:mi |ci |nam )?sie\\b`, `\\boplac\\w* sie\\b`, `\\bwyrzuc\\w* (?:wyjat|blad)\\w*`,
+  // English
+  `\\b(?:plus|minus|dollar|equals?|percent|pound|currency|warning|hash|at) signs?\\b`, `\\bsigned (?:int\\w*|numbers?)\\b`,
+  `\\bdrop (?:shadows?|downs?|zones?|caps?|areas?|targets?)\\b`, `\\bdrag[ -](?:and|n)[ -]drop\\b`,
+  `\\bpush notifications?\\b`, `\\b(?:send|submit|upload|delete|remove|reset|invite|pay|buy|publish|transfer|share) (?:buttons?|icons?|colou?rs?)\\b`,
+  `\\b(?:upload|transfer) (?:speed|size|limit|rate|time|progress|format)s?\\b`,
+].join("|"), "g");
+/** To press a button named "Delete" is to delete. */
+const PRESSES = /\b(?:click|press|tap|hit|klik|nacis|wcis)/;
+
+const MONEY = any("pieni", "srodk", "kwot", "wplat", "platn", "zaplat", "nalezn", "kaucj", "zaliczk", "koszt", "klient", "towar", "zakup", "\\d+ ?(?:zl|pln|eur|usd)\\b");
+const PEOPLE = any("klient", "dostawc", "kontrahent", "partner", "uzytkownik", "zespol", "wszystk", "recenz", "kurier", "szef", "osob");
+const ACCESS = any("dostep(?!n)", "uprawnie", "praw[oa]\\b", "\\brol[eai]\\b");
+const BRANCH = any("\\bmain\\b", "\\bmaster\\b", "\\bpr\\b", "pull request", "branch", "galez", "galaz");
+const SELLS = any("kampani", "reklam", "platno", "sprzeda", "sklep", "mailing", "newsletter");
+const BOUGHT = any("zamowie", "subskr", "umow", "rezerwac", "kont[oa]\\b", "abonament", "spotkan", "wizyt", "przelew", "platno");
+
+const POLISH = [
+  // Goes out
+  "opublik", "publik(?:uj|ow|ac)", "upubliczn", "rozesl", "rozsyl", "wysl", "wysyl", "przesl(?!on)", "przesyl", "wdroz", "wdraz", "wypusc", "wypuszcz", "wypchn", "wypych", "push(?:n|ow|uj)",
+  "wgra(?!d)", "wgryw", "wyda(?:c|j|m|my|je|nie|nia|wa\\w*)\\b", "oswiadcz", "zglos(?!ze)", "zglasza", "udostepni", "zadzwon", "skontakt", "powiadom(?!ien)", "produkcj", "produkcyjn",
+  `(?:zrob|robi|ustaw|zmien)\\w* ${near(30)}publiczn`, `(?:zalad|wrzuc)\\w* ${near()}(?:serwer|sklep|hosting|chmur|internet)`,
+  `(?:napisz|napisa|odpisz|odpisa|odpowie|poinform|przypomn)\\w* ${near()}${PEOPLE}`, `(?:odda|przekaz)\\w* ${near()}(?:klient|sklep|apple|google|urzed|recenz)`,
+  `(?:uruch|wlacz|wystart|odpal|wznow)\\w* ${near(30)}${SELLS}`,
+  // Money and promises
+  "przelew", "przela[cl]", "przelej", "zaplac", "oplac", "wplac", "wyplac", "doplac", "splac", "przeplac", "plac(?:ic|imy|ilem|ilam)\\b", "kup(?:i|uj)", "kup\\b", "dokup", "wykup", "zakupi", "sprzeda(?:c|j|m|n)",
+  "zamow(?!ien)", "zamawia", "podpis(?:a|z|uj|yw)", "wystawi", "wystaw\\b", "zaksieg", "zarezerw", "rezerwuj", "zatrudn", "zarejestr", "zatwierdz", "zasubskr",
+  `(?:zloz|sklada|anul|potwierd|wycof|zrealiz|realizow)\\w* ${near(30)}zamowie`, `zwr(?:oc|ac|ot)\\w* ${near(30)}${MONEY}`, `(?:skoryg|anul|wycof)\\w* ${near(20)}faktur`,
+  `obciaz\\w* ${near(20)}(?:kart|kont|klient)`, `(?:anul|odwola|zrezygn|rezygn|wypowie|rozwiaz|zamkn|zaloz)\\w* ${near(30)}${BOUGHT}`, `(?:akcept|zaakcept|zgodz|zgadza)\\w* ${near(30)}(?:regulamin|umow|warunk|ofert|licencj|koszt|cen)`,
+  `zmien\\w* ${near(20)}(?:cen[eya]?\\b|domen|dns|hasl)`,
+  // Access
+  "zapros", "zaprasz", `(?:nada|dac|daj|damy|przyzna|przydziel|udziel|otworz|odbier|odbior|cofn|zabra|doda|zmien)\\w* ${near(30)}${ACCESS}`, "doda\\w* (?:now\\w+ )?(?:osob|uzytkownik|czlonk|administrator)",
+  `(?:zablok|zban|odblok)\\w* ${near(20)}(?:uzytkownik|klient|kont|osob|kart)`,
+  // Cannot be taken back
+  "usun", "usuw", "skasow", "kasuj", "wykasow", "wymaz", "zniszcz", "nadpis", "wyczysc", "wyczyszcz", "oczysc", "oczyszcz", "zreset", "reset(?:uj|ow)", "odinstal",
+  `(?:zastap|podmien)\\w* ${near(30)}(?:plik|baz[eya]\\b|kopi|dane\\b|danych)`, `(?:zmigr|migr)\\w* ${near(20)}(?:baz|dan)`, `przywr\\w* ${near(20)}(?:kopi|baz|backup)`, `(?:sformat|format)\\w* ${near(20)}dysk`,
+  `(?:wylacz|zatrzym)\\w* ${near(30)}(?:serwer|sklep|kont[oa]\\b|stron[ey] (?:klient|firm))`,
+  "zmerg", `(?:polacz|scal|zlacz|wlacz|dolacz|merg)\\w* ${near(60)}${BRANCH}`, "^(?:czy )?(?:mam |moge )?(?:scal|merg)\\w*(?: teraz| to| zmiany)?\\W*$",
+].map((p) => `\\b${p}`.replace("\\b^", "^"));
+
+/** Says that somebody does it: "order" and "post" are names of things as often. */
+const DOING = "(?:^\\W*|[,:;.?!(-]\\s*|\\b(?:i|we|you|they|agent|to|and|or|then|now|please|just|yes|also|should|can|will)\\s+)";
+const THING = "(?:it|this|that|them|these|those|the|a|an|our|my|your|some|more|another|one|now|\\d+)\\b";
+const LISTED = "(?:columns?|rows?|items?|lists?|cards?|tabs?|menus?|fields?|steps?|tasks?|results?|sections?|questions?|imports?|entries|sessions?)";
+
+const ENGLISH = [
+  // Goes out
+  "\\bpublish", "\\bsend(?:s|ing)?\\b", "\\bsent\\b", "\\bsubmit", "\\breleas", "\\b(?:re)?deploy", "\\bpush(?:es|ed|ing)?\\b", "\\bdeclar(?:e|es|ing)\\b", "\\broll(?:s|ed|ing)?[ -]?(?:it |this |them )?(?:out|back)\\b",
+  "\\bupload(?:s|ed|ing)?\\b", "\\bgo(?:es|ing)? (?:live|public)\\b", "\\bproduction\\b", "\\bprod\\b", "\\bannounc(?:e|es|ing)\\b", "\\bnotif(?:y|ies|ying)\\b", "\\btweet", "\\bship(?:s|ping)? (?:it|this|now|the|to)\\b",
+  "\\blaunch(?:es|ing)?\\b(?! (?:screen|icon|image|time))", `\\bmak(?:e|es|ing) ${near(30)}\\bpublic\\b`, "\\bopen[ -]sourc(?:e|ing) (?:it|this|the)\\b", "\\bforce[ -]push",
+  `${DOING}post(?:ing)?\\s+(?:to|on|about|publicly|online|today|tomorrow|updates?\\b|${THING})`, "\\bposted (?:to|on)\\b", "^\\W*post(?: it)?\\W*$",
+  `\\b(?:e-?mail|messag|call|contact|repl|remind|text)(?:e|s|es|ing|y|ies|ying)? (?:to )?(?:the |our |all )?(?:it|them|him|her|clients?|customers?|users?|team|everyone|everybody|suppliers?|partners?|support)\\b`,
+  // Money and promises
+  "\\bpay(?:s|ing|ments?)?\\b", "\\bpaid\\b", "\\bbuy", "\\bbought\\b", "\\bpurchas", "\\brefund", "\\btransfer", "\\bcharg(?:e|es|ing)\\b", "\\bsubscrib", "\\brenew", "\\bdonat", "\\bwire (?:the |some )?(?:money|funds|payment)", "\\bspend",
+  `${DOING}order(?:ing)?\\s+(?!(?:the |these |those |all |our )?${LISTED}\\b)(?:from|online|${THING})`, "^\\W*(?:yes\\W+)?order(?: it| now)?\\W*$", `\\b(?:plac|cancel|confirm|submit)(?:e|es|ing|s)? ${near(20)}\\borders?\\b(?! of\\b)`,
+  "\\bsign(?:s|ed|ing)?\\b(?![ -]?(?:in|up|out|on)\\b)", "\\bapprov(?:e|es|ing)\\b", `\\b(?:accept|agree to)(?:s|ing)? ${near(30)}\\b(?:terms|contracts?|agreements?|offers?|licen[cs]es?)\\b`,
+  `\\b(?:cancel|terminat|clos|open|creat|register)(?:e|s|es|ing)? (?:the |my |our |an? |this )?(?:new )?(?:subscriptions?|accounts?|contracts?|bookings?|reservations?|meetings?|domains?|company)\\b`,
+  "\\bbook (?:it|this|the|a|an)\\b", `\\b(?:issu|creat|send)(?:e|es|ing)? ${near(20)}\\binvoices?\\b`, "\\binvoice (?:them|the|our)\\b", "\\bsell(?:s|ing)?\\b", "\\bhir(?:e|es|ing)\\b",
+  // Access
+  "\\binvit(?:e|es|ed|ing)\\b", "\\bgrant(?:s|ed|ing)?\\b", "\\brevok", `\\bgiv(?:e|es|ing) ${near(40)}\\b(?:access|permissions?|rights?)\\b`, "\\bshar(?:e|es|ing) (?:(?:it|this|them|the [\\w ]{1,30}?) )?(?:with|publicly)\\b", "\\b(?:ban|block)(?:s|ning|ing)? (?:the |this )?(?:users?|accounts?|customers?)\\b",
+  `\\b(?:chang|rotat)(?:e|es|ing) ${near(20)}\\b(?:passwords?|prices?|dns|domains?)\\b`,
+  // Cannot be taken back
+  "\\bdelet", "\\bremov", "\\bdrop(?:s|ped|ping)? ", "\\boverwrit", "\\bwip(?:e|es|ed|ing)\\b", "\\breset(?:s|ting)?\\b", "\\beras(?:e|es|ed|ing)\\b", "\\bdestroy", "\\bpurg(?:e|es|ed|ing)\\b", "\\buninstall",
+  `\\b(?:truncat|clear|migrat|restor)(?:e|s|es|ing)? ${near(20)}\\b(?:databases?|tables?|data|history|logs?|backups?)\\b`, `\\breplac(?:e|es|ing) ${near(30)}\\b(?:files?|databases?|backups?)\\b`, `\\bformat(?:ting)? ${near(20)}\\b(?:disks?|drives?)\\b`,
+  `\\bmerg(?:e|es|ed|ing)\\b ${near(60)}(?:\\bmain\\b|\\bmaster\\b|\\btrunk\\b|\\bpr\\b|pull request|branch)`, "^\\W*(?:should i |shall i |yes\\W+)?merge(?: it| now| this)?\\W*$",
+];
+
+const OUTWARD = new RegExp([...POLISH, ...ENGLISH].join("|"));
+
+/** These words name something that goes outside or cannot be undone. */
+export function goesOut(text: string): boolean {
+  const said = fold(text);
+  return OUTWARD.test(PRESSES.test(said) ? said : said.replace(HARMLESS, " "));
+}
+
+/** The question itself, its short name, the answers and what is said about them: a consent may be named in any of these. */
+export interface Asked { question: string; header: string; options: readonly string[]; details?: readonly string[] }
+
+/** A yes to this has to be deliberate. */
+export const isConsent = ({ question, header, options, details = [] }: Asked): boolean =>
+  /^\s*(zgoda|consent)\b/i.test(header) || [header, question, ...options, ...details].some(goesOut);

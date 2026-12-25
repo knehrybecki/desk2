@@ -1623,9 +1623,12 @@ export interface PhoneAsk {
   cut: boolean;
   /** The agent can be allowed the same thing from now on: what exactly, in words to show before that is chosen. */
   always?: string;
-  /** Questions with ready answers; empty for a yes or no. */
-  /** `details`: what the agent says about each option, in the same order; empty where it says nothing. */
-  questions: { question: string; header: string; options: string[]; details?: string[]; multi: boolean }[];
+  /**
+   * Questions with ready answers; empty for a yes or no. `details`: what the agent says about each option, in the same
+   * order; empty where it says nothing. `consent`: a yes goes outside or cannot be taken back, so nothing is chosen for
+   * the owner; an older Desk does not say it.
+   */
+  questions: { question: string; header: string; options: string[]; details?: string[]; multi: boolean; consent?: true }[];
 }
 
 export interface PhoneModel {
@@ -2614,6 +2617,7 @@ export interface TranscriptionAnswer {
 }
 
 export * from "./avatar";
+export * from "./consent";
 export * from "./evening";
 export * from "./report";
 export interface AutomationChannels {

@@ -21,6 +21,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The work tree of Sessions is calmer: no card around the open branch, one clear background for the open session, and the icons of sessions in line with their branch.
 
 ### Fixed
+- More questions of agents count as a consent, in Polish and English: deploying, ordering, signing, transfers, payments and refunds, invoices, overwriting, wiping and resetting, uploading, inviting, giving access, merging into the main branch and similar, also when only an answer or its description says so. "Pick recommended" leaves them alone, notifications have no ready answers for them, and in a conversation "Yes" has to be held. Questions about performance ("wydajność") no longer count as one.
+- Phone: the card of a question chooses no answer in advance when the question asks for a consent. Before, the first answer was chosen, so "Answer" alone sent it.
 - Options → Updates: "Download and restart" no longer looks dead while sessions run. The question about them was below the release notes, out of sight; now it is right under the button.
 - The bar of an update shows the real download: the percentage and the size, then that Desk installs it. Before, it stood still.
 - Dragging a project or a session over the work tree no longer leaves the rows on its way highlighted.

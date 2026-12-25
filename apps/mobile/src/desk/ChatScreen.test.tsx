@@ -265,6 +265,20 @@ describe('the card of a request', () => {
     expect(onAnswer).toHaveBeenCalledWith(true, { 'Which colour?': 'Green' });
   });
 
+  it('chooses nothing for a consent: the owner has to choose before "Answer"', async () => {
+    const plain = { header: '', options: ['Yes', 'No'], multi: false };
+    // Told by the rule of the app, also when Desk is older and does not say it; or by Desk, whose rule may be newer.
+    for (const question of [{ ...plain, question: 'Deploy to production?' }, { ...plain, question: 'Go on?', details: ['Overwrites the file.', ''] }, { ...plain, question: 'Go on?', consent: true as const }]) {
+      const { press, onAnswer } = ask({ questions: [question] });
+      await vi.advanceTimersByTimeAsync(700);
+      expect(press('Answer').disabled).toBe(true);
+      press('No').onPress();
+      press('Answer').onPress();
+      expect(onAnswer).toHaveBeenCalledWith(true, { [question.question]: 'No' });
+      shown.unmount();
+    }
+  });
+
   it('waits for an answer to each of several questions', async () => {
     const questions = [{ question: 'Which?', header: '', options: ['A', 'B'], multi: true }, { question: 'Name?', header: '', options: [], multi: false }];
     const { press, all, onAnswer } = ask({ questions });

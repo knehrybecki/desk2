@@ -1,6 +1,6 @@
 import type { PhoneAsk, PhoneChat, PhoneOutput, PhoneTurn, RemoteSession } from "@desk2/protocol";
 import type { TeamMessage } from "@/lib/botTeam";
-import { isQuestionTool, parseQuestions } from "@/lib/attention";
+import { isConsent, isQuestionTool, parseQuestions } from "@/lib/attention";
 import { alwaysText, approvalText, contextPercent, describeTool, sentMessage, subagentCards, type AgentTurn, type ChatState, type PermissionDetails, type Turn } from "@/lib/chatModel";
 import { isLimitErrorMessage, type Thread } from "@/lib/chatStore";
 import type { DotOutgoing, DotPage } from "@/lib/dotChat";
@@ -159,7 +159,7 @@ export function phoneAsk(pending: PermissionDetails | null, tr: Tr): PhoneAsk | 
   const cut = text.length > MAX_ASK;
   const always = short && !cut && pending.alwaysRule ? alwaysText(pending.alwaysRule, tr) : "";
   // A rule too long to read on a phone is not offered there.
-  return { id: pending.id, title, text: text.slice(0, MAX_ASK), cut, ...(always && always.length <= MAX_LINE && { always }), questions: questions.map(({ details, ...q }) => ({ ...q, ...(details.some(Boolean) && { details: details.map((d) => head(d, MAX_LINE)) }) })) };
+  return { id: pending.id, title, text: text.slice(0, MAX_ASK), cut, ...(always && always.length <= MAX_LINE && { always }), questions: questions.map(({ details, ...q }) => ({ ...q, ...(isConsent({ ...q, details }) && { consent: true as const }), ...(details.some(Boolean) && { details: details.map((d) => head(d, MAX_LINE)) }) })) };
 }
 
 /** Short and the same for the same content: tells the phone whether anything changed. */

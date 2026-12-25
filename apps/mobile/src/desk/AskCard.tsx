@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, TextInput, View, useWindowDimensions } from 'react-native';
-import type { PhoneAsk } from '@desk2/protocol';
+import { isConsent, type PhoneAsk } from '@desk2/protocol';
 import type { ApprovalBlock, PermissionView } from '../permissionView';
 import { FONTS } from '../theme';
 import { Act, Kard, NARROW, Pair, Pos, Radio, Stack, TOUCH, Txt } from './chatKit';
@@ -26,11 +26,11 @@ type Question = PhoneAsk['questions'][number];
 /** The only question with one ready answer to choose: one's own answer goes where every message is written. */
 const quick = (questions: Question[]) => questions.length === 1 && !questions[0].multi && questions[0].options.length > 0;
 
-/** Nothing is sent by a tap on an answer: "Answer" sends. The first answer is chosen, as the agent puts its best one first. */
+/** Nothing is sent by a tap on an answer: "Answer" sends. The first answer is chosen, as the agent puts its best one first; for a consent the owner chooses. */
 function Questions({ w, who, questions, busy, ready, onAnswer }: { w: Words; who: string; questions: Question[]; busy: boolean; ready: boolean; onAnswer: OnAnswer }) {
   const { width, height } = useWindowDimensions();
   const one = quick(questions);
-  const [picked, setPicked] = useState<Record<string, string[]>>(() => (one ? { [questions[0].question]: [questions[0].options[0]] } : {}));
+  const [picked, setPicked] = useState<Record<string, string[]>>(() => (one && !questions[0].consent && !isConsent(questions[0]) ? { [questions[0].question]: [questions[0].options[0]] } : {}));
   const [own, setOwn] = useState<Record<string, string>>({});
   const answers = Object.fromEntries(questions.map((q) => [q.question, [...(picked[q.question] ?? []), own[q.question]?.trim() ?? ''].filter(Boolean).join(', ')]));
   const pick = (q: Question, option: string) => {

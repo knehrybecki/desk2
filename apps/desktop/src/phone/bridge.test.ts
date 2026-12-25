@@ -153,6 +153,9 @@ describe("sessions", () => {
     await bridge.answer({ kind: "answer", slug: "a", request: "q1", allow: false });
     ask("q2", [{ label: "A" }]);
     expect((await chat("a")).pending?.questions[0]).not.toHaveProperty("details");
+    await bridge.answer({ kind: "answer", slug: "a", request: "q2", allow: false });
+    ask("q3", [{ label: "A", description: "Nadpisze plik." }]);
+    expect((await chat("a")).pending?.questions[0]).toMatchObject({ consent: true });
     const error = (message: string) => { store.handleEvent({ chatId: "seschat:a", type: "error", message } as never); store.flush(); };
     error("Połączenie zerwane");
     expect(await chat("a")).not.toHaveProperty("errorKind");
