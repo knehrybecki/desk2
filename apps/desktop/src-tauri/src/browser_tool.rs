@@ -174,7 +174,8 @@ struct Memory {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Checked {
     pub names: String,
-    pub host: String,
+    /// As the page itself says it.
+    pub address: String,
     tab: String,
     page: u64,
 }
@@ -182,7 +183,7 @@ pub struct Checked {
 impl Checked {
     /// What the safety brake says to it.
     pub fn hit(&self) -> Option<Hit> {
-        crate::brake::page::check(&self.names, &self.host)
+        crate::brake::page::check(&self.names, &host_of(&self.address))
     }
 }
 
@@ -275,8 +276,9 @@ pub fn pressed(app: &AppHandle, chat: &str, args: &Value) -> Result<Checked, Str
     pages::keep_awake(app, &tab.id);
     let input = json!({ "action": "pressed", "of": of, "ref": step.r#ref, "text": step.text });
     let worker = Worker { app, chat, session, checked: &Checked::default() };
-    let names = worker.script(&tab.id, input).map_err(|reason| framed("The step did not work.", &[&reason], rand::random()))?;
-    Ok(Checked { names, host: host_of(&tab.url), tab: tab.id.clone(), page: tab.page })
+    let seen = worker.script(&tab.id, input).map_err(|reason| framed("The step did not work.", &[&reason], rand::random()))?;
+    let (address, names) = seen.split_once('\n').ok_or("The page gave no answer.")?;
+    Ok(Checked { names: names.into(), address: address.into(), tab: tab.id.clone(), page: tab.page })
 }
 
 /// Empty for a page without one, such as `about:blank`, which another page may have written.
@@ -457,6 +459,7 @@ impl Worker<'_> {
             // On another page the same name says nothing.
             let same = self.checked.tab == id && pages::tabs(&self.session).iter().any(|t| t.id == id && t.page == self.checked.page);
             let known = if same { &self.checked.names } else { "" };
+            input["address"] = json!(self.checked.address);
             input["of"] = json!(of);
             input["pressed"] = json!(known);
         }

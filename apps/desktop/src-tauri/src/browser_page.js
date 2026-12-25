@@ -725,7 +725,8 @@
   };
   /** Nothing but the button Desk has checked is pressed: the page may have changed since, also through the typing of this step. */
   const asChecked = () => {
-    if (input.of && pressed() !== input.pressed) fail("The page has changed since Desk checked this button, so it was not pressed. Take a new snapshot, then press it.");
+    const same = () => pressed() === input.pressed && (!input.address || new URL(input.address).host === location.host);
+    if (input.of && !same()) fail("The page has changed since Desk checked this button, so it was not pressed. Take a new snapshot, then press it.");
   };
   const enter = (el) => {
     asChecked();
@@ -894,7 +895,9 @@
       withoutFileWindow(() => el.click());
       return toggleState(el) ?? "";
     },
-    snapshot, find, read, pressed, click, type, press, select, scroll,
+    // The address of this very page: the tab may already be on its way to another one.
+    pressed: () => `${location.href}\n${pressed()}`,
+    snapshot, find, read, click, type, press, select, scroll,
   };
   try {
     const out = actions[input.action]();

@@ -3075,13 +3075,10 @@ impl McpEngine {
             match self.wait_for_approval(session, tool, format!("{}: {}", session.agent, hit.what), hit.target.clone()) {
                 Ok(d) if !d.allow => return refuse(ActionDecision::Denied, Some(&d.decided_by), "Owner denied this step. Do not try it another way."),
                 // The page went on while the card waited.
-                Ok(d) => match self.host.browser_pressed(id, args) {
-                    Ok(now) if now.names == checked.names && now.host == checked.host => {
-                        checked = now;
-                        Some(d.decided_by)
-                    }
-                    _ => return refuse(ActionDecision::Denied, Some("brake"), "The page has changed since the owner allowed this step, so it was not done. Take a new snapshot."),
-                },
+                Ok(_) if self.host.browser_pressed(id, args).as_ref() != Ok(&checked) => {
+                    return refuse(ActionDecision::Denied, Some("brake"), "The page has changed since the owner allowed this step, so it was not done. Take a new snapshot.");
+                }
+                Ok(d) => Some(d.decided_by),
                 Err(reason) => return refuse(ActionDecision::Timeout, None, &reason),
             }
         } else if delegates && asks {
@@ -5276,7 +5273,7 @@ mod tests {
         /// The button of a page is what stands in `text`.
         fn browser_pressed(&self, _: &str, args: &Value) -> Result<Checked, String> {
             let name = if self.page_changed.load(Ordering::SeqCst) { "Continue" } else { args["text"].as_str().unwrap_or_default() };
-            Ok(Checked { names: name.into(), host: "shop.example.com".into(), ..Default::default() })
+            Ok(Checked { names: name.into(), address: "https://shop.example.com/cart".into(), ..Default::default() })
         }
         fn browser(&self, chat_id: &str, args: &Value, checked: &Checked) -> Result<Value, String> {
             assert_eq!(checked.names, args["text"].as_str().unwrap_or_default(), "the step gets the button that was looked at");

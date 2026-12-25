@@ -322,7 +322,13 @@ mod mac {
 
     fn answer(mut stream: TcpStream) {
         let mut lines = BufReader::new(stream.try_clone().unwrap()).lines().map_while(Result::ok);
-        let buttons = lines.next().is_some_and(|line| line.contains("/buttons"));
+        let asked = lines.next().unwrap_or_default();
+        if asked.contains("/never") {
+            // Until the browser gives up.
+            lines.for_each(drop);
+            return;
+        }
+        let buttons = asked.contains("/buttons");
         let body = if buttons { BUTTONS.to_string() } else { page_html() };
         let _ = write!(
             stream,
@@ -593,6 +599,18 @@ mod mac {
             );
             step(&handle, bot, json!({ "action": "type", "ref": field("Street"), "text": "x", "submit": true }));
             check(&mut failures, title().contains("ordered"), format!("the button that typing wakes up is known before: {}", title()));
+
+            // 14. While the tab is on its way to another address, the page on it says where it is.
+            let tabs = title();
+            let tab = line_with(&tabs, "you are here").and_then(|l| l.split(" (").next()).unwrap_or("");
+            pages::native_browser_navigate(handle.clone(), tab.into(), format!("http://localhost:{port}/never")).unwrap();
+            check(&mut failures, title().contains("/never"), "the tab has the new address already");
+            let seen = browser_tool::pressed(&handle, bot, &close).unwrap();
+            check(
+                &mut failures,
+                seen.address == format!("http://127.0.0.1:{port}/buttons") && seen.names == "Close account",
+                format!("the address is the one of the page with the button: {seen:?}"),
+            );
 
             println!("DONE failures={}", failures.len());
             handle.exit(if failures.is_empty() { 0 } else { 1 });
