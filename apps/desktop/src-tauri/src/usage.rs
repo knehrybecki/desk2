@@ -913,8 +913,10 @@ mod tests {
         desk.account(2.0);
         fake::wait(30);
         forget_answers();
+        let before = fake::clock();
         assert_eq!(desk.week(), Some(2.0));
-        assert_eq!(read(&home.join(".claude"), true).checked_at, Some(fake::clock()));
+        // The clock may pass a second meanwhile.
+        assert!(read(&home.join(".claude"), true).checked_at.is_some_and(|at| (before..=fake::clock()).contains(&at)));
         let out = read(&home.join(".claude-out"), false);
         assert_eq!((out.problem, out.windows.len(), out.checked_at), (Some(Problem::SignedOut), 0, None));
         let old = home.join(".claude-old");

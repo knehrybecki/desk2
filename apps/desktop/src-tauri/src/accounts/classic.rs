@@ -195,9 +195,11 @@ mod tests {
         fake::login(&external);
         fake::answer(Some(serde_json::json!({"five_hour": null, "seven_day": {"utilization": 41.0, "resets_at": fake::iso(fake::clock() + 86_400)}})));
         fake::wait(300);
+        let before = fake::clock();
         let back = of("external");
         assert_eq!((back.problem, back.login_command, back.usage.windows[0].used_percent), (None, None, 41.0));
-        assert_eq!(back.checked_at, Some(fake::clock()));
+        // The clock may pass a second meanwhile.
+        assert!(back.checked_at.is_some_and(|at| (before..=fake::clock()).contains(&at)));
     }
 
     #[test]
