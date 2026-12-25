@@ -799,7 +799,7 @@ impl Client {
             if !self.pending.contains_key(&id) {
                 let summary = form.questions().to_string();
                 self.pending.insert(id.clone(), (wire, Approval::Question(form)));
-                out.push(ChatEvent::PermissionRequest { id, tool: "ask_question".into(), summary, cwd: None, always_rule: None });
+                out.push(ChatEvent::PermissionRequest { id, tool: "ask_question".into(), summary, cwd: None, always_rule: None, brake: Vec::new() });
             }
             return None;
         }
@@ -866,6 +866,7 @@ impl Client {
             summary: details.to_string(),
             cwd: p["cwd"].as_str().map(str::to_owned),
             always_rule,
+            brake: Vec::new(),
         });
         None
     }

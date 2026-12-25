@@ -138,6 +138,8 @@ pub(super) struct Request {
     input: Value,
     tool: String,
     suggestions: Vec<Value>,
+    /// Stopped by the safety brake: only the person lets it go on, and only this once.
+    braked: bool,
 }
 
 fn is_question_tool(tool: &str) -> bool {
@@ -158,10 +160,39 @@ impl Turn {
         Some(self.pending.remove(&id)?.response(&id, true, false))
     }
 
-    /// In YOLO mode, any Claude tool permission prompt (except interactive user questions) is approved without interrupting.
+    /// The safety brake looks at every question once more here: hooks can be switched off in the settings of Claude.
+    /// Gives the refusal for what an agent has to do another way.
+    pub fn brake(&mut self, events: &mut Vec<ChatEvent>, folder: &std::path::Path) -> Option<String> {
+        for at in 0..events.len() {
+            let PermissionRequest { id, tool, summary, always_rule, brake, .. } = &mut events[at] else { continue };
+            if !brake.is_empty() || is_question_tool(tool) {
+                continue;
+            }
+            let place = crate::brake::hook::place(&crate::env::runtime_dir(&crate::env::support_dir()), folder, folder);
+            match crate::brake::check(tool, &serde_json::from_str(summary).unwrap_or_default(), &place) {
+                None => {}
+                Some(crate::brake::Stop::Ask(hits)) => {
+                    *brake = hits;
+                    *always_rule = None;
+                    if let Some(request) = self.pending.get_mut(id) {
+                        request.braked = true;
+                    }
+                }
+                Some(crate::brake::Stop::Refuse(why)) => {
+                    let refusal = self.pending.remove(id)?.refused(id, &why);
+                    events.remove(at);
+                    return Some(refusal);
+                }
+            }
+        }
+        None
+    }
+
+    /// In YOLO mode, any Claude tool permission prompt is approved without interrupting, except questions to the person and
+    /// what the safety brake stopped.
     pub fn allow_yolo(&mut self, events: &mut Vec<ChatEvent>) -> Option<String> {
         let idx = events.iter().position(|event| {
-            matches!(event, PermissionRequest { tool, .. } if !is_question_tool(tool))
+            matches!(event, PermissionRequest { tool, brake, .. } if !is_question_tool(tool) && brake.is_empty())
         })?;
         let PermissionRequest { id, .. } = events.remove(idx) else { return None };
         Some(self.pending.remove(&id)?.response(&id, true, false))
@@ -210,13 +241,20 @@ impl Request {
         .to_string()
     }
 
+    pub fn refused(self, id: &str, why: &str) -> String {
+        json!({"type":"control_response","response":{
+            "subtype":"success", "request_id":id, "response":{"behavior":"deny", "message":why}
+        }})
+        .to_string()
+    }
+
     pub fn response(self, id: &str, allow: bool, always: bool) -> String {
         let mut reply = if allow {
             json!({"behavior":"allow", "updatedInput":self.input})
         } else {
             json!({"behavior":"deny", "message":"Denied by the user"})
         };
-        if always && allow {
+        if always && allow && !self.braked {
             // Keep the CLI's suggested rule scope, never write user/project settings.
             // Without a scoped rule "always" is a plain allow: never a tool-wide rule.
             let rules = scoped_rules(&self.suggestions, &self.tool);
@@ -373,13 +411,15 @@ fn claude_permission(turn: &mut Turn, v: &Value, out: &mut Vec<ChatEvent>) {
         return;
     }
     let suggestions = blocks(&req["permission_suggestions"]).to_vec();
-    let always_rule = rule_label(&scoped_rules(&suggestions, tool));
+    let brake = crate::brake::hook::hits_of(field(req, "decision_reason")).unwrap_or_default();
+    let always_rule = rule_label(&scoped_rules(&suggestions, tool)).filter(|_| brake.is_empty());
     turn.pending.insert(
         id.into(),
         Request {
             input: req["input"].clone(),
             tool: tool.into(),
             suggestions,
+            braked: !brake.is_empty(),
         },
     );
     out.push(PermissionRequest {
@@ -390,6 +430,7 @@ fn claude_permission(turn: &mut Turn, v: &Value, out: &mut Vec<ChatEvent>) {
         summary: req["input"].to_string(),
         cwd: None,
         always_rule,
+        brake,
     });
 }
 
@@ -1223,11 +1264,41 @@ mod tests {
     }
 
     #[test]
+    fn full_access_does_not_answer_what_the_safety_brake_stopped() {
+        let ask = |reason: &str, command: &str| {
+            json!({"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":command},
+                "decision_reason":reason,"permission_suggestions":[{"type":"addRules","behavior":"allow","rules":[{"toolName":"Bash","ruleContent":"gh:*"}]}]}}).to_string()
+        };
+        let hits = r#"desk-brake:[{"kind":"publish","what":"A release","target":"me/app v1"}]"#;
+        // What the hook says counts, and a command that came without the hook is looked at here.
+        for (reason, command) in [(hits, "./x"), ("", "gh release create v1")] {
+            let (mut turn, mut events) = line(Agent::Claude, Turn::default(), &ask(reason, command));
+            assert_eq!(turn.brake(&mut events, std::path::Path::new("/nowhere")), None);
+            assert_eq!(turn.allow_yolo(&mut events), None, "{command}");
+            let [PermissionRequest { brake, always_rule: None, .. }] = events.as_slice() else { panic!("{events:?}") };
+            assert!(brake[0].target.contains("v1"));
+            // "Always" adds no rule, even when an old window sends it.
+            let reply = turn.pending.remove("r1").unwrap().response("r1", true, true);
+            assert!(reply.contains("allow") && !reply.contains("updatedPermissions"));
+        }
+        // Another way exists: the agent is told, and the person hears nothing.
+        let (mut turn, mut events) = line(Agent::Claude, Turn::default(), &ask("", "rm -rf /nowhere/else"));
+        let refusal = turn.brake(&mut events, std::path::Path::new("/nowhere/app"));
+        if crate::brake::target::Trash::here().is_some() {
+            assert!(refusal.unwrap().contains("safety brake") && events.is_empty() && turn.pending.is_empty());
+        }
+        let (mut turn, mut events) = line(Agent::Claude, Turn::default(), &ask("", "ls"));
+        assert_eq!(turn.brake(&mut events, std::path::Path::new("/nowhere")), None);
+        assert!(turn.allow_yolo(&mut events).is_some());
+    }
+
+    #[test]
     fn a_question_answer_is_sent_as_answers_in_the_updated_input() {
         let request = Request {
             input: json!({"questions":[{"question":"Which db?","options":[{"label":"pg"},{"label":"sqlite"}]}]}),
             tool: "AskUserQuestion".into(),
             suggestions: vec![],
+            braked: false,
         };
         let mut answers = serde_json::Map::new();
         answers.insert("Which db?".into(), json!("sqlite"));

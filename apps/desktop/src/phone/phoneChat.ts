@@ -145,7 +145,7 @@ export function wholeRequest(text: string, input: string): string {
   if (text.includes(input)) return text;
   const rest = Object.entries(fields).flatMap(([name, value]) => {
     const shown = typeof value === "string" ? value : JSON.stringify(value);
-    return shown === text ? [] : [`${name}: ${shown}`];
+    return shown === text || text.endsWith(`\n${shown}`) ? [] : [`${name}: ${shown}`];
   });
   return [text, ...rest].filter(Boolean).join("\n");
 }
@@ -153,7 +153,7 @@ export function wholeRequest(text: string, input: string): string {
 export function phoneAsk(pending: PermissionDetails | null, tr: Tr): PhoneAsk | null {
   if (!pending) return null;
   const questions = isQuestionTool(pending.tool) ? parseQuestions(pending.summary) : [];
-  const short = questions.length ? null : approvalText(pending.tool, pending.summary, tr);
+  const short = questions.length ? null : approvalText(pending.tool, pending.summary, tr, pending.brake);
   const title = short ? short.title : questions[0].question;
   const text = short ? wholeRequest(short.text, pending.summary) : "";
   const cut = text.length > MAX_ASK;

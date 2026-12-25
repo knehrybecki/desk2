@@ -520,6 +520,9 @@ export interface PlanStep {
   status: "pending" | "running" | "done";
 }
 
+/** One thing the safety brake holds until the person decides. `target` is taken from the command, not from the words of the agent. */
+export interface BrakeHit { kind: "send" | "pay" | "publish" | "delete"; what: string; target: string }
+
 /** Payload of chat://event. Text and thinking are incremental, usage is a snapshot. */
 export type ChatEvent = { chatId: string } & ChatEventBody;
 /** An event of a kept conversation; `at` in ms. */
@@ -554,8 +557,8 @@ export type ChatEventBody =
   | { type: "subagent_text"; parentToolId: string; text: string }
   | { type: "subagent_start"; parentToolId: string; agent: string }
   | { type: "subagent_end"; parentToolId: string; agent: string }
-  /** `alwaysRule`: scope (`Tool(scope)`) of the rule "always" adds; absent = "always" is not offered. */
-  | { type: "permission_request"; id: string; tool: string; summary: string; cwd?: string; alwaysRule?: string }
+  /** `alwaysRule`: scope (`Tool(scope)`) of the rule "always" adds; absent = "always" is not offered. `brake`: what the safety brake stopped. */
+  | { type: "permission_request"; id: string; tool: string; summary: string; cwd?: string; alwaysRule?: string; brake?: BrakeHit[] }
   | { type: "permission_cancelled"; id: string }
   | {
       type: "usage";

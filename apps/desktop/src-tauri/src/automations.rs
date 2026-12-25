@@ -424,6 +424,9 @@ pub fn cli_command(bot: &Bot) -> Result<(String, Vec<String>), String> {
                     a.extend(["--permission-mode".into(), claude_unattended_mode(crate::agents::claude_full()).into()]);
                 }
             }
+            if p.mode != PermissionMode::Read && !cfg!(test) {
+                a.extend(["--settings".into(), crate::hooks::alone_settings(&env::support_dir()).display().to_string()]);
+            }
             Ok((env::claude_bin().to_string(), a))
         }
         "codex" => {
@@ -1216,6 +1219,7 @@ fn cli_attempt(req: &RunRequest, remaining: Option<u64>, progress: &dyn Fn(u64),
         } else {
             PathBuf::from(&s.project_path)
         };
+        crate::brake::hook::remember(&env::runtime_dir(&env::support_dir()), std::slice::from_ref(&folder));
         let account = crate::accounts::env_for(&env::support_dir(), &env::home(), &s.agent, (!s.account_id.is_empty()).then_some(s.account_id.as_str()))?;
         let command = |args: &[String]| -> Result<Command, String> {
             let (exe, args) = resolve_npm_shim(&resolve_executable(&program), args, crate::agents::which);

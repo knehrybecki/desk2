@@ -1,4 +1,4 @@
-import type { ChatEvent, ClaudeQuotaStatus, FileChange, PersistentStatus, PlanStep } from "@desk2/protocol";
+import type { BrakeHit, ChatEvent, ClaudeQuotaStatus, FileChange, PersistentStatus, PlanStep } from "@desk2/protocol";
 import { BROWSER_TOOL, browserStep, isBrowserRule } from "./browserSteps";
 import { plainCommand } from "./shellCommand";
 
@@ -23,7 +23,7 @@ export interface ToolBlock {
 /** What another session wrote to this one. */
 export interface PeerBlock { kind: "peer"; from: string; address: string; text: string }
 export interface SubagentBlock { kind: "subagent"; id: string; agent: string; status: "running" | "done"; children: Block[] }
-export interface PermissionDetails { id: string; tool: string; summary: string; cwd?: string; alwaysRule?: string }
+export interface PermissionDetails { id: string; tool: string; summary: string; cwd?: string; alwaysRule?: string; brake?: BrakeHit[] }
 /** `answers`: what the owner said to the agent's questions, by question, and when. */
 export interface PermissionBlock extends PermissionDetails { kind: "permission"; state: PermissionState; answers?: Record<string, string>; answeredAt?: number }
 /** From here on the agent knows only a summary of the conversation so far. Tokens of the context before and after. */
@@ -295,8 +295,8 @@ export function reduceEvent(state: ChatState, ev: ChatEvent, at: number): ChatSt
     case "subagent_end":
       return inCard(state, at, ev.parentToolId, (card) => ({ ...card, status: "done", children: settle(card.children) }));
     case "permission_request": {
-      const next = answer(state, at, (t) => [...t.blocks, { kind: "permission", id: ev.id, tool: ev.tool, summary: ev.summary, cwd: ev.cwd, state: "pending", alwaysRule: ev.alwaysRule }]);
-      return { ...next, pending: next.pending ?? { id: ev.id, tool: ev.tool, summary: ev.summary, cwd: ev.cwd, alwaysRule: ev.alwaysRule } };
+      const next = answer(state, at, (t) => [...t.blocks, { kind: "permission", id: ev.id, tool: ev.tool, summary: ev.summary, cwd: ev.cwd, state: "pending", alwaysRule: ev.alwaysRule, brake: ev.brake }]);
+      return { ...next, pending: next.pending ?? { id: ev.id, tool: ev.tool, summary: ev.summary, cwd: ev.cwd, alwaysRule: ev.alwaysRule, brake: ev.brake } };
     }
     case "permission_cancelled":
       return resolvePermission(state, ev.id, "cancelled", at);
@@ -377,7 +377,7 @@ function resolvePermission(state: ChatState, id: string, result: PermissionState
 /** The next unanswered permission request in the last turn. */
 function nextPending(state: ChatState): ChatState["pending"] {
   const b = lastAgent(state)?.[1].blocks.find((block): block is PermissionBlock => block.kind === "permission" && block.state === "pending");
-  return b ? { id: b.id, tool: b.tool, summary: b.summary, cwd: b.cwd, alwaysRule: b.alwaysRule } : null;
+  return b ? { id: b.id, tool: b.tool, summary: b.summary, cwd: b.cwd, alwaysRule: b.alwaysRule, brake: b.brake } : null;
 }
 
 // ---- derived view data ------------------------------------------------------------------------
@@ -605,7 +605,13 @@ export function approvalSummary(name: string, input: string, tr: (text: string) 
 }
 
 /** The question of a permission request: a short title and what else the person needs to decide. */
-export function approvalText(tool: string, summary: string, tr: (text: string) => string): { title: string; text: string } {
+export function approvalText(tool: string, summary: string, tr: (text: string) => string, brake: BrakeHit[] = []): { title: string; text: string } {
+  if (brake.length) {
+    // The safety brake says what would happen and to what; the whole command stands under it.
+    const targets = brake.length === 1 ? [brake[0].target] : brake.map((hit) => [hit.what, hit.target].filter(Boolean).join(": "));
+    const what = [...new Set(brake.map((hit) => hit.what))].join(", ");
+    return { title: tr("Zezwolić: {tool}?").replace("{tool}", () => what), text: [...targets, approvalSummary(tool, summary, tr)].filter(Boolean).join("\n") };
+  }
   if (tool === BROWSER_TOOL) {
     const { ask, details } = browserStep(summary, tr);
     return { title: ask, text: details };
@@ -619,9 +625,9 @@ export function approvalText(tool: string, summary: string, tr: (text: string) =
 }
 
 /** The same question in one text, for places without a title. */
-export function approvalLine(tool: string, summary: string, tr: (text: string) => string): string {
-  const { title, text } = approvalText(tool, summary, tr);
-  return [title, text].filter(Boolean).join(tool === BROWSER_TOOL ? "\n" : " ");
+export function approvalLine(tool: string, summary: string, tr: (text: string) => string, brake?: BrakeHit[]): string {
+  const { title, text } = approvalText(tool, summary, tr, brake);
+  return [title, text].filter(Boolean).join(tool === BROWSER_TOOL || brake?.length ? "\n" : " ");
 }
 
 /** What "Zawsze" allows, in words where the rule itself says nothing to a person. */

@@ -549,7 +549,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     const running = t.running;
     const elapsed = (running ? Date.now() : t.endedAt ?? t.at) - t.at;
     const pend = thread.chat.pending;
-    const asks = pend && approvalText(pend.tool, pend.summary, (text) => this.tr(text));
+    const asks = pend && approvalText(pend.tool, pend.summary, (text) => this.tr(text), pend.brake);
     const pid = pend?.id;
     // A question has its own form: a yes here would close it without an answer.
     const ask = !this.props.tile && last && running && !!pend && !isQuestionTool(pend.tool);

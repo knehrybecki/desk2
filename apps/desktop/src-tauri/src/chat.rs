@@ -166,6 +166,9 @@ pub enum ChatEvent {
         /// Scope of the rule "always" would add (`Tool(scope)`); `None` = "always" is not offered.
         #[serde(skip_serializing_if = "Option::is_none")]
         always_rule: Option<String>,
+        /// What the safety brake stopped (brake/), with the target from the command itself. Never offered as "always".
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        brake: Vec<crate::brake::Hit>,
     },
     PermissionCancelled {
         id: String,
@@ -568,9 +571,10 @@ impl Config {
             Permission::Read => cmd.args(CLAUDE_NO_TOOLS),
         };
         if self.permission != Permission::Read {
-            let queue = crate::hooks::queue_settings(&crate::env::support_dir());
-            if queue.is_file() {
-                cmd.arg("--settings").arg(queue);
+            // Without the file Claude does not start, and that is meant: the safety brake is in it.
+            let settings = crate::hooks::queue_settings(&crate::env::support_dir());
+            if settings.is_file() || !cfg!(test) {
+                cmd.arg("--settings").arg(settings);
             }
         }
         if let Some(id) = resume.filter(|id| valid_session(id)) {
@@ -1052,6 +1056,7 @@ fn settled(mut events: Vec<ChatEvent>, interrupting: bool) -> Vec<ChatEvent> {
 impl Chat {
     fn spawn(&mut self, shared: &Shared, images: &[tempfile::NamedTempFile]) -> Result<(), String> {
         let agent = self.config.agent;
+        crate::brake::hook::remember(&crate::env::runtime_dir(&crate::env::support_dir()), std::slice::from_ref(&self.config.cwd));
         let mut lease = None;
         if let Some(desk) = &self.desk_mcp {
             self.config.mcp = Default::default();
@@ -1183,7 +1188,9 @@ impl Chat {
             rpc.receive(line, &self.config, &process.images, turn, &mut events)?
         } else {
             (*turn, events) = parse::line(self.config.agent, std::mem::take(turn), line);
-            if self.config.permission == Permission::Yolo {
+            if let Some(refusal) = turn.brake(&mut events, &self.config.cwd) {
+                Some(refusal)
+            } else if self.config.permission == Permission::Yolo {
                 turn.allow_yolo(&mut events)
             } else {
                 turn.allow_looking(&mut events)

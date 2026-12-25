@@ -381,6 +381,7 @@ fn open_new(app: &AppHandle, path: &str, agent: &str, account: Option<String>, m
     if before.iter().any(|s| s.slug == slug) {
         return Err(tr!("W tym miejscu ktoś właśnie otworzył inną sesję.", "Someone has just opened another session in this place.").into());
     }
+    crate::brake::hook::set_alone(&crate::env::runtime_dir(&crate::env::support_dir()), &slug, true);
     Ok(slug)
 }
 

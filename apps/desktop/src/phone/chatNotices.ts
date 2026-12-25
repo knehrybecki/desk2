@@ -44,7 +44,7 @@ function asked(pending: PermissionDetails, tr: Tr): Pick<Said, "text" | "command
     const ready = questions.length === 1 && !one.multi && !isConsent(one) && one.question.length <= TEXT && one.options.length <= 4;
     return { text: questions.map((q) => q.question).join(" "), answers: ready ? one.options : [], request: pending.id };
   }
-  const { title, text } = approvalText(pending.tool, pending.summary, tr);
+  const { title, text } = approvalText(pending.tool, pending.summary, tr, pending.brake);
   // A yes covers the whole input, so the card shows the fields that the short text leaves out, such as the change in a file.
   const command = wholeRequest(text, withoutRemark(pending.summary));
   return { text: title, command, request: pending.id, cut: title.length > TEXT || !(title && (command || !pending.summary.trim())) };

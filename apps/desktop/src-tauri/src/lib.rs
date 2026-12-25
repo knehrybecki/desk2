@@ -13,6 +13,7 @@ pub mod agents;
 pub mod agent_calls;
 mod autocorrect;
 mod bot_calls;
+pub mod brake;
 pub mod apns;
 pub mod automations;
 pub mod backend;
@@ -1098,6 +1099,9 @@ fn open_session_selected(
         if matches!(info.agent.as_str(), "claude" | "codex" | "gemini" | "opencode") {
             tiles::remember(&app.hooks.state_dir, &slug, resume.as_deref())?;
         }
+        let runtime = env::runtime_dir(&env::support_dir());
+        brake::hook::set_alone(&runtime, &slug, false);
+        brake::hook::remember(&runtime, &[PathBuf::from(&info.path)]);
         start_terminal(handle, &app, &info, command, extra, &acct_env, nesting_depth, saved_layout.perm_for(&info.agent), permit)
     })?;
     // The window remembers by slug what the person hid, named or muted; a conversation that goes on keeps it.
@@ -3850,6 +3854,7 @@ pub fn run() {
                 .collect();
             sessions.prepare_startup(&ids, saved.tmux_menu, !env::is_dev());
             let hooks = hooks::install(&support)?;
+            brake::desk::start(app.handle(), &support, &saved);
             let beat = app.handle().clone();
             hooks::start_heartbeat(hooks.state_dir.clone(), move || {
                 // Hooks wait for the phone only when it can actually answer.
