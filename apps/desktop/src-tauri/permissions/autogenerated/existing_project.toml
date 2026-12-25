@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-existing-project"
+description = "Enables the existing_project command without any pre-configured scope."
+commands.allow = ["existing_project"]
+
+[[permission]]
+identifier = "deny-existing-project"
+description = "Denies the existing_project command without any pre-configured scope."
+commands.deny = ["existing_project"]
