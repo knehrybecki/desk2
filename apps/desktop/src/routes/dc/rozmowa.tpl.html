@@ -1,11 +1,12 @@
 <x-dc>
 <div class="scr stage-bg dc-talk" style="flex-direction: row; overflow: hidden" tabIndex="0" onKeyDown="{{keys}}" onMouseDown="{{outside}}">
-<aside class="threads rail-bg" aria-label="Rozmowy" data-side-list="" data-show="{{listShow}}" data-drawer="{{listDrawer}}">
-  <div class="new-chat-actions">
-    <div class="new-chat-row"><button class="btn-primary new-chat" title="Nowa rozmowa w czystym folderze" onClick="{{newChat}}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Nowa rozmowa</span><span class="mono">{{chatKey}}</span></button><button class="icon-btn" onClick="{{hideList}}" aria-label="Ukryj listę" title="Ukryj listę"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM9 3v18"/></svg></button></div>
+<aside class="threads talk-side rail-bg" aria-label="Rozmowy" data-side-list="" data-show="{{listShow}}" data-drawer="{{listDrawer}}">
+  <header class="list-head row"><button class="btn-primary new-chat" title="Nowa rozmowa w czystym folderze" onClick="{{newChat}}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Nowa rozmowa</span><span class="mono">{{chatKey}}</span></button><button class="icon-btn" onClick="{{hideList}}" aria-label="Ukryj listę" title="Ukryj listę"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM9 3v18"/></svg></button></header>
+  <div class="list-tools">
     <button class="btn-ghost temp-chat" title="Rozmowa tymczasowa: znika po zamknięciu albo po 24 h" onClick="{{newTempChat}}">Tymczasowa</button>
+    <label class="find muted"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16 16 5 5"/></svg><input class="field" type="search" aria-label="Szukaj rozmowy" placeholder="Szukaj rozmowy…" value="{{query}}" onChange="{{search}}"></label>
   </div>
-  <label class="find muted"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16 16 5 5"/></svg><input class="field" type="search" aria-label="Szukaj rozmowy" placeholder="Szukaj rozmowy…" value="{{query}}" onChange="{{search}}"></label>
+  <div class="list-scroll">
   <div class="between thread-group"><span class="overline row"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 3 7 7-3 1-5 5-1 4-8-8 4-1 5-5zM8 16l-5 5"/></svg> Zapisane</span><span class="mono muted">{{savedCount}}</span></div>
   <div class="stagger">
     <sc-for list="{{saved}}" as="pin" hint-placeholder-count="2">
@@ -46,6 +47,7 @@
   </div>
   </sc-for>
   <sc-if value="{{noList}}" hint-placeholder-val="{{false}}"><div class="muted thread-group">{{listHint}}</div></sc-if>
+  </div>
 </aside>
 <section class="sheet grow" aria-label="Aktywna rozmowa" style="--chat-zoom: {{chatZoom}}; --chat-w: {{chatW}}">
   <header class="pane-bar row">

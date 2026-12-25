@@ -5,6 +5,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+- The top of the list in Rozmowy matches the rest of the app. "Nowa rozmowa" is as high as the tabs beside it and on one line with them, "Tymczasowa" and the search have the same height and spacing, and "Zapisane" stands as close as the other groups. They stay in place while the list alone scrolls.
+
 ## [2.0.11] - 2026-12-24
 
 ### Changed
