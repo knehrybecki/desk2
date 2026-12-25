@@ -2590,6 +2590,8 @@ mod tests {
     #[test]
     fn needing_the_power_slows_a_cool_computer_and_ends_when_told() {
         let dir = tempfile::tempdir().unwrap();
+        // The guard under test does not know this one: when it is slow too, a Desk that runs these tests slows them.
+        let mut control = std::process::Command::new("sleep").arg("600").spawn().unwrap();
         let mut session = std::process::Command::new("sh").args(["-c", "sleep 600; true"]).spawn().unwrap();
         let root = session.id();
         let guard = Guard::new(Mode::Off, 75, Vec::new(), StepDown::default(), 0, dir.path());
@@ -2600,6 +2602,15 @@ mod tests {
             let out = std::process::Command::new("ps").args(["-o", "pri=", "-p", &pid.to_string()]).output().unwrap();
             String::from_utf8_lossy(&out.stdout).trim() == "4"
         };
+        let holds = |right: bool, what: &str| {
+            // The other Desk may be on its way through the processes.
+            let other = !right && (0..20).any(|_| slow(control.id()) || { std::thread::sleep(Duration::from_millis(100)); false });
+            assert!(right || other, "{what}");
+            if other {
+                eprintln!("not checked: something outside this test slows its processes ({what})");
+            }
+            right
+        };
         let mut work = None;
         for _ in 0..50 {
             work = descendants(&[root], &os::processes()).into_iter().find(|&p| p != root);
@@ -2609,34 +2620,49 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         let work = work.expect("sh started sleep");
-        tick();
-        assert_eq!(guard.work_view(false, None, roots).slowed, 0);
-        guard.need_power(true);
-        tick();
-        assert!(slow(work) && !slow(root));
-        let view = guard.work_view(false, None, roots);
-        assert!(view.slowed == 1 && view.power.is_some(), "{view:?}");
-        // Not for the heat: the bar must not say so.
-        assert!(!guard.status().slowed);
-        guard.need_power(false);
-        tick();
-        assert!(!slow(work));
-        // Turned off in Options it ends too, and the classic Desk rules alone.
-        guard.need_power(true);
-        guard.set_smooth(Smooth { on: false, ..Smooth::default() });
-        tick();
-        assert!(!slow(work));
-        guard.set_smooth(Smooth::default());
-        guard.need_power(true);
-        guard.stand_by(true);
-        tick();
-        assert!(!slow(work));
-        guard.stand_by(false);
-        tick();
-        assert!(slow(work));
-        // Quitting leaves nothing slow.
-        guard.shutdown(&[root]);
-        assert!(!slow(work));
+        let checked = || {
+            tick();
+            assert_eq!(guard.work_view(false, None, roots).slowed, 0);
+            guard.need_power(true);
+            tick();
+            if !holds(slow(work) && !slow(root), "slows the work, not the session") {
+                return;
+            }
+            let view = guard.work_view(false, None, roots);
+            assert!(view.slowed == 1 && view.power.is_some(), "{view:?}");
+            // Not for the heat: the bar must not say so.
+            assert!(!guard.status().slowed);
+            guard.need_power(false);
+            tick();
+            if !holds(!slow(work), "ends when told") {
+                return;
+            }
+            // Turned off in Options it ends too, and the classic Desk rules alone.
+            guard.need_power(true);
+            guard.set_smooth(Smooth { on: false, ..Smooth::default() });
+            tick();
+            if !holds(!slow(work), "ends when turned off") {
+                return;
+            }
+            guard.set_smooth(Smooth::default());
+            guard.need_power(true);
+            guard.stand_by(true);
+            tick();
+            if !holds(!slow(work), "leaves it to the classic Desk") {
+                return;
+            }
+            guard.stand_by(false);
+            tick();
+            if !holds(slow(work), "slows again") {
+                return;
+            }
+            // Quitting leaves nothing slow.
+            guard.shutdown(&[root]);
+            holds(!slow(work), "leaves nothing slow");
+        };
+        checked();
+        control.kill().unwrap();
+        control.wait().unwrap();
         session.kill().unwrap();
         session.wait().unwrap();
         signal(work, libc::SIGKILL);
