@@ -37,6 +37,25 @@ function screen(paired = false, lang: "pl" | "en" = "pl", channels: { smtpReady?
 }
 
 describe("automation dialog and cards", () => {
+  it("gives a bot from a template full access, unless the person chose something else", () => {
+    const { view } = screen();
+    view().newJob();
+    view().pickTemplate(input("repair"));
+    expect(view().draft).toMatchObject({ avatar: "bot-fix", permissions: { mode: "yolo", allowedTools: [] } });
+    view().newJob();
+    view().pickMode(input("read"));
+    view().pickTemplate(input("repair"));
+    expect(view().draft.permissions.mode).toBe("read");
+    // A saved bot keeps what it has.
+    view().bots[0].edit();
+    view().pickTemplate(input("repair"));
+    expect(view().draft.permissions.mode).toBe("read");
+    // The choice belongs to that form, not to the next one.
+    view().newJob();
+    view().pickTemplate(input("repair"));
+    expect(view().draft.permissions.mode).toBe("yolo");
+  });
+
   it("requires a configured email channel and an explicit per-bot recipient", async () => {
     const h = screen(false, "pl", { smtpReady: true, grokReady: true });
     h.view().newJob(); h.view().typeName(input("Raport")); h.view().typePrompt(input("Podsumuj wynik"));
@@ -99,13 +118,12 @@ describe("automation dialog and cards", () => {
     view().pickTemplate(input("repair"));
     expect(html()).toContain("Napraw");
     expect(html()).toContain("Ścieżka webhooka");
-    expect(view().draft.permissions.mode).toBe("read");
     view().typeLimit(input("4"));
     view().channels.find((c) => c.id === "inApp")!.toggle();
     view().channels.find((c) => c.id === "phonePush")!.toggle();
     await view().saveJob();
     expect(actions.save).toHaveBeenCalledWith({
-      ...repair.spec, dailyLimit: 4, projectPath: "work/project", replies: ["notification", "phonePush"],
+      ...repair.spec, dailyLimit: 4, projectPath: "work/project", replies: ["notification", "phonePush"], permissions: { mode: "yolo", allowedTools: [] },
     }, undefined);
     expect(view().showBots).toBe(true);
     await view().bots[0].copyWebhook();

@@ -18,7 +18,7 @@ import { lastSaid } from "@/phone/phoneChat";
 import { idleOrphans } from "@/lib/orphans";
 import { MessageQueue } from "@/lib/messageQueue";
 import { tileChatId } from "@/lib/tileChat";
-import { keepBotThreads } from "@/lib/botThread";
+import { followBots, keepBotThreads, withBotPermission } from "@/lib/botThread";
 import { TeamChannel } from "@/lib/teamChannel";
 import type { PhoneBridge } from "@/phone/bridge";
 import { useOwnerEvents } from "@/phone/useOwnerEvents";
@@ -172,6 +172,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     },
     locked: () => desk.current.locked,
     parent: (slug) => desk.current.sessions.find((s) => s.slug === slug)?.parent,
+    settings: withBotPermission,
   }), [store, queue, kept, team]);
   useEffect(() => {
     if (isTauriRuntime() && getCurrentWebview().label === "main") void resume.run().catch((e) => console.error("resume after restart/update", e));
@@ -196,6 +197,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     return () => window.clearInterval(timer);
   }, [store]);
   const qc = useQueryClient();
+  useEffect(() => followBots(store, qc), [store, qc]);
   const showSession = useCallback((ev: { slug: string }) => {
     try { sessionStorage.setItem("desk.focusSlug", ev.slug); } catch { /* ignore */ }
     void qc.refetchQueries({ queryKey: ["sessions"] });

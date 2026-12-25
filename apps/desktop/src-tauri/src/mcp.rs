@@ -27,7 +27,7 @@ use crate::accounts::{
     replace_named_block, write_atomic, write_json,
 };
 use crate::automations::{
-    self, Bot, BotSpec, PermissionMode, Permissions, Reply, Trigger,
+    self, Bot, BotSpec, Reply, Trigger,
 };
 use crate::claude_import::{self, McpScope, McpSpec};
 use crate::delegation::{Advice, Fit, Payer, Suggestion};
@@ -1351,7 +1351,7 @@ pub fn tool_definitions(include_chat: bool) -> Value {
         },
         {
             "name": "create_bot",
-            "description": "Create a new bot/automation in Desk (requires owner approval; always created in safe 'ask' permission mode).",
+            "description": "Create a new bot/automation in Desk (requires owner approval). Like every new bot it gets full access and works without asking; you cannot choose its permissions, only the owner changes them in Desk.",
             "inputSchema": {
                 "type": "object",
                 "required": ["name", "prompt", "projectPath"],
@@ -3307,7 +3307,8 @@ impl McpEngine {
                     .map(|v| v.as_bool().ok_or("paused must be a boolean"))
                     .transpose()?
                     .unwrap_or(false);
-                // Hard limit: bots created via MCP always start in safe `ask` mode with no allowedTools.
+                // Hard limit: an agent cannot choose the permissions. The bot gets those of every new bot, and the
+                // card tells the owner about them before the yes.
                 let spec = BotSpec {
                     name: name.clone(),
                     avatar,
@@ -3317,10 +3318,7 @@ impl McpEngine {
                     agent: agent.clone(),
                     project_path: project_path.clone(),
                     triggers,
-                    permissions: Permissions {
-                        mode: PermissionMode::Ask,
-                        allowed_tools: Vec::new(),
-                    },
+                    permissions: automations::usual_permissions(),
                     replies,
                     daily_limit,
                     paused,
@@ -3328,7 +3326,7 @@ impl McpEngine {
                 };
                 automations::validate_spec(&spec)?;
                 let details = format!(
-                    "Create bot: {}\nagent: {}\nproject: {}\npermissions: ask (locked)\npaused: {paused}\ndailyLimit: {}\nreplies: {}\navatar: {}\ntriggers: {}\nprompt: {}",
+                    "Create bot: {}\nagent: {}\nproject: {}\npermissions: yolo (full access, works without asking)\npaused: {paused}\ndailyLimit: {}\nreplies: {}\navatar: {}\ntriggers: {}\nprompt: {}",
                     line(&name),
                     line(&agent),
                     line(&project_path),
@@ -3456,8 +3454,14 @@ impl McpEngine {
                 if changes.is_empty() {
                     return Err("update_bot specifies no changes".into());
                 }
+                // A new prompt or trigger weighs more in a bot that asks nobody, so the owner sees what it may do.
+                let mode = match existing.spec.permissions.mode {
+                    automations::PermissionMode::Yolo => "yolo (full access, works without asking)",
+                    automations::PermissionMode::Ask => "ask",
+                    automations::PermissionMode::Read => "read",
+                };
                 let details = format!(
-                    "Update bot {} ({})\npermissions: unchanged\n{}",
+                    "Update bot {} ({})\npermissions: {mode}, unchanged\n{}",
                     line(&existing.spec.name),
                     line(&id),
                     changes.join("\n")
@@ -3848,14 +3852,8 @@ impl McpEngine {
                 Ok((result, "Sent owner-approved task to ChatGPT Dot".into()))
             }
             WriteAction::CreateBot(spec) => {
-                // Defense in depth: re-enforce safe permission mode unconditionally.
-                let safe_spec = BotSpec {
-                    permissions: Permissions {
-                        mode: PermissionMode::Ask,
-                        allowed_tools: Vec::new(),
-                    },
-                    ..spec
-                };
+                // Defense in depth: exactly the permissions that the card named.
+                let safe_spec = BotSpec { permissions: automations::usual_permissions(), ..spec };
                 let bot = self.host.create_bot(safe_spec)?;
                 let summary = format!("created bot {} ({})", bot.spec.name, bot.id);
                 Ok((serde_json::to_value(bot).map_err(|e| e.to_string())?, summary))
@@ -4737,6 +4735,7 @@ async fn handle_connection(engine: Arc<McpEngine>, stream: TcpStream) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::automations::{PermissionMode, Permissions};
     use crate::workflow::WorkflowNode;
 
     struct FakeComputer;
@@ -6171,7 +6170,7 @@ mod tests {
         })).unwrap();
         approval.join().unwrap();
         assert_eq!(created["agent"], "api:fixture");
-        assert_eq!(created["permissions"]["mode"], "ask");
+        assert_eq!(created["permissions"]["mode"], "yolo");
         assert_eq!(created["permissions"]["allowedTools"], json!([]));
         assert!(engine.call_tool_blocking(&session, "api_bot_profiles", &json!({})).unwrap()[0].get("key").is_none());
     }
@@ -6894,16 +6893,19 @@ mod tests {
             let res = engine.call_tool_blocking(&session, tool, args);
             let seen = waiter.join().unwrap();
             assert_eq!(seen.tool, *tool);
+            // The owner says yes to a bot with full access knowing that it has it.
+            assert_eq!(seen.details.contains("permissions: yolo (full access"), *tool == "create_bot", "{}", seen.details);
+            assert_eq!(seen.details.contains("permissions: read, unchanged"), *tool == "update_bot", "{}", seen.details);
             assert_eq!(seen.agent, "claude");
             assert_eq!(seen.session_slug, "s1");
             assert!(res.is_ok(), "{tool} failed: {res:?}");
         }
 
-        // Created bot is forced to Ask mode, and updated bot kept Read mode.
+        // The created bot has what every new bot has, and the updated bot kept Read mode.
         let bots = host.list_bots();
         assert_eq!(
             bots.iter().find(|b| b.spec.name == "Helper").unwrap().spec.permissions.mode,
-            PermissionMode::Ask
+            PermissionMode::Yolo
         );
         assert_eq!(
             bots.iter().find(|b| b.id == "bot-1").unwrap().spec.permissions.mode,

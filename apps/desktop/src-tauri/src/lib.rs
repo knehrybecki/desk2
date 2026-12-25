@@ -2068,10 +2068,10 @@ fn automations_list(a: State<automations::AppAutomations>) -> Result<Vec<BotList
 fn automations_create(
     a: State<automations::AppAutomations>,
     lock: State<lock::Lock>,
-    spec: automations::BotSpec,
+    spec: serde_json::Value,
 ) -> Result<automations::Bot, String> {
     lock.require_unlocked()?;
-    a.0.create(spec)
+    a.0.create(automations::new_spec(spec)?)
 }
 
 #[tauri::command]
@@ -3977,7 +3977,7 @@ pub fn run() {
                 }
             });
             agent_calls::setup(app.handle(), &support);
-            app.manage(automations::AppAutomations(automations::start(app.handle(), &support)));
+            app.manage(automations::AppAutomations(automations::start(app.handle(), &support, &saved)));
             let mcp_engine = mcp::McpEngine::new(
                 support.clone(),
                 Arc::new(DesktopMcpHost::new(app.handle().clone())),
@@ -5383,14 +5383,14 @@ mod automations_lock_tests {
             }],
             ..super::automations::BotSpec::default()
         };
-        let bot = super::automations_create(app.state(), app.state(), spec.clone()).unwrap();
+        let bot = super::automations_create(app.state(), app.state(), serde_json::to_value(&spec).unwrap()).unwrap();
         super::automations_save_memory(app.state(), app.state(), bot.id.clone(), "orig".into())
             .unwrap();
 
         app.state::<super::lock::Lock>().set_locked_for_test(true);
 
         assert!(locked_err(
-            super::automations_create(app.state(), app.state(), spec.clone()).unwrap_err()
+            super::automations_create(app.state(), app.state(), serde_json::to_value(&spec).unwrap()).unwrap_err()
         ));
         assert!(locked_err(
             super::automations_update(app.state(), app.state(), bot.id.clone(), spec).unwrap_err()

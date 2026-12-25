@@ -37,7 +37,12 @@ import {
   isNoActionRun,
   parseBotMemory,
   removeBotMemoryLine,
+  runDenied,
+  runHeader,
+  runReport,
 } from "@/lib/botMemory";
+import { RichMarkdown } from "@/components/chat/RichMarkdown";
+import { RunDenied } from "./RunCard";
 import type { Turn } from "@/lib/chatModel";
 import {
   AGENTS,
@@ -989,9 +994,14 @@ export function BotInspector({
               {runs.slice(0, 30).map((run) => {
                 const expanded = expandedRunId === run.id;
                 const noAction = run.status === "ok" && isNoActionRun(run.summary);
+                const denied = runDenied(run);
+                // The words of the bot, as in its conversation; the rest is the text of Desk or an error.
+                const words = denied ? denied.report : run.status === "ok" ? runReport(run.summary) : "";
                 const statusText =
                   run.status === "running"
                     ? tr("W trakcie")
+                    : denied
+                    ? tr("Brak uprawnień")
                     : run.status === "failed"
                       ? tr("Błąd")
                       : run.status === "skipped"
@@ -1022,17 +1032,26 @@ export function BotInspector({
                       {dur && <span className="muted mono" style={{ fontSize: 10}}>{dur}</span>}
                     </button>
 
+                    {denied && <RunDenied tools={denied.tools} fullAccess={bot.permissions?.mode === "yolo"} />}
+
                     {!expanded && run.summary && (
-                      <p className="bots-run-summary" style={{ marginTop: 4}}>
-                        {run.summary}
-                      </p>
+                      <div className="bots-run-summary" style={{ marginTop: 4}}>
+                        {words ? <RichMarkdown text={words} /> : run.summary}
+                      </div>
                     )}
 
                     {expanded && (
                       <div className="bots-run-body">
-                        <pre className="bots-run-full">
-                          {run.summary || tr("(Brak treści wyjścia)")}
-                        </pre>
+                        {words ? (
+                          <>
+                            {runHeader(run.summary) && <div className="muted caption" style={{ whiteSpace: "pre-wrap" }}>{runHeader(run.summary)}</div>}
+                            <div className="bots-run-full bots-run-words"><RichMarkdown text={words} /></div>
+                          </>
+                        ) : (
+                          <pre className="bots-run-full">
+                            {run.summary || tr("(Brak treści wyjścia)")}
+                          </pre>
+                        )}
                         <div className="bots-run-actions">
                           {run.summary && (
                             <>

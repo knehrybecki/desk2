@@ -56,6 +56,9 @@ describe("dedicated bot workspace", () => {
     view().newJob();
     expect(view().title).toBe("Nowy bot");
     expect(view().manual).toBe(true);
+    view().pickTemplate(input(""));
+    expect(view().draft.permissions.mode).toBe("yolo");
+    view().manualTrigger();
     view().typeName(input("Notes"));
     view().typePrompt(input("Summarize local notes"));
     await view().saveJob();
@@ -64,7 +67,7 @@ describe("dedicated bot workspace", () => {
     await view().chooseProject();
     expect(view().draft.project).toBe("/fixture/project");
     await view().saveJob();
-    expect(actions.save).toHaveBeenCalledWith(expect.objectContaining({ name: "Notes", projectPath: "/fixture/project", triggers: [{ kind: "manual" }], permissions: { mode: "ask", allowedTools: [] } }), undefined);
+    expect(actions.save).toHaveBeenCalledWith(expect.objectContaining({ name: "Notes", projectPath: "/fixture/project", triggers: [{ kind: "manual" }], permissions: { mode: "yolo", allowedTools: [] } }), undefined);
     expect(view().dialog).toBe(false);
     expect(view().showBots).toBe(true);
   });

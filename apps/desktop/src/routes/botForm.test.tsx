@@ -1,22 +1,23 @@
 // @vitest-environment happy-dom
-// The form of a bot: silence when there is nothing new, and Mistral Vibe as its agent.
+// The form of a bot: silence when there is nothing new, Mistral Vibe as its agent, and what a new bot may do.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { Bot } from "@desk2/protocol";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Bot, BotTemplate } from "@desk2/protocol";
 import { makeTr } from "@/i18n/tpl";
 import { api } from "@/lib/api";
+import { OPENBOT_QUICK_PRESETS } from "@/lib/botPresets";
 import { draftFromSpec, specFromDraft } from "./automationsModel";
 import { BotsView } from "./bots";
 
-const { env } = vi.hoisted(() => ({ env: { lang: "pl" as "pl" | "en" } }));
+const { env } = vi.hoisted(() => ({ env: { lang: "pl" as "pl" | "en", permDefault: "ask" } }));
 vi.mock("@/dc/useTr", () => ({ useTr: () => makeTr(env.lang) }));
 vi.mock("@/components/ui/toast", () => ({ useToast: () => vi.fn() }));
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn() }));
 vi.mock("@/state/deskContext", () => {
   const agents = ["claude", "mistral-vibe"].map((id) => ({ id, name: id, command: id, installed: true }));
-  const desk = { projects: [], layout: { permDefault: "ask", muted: [] }, home: "/fixture", agents, accounts: [], locked: false, paletteOpen: false, runOpen: false, newProjectOpen: false };
+  const desk = { projects: [], layout: { get permDefault() { return env.permDefault; }, muted: [] }, home: "/fixture", agents, accounts: [], locked: false, paletteOpen: false, runOpen: false, newProjectOpen: false };
   return { useDesk: () => desk };
 });
 vi.mock("@/state/chats", () => {
@@ -45,9 +46,12 @@ const click = async (el: HTMLElement) => {
   await act(async () => el.click());
   await settle();
 };
-const openForm = async (edit: string) => {
+const render = async () => {
   await act(async () => root.render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><BotsView /></QueryClientProvider>));
   await settle();
+};
+const openForm = async (edit: string) => {
+  await render();
   await click(host.querySelector<HTMLElement>(`button[aria-label="${edit}"]`)!);
 };
 const box = (text: string) => {
@@ -60,6 +64,7 @@ const save = () => click([...host.querySelectorAll<HTMLElement>("button.btn-prim
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   env.lang = "pl";
+  env.permDefault = "ask";
   vi.spyOn(api, "automationsList").mockResolvedValue([news]);
   update = vi.spyOn(api, "automationsUpdate").mockResolvedValue(undefined as never) as never;
   host = document.body.appendChild(document.createElement("div"));
@@ -96,4 +101,77 @@ it("gives a bot to Mistral Vibe", async () => {
   });
   await save();
   expect(update).toHaveBeenCalledWith("bot-1", expect.objectContaining({ agent: "mistral-vibe", model: "", effort: "" }));
+});
+
+describe("what a new bot may do", () => {
+  // A template of an older Desk, from before every new bot got full access.
+  const reading: BotTemplate = { id: "digest", description: "", spec: { ...news, name: "Digest", permissions: { mode: "read", allowedTools: [] } } };
+  let create: ReturnType<typeof vi.fn>;
+  const access = () => host.querySelector<HTMLSelectElement>('select[aria-label="Uprawnienia"]')!;
+  const choose = (mode: string) => act(async () => {
+    access().value = mode;
+    access().dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  const button = (text: string) => [...host.querySelectorAll<HTMLElement>("button")].find((b) => b.textContent?.trim().startsWith(text))!;
+  const template = async (name: string) => {
+    await click(button("Szablony"));
+    await click([...host.querySelectorAll<HTMLElement>(".nb-tpl-chip")].find((b) => b.textContent?.trim() === name)!);
+  };
+  const typeName = (name: string) => act(async () => {
+    const field = host.querySelector<HTMLInputElement>("input.nb-name")!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, name);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const open = async () => {
+    await render();
+    await click(host.querySelector<HTMLElement>(".bots-add-btn")!);
+  };
+  const created = async () => {
+    await click(button("Utwórz"));
+    return (create.mock.lastCall![0] as Bot).permissions;
+  };
+
+  beforeEach(() => {
+    create = vi.spyOn(api, "automationsCreate").mockResolvedValue(undefined as never) as never;
+    vi.spyOn(api, "automationsTemplates").mockResolvedValue([reading]);
+  });
+
+  it("is everything in an empty form", async () => {
+    await open();
+    expect(access().value).toBe("yolo");
+    await typeName("Helper");
+    expect(await created()).toEqual({ mode: "yolo", allowedTools: [] });
+  });
+
+  it.each([...OPENBOT_QUICK_PRESETS.map((p) => p.name), "Digest"])("is everything from the template %s", async (name) => {
+    await open();
+    await template(name);
+    expect(await created()).toEqual({ mode: "yolo", allowedTools: [] });
+  });
+
+  it.each(["read", "ask"])("stays at %s once the person chose it, also after a template", async (mode) => {
+    await open();
+    await choose(mode);
+    await template(OPENBOT_QUICK_PRESETS[0].name);
+    expect(await created()).toEqual({ mode, allowedTools: [] });
+  });
+
+  it("does not change with a template in the form of a saved bot", async () => {
+    vi.mocked(api.automationsList).mockResolvedValue([{ ...news, permissions: { mode: "ask", allowedTools: [] } }]);
+    await openForm("Edytuj bota");
+    await template(OPENBOT_QUICK_PRESETS[0].name);
+    await save();
+    expect(update).toHaveBeenLastCalledWith("bot-1", expect.objectContaining({ permissions: { mode: "ask", allowedTools: [] } }));
+  });
+
+  it("does not change by itself for a saved bot when Desk starts", async () => {
+    vi.stubGlobal("__TAURI_INTERNALS__", { invoke: () => Promise.reject(new Error("fixture")), transformCallback: () => 0 });
+    vi.spyOn(api, "onAutomationsRun").mockResolvedValue(() => {});
+    vi.spyOn(api, "onAutomationsChanged").mockResolvedValue(() => {});
+    env.permDefault = "yolo";
+    localStorage.clear();
+    vi.mocked(api.automationsList).mockResolvedValue([{ ...news, permissions: { mode: "ask", allowedTools: [] } }]);
+    await render();
+    expect(update).not.toHaveBeenCalled();
+  });
 });

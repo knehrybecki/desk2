@@ -145,6 +145,8 @@ export class UpdateResume {
     locked: () => boolean;
     /** The session that opened this one. */
     parent: (slug: string) => string | null | undefined;
+    /** The settings to go on with, when something else decides about some of them. */
+    settings?: (meta: ThreadMeta) => Promise<ThreadMeta>;
     sleep?: (ms: number) => Promise<void>;
   }) {}
 
@@ -212,11 +214,12 @@ export class UpdateResume {
     if (slug && !(await this.until(isOpen))) return (await this.unlockedDo(() => backend.claim(chatId))) && REASON.closed;
     const item = await this.unlockedDo(() => backend.claim(chatId));
     if (!item) return null;
+    const meta = item.meta && (await this.desk.settings?.({ ...item.meta, id: chatId }) ?? item.meta);
     // The owner was quicker: the conversation goes on with their message.
     const now = store.get(chatId);
     if (now?.meta.started || now?.chat.busy) return null;
-    if (item.meta) {
-      store.seed({ ...item.meta, id: chatId, started: false, mirror: false, mcpChanging: false }, { ...reopened(chatId, item.turns ?? []), usage: item.usage ?? null, sessionId: item.sessionId });
+    if (meta) {
+      store.seed({ ...meta, id: chatId, started: false, mirror: false, mcpChanging: false }, { ...reopened(chatId, item.turns ?? []), usage: item.usage ?? null, sessionId: item.sessionId });
     } else if (!kept.open(chatId)) return REASON.unknown;
     if (item.reply) team.goOn(chatId, item.reply);
     const children = told.filter((t) => slug && parent(slugOf(t.chatId) ?? "") === slug)

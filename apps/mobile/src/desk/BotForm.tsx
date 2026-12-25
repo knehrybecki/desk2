@@ -30,6 +30,9 @@ export function withAgent(form: PhoneBotForm, agent: string): PhoneBotForm {
   return agent === form.agent ? form : { ...form, agent, model: '', effort: '', accountId: '', fallback: form.fallback === agent ? '' : form.fallback };
 }
 
+/** A template, or an empty form again. What the bot may do stays: a new one has full access, and only the person takes it away. */
+export const refill = (form: PhoneBotForm, next: PhoneBotForm): PhoneBotForm => ({ ...next, permission: form.permission });
+
 /** What each field shows and what can be chosen in it. */
 export function botFields(form: PhoneBotForm, choices: PhoneBotChoices | null, w: Words) {
   const agent = choices?.agents.find((a) => a.id === form.agent);
@@ -174,8 +177,8 @@ export function BotFormSheet({ w, id, start, act, explain, onSaved, onClose }: {
     <View style={{ gap: 14 }}>
       {!id && choices?.templates?.length ? (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} accessibilityRole="radiogroup" accessibilityLabel={w.templates} style={{ marginHorizontal: -16 }} contentContainerStyle={{ gap: 4, paddingHorizontal: 16 }}>
-          <Choice label={w.fromScratch} on={!template} onPress={() => { setTemplate(''); setForm(withAgent(start, form.agent)); }} />
-          {choices.templates.map((x) => <Choice key={x.form.name} label={x.form.name} say={`${x.form.name}, ${x.note}`} on={template === x.form.name} onPress={() => { setTemplate(x.form.name); setForm(x.form); }} />)}
+          <Choice label={w.fromScratch} on={!template} onPress={() => { setTemplate(''); setForm(refill(form, withAgent(start, form.agent))); }} />
+          {choices.templates.map((x) => <Choice key={x.form.name} label={x.form.name} say={`${x.form.name}, ${x.note}`} on={template === x.form.name} onPress={() => { setTemplate(x.form.name); setForm(refill(form, x.form)); }} />)}
         </ScrollView>
       ) : null}
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>

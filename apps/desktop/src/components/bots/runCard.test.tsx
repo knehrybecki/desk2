@@ -13,7 +13,9 @@ let root: Root;
 const onRun = vi.fn();
 const now = new Date(2026, 11, 24, 10, 0).getTime();
 const run = (over: Partial<BotRun>): BotRun => ({ id: "run-1", botId: "bot-1", trigger: "schedule", startedMs: now - 3_600_000, endedMs: now, status: "ok", summary: "", ...over });
-const show = (over: Partial<BotRun>, busy = false) => act(async () => root.render(<RunCard run={run(over)} now={now} busy={busy} onRun={onRun} />));
+const onEdit = vi.fn();
+const show = (over: Partial<BotRun>, busy = false, fullAccess = true) =>
+  act(async () => root.render(<RunCard run={run(over)} now={now} busy={busy} onRun={onRun} fullAccess={fullAccess} onEdit={onEdit} />));
 const button = (text: string) => [...host.querySelectorAll("button")].find((b) => b.textContent === text)!;
 
 beforeEach(() => {
@@ -52,6 +54,40 @@ describe("a run in the conversation of a bot", () => {
     expect(host.textContent).toContain("Miało ruszyć: Dziś 07:30. Mac wtedy spał.");
     await show({ trigger: "catch-up", summary: "ok", late: { dueMs, asleep: false } });
     expect(host.textContent).toContain("Desk był wtedy wyłączony.");
+  });
+
+  it("says which permissions were missing and where to give them, and is not green", async () => {
+    const summary = "claude / opus / low: Wybór ręczny\nTokeny: 5\nBrak uprawnień: przeglądarka, WebSearch\nNie mogłem **sprawdzić** strony.";
+    await show({ status: "failed", summary }, false, false);
+    const pill = host.querySelector<HTMLElement>(".bots-run-pill")!;
+    expect([pill.textContent, pill.dataset.status]).toEqual(["Brak uprawnień", "failed"]);
+    expect(host.textContent).toContain("Zabrakło uprawnień: przeglądarka, WebSearch.");
+    expect(host.textContent).toContain("Edytuj bota → Uprawnienia → Pełny dostęp");
+    expect(host.querySelector("strong")?.textContent).toBe("sprawdzić");
+    expect(host.textContent).not.toContain("Tokeny");
+    await act(async () => button("Edytuj bota").click());
+    expect(onEdit).toHaveBeenCalledOnce();
+    // With full access there is nothing to choose.
+    await show({ status: "failed", summary });
+    expect(button("Edytuj bota")).toBeUndefined();
+    expect(host.textContent).toContain("Ten bot ma już pełny dostęp");
+  });
+
+  it("does not take the words of a bot for a refusal of its tools", async () => {
+    await show({ summary: "claude / opus / low: Wybór ręczny\nTokeny: 5\nBrak uprawnień: to tylko zdanie z raportu." });
+    expect(host.querySelector(".bots-run-pill")!.textContent).toBe("OK");
+    expect(host.textContent).toContain("Brak uprawnień: to tylko zdanie z raportu.");
+  });
+
+  it("shows the report formatted as in the conversation, folded or not, and an error as it is", async () => {
+    const long = Array.from({ length: 12 }, (_, i) => `- **punkt ${i}** w \`pliku\``).join("\n");
+    await show({ summary: long });
+    expect(host.querySelector(".bots-run-summary strong")?.textContent).toBe("punkt 0");
+    await act(async () => button("Pokaż całość").click());
+    expect(host.querySelectorAll("li")).toHaveLength(12);
+    expect(host.textContent).not.toMatch(/\*\*|`/);
+    await show({ status: "failed", summary: "exit 1: **boom**" });
+    expect(host.textContent).toContain("exit 1: **boom**");
   });
 
   it("folds a long report until it is asked for", async () => {

@@ -8,7 +8,7 @@ vi.mock('./BotFace', () => ({}));
 vi.mock('./Sheets', () => ({}));
 vi.mock('../theme', () => ({ FONTS: {} }));
 
-import { NEW_BOT, botFields, withAgent } from './BotForm';
+import { NEW_BOT, botFields, refill, withAgent } from './BotForm';
 import { words } from './words';
 
 const w = words('pl');
@@ -34,6 +34,18 @@ describe('the form of a bot', () => {
     expect(withAgent(form, 'claude')).toBe(form);
     const { model } = botFields(form, choices, w);
     expect(model.options.map((o) => [o.name, o.on, o.next.effort])).toEqual([[w.byItself, false, ''], ['Opus', true, 'high'], ['Haiku', false, '']]);
+  });
+
+  it('starts with full access, and a template does not change what the person chose', () => {
+    expect(NEW_BOT.permission).toBe('yolo');
+    // An older Desk still sends some templates as read-only.
+    const template: PhoneBotForm = { ...form, name: 'Przegląd', permission: 'read' };
+    expect(refill(NEW_BOT, template)).toEqual({ ...template, permission: 'yolo' });
+    for (const permission of ['ask', 'read'] as const) {
+      const chosen = refill({ ...NEW_BOT, permission }, { ...template, permission: 'yolo' });
+      expect(chosen.permission).toBe(permission);
+      expect(refill(chosen, NEW_BOT)).toEqual({ ...NEW_BOT, permission });
+    }
   });
 
   it('closes the fields that mean nothing for this agent', () => {

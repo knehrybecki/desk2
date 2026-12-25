@@ -190,6 +190,8 @@ pub struct Attempt {
     pub tokens: u64,
     pub estimated: bool,
     pub error: Option<String>,
+    /// Tools that the agent wanted and nobody was there to allow.
+    pub denied: Vec<String>,
 }
 
 /// Bounded, auditable fallback. Caller always passes the original permissions to each attempt.
@@ -404,7 +406,12 @@ pub fn execute_with_progress(support: &Path, req: &crate::automations::RunReques
             }
             return Err(format!("{}\n{error}{warning}", reasons.join("\n")));
         }
-        return Ok(format!("{}\nTokeny: {}{accounting}{warning}\n{}", reasons.join("\n"), out.tokens, out.text));
+        let head = format!("{}\nTokeny: {}{accounting}{warning}", reasons.join("\n"), out.tokens);
+        // The agent ends such a run well, with a report of what it could not do.
+        if !out.denied.is_empty() {
+            return Err(format!("{head}\n{}{}\n{}", crate::automations::DENIED, crate::automations::denied_names(&out.denied), out.text));
+        }
+        return Ok(format!("{head}\n{}", out.text));
     }
     Err("Auto: wyczerpano listę dostępnych kont. Nie rozpoczęto kolejnej próby.".into())
 }
@@ -459,6 +466,16 @@ mod tests {
         assert_eq!(calls, ["claude", "codex"]);
         assert!(answer.contains("done") && answer.contains("80%"));
         assert!(execute_with(dir.path(), &req, &av, |_, _| panic!("must not launch")).is_err());
+    }
+    #[test]
+    fn a_run_without_the_permissions_it_needed_did_not_go_well() {
+        let dir = tempfile::tempdir().unwrap();
+        let spec = crate::automations::BotSpec { agent: "claude".into(), ..Default::default() };
+        let req = crate::automations::RunRequest { bot: crate::automations::Bot { id: "denied".into(), created_ms: 0, spec }, memory: String::new(), trigger: "manual".into(), event_data: None };
+        let summary = execute_with(dir.path(), &req, &Availability::default(), |_, _| Attempt {
+            tokens: 5, text: "I could not search.".into(), denied: vec!["Zoom".into(), "mcp__desk__Zoom".into(), "Pan".into()], ..Default::default()
+        }).unwrap_err();
+        assert!(summary.ends_with("\nTokeny: 5\nBrak uprawnień: Zoom, Pan\nI could not search."), "{summary}");
     }
     #[test]
     fn status_ports_are_real_unique_readings() {

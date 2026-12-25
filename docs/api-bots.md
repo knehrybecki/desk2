@@ -49,7 +49,7 @@ Domyślnie 10 zgłoszeń dziennie według czasu lokalnego; maksimum 20 oczekują
 
 MCP:
 - api_bot_profiles: tylko metadane aktywnych profili.
-- create_bot / update_bot: pole agent może wskazywać aktywny profil api:<id>; zwykła zgoda i blokady uprawnień pozostają.
+- create_bot / update_bot: pole agent może wskazywać aktywny profil api:<id>; zwykła zgoda i blokady uprawnień pozostają. Nowy bot ma pełny dostęp jak każdy bot w Desku, karta zgody to mówi, a agent nie może tego ani wybrać, ani zmienić.
 - ask_web_chat: zapis wymagający zgody; provider=chatgpt|gemini|grok, prompt.
 - web_chat_result: odczyt własnego id; status pending/opened/completed/cancelled. Pending nie jest odpowiedzią modelu.
 

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ChatEvent } from "@desk2/protocol";
-import { ChatStore, type ChatBackend } from "./chatStore";
+import { ChatStore, type ChatBackend, type ThreadMeta } from "./chatStore";
 import { KeptChats } from "./keptChats";
 import { MessageQueue } from "./messageQueue";
 import type { TeamChannel } from "./teamChannel";
@@ -40,7 +40,7 @@ type Desk = ReturnType<typeof desk>;
 const planned = (d: Desk, more: object = {}): ResumePlan => JSON.parse(JSON.stringify({ version: "2.0.9", ...planOf({ store: d.store, queue: d.queue, ...more }) }));
 
 /** The next start of Desk with this plan, as the core keeps it. */
-function next(plan: ResumePlan | null, { locked = () => false, sessions, parents = {}, resolveAuto }: { locked?: () => boolean; sessions?: () => string[]; parents?: Record<string, string>; resolveAuto?: ChatBackend["resolveAuto"] } = {}) {
+function next(plan: ResumePlan | null, { locked = () => false, sessions, parents = {}, resolveAuto, settings }: { locked?: () => boolean; sessions?: () => string[]; parents?: Record<string, string>; resolveAuto?: ChatBackend["resolveAuto"]; settings?: (meta: ThreadMeta) => Promise<ThreadMeta> } = {}) {
   const d = desk(resolveAuto);
   const items = [...plan?.items ?? []];
   const slugs = items.map((i) => i.chatId.replace("seschat:", ""));
@@ -59,7 +59,7 @@ function next(plan: ResumePlan | null, { locked = () => false, sessions, parents
   const order: string[] = [];
   d.b.start.mockImplementation(async (id: string) => void order.push(id));
   const resume = new UpdateResume({
-    store: d.store, queue: d.queue, kept: d.kept, team, backend, locked, parent: (slug) => parents[slug],
+    store: d.store, queue: d.queue, kept: d.kept, team, backend, locked, settings, parent: (slug) => parents[slug],
     sleep: async (ms) => { waits.push(ms); order.push(`wait ${ms}`); await flush(); },
   });
   return { ...d, resume, backend, team, waits, order };
@@ -94,6 +94,15 @@ describe("an update of Desk", () => {
     await flush();
     expect(sent(d).at(-1)).toBe("Potem to");
     expect(d.queue.list("seschat:a").map((m) => m.text)).toEqual(["Kiedyś"]);
+  });
+
+  it("starts a bot with what it may do now, not with what it had before the update", async () => {
+    const old = desk();
+    old.store.create({ id: "bot:b1", title: "Bot", cwd: "/bot", projectPath: null, projectName: "", perm: "ask" });
+    await old.works("bot:b1");
+    const d = next(planned(old), { settings: async (meta) => ({ ...meta, perm: "yolo" }) });
+    await d.resume.run();
+    expect(d.b.start.mock.calls.map((c) => c[5])).toEqual(["yolo"]);
   });
 
   it("keeps the model that Auto chose", async () => {
