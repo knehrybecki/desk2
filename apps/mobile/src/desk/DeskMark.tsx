@@ -27,8 +27,9 @@ export function DeskMark({ size = 44, tileSize = 72, dimmed }: { size?: number; 
       <View pointerEvents="none" style={{ position: 'absolute', width: halo, height: halo }}>
         <Svg width={halo} height={halo} viewBox="0 0 100 100">
           <Defs>
-            <RadialGradient id="deskMarkHalo" cx="50%" cy="50%" rx="50%" ry="50%">
+            <RadialGradient id="deskMarkHalo" cx="50%" cy="50%" rx="44%" ry="44%">
               <Stop offset="0%" stopColor={light ? '#3E5C9A' : '#8EA3C4'} stopOpacity={light ? 0.14 : 0.24} />
+              <Stop offset="55%" stopColor={light ? '#3E5C9A' : '#8EA3C4'} stopOpacity={light ? 0.05 : 0.08} />
               <Stop offset="100%" stopColor={light ? '#3E5C9A' : '#8EA3C4'} stopOpacity={0} />
             </RadialGradient>
           </Defs>

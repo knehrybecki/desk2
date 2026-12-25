@@ -26,7 +26,7 @@ vi.mock('../i18n', async () => {
 vi.mock('./CallGlow', () => env.names('CallAura', 'DockAura', 'DeskLightBars'));
 vi.mock('./DeskMark', () => env.names('DeskMark'));
 vi.mock('./Markdown', () => env.names('Markdown'));
-vi.mock('./ui', () => ({ C: {}, ICON: {}, STRONG: {}, MEDIUM: {}, themed: (make: () => unknown) => make(), ...env.names('AgentIcon', 'Icon', 'Keyboard', 'Page', 'Spinner') }));
+vi.mock('./ui', () => ({ C: {}, ICON: {}, STRONG: {}, MEDIUM: {}, themed: (make: () => unknown) => make(), ...env.names('AgentIcon', 'Icon', 'Keyboard', 'Spinner') }));
 
 import { CallScreen } from './CallScreen';
 import { words } from './words';

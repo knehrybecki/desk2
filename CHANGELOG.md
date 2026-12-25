@@ -6,7 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Changed
-- Phone: "Talk to Desk" has a calmer Desk-native full-screen look in both dark and light themes — Desk's rounded-square mark tile and a two-tone greeting (with the owner's first name when available) on start that gives way to the transcript after the first words, one chat-family bottom dock (`p1`, nested 28→20 corners) holding typing, microphone and end, Desk's own 11 vertical voice-light bars and steel-blue aura reacting to speech above the dock, an explicit status word (with "Stop" while speaking), and the same calm style for incoming calls from agents and bots. Light animations run only on the native driver and stop in the background, when muted or typing, and with reduced motion.
+- Phone: "Talk to Desk" has a calmer full-screen look in dark and light themes — Desk's mark and a greeting (with your first name when known) give way to the conversation once you speak, one bottom bar holds typing, microphone and end, and vertical light bars above it react to your voice. Incoming calls from agents and bots share the same calm style. The light stops moving in the background, when muted or typing, and with reduced motion.
 
 ### Added
 - The morning after "Done for today": when the silence ends, or when you press "I'm back", Start becomes one page of the night. The title says how many things wait and about how long they take, and the counts under it lead to each part. The page stays for six hours from when you first use Desk, survives a restart, and a new silence ends it. After a night without work it says so.

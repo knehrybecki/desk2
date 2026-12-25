@@ -17,7 +17,7 @@ export type GlowMode =
 
 type OnLevel = (listener: (level: number) => void) => () => void;
 
-/** Eleven symmetric vertical acoustic bar weights echoing Desk's `CallBars` and modular mark. */
+/** Eleven symmetric vertical acoustic bar weights echoing Desk's modular mark. */
 const BAR_WEIGHTS = [0.22, 0.42, 0.62, 0.82, 0.94, 1.0, 0.94, 0.82, 0.62, 0.42, 0.22];
 
 /** Tracks whether the app is in the foreground so glow animations never run in the background. */
@@ -140,10 +140,11 @@ export function CallAura({ mode, onLevel }: { mode: GlowMode; onLevel?: OnLevel 
     >
       <Svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none">
         <Defs>
-          <RadialGradient id="deskAuraGrad" cx="50%" cy="90%" rx="70%" ry="64%">
+          <RadialGradient id="deskAuraGrad" cx="50%" cy="100%" rx="44%" ry="88%">
             <Stop offset="0%" stopColor={p.aura1} stopOpacity={p.auraOp} />
-            <Stop offset="38%" stopColor={p.aura2} stopOpacity={p.auraOp * 0.62} />
-            <Stop offset="66%" stopColor={p.deep} stopOpacity={p.auraOp * 0.34} />
+            <Stop offset="32%" stopColor={p.aura2} stopOpacity={p.auraOp * 0.62} />
+            <Stop offset="62%" stopColor={p.deep} stopOpacity={p.auraOp * 0.28} />
+            <Stop offset="86%" stopColor={p.deep} stopOpacity={p.auraOp * 0.06} />
             <Stop offset="100%" stopColor={p.deep} stopOpacity={0} />
           </RadialGradient>
         </Defs>
@@ -186,10 +187,12 @@ export function DockAura({ mode, onLevel }: { mode: GlowMode; onLevel?: OnLevel 
     >
       <Svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none">
         <Defs>
-          <RadialGradient id="dockAuraGrad" cx="50%" cy="62%" rx="54%" ry="50%">
-            <Stop offset="0%" stopColor={p.mid} stopOpacity={light ? 0.36 : 0.64} />
-            <Stop offset="44%" stopColor={p.deep} stopOpacity={light ? 0.18 : 0.38} />
-            <Stop offset="80%" stopColor={p.deep} stopOpacity={0} />
+          <RadialGradient id="dockAuraGrad" cx="50%" cy="52%" rx="42%" ry="42%">
+            <Stop offset="0%" stopColor={p.mid} stopOpacity={light ? 0.34 : 0.62} />
+            <Stop offset="36%" stopColor={p.deep} stopOpacity={light ? 0.16 : 0.34} />
+            <Stop offset="68%" stopColor={p.deep} stopOpacity={light ? 0.05 : 0.12} />
+            <Stop offset="90%" stopColor={p.deep} stopOpacity={0} />
+            <Stop offset="100%" stopColor={p.deep} stopOpacity={0} />
           </RadialGradient>
         </Defs>
         <Rect x={0} y={0} width={100} height={100} fill="url(#dockAuraGrad)" />
@@ -278,12 +281,14 @@ export function DeskLightBars({ mode, onLevel, compact }: { mode: GlowMode; onLe
       importantForAccessibility="no-hide-descendants"
       style={[s.barsStage, { height: stageHeight }]}
     >
-      <View renderToHardwareTextureAndroid shouldRasterizeIOS style={[s.barsBackGlow, { height: stageHeight + 16 }]}>
+      <View renderToHardwareTextureAndroid shouldRasterizeIOS style={s.barsBackGlow}>
         <Svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none">
           <Defs>
-            <RadialGradient id="barsBackGrad" cx="50%" cy="82%" rx="44%" ry="72%">
-              <Stop offset="0%" stopColor={p.mid} stopOpacity={muted ? 0.16 : light ? 0.42 : 0.72} />
-              <Stop offset="55%" stopColor={p.deep} stopOpacity={muted ? 0.04 : light ? 0.16 : 0.32} />
+            <RadialGradient id="barsBackGrad" cx="50%" cy="50%" rx="40%" ry="42%">
+              <Stop offset="0%" stopColor={p.mid} stopOpacity={muted ? 0.16 : light ? 0.38 : 0.68} />
+              <Stop offset="36%" stopColor={p.deep} stopOpacity={muted ? 0.06 : light ? 0.16 : 0.32} />
+              <Stop offset="70%" stopColor={p.deep} stopOpacity={muted ? 0.01 : light ? 0.04 : 0.08} />
+              <Stop offset="92%" stopColor={p.deep} stopOpacity={0} />
               <Stop offset="100%" stopColor={p.deep} stopOpacity={0} />
             </RadialGradient>
           </Defs>
@@ -342,10 +347,10 @@ export function DeskLightBars({ mode, onLevel, compact }: { mode: GlowMode; onLe
 }
 
 const s = StyleSheet.create({
-  aura: { position: 'absolute', left: -56, right: -56, bottom: -20, height: 390 },
-  auraTall: { height: 450 },
-  dockAura: { position: 'absolute', left: -24, right: -24, top: 2, bottom: -32 },
+  aura: { position: 'absolute', left: -80, right: -80, bottom: 0, height: 480 },
+  auraTall: { height: 540 },
+  dockAura: { position: 'absolute', left: -64, right: -64, top: -64, bottom: -88 },
   barsStage: { position: 'relative', alignItems: 'center', justifyContent: 'flex-end', paddingHorizontal: 16 },
-  barsBackGlow: { position: 'absolute', left: -24, right: -24, bottom: -10 },
+  barsBackGlow: { position: 'absolute', left: -64, right: -64, top: -48, bottom: -56 },
   barsRow: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'center', gap: 8 },
 });

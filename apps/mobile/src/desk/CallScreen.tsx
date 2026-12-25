@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, type StyleProp, type ViewStyle } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { formatString, useI18n } from '../i18n';
 import { FONTS, useTheme } from '../theme';
 import { callsBack, type PendingRing } from '../callLogic';
@@ -9,7 +10,7 @@ import { Act, CopyAct, Fade, Kard, NARROW, NUMBERS, Pair, Txt } from './chatKit'
 import { DeskMark } from './DeskMark';
 import { agentName, folderName, lasted } from './logic';
 import { Markdown } from './Markdown';
-import { AgentIcon, C, Icon, ICON, Keyboard, Page, Spinner, themed } from './ui';
+import { AgentIcon, C, Icon, ICON, Keyboard, Spinner, themed } from './ui';
 import type { Words } from './words';
 
 /**
@@ -150,13 +151,22 @@ function Head({ meta, title, note, right }: { meta?: string; title?: string; not
 
 function Screen({ glow, onLevel, children }: { glow: GlowMode; onLevel?: Call['onLevel']; children: ReactNode }) {
   const { vbg } = useVoiceColors();
+  const insets = useSafeAreaInsets();
   return (
-    <Page bottom color={vbg} edge={vbg}>
-      <View style={{ flex: 1, overflow: 'hidden' }}>
-        <CallAura mode={glow} onLevel={onLevel} />
-        <View style={{ flex: 1 }}>{children}</View>
+    <View style={{ flex: 1, backgroundColor: vbg, overflow: 'hidden' }}>
+      <CallAura mode={glow} onLevel={onLevel} />
+      <View
+        style={{
+          flex: 1,
+          paddingTop: insets.top,
+          paddingBottom: insets.bottom,
+          paddingLeft: insets.left,
+          paddingRight: insets.right,
+        }}
+      >
+        {children}
       </View>
-    </Page>
+    </View>
   );
 }
 
