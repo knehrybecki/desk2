@@ -5,6 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [2.0.14] - 2026-12-26
+
 ### Changed
 - Phone: "Talk to Desk" has a calmer full-screen look in dark and light themes — Desk's mark and a greeting (with your first name when known) give way to the conversation once you speak, one bottom bar holds typing, microphone and end, and vertical light bars above it react to your voice. Incoming calls from agents and bots share the same calm style. The light stops moving in the background, when muted or typing, and with reduced motion.
 
