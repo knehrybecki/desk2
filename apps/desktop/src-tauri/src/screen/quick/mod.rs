@@ -223,6 +223,36 @@ mod desk {
         Ok(keep(epoch, &Intent::Nth, plan, Some(front)))
     }
 
+    /// More lines than this and the list would cost as much as the picture.
+    const LISTED: usize = 160;
+    /// The list only saves time, so it is not waited for as long as a command is. A usual window takes 0.05–0.6 s.
+    const LOOK: Duration = Duration::from_millis(800);
+    /// For this long an application whose window could not be read to the end gets the picture at once.
+    const UNREAD: Duration = Duration::from_secs(30);
+    static TOO_MUCH: Mutex<Option<(String, Instant)>> = Mutex::new(None);
+
+    /// The front window as a list, for an agent that gets no picture: `{ app, window, complete, items }`; null when
+    /// there is nothing to read it from, or reading it has just taken too long.
+    pub fn look(app: &AppHandle) -> Result<Json, String> {
+        let epoch = begin_unlocked(app)?;
+        crate::computer::require_not_paused(app)?;
+        input::require_access()?;
+        let Some((front, _)) = front() else { return Ok(Json::Null) };
+        let unread = TOO_MUCH.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+        if unread.is_some_and(|(name, at)| name == front.name && at.elapsed() < UNREAD) {
+            return Ok(Json::Null);
+        }
+        let tree = front.read_within(LOOK);
+        if !tree.view.complete {
+            *TOO_MUCH.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((front.name.clone(), Instant::now()));
+        }
+        let window = judge::front_window(&tree.view);
+        let Some(title) = tree.view.windows.get(window).map(|w| w.title.clone()) else { return Ok(Json::Null) };
+        let (items, all) = judge::listed(&tree.view, window, LISTED);
+        app.state::<crate::lock::Lock>().still_unlocked(epoch)?;
+        Ok(json!({ "app": front.name, "window": title, "complete": tree.view.complete && all, "items": items }))
+    }
+
     /// What the menu bar and the Dock leave free of the screen with the keyboard.
     fn free_area(app: &AppHandle) -> Result<Rect, String> {
         on_main(app, |main| {
@@ -290,6 +320,48 @@ mod desk {
     }
 }
 
+#[cfg(all(test, target_os = "macos"))]
+mod trial {
+    use super::{judge::Intent, run, volume::Sound};
+    use std::time::Instant;
+
+    struct Silent;
+    impl run::Speaker for Silent {
+        fn now(&self) -> Option<Sound> {
+            None
+        }
+        fn set(&self, _: Sound) -> bool {
+            false
+        }
+    }
+
+    /// `DESK_TRIAL_PID=123 DESK_TRIAL_PRESS=Archiwizuj cargo test quick::trial -- --ignored --nocapture`,
+    /// against a window of a test program: it presses the named control there.
+    #[test]
+    #[ignore = "a trial by hand: reads and presses a window of the program given by its pid"]
+    fn times_of_reading_and_pressing() {
+        let pid: i32 = std::env::var("DESK_TRIAL_PID").expect("DESK_TRIAL_PID").parse().expect("a pid");
+        let app = run::App::of(pid, "Okno testowe".into()).expect("a program that answers");
+        for _ in 0..7 {
+            let started = Instant::now();
+            let tree = app.read();
+            eprintln!("read {} ms, things {}, complete {}", started.elapsed().as_millis(), tree.view.things.len(), tree.view.complete);
+        }
+        let Ok(name) = std::env::var("DESK_TRIAL_PRESS") else { return };
+        for _ in 0..5 {
+            let intent = Intent::Click { name: name.clone() };
+            let started = Instant::now();
+            let found = run::find(Some(&app), &intent, &Silent);
+            let planned = started.elapsed().as_millis();
+            let Some(run::Found::Plan(plan)) = found else { panic!("{name}: no plan") };
+            let mut ask = None;
+            let started = Instant::now();
+            let (report, _) = run::run(*plan, Some(&app), &Silent, &|| Ok(()), &mut ask).expect("run");
+            eprintln!("find {planned} ms, run {} ms, {:?} {}", started.elapsed().as_millis(), report.state, report.text);
+        }
+    }
+}
+
 /// Whether a step of an agent has to be asked about in every mode: `{ kind, label }` or null.
 #[tauri::command]
 pub async fn screen_risk(app: AppHandle, action: Json) -> Result<Json, String> {
@@ -320,6 +392,20 @@ pub async fn screen_quick_plan(app: AppHandle, intent: Json) -> Result<Json, Str
     #[cfg(not(target_os = "macos"))]
     {
         let _ = (app, intent);
+        Ok(Json::Null)
+    }
+}
+
+/// The front window as a list of its controls and texts, or null. Changes nothing.
+#[tauri::command]
+pub async fn screen_quick_look(app: AppHandle) -> Result<Json, String> {
+    #[cfg(target_os = "macos")]
+    {
+        tauri::async_runtime::spawn_blocking(move || desk::look(&app)).await.map_err(|e| e.to_string())?
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = app;
         Ok(Json::Null)
     }
 }

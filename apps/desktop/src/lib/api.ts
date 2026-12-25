@@ -3,6 +3,7 @@ import type { BarMarks } from "./bar";
 import type { LiveRisk } from "./liveSession";
 import type { QuickNumbers, QuickPlan, QuickReport } from "./quickBar";
 import type { QuickIntent } from "./quickCommands";
+import type { ScreenLook } from "./screenLive";
 import type { ChatAttachment } from "./chatStore";
 import { launchView, setAcpAgents, setFreeAgents, type TileView } from "./tileChat";
 import type { ResumeItem, ResumePlan } from "./updateResume";
@@ -1614,6 +1615,8 @@ export const api = {
   screenQuickPlan: async (intent: QuickIntent): Promise<QuickPlan | { refused: string } | null> =>
     isTauriRuntime() ? invoke("screen_quick_plan", { intent }) : null,
   screenQuickRun: async (id: number): Promise<QuickReport> => invoke("screen_quick_run", { id }),
+  /** The front window as a list of its controls and texts; null when there is none to read. */
+  screenQuickLook: async (): Promise<ScreenLook | null> => (isTauriRuntime() ? invoke("screen_quick_look") : null),
   /** Numbers on the front window; with `id` and `part`, those of one of its six parts. */
   screenQuickNumbers: async (id?: number, part?: number): Promise<QuickNumbers | { none: true; app: string } | null> =>
     isTauriRuntime() ? invoke("screen_quick_numbers", { id, part }) : null,
@@ -1716,12 +1719,15 @@ export const api = {
     invoke("update_resume_done", { version, text, reason: reason ?? null }),
   updateInstall: async (version: string): Promise<void> => invoke<void>("update_install", { version }),
   // --- chat (chat.rs): headless agent chats streaming `chat://event` ---
-  chatStart: async (chatId: string, agent: ChatAgent, cwd: string, model: string | null, effort: string | null, permission: ChatPermission, resume: string | null = null, options?:{disabledMcp?:string[];account?:string;provider?:string}): Promise<string | null> => {
+  chatStart: async (chatId: string, agent: ChatAgent, cwd: string, model: string | null, effort: string | null, permission: ChatPermission, resume: string | null = null, options?:{disabledMcp?:string[];account?:string;provider?:string;screen?:boolean}): Promise<string | null> => {
     // Outside the four built-in backends the generic ACP kind carries the agent id.
     const builtin = ["claude", "codex", "gemini", "opencode"].includes(agent);
-    if (isTauriRuntime()) return invoke<string | null>("chat_start", { chatId, agent: builtin ? agent : "acp", acpAgent: builtin ? null : agent, cwd, model, effort, permission, resume, disabledMcp:options?.disabledMcp??[],account:options?.account??null,provider:options?.provider??null });
+    if (isTauriRuntime()) return invoke<string | null>("chat_start", { chatId, agent: builtin ? agent : "acp", acpAgent: builtin ? null : agent, cwd, model, effort, permission, resume, disabledMcp:options?.disabledMcp??[],account:options?.account??null,provider:options?.provider??null,screen:options?.screen??false });
     chatFixturePerm.set(chatId, permission);
     return null;
+  },
+  chatWarm: async (chatId: string): Promise<void> => {
+    if (isTauriRuntime()) await invoke("chat_warm", { chatId });
   },
   chatSend: async (chatId: string, text: string, attachments: ChatAttachment[]): Promise<void> => {
     if (isTauriRuntime()) await invoke("chat_send", { chatId, text, attachments });

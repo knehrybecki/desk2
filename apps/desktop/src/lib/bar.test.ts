@@ -45,6 +45,9 @@ describe("what the bar shows", () => {
       view({ ...running, status: "acting", doing: action, lines: say ? [{ who: "Agent", text: say, cls: "ln-a" }] : [] }).text;
     const first = view({ ...running, shot: null, status: "looking", lines: [{ who: "Ty", text: "wyślij", cls: "ln-u" }] });
     expect(first).toMatchObject({ mode: "working", app: "Finder", text: "Patrzę na ekran" });
+    // The first question of a session is told apart from the waiting for an answer.
+    expect(view({ ...running, status: "connecting" }).text).toBe("Łączę z Claude");
+    expect(view({ ...running, status: "thinking" }).text).toBe("Myślę");
     const later = [{ who: "Ty", text: "wyślij", cls: "ln-u" as const }, { who: "Agent", text: "Dopisuję", cls: "ln-a" as const }];
     expect(view({ ...running, status: "thinking", lines: later })).toMatchObject({ app: "Poczta", text: "Sprawdzam, co się zmieniło" });
     expect(doing(click())).toBe("Klikam „Wyślij”");

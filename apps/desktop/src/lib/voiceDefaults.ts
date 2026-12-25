@@ -2,6 +2,7 @@
 // synced across Start, Settings, Voice, Rozmowa, Bots, the bar over the system, and "Hej Desk".
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { CHAT_MODELS } from "./chatCatalog";
+import { SCREEN_MODEL } from "./screenLive";
 
 export type DefaultVoiceAgent = "gemini" | "codex" | "claude" | "local";
 export type MicTriggerMode = "ptt" | "live";
@@ -80,7 +81,7 @@ const LOCAL_CLICK_MODEL = 4;
 
 /** Only Claude gets a picture of the screen (see screenLive.ts), so 1 to 3, which were GPT and Gemini, could never click. */
 export const CLICK_MODEL_OPTIONS: readonly { idx: number; label: string; fullName: string }[] = [
-  { idx: CLAUDE_CLICK_MODEL, label: "Claude", fullName: `Claude ${CHAT_MODELS[CLAUDE_CLICK_MODEL].name}` },
+  { idx: CLAUDE_CLICK_MODEL, label: "Claude", fullName: `Claude ${CHAT_MODELS[SCREEN_MODEL].name}` },
   { idx: LOCAL_CLICK_MODEL, label: "Lokalny", fullName: "Lokalny (Serwer Desk) · ekran ogląda Claude" },
 ];
 

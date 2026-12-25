@@ -37,7 +37,9 @@ const api = vi.hoisted(() => {
     screenWindowAt: vi.fn(async (_x: number, _y: number): Promise<unknown> => null),
     screenPermissions: vi.fn(async () => ({ supported: true, accessibility: true, screenRecording: true, inputMonitoring: true, reason: null })),
     screenOpenApp: vi.fn(async (name: string) => name),
-    screenGroundTarget: vi.fn(async (_target: string, _local: boolean): Promise<unknown> => null),
+    screenQuickPlan: vi.fn(async (_intent: object): Promise<unknown> => null),
+    screenQuickRun: vi.fn(async (_id: number): Promise<unknown> => ({ state: "done", text: "Gotowe" })),
+    screenQuickLook: vi.fn(async (): Promise<unknown> => null),
     screenRisk: vi.fn(async (): Promise<unknown> => null),
     localGrounderRefine: vi.fn(async (..._args: unknown[]): Promise<unknown> => null),
     screenClick: vi.fn(async (..._args: unknown[]) => {}),
@@ -56,6 +58,9 @@ const chats = vi.hoisted(() => {
   let count = 0;
   return {
     replies: [] as object[],
+    /** The pictures sent with each message. */
+    pictures: [] as string[][],
+    warm: vi.fn(async (_id: string) => {}),
     threads,
     get: (id: string) => threads.get(id),
     configure: () => {},
@@ -67,7 +72,8 @@ const chats = vi.hoisted(() => {
       return id;
     }),
     close: vi.fn(async (id: string) => void threads.delete(id)),
-    async send(id: string) {
+    async send(id: string, _prompt: string, pictures: string[]) {
+      this.pictures.push(pictures);
       const text = JSON.stringify(this.replies.shift() ?? { say: "Gotowe", actions: [], done: true });
       threads.get(id)?.chat.turns.push({ role: "user" }, { role: "agent", blocks: [{ kind: "text", text }] });
     },
@@ -119,6 +125,7 @@ beforeEach(async () => {
   layout.computerUse = true;
   localStorage.clear();
   chats.replies.length = 0;
+  chats.pictures.length = 0;
   chats.threads.clear();
   api.screenCapture.mockResolvedValue(SHOT);
   root = createRoot(document.createElement("div"));
@@ -141,10 +148,15 @@ describe("a Live session on the Mac", () => {
     expect(getDefaultVoiceAgent()).toBe("local");
   });
 
-  it("runs a plain command without an agent, and starts one chat for the rest of the session", async () => {
+  it("starts one chat with the session, and runs a plain command without asking it", async () => {
+    api.screenQuickPlan.mockResolvedValueOnce({ id: 1, label: "Safari", asks: null, risk: null, x: 0, y: 0, app: "", window: "" });
     await task("otwórz Safari");
-    expect(api.screenOpenApp).toHaveBeenCalledWith("Safari");
-    expect(chats.create).not.toHaveBeenCalled();
+    expect(api.screenQuickPlan).toHaveBeenCalledExactlyOnceWith({ kind: "open", app: "Safari" });
+    expect(api.screenQuickRun).toHaveBeenCalledExactlyOnceWith(1);
+    // The agent is started ahead of the first question, and has not been asked anything yet.
+    expect(chats.warm).toHaveBeenCalledExactlyOnceWith(chats.create.mock.results[0].value);
+    expect(chats.pictures).toEqual([]);
+    expect(api.screenCapture).not.toHaveBeenCalled();
     act(() => live.say("co tu widać?"));
     await wait(20);
     act(() => live.say("a poniżej?"));
@@ -155,15 +167,25 @@ describe("a Live session on the Mac", () => {
     expect(chats.threads.size).toBe(0);
   });
 
-  it("finds the control that a plain command names, and clicks it once the person agrees", async () => {
-    api.screenGroundTarget.mockResolvedValue({ x: 300, y: 200, label: "Zapisz" });
+  it("asks about the click a plain command names, and lets the core do it once the person agrees", async () => {
+    api.screenQuickPlan.mockResolvedValueOnce({ id: 2, label: "Zapisz", asks: "click", risk: null, x: 300, y: 200, app: "Safari", window: "Sklep" });
     await task("kliknij Zapisz");
     expect(live.state.consent?.action).toMatchObject({ type: "click", x: 150, y: 100, why: "Zapisz" });
-    expect(api.screenClick).not.toHaveBeenCalled();
+    expect(api.screenQuickRun).not.toHaveBeenCalled();
     act(() => live.allow(false));
     await wait(20);
-    expect(api.screenClick).toHaveBeenCalledWith(300, 200, "left", false, null);
-    expect(chats.create).not.toHaveBeenCalled();
+    expect(api.screenQuickRun).toHaveBeenCalledExactlyOnceWith(2);
+    expect(chats.pictures).toEqual([]);
+  });
+
+  it("sends the list of the window in place of the picture, and clicks what the agent names by its number", async () => {
+    const item = (name: string, x: number) => ({ role: "button", name, state: "", x, y: 100, w: 100, h: 40 });
+    api.screenQuickLook.mockResolvedValue({ app: "Safari", window: "Sklep", complete: true, items: [item("Zapisz", 200), item("Anuluj", 400), item("Pomoc", 600)] });
+    chats.replies.push({ say: "", actions: [{ type: "click", id: 1 }], done: true });
+    await task("zachowaj zmiany", { ask: false });
+    expect(chats.pictures).toEqual([[]]);
+    // The middle of the first item, in points of the screen.
+    expect(api.screenClick).toHaveBeenCalledExactlyOnceWith(250, 120, "left", false, null);
   });
 
   it("moves the pointer, types and presses keys as the agent says", async () => {
@@ -184,7 +206,8 @@ describe("a Live session on the Mac", () => {
     await task("otwórz Safari");
     expect(live.state.phase).toBe("idle");
     expect(toast).toHaveBeenCalledWith("Sterowanie komputerem jest wyłączone. Włącz je w Opcjach → Przeglądarka i komputer.");
-    expect(api.screenOpenApp).not.toHaveBeenCalled();
+    expect(api.screenQuickPlan).not.toHaveBeenCalled();
+    expect(chats.create).not.toHaveBeenCalled();
   });
 
   it("asks about the very place that gets the click, corrected before the question", async () => {
@@ -265,7 +288,7 @@ describe("a Live session on the Mac", () => {
     act(() => on.state({ listening: true, held: false, owner: "live", captureId: 5 }));
     act(() => on.final({ text: "otwórz Safari", owner: "live", captureId: 5 }));
     await wait(20);
-    expect(api.screenOpenApp).toHaveBeenCalledWith("Safari");
+    expect(api.screenQuickPlan).toHaveBeenCalledWith({ kind: "open", app: "Safari" });
     act(() => live.stop());
     expect(api.voiceStop).toHaveBeenCalledExactlyOnceWith({ owner: "live", captureId: 5 });
   });
@@ -292,11 +315,11 @@ describe("a Live session on the Mac", () => {
     act(() => live.setMuted(true));
     act(() => on.final({ text: "otwórz Safari", ...heard }));
     await wait(20);
-    expect(api.screenOpenApp).not.toHaveBeenCalled();
+    expect(api.screenQuickPlan).not.toHaveBeenCalled();
     act(() => live.setMuted(false));
     act(() => on.final({ text: "otwórz Notatki", ...heard }));
     await wait(20);
-    expect(api.screenOpenApp).toHaveBeenCalledWith("Notatki");
+    expect(api.screenQuickPlan).toHaveBeenCalledExactlyOnceWith({ kind: "open", app: "Notatki" });
   });
 
   it("ends the sentence for a dictation that does not notice the silence, and only for that one", async () => {

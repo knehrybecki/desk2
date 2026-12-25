@@ -1,6 +1,8 @@
 // The Ekran na żywo session: capture -> ask the agent -> validate -> (consent) -> execute -> repeat.
 // Everything outside (screen commands, the chat with the agent, timers) is injected, so the loop is testable.
 import type { ScreenActivity, ScreenCapture } from "@desk2/protocol";
+import { parseQuick, type QuickIntent } from "./quickCommands";
+import type { QuickPlan, QuickReport } from "./quickBar";
 import {
   actionNote,
   buildStepPrompt,
@@ -10,9 +12,11 @@ import {
   MAX_SESSION_ACTIONS,
   needsConsent,
   oneLine,
-  type ParsedReply,
   parseReply,
+  type ScreenLook,
+  toPicturePoint,
   tookOver,
+  usableLook,
 } from "./screenLive";
 
 export interface LiveTarget {
@@ -65,12 +69,20 @@ export interface LiveDeps {
    * agent's word: a failure counts as "nobody can tell".
    */
   risk?(action: LiveAction, shot: ScreenCapture): Promise<LiveRisk | null>;
-  /** A plain command ("otwórz Safari") as an action on this screenshot; null when it takes an agent. */
-  quick?(text: string, shot: ScreenCapture): Promise<LiveAction | null>;
+  /**
+   * The core's short commands (`screen_quick_plan` and `screen_quick_run`), which take no screenshot and no agent.
+   * `plan` gives null when an agent has to look; a plan is run once, and asked about first when it says so.
+   */
+  rules?: {
+    plan(intent: QuickIntent): Promise<QuickPlan | { refused: string } | null>;
+    run(id: number): Promise<QuickReport>;
+  };
+  /** The front window as a list, to send in place of the screenshot; null when there is none. */
+  look?(): Promise<ScreenLook | null>;
   /** Looks for the exact place of the agent's click on the screenshot; null when it finds nothing better. */
   aim?(click: Extract<LiveAction, { type: "click" }>, shot: ScreenCapture): Promise<{ x: number; y: number } | null>;
-  /** Sends the prompt with the screenshot to the agent chat; resolves with the text of its answer. */
-  ask(prompt: string, imagePath: string, shouldProceed?: () => boolean): Promise<string>;
+  /** Sends the prompt, with the screenshot unless `imagePath` is null, to the agent chat; resolves with its answer. */
+  ask(prompt: string, imagePath: string | null, shouldProceed?: () => boolean): Promise<string>;
   /** Stops the agent's running turn. */
   interrupt(): void;
   /**
@@ -121,8 +133,8 @@ export interface LiveOutcome {
 
 export interface LiveState {
   phase: "idle" | "running" | "paused";
-  /** What Desk is doing right now. */
-  status: "idle" | "listening" | "looking" | "thinking" | "acting";
+  /** What Desk is doing right now; "connecting" is the first question of a session, "thinking" the later ones. */
+  status: "idle" | "listening" | "looking" | "connecting" | "thinking" | "acting";
   shot: ScreenCapture | null;
   /** Labels on the screenshot, in percent of it. */
   labels: { x: number; y: number; text: string }[];
@@ -394,7 +406,8 @@ export class LiveSession {
    */
   async checkTakeover(expectedEpoch?: number): Promise<boolean> {
     if (this.state.phase !== "running" || !this.opts.takeover || (this.asks("click") && !this.opts.preview)) return false;
-    if (expectedEpoch === undefined && this.state.status !== "looking" && this.state.status !== "thinking") return false;
+    const waiting = this.state.status === "looking" || this.state.status === "connecting" || this.state.status === "thinking";
+    if (expectedEpoch === undefined && !waiting) return false;
     const id = this.runId;
     const epoch = expectedEpoch ?? this.epoch;
     if (this.epoch !== epoch) return true;
@@ -460,6 +473,104 @@ export class LiveSession {
     return action.type === "click" && this.deps.under ? this.deps.under(action, shot).catch(() => null) : front;
   }
 
+  /**
+   * What the core can do by itself. "agent": not such a command, or nothing was done and an agent may try. After a
+   * step whose end nobody knows there is no second try.
+   */
+  private async command(
+    id: number, epoch: number, text: string, task: { say: string; acted: number; denied: boolean }, notes: string[],
+  ): Promise<"done" | "agent" | "interrupted"> {
+    const rules = this.deps.rules;
+    const command = rules && parseQuick(text);
+    if (!rules || command?.kind !== "do") return "agent";
+    // Reading the window takes a moment too: the person sees it at once, not silence.
+    this.set({ status: "looking", doing: null });
+    const found = await rules.plan(command.intent).catch(() => null);
+    if (!this.alive(id)) return "done";
+    if (!this.current(id, epoch)) return "interrupted";
+    if (!found) return "agent";
+    const finish = (say: string) => {
+      this.line("Agent", say, "ln-a");
+      this.set({ doing: null, outcome: { ...task, say, done: true } });
+      return "done" as const;
+    };
+    if ("refused" in found) return finish(found.refused);
+    let plan = found;
+    /** The core said that the yes no longer holds: whatever the settings are, it is asked again. */
+    let again = false;
+    for (;;) {
+      const needed = again || plan.risk !== null || (plan.asks !== null && this.asks(plan.asks));
+      let action: LiveAction = command.intent.kind === "type"
+        ? { type: "type", text: command.intent.text, why: plan.label }
+        : { type: "click", x: 0, y: 0, button: "left", double: false, why: plan.label };
+      let shot: ScreenCapture | null = null;
+      // A picture only to show where the step goes: for the question, or for the preview.
+      if (needed || (this.opts.preview && plan.asks)) {
+        shot = await this.deps.capture();
+        if (!this.alive(id)) return "done";
+        if (!this.current(id, epoch)) return "interrupted";
+        if (action.type === "click") action = { ...action, ...toPicturePoint(plan, shot) };
+        this.set({ shot });
+      }
+      if (this.opts.preview) {
+        if (shot && plan.asks) {
+          const at = toPicturePoint(plan, shot);
+          this.set({ labels: [{ x: (at.x / shot.width) * 100, y: (at.y / shot.height) * 100, text: plan.label }] });
+        }
+        this.line("Agent", `Podgląd: ${text}`, "ln-a");
+        this.set({ outcome: { ...task, say: "", done: true } });
+        return "done";
+      }
+      if (needed && shot) {
+        const risk: LiveRisk | null = plan.risk && { kind: plan.risk, label: plan.label, about: "" };
+        const verdict = await this.consent(action, shot, { app: plan.app, window: plan.window }, risk);
+        if (!this.alive(id)) return "done";
+        if (!this.current(id, epoch) || verdict === "cancel") return "interrupted";
+        task.denied = verdict === "deny";
+        if (verdict === "deny") {
+          this.set({ outcome: { ...task, done: true } });
+          notes.push(`użytkownik odrzucił: ${text}`);
+          return "done";
+        }
+      }
+      if (!(await this.untilRunning(id))) return "done";
+      if (!this.current(id, epoch) || (await this.checkTakeover(epoch))) return "interrupted";
+      if (!this.current(id, epoch)) return "interrupted";
+      if (this.state.actions >= MAX_SESSION_ACTIONS) {
+        this.fail(id, "limit");
+        return "done";
+      }
+      this.set({ status: "acting", doing: action });
+      let report: QuickReport;
+      try {
+        report = await rules.run(plan.id);
+      } catch {
+        // An error means that nothing was done.
+        if (!this.alive(id)) return "done";
+        this.set({ doing: null });
+        return this.current(id, epoch) ? "agent" : "interrupted";
+      }
+      if (!this.alive(id)) return "done";
+      if (report.state === "ask" && report.plan) {
+        plan = report.plan;
+        again = true;
+        if (!this.current(id, epoch)) return "interrupted";
+        continue;
+      }
+      if (report.state === "gone") {
+        this.set({ doing: null });
+        return this.current(id, epoch) ? "agent" : "interrupted";
+      }
+      this.handsOff();
+      task.acted++;
+      const note = `Desk sam wykonał „${text}”: ${report.text}`;
+      notes.push(note);
+      this.log.push(note);
+      this.set({ actions: this.state.actions + 1 });
+      return finish(report.text);
+    }
+  }
+
   private consent(
     action: LiveAction, shot: ScreenCapture, target: LiveTarget | null, risk: LiveRisk | null,
   ): Promise<"allow" | "always" | "deny" | "cancel"> {
@@ -521,7 +632,22 @@ export class LiveSession {
           continue;
         }
 
+        if (fresh && unsent) {
+          this.set({ labels: [] });
+          const ran = await this.command(id, epoch, unsent, task, notes);
+          if (!this.alive(id)) return;
+          if (ran === "done") continue;
+          if (ran === "interrupted") {
+            if (!(await this.untilRunning(id))) return;
+            notes.push("Przerwano: użytkownik przejął sterowanie. Zacznij od nowego zrzutu.");
+            continuing = true;
+            continue;
+          }
+        }
+
         this.set({ status: "looking", labels: [], consent: null });
+        // Read while the screenshot is taken: the list goes to the agent in its place when it says enough.
+        const looking = this.deps.look?.().catch(() => null);
         const shot = await this.deps.capture();
         if (!this.alive(id)) return;
         if (!this.current(id, epoch)) {
@@ -543,7 +669,10 @@ export class LiveSession {
             continue;
           }
         }
-        this.set({ shot, cursor: null, status: "thinking" });
+        const read = await looking;
+        if (!this.alive(id)) return;
+        let list = read ? usableLook(read, shot) : null;
+        this.set({ shot, cursor: null, status: first ? "connecting" : "thinking" });
         if (!this.current(id, epoch)) {
           if (!(await this.untilRunning(id))) return;
           notes = ["Przerwano: użytkownik przejął sterowanie. Zacznij od nowego zrzutu."];
@@ -551,23 +680,30 @@ export class LiveSession {
           continue;
         }
 
-        const quick = fresh && unsent ? await this.deps.quick?.(unsent, shot) : null;
-        let parsed: ParsedReply;
-        if (quick) parsed = { say: "", done: true, actions: [quick], rejected: [], error: null };
-        else {
-          const reply = await this.deps.ask(
-            buildStepPrompt({ first, utterance: unsent, notes }),
-            shot.path,
-            () => this.current(id, epoch),
-          );
+        const question = () => this.deps.ask(
+          buildStepPrompt({ first, utterance: unsent, notes, look: list ?? undefined }),
+          list ? null : shot.path,
+          () => this.current(id, epoch),
+        );
+        let reply = await question();
+        if (!this.alive(id)) return;
+        this.set({ steps: this.state.steps + 1 });
+        let parsed = parseReply(reply, shot, list?.items);
+        if (list && parsed.look && this.current(id, epoch)) {
+          // The same step again, with the picture.
+          first = false;
+          notes = [];
+          list = null;
+          this.set({ status: "thinking" });
+          reply = await question();
           if (!this.alive(id)) return;
           this.set({ steps: this.state.steps + 1 });
-          if (this.current(id, epoch)) {
-            first = false;
-            unsent = null;
-            notes = [];
-          }
           parsed = parseReply(reply, shot);
+        }
+        if (this.current(id, epoch)) {
+          first = false;
+          unsent = null;
+          notes = [];
         }
 
         if (!this.current(id, epoch)) {
@@ -604,7 +740,8 @@ export class LiveSession {
             this.fail(id, "limit");
             return;
           }
-          if (action.type === "click" && !quick && this.deps.aim) {
+          // A click from the list is already in the middle of its control.
+          if (action.type === "click" && !list && this.deps.aim) {
             // Before the question, so the person sees and agrees to the very place that gets the click.
             const place = await this.deps.aim(action, shot).catch(() => null);
             if (!this.alive(id)) return;
@@ -624,9 +761,7 @@ export class LiveSession {
               break;
             }
           }
-          // The person named the application themselves; what an agent wants to open they have to see first.
-          const ordered = quick?.type === "open";
-          const asked = risk !== null || (needsConsent(action) && this.asks(action.type) && !ordered);
+          const asked = risk !== null || (needsConsent(action) && this.asks(action.type));
           const agreed = asked ? await this.receiver(action, shot, shotTarget) : null;
           if (!this.alive(id)) return;
           if (!this.current(id, epoch)) {

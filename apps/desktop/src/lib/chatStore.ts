@@ -51,6 +51,8 @@ export interface ThreadMeta {
   routeReason?: string;
   account?: string;
   disabledMcp?: string[];
+  /** The chat of Ekran na żywo: the core gives it the screen's own instructions and no thinking. */
+  screen?: boolean;
   mcpChanging?: boolean;
   /** The chat is a view of the tile's terminal conversation (mirror.rs), not its own agent. */
   mirror: boolean;
@@ -68,7 +70,9 @@ export interface Thread { meta: ThreadMeta; chat: ChatState }
 /** Backend calls the store needs (chat_* commands); injected so tests need no Tauri. */
 export interface ChatBackend {
   /** `resume`: session id of the agent conversation to continue (same agent and folder). */
-  start(chatId: string, agent: ChatAgent, cwd: string, model: string | null, effort: string | null, perm: ChatPermission, resume: string | null, options?: {disabledMcp?:string[];account?:string;provider?:string}): Promise<string | null | void>;
+  start(chatId: string, agent: ChatAgent, cwd: string, model: string | null, effort: string | null, perm: ChatPermission, resume: string | null, options?: {disabledMcp?:string[];account?:string;provider?:string;screen?:boolean}): Promise<string | null | void>;
+  /** Starts the agent of a started chat before its first message. */
+  warm?: (chatId: string) => Promise<void>;
   resolveAuto?: (prompt: string, options: ChatRouteOptions) => Promise<RouteDecision>;
   /** Why this account cannot take work now (its limit). Null: it can. An empty account is the default one. */
   limited?: (agent: string, account: string, model: string) => Promise<string | null>;
@@ -240,6 +244,7 @@ export interface CreateOptions {
   ultracode?: boolean;
   account?: string;
   disabledMcp?: string[];
+  screen?: boolean;
   /** Show the tile terminal's own conversation instead of starting an agent (call `attach`). */
   mirror?: boolean;
   temporary?: boolean;
@@ -283,8 +288,8 @@ export function startArgs(id: string, meta: ThreadMeta, perm: ChatPermission, re
   const provider = m.agent === "gemini" ? meta.selectedModel?.program : undefined;
   const account = invalidAccountFor(meta, meta.account) ? undefined : meta.account;
   const args: Parameters<ChatBackend["start"]> = [id, m.agent, meta.cwd, m.id || null, effort, perm, resume];
-  if (meta.disabledMcp?.length || account || provider) {
-    args.push({ disabledMcp: meta.disabledMcp, account, ...(provider ? { provider } : {}) });
+  if (meta.disabledMcp?.length || account || provider || meta.screen) {
+    args.push({ disabledMcp: meta.disabledMcp, account, ...(provider ? { provider } : {}), ...(meta.screen ? { screen: true } : {}) });
   }
   return args;
 }
@@ -326,6 +331,7 @@ export class ChatStore {
   private sendSeq = 0;
   private activeSend = new Map<string, { seq: number; gen: number; interrupted: boolean }>();
   private starting = new Set<string>();
+  private warming = new Map<string, Promise<void>>();
   private configuring = new Set<string>();
   private mirrorRevision = new Map<string, number>();
   /** Changes made while the agent works. The thread shows them already; `from` is what the process runs with. */
@@ -824,7 +830,7 @@ export class ChatStore {
       tile: o.tile ?? null,
       tileAgent: o.tileAgent,
       selectedModel:o.selectedModel,autoModel:o.autoModel,autoFailover:o.autoFailover,botContext:o.botContext,managerMode:o.managerMode,availableAgents:o.availableAgents,account:o.account,disabledMcp:o.disabledMcp,
-      fastMode: o.fastMode, ultracode: o.ultracode,
+      fastMode: o.fastMode, ultracode: o.ultracode, screen: o.screen,
       mirror: (o.mirror ?? !!o.tile) && !!this.mirror,
       temporary: !!o.temporary,
     };
@@ -1289,7 +1295,35 @@ export class ChatStore {
     return (await this.backend.unsteer?.(id, messageId).catch(() => false)) ?? false;
   }
 
+  /**
+   * Starts the agent of a chat ahead of its first message: for Ekran na żywo, where the person sees the wait. When it
+   * fails, the message starts it as usual.
+   */
+  warm(id: string): Promise<void> {
+    const t = this.threads.get(id);
+    if (!t || t.meta.started || t.chat.busy || this.starting.has(id) || !this.backend.warm) return Promise.resolve();
+    const g = this.gen.get(id) ?? 0;
+    this.starting.add(id);
+    const run = (async () => {
+      const fileBase = await this.backend.start(...startArgs(id, t.meta, t.meta.perm, t.chat.sessionId));
+      if (!this.isCurrent(id, g)) return void (await this.backend.close(id));
+      this.patch(id, { started: true, fileBase: t.meta.fileBase === undefined ? fileBase ?? null : t.meta.fileBase });
+      await this.backend.warm!(id);
+    })()
+      .catch(() => {})
+      .finally(() => {
+        this.starting.delete(id);
+        this.warming.delete(id);
+        this.lateStartDone(id, g);
+      });
+    this.warming.set(id, run);
+    return run;
+  }
+
   async send(id: string, text: string, attachments: ChatAttachment[] = [], requireDelivery = false): Promise<void> {
+    // A second start of the same chat would be refused.
+    const warming = this.warming.get(id);
+    if (warming) await warming;
     this.flush();
     this.settle(id);
     // Live and held-Fn screenshots both come from Desk's capture directory.
@@ -1594,11 +1628,16 @@ export class ChatStore {
       if (requireDelivery) throw e;
     } finally {
       if (this.activeSend.get(id) === mySend) this.activeSend.delete(id);
-      const pending = this.lateCloseResolve.get(id);
-      if (pending && pending.gen === g) {
-        this.lateCloseResolve.delete(id);
-        pending.resolve();
-      }
+      this.lateStartDone(id, g);
+    }
+  }
+
+  /** A start that `stop` did not wait for has ended, and its process with it: who waits for the closing goes on. */
+  private lateStartDone(id: string, g: number) {
+    const pending = this.lateCloseResolve.get(id);
+    if (pending && pending.gen === g) {
+      this.lateCloseResolve.delete(id);
+      pending.resolve();
     }
   }
 

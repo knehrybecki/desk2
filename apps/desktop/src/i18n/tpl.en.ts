@@ -758,6 +758,8 @@ export const tplEn = {
   "bar.quiet": "Stop listening",
   "bar.listening": "Listening",
   "bar.looking": "Looking at the screen",
+  "bar.connecting": "Connecting to Claude",
+  "bar.thinking": "Thinking",
   "bar.checking": "Checking what changed",
   "bar.clicks": "Clicking “{x}”",
   "bar.clicksTwice": "Double-clicking “{x}”",

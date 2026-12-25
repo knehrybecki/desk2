@@ -58,6 +58,27 @@ describe("quick commands", () => {
     expect(parseQuick("wpisz moje hasło")).toEqual(does({ kind: "type", text: "moje hasło" }));
   });
 
+  it("knows the menu of the program in front and its tabs", () => {
+    for (const said of ["nowa karta", "Otwórz nową kartę.", "otwórz kartę"]) {
+      expect(parseQuick(said), said).toEqual(does({ kind: "menu", item: "newTab" }));
+    }
+    for (const said of ["wstecz", "cofnij stronę", "poprzednia strona", "wróć na poprzednią stronę"]) {
+      expect(parseQuick(said), said).toEqual(does({ kind: "menu", item: "back" }));
+    }
+    for (const said of ["do przodu", "następna strona"]) {
+      expect(parseQuick(said), said).toEqual(does({ kind: "menu", item: "forward" }));
+    }
+    expect(parseQuick("następna karta")).toEqual(does({ kind: "tab", step: "next" }));
+    expect(parseQuick("Poprzednia karta.")).toEqual(does({ kind: "tab", step: "previous" }));
+    // "dalej" is a button as often as a page.
+    expect(parseQuick("dalej")).toBeNull();
+  });
+
+  it("ticks and unticks a box by its name", () => {
+    expect(parseQuick("zaznacz Pamiętaj mnie")).toEqual(does({ kind: "check", name: "Pamiętaj mnie", on: true }));
+    expect(parseQuick("Odznacz „Newsletter”.")).toEqual(does({ kind: "check", name: "Newsletter", on: false }));
+  });
+
   it("knows the numbers on the screen", () => {
     expect(parseQuick("pokaż numery")).toEqual({ kind: "numbers" });
     expect(parseQuick("Numery.")).toEqual({ kind: "numbers" });
@@ -146,7 +167,7 @@ describe("quick commands", () => {
   });
 
   it("says every command in words it understands again", () => {
-    for (const said of ["Głośność 30", "Ciszej", "Wycisz", "Włącz dźwięk", "Przewiń w dół", "Safari po lewej, Notatki po prawej", "Otwórz Safari", "Kliknij Zapisz", "Pokaż numery"]) {
+    for (const said of ["Głośność 30", "Ciszej", "Wycisz", "Włącz dźwięk", "Przewiń w dół", "Safari po lewej, Notatki po prawej", "Otwórz Safari", "Kliknij Zapisz", "Pokaż numery", "Nowa karta", "Wstecz", "Do przodu", "Następna karta", "Poprzednia karta", "Zaznacz Newsletter", "Odznacz Newsletter"]) {
       expect(sayQuick(parseQuick(said)!)).toBe(said);
     }
   });

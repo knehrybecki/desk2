@@ -5,7 +5,6 @@ import { useNavigate } from "@tanstack/react-router";
 import type { ScreenCapture } from "@desk2/protocol";
 import { api, isTauriRuntime } from "@/lib/api";
 import { computer, ComputerVoice } from "@/lib/computer";
-import { quickAction } from "@/lib/fastCommands";
 import { FnQuestion } from "@/lib/fnQuestion";
 import { LiveMic } from "@/lib/liveMic";
 import { micLease } from "@/lib/micLease";
@@ -151,12 +150,13 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
   }, [fnOn]);
 
   const session = useMemo(() => {
-    const ask = async (prompt: string, imagePath: string, shouldProceed?: () => boolean): Promise<string> => {
+    const ask = async (prompt: string, imagePath: string | null, shouldProceed?: () => boolean): Promise<string> => {
       if (fixture) return liveFixtureAsk(prompt);
       if (lockedRef.current) throw new Error("Sesja została zatrzymana");
       if (shouldProceed && !shouldProceed()) return "";
-      // The chat begins with the first question: a plain command needs no agent.
-      const id = (threadRef.current ??= chats.create(liveThreadOptions(chatDir.current)));
+      // Made when the session started; anew after somebody has closed it.
+      if (!threadRef.current || !chats.get(threadRef.current)) threadRef.current = chats.create(liveThreadOptions(chatDir.current));
+      const id = threadRef.current;
       const myGen = sessionGenRef.current;
       const alive = () => sessionGenRef.current === myGen && threadRef.current === id && !lockedRef.current;
       // Rozmowy lets the person change a thread's mode: the live chat never runs stronger than read.
@@ -168,7 +168,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       if (!before) throw new Error("Rozmowa z agentem została zamknięta");
       if (before.busy) throw new Error("Agent jeszcze odpowiada na poprzednią wiadomość");
       const turnsBefore = before.turns.length;
-      await chats.send(id, prompt, [imagePath]);
+      await chats.send(id, prompt, imagePath ? [imagePath] : []);
       if (!alive()) {
         void chats.interrupt(id);
         throw new Error("Sesja została zatrzymana");
@@ -234,7 +234,6 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       const place = await api.localGrounderRefine(shot.path, click.why, shot.width, shot.height);
       return place && isInDisplay(toScreenPoint(place, shot), shot) ? { x: place.x, y: place.y } : null;
     };
-    const locate = (target: string) => api.screenGroundTarget(target, aimsLocally()).catch(() => null);
     const risk: LiveDeps["risk"] = async (a, shot) => {
       if (fixture) return null;
       if (a.type === "click") {
@@ -253,7 +252,8 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
         const { x, y } = toScreenPoint(click, shot);
         return api.screenWindowAt(x, y);
       },
-      quick: async (text, shot) => (fixture ? null : quickAction(text, shot, locate)),
+      rules: fixture ? undefined : { plan: api.screenQuickPlan, run: api.screenQuickRun },
+      look: fixture ? undefined : api.screenQuickLook,
       aim,
       risk,
       ask,
@@ -542,12 +542,17 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       if (!fixture && listen) mic.open(hear, toast);
       mutedRef.current = false;
       setMutedState(false);
+      // The agent starts with the session, so that the first question does not wait for the program.
+      if (!fixture) {
+        threadRef.current = chats.create(liveThreadOptions(chatDir.current));
+        void chats.warm(threadRef.current);
+      }
       void session.start({ model: CLICK_MODEL_OPTIONS[0].fullName, ...options, free, freeClicks, preview }).then(() => {
         // The browser has no microphone: the fixture person says the scripted request.
         if (fixture) window.setTimeout(() => session.say("Puść migrację webhooków na stagingu i pokaż mi, gdzie to klikasz."), 400);
       });
     },
-    [fixture, hear, layout, mic, session, toast],
+    [chats, fixture, hear, layout, mic, session, toast],
   );
 
   useEffect(() => rememberInstalledAgents(agents), [agents]);

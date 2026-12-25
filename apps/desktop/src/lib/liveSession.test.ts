@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { ScreenCapture } from "@desk2/protocol";
 import { LiveBlocked, LiveSession, type LiveDeps, type LiveOptions, type LiveRisk, type LiveTarget } from "./liveSession";
 import type { LiveAction, LiveHistoryEntry } from "./screenLive";
+import type { QuickIntent } from "./quickCommands";
+import type { QuickPlan, QuickReport } from "./quickBar";
 
 const shot: ScreenCapture = { path: "/tmp/live-1.png", width: 1000, height: 500, screenWidth: 2000, screenHeight: 1000, pngBase64: "" };
 const opts: LiveOptions = { model: "Claude", ask: true, takeover: true, draw: true };
@@ -46,6 +48,12 @@ function setup(replies: string[], extra: Partial<LiveDeps> = {}) {
     later: (ms: number) => void (clock += ms),
   };
 }
+
+const listedOne = {
+  app: "Poczta", window: "Odebrane", complete: true,
+  items: ["Archiwizuj", "Odpowiedz", "Usuń"].map((name, i) => ({ role: "button", name, state: "", x: 100 + i * 100, y: 100, w: 80, h: 40 })),
+};
+const byNumberReply = JSON.stringify({ say: "", actions: [{ type: "click", id: 1 }], done: true });
 
 /** The person's hand on the mouse and the keyboard, away from the place where Desk has clicked. */
 const busyHand = { x: 700, y: 20, keyIdleSecs: 0 };
@@ -389,34 +397,198 @@ describe("LiveSession", () => {
     t.session.stop();
   });
 
-  const safari: LiveAction = { type: "open", app: "Safari", why: "" };
+  const planned = (p: Partial<QuickPlan> = {}): QuickPlan => ({ id: 1, label: "Safari", asks: null, risk: null, x: 0, y: 0, app: "", window: "", ...p });
 
-  it("opens the application the person named at once, and asks the agent about the rest", async () => {
-    const t = setup([reply([], true, "Tu jest raport.")], { quick: async (text) => (text === "otwórz Safari" ? safari : null) });
+  /** The core's short commands: what it finds for each kind, and what comes of running it. */
+  function rules(plans: Partial<Record<QuickIntent["kind"], QuickPlan | { refused: string }>>, reports: QuickReport[] = []) {
+    const ran: number[] = [];
+    const asked: QuickIntent[] = [];
+    return {
+      ran,
+      asked,
+      deps: {
+        plan: async (intent: QuickIntent) => (asked.push(intent), plans[intent.kind] ?? null),
+        run: async (id: number) => (ran.push(id), reports.shift() ?? { state: "done" as const, text: "Zrobione" }),
+      },
+    };
+  }
+
+  it("does what it can by itself, without a screenshot and without the agent", async () => {
+    const r = rules({ open: planned() });
+    let captures = 0;
+    const t = setup([reply([], true, "Tu jest raport.")], { rules: r.deps, capture: async () => (captures++, shot) });
     await t.session.start(opts);
     t.session.say("otwórz Safari");
     await until(() => t.session.getState().outcome !== null);
-    expect(t.executed).toEqual([safari]);
+    expect(r.ran).toEqual([1]);
+    expect(captures).toBe(0);
     expect(t.prompts).toEqual([]);
-    expect(t.session.getState().outcome).toEqual({ say: "", acted: 1, denied: false, done: true });
+    expect(t.session.getState().outcome).toEqual({ say: "Zrobione", acted: 1, denied: false, done: true });
     t.session.say("co tu widać");
     await until(() => t.session.getState().outcome?.say === "Tu jest raport.");
-    // The agent has not heard anything yet, so it gets the protocol now.
+    // The agent has not heard anything yet, so it gets the protocol now, and what Desk has done meanwhile.
     expect(t.prompts[0]).toContain('"say"');
+    expect(t.prompts[0]).toContain("Desk sam wykonał „otwórz Safari”: Zrobione");
     t.session.stop();
   });
 
-  it("asks before a plain click too, although no agent chose it", async () => {
-    const send: LiveAction = { type: "click", x: 40, y: 60, button: "left", double: false, why: "Wyślij" };
-    const t = setup([], { quick: async () => send });
+  it("asks before a press it found itself, and shows the place", async () => {
+    const r = rules({ click: planned({ asks: "click", label: "Zapisz", x: 80, y: 120, app: "Notatki", window: "Lista" }) });
+    const t = setup([], { rules: r.deps });
     await t.session.start(opts);
-    t.session.say("kliknij Wyślij");
+    t.session.say("kliknij Zapisz");
     await until(() => t.session.getState().consent !== null);
+    expect(t.session.getState().consent).toMatchObject({
+      action: { type: "click", x: 40, y: 60, why: "Zapisz" }, frame: shot.path, target: { app: "Notatki", window: "Lista" }, risk: null,
+    });
+    expect(r.ran).toEqual([]);
+    t.session.deny();
+    await until(() => t.session.getState().outcome !== null);
+    expect(r.ran).toEqual([]);
+    expect(t.session.getState().outcome).toMatchObject({ denied: true, acted: 0 });
+    t.session.say("kliknij Zapisz");
+    await until(() => t.session.getState().consent !== null);
+    t.session.allow();
+    await until(() => r.ran.length === 1);
+    expect(t.prompts).toEqual([]);
     expect(t.executed).toEqual([]);
+    t.session.stop();
+  });
+
+  it("asks about a risky press it found itself in every mode, for this step only", async () => {
+    const r = rules({ click: planned({ asks: "click", risk: "buy", label: "Kup teraz" }) });
+    const t = setup([], { rules: r.deps });
+    await t.session.start({ ...opts, ask: false, free: true, freeClicks: true });
+    t.session.say("kliknij Kup teraz");
+    await until(() => t.session.getState().consent !== null);
+    expect(t.session.getState().consent?.risk).toEqual({ kind: "buy", label: "Kup teraz", about: "" });
+    t.session.allow(true);
+    expect(t.session.getState().trusted).toBe(false);
+    await until(() => r.ran.length === 1);
+    t.session.stop();
+  });
+
+  it("asks again when the core says that the yes no longer holds", async () => {
+    const again = planned({ id: 2, asks: "click", risk: "delete", label: "Usuń", again: "changed" });
+    const r = rules({ click: planned({ asks: "click", risk: "delete", label: "Usuń" }) }, [{ state: "ask", text: "", plan: again }]);
+    const t = setup([], { rules: r.deps });
+    await t.session.start({ ...opts, ask: false, free: true });
+    t.session.say("kliknij Usuń");
+    await until(() => t.session.getState().consent !== null);
+    t.session.allow();
+    await until(() => r.ran.length === 1 && t.session.getState().consent !== null);
     t.session.allow();
     await until(() => t.session.getState().outcome !== null);
-    expect(t.executed).toEqual([send]);
+    expect(r.ran).toEqual([1, 2]);
+    t.session.stop();
+  });
+
+  it("says what is certain and not allowed, and no agent tries it", async () => {
+    const r = rules({ type: { refused: "To pole hasła. Desk nic w nim nie wpisuje." } });
+    const t = setup([], { rules: r.deps });
+    await t.session.start(opts);
+    t.session.say("wpisz tajne");
+    await until(() => t.session.getState().outcome !== null);
+    expect(t.session.getState().outcome).toEqual({ say: "To pole hasła. Desk nic w nim nie wpisuje.", acted: 0, denied: false, done: true });
     expect(t.prompts).toEqual([]);
+    expect(r.ran).toEqual([]);
+    t.session.stop();
+  });
+
+  it.each([
+    ["there is no rule for the sentence", "schowaj tego maila do archiwum", [] as QuickReport[]],
+    ["the core finds no such control", "kliknij Archiwizuj", [] as QuickReport[]],
+    ["the screen has changed before anything was done", "otwórz Safari", [{ state: "gone" as const, text: "Ekran się zmienił." }]],
+  ])("hands the words to the agent when %s", async (_, said, reports) => {
+    const r = rules({ open: planned() }, reports);
+    const t = setup([reply([], true, "Dobrze")], { rules: r.deps });
+    await t.session.start(opts);
+    t.session.say(said);
+    await until(() => t.session.getState().outcome !== null);
+    expect(t.prompts).toHaveLength(1);
+    expect(t.prompts[0]).toContain(`Użytkownik: ${said}`);
+    t.session.stop();
+  });
+
+  it("does not try the same step through the agent when nobody knows whether it was done", async () => {
+    const r = rules({ click: planned({ label: "Dalej" }) }, [{ state: "unsure", text: "Nie wiem, czy kliknięcie zadziałało." }]);
+    const t = setup([], { rules: r.deps });
+    await t.session.start({ ...opts, ask: false });
+    t.session.say("kliknij Dalej");
+    await until(() => t.session.getState().outcome !== null);
+    expect(t.session.getState().outcome).toMatchObject({ say: "Nie wiem, czy kliknięcie zadziałało.", done: true });
+    expect(t.prompts).toEqual([]);
+    t.session.stop();
+  });
+
+  it("only shows in the preview what it would press", async () => {
+    const r = rules({ click: planned({ asks: "click", label: "Zapisz", x: 80, y: 120 }) });
+    const t = setup([], { rules: r.deps });
+    await t.session.start({ ...opts, preview: true });
+    t.session.say("kliknij Zapisz");
+    await until(() => t.session.getState().outcome !== null);
+    expect(r.ran).toEqual([]);
+    expect(t.session.getState().labels).toEqual([{ x: 4, y: 12, text: "Zapisz" }]);
+    t.session.stop();
+  });
+
+  it("runs nothing that was stopped while the core looked for it", async () => {
+    let found = (_: QuickPlan) => {};
+    const ran: number[] = [];
+    const t = setup([], {
+      rules: { plan: () => new Promise<QuickPlan>((r) => (found = r)), run: async (id) => (ran.push(id), { state: "done", text: "" }) },
+    });
+    await t.session.start({ ...opts, ask: false });
+    t.session.say("otwórz Safari");
+    await tick();
+    t.session.stop();
+    found(planned());
+    await tick();
+    expect(ran).toEqual([]);
+  });
+
+  it("sends the window as a list in place of the picture and clicks by number", async () => {
+    const images: (string | null)[] = [];
+    const statuses: string[] = [];
+    const replies = [byNumberReply, reply([], true, "Gotowe")];
+    const prompts: string[] = [];
+    const t = setup([], {
+      look: async () => listedOne,
+      ask: async (prompt, image) => {
+        prompts.push(prompt);
+        images.push(image);
+        statuses.push(t.session.getState().status);
+        return replies.shift() ?? new Promise<string>(() => {});
+      },
+    });
+    await t.session.start({ ...opts, ask: false });
+    t.session.say("schowaj tego maila");
+    await until(() => t.executed.length === 1 && t.session.getState().outcome !== null);
+    expect(images).toEqual([null]);
+    expect(prompts[0]).toContain('1 button "Archiwizuj"');
+    expect(t.executed[0]).toMatchObject({ type: "click", x: 70, y: 60, why: "Archiwizuj" });
+    t.session.say("a teraz co widać");
+    await until(() => images.length === 2);
+    // The first question of a session is also the start of the conversation.
+    expect(statuses).toEqual(["connecting", "thinking"]);
+    t.session.stop();
+  });
+
+  it("sends the picture when the agent says that the list is not enough", async () => {
+    const images: (string | null)[] = [];
+    const replies = ['{"look":true}', reply([], true, "Na zdjęciu jest ciężarówka.")];
+    const prompts: string[] = [];
+    const t = setup([], {
+      look: async () => listedOne,
+      ask: async (prompt, image) => (prompts.push(prompt), images.push(image), replies.shift() ?? new Promise<string>(() => {})),
+    });
+    await t.session.start(opts);
+    t.session.say("co jest na zdjęciu");
+    await until(() => t.session.getState().outcome !== null);
+    expect(images).toEqual([null, shot.path]);
+    expect(prompts[1]).toContain("Użytkownik: co jest na zdjęciu");
+    expect(prompts[1]).not.toContain('1 button "Archiwizuj"');
+    expect(t.session.getState().outcome?.say).toBe("Na zdjęciu jest ciężarówka.");
     t.session.stop();
   });
 
@@ -502,23 +674,6 @@ describe("LiveSession", () => {
     t.session.stop();
   });
 
-  it("an application the Mac does not know goes to the agent with the person's words", async () => {
-    const t = setup([reply([], true, "Nie ma takiej aplikacji.")], {
-      quick: async () => ({ type: "open", app: "raport", why: "" }),
-      exec: async () => {
-        throw new Error("Nie znaleziono aplikacji „raport”.");
-      },
-    });
-    await t.session.start(opts);
-    t.session.say("otwórz raport");
-    await until(() => t.session.getState().outcome !== null);
-    expect(t.prompts).toHaveLength(1);
-    expect(t.prompts[0]).toContain("Użytkownik: otwórz raport");
-    expect(t.prompts[0]).toContain("nie wykonano: otworzyć aplikację „raport”");
-    expect(t.session.getState().outcome).toEqual({ say: "Nie ma takiej aplikacji.", acted: 0, denied: false, done: true });
-    t.session.stop();
-  });
-
   it("the place the person agrees to is the place it clicks", async () => {
     const t = setup([reply([click(100, 100, "Wyślij")], true)], { aim: async () => ({ x: 120, y: 90 }) });
     await t.session.start(opts);
@@ -532,15 +687,12 @@ describe("LiveSession", () => {
     t.session.stop();
   });
 
-  it("does not look for the place again when a plain command has already found it", async () => {
-    const t = setup([], {
-      quick: async () => ({ type: "click", x: 40, y: 60, button: "left", double: false, why: "Wyślij" }),
-      aim: async () => ({ x: 999, y: 1 }),
-    });
+  it("does not look for the place again when the list has already given it", async () => {
+    const t = setup([byNumberReply], { look: async () => listedOne, aim: async () => ({ x: 999, y: 1 }) });
     await t.session.start({ ...opts, ask: false });
-    t.session.say("kliknij Wyślij");
+    t.session.say("schowaj to");
     await until(() => t.executed.length === 1);
-    expect(t.executed[0]).toMatchObject({ x: 40, y: 60 });
+    expect(t.executed[0]).toMatchObject({ x: 70, y: 60 });
     t.session.stop();
   });
 
@@ -991,7 +1143,7 @@ describe("LiveSession", () => {
     const t = setup([]);
     await t.session.start({ ...opts, ask: false });
     t.session.say("kliknij");
-    await until(() => t.session.getState().status === "thinking");
+    await until(() => t.session.getState().status === "connecting");
     await t.session.checkTakeover();
     t.move({ x: 400, y: 400, keyIdleSecs: 100 });
     await t.session.checkTakeover();
@@ -1111,7 +1263,7 @@ describe("LiveSession", () => {
     });
     await t.session.start({ ...opts, ask: false, takeover: true });
     t.session.say("go");
-    await until(() => t.session.getState().status === "thinking");
+    await until(() => t.session.getState().status === "connecting");
     await t.session.checkTakeover();
     x = 400;
     await t.session.checkTakeover();

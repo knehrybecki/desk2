@@ -2,6 +2,7 @@
 import { beforeEach, expect, it } from "vitest";
 import { Component as Glos } from "@/routes/dc/glos.logic";
 import { CHAT_MODELS } from "./chatCatalog";
+import { liveThreadOptions } from "./screenLive";
 import {
   adoptDictationProvider, aimsLocally, CLICK_GROUNDER_OPTIONS, TTS_MODE_OPTIONS, applyVoicePreset, getClickApprovalMode, getDictationProvider, rememberAsking,
   setClickApprovalMode, setDictationProvider, CLICK_GROUNDER_STORAGE_KEY, CLICK_MODEL_OPTIONS, CLICK_MODEL_STORAGE_KEY, detectVoicePreset,
@@ -51,8 +52,8 @@ it("what the person has chosen stays, whatever is installed", () => {
 it("offers for clicks only what can get a picture of the screen, and says who looks at it", () => {
   expect(CLICK_MODEL_OPTIONS.map((o) => o.label)).toEqual(["Claude", "Lokalny"]);
   for (const { fullName } of CLICK_MODEL_OPTIONS) expect(fullName).toContain("Claude");
-  // The same name as in the chat, also after the next release of the model.
-  expect(CLICK_MODEL_OPTIONS[0].fullName).toBe(`Claude ${CHAT_MODELS[0].name}`);
+  // The model the live screen really runs, under the name the chat gives it.
+  expect(CLICK_MODEL_OPTIONS[0].fullName).toBe(`Claude ${CHAT_MODELS[liveThreadOptions("/p").modelIdx!].name}`);
   expect(glos().clickModels.map((m) => m.name)).toEqual(CLICK_MODEL_OPTIONS.map((o) => o.fullName));
   for (const { config } of VOICE_PRESETS) expect(CLICK_MODEL_OPTIONS.map((o) => o.idx)).toContain(config.clickModelIdx);
 });

@@ -924,6 +924,7 @@ Backend jest w `apps/desktop/src-tauri/src/screen/` (`mod.rs` sprawdza `unlocked
 - **`ax.rs`** — `screen_ax`: czyta okno aktywnej aplikacji (limit `4000` węzłów, `3 s`, maks. `150` elementów); `AXValue` pobiera tylko dla `AXStaticText`, nigdy z pól tekstowych.
   `control.rs` wybiera z tego przycisk, link albo pole w miejscu kliknięcia, żeby pasek mógł je obrysować.
 - **`ocr.rs`** — `screen_ocr`: macOS Vision (`VNRecognizeTextRequest`, `pl`/`en`) w pamięci, z przekazanego PNG albo bieżącego ekranu.
+- **`quick/`** — Odczyt okna i kroki bez modelu (10.2). `screen_quick_look` podaje sesji na żywo listę kontrolek okna zamiast obrazu: najwyżej `160` pozycji (rodzaj, nazwa, stan, prostokąt), nigdy z zawartością pól.
 
 Frontend rozdziela protokół, pętlę i integrację z aplikacją:
 
@@ -931,7 +932,7 @@ Frontend rozdziela protokół, pętlę i integrację z aplikacją:
   Limity: `MAX_SESSION_ACTIONS = 200`, `MAX_ACTIONS_PER_REPLY = 5`, `MAX_TYPED_CHARS = 200`, `MAX_LABEL_CHARS = 80`, `MAX_WHY_CHARS = 120`, `MAX_HISTORY = 30`.
   Sprawdza granice zrzutu, znaki sterujące (`hasControl`) i kombinacje klawiszy (`validKeyCombo`), skaluje punkty przez `toScreenPoint`, oznacza `click`/`type`/`key`/`open` jako wymagające zgody (`needsConsent`) i wykrywa przejęcie (`tookOver`: ruch > `8 pt` lub świeży klawisz).
   Historia leży w `localStorage` pod kluczem `desk2.live.history`.
-- **`apps/desktop/src/lib/liveSession.ts`** — Pętla `LiveSession` (nasłuch → zrzut → pytanie → walidacja → zgoda → akcja) z odpytywaniem przejęcia co `400 ms`, `MAX_IDLE_STEPS = 4`, `MAX_BAD_REPLIES = 3`, `pause`/`resume` (licznik `epoch` odrzuca nieaktualne odpowiedzi), zgodą `allow(always)` oraz powodami końca `user`/`esc`/`locked`/`limit`/`error`.
+- **`apps/desktop/src/lib/liveSession.ts`** — Pętla `LiveSession` (nasłuch → reguły → lista kontrolek albo zrzut → pytanie → walidacja → zgoda → akcja) z odpytywaniem przejęcia co `400 ms`, `MAX_IDLE_STEPS = 4`, `MAX_BAD_REPLIES = 3`, `pause`/`resume` (licznik `epoch` odrzuca nieaktualne odpowiedzi), zgodą `allow(always)` oraz powodami końca `user`/`esc`/`locked`/`limit`/`error`.
   Pytanie o zgodę podaje okno, które naprawdę dostanie akcję; gdy przed wykonaniem jest tam już inne, sesja robi nowe zdjęcie.
   Druga odmowa systemu z rzędu (`MAX_REFUSALS`) albo brak uprawnienia (`LiveBlocked`) kończy sesję z powodem.
   Przejęcie przez osobę sprawdza tylko wtedy, gdy Desk działa bez pytania.
@@ -939,6 +940,24 @@ Frontend rozdziela protokół, pętlę i integrację z aplikacją:
   Wymusza tryb `read` (`LIVE_PERMISSION`) dla wątku sesji na żywo, zatrzymuje ją na blokadzie, `live://stop` i lokalnym podwójnym `Escape` oraz zapisuje historię i przełącznik `desk2.live.fnOn`.
   Przytrzymany `Fn` (`voice://state` z `held: true`) domyślnie dyktuje do aktywnej aplikacji (`screen_dictate_insert`).
   Gdy globalne dyktowanie jest wyłączone w Opcjach, Desk robi zrzut przy wciśnięciu, czeka maks. `20 s` na `voice://final`, otwiera wątek Claude w trybie `read` (`fnThreadOptions`) z załączonym zrzutem i przechodzi do `/rozmowa`.
+
+**Kolejność kroku (od najtańszej drogi).** Ta sama dla Ekranu na żywo i paska, bo obie używają `LiveSession`.
+
+1. **Reguły bez modelu.** Zdanie, które rozpoznaje `lib/quickCommands.ts`, idzie do `screen_quick_plan` i `screen_quick_run`: bez zrzutu i bez agenta. Ryzyko, pytania o zgodę, „Tylko podgląd” i limit akcji obowiązują jak przy każdym kroku. Gdy reguły nie znajdują jednej pewnej kontrolki, krok przechodzi dalej.
+2. **Lista kontrolek.** Desk czyta okno (`screen_quick_look`) równolegle ze zdjęciem, najwyżej `0,8 s`; aplikacja, której okna nie dało się przeczytać do końca, przez `30 s` dostaje od razu obraz. Gdy okno da się przeczytać do końca, należy do tej samej aplikacji co zdjęcie i ma co najmniej `3` nazwane kontrolki (i nie więcej bez nazwy niż z nazwą), Claude dostaje ponumerowaną listę i wskazuje numer (`{"type":"click","id":3}`). Nazwy są w cudzysłowach i są danymi z ekranu, nie poleceniami.
+3. **Obraz.** Gdy listy nie da się użyć albo model odpowie `{"look":true}`, idzie zdjęcie ekranu.
+
+Agent sesji startuje razem z sesją (`chat_warm`), a jego czat jest oznaczony `screen`: Claude Sonnet bez myślenia i z krótką instrukcją w miejsce instrukcji do kodowania, w trybie `read` bez narzędzi. Stan `connecting` pokazuje łączenie przy pierwszym pytaniu.
+
+Pomiar z 2026-12-25 (zmyślone ekrany, 14 poleceń po polsku, Mac z M5 Pro pod obciążeniem 20–58, więc liczby są gorsze niż na wolnym):
+
+| Droga | Pierwsza akcja, mediana / najgorzej | Trafność |
+| --- | --- | --- |
+| wersja 2.0.11: Opus, pełne zdjęcie, zimny start | 4,6 / 16,5 s | 23/28 |
+| Sonnet, zdjęcie, jedna rozmowa | 1,9 / 12,8 s | 13/14 |
+| lista kontrolek, agent rozgrzany | 1,0 / 15,4 s | 13/14 |
+
+Na moim oknie testowym (build debug): odczyt drzewa z 86 pozycjami ok. 0,25 s, zdjęcie z zapisem PNG ok. 0,22 s. Krok, po którym na ekranie nic widocznego się nie zmienia, trwa 1,7–2,4 s, bo `screen/quick/run.rs` czeka na potwierdzenie skutku. Okna z 3000 elementów nie dało się przeczytać w `1,5 s` (7 prób na 7), więc tam polecenie idzie przez agenta i obraz. Lokalny model wyboru kontrolki zmierzony i opisany w `docs/local-ground-model.md`; nie jest w Desku.
 
 ### 10.1 Pasek Desk nad systemem (`freefall`)
 
@@ -965,7 +984,7 @@ Pilnuje tego `tauriPermissions.test.ts`: żadna inna capability nie może wymien
 
 ### 10.2 Szybkie polecenia (bez modelu)
 
-Krótkie polecenia mówione przy przytrzymanym prawym `⌘`, wykonywane bez agenta i bez zrzutu ekranu.
+Krótkie polecenia mówione przy przytrzymanym prawym `⌘`, wykonywane bez agenta i bez zrzutu ekranu. Te same reguły i ten sam rdzeń są pierwszym krokiem sesji na żywo (10).
 `lib/quickCommands.ts` rozpoznaje zdanie, `screen/quick/` szuka kontrolki przez Accessibility i robi jeden krok.
 Pytanie przed wysłaniem, publikacją, zakupem, usunięciem i przy kontrolce bez nazwy wynika z reguł w `screen/quick/judge.rs`, nigdy z polecenia dla modelu, i dotyczy też paska sterującego ekranem (`screen_risk`).
 Zgoda na ryzykowny krok dotyczy tego, co było na ekranie przy pytaniu (`judge::Asked`: okno, tytuł oraz teksty, nagłówki, obrazy, zawartość pól i zaznaczenia w oknie, arkuszach i oknach dialogowych; bez przycisków i łączy) i obowiązuje 30 s. Tuż przed naciśnięciem Desk czyta to jeszcze raz; przy różnicy albo po czasie nic nie naciska i pyta od nowa (pasek sterujący ekranem robi nowy zrzut). Gdy okna nie da się przeczytać do końca, po zgodzie nie klika. Aplikacja, która nie pokazuje żadnego okna przez Accessibility, ma tylko porównanie numeru okna i limit czasu. Okno z zegarem albo licznikiem będzie pytać w kółko.

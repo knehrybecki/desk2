@@ -11,6 +11,8 @@ const SHOT = {
   screenX: 0, screenY: 0, screenWidth: 2000, screenHeight: 1000, targetApp: "Safari", targetWindow: "Sklep", targetId: 7,
 };
 const ALLOWED = { supported: true, accessibility: true, screenRecording: true, inputMonitoring: true, reason: null };
+/** A click the core has found by itself, in the middle of the screen of SHOT. */
+const SAVE = { id: 3, label: "Zapisz", asks: "click", risk: null, x: 300, y: 200, app: "Safari", window: "Sklep" };
 
 const world = vi.hoisted(() => ({
   native: true,
@@ -59,7 +61,7 @@ const api = vi.hoisted(() => {
     screenWindowAt: async () => ({ app: "Safari", window: "Sklep", id: 7 }),
     screenPermissions: vi.fn(),
     screenOpenApp: vi.fn(async (name: string) => name),
-    screenGroundTarget: vi.fn(async (): Promise<unknown> => null),
+    screenQuickLook: vi.fn(async (): Promise<unknown> => null),
     screenRisk: vi.fn(async (): Promise<unknown> => null),
     localGrounderRefine: async () => null,
     screenClick: vi.fn(async (..._args: unknown[]) => {}),
@@ -91,6 +93,7 @@ const chats = vi.hoisted(() => {
       return id;
     }),
     close: async (id: string) => void threads.delete(id),
+    warm: async (_id: string) => {},
     async send(id: string) {
       const text = JSON.stringify(this.replies.shift() ?? { say: "Gotowe", actions: [], done: true });
       threads.get(id)?.chat.turns.push({ role: "user" }, { role: "agent", blocks: [{ kind: "text", text }] });
@@ -154,6 +157,9 @@ beforeEach(async () => {
   chats.replies.length = 0;
   api.screenCapture.mockReset().mockResolvedValue(SHOT);
   api.screenPermissions.mockReset().mockResolvedValue(ALLOWED);
+  // What the core plans by itself; nothing, unless the test says so.
+  api.screenQuickPlan.mockReset().mockResolvedValue(null);
+  api.screenQuickRun.mockReset().mockResolvedValue({ state: "done", text: "" });
   setPrefs({ lang: "pl" });
   setMicTriggerMode("ptt");
   // Claude does not dictate, it talks: see the test of its own.
@@ -239,12 +245,12 @@ describe("the bar over the system", () => {
       world.layout = { ...world.layout, dictationProvider: "claude" };
       await render();
       await order({ type: "opened", voice: false });
-      api.screenGroundTarget.mockResolvedValueOnce({ x: 300, y: 200, label: "Zapisz" });
+      api.screenQuickPlan.mockResolvedValueOnce(SAVE);
       await order({ type: "say", text: "kliknij Zapisz" });
       expect(view().mode).toBe("consent");
       await say("tak", 7);
       expect(api.voiceStart).toHaveBeenLastCalledWith(expect.objectContaining({ provider: "local" }));
-      expect(api.screenClick).toHaveBeenCalledTimes(1);
+      expect(api.screenQuickRun).toHaveBeenCalledExactlyOnceWith(3);
     });
   });
 
@@ -252,19 +258,19 @@ describe("the bar over the system", () => {
     await render();
     await order({ type: "opened", voice: false });
     expect(view()).toMatchObject({ mode: "idle", app: "Safari" });
-    api.screenGroundTarget.mockResolvedValueOnce({ x: 300, y: 200, label: "Zapisz" });
+    api.screenQuickPlan.mockResolvedValueOnce(SAVE);
     await order({ type: "say", text: "kliknij Zapisz" });
     expect(view()).toMatchObject({ mode: "consent", text: "Kliknąć „Zapisz”?", detail: "Okno „Sklep”" });
-    expect(api.screenClick).not.toHaveBeenCalled();
+    expect(api.screenQuickRun).not.toHaveBeenCalled();
     await order({ type: "answer", allow: true, always: false, frame: view().frame });
-    expect(api.screenClick).toHaveBeenCalledWith(300, 200, "left", false, 7);
+    expect(api.screenQuickRun).toHaveBeenCalledExactlyOnceWith(3);
   });
 
   it("draws the place of the click on the screen, and takes it away only after it was drawn", async () => {
     let drawn = () => {};
     await render();
     await order({ type: "opened", voice: false });
-    api.screenGroundTarget.mockResolvedValueOnce({ x: 300, y: 200, label: "Zapisz" });
+    api.screenQuickPlan.mockResolvedValueOnce(SAVE);
     // The core first looks how large the button there is.
     api.freefallDraw.mockImplementationOnce(() => new Promise<void>((resolve) => (drawn = resolve)));
     await order({ type: "say", text: "kliknij Zapisz" });
@@ -282,7 +288,7 @@ describe("the bar over the system", () => {
     world.orders.push("[]", '{"type":"answer","allow":true}', '{"type":"opened","voice":false}', '{"type":"say","text":"otwórz Safari"}');
     await render();
     await wait(20);
-    expect(api.screenOpenApp).toHaveBeenCalledWith("Safari");
+    expect(api.screenQuickPlan).toHaveBeenCalledExactlyOnceWith({ kind: "open", app: "Safari" });
   });
 
   it("shows the screen to Claude, also when another model was chosen for clicks before", async () => {
@@ -418,9 +424,9 @@ describe("the bar over the system", () => {
     setPrefs({ lang: "en" });
     await render();
     await order({ type: "opened", voice: false });
-    api.screenGroundTarget.mockResolvedValueOnce({ x: 300, y: 200, label: "Zapisz" });
+    api.screenQuickPlan.mockResolvedValueOnce(SAVE);
     await order({ type: "say", text: "kliknij Zapisz" });
-    expect(view()).toMatchObject({ lang: "en", text: "Click “Zapisz”?", options: { shortcut: "⌥⇧Space" } });
+    expect(view()).toMatchObject({ lang: "en",text: "Click “Zapisz”?", options: { shortcut: "⌥⇧Space" } });
   });
 
   it("goes away when Desk is locked", async () => {

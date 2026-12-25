@@ -33,7 +33,7 @@ pub enum MenuItem {
 }
 
 /// What the person said, once it is certain which kind of command it is
-/// (`fastCommands.ts`). What it means on the screen is decided here.
+/// (`quickCommands.ts`). What it means on the screen is decided here.
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Intent {
@@ -78,6 +78,87 @@ pub fn pressable(view: &View, window: usize) -> Vec<usize> {
     }
     found.sort_by_key(|&i| ((middle(i).1 / 24.) as i64, middle(i).0 as i64));
     found
+}
+
+/// One control or text of a window, as it is told to an agent that gets no picture.
+#[derive(serde::Serialize, Clone, Debug, PartialEq)]
+pub struct Listed {
+    pub role: &'static str,
+    /// As the window shows it, cut short; empty for a control without a name.
+    pub name: String,
+    /// "on", "off", "empty", "filled", "disabled" or "password"; otherwise empty. Never what stands in a field.
+    pub state: &'static str,
+    /// On the desktop, in points.
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+/// Longer lines are cut: a list tells what is where, not what a document says.
+const NAME_CHARS: usize = 120;
+
+/// The controls and texts of a window in reading order, at most `most`; false when not all of them.
+pub fn listed(view: &View, window: usize, most: usize) -> (Vec<Listed>, bool) {
+    let mut found: Vec<&Thing> = view
+        .things
+        .iter()
+        .filter(|thing| thing.window == window && thing.rect.w >= 4. && thing.rect.h >= 4.)
+        .filter(|thing| {
+            is_pressed(thing) || is_field(thing) || !thing.names.is_empty() && matches!(thing.role.as_str(), "AXStaticText" | "AXHeading" | "AXImage" | "AXSlider")
+        })
+        .collect();
+    let line = |thing: &Thing| ((thing.rect.y + thing.rect.h / 2.) / 24.) as i64;
+    found.sort_by_key(|thing| (line(thing), thing.rect.x as i64));
+    // A text that only repeats the control it lies on says nothing more.
+    let repeats = |text: &Thing| {
+        text.role == "AXStaticText"
+            && found.iter().any(|other| {
+                other.role != "AXStaticText" && other.names.first() == text.names.first() && within(&text.rect, &other.rect)
+            })
+    };
+    let kept: Vec<&Thing> = found.iter().copied().filter(|thing| !repeats(thing)).collect();
+    let all = kept.len() <= most;
+    let items = kept
+        .into_iter()
+        .take(most)
+        .map(|thing| {
+            let role = match thing.role.as_str() {
+                "AXButton" | "AXDisclosureTriangle" => "button",
+                "AXLink" => "link",
+                "AXMenuItem" | "AXMenuButton" | "AXPopUpButton" => "menu",
+                "AXCheckBox" => "checkbox",
+                "AXRadioButton" if !is_tab(thing) => "radio",
+                "AXRadioButton" | "AXTab" => "tab",
+                "AXSwitch" => "switch",
+                "AXStaticText" => "text",
+                "AXHeading" => "heading",
+                "AXImage" => "image",
+                "AXSlider" => "slider",
+                _ => "field",
+            };
+            let chosen = matches!(role, "checkbox" | "radio" | "tab" | "switch");
+            let state = match &thing.value {
+                _ if thing.secure => "password",
+                _ if !thing.enabled => "disabled",
+                Value::State(n) if chosen => {
+                    if *n == 0 { "off" } else { "on" }
+                }
+                Value::Field { len: 0, .. } => "empty",
+                Value::Field { .. } => "filled",
+                _ => "",
+            };
+            let name = thing.names.first().map(|n| n.split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default();
+            let Rect { x, y, w, h } = thing.rect;
+            Listed { role, name: name.chars().take(NAME_CHARS).collect(), state, x, y, w, h }
+        })
+        .collect();
+    (items, all)
+}
+
+fn within(inner: &Rect, outer: &Rect) -> bool {
+    let (x, y) = (inner.x + inner.w / 2., inner.y + inner.h / 2.);
+    x >= outer.x && x <= outer.x + outer.w && y >= outer.y && y <= outer.y + outer.h
 }
 
 /// Which of the six parts of a window a point lies in, counted 1 to 6, three in a row.
@@ -780,6 +861,43 @@ mod tests {
     }
     fn typed(len: usize) -> Value {
         Value::Field { hash: len as u64, len }
+    }
+
+    #[test]
+    fn a_window_is_listed_without_what_stands_in_its_fields() {
+        let at = |key, role: &str, name: &str, x: f64, y: f64| Thing { rect: Rect { x, y, w: 80., h: 20. }, ..thing(key, role, name) };
+        let field = Thing { value: typed(7), ..at(3, "AXTextField", "Imię", 0., 60.) };
+        let password = Thing { secure: true, value: typed(9), ..at(4, "AXTextField", "Hasło", 0., 90.) };
+        let box_ = Thing { value: Value::State(1), ..at(5, "AXCheckBox", "Pamiętaj", 0., 120.) };
+        let grey = Thing { enabled: false, ..at(6, "AXButton", "Wyślij", 100., 0.) };
+        let shown = view(vec![
+            grey,
+            at(1, "AXButton", "Zapisz", 0., 0.),
+            // The label of the button itself is not a second line.
+            at(2, "AXStaticText", "Zapisz", 0., 0.),
+            at(7, "AXStaticText", "Dzień dobry,\n   przyjedziemy  w środę", 0., 30.),
+            field,
+            password,
+            box_,
+            Thing { window: 1, ..at(8, "AXButton", "Inne okno", 0., 0.) },
+            at(9, "AXRow", "Wiersz", 0., 150.),
+        ]);
+        let (items, all) = listed(&shown, 0, 20);
+        assert!(all);
+        let told: Vec<(&str, &str, &str)> = items.iter().map(|i| (i.role, i.name.as_str(), i.state)).collect();
+        assert_eq!(
+            told,
+            [
+                ("button", "Zapisz", ""),
+                ("button", "Wyślij", "disabled"),
+                ("text", "Dzień dobry, przyjedziemy w środę", ""),
+                ("field", "Imię", "filled"),
+                ("field", "Hasło", "password"),
+                ("checkbox", "Pamiętaj", "on"),
+            ]
+        );
+        let (cut, all) = listed(&shown, 0, 2);
+        assert_eq!((cut.len(), all), (2, false));
     }
 
     #[test]

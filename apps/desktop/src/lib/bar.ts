@@ -173,7 +173,11 @@ function activity(live: LiveState, tr: Tr): string {
   const last = live.lines.at(-1);
   const said = last?.cls === "ln-a" ? last.text : "";
   const a = live.doing;
-  if (!a) return said ? tr("Sprawdzam, co się zmieniło") : tr("Patrzę na ekran");
+  if (!a) {
+    if (live.status === "connecting") return tr("Łączę z Claude");
+    if (said) return tr("Sprawdzam, co się zmieniło");
+    return live.status === "thinking" ? tr("Myślę") : tr("Patrzę na ekran");
+  }
   switch (a.type) {
     case "click":
       if (!a.why) return tr("Klikam");
