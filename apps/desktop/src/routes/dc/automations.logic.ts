@@ -62,7 +62,11 @@ interface State {
   showProjectPick?: boolean;
   showTemplatePick?: boolean;
   showAdvanced?: boolean;
+  /** The person chose what the bot may do: a template does not change it. */
+  modeChosen?: boolean;
 }
+
+const FULL_ACCESS: BotSpec["permissions"] = { mode: "yolo", allowedTools: [] };
 
 type Input = { target: { value: string } };
 
@@ -106,7 +110,7 @@ export class Component extends DCLogic<Props, State> {
       },
       edit: () => {
         setDoc();
-        this.setState({ dialog: true, draft: draftFromSpec(item.projectHint, item.spec), editing: id, error: "" });
+        this.setState({ dialog: true, draft: draftFromSpec(item.projectHint, item.spec), modeChosen: true, editing: id, error: "" });
       },
       run: async () => {
         try { await actions.runNow(id); } catch (e) { toast(String(e)); }
@@ -265,8 +269,8 @@ export class Component extends DCLogic<Props, State> {
       projectOptions, channels, noPhone: !paired, paired, templateError: this.props.templateError,
       newJob: () => {
         const next = draftFromSpec(projectList[0]?.path ?? "");
-        if (!showJobs) next.kind = "manual";
-        this.setState({ draft: next, dialog: true, editing: undefined, error: "", showProjectPick: false, showTemplatePick: false, showAdvanced: showJobs });
+        if (!showJobs) Object.assign(next, { kind: "manual", permissions: FULL_ACCESS });
+        this.setState({ draft: next, modeChosen: false, dialog: true, editing: undefined, error: "", showProjectPick: false, showTemplatePick: false, showAdvanced: showJobs });
       },
       isBotDialog: !showJobs,
       isJobDialog: showJobs,
@@ -308,7 +312,9 @@ export class Component extends DCLogic<Props, State> {
       pickTemplate: (e: Input) => {
         const template = templates.find((t) => t.id === e.target.value);
         const next = draftFromSpec(draft.project, template?.spec, template?.id);
-        change({ ...next, paused: draft.paused });
+        // A template makes a bot here too, and a new bot has full access until the person chooses something else.
+        const permissions = this.state.modeChosen ? draft.permissions : template || !showJobs ? FULL_ACCESS : next.permissions;
+        change({ ...next, permissions, paused: draft.paused });
       },
       agents: [...Object.entries(AGENTS).map(([id, name]) => ({ id, name })), ...(this.props.apiAgents ?? [])],
       pickProject: (e: Input) => change({ project: e.target.value }),
@@ -334,7 +340,10 @@ export class Component extends DCLogic<Props, State> {
         ...(e.target.value !== "local" ? { agent: "claude", permissions: { mode: "read", allowedTools: [] } as const, kind: "manual", additional: [] } : {}),
       }),
       toggleRemote: () => change({ remoteReport: !draft.remoteReport }),
-      pickMode: (e: Input) => change({ permissions: { ...draft.permissions, mode: e.target.value as BotPermissionMode } }),
+      pickMode: (e: Input) => {
+        this.setState({ modeChosen: true });
+        change({ permissions: { ...draft.permissions, mode: e.target.value as BotPermissionMode } });
+      },
       typeName: (e: Input) => change({ name: e.target.value }),
       typePrompt: (e: Input) => change({ prompt: e.target.value }),
       typeCron: (e: Input) => change({ cron: e.target.value }),

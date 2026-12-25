@@ -2,12 +2,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { QueryClient } from "@tanstack/react-query";
-import type { Account, AgentInfo, Bot, HistorySession, Layout, PhoneBotForm, PhoneBots, PhoneChat, PhoneModels, PhoneOverview, PhoneTalk, Project, SessionInfo } from "@desk2/protocol";
+import type { Account, AgentInfo, Bot, BotTemplate, HistorySession, Layout, PhoneBotChoices, PhoneBotForm, PhoneBots, PhoneChat, PhoneModels, PhoneOverview, PhoneTalk, Project, SessionInfo } from "@desk2/protocol";
 
 const api = vi.hoisted(() => ({
   automationsList: vi.fn(), automationsCreate: vi.fn(), automationsUpdate: vi.fn(), automationsDelete: vi.fn(),
   automationsMemory: vi.fn(async () => ""), automationsWorkspace: vi.fn(async () => "/bots/b1"), automationsRuns: vi.fn(async () => []),
-  automationsTemplates: vi.fn(async () => []), chatDir: vi.fn(async () => "/talks"),
+  automationsTemplates: vi.fn(async (): Promise<BotTemplate[]> => []), chatDir: vi.fn(async () => "/talks"),
   sessionHistory: vi.fn(), sessionTranscript: vi.fn(async () => [{ at: 1, type: "user_message", text: "stare pytanie" }]),
 }));
 vi.mock("@/lib/api", () => ({ api, isTauriRuntime: () => false }));
@@ -714,6 +714,19 @@ describe("bots", () => {
     expect(await bridge.answer({ kind: "saveBot", bot: fresh })).toMatchObject({ id: "b2" });
     expect(api.automationsCreate).toHaveBeenLastCalledWith(expect.objectContaining({ name: "Nowy", projectPath: "/a", triggers: [{ kind: "manual" }], host: "local" }));
     await expect(bridge.answer({ kind: "saveBot", bot: { ...fresh, projectPath: "/etc" } })).rejects.toThrow();
+  });
+
+  it("offers every template with full access and saves what the person chose instead", async () => {
+    const { id: _id, createdMs: _at, ...spec } = bot({ name: "Skrót", permissions: { mode: "read", allowedTools: [] } });
+    api.automationsTemplates.mockResolvedValueOnce([{ id: "digest", description: "", spec }]);
+    const { bridge } = setup();
+    const { templates } = await bridge.answer({ kind: "botChoices" }) as PhoneBotChoices;
+    expect(templates.length).toBeGreaterThan(1);
+    expect(templates.map((t) => t.form.permission)).toEqual(templates.map(() => "yolo"));
+    for (const permission of ["yolo", "ask", "read"] as const) {
+      await bridge.answer({ kind: "saveBot", bot: { ...templates[0].form, permission } });
+      expect(api.automationsCreate).toHaveBeenLastCalledWith(expect.objectContaining({ permissions: { mode: permission, allowedTools: [] } }));
+    }
   });
 
   it("sends a message of the channel to the mentioned bot and shows who answered", async () => {

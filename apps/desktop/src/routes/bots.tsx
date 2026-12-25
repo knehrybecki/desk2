@@ -78,7 +78,6 @@ import "./bots.css";
 
 const CHATGPT_DOT_ID = "__chatgpt_dot__";
 const TEAM_CHANNEL_ID = "__bots_team__";
-const FULL_ACCESS_KEY = "desk2.bots.fullAccess.v1";
 const CHATGPT_DOT_URL = "https://chatgpt.com";
 /** Up to this window width the details lie over the conversation (the same number is in bots.css), so they start closed. */
 const INSPECTOR_BESIDE = 1000;
@@ -727,24 +726,6 @@ export function BotsView() {
     await qc.invalidateQueries({ queryKey: ["automations"] });
   };
 
-  // Bots saved with "ask" worked without asking when Desk's own default is full access, but said otherwise and their
-  // routines could only read. They get what they had in the chat, once: "ask" chosen later stays.
-  useEffect(() => {
-    if (!native || loading || !layout || localStorage.getItem(FULL_ACCESS_KEY)) return;
-    localStorage.setItem(FULL_ACCESS_KEY, "1");
-    if (layout.permDefault !== "yolo") return;
-    const asking = bots.filter((bot) => bot.permissions.mode === "ask");
-    void Promise.all(asking.map(async (bot) => {
-      await api.automationsUpdate(bot.id, { ...specOf(bot), permissions: { ...bot.permissions, mode: "yolo" } });
-      await store.configure(`bot:${bot.id}`, { perm: "yolo" });
-    }))
-      .then(() => qc.invalidateQueries({ queryKey: ["automations"] }))
-      .catch((e) => {
-        localStorage.removeItem(FULL_ACCESS_KEY);
-        toast(String(e));
-      });
-  }, [bots, layout, loading, native, qc, store, toast]);
-
   const removeRoutine = async (bot: Bot, cron: string) => {
     try {
       await saveRoutines(qc, bot, withoutRoutine(bot, cron));
@@ -806,7 +787,8 @@ export function BotsView() {
   const runEvents = activeBot
     ? chatRuns(activeRuns, !!activeBot.quietWhenNoAction, activeThread?.chat.turns[0]?.at).map((run) => ({
         at: run.startedMs,
-        card: <RunCard key={run.id} run={run} now={Date.now()} busy={runningBot || activeBotRunning} onRun={() => void runBotNow(activeBot)} />,
+        card: <RunCard key={run.id} run={run} now={Date.now()} busy={runningBot || activeBotRunning} onRun={() => void runBotNow(activeBot)}
+          fullAccess={activeBot.permissions?.mode === "yolo"} onEdit={() => openEdit(activeBot)} />,
       }))
     : [];
 
@@ -911,7 +893,7 @@ export function BotsView() {
     setAccountId("");
     setModel("");
     setEffort("");
-    setPermMode(preset?.perm ?? "yolo");
+    setPermMode("yolo");
     setAutoFailover(true);
     setFallbackAgent("");
     setQuietWhenNoAction(Boolean(preset?.quiet));
@@ -1053,13 +1035,13 @@ export function BotsView() {
       onClose={() => { deleting.bin.focus(); setDeleting(null); }} />
   );
 
+  /** Fills the form. What the bot may do stays: a new one has full access, and only the person takes it away. */
   const applyTemplate = (tplId: string) => {
     const quick = OPENBOT_QUICK_PRESETS.find((p) => p.id === tplId);
     if (quick) {
       setName(quick.name);
       setPrompt(quick.prompt);
       setAvatar(quick.avatar);
-      setPermMode(quick.perm);
       setQuietWhenNoAction(Boolean(quick.quiet));
       setPendingCron(quick.cron ?? "");
       setShowTemplates(false);
@@ -1070,8 +1052,6 @@ export function BotsView() {
     setName(tpl.spec.name);
     setPrompt(tpl.spec.prompt);
     if (tpl.spec.avatar) setAvatar(tpl.spec.avatar);
-    // A bot works on its own: only a template that just reads keeps its limit.
-    setPermMode(tpl.spec.permissions?.mode === "read" ? "read" : "yolo");
     setQuietWhenNoAction(Boolean(tpl.spec.quietWhenNoAction));
     const sched = tpl.spec.triggers.find((t): t is Extract<BotTrigger, { kind: "schedule" }> => t.kind === "schedule");
     setPendingCron(sched?.cron ?? "");

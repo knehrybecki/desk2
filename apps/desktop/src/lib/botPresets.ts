@@ -1,5 +1,3 @@
-import type { BotPermissionMode } from "@desk2/protocol";
-
 export interface QuickBotPreset {
   id: string;
   name: string;
@@ -7,7 +5,6 @@ export interface QuickBotPreset {
   avatar: string;
   prompt: string;
   cron?: string;
-  perm: BotPermissionMode;
   quiet?: boolean;
 }
 
@@ -20,7 +17,6 @@ export const OPENBOT_QUICK_PRESETS: QuickBotPreset[] = [
     prompt:
       "Jesteś moim Szefem Sztabu. Pilnujesz priorytetów dnia, zbierasz postępy z projektów, nowych PR i zaległych ustaleń. Odpowiadasz krótko, konkretnie w punktach i zapisujesz ważne decyzje w pamięci.",
     cron: "30 8 * * 1-5",
-    perm: "read",
     quiet: true,
   },
   {
@@ -30,7 +26,6 @@ export const OPENBOT_QUICK_PRESETS: QuickBotPreset[] = [
     avatar: "bot-pet-squirrel",
     prompt:
       "Jesteś moim Badaczem Sieci. Monitorujesz wskazane strony, nowości AI, ceny i działania konkurencji (korzystając z własnej przeglądarki bota). Zawsze podajesz źródła i konkretne wnioski do działania.",
-    perm: "yolo",
     quiet: true,
   },
   {
@@ -40,7 +35,6 @@ export const OPENBOT_QUICK_PRESETS: QuickBotPreset[] = [
     avatar: "bot-pet-beaver",
     prompt:
       "Jesteś starszym inżynierem od code review. Czytasz diffy, testy i architekturę, wskazujesz konkretne ryzyka z plikiem i linią oraz proponujesz najprostsze poprawki bez zbędnego lania wody.",
-    perm: "read",
     quiet: true,
   },
   {
@@ -50,7 +44,6 @@ export const OPENBOT_QUICK_PRESETS: QuickBotPreset[] = [
     avatar: "bot-blob-blue",
     prompt:
       "Jesteś moim Asystentem Operacyjnym. Pomagasz porządkować zadania, przygotowywać maile, follow-upy, checklisty oraz pilnować terminów. Pamiętasz moje preferencje i styl pracy między rozmowami.",
-    perm: "yolo",
   },
 ];
 

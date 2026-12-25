@@ -1485,6 +1485,12 @@ export const screensEn: Record<string, string> = {
   "Kim jest, jaką ma rolę i jak ma odpowiadać (stała instrukcja)": "Who it is, what its role is and how it should answer (permanent instruction)",
   "Tylko odczyt (raporty)": "Read only (reports)",
   "Pełny dostęp (autonomiczny)": "Full access (autonomous)",
+  "Brak uprawnień": "No permission",
+  "Zabrakło uprawnień: {tools}.": "Permissions were missing: {tools}.",
+  "Bot pracuje sam i nikt nie mógł się zgodzić. Aby to zmienić, wybierz: Edytuj bota → Uprawnienia → Pełny dostęp.":
+    "The bot works by itself and nobody could agree. To change that, choose Edit bot → Permissions → Full access.",
+  "Ten bot ma już pełny dostęp, więc uruchom go ponownie. Jeśli to się powtórzy, odmawiają zabezpieczenia programu agenta.":
+    "This bot already has full access, so run it again. If it happens again, the safety rules of the agent program refuse it.",
   "Konto / Profil": "Account / Profile",
   "Domyślne konto agenta": "The agent's default account",
   "Zapasowy agent przy limicie": "Fallback agent at a limit",

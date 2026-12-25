@@ -49,6 +49,7 @@ static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 #[serde(rename_all = "camelCase")]
 pub enum PermissionMode {
     Read,
+    /// Fills in a saved bot without a mode, so its access does not grow by itself. A new bot: `usual_permissions`.
     #[default]
     Ask,
     Yolo,
@@ -223,6 +224,10 @@ struct Store {
     /// Non-skipped runs started per bot and local calendar day (`YYYY-MM-DD`),
     /// tracked separately from the capped `runs` history.
     daily_counts: BTreeMap<String, BTreeMap<String, u32>>,
+    /// The bots from before had "ask" without anybody's choice; they got full access once (`give_full_access`).
+    /// A file from before has no such field, a new one needs no change.
+    #[serde(default)]
+    full_access_given: bool,
 }
 
 impl Default for Store {
@@ -235,6 +240,7 @@ impl Default for Store {
             runs: BTreeMap::new(),
             checked: BTreeMap::new(),
             daily_counts: BTreeMap::new(),
+            full_access_given: true,
         }
     }
 }
@@ -488,6 +494,35 @@ fn stream_output(agent: &str, args: &mut Vec<String>) {
     }
 }
 
+/// The line before the bot's own words that names what it was not allowed to use. `runDenied` in botMemory.ts reads it.
+pub(crate) const DENIED: &str = "Brak uprawnień: ";
+
+/// What a run was not allowed to use, in the words of a person.
+pub(crate) fn denied_names(tools: &[String]) -> String {
+    let mut names: Vec<&str> = vec![];
+    for tool in tools {
+        // `mcp__server__browser` of Claude, `file_system.bash` of Vibe.
+        let short = tool.rsplit("__").next().unwrap_or(tool).rsplit('.').next().unwrap_or(tool);
+        let name = match short.to_ascii_lowercase().as_str() {
+            "websearch" | "web_search" => tr!("wyszukiwanie w internecie", "web search"),
+            "webfetch" | "web_fetch" => tr!("otwieranie stron", "opening pages"),
+            "browser" => tr!("przeglądarka", "browser"),
+            "computer_control" => tr!("sterowanie komputerem", "computer control"),
+            "bash" => tr!("polecenia w terminalu", "terminal commands"),
+            "edit" | "write" | "multiedit" | "notebookedit" | "write_file" | "search_replace" => tr!("zmiana plików", "changing files"),
+            _ => short,
+        };
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names.join(", ")
+}
+
+fn denied_of(summary: &str) -> Option<&str> {
+    summary.split_once("\nTokeny: ")?.1.lines().skip(1).take(2).find_map(|line| line.strip_prefix(DENIED))
+}
+
 /// The bot's own words. Before them `execute_with_progress` writes the chosen model ("agent / model / effort: why")
 /// and the tokens.
 fn answer_of(summary: &str) -> &str {
@@ -495,8 +530,10 @@ fn answer_of(summary: &str) -> &str {
     if summary.lines().next().is_some_and(|line| line.contains(" / ")) {
         if let Some((_, rest)) = summary.split_once("\nTokeny: ") {
             answer = rest.split_once('\n').map_or("", |(_, text)| text);
-            if answer.starts_with("Uwaga: ") {
-                answer = answer.split_once('\n').map_or("", |(_, text)| text);
+            for line in ["Uwaga: ", DENIED] {
+                if answer.starts_with(line) {
+                    answer = answer.split_once('\n').map_or("", |(_, text)| text);
+                }
             }
         }
     }
@@ -508,6 +545,10 @@ fn told(run: &Run) -> String {
     let text = match (run.status, run.summary.as_str()) {
         (RunStatus::Skipped, LIMIT_REACHED) => tr!("Rutyna pominięta: wyczerpany dzienny limit uruchomień.", "Routine skipped: the daily run limit is used up.").to_string(),
         (RunStatus::Failed, INTERRUPTED) => tr!("Rutyna przerwana: Desk został zamknięty w trakcie.", "Routine interrupted: Desk was closed while it ran.").to_string(),
+        (RunStatus::Failed, summary) if denied_of(summary).is_some() => format!(
+            "{}: {}. {}",
+            tr!("Zabrakło uprawnień", "Permissions were missing"), denied_of(summary).unwrap_or_default(), answer_of(summary),
+        ),
         _ => match answer_of(&run.summary) {
             "" => run.summary.clone(),
             answer => answer.to_string(),
@@ -1122,7 +1163,7 @@ fn metered_command(cmd: Command, prompt: String, remaining: Option<u64>, timeout
             meter.error = Some(if error.trim().is_empty() { meter.text.clone() } else { error });
         }
         let tokens = meter.accounted(input_size);
-        Ok(crate::routing_runtime::Attempt { text: clean(&meter.text), error: meter.error.map(|e| clean(&e)), tokens, estimated: !meter.reported })
+        Ok(crate::routing_runtime::Attempt { text: clean(&meter.text), error: meter.error.map(|e| clean(&e)), tokens, estimated: !meter.reported, denied: meter.denied })
 }
 
 // ── Engine ──────────────────────────────────────────────────────────────────
@@ -1140,6 +1181,8 @@ pub struct Automations {
     seq: AtomicU64,
     /// Runs the last quit cut short, until the scheduler has told of them.
     interrupted: Mutex<Vec<Run>>,
+    /// Names of the bots that this start gave full access.
+    full_access: Mutex<Vec<String>>,
     started_ms: i64,
 }
 
@@ -1965,6 +2008,21 @@ fn close_interrupted(store: &mut Store) -> Vec<Run> {
     closed
 }
 
+/// Once: the bots of the Bots screen with "ask" get full access, because nobody answers while they run and every tool is
+/// refused. "Read" was somebody's choice and stays, and so does an "ask" that is chosen later. Returns their names.
+fn give_full_access(store: &mut Store) -> Vec<String> {
+    if std::mem::replace(&mut store.full_access_given, true) {
+        return vec![];
+    }
+    store.bots.iter_mut()
+        .filter(|b| b.spec.avatar.starts_with("bot-") && b.spec.permissions.mode == PermissionMode::Ask)
+        .map(|b| {
+            b.spec.permissions.mode = PermissionMode::Yolo;
+            b.spec.name.clone()
+        })
+        .collect()
+}
+
 fn save_store(path: &Path, store: &Store) -> Result<(), String> {
     let json = serde_json::to_string_pretty(store).map_err(|e| e.to_string())?;
     save_private(path, json.as_bytes())
@@ -2003,6 +2061,16 @@ impl Automations {
             }
         };
         let interrupted = close_interrupted(&mut data);
+        let mut full_access = vec![];
+        if init_error.is_none() && !data.full_access_given {
+            let mut next = data.clone();
+            let names = give_full_access(&mut next);
+            // Not written: the bots stay as they were, and the next start tries again.
+            match save_store(&path, &next) {
+                Ok(()) => (data, full_access) = (next, names),
+                Err(e) => eprintln!("automations: the bots did not get full access: {e}"),
+            }
+        }
         Automations {
             store: Mutex::new(StoreState {
                 webhook_listening: false,
@@ -2012,6 +2080,7 @@ impl Automations {
                 late: BTreeMap::new(),
             }),
             interrupted: Mutex::new(interrupted),
+            full_access: Mutex::new(full_access),
             started_ms: now_ms(),
             path,
             runner,
@@ -2319,6 +2388,11 @@ impl Automations {
         Ok((run, bot))
     }
 
+    /// The bots that this start gave full access, to be told of once.
+    fn take_full_access(&self) -> Vec<String> {
+        std::mem::take(&mut *self.full_access.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
     /// Says what the last quit cut short: the run is in the log as failed, and nobody was told.
     pub fn tell_interrupted(&self) {
         let runs = std::mem::take(&mut *self.interrupted.lock().unwrap_or_else(|e| e.into_inner()));
@@ -2546,7 +2620,6 @@ pub fn templates() -> Vec<Template> {
              prompt: &str,
              triggers: Vec<Trigger>,
              agent: &str,
-             mode: PermissionMode,
              replies: Vec<Reply>| Template {
         id: id.into(),
         description: description.into(),
@@ -2556,7 +2629,7 @@ pub fn templates() -> Vec<Template> {
             prompt: prompt.into(),
             agent: agent.into(),
             triggers,
-            permissions: Permissions { mode, allowed_tools: vec![] },
+            permissions: usual_permissions(),
             replies,
             ..BotSpec::default()
         },
@@ -2570,7 +2643,6 @@ pub fn templates() -> Vec<Template> {
             "Naprawiam zgłoszenia błędów. Pracuję w osobnym worktree. Przed otwarciem PR uruchamiam testy. Nie scalam zmian.",
             vec![Trigger::Webhook { path: "repair".into() }, Trigger::Manual],
             "claude",
-            PermissionMode::Ask,
             usual_replies(),
         ),
         t(
@@ -2581,7 +2653,6 @@ pub fn templates() -> Vec<Template> {
             "Czytam diff i wyniki testów. Wskazuję konkretne pliki i linie. Zostawiam uwagi w Desk bez publikowania na GitHubie.",
             vec![Trigger::GitPr],
             "codex",
-            PermissionMode::Read,
             usual_replies(),
         ),
         t(
@@ -2592,7 +2663,6 @@ pub fn templates() -> Vec<Template> {
             "Sprawdzam obsługę logowania, sesji i uprawnień. Zgłaszam ryzyka z plikiem i linią. Niczego nie zmieniam.",
             vec![Trigger::Schedule { cron: "0 2 * * *".into() }],
             "claude",
-            PermissionMode::Read,
             usual_replies(),
         ),
         t(
@@ -2603,7 +2673,6 @@ pub fn templates() -> Vec<Template> {
             "Zbieram commity, nowe PR i wyniki testów z projektu i piszę krótkie podsumowanie na dziś.",
             vec![Trigger::Schedule { cron: "30 8 * * 1-5".into() }],
             "claude",
-            PermissionMode::Read,
             usual_replies(),
         ),
         Template {
@@ -2617,7 +2686,7 @@ pub fn templates() -> Vec<Template> {
                 auto_failover: true,
                 quiet_when_no_action: true,
                 triggers: vec![Trigger::Schedule { cron: "30 8 * * 1-5".into() }],
-                permissions: Permissions { mode: PermissionMode::Read, allowed_tools: vec![] },
+                permissions: usual_permissions(),
                 replies: usual_replies(),
                 ..BotSpec::default()
             },
@@ -2633,7 +2702,7 @@ pub fn templates() -> Vec<Template> {
                 auto_failover: true,
                 quiet_when_no_action: true,
                 triggers: vec![Trigger::Schedule { cron: "0 9 * * 1-5".into() }, Trigger::Manual],
-                permissions: Permissions { mode: PermissionMode::Ask, allowed_tools: vec![] },
+                permissions: usual_permissions(),
                 replies: usual_replies(),
                 ..BotSpec::default()
             },
@@ -2649,23 +2718,23 @@ pub fn templates() -> Vec<Template> {
                 auto_failover: true,
                 quiet_when_no_action: false,
                 triggers: vec![Trigger::Manual],
-                permissions: Permissions { mode: PermissionMode::Ask, allowed_tools: vec![] },
+                permissions: usual_permissions(),
                 replies: usual_replies(),
                 ..BotSpec::default()
             },
         },
         Template {
             id: "code-reviewer".into(),
-            description: "Read-only architectural and diff reviews citing exact file:line findings.".into(),
+            description: "Architectural and diff reviews citing exact file:line findings.".into(),
             spec: BotSpec {
                 name: "Recenzent Kodu".into(),
                 avatar: "bot-pet-beaver".into(),
-                prompt: "Jesteś starszym Recenzentem Kodu w trybie tylko do odczytu. Analizujesz architekturę, diffy, regresje, bezpieczeństwo oraz testy, wskazując każde znalezisko z dokładnym odniesieniem plik:linia i konkretną rekomendacją naprawy. Niczego nie modyfikujesz samodzielnie.".into(),
+                prompt: "Jesteś starszym Recenzentem Kodu. Analizujesz architekturę, diffy, regresje, bezpieczeństwo oraz testy, wskazując każde znalezisko z dokładnym odniesieniem plik:linia i konkretną rekomendacją naprawy. Niczego nie modyfikujesz samodzielnie.".into(),
                 agent: "codex".into(),
                 auto_failover: true,
                 quiet_when_no_action: true,
                 triggers: vec![Trigger::GitPr, Trigger::Manual],
-                permissions: Permissions { mode: PermissionMode::Read, allowed_tools: vec![] },
+                permissions: usual_permissions(),
                 replies: usual_replies(),
                 ..BotSpec::default()
             },
@@ -2676,6 +2745,20 @@ pub fn templates() -> Vec<Template> {
 // ── Tauri glue ──────────────────────────────────────────────────────────────
 
 pub struct AppAutomations(pub Arc<Automations>);
+
+/// What a new bot may do until a person chooses something else: everything, as nobody is there to answer its questions.
+pub fn usual_permissions() -> Permissions {
+    Permissions { mode: PermissionMode::Yolo, allowed_tools: vec![] }
+}
+
+/// The spec of a bot that is being created. One that does not say what the bot may do gets the usual permissions.
+pub fn new_spec(mut spec: serde_json::Value) -> Result<BotSpec, String> {
+    let chosen = spec.pointer("/permissions/mode").is_some_and(|mode| !mode.is_null());
+    if let Some(fields) = spec.as_object_mut().filter(|_| !chosen) {
+        fields.insert("permissions".into(), serde_json::json!(usual_permissions()));
+    }
+    serde_json::from_value(spec).map_err(|e| e.to_string())
+}
 
 /// Where a new bot says that it is done. `BotSpec::default()` stays with Desk alone: it also fills in the bots
 /// from before, and those say it where their owner chose.
@@ -2743,6 +2826,22 @@ fn make_notify<R: tauri::Runtime>(handle: AppHandle<R>) -> Notify {
     })
 }
 
+/// A card that stays until the owner has read it, as the one about the conversations after an update.
+fn tell_full_access<R: tauri::Runtime>(app: &AppHandle<R>, names: &[String]) {
+    if names.is_empty() {
+        return;
+    }
+    let at = crate::remote::now();
+    let mut entry = crate::inbox::Entry::new(format!("update:bots:{at}"), "update:bots".into(), crate::owner_events::What::Finished, at);
+    entry.name = tr!("Boty mają teraz pełny dostęp", "Bots now have full access").into();
+    let names = names.join(", ");
+    entry.text = tr!(
+        format!("Zmienione z „pytaj o zgodę” na pełny dostęp: {names}. Wcześniej w pracy bez Ciebie odmawiały im narzędzia. Inny wybór: Boty → Edytuj bota → Uprawnienia."),
+        format!("Changed from \"ask for approval\" to full access: {names}. Before, their tools were refused while they worked without you. To choose otherwise: Bots → Edit bot → Permissions.")
+    );
+    crate::inbox::add(app, entry, false);
+}
+
 pub fn start(app: &AppHandle, support: &Path) -> Arc<Automations> {
     let engine = Arc::new(Automations::new(
         support,
@@ -2774,6 +2873,7 @@ pub fn start(app: &AppHandle, support: &Path) -> Arc<Automations> {
             .init_error()
             .map(|err| format!("automations store is unavailable: {err}"));
         e.tell_interrupted();
+        tell_full_access(&err_handle, &e.take_full_access());
         // The first tick runs at once: that is where missed fires are caught up.
         loop {
             match e.try_due(now_ms()) {
@@ -3197,15 +3297,35 @@ mod tests {
         );
         for t in &list {
             assert!(validate(&t.spec).is_ok(), "{}", t.id);
+            assert_eq!(t.spec.permissions, usual_permissions(), "{}", t.id);
         }
-        assert_eq!(list[1].spec.permissions.mode, PermissionMode::Read);
         assert_eq!(list[4].spec.avatar, "bot-pet-owl");
         assert!(list[4].spec.auto_failover);
         assert_eq!(list[5].spec.avatar, "bot-pet-squirrel");
         assert!(list[5].spec.quiet_when_no_action);
         assert_eq!(list[6].spec.avatar, "bot-blob-blue");
         assert_eq!(list[7].spec.avatar, "bot-pet-beaver");
-        assert_eq!(list[7].spec.permissions.mode, PermissionMode::Read);
+    }
+
+    #[test]
+    fn a_new_bot_has_full_access_and_a_choice_or_a_saved_bot_stays_as_it_is() {
+        use PermissionMode::{Ask, Read, Yolo};
+        let new = |spec: serde_json::Value| new_spec(spec).unwrap().permissions;
+        assert_eq!(usual_permissions().mode, Yolo);
+        for unsaid in [
+            serde_json::json!({ "name": "A" }),
+            serde_json::json!({ "name": "A", "permissions": null }),
+            serde_json::json!({ "name": "A", "permissions": { "allowedTools": [] } }),
+        ] {
+            assert_eq!(new(unsaid), usual_permissions());
+        }
+        for (mode, chosen) in [("read", Read), ("ask", Ask), ("yolo", Yolo)] {
+            assert_eq!(new(serde_json::json!({ "name": "A", "permissions": { "mode": mode } })).mode, chosen);
+        }
+        assert!(new_spec(serde_json::json!({ "permissions": { "mode": "root" } })).is_err());
+        // A bot saved before without a mode does not get more than it had.
+        let saved: Bot = serde_json::from_str(r#"{"id":"b","createdMs":0,"name":"A"}"#).unwrap();
+        assert_eq!(saved.spec.permissions.mode, Ask);
     }
 
     #[test]
@@ -3486,6 +3606,64 @@ mod tests {
         assert_eq!(told(&headed), "ssh: permission denied");
         let bare = Run { summary: "claude / opus / low: Wybór ręczny\nTokeny: 7".into(), ..headed };
         assert_eq!(told(&bare), bare.summary);
+    }
+
+    #[test]
+    fn a_run_without_permissions_says_so_before_the_words_of_the_bot() {
+        for warning in ["", "\nUwaga: wykorzystano co najmniej 80% budżetu tokenów."] {
+            let run = Run {
+                id: "run-1".into(), bot_id: "bot-1".into(), trigger: "manual".into(), started_ms: 0, ended_ms: Some(1), late: None,
+                status: RunStatus::Failed,
+                summary: format!("claude / opus / low: Wybór ręczny\nTokeny: 5{warning}\n{DENIED}Zoom, Pan\nI could not search."),
+            };
+            assert_eq!(answer_of(&run.summary), "I could not search.");
+            let words = told(&run);
+            assert!(words.contains("Zoom, Pan") && words.ends_with("I could not search."), "{words}");
+            assert!(!words.contains("Tokeny"), "{words}");
+        }
+        assert_eq!(denied_names(&["Zoom".into(), "a.Zoom".into(), "mcp__x__Pan".into()]), "Zoom, Pan");
+        assert_eq!(denied_names(&["WebSearch".into(), "vibe.web_search".into()]).split(", ").count(), 1);
+    }
+
+    #[test]
+    fn bots_from_before_with_ask_get_full_access_once() {
+        use PermissionMode::{Ask, Read, Yolo};
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("automations.json");
+        let bot = |id: &str, avatar: &str, mode: &str| serde_json::json!({ "id": id, "createdMs": 0, "name": id, "avatar": avatar, "permissions": { "mode": mode, "allowedTools": [] } });
+        let old = serde_json::json!({ "version": SCHEMA_VERSION, "bots": [
+            bot("bot-asks", "bot-blob-blue", "ask"), bot("bot-reads", "bot-blob-blue", "read"),
+            bot("bot-full", "bot-blob-blue", "yolo"), bot("bot-job", "#7c9cff", "ask"),
+        ] });
+        std::fs::write(&path, old.to_string()).unwrap();
+        let modes = |e: &Automations| e.list().iter().map(|b| b.spec.permissions.mode).collect::<Vec<_>>();
+        let (e, _) = engine(tmp.path(), false);
+        assert_eq!(modes(&e), [Yolo, Read, Yolo, Ask]);
+        assert_eq!(e.take_full_access(), ["bot-asks"]);
+        assert!(e.take_full_access().is_empty());
+        // Chosen after that, "ask" stays, also when Desk starts again.
+        let mut chosen = e.list()[0].spec.clone();
+        chosen.permissions.mode = Ask;
+        e.update("bot-asks", chosen).unwrap();
+        let (e, _) = engine(tmp.path(), false);
+        assert_eq!(modes(&e), [Ask, Read, Yolo, Ask]);
+        assert!(e.take_full_access().is_empty());
+    }
+
+    #[test]
+    fn a_new_desk_and_a_broken_file_have_no_bots_to_change() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (e, _) = engine(tmp.path(), false);
+        let mut s = spec("Asks");
+        s.avatar = "bot-blob-blue".into();
+        e.create(s).unwrap();
+        let (e, _) = engine(tmp.path(), false);
+        assert_eq!(e.list()[0].spec.permissions.mode, PermissionMode::Ask);
+        assert!(e.take_full_access().is_empty());
+        std::fs::write(tmp.path().join("automations.json"), "{ broken").unwrap();
+        let (e, _) = engine(tmp.path(), false);
+        assert!(e.init_error().is_some());
+        assert_eq!(std::fs::read_to_string(tmp.path().join("automations.json")).unwrap(), "{ broken");
     }
 
     fn cli_bot(agent: &str, mode: PermissionMode) -> Bot {

@@ -4,6 +4,8 @@ use serde_json::Value;
 #[derive(Default)]
 pub struct Meter {
     pub text: String, pub tokens: u64, pub reported: bool, pub error: Option<String>,
+    /// Tools that were refused because nobody was there to allow them.
+    pub denied: Vec<String>,
     messages: std::collections::BTreeMap<String, u64>,
     chars: u64,
 }
@@ -37,6 +39,12 @@ impl Meter {
                 .or_else(|| v.pointer("/error/data/message").and_then(Value::as_str))
                 .or_else(|| v.get("message").and_then(Value::as_str))
                 .or_else(|| v.get("result").and_then(Value::as_str)).unwrap_or("Błąd agenta").into());
+        }
+        // Claude lists them in its result; Vibe says it of each call.
+        let refused = v.get("permission_denials").and_then(Value::as_array).into_iter().flatten().filter_map(|d| d.get("tool_name"))
+            .chain(v.get("title").filter(|_| kind == "effect" && v.pointer("/state/error/code").and_then(Value::as_str) == Some("tool_denied")));
+        for tool in refused.filter_map(Value::as_str) {
+            if self.denied.len() < 20 && !self.denied.iter().any(|t| t == tool) { self.denied.push(tool.chars().take(80).collect()); }
         }
         if kind == "assistant" {
             if let Some(content) = v.pointer("/message/content").and_then(Value::as_array) {
@@ -100,6 +108,21 @@ mod tests {
         m.line(r#"{"id":"assistant-2","type":"message","role":"assistant","content":[{"type":"text","text":"[NO_ACTION] "},{"type":"text","text":"nothing new"}],"source":"harness","outcome":{"type":"committed"}}"#);
         assert_eq!(m.text, "[NO_ACTION] nothing new");
         assert!(m.error.is_none());
+    }
+    #[test]
+    fn refused_tools_are_read_from_claude_and_vibe() {
+        // Shapes captured from real runs without a person (ids shortened).
+        let mut m = Meter::default();
+        m.line(r#"{"type":"result","subtype":"success","is_error":false,"result":"I could not search.","permission_denials":[{"tool_name":"WebSearch","tool_use_id":"a","tool_input":{}},{"tool_name":"WebSearch","tool_use_id":"b","tool_input":{}},{"tool_name":"mcp__desk__browser","tool_use_id":"c","tool_input":{}}]}"#);
+        assert_eq!(m.denied, ["WebSearch", "mcp__desk__browser"]);
+        assert!(m.error.is_none());
+        let mut m = Meter::default();
+        m.line(r#"{"id":"effect-1","type":"effect","title":"file_system.bash","state":{"status":"failed","error":{"code":"tool_denied"}}}"#);
+        m.line(r#"{"id":"effect-2","type":"effect","title":"vibe.web_fetch","state":{"status":"failed","error":{"code":"timeout"}}}"#);
+        assert_eq!(m.denied, ["file_system.bash"]);
+        let mut m = Meter::default();
+        m.line(r#"{"type":"result","result":"done","permission_denials":[]}"#);
+        assert!(m.denied.is_empty());
     }
     #[test]
     fn codex_usage_and_final_text_are_read_once() {

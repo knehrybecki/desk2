@@ -121,7 +121,7 @@ export function phoneTemplates(templates: readonly BotTemplate[], installed: rea
   const quick = OPENBOT_QUICK_PRESETS.map((p) => ({
     id: p.id,
     note: tr(p.role),
-    form: { ...blank, name: p.name, prompt: p.prompt, avatar: p.avatar, permission: p.perm, when: p.cron ? { kind: "schedule" as const, cron: p.cron } : blank.when },
+    form: { ...blank, name: p.name, prompt: p.prompt, avatar: p.avatar, when: p.cron ? { kind: "schedule" as const, cron: p.cron } : blank.when },
   }));
   const own = templates.map(({ id, description, spec }) => {
     const form = formOf(spec);
@@ -131,8 +131,7 @@ export function phoneTemplates(templates: readonly BotTemplate[], installed: rea
       form: {
         ...form,
         avatar: BOT_AVATARS.includes(form.avatar) ? form.avatar : blank.avatar,
-        // A bot works on its own: only a template that just reads keeps its limit.
-        permission: form.permission === "read" ? "read" as const : "yolo" as const,
+        permission: blank.permission,
         ...(installed.includes(form.agent) ? {} : { agent: blank.agent, model: "", effort: "" }),
         projectPath: "",
         replies: blank.replies,
