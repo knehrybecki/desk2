@@ -199,9 +199,20 @@ pub fn looked(app: &AppHandle) {
     }
 }
 
-/// Desk's window is the one the owner works in.
+/// Nobody has used the computer for a while. Where nobody can tell, somebody may have.
+fn nobody_sits() -> bool {
+    cfg!(target_os = "macos") && inbox::left_for(inbox::AWAY_SECS)
+}
+
+/// The owner works in Desk's window now.
+pub fn is_at_desk<R: Runtime>(app: &AppHandle<R>) -> bool {
+    at_window(app) && !nobody_sits()
+}
+
+/// Desk's window is the one the owner works in. In the silence of "Done for today" it may stay in front all night, and
+/// what comes then is not read.
 fn at_window<R: Runtime>(app: &AppHandle<R>) -> bool {
-    !app.try_state::<lock::Lock>().is_some_and(|l| l.is_locked())
+    !(evening::is_silent(app) && nobody_sits()) && !app.try_state::<lock::Lock>().is_some_and(|l| l.is_locked())
         && crate::main_window(app).is_some_and(|w| w.is_focused().unwrap_or(false) && w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(true))
 }
 
@@ -209,6 +220,13 @@ fn at_window<R: Runtime>(app: &AppHandle<R>) -> bool {
 fn tile_of<R: Runtime>(app: &AppHandle<R>, chat: &str) -> Option<tiles::Tile> {
     let (state, chats) = (app.try_state::<App>()?, app.try_state::<crate::chat::Chats>()?);
     if of_a_session(chat) { state.tiles(&chats).into_iter().find(|t| t.info.slug == chat) } else { None }
+}
+
+/// What the session is called, by the first of its slugs that is known.
+pub fn about<R: Runtime>(app: &AppHandle<R>, slugs: &[&str]) -> Entry {
+    let mut entry = Entry::new(String::new(), slugs.first().map(|s| s.to_string()).unwrap_or_default(), What::Finished, 0);
+    inbox::about(&mut entry, slugs.iter().find_map(|s| tile_of(app, s)).as_ref(), &inbox::layout_now(app));
+    entry
 }
 
 pub fn is_session<R: Runtime>(app: &AppHandle<R>, chat: &str) -> bool {
