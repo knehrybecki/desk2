@@ -94,13 +94,43 @@ describe("shortcuts inside a tile", () => {
   it("⌘← / ⌘→ go between projects and come back to the session last used there", async () => {
     await open("two");
     expect([...host.querySelectorAll(".se-project .se-key")].map((e) => e.textContent)).toEqual(["", "⌘→"]);
-    await press(field('[data-composer$="two"]'), "ArrowLeft", "ArrowLeft");
-    expect(desk.setActiveSlug).not.toHaveBeenCalled();
     await press(field('[data-composer$="two"]'), "ArrowRight", "ArrowRight");
     expect(desk.setActiveSlug).toHaveBeenLastCalledWith("term");
     await open("term");
     await press(field('[data-term="term"]'), "ArrowLeft", "ArrowLeft");
     expect(desk.setActiveSlug).toHaveBeenLastCalledWith("two");
+  });
+
+  it("⌘← / ⌘→ wrap round at both ends of the list", async () => {
+    desk.sessions = [...desk.sessions, { ...desk.sessions[2], slug: "zeta", path: "/p/zeta" }];
+    await open("one");
+    expect([...host.querySelectorAll(".se-project .se-key")].map((e) => e.textContent)).toEqual(["", "⌘→", "⌘←"]);
+    await press(field('[data-composer$="one"]'), "ArrowLeft", "ArrowLeft");
+    expect(desk.setActiveSlug).toHaveBeenLastCalledWith("zeta");
+    await open("zeta");
+    await press(field('[data-term="zeta"]'), "ArrowRight", "ArrowRight");
+    expect(desk.setActiveSlug).toHaveBeenLastCalledWith("one");
+  });
+
+  it("the work tree scrolls to the session that becomes active, or to its project when that is folded", async () => {
+    const seen: string[] = [];
+    const scroll = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) {
+      if (this.closest(".se-tree")) seen.push(`${(this as HTMLElement).dataset.ctxKind} ${(this as HTMLElement).dataset.ctxName}`);
+    });
+    await open("one");
+    seen.length = 0;
+    await open("one");
+    expect(seen).toEqual([]);
+    await press(field('[data-composer$="one"]'), "ArrowRight", "ArrowRight");
+    expect(seen.map((x) => x.split(" ")[0])).toEqual(["project", "session"]);
+    expect(seen[0]).toBe("project term");
+    await act(async () => host.querySelector<HTMLElement>(".se-project")!.click());
+    seen.length = 0;
+    await press(field('[data-term="term"]'), "ArrowRight", "ArrowRight");
+    expect(seen).toEqual(["project one"]);
+    // What is folded is kept for the next start, so also for the next test.
+    await act(async () => host.querySelector<HTMLElement>(".se-project")!.click());
+    scroll.mockRestore();
   });
 
   it("⌘→ stays in the line while a message is being written", async () => {

@@ -125,17 +125,17 @@ describe("the question before closing", () => {
     expect(fake.desk.killSession).not.toHaveBeenCalled();
   });
 
-  it("starts at „Anuluj”, keeps the focus inside, closes with Esc and gives the focus back", async () => {
+  it("starts at „Zakończ”, so that Enter ends, keeps the focus inside, closes with Esc and gives the focus back", async () => {
     before.focus();
     await ask(PROJECT);
     const box = dialog()!;
     expect(box.getAttribute("aria-modal")).toBe("true");
     for (const by of ["aria-labelledby", "aria-describedby"]) expect(document.getElementById(box.getAttribute(by)!)!.textContent).toBeTruthy();
-    expect(document.activeElement).toBe(button("Anuluj"));
-    await key({ key: "Tab", shiftKey: true });
     expect(document.activeElement).toBe(button("Zakończ sesje"));
     await key({ key: "Tab" });
     expect(document.activeElement).toBe(button("Anuluj"));
+    await key({ key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(button("Zakończ sesje"));
     await key({ key: "Escape" });
     expect(dialog()).toBeNull();
     expect(document.activeElement).toBe(before);
@@ -151,6 +151,12 @@ describe("the question before closing", () => {
     expect(fake.toast).toHaveBeenLastCalledWith("Zakończono sesję Porządki.", "Cofnij", expect.any(Function));
     await ask({ kind: "session", slug: "kid" });
     expect(dialog()!.textContent).toContain("Ta sesja teraz pracuje.");
+    expect(document.activeElement).toBe(button("Zakończ sesję"));
+  });
+
+  it("starts at „Anuluj” when the project would go off the list", async () => {
+    await ask({ ...PROJECT, remove: true });
+    expect(document.activeElement).toBe(button("Anuluj"));
   });
 
   it("asks about the project when its last session is closed", async () => {

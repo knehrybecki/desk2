@@ -256,10 +256,11 @@ export function CloseDialog({ request, name, facts, slept, onHide, onEnd }: {
   const t = useT();
   const id = useId();
   const box = useRef<HTMLDivElement>(null);
-  const cancel = useRef<HTMLButtonElement>(null);
+  const first = useRef<HTMLButtonElement>(null);
+  // Enter ends the sessions, which can be brought back. Only taking a project off the list starts at Cancel.
   const [before] = useState(() => document.activeElement as HTMLElement | null);
   useEffect(() => {
-    cancel.current?.focus();
+    first.current?.focus();
     return () => before?.focus?.({ preventScroll: true });
   }, [before]);
 
@@ -309,9 +310,9 @@ export function CloseDialog({ request, name, facts, slept, onHide, onEnd }: {
           </div>
         </div>
         <div className="row close-ways">
-          <button ref={cancel} type="button" className="btn-ghost" onClick={clearClose}>{t("common.cancel")}</button>
+          <button ref={remove ? first : undefined} type="button" className="btn-ghost" onClick={clearClose}>{t("common.cancel")}</button>
           {facts.sessions > 0 && <button type="button" className="btn-ghost" onClick={onHide}>{t(project ? "close.hideProject" : "close.hideSession")}</button>}
-          <button type="button" className="btn-primary" onClick={onEnd}>{t(remove ? "close.endRemove" : project ? "close.endProject" : "close.endSession")}</button>
+          <button ref={remove ? undefined : first} type="button" className="btn-primary" onClick={onEnd}>{t(remove ? "close.endRemove" : project ? "close.endProject" : "close.endSession")}</button>
         </div>
       </div>
     </div>
