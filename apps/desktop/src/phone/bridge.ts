@@ -21,7 +21,7 @@ import { chatPeers, supportsTileChat,threadEffort, threadModel, tileChatId, tile
 import { BOT_AVATARS } from "@/lib/botPresets";
 import { botModelsForAgent, detectGeminiProgram, effortsForBotModel, findBotModelOption, installedBotAgentIds, isPersonalBot, resolveBotModelIdForEffort, resolveBotThreadModel } from "@/routes/automationsModel";
 import { branchRows, type SesModel } from "@/routes/sessionsModel";
-import { formOf, phoneAgents, phoneBot, phoneTemplates, specFromForm } from "./bots";
+import { formOf, phoneAgents, phoneBot, phoneBotRun, phoneTemplates, specFromForm } from "./bots";
 import { chatState, dotChat, lastSaid, phoneAsk, stepOutput, teamChat, threadAgent, threadChat } from "./phoneChat";
 
 /** What Desk's window knows now. Read again for each request. */
@@ -112,7 +112,7 @@ export class PhoneBridge {
         const thread = id && this.p.store.get(id);
         return thread ? stepOutput(thread.chat.turns, ask.turn, ask.id) : null;
       }
-      case "say": return this.say(ask.slug, ask.text, ask.files);
+      case "say": return this.say(ask.slug, ask.text, ask.files, ask.quote);
       case "interrupt": return this.interrupt(ask.slug);
       case "answer": return this.decide(ask);
       case "setPermission": return this.setPermission(ask);
@@ -167,6 +167,7 @@ export class PhoneBridge {
         await api.automationsPause(ask.id, ask.paused);
         return this.botsChanged();
       }
+      case "botRun": return phoneBotRun(await api.automationsRuns(ask.id), this.p.desk().tr, Date.now());
       case "botMemory": return { text: await api.automationsMemory(ask.id) };
       case "saveBotMemory": {
         await saveBotMemory(this.p.qc, ask.id, ask.text);
@@ -251,7 +252,7 @@ export class PhoneBridge {
     return threadChat(thread, row?.title ?? "", queue.list(thread.meta.id), tr, after);
   }
 
-  private async say(slug: string, text: string, files: PickedAttachment[] = []) {
+  private async say(slug: string, text: string, files: PickedAttachment[] = [], quote = false) {
     const { team, qc, store, desk } = this.p;
     const { tr } = desk();
     if (slug === "team:") {
@@ -265,7 +266,8 @@ export class PhoneBridge {
     }
     const id = await this.thread(slug);
     if (!id) return null;
-    if (slug.startsWith("bot:")) {
+    // A report quoted back may name hours and days: those are no order to set a routine.
+    if (slug.startsWith("bot:") && !quote) {
       const bot = await this.findBot(slug.slice(4));
       const done = await manageByMessage(qc, bot, () => api.automationsMemory(bot.id), text, tr);
       if (done) store.note(id, done.note);

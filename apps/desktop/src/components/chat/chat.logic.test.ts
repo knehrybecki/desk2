@@ -438,6 +438,27 @@ describe("a condensed conversation", () => {
   });
 });
 
+describe("an answer that ended in an error", () => {
+  beforeAll(() => setPrefs({ lang: "pl" }));
+  const html = (error: string) => {
+    const s = screen(false);
+    s.logic.props.thread.chat.turns = [{ id: "a1", role: "agent", blocks: [], running: false, interrupted: false, at: 1, endedAt: 2, error }];
+    return s.html();
+  };
+
+  it("says in words what it knows of it, and keeps the raw words under it", () => {
+    const out = html("-32603: The model produced no output within 720 seconds");
+    expect(out).toContain("Model nie odpowiedział w 12 min. Wyślij wiadomość jeszcze raz albo wybierz inny model.");
+    expect(out).toContain("-32603");
+  });
+
+  it("leaves one it does not know as it is", () => {
+    const out = html("ssh: permission denied");
+    expect(out).toContain("ssh: permission denied");
+    expect(out).not.toContain("Wyślij wiadomość");
+  });
+});
+
 describe("Claude terminal model picker", () => {
   it("shows the regular composer controls for a mirror, but never permissions or Codex", () => {
     const s = screen();

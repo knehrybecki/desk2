@@ -1,5 +1,7 @@
 // Shared protocol types for Desk 2.0 (Desktop, Mobile iOS/Android, Relay).
 
+import type { RunState } from "./report";
+
 export interface Project {
   path: string;
   name: string;
@@ -1430,7 +1432,8 @@ export type PhoneAction =
    * Only from the folders whose files the phone may read. Answers `PhoneMockupPart`; `offset` is the `next` of the piece before.
    */
   | { kind: "picture"; slug: string; path: string; width: number; offset: number }
-  | { kind: "say"; slug: string; text: string; files?: string[] }
+  /** `quote`: the text is a bot's own report sent back to it: Desk reads no order for itself in it. */
+  | { kind: "say"; slug: string; text: string; files?: string[]; quote?: boolean }
   | { kind: "interrupt"; slug: string }
   /**
    * Yes or no to `PhoneChat.pending`, or the answers by the text of each question. `always`: also the next requests of
@@ -1462,6 +1465,7 @@ export type PhoneAction =
   | { kind: "saveBot"; id?: string; bot: PhoneBotForm }
   | { kind: "deleteBot"; id: string }
   | { kind: "pauseBot"; id: string; paused: boolean }
+  | { kind: "botRun"; id: string }
   | { kind: "botMemory"; id: string }
   | { kind: "saveBotMemory"; id: string; text: string }
   | { kind: "key"; slug: string; key: string }
@@ -1693,7 +1697,11 @@ export interface PhoneBot {
   name: string;
   avatar: string;
   agent: string;
-  last: { status: "running" | "ok" | "failed" | "skipped"; started: number; ended: number | null; summary: string } | null;
+  /**
+   * `summary` is cut short; `state`, `title` and `lead` come from the whole of it, in the language of the computer
+   * (absent from older desktops). The whole run: `botRun`.
+   */
+  last: { status: "running" | "ok" | "failed" | "skipped"; started: number; ended: number | null; summary: string; state?: RunState; title?: string; lead?: string } | null;
   /** When it works, in words. This and the rest: absent from older desktops. */
   schedule?: string;
   paused?: boolean;
@@ -1701,6 +1709,27 @@ export interface PhoneBot {
   state?: RemoteSession["state"];
   routines?: string[];
   form?: PhoneBotForm;
+}
+
+/** The last run of a bot, whole: what the phone shows in the bot's conversation and in the reader. */
+export interface PhoneBotRun {
+  id: string;
+  status: "running" | "ok" | "failed" | "skipped";
+  /** What started it, in words. */
+  trigger: string;
+  started: number;
+  ended: number | null;
+  summary: string;
+  title: string;
+  /** Why it started late, and what Desk warns about. */
+  notes: string[];
+  /** Of a run that failed: what happened and what to do. */
+  what?: string;
+  advice?: string;
+}
+
+export interface PhoneBotRunAnswer {
+  run: PhoneBotRun | null;
 }
 
 /** The bot as the form of the phone has it. */
@@ -2556,6 +2585,7 @@ export interface TranscriptionAnswer {
 }
 
 export * from "./avatar";
+export * from "./report";
 export interface AutomationChannels {
   smtp: { host: string; port: number; username: string; from: string; tls: "implicit" | "startTls" } | null;
   grokModel: string;

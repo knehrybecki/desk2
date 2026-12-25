@@ -79,6 +79,13 @@ export const ICON = {
   download: 'M12 5v14m-6-6 6 6 6-6',
   enter: 'M20 6v6H5M10 7l-5 5 5 5',
   flag: 'M5 21V4M5 4h13l-2.500 4.500L18 13H5',
+  /** The states of a bot's report: the shape says it, the colour only repeats it. */
+  warning: 'M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0M12 9v4M12 17h.01',
+  alert: `${ring(12, 12, 10)}M12 8v4M12 16h.01`,
+  info: `${ring(12, 12, 10)}M12 16v-4M12 8h.01`,
+  done: `${ring(12, 12, 10)}M8 12l3 3 5-6`,
+  failed: `${ring(12, 12, 10)}M15 9l-6 6M9 9l6 6`,
+  skipped: 'M5 4l10 8-10 8zM19 5v14',
   external: 'M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5',
   flame: 'M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.07-2.14-.22-4.05 2-6 .5 2.5 2 4.9 4 6.5s3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.15.43-2.29 1-3a2.5 2.5 0 0 0 2.5 2.5Z',
 };

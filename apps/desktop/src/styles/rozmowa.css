@@ -264,6 +264,7 @@
 .dc-talk .cut { min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 .dc-talk .chev { width:12px; height:12px; color:var(--fg-muted) }
 .dc-talk .chat-err { display:flex; gap:10px; align-items:flex-start; padding:var(--space-3); border-radius:12px; border:1px solid color-mix(in oklab,var(--rose) 40%,transparent); background:var(--elevated); color:var(--rose); font-size:13px; line-height:19px; overflow-wrap:anywhere }
+.dc-talk .chat-err-raw { display:block; margin-top:4px; color:var(--fg-muted); font-size:11px; line-height:16px }
 .dc-talk .meta-btn[disabled], .dc-talk .choice:disabled { opacity:.45; cursor:default }
 .dc-talk .composer-wrap { flex:none }
 .dc-talk .menu { z-index:30 }

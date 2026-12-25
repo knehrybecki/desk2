@@ -242,10 +242,12 @@ function useTyping(): boolean {
   return on;
 }
 
-export function ChatScreen({ w, locale, now, chat, made, ask, answering, terminalHint, onAnswer, onTerminal, onStarter, composer, queue, reported, load, onReport, onCopy, onQuote, onStop, onRetry, onModel, onBack, onMenu, onTabs }: {
+export function ChatScreen({ w, locale, now, chat, run, made, ask, answering, terminalHint, onAnswer, onTerminal, onStarter, composer, queue, reported, load, onReport, onCopy, onQuote, onStop, onRetry, onModel, onBack, onMenu, onTabs }: {
   w: Words; locale: string; now: number; chat: ChatView; ask: Ask | null; answering: boolean; terminalHint: boolean;
   /** Missing where there is no computer to ask. */
   load?: OnDemand;
+  /** The last run of the bot of this conversation, shown where it happened. */
+  run?: { at: number; card: ReactNode };
   /** Mockups of this conversation that wait for a decision, under the last answer. */
   made?: ReactNode;
   onAnswer: OnAnswer; onTerminal: () => void; composer: ReactNode;
@@ -284,6 +286,8 @@ export function ChatScreen({ w, locale, now, chat, made, ask, answering, termina
   const none = !chat.turns.length && !chat.waiting.length;
   const working = chat.busy && !ask;
   const current = chat.waiting.length ? undefined : last;
+  // The turn that the run stands above; after all of them when it is the newest.
+  const later = run ? turns.findIndex((turn) => turn.started > run.at) : -1;
   return (
     <Page bottom color={C.p0} edge={C.p0}>
       <ChatTop w={w} title={chat.title} bot={chat.bot} busy={chat.busy} onBack={onBack} onMenu={onMenu} onTabs={onTabs} />
@@ -302,19 +306,20 @@ export function ChatScreen({ w, locale, now, chat, made, ask, answering, termina
             {turns.length < chat.turns.length ? <Act label={w.earlier} style={{ alignSelf: 'center' }} onPress={() => { atEnd.current = false; setAll(true); }} />
               : chat.cut ? <Txt size="xs" muted style={{ textAlign: 'center' }}>{w.cut}</Txt>
                 : (chat.began || chat.from) && chat.turns.length ? <Txt size="xs" muted style={{ textAlign: 'center' }}>{chat.began ?? w.startedIn(chat.from ?? '')}</Txt> : null}
-            {none && chat.hello ? (
+            {none && chat.hello && !run ? (
               <View>
                 <Txt size="xl" strong accessibilityRole="header">{chat.hello.title}</Txt>
                 {chat.hello.text ? <Txt muted style={{ marginTop: 8 }}>{chat.hello.text}</Txt> : null}
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 24 }}>{w.starters.map((text) => <Act key={text} label={text} onPress={() => onStarter(text)} />)}</View>
               </View>
-            ) : none && chat.message ? <Txt muted>{chat.message}</Txt> : null}
+            ) : none && !run && chat.message ? <Txt muted>{chat.message}</Txt> : null}
             {turns.map((turn, i) => {
               const end = turn === last;
               const model = end ? chat.model : '';
               const busy = chat.busy && end && !chat.waiting.length;
               return (
                 <View key={`${turn.started}:${chat.turns.length - turns.length + i}`} style={{ gap: 16 }}>
+                  {i === later ? run?.card : null}
                   <Turn w={w} turn={turn} agent={chat.agent} bot={chat.bot} model={model} busy={busy} onSteps={steps} onCopy={copy} pictures={pictures} />
                   {tracesOf(chat.traces, turns, i).map((t) => (
                     <View key={t.at} style={{ flexDirection: 'row', gap: 8 }}>
@@ -327,6 +332,7 @@ export function ChatScreen({ w, locale, now, chat, made, ask, answering, termina
                 </View>
               );
             })}
+            {later === -1 ? run?.card : null}
             {chat.waiting.map((text, i) => <Mine key={`w${i}`} faded text={text} />)}
             {chat.error && !chat.limit ? <Txt selectable size="sm" color={C.minusText}>{chat.error}</Txt> : null}
           </ScrollView>

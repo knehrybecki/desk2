@@ -1,10 +1,11 @@
-import type { AgentInfo, Bot, BotReply, BotRun, BotSpec, BotTemplate, BotTrigger, PhoneAgent, PhoneBot, PhoneBotForm, RemoteSession } from "@desk2/protocol";
+import { clipText, type AgentInfo, type Bot, type BotReply, type BotRun, type BotSpec, type BotTemplate, type BotTrigger, type PhoneAgent, type PhoneBot, type PhoneBotForm, type PhoneBotRunAnswer, type RemoteSession } from "@desk2/protocol";
+import { readRun, runLead, runNotes, runTitle, runTrouble } from "@/components/bots/runView";
 import { BOT_AVATARS, OPENBOT_QUICK_PRESETS } from "@/lib/botPresets";
 import type { Catalog } from "@/lib/chatChoices";
 import { formatCostPerTask, formatIntelligence, matchModelBenchmark, type ModelBenchmark } from "@/lib/modelBenchmarks";
 import {
   AGENTS, botModelsForAgent, draftFromSpec, effortsForBotModel, findBotModelOption, installedBotAgentIds,
-  primaryTrigger, resolveBotModelIdForEffort, scheduleLabel, specFromDraft, specOf, triggerLabel,
+  primaryTrigger, resolveBotModelIdForEffort, scheduleLabel, specFromDraft, specOf, TRIGGER_LABELS, triggerLabel,
 } from "@/routes/automationsModel";
 
 // The bot form of the phone. It has the fields of the form on the Boty screen; what it does not show stays as it was.
@@ -97,14 +98,47 @@ export function specFromForm(form: PhoneBotForm, before: Bot | undefined, catalo
   };
 }
 
+const lastRun = (runs: readonly BotRun[]) => runs.reduce<BotRun | null>((a, b) => (a && a.startedMs >= b.startedMs ? a : b), null);
+
+/** What the phone gets of the whole run; a report is far shorter. */
+const RUN_CHARS = 60_000;
+
+export function phoneBotRun(runs: readonly BotRun[], tr: Tr, now: number): PhoneBotRunAnswer {
+  const run = lastRun(runs);
+  if (!run) return { run: null };
+  const view = readRun(run);
+  return {
+    run: {
+      id: run.id,
+      status: run.status,
+      trigger: tr(TRIGGER_LABELS[run.trigger] ?? run.trigger),
+      started: run.startedMs,
+      ended: run.endedMs,
+      summary: clipText(run.summary, RUN_CHARS),
+      title: runTitle(run, view, now, tr),
+      notes: runNotes(run, view, now, tr),
+      ...(view.state === "failed" && runTrouble(view, tr)),
+    },
+  };
+}
+
+/** The last run as the list of bots has it: cut short, with what the whole of it amounts to. */
+function listedRun(run: BotRun, tr: Tr): NonNullable<PhoneBot["last"]> {
+  const view = readRun(run);
+  return {
+    status: run.status, started: run.startedMs, ended: run.endedMs, summary: clipText(run.summary, 4000),
+    state: view.state, title: runTitle(run, view, Date.now(), tr), lead: clipText(runLead(view), 200),
+  };
+}
+
 export function phoneBot(bot: Bot, runs: readonly BotRun[], state: RemoteSession["state"], tr: Tr, catalog?: Catalog, geminiProgram?: string): PhoneBot {
-  const last = runs.reduce<BotRun | null>((a, b) => (a && a.startedMs >= b.startedMs ? a : b), null);
+  const last = lastRun(runs);
   return {
     id: bot.id,
     name: bot.name,
     avatar: bot.avatar,
     agent: bot.agent,
-    last: last && { status: last.status, started: last.startedMs, ended: last.endedMs, summary: last.summary.slice(0, 4000) },
+    last: last && listedRun(last, tr),
     schedule: scheduleLabel(bot, tr),
     paused: bot.paused,
     state,

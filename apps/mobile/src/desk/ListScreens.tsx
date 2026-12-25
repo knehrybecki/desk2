@@ -1,11 +1,12 @@
 import type { ReactNode } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import type { PhoneBot, PhoneBots, PhoneUsage } from '@desk2/protocol';
+import { plainLine, splitRun, type PhoneBot, type PhoneBots, type PhoneUsage } from '@desk2/protocol';
 import { BotFace } from './BotFace';
 import { deciding } from './chatLogic';
 import type { News } from './inboxLogic';
-import { agentName, lasted } from './logic';
+import { ago, agentName, lasted } from './logic';
+import { RunSign } from './RunCard';
 import { Button, C, Empty, Group, Icon, IconButton, ICON, Mark, MEDIUM, NewsDot, Page, Row, Scroll, STRONG, T, themed, Top } from './ui';
 import type { Words } from './words';
 
@@ -46,12 +47,31 @@ export function botLine(bot: PhoneBot, w: Words): string {
   if (bot.paused) return w.paused;
   if (!bot.last) return bot.schedule || w.botNever;
   if (bot.last.status === 'running') return w.botRunning;
+  if (bot.last.title) return [bot.last.title, bot.last.lead].filter(Boolean).join(' · ');
   const plain = bot.last.status === 'failed' ? w.botFailed : bot.last.status === 'skipped' ? w.botSkipped : w.isReady;
-  return bot.last.summary || plain;
+  // An older Desk sends the answer with the header that it keeps for itself.
+  return plainLine(splitRun(bot.last.summary, bot.last.status).answer) || plain;
 }
 
-export function BotsScreen({ w, data, news, banner, online, message, busy, onOpen, onTeam, onDot, onNew, onRun, onMenu, onBack }: {
-  w: Words; data: PhoneBots | null; news?: News; banner: ReactNode; online: boolean; message: string | null; busy: boolean;
+/** The last run, when the row is about it: what it amounts to and when, then what it says first. */
+function reportOf(bot: PhoneBot) {
+  return bot.state !== 'waiting' && bot.state !== 'working' && !bot.paused && bot.last?.status !== 'running' && bot.last?.title ? bot.last : null;
+}
+
+function ReportNote({ last, when }: { last: NonNullable<PhoneBot['last']>; when: string }) {
+  return (
+    <View>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+        {last.state ? <RunSign state={last.state} size={16} /> : null}
+        <T look="sm" one color={last.status === 'failed' ? C.minus : C.text} style={{ flexShrink: 1 }}>{`${last.title} · ${when}`}</T>
+      </View>
+      {last.lead ? <T look="sm" one muted>{last.lead}</T> : null}
+    </View>
+  );
+}
+
+export function BotsScreen({ w, locale, now, data, news, banner, online, message, busy, onOpen, onTeam, onDot, onNew, onRun, onMenu, onBack }: {
+  w: Words; locale: string; now: number; data: PhoneBots | null; news?: News; banner: ReactNode; online: boolean; message: string | null; busy: boolean;
   onOpen: (bot: PhoneBot) => void; onTeam: () => void; onDot: () => void; onNew: () => void; onRun: (bot: PhoneBot) => void; onMenu: (bot: PhoneBot) => void; onBack: () => void;
 }) {
   const bots = data?.bots ?? [];
@@ -73,21 +93,29 @@ export function BotsScreen({ w, data, news, banner, online, message, busy, onOpe
         ) : null}
         {bots.length ? (
           <Group>
-            {bots.map((bot) => (
-              <View key={bot.id} style={{ flexDirection: 'row', alignItems: 'center', paddingRight: 4 }}>
-                <View style={{ flex: 1, minWidth: 0 }}>
-                  {news?.has(`bot:${bot.id}`) ? <NewsDot /> : null}
-                  <Row
-                    bold={news?.has(`bot:${bot.id}`)} after={news?.muted(`bot:${bot.id}`) ? news.words.mutedBot : undefined}
-                    label={news?.has(`bot:${bot.id}`) ? [bot.name, news.words.news, news.muted(`bot:${bot.id}`) ? news.words.mutedBot : '', botLine(bot, w)].filter(Boolean).join(', ') : undefined}
-                    tight right={null} left={<BotFace bot={bot} row busy={botWorks(bot)} dot={bot.paused ? C.subtle : bot.state === 'waiting' ? C.waiting : C.done} />} title={bot.name} note={botLine(bot, w)}
-                    noteColor={bot.state === 'waiting' ? C.waiting : !bot.paused && bot.last?.status === 'failed' ? C.minus : undefined} onPress={() => onOpen(bot)}
-                  />
+            {bots.map((bot) => {
+              const unread = news?.has(`bot:${bot.id}`) ? news : undefined;
+              const muted = news?.muted(`bot:${bot.id}`) ? news.words.mutedBot : '';
+              const report = reportOf(bot);
+              const when = report ? ago(report.started, now, w, locale) : '';
+              const said = report ? [report.title, when, report.lead] : [botLine(bot, w)];
+              return (
+                <View key={bot.id} style={{ flexDirection: 'row', alignItems: 'center', paddingRight: 4 }}>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    {unread ? <NewsDot /> : null}
+                    <Row
+                      bold={!!unread} after={muted || undefined}
+                      label={unread || report ? [bot.name, unread?.words.news, muted, ...said].filter(Boolean).join(', ') : undefined}
+                      tight right={null} left={<BotFace bot={bot} row busy={botWorks(bot)} dot={bot.paused ? C.subtle : bot.state === 'waiting' ? C.waiting : C.done} />} title={bot.name}
+                      note={report ? <ReportNote last={report} when={when} /> : botLine(bot, w)}
+                      noteColor={bot.state === 'waiting' ? C.waiting : !bot.paused && bot.last?.status === 'failed' ? C.minus : undefined} onPress={() => onOpen(bot)}
+                    />
+                  </View>
+                  <IconButton d={ICON.play} label={`${w.runNow}: ${bot.name}`} disabled={!online || busy || bot.last?.status === 'running'} onPress={() => onRun(bot)} />
+                  {writes ? <IconButton d={ICON.more} label={w.moreFor(bot.name)} onPress={() => onMenu(bot)} /> : null}
                 </View>
-                <IconButton d={ICON.play} label={`${w.runNow}: ${bot.name}`} disabled={!online || busy || bot.last?.status === 'running'} onPress={() => onRun(bot)} />
-                {writes ? <IconButton d={ICON.more} label={w.moreFor(bot.name)} onPress={() => onMenu(bot)} /> : null}
-              </View>
-            ))}
+              );
+            })}
           </Group>
         ) : message || !data ? <Empty text={message ?? w.loading} /> : <Empty d={ICON.bot} title={w.noBotsTitle} text={w.noBots}>{writes ? add() : null}</Empty>}
       </Scroll>
