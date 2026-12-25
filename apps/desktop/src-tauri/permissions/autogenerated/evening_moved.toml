@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-evening-moved"
+description = "Enables the evening_moved command without any pre-configured scope."
+commands.allow = ["evening_moved"]
+
+[[permission]]
+identifier = "deny-evening-moved"
+description = "Denies the evening_moved command without any pre-configured scope."
+commands.deny = ["evening_moved"]

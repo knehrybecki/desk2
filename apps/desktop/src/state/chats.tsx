@@ -1,7 +1,7 @@
 import {invoke} from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import {chooseAuto} from "@/lib/chatChoices";
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { api, isTauriRuntime } from "@/lib/api";
 import { SCREEN_ROUTE } from "@/lib/nav";
@@ -12,6 +12,7 @@ import { DiskPauses } from "@/lib/diskPauses";
 import { planOf, UpdateResume } from "@/lib/updateResume";
 import { DISK_KEY, useWorktreeDisk, worktreeDisk } from "@/lib/worktreeDisk";
 import { KeptChats } from "@/lib/keptChats";
+import { NightMoves } from "@/lib/nightMoves";
 import { watchManagers } from "@/lib/managerYolo";
 import { pastChat } from "@/lib/sessionHistory";
 import { lastSaid } from "@/phone/phoneChat";
@@ -24,6 +25,7 @@ import type { PhoneBridge } from "@/phone/bridge";
 import { useOwnerEvents } from "@/phone/useOwnerEvents";
 import { usePhone } from "@/phone/usePhone";
 import { useDesk } from "./deskContext";
+import { useNight } from "./evening";
 import { seedFixtureThreads } from "@/lib/chatSeed";
 import { apiBotCommand, apiBotsSnapshot } from "@/routes/apiBotsApi";
 
@@ -89,7 +91,13 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   const kept = useMemo(() => new KeptChats(store, storage()), [store]);
   const team = useMemo(() => new TeamChannel(store), [store]);
   const pauses = useMemo(() => new DiskPauses(store, queue), [store, queue]);
-  const { sessions, hiddenSessions, states, locked, restored = [], startupRestoring = false } = useDesk();
+  const { sessions, hiddenSessions, states, locked, layout, moveAccount, restored = [], startupRestoring = false } = useDesk();
+  const mover = useRef(moveAccount);
+  mover.current = moveAccount;
+  const nights = useMemo(() => new NightMoves(store, queue, {
+    limit: api.sessionLimit, account: api.eveningAccount, moved: api.eveningMoved, sessions: api.listSessions, place: api.placeSession,
+    move: (session, account, task) => mover.current(session, account, task),
+  }), [store, queue]);
   const reports = useMemo(() => new ChildReports(store, queue, async ({ slug, agent, account }, { sessionId }) => {
     const limit = agent === "claude" ? await api.sessionLimit(slug).catch(() => null) : null;
     if (limit) return { limit };
@@ -97,13 +105,23 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     if (!sessionId || (agent !== "claude" && agent !== "codex")) return "";
     const past = pastChat(await api.sessionTranscript(agent, account ?? "", sessionId), { id: sessionId, agent, account: account ?? "", model: null });
     return lastSaid(past.turns);
-  }, Date.now, async ({ agent, account }) => accountWithRoom(await api.accountsUsage(["claude", "codex"]), agent, account)), [store, queue]);
+  }, Date.now, async ({ agent, account }) => accountWithRoom(await api.accountsUsage(["claude", "codex"]), agent, account), nights.holds), [store, queue, nights]);
+  const [main] = useState(() => isTauriRuntime() && getCurrentWebview().label === "main");
+  const night = useNight(main);
+  // Before the reports: they ask it whether a session has really ended.
+  useEffect(() => {
+    nights.desk({
+      sessions: [...sessions, ...hiddenSessions], states, locked, auto: !!layout?.autoSwitchAccounts,
+      night: main && !startupRestoring && night ? { since: night.since, moves: night.moves ?? [] } : null,
+    });
+  }, [nights, sessions, hiddenSessions, states, locked, layout?.autoSwitchAccounts, main, startupRestoring, night]);
   useEffect(() => { reports.desk([...sessions, ...hiddenSessions], states); }, [reports, sessions, hiddenSessions, states]);
   useEffect(() => {
     let off: (() => void) | undefined;
     let dead = false;
     // Here and not in the constructors: React (strict mode) builds each of them twice and drops one.
-    const stop = [kept.connect(), queue.connect(), team.connect(), keepBotThreads(store), reports.connect(), pauses.connect(), watchManagers(store, api.managerChats)];
+    nights.settled = () => reports.again();
+    const stop = [nights.connect(), kept.connect(), queue.connect(), team.connect(), keepBotThreads(store), reports.connect(), pauses.connect(), watchManagers(store, api.managerChats)];
     void api.onChatEvent((e) => { store.handleEvent(e); queue.handleEvent(e); }).then((fn) => (dead ? fn() : (off = fn)));
     if (!isTauriRuntime() && !store.getSnapshot().some((t) => t.meta.tile)) seedFixtureThreads(store);
     return () => {
@@ -111,7 +129,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       off?.();
       stop.forEach((fn) => fn());
     };
-  }, [store, queue, kept, team, reports, pauses]);
+  }, [store, queue, kept, team, reports, pauses, nights]);
   // An update or restart ends the agents of all chats: those that work now go on in the next launch.
   const desk = useRef({ locked, sessions: [...sessions, ...hiddenSessions] });
   desk.current = { locked, sessions: [...sessions, ...hiddenSessions] };

@@ -188,6 +188,8 @@
     "allow-evening-view",
     "allow-evening-start",
     "allow-evening-end",
+    "allow-evening-account",
+    "allow-evening-moved",
     "allow-lock-desk",
     "allow-unlock-desk",
     "allow-is-locked",

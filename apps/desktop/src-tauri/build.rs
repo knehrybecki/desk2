@@ -203,6 +203,8 @@ const COMMANDS: &[&str] = &[
     "evening_view",
     "evening_start",
     "evening_end",
+    "evening_account",
+    "evening_moved",
     "lock_desk",
     "unlock_desk",
     "is_locked",

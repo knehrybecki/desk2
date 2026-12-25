@@ -2,6 +2,7 @@ import type { ChangeApplies, ChatAgent, ChatEvent, ChatPermission } from "@desk2
 import { chatReducer, emptyChat, type ChatAction, type ChatState, type ChatUsage, type Turn } from "./chatModel";
 import { isQuestionTool } from "./attention";
 import { CHAT_MODELS, DEFAULT_CHAT, effortArg } from "./chatCatalog";
+import { isAccountNote } from "./accountNote";
 import { isDiskNote } from "./diskPauses";
 import { isUpdateNote } from "./updateNote";
 import { routedModel,type SelectedModel, type RouteDecision,type ChatRouteOptions } from "./chatChoices";
@@ -252,7 +253,7 @@ export interface CreateOptions {
 
 /** The name of a conversation that starts with this message. "/init" alone, or what Desk says about a disk or an update, says nothing about it: the next one names it. */
 const titleOf = (text: string, attachments: string[] = []) =>
-  (parseCommand(text)?.args === "" || isDiskNote(text) || isUpdateNote(text) ? "" : text || attachments[0] || "").slice(0, 52);
+  (parseCommand(text)?.args === "" || isDiskNote(text) || isUpdateNote(text) || isAccountNote(text) ? "" : text || attachments[0] || "").slice(0, 52);
 
 /** What Desk tells the agent beside the person's own words. The history leaves it out (`without_note` in conversations.rs). */
 const withNotes = (notes: string[], text: string) =>

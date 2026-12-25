@@ -382,6 +382,23 @@ fn has_room(readings: &[AccountUsage], id: &str) -> bool {
     readings.iter().any(|u| u.account_id == id && !u.windows.is_empty() && usage::deciding(&u.windows).iter().all(|w| w.used_percent < router::SPENT_PERCENT))
 }
 
+/// The accounts of this agent that Desk may take by itself, the freest first: paid by a plan, with known room.
+pub(crate) fn with_room(agent: &str) -> Vec<String> {
+    let support = crate::env::support_dir();
+    let (av, read) = (routing_runtime::current_availability(&[agent]), readings(&support));
+    free_of(agent, &accounts::list(&support, &crate::env::home()), &read, |id| av.account_spent(id, "").is_some())
+}
+
+fn free_of(agent: &str, all: &[accounts::Account], readings: &[AccountUsage], spent: impl Fn(&str) -> bool) -> Vec<String> {
+    let used = |u: &AccountUsage| usage::deciding(&u.windows).iter().map(|w| w.used_percent).fold(0.0, f64::max);
+    let mut free: Vec<&AccountUsage> = readings.iter()
+        .filter(|u| has_room(readings, &u.account_id) && !spent(&u.account_id))
+        .filter(|u| all.iter().any(|a| a.id == u.account_id && a.agent == agent && a.api_provider.is_none()))
+        .collect();
+    free.sort_by(|a, b| used(a).total_cmp(&used(b)));
+    free.into_iter().map(|u| u.account_id.clone()).collect()
+}
+
 /// Which account to name instead of the ones that are used up: those with known room, the freest first, those of `agent`
 /// before the others.
 fn advice(readings: &[AccountUsage], agent: Option<&str>, spent: &[spent::Spent]) -> String {
@@ -1109,6 +1126,15 @@ mod tests {
 
         assert_eq!(advice(&Talk { agent: "opencode".into(), ..talk.clone() }, "Popraw układ według zrzut.png", None).advice, Advice::Fresh);
         assert!(advice(&Talk { context_used: None, window: None, ..talk }, SMALL, None).why.contains("nieznana"));
+    }
+
+    #[test]
+    fn desk_takes_only_accounts_of_a_plan_with_known_room_and_the_freest_first() {
+        let rows = [usage_row("obce", "claude", 40.0, 10.0), usage_row("claude-default", "claude", 5.0, 20.0), usage_row("klucz", "claude", 0.0, 0.0), usage_row("codex-default", "codex", 0.0, 0.0), usage_row("removed", "claude", 0.0, 0.0)];
+        let all = fixture_accounts();
+        assert_eq!(free_of("claude", &all, &rows, |_| false), ["claude-default", "obce"]);
+        assert_eq!(free_of("claude", &all, &rows, |id| id == "claude-default"), ["obce"], "said to be used up since the reading");
+        assert_eq!(free_of("claude", &all, &[usage_row("obce", "claude", 100.0, 10.0)], |_| false), [""; 0]);
     }
 
     fn usage_row(account_id: &str, agent: &str, used_5h: f64, used_7d: f64) -> AccountUsage {

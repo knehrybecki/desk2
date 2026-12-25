@@ -11,6 +11,7 @@ use crate::{AppCoffee, inbox, lock, owner_events, remote};
 use chrono::{DateTime, Days, Local, LocalResult, NaiveDateTime, TimeDelta, TimeZone, Timelike};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -62,10 +63,20 @@ pub enum By<'a> {
     Phone(&'a str),
 }
 
+/// Agreed to for one night: once `from` is used up, its sessions may go on at `to`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Move {
+    from: String,
+    to: String,
+}
+
 /// Kept in a file, so a restart of Desk does not end it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 struct Night {
+    moves: Vec<Move>,
+    /// By conversation: the accounts it has been at this night. It comes back to none of them.
+    used: BTreeMap<String, BTreeSet<String>>,
     since: u64,
     until: u64,
     /// What the owner had set for the lid before this night.
@@ -90,6 +101,27 @@ struct Look {
 }
 
 impl Night {
+    fn agree(&mut self, moves: Vec<Move>) {
+        for m in moves {
+            self.moves.retain(|old| old.from != m.from);
+            self.moves.push(m);
+        }
+    }
+
+    /// Where a conversation goes on now that `from` is used up: what was agreed to, or with `auto` the freest one.
+    /// `free`: the accounts with known room, the freest first. `conversation`: all the names it has had.
+    fn account(&mut self, conversation: &[String], from: &str, auto: bool, free: &[String]) -> Option<String> {
+        let mut used: BTreeSet<String> = conversation.iter().filter_map(|c| self.used.get(c)).flatten().cloned().collect();
+        used.insert(from.into());
+        let agreed = self.moves.iter().find(|m| m.from == from).map(|m| &m.to);
+        let to = agreed.filter(|to| free.contains(to)).into_iter().chain(free.iter().filter(|_| auto)).find(|to| !used.contains(*to))?.clone();
+        used.insert(to.clone());
+        for name in conversation {
+            self.used.insert(name.clone(), used.clone());
+        }
+        Some(to)
+    }
+
     /// What has to be said although it is silent, each once.
     fn look(&mut self, l: Look) -> Vec<Note> {
         let mut say = vec![];
@@ -206,6 +238,7 @@ fn next<T: TimeZone>(hour: u32, now: &NaiveDateTime, on: impl Fn(&NaiveDateTime)
 struct Hours {
     since: u64,
     until: u64,
+    moves: Vec<Move>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -222,7 +255,7 @@ pub struct View {
 
 fn view(app: &AppHandle) -> View {
     let evening = app.state::<Evening>();
-    let night = evening.night().as_ref().filter(|n| remote::now() < n.until).map(|n| Hours { since: n.since, until: n.until });
+    let night = evening.night().as_ref().filter(|n| remote::now() < n.until).map(|n| Hours { since: n.since, until: n.until, moves: n.moves.clone() });
     View {
         night,
         battery: coffee::battery(),
@@ -262,7 +295,7 @@ pub fn from_phone(app: &AppHandle, act: Act, node: &str) -> Result<Value, String
             if lid == Some(true) && app.state::<AppCoffee>().0.lid_asks() {
                 return Err(tr!("Pracę z zamkniętą klapą włącz pierwszy raz na Macu, bo zapyta o hasło.", "Switch on work with the lid closed on the Mac the first time: it asks for a password.").into());
             }
-            start(app, hour, lid)?;
+            start(app, hour, lid, vec![])?;
         }
         Act::End => back(app, By::Phone(node)),
     }
@@ -279,10 +312,36 @@ pub fn evening_view(app: AppHandle) -> View {
 }
 
 #[tauri::command(async)]
-pub fn evening_start(app: AppHandle, desk: State<lock::Lock>, hour: u32, lid: bool) -> Result<View, String> {
+pub fn evening_start(app: AppHandle, desk: State<lock::Lock>, hour: u32, lid: bool, moves: Option<Vec<Move>>) -> Result<View, String> {
     crate::unlocked(&desk)?;
-    start(&app, hour, Some(lid))?;
+    start(&app, hour, Some(lid), moves.unwrap_or_default())?;
     Ok(view(&app))
+}
+
+/// The account at which a session goes on now that its own is used up; none: it waits for the morning. Only while it is
+/// silent, and only when that was agreed to for this night or Desk may change accounts by itself. Each account once in a
+/// night, and written down before the session moves: one that fails there is not sent around.
+#[tauri::command(async)]
+pub fn evening_account(app: AppHandle, desk: State<lock::Lock>, conversation: Vec<String>, from: String) -> Result<Option<String>, String> {
+    crate::unlocked(&desk)?;
+    let evening = app.state::<Evening>();
+    if conversation.is_empty() || !evening.silence.is_on(remote::now()) {
+        return Ok(None);
+    }
+    let auto = crate::layout::load(&crate::layout::desk2_path(&crate::env::support_dir())).auto_switch_accounts;
+    if !auto && !evening.night().as_ref().is_some_and(|n| n.moves.iter().any(|m| m.from == from)) {
+        return Ok(None);
+    }
+    let free = crate::delegation::with_room("claude");
+    Ok(evening.change(|n| n.account(&conversation, &from, auto, &free)).flatten())
+}
+
+/// The session goes on under another slug: what the old one stopped for waits for nobody.
+#[tauri::command(async)]
+pub fn evening_moved(app: AppHandle, desk: State<lock::Lock>, slug: String) -> Result<(), String> {
+    crate::unlocked(&desk)?;
+    inbox::works(&app, &slug);
+    Ok(())
 }
 
 #[tauri::command(async)]
@@ -293,7 +352,7 @@ pub fn evening_end(app: AppHandle, desk: State<lock::Lock>) -> Result<View, Stri
 }
 
 /// `lid`: none leaves it as it is.
-fn start(app: &AppHandle, hour: u32, lid: Option<bool>) -> Result<(), String> {
+fn start(app: &AppHandle, hour: u32, lid: Option<bool>, moves: Vec<Move>) -> Result<(), String> {
     if !HOURS.contains(&hour) {
         return Err(tr!("Cisza trwa do godziny między 5:00 a 9:00.", "The silence ends at an hour between 5:00 and 9:00.").into());
     }
@@ -315,6 +374,7 @@ fn start(app: &AppHandle, hour: u32, lid: Option<bool>) -> Result<(), String> {
         let _ = coffee.set(before);
     }
     began?;
+    evening.change(|n| n.agree(moves));
     if lid == Some(false) {
         // Switched off by the owner: what this night had set, or the owner before it.
         let own = evening.change(|n| n.lid.take()).flatten();
@@ -507,6 +567,58 @@ mod tests {
         e.begin(2000, 12_000, None, false).unwrap();
         let night = e.night().clone().unwrap();
         assert_eq!((night.since, night.until, night.lid, night.low), (1000, 12_000, Some(Level::Awake), true));
+    }
+
+    fn names(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+    fn to_second() -> Vec<Move> {
+        vec![Move { from: "home".into(), to: "second".into() }]
+    }
+
+    #[test]
+    fn a_move_is_agreed_to_for_one_night_and_outlives_a_restart() {
+        let tmp = tempfile::tempdir().unwrap();
+        let e = Evening::new(tmp.path());
+        e.begin(1000, 9000, None, false).unwrap();
+        e.change(|n| n.agree(to_second()));
+        // Another hour asks for nothing new and takes nothing back.
+        e.begin(2000, 12_000, None, false).unwrap();
+        e.change(|n| n.agree(vec![]));
+        let again = Evening::new(tmp.path());
+        assert_eq!(again.night().as_ref().unwrap().moves, to_second());
+        let free = names(&["third", "second"]);
+        assert_eq!(again.change(|n| n.account(&names(&["talk"]), "home", false, &free)).flatten().as_deref(), Some("second"));
+        let used = Evening::new(tmp.path()).night().clone().unwrap().used;
+        assert_eq!(used["talk"], ["home", "second"].map(String::from).into(), "written down before the session moves");
+        again.finish().unwrap();
+        again.begin(20_000, 30_000, None, false).unwrap();
+        assert!(again.night().as_ref().is_some_and(|n| n.moves.is_empty() && n.used.is_empty()), "the next night asks again");
+        // One with a file of an older Desk.
+        std::fs::write(tmp.path().join("evening.json"), r#"{"since":1,"until":2}"#).unwrap();
+        assert!(Evening::new(tmp.path()).night().as_ref().is_some_and(|n| n.moves.is_empty()));
+    }
+
+    #[test]
+    fn a_session_is_at_each_account_once_in_a_night_and_then_waits_for_the_morning() {
+        let mut n = Night::default();
+        let free = names(&["second", "third", "home"]);
+        let talk = names(&["talk", "s-home"]);
+        assert_eq!(n.account(&talk, "home", false, &free), None, "nobody agreed to it");
+        assert!(n.used.is_empty());
+        assert_eq!(n.account(&talk, "home", true, &free).as_deref(), Some("second"));
+        // The same conversation under its next slug.
+        let talk = names(&["talk", "s-second", "s-home"]);
+        assert_eq!(n.account(&talk, "second", true, &free).as_deref(), Some("third"));
+        assert_eq!(n.account(&talk, "third", true, &free), None, "all were used up once");
+        assert_eq!(n.account(&names(&["s-home"]), "home", true, &free), None, "known by its old slug too");
+        assert_eq!(n.account(&names(&["other"]), "home", true, &free).as_deref(), Some("second"));
+
+        let mut n = Night { moves: to_second(), ..Night::default() };
+        assert_eq!(n.account(&names(&["a"]), "home", false, &names(&["third"])), None, "the agreed one has no room, and no other was agreed to");
+        assert_eq!(n.account(&names(&["a"]), "home", true, &names(&["third"])).as_deref(), Some("third"));
+        assert_eq!(n.account(&names(&["b"]), "home", true, &names(&["third", "second"])).as_deref(), Some("second"), "what was agreed to goes first");
+        assert_eq!(n.account(&names(&["b"]), "second", false, &names(&["home", "third"])), None, "agreed to for the first account only");
     }
 
     fn at(now: u64) -> Look {

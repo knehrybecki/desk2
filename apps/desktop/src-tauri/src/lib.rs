@@ -4128,6 +4128,8 @@ pub fn run() {
             evening::evening_view,
             evening::evening_start,
             evening::evening_end,
+            evening::evening_account,
+            evening::evening_moved,
             owner_events::owner_event,
             owner_events::owner_looks,
             owner_events::owner_settled,

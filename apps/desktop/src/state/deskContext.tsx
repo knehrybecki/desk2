@@ -77,6 +77,8 @@ interface DeskContextValue {
   setAccountSwitchSlug: (slug: string | null) => void;
   /** Returns the slug the session has now. */
   switchAccount: (session: SessionInfo, account: string) => Promise<string>;
+  /** Desk goes on with this session at another account: the project and the next new session keep theirs. `task`: its first message there. */
+  moveAccount: (session: SessionInfo, account: string, task?: string) => Promise<string>;
   /** Open while a new Claude session waits for the owner to pick its account. */
   accountAsk: AccountAsk | null;
   branches: Map<string, string | null>;
@@ -587,7 +589,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
     [persistLayout, qc],
   );
 
-  const switchAccount = useCallback(async (session: SessionInfo, account: string) => {
+  const changeAccount = useCallback(async (session: SessionInfo, account: string, chosen: boolean, task?: string) => {
     if (lockedRef.current) throw new Error("Desk jest zablokowany");
     if (accountSwitchBusy.current) throw new Error("Desk przełącza teraz konto innej sesji. Spróbuj za chwilę.");
     accountSwitchBusy.current = true;
@@ -605,26 +607,29 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
         prepare: api.prepareAccountSwitch,
         // Never consult saved hook state for the destination account:
         // a missing prepared id means an ordinary new Claude session.
-        open: (next, id) => api.openSession(next.path, next.agent, next.instance, undefined, id, false, next.account, session.view),
+        open: (next, id) => api.openSession(next.path, next.agent, next.instance, undefined, id, false, next.account, session.view, undefined, undefined, undefined, next.account === account ? task : undefined),
         save: (previous, next) => {
           // At once: the tile under the new slug may draw its chat any moment.
           moveTileChat(previous.slug, next.slug, next.account!);
-          return persistLayout((layout) => switchedTileLayout(layout, previous, next));
+          return persistLayout((layout) => switchedTileLayout(layout, previous, next, chosen));
         },
       });
       await qc.refetchQueries({ queryKey: ["sessions"] });
       if (slug) {
         closedSessionsRef.current.delete(session.slug);
         if (watched) setActiveSlug(slug);
-        rememberAccount(account);
+        if (chosen) rememberAccount(account);
       }
-      setAccountSwitchSlug(null);
+      if (chosen) setAccountSwitchSlug(null);
       return slug ?? session.slug;
     } finally {
       accountSwitchBusy.current = false;
       void qc.invalidateQueries({ queryKey: ["sessions"] });
     }
   }, [persistLayout, qc, states]);
+
+  const switchAccount = useCallback((session: SessionInfo, account: string) => changeAccount(session, account, true), [changeAccount]);
+  const moveAccount = useCallback((session: SessionInfo, account: string, task?: string) => changeAccount(session, account, false, task), [changeAccount]);
 
   const restoreSessionTiles = useCallback(async (slugs: string[]) => {
     if (lockedRef.current) throw new Error("Desk jest zablokowany");
@@ -727,6 +732,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
       accountSwitchSlug,
       setAccountSwitchSlug,
       switchAccount,
+      moveAccount,
       branches,
       dirtyCounts,
       activeSlug,
@@ -761,7 +767,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
     [
       home, ownerFirstName, version, isDev, supportDir, tmuxSocket, layout,
       projects, sessions, hiddenSessions, states, agents, accounts,
-      accountSwitchSlug, switchAccount, branches, dirtyCounts, activeSlug,
+      accountSwitchSlug, switchAccount, moveAccount, branches, dirtyCounts, activeSlug,
       paletteOpen, runOpen, newProjectOpen, newProjectName, sessionPreviewRequested,
       workflowFocus, autostartNotice, clearAutostartNotice, restored, startupRestoring, resumeRestored,
       discardRestored, locked, setLocked, openProjectSession, accountAsk,

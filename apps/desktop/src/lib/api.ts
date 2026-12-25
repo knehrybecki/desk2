@@ -81,7 +81,7 @@ import {
 } from "./callFixture";
 import { FLOW_DRAFT_EVENT, FLOW_PLAN_EVENT, FLOW_RUN_EVENT, WORKFLOW_BUS_EVENT, WORKFLOW_STATUS_EVENT, type FlowDraftEvent, type FlowRun, type FlowView } from "@desk2/protocol";
 import { flowFixture } from "./flowFixture";
-import { eveningFixture } from "./eveningFixture";
+import { eveningFixture, usageFixture } from "./eveningFixture";
 import { ARTIFACT_EVENT, type Artifact, type ArtifactEvent, type ArtifactVerdict } from "@desk2/protocol";
 import { artifactFixture } from "./artifactFixture";
 import type {
@@ -135,6 +135,7 @@ import type {
   ClaudeImportSummary,
   CoffeeLevel,
   CoffeeStatus,
+  EveningMove,
   EveningView,
   ContextReport,
   Conversation,
@@ -594,7 +595,7 @@ const FALLBACK_STATES = (): SessionState[] => [
   { slug: "acme-crm-claude-1", state: "waiting", event: "", ts: secondsAgo(192), message: null, sessionId: null },
   { slug: "acme-crm-wt-codex-1", state: "working", event: "", ts: secondsAgo(134), message: null, sessionId: null },
   { slug: "shop-frontend-shell-1", state: "working", event: "", ts: secondsAgo(278), message: null, sessionId: null },
-  { slug: "desk_2.0-claude-1", state: "idle", event: "", ts: secondsAgo(840), message: null, sessionId: null },
+  { slug: "desk_2.0-claude-1", state: usageFixture().length ? "working" : "idle", event: "", ts: secondsAgo(840), message: null, sessionId: null },
 ];
 
 const FALLBACK_REMOTE: RemoteInfo = { running: true, nodeId: "7f3a1c21e0c21e", relayUrl: null, devices: FALLBACK_DEVICES };
@@ -1301,9 +1302,16 @@ export const api = {
       ? invoke<CoffeeStatus>("coffee_uninstall")
       : { level: "off", helperInstalled: false, sleepDisabled: false, stoppedBecause: null },
   eveningView: async (): Promise<EveningView> => (isTauriRuntime() ? invoke<EveningView>("evening_view") : eveningFixture()),
-  /** Silence until this hour, or another hour for the one that is on. */
-  eveningStart: async (hour: number, lid: boolean): Promise<EveningView> =>
-    isTauriRuntime() ? invoke<EveningView>("evening_start", { hour, lid }) : eveningFixture({ hour, lid }),
+  /** Silence until this hour, or another hour for the one that is on. `moves`: added to what was agreed to for this night. */
+  eveningStart: async (hour: number, lid: boolean, moves: EveningMove[] = []): Promise<EveningView> =>
+    isTauriRuntime() ? invoke<EveningView>("evening_start", { hour, lid, moves }) : eveningFixture({ hour, lid, moves }),
+  /** The account a session may go on at this night, now that its own is used up. Null: none, it waits for the morning. */
+  eveningAccount: async (conversation: string[], from: string): Promise<string | null> =>
+    isTauriRuntime() ? invoke<string | null>("evening_account", { conversation, from }) : null,
+  /** The session goes on under another slug: what it stopped for waits for nobody. */
+  eveningMoved: async (slug: string): Promise<void> => {
+    if (isTauriRuntime()) await invoke("evening_moved", { slug });
+  },
   eveningEnd: async (): Promise<EveningView> => (isTauriRuntime() ? invoke<EveningView>("evening_end") : eveningFixture("end")),
   lockDesk: async (): Promise<void> => {
     if (isTauriRuntime()) await invoke("lock_desk");
