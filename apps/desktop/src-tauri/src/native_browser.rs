@@ -833,6 +833,8 @@ pub(crate) fn close(app: &AppHandle, tab_id: &str) {
         }
         removed
     };
+    #[cfg(target_os = "macos")]
+    mac::cancel_open_panels(app, tab_id);
     if let Some(wv) = app.get_webview(&removed.label) {
         let _ = wv.close();
     }
@@ -923,17 +925,137 @@ pub(crate) fn picture(app: &AppHandle, tab_id: &str, width: f64) -> Result<Vec<u
 }
 
 #[cfg(target_os = "macos")]
+#[doc(hidden)]
+pub use mac::{OpenPanelDriver, OpenPanelRequest, set_open_panel_driver};
+
+#[cfg(target_os = "macos")]
 mod mac {
     use super::*;
     use block2::RcBlock;
     use objc2::rc::Retained;
     use objc2::runtime::{AnyClass, AnyObject, Bool, NSObject, Sel};
     use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, class, define_class, msg_send, sel};
-    use objc2_app_kit::{NSEvent, NSEventType};
+    use objc2_app_kit::{NSEvent, NSEventType, NSModalResponseOK};
     use objc2_foundation::{NSData, NSDate, NSHTTPCookie, NSMutableDictionary, NSPoint, NSRect, NSString, NSURL, NSUUID};
     use std::cell::{Cell, RefCell};
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::rc::Rc;
+    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
     use tauri::webview::cookie::{Cookie, SameSite};
+
+    /// Request parameters forwarded from WebKit's `WKOpenPanelParameters` (used by tests to drive
+    /// file selection without popping a real Finder dialog over the desktop).
+    #[doc(hidden)]
+    #[derive(Debug, Clone)]
+    pub struct OpenPanelRequest {
+        pub tab: String,
+        pub allows_multiple: bool,
+        pub allows_directories: bool,
+    }
+
+    #[doc(hidden)]
+    pub type OpenPanelDriver =
+        Arc<dyn Fn(OpenPanelRequest, Box<dyn FnOnce(Option<Vec<PathBuf>>) + Send>) + Send + Sync>;
+
+    use std::sync::Arc;
+
+    static OPEN_PANEL_DRIVER: Mutex<Option<OpenPanelDriver>> = Mutex::new(None);
+    static NEXT_PANEL_ID: AtomicU64 = AtomicU64::new(1);
+
+    /// Install a test-only driver for `webView:runOpenPanelWithParameters:initiatedByFrame:completionHandler:`.
+    #[doc(hidden)]
+    pub fn set_open_panel_driver(driver: Option<OpenPanelDriver>) {
+        *OPEN_PANEL_DRIVER.lock().unwrap_or_else(|e| e.into_inner()) = driver;
+    }
+
+    fn current_open_panel_driver() -> Option<OpenPanelDriver> {
+        OPEN_PANEL_DRIVER.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Guarantees WebKit's open-panel completionHandler is called on the main thread at most once,
+    /// and falls back to `null` (cancel) on Drop so WebKit never aborts on an uncalled handler.
+    struct OpenPanelAnswer {
+        handler: Cell<Option<RcBlock<dyn Fn(*const AnyObject)>>>,
+    }
+
+    impl OpenPanelAnswer {
+        fn new(handler: &block2::Block<dyn Fn(*const AnyObject)>) -> Self {
+            Self { handler: Cell::new(Some(handler.copy())) }
+        }
+        fn finish_raw(&self, urls: *const AnyObject) {
+            if let Some(block) = self.handler.take() {
+                block.call((urls,));
+            }
+        }
+        fn finish_paths(&self, paths: Option<&[PathBuf]>) {
+            let Some(block) = self.handler.take() else { return };
+            // SAFETY: NSMutableArray and NSURL fileURLWithPath: on the main thread.
+            unsafe {
+                match paths {
+                    Some(list) => {
+                        let arr: Retained<AnyObject> = msg_send![class!(NSMutableArray), arrayWithCapacity: list.len()];
+                        for path in list {
+                            let s = NSString::from_str(&path.to_string_lossy());
+                            let url: Retained<NSURL> = msg_send![class!(NSURL), fileURLWithPath: &*s];
+                            let _: () = msg_send![&*arr, addObject: &*url];
+                        }
+                        block.call((Retained::as_ptr(&arr),));
+                    }
+                    None => block.call((std::ptr::null(),)),
+                }
+            }
+        }
+    }
+
+    impl Drop for OpenPanelAnswer {
+        fn drop(&mut self) {
+            self.finish_raw(std::ptr::null());
+        }
+    }
+
+    struct ActivePanel {
+        id: u64,
+        tab: String,
+        panel: Option<Retained<AnyObject>>,
+        answer: Rc<OpenPanelAnswer>,
+    }
+
+    thread_local! {
+        /// Open file-upload panels currently active on the main thread, tracked so closing a tab
+        /// cancels its panel and completes WebKit's handler cleanly.
+        static OPEN_PANELS: RefCell<Vec<ActivePanel>> = const { RefCell::new(Vec::new()) };
+    }
+
+    fn take_panel(id: u64) -> Option<ActivePanel> {
+        OPEN_PANELS.with_borrow_mut(|list| list.iter().position(|p| p.id == id).map(|pos| list.remove(pos)))
+    }
+
+    /// Cancel and complete any open file-upload panel belonging to `tab` before closing its webview.
+    pub fn cancel_open_panels(app: &AppHandle, tab: &str) {
+        let tab = tab.to_string();
+        let _ = app.run_on_main_thread(move || {
+            let doomed: Vec<ActivePanel> = OPEN_PANELS.with_borrow_mut(|list| {
+                let mut taken = Vec::new();
+                let mut i = 0;
+                while i < list.len() {
+                    if list[i].tab == tab {
+                        taken.push(list.remove(i));
+                    } else {
+                        i += 1;
+                    }
+                }
+                taken
+            });
+            for item in doomed {
+                if let Some(panel) = item.panel {
+                    // SAFETY: NSOpenPanel responds to cancel: on the main thread.
+                    unsafe {
+                        let _: () = msg_send![&*panel, cancel: std::ptr::null::<AnyObject>()];
+                    }
+                }
+                item.answer.finish_raw(std::ptr::null());
+            }
+        });
+    }
 
     /// Associated-object key marking every WKWebView managed by `native_browser.rs`.
     /// Its value is the retained `PageWindows` delegate, so it lives exactly as long as the view.
@@ -1154,6 +1276,76 @@ mod mac {
             /// `window.focus()`. Never pull Desk to the front or steal keyboard focus from the person.
             #[unsafe(method(_webViewFocus:))]
             fn focus_window(&self, _view: &AnyObject) {}
+
+            /// File upload dialog (`<input type="file">`). Replaces wry's blocking `NSOpenPanel::runModal()`
+            /// with an asynchronous sheet/panel so the main thread, `stage.rs` heartbeats, and `browser`
+            /// tool calls never freeze while the person picks files.
+            #[unsafe(method(webView:runOpenPanelWithParameters:initiatedByFrame:completionHandler:))]
+            fn open_panel(
+                &self,
+                view: &AnyObject,
+                params: &AnyObject,
+                _frame: &AnyObject,
+                handler: &block2::Block<dyn Fn(*const AnyObject)>,
+            ) {
+                let tab = self.ivars().tab.clone();
+                let app = self.ivars().app.clone();
+                // SAFETY: documented BOOL getters of WKOpenPanelParameters on the main thread.
+                let (allow_multi, allow_dir): (Bool, Bool) = unsafe {
+                    (msg_send![params, allowsMultipleSelection], msg_send![params, allowsDirectories])
+                };
+                let id = NEXT_PANEL_ID.fetch_add(1, Ordering::Relaxed);
+                let answer = Rc::new(OpenPanelAnswer::new(handler));
+
+                if let Some(driver) = current_open_panel_driver() {
+                    OPEN_PANELS.with_borrow_mut(|list| {
+                        list.push(ActivePanel { id, tab: tab.clone(), panel: None, answer });
+                    });
+                    let finish: Box<dyn FnOnce(Option<Vec<PathBuf>>) + Send> = Box::new(move |paths| {
+                        let _ = app.run_on_main_thread(move || {
+                            if let Some(item) = take_panel(id) {
+                                item.answer.finish_paths(paths.as_deref());
+                            }
+                        });
+                    });
+                    driver(
+                        OpenPanelRequest {
+                            tab,
+                            allows_multiple: allow_multi.as_bool(),
+                            allows_directories: allow_dir.as_bool(),
+                        },
+                        finish,
+                    );
+                    return;
+                }
+
+                // SAFETY: NSOpenPanel configured and presented asynchronously on the main thread.
+                unsafe {
+                    let panel: Retained<AnyObject> = msg_send![class!(NSOpenPanel), openPanel];
+                    let _: () = msg_send![&*panel, setCanChooseFiles: Bool::YES];
+                    let _: () = msg_send![&*panel, setAllowsMultipleSelection: allow_multi];
+                    let _: () = msg_send![&*panel, setCanChooseDirectories: allow_dir];
+                    OPEN_PANELS.with_borrow_mut(|list| {
+                        list.push(ActivePanel { id, tab, panel: Some(panel.clone()), answer });
+                    });
+                    let panel_for_done = panel.clone();
+                    let done = RcBlock::new(move |response: isize| {
+                        let Some(item) = take_panel(id) else { return };
+                        if response == NSModalResponseOK {
+                            let urls: Retained<AnyObject> = msg_send![&*panel_for_done, URLs];
+                            item.answer.finish_raw(Retained::as_ptr(&urls));
+                        } else {
+                            item.answer.finish_raw(std::ptr::null());
+                        }
+                    });
+                    let window: Option<Retained<AnyObject>> = msg_send![view, window];
+                    if let Some(window) = window {
+                        let _: () = msg_send![&*panel, beginSheetModalForWindow: &*window, completionHandler: &*done];
+                    } else {
+                        let _: () = msg_send![&*panel, beginWithCompletionHandler: &*done];
+                    }
+                }
+            }
 
             #[unsafe(method(respondsToSelector:))]
             fn responds(&self, selector: Sel) -> Bool {
