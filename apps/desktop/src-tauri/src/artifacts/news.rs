@@ -13,6 +13,7 @@ use tauri::{AppHandle, Manager};
 /// The owner may take a decision back at once; then nobody hears of it.
 const UNDO_MS: i64 = 3_000;
 const LOOK_EVERY: Duration = Duration::from_secs(1);
+const LOOK_IDLE: Duration = Duration::from_secs(4);
 /// After a session could not take it: a question on its screen, or a window that does not answer.
 const AGAIN: Duration = Duration::from_secs(15);
 
@@ -130,14 +131,15 @@ pub fn start(app: &AppHandle, artifacts: Arc<Artifacts>) {
     let _ = std::thread::Builder::new().name("artifact-decisions".into()).spawn(move || {
         let mut later: HashMap<String, Instant> = HashMap::new();
         loop {
-            std::thread::sleep(LOOK_EVERY);
-            deliver(&app, &artifacts, &mut later);
+            let had_waiting = deliver(&app, &artifacts, &mut later);
+            std::thread::sleep(if had_waiting { LOOK_EVERY } else { LOOK_IDLE });
         }
     });
 }
 
-fn deliver(app: &AppHandle, artifacts: &Artifacts, later: &mut HashMap<String, Instant>) {
+fn deliver(app: &AppHandle, artifacts: &Artifacts, later: &mut HashMap<String, Instant>) -> bool {
     let waiting = artifacts.store.with_news();
+    let had_waiting = !waiting.is_empty();
     later.retain(|key, _| waiting.iter().any(|(_, news)| news.key == *key));
     for (artifact, news) in waiting {
         let locked = app.try_state::<lock::Lock>().is_none_or(|l| l.is_locked());
@@ -167,6 +169,7 @@ fn deliver(app: &AppHandle, artifacts: &Artifacts, later: &mut HashMap<String, I
             }
         }
     }
+    had_waiting
 }
 
 #[cfg(test)]

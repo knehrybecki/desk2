@@ -98,6 +98,13 @@ body,
   overflow: hidden;
 }
 
+/* Pause every infinite CSS animation (dots, shimmers, spinners, avatars) while the Desk window is hidden. */
+html[data-page-hidden="true"] *,
+html[data-page-hidden="true"] *::before,
+html[data-page-hidden="true"] *::after {
+  animation-play-state: paused !important;
+}
+
 /* Clean xterm fit without native phantom scrollbars */
 .xterm-viewport {
   overflow-y: auto !important;

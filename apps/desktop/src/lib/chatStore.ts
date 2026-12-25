@@ -110,6 +110,10 @@ export interface ApiFallbackBackend {
 
 /** The CLI sometimes gives no reset time; a Claude subscription window is five hours. */
 export const DEFAULT_QUOTA_WAIT_MS = 5 * 60 * 60 * 1000;
+/** Idle headless chat processes with a resumable sessionId are hibernated after this long to reclaim ~270 MB OS RAM each. */
+export const IDLE_HIBERNATE_MS = 10 * 60 * 1000;
+/** How often the idle hibernation sweep checks background threads. */
+export const IDLE_HIBERNATE_CHECK_MS = 60 * 1000;
 const MAX_AUTO_RETRIES = 4;
 /** What Claude and Codex say when they cannot resume a session. Both say it before they read the message. */
 const NO_CONVERSATION = /No conversation found with session ID|no rollout found for thread id/i;
@@ -305,6 +309,10 @@ export class ChatStore {
   private order: string[] = [];
   private queue: { id: string; action: ChatAction }[] = [];
   private listeners = new Set<() => void>();
+  private threadListeners = new Map<string, Set<() => void>>();
+  private lastPublished = new Map<string, Thread>();
+  private lastActivity = new Map<string, number>();
+  private hibernating = false;
   private scheduled = false;
   private snap: Thread[] = [];
   private n = 0;
@@ -377,12 +385,90 @@ export class ChatStore {
     this.listeners.add(l);
     return () => void this.listeners.delete(l);
   };
+  /** Subscribe to changes of a single thread id so unrelated background streaming triggers zero re-renders. */
+  subscribeThread = (id: string, l: () => void) => {
+    let set = this.threadListeners.get(id);
+    if (!set) {
+      set = new Set();
+      this.threadListeners.set(id, set);
+    }
+    set.add(l);
+    return () => {
+      set!.delete(l);
+      if (set!.size === 0) this.threadListeners.delete(id);
+    };
+  };
   getSnapshot = (): Thread[] => this.snap;
   get = (id: string): Thread | undefined => this.threads.get(id);
+  lastActivityAt = (id: string): number | undefined => this.lastActivity.get(id);
 
   private publish() {
     this.snap = this.order.map((id) => this.threads.get(id)!).filter(Boolean);
+    const now = this.now();
+    const changedIds: string[] = [];
+    for (const [id, cur] of this.threads) {
+      const prev = this.lastPublished.get(id);
+      if (cur !== prev) {
+        this.lastPublished.set(id, cur);
+        if (!this.hibernating) this.lastActivity.set(id, now);
+        changedIds.push(id);
+      }
+    }
+    for (const id of [...this.lastPublished.keys()]) {
+      if (!this.threads.has(id)) {
+        this.lastPublished.delete(id);
+        this.lastActivity.delete(id);
+        changedIds.push(id);
+      }
+    }
     this.listeners.forEach((l) => l());
+    for (const id of changedIds) {
+      const subs = this.threadListeners.get(id);
+      if (subs) subs.forEach((l) => l());
+    }
+  }
+
+  /**
+   * Hibernates idle background agent processes that have a resumable `sessionId`,
+   * releasing ~250–300 MB of OS RAM per process while preserving the full thread state.
+   * The next `send()` transparently restarts the CLI with `--resume <sessionId>`.
+   */
+  hibernateIdle(idleMs: number = IDLE_HIBERNATE_MS, options?: { keepIds?: ReadonlySet<string> }): string[] {
+    this.flush();
+    const now = this.now();
+    const keepIds = options?.keepIds;
+    const hibernated: string[] = [];
+
+    for (const [id, t] of this.threads) {
+      if (!t.meta.started || t.meta.mirror) continue;
+      if (t.chat.busy || t.chat.pending || t.chat.persistent?.status === "active") continue;
+      if (!t.chat.sessionId || ChatStore.fresh(t.meta)) continue;
+      if (this.starting.has(id) || this.configuring.has(id) || this.activeSend.has(id) || this.closing.has(id)) continue;
+      if (keepIds?.has(id)) continue;
+      const last = this.lastActivity.get(id) ?? t.meta.createdAt;
+      if (now - last < idleMs) continue;
+
+      this.gen.set(id, ++this.nextGen);
+      this.threads.set(id, { ...t, meta: { ...t.meta, started: false } });
+      const closing: Promise<void> = this.backend
+        .close(id)
+        .catch(() => {})
+        .then(() => {
+          if (this.closing.get(id) === closing) this.closing.delete(id);
+        });
+      this.closing.set(id, closing);
+      hibernated.push(id);
+    }
+
+    if (hibernated.length > 0) {
+      this.hibernating = true;
+      try {
+        this.publish();
+      } finally {
+        this.hibernating = false;
+      }
+    }
+    return hibernated;
   }
 
   private turnStamp(shown: Thread): { agent: string; program?: string; model: string; account?: string } {

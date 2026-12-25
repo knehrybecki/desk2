@@ -15,9 +15,25 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 
 const LOOK: Duration = Duration::from_millis(2500);
+const LOOK_IDLE: Duration = Duration::from_secs(8);
 /// An agent at rest whose pane has not changed for this long is not looked at again until it does.
 const QUIET_S: i64 = 40;
 const TITLE_CHARS: usize = 80;
+
+/// Adaptive poll cadence for non-hook terminal watchers: 2.5 s while any non-hook
+/// agent is working/waiting or just changed, backing off to 8 s when idle.
+fn next_look(active: bool, idle_streak: &mut u32) -> Duration {
+    if active {
+        *idle_streak = 0;
+        return LOOK;
+    }
+    *idle_streak = idle_streak.saturating_add(1);
+    match *idle_streak {
+        0..=3 => LOOK,
+        4..=6 => Duration::from_secs(5),
+        _ => LOOK_IDLE,
+    }
+}
 
 #[derive(Clone, Default)]
 struct Said {
@@ -80,6 +96,13 @@ impl Terminals {
         *self.said() = next;
         changed
     }
+    fn has_active_non_hook(&self) -> bool {
+        self.said().values().any(|s| {
+            s.state
+                .as_ref()
+                .is_some_and(|st| matches!(st.state, State::Working | State::Waiting))
+        })
+    }
 }
 
 fn rests(old: &Said, pane: &Shown, now_ms: i64) -> bool {
@@ -118,15 +141,18 @@ pub(crate) fn watch(app: AppHandle) {
     std::thread::spawn(move || {
         let mut watches = HashMap::new();
         let home = crate::env::home();
+        let mut idle_streak = 0u32;
         loop {
             let state = app.state::<App>();
             // Terminals without tmux end together with Desk and have no transcript to follow.
             let Ok(tmux) = state.sessions.chat_tmux() else { return };
             let now = chrono::Utc::now().timestamp_millis();
-            for changed in state.said.look(tmux, &mut watches, &home, &state.hooks.state_dir, now) {
-                let _ = app.emit("session-state", changed);
+            let changed = state.said.look(tmux, &mut watches, &home, &state.hooks.state_dir, now);
+            let active = !changed.is_empty() || state.said.has_active_non_hook();
+            for c in changed {
+                let _ = app.emit("session-state", c);
             }
-            std::thread::sleep(LOOK);
+            std::thread::sleep(next_look(active, &mut idle_streak));
         }
     });
 }
@@ -151,6 +177,22 @@ mod tests {
         // Desk has just started and the agent has rested for long.
         assert_eq!(kept(&Said::default(), &pane(40), State::Idle, 100_000).ts, 40);
         assert_eq!(kept(&Said::default(), &pane(40), State::Working, 100_000).ts, 100);
+    }
+
+    #[test]
+    fn adaptive_look_backs_off_when_all_non_hook_sessions_are_idle() {
+        let mut streak = 0;
+        assert_eq!(next_look(true, &mut streak), LOOK);
+        for _ in 0..3 {
+            assert_eq!(next_look(false, &mut streak), LOOK);
+        }
+        assert_eq!(next_look(false, &mut streak), Duration::from_secs(5));
+        for _ in 0..3 {
+            let _ = next_look(false, &mut streak);
+        }
+        assert_eq!(next_look(false, &mut streak), LOOK_IDLE);
+        assert_eq!(next_look(true, &mut streak), LOOK);
+        assert_eq!(streak, 0);
     }
 
     #[test]

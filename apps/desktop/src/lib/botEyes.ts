@@ -1,6 +1,8 @@
-export const BOT_AVATAR_SELECTOR = '.av[class*="av--bot-"], .desk-av';
+export const BOT_AVATAR_SELECTOR = '.av[class*="av--bot-"], .desk-av[data-has-eyes="true"]';
 export const BOT_EYE_RADIUS = 240;
 export const BOT_EYE_IDLE_MS = 4000;
+/** Cap pointer-tracking layout reads to ~30 Hz so fast mouse sweeps never thrash layout at 60-120 Hz. */
+const BOT_EYE_THROTTLE_MS = 32;
 
 export interface BotEyeOffset {
   lx: number;
@@ -101,6 +103,7 @@ export function startBotEyes(): () => void {
   let idleTimer: number | null = null;
   let pointerX = 0;
   let pointerY = 0;
+  let lastUpdateMs = 0;
   let tracking = false;
   let stopped = false;
 
@@ -136,8 +139,10 @@ export function startBotEyes(): () => void {
     }, BOT_EYE_IDLE_MS);
 
     if (rafId !== null) return;
-    rafId = win.requestAnimationFrame(() => {
+    rafId = win.requestAnimationFrame((ts) => {
       rafId = null;
+      if (ts - lastUpdateMs < BOT_EYE_THROTTLE_MS) return;
+      lastUpdateMs = ts;
       updateEyes(doc, win, pointerX, pointerY);
     });
   };

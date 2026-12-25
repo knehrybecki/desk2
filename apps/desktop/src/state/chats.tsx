@@ -5,7 +5,8 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { useQueryClient } from "@tanstack/react-query";
 import { api, isTauriRuntime } from "@/lib/api";
 import { SCREEN_ROUTE } from "@/lib/nav";
-import { ChatStore, type ChatBackend, type Thread } from "@/lib/chatStore";
+import { ChatStore, IDLE_HIBERNATE_CHECK_MS, IDLE_HIBERNATE_MS, type ChatBackend, type Thread } from "@/lib/chatStore";
+import { visibleChats } from "@/lib/visibleChats";
 import { accountWithRoom, ChildReports } from "@/lib/childReports";
 import { DiskPauses } from "@/lib/diskPauses";
 import { planOf, UpdateResume } from "@/lib/updateResume";
@@ -26,16 +27,11 @@ import { useDesk } from "./deskContext";
 import { seedFixtureThreads } from "@/lib/chatSeed";
 import { apiBotCommand, apiBotsSnapshot } from "@/routes/apiBotsApi";
 
-interface ChatsValue {
-  store: ChatStore;
+import { ChatsCoreContext, type ChatsCoreValue } from "./chatsCoreContext";
+export type { ChatsCoreValue };
+
+interface ChatsValue extends ChatsCoreValue {
   threads: Thread[];
-  /** Messages the owner wrote while an agent was working. */
-  queue: MessageQueue;
-  /** Conversations of Rozmowy and of the tiles, kept across a restart. */
-  kept: KeptChats;
-  /** The channel shared by the bots. */
-  team: TeamChannel;
-  phone: PhoneBridge;
 }
 
 const agentChats: ChatBackend = {
@@ -56,6 +52,12 @@ const agentChats: ChatBackend = {
 const storage = () => { try { return localStorage; } catch { return null; } };
 
 const ChatsContext = createContext<ChatsValue | null>(null);
+
+function ThreadsBridge({ core, children }: { core: ChatsCoreValue; children: React.ReactNode }) {
+  const threads = useSyncExternalStore(core.store.subscribe, core.store.getSnapshot);
+  const value = useMemo<ChatsValue>(() => ({ ...core, threads }), [core, threads]);
+  return <ChatsContext.Provider value={value}>{children}</ChatsContext.Provider>;
+}
 
 /** Chat threads of the app (Rozmowy and the chat view of Sesje tiles) and the `chat://event` subscription. */
 export function ChatProvider({ children }: { children: React.ReactNode }) {
@@ -85,7 +87,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   const kept = useMemo(() => new KeptChats(store, storage()), [store]);
   const team = useMemo(() => new TeamChannel(store), [store]);
   const pauses = useMemo(() => new DiskPauses(store, queue), [store, queue]);
-  const { sessions, hiddenSessions, states, locked } = useDesk();
+  const { sessions, hiddenSessions, states, locked, restored = [], startupRestoring = false } = useDesk();
   const reports = useMemo(() => new ChildReports(store, queue, async ({ slug, agent, account }, { sessionId }) => {
     const limit = agent === "claude" ? await api.sessionLimit(slug).catch(() => null) : null;
     if (limit) return { limit };
@@ -108,16 +110,58 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       stop.forEach((fn) => fn());
     };
   }, [store, queue, kept, team, reports, pauses]);
-  // An update ends the agents of all chats: those that work now go on in the new version.
+  // An update or restart ends the agents of all chats: those that work now go on in the next launch.
   const desk = useRef({ locked, sessions: [...sessions, ...hiddenSessions] });
   desk.current = { locked, sessions: [...sessions, ...hiddenSessions] };
   useEffect(() => {
     if (!isTauriRuntime() || getCurrentWebview().label !== "main") return;
     let off: (() => void) | undefined;
     let dead = false;
-    void api.onUpdateLeaving(() => void api.updateResumeSave(planOf({ store, queue, team, waitsForDisk: pauses.worked })).catch(() => {}))
+    const snapshot = () => planOf({ store, queue, team, waitsForDisk: pauses.worked });
+    void api.onUpdateLeaving(() => void api.updateResumeSave(snapshot()).catch(() => {}))
       .then((fn) => (dead ? fn() : (off = fn)));
-    return () => { dead = true; off?.(); };
+
+    // Crash-safe live checkpoint: persists working/queued/pending/manager state whenever
+    // lifecycle state changes (never on raw text_delta streaming), and clears once idle.
+    let lastFingerprint = "";
+    let timer: number | undefined;
+    const fingerprint = () =>
+      store
+        .getSnapshot()
+        .filter((t) => !t.meta.mirror)
+        .map((t) => `${t.meta.id}:${t.chat.busy ? 1 : 0}:${t.chat.pending?.id ?? ""}:${queue.list(t.meta.id).length}:${t.chat.sessionId ?? ""}:${t.chat.turns.length}:${t.meta.managerMode ? 1 : 0}`)
+        .join("|");
+    const flushCheckpoint = () => {
+      if (timer !== undefined) {
+        window.clearTimeout(timer);
+        timer = undefined;
+      }
+      if (dead) return;
+      const fp = fingerprint();
+      if (fp === lastFingerprint) return;
+      lastFingerprint = fp;
+      void api.updateResumeCheckpoint(snapshot()).catch(() => {});
+    };
+    const scheduleCheckpoint = () => {
+      const fp = fingerprint();
+      if (fp === lastFingerprint) return;
+      if (timer !== undefined) window.clearTimeout(timer);
+      timer = window.setTimeout(flushCheckpoint, 500);
+    };
+    const unsubStore = store.subscribe(scheduleCheckpoint);
+    const unsubQueue = queue.subscribe(scheduleCheckpoint);
+    const onLeaving = () => flushCheckpoint();
+    window.addEventListener("desk-goodbye", onLeaving);
+    window.addEventListener("beforeunload", onLeaving);
+    return () => {
+      dead = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+      unsubStore();
+      unsubQueue();
+      window.removeEventListener("desk-goodbye", onLeaving);
+      window.removeEventListener("beforeunload", onLeaving);
+      off?.();
+    };
   }, [store, queue, team, pauses]);
   const resume = useMemo(() => new UpdateResume({
     store, queue, kept, team,
@@ -129,20 +173,27 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     parent: (slug) => desk.current.sessions.find((s) => s.slug === slug)?.parent,
   }), [store, queue, kept, team]);
   useEffect(() => {
-    if (isTauriRuntime() && getCurrentWebview().label === "main") void resume.run().catch((e) => console.error("resume after update", e));
+    if (isTauriRuntime() && getCurrentWebview().label === "main") void resume.run().catch((e) => console.error("resume after restart/update", e));
   }, [resume]);
   const phone = usePhone({ store, queue, kept, team });
   const tileStates = useMemo(() => new Map<string, "open" | "orphan">(), []);
   useEffect(() => {
-    if (!isTauriRuntime()) return;
+    if (!isTauriRuntime() || startupRestoring) return;
     const open = [...sessions, ...hiddenSessions];
-    const live = new Set(open.map((s) => s.slug));
+    const live = new Set([...open.map((s) => s.slug), ...restored.map((r) => r.slug)]);
     for (const { meta } of store.getSnapshot()) {
       if (meta.tile && !live.has(meta.tile)) void store.close(meta.id);
     }
     for (const slug of idleOrphans(open, store, tileStates)) void store.close(tileChatId(slug));
-  }, [sessions, hiddenSessions, store, tileStates]);
-  const threads = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  }, [sessions, hiddenSessions, restored, startupRestoring, store, tileStates]);
+  // Reclaim ~270 MB OS RAM per idle background chat process while preserving resumable sessionIds.
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    const timer = window.setInterval(() => {
+      store.hibernateIdle(IDLE_HIBERNATE_MS, { keepIds: visibleChats() });
+    }, IDLE_HIBERNATE_CHECK_MS);
+    return () => window.clearInterval(timer);
+  }, [store]);
   const qc = useQueryClient();
   const showSession = useCallback((ev: { slug: string }) => {
     try { sessionStorage.setItem("desk.focusSlug", ev.slug); } catch { /* ignore */ }
@@ -183,8 +234,29 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       offProjects?.();
     };
   }, [qc, showSession]);
-  const value = useMemo(() => ({ store, threads, queue, kept, team, phone }), [store, threads, queue, kept, team, phone]);
-  return <ChatsContext.Provider value={value}>{children}</ChatsContext.Provider>;
+  const core = useMemo<ChatsCoreValue>(() => ({ store, queue, kept, team, phone }), [store, queue, kept, team, phone]);
+  return (
+    <ChatsCoreContext.Provider value={core}>
+      <ThreadsBridge core={core}>{children}</ThreadsBridge>
+    </ChatsCoreContext.Provider>
+  );
+}
+
+/** Stable chat store handles that never trigger re-renders when unrelated background threads stream. */
+export function useChatsCore(): ChatsCoreValue {
+  const v = useContext(ChatsCoreContext);
+  if (!v) throw new Error("useChatsCore outside ChatProvider");
+  return v;
+}
+
+/** Subscribes to a single thread by id so streaming in other background threads causes zero re-renders. */
+export function useChatThread(id: string): Thread | undefined {
+  const { store } = useChatsCore();
+  return useSyncExternalStore(
+    useCallback((cb) => store.subscribeThread(id, cb), [store, id]),
+    useCallback(() => store.get(id), [store, id]),
+    useCallback(() => store.get(id), [store, id]),
+  );
 }
 
 export function useChats(): ChatsValue {

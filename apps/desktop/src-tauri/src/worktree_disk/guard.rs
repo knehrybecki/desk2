@@ -32,18 +32,32 @@ pub fn watch(app: &AppHandle) {
     let asked = app.clone();
     disks.ask_lock(move || asked.state::<lock::Lock>().is_locked());
     let work = move || {
-        let mut shown = String::new();
+        let mut shown: Option<ViewKey> = None;
+        let mut idle_streak = 0u32;
         loop {
             let look = std::panic::AssertUnwindSafe(|| tick(&app, &disks));
             if std::panic::catch_unwind(look).is_err() {
                 eprintln!("worktree disk: a look panicked");
             }
-            let now = key(&disks.view(&crate::env::home()));
-            if now != shown {
-                shown = now;
-                tell(&app, &disks);
+            let view = disks.view(&crate::env::home());
+            let now = ViewKey::from(&view);
+            let changed = shown.as_ref() != Some(&now);
+            if changed {
+                shown = Some(now);
+                let _ = app.emit_to("main", EVENT, view.clone());
             }
-            std::thread::sleep(Duration::from_secs(1));
+            let active = changed
+                || !view.tasks.is_empty()
+                || !view.paused.is_empty()
+                || view.chosen.as_ref().is_some_and(|c| !c.present)
+                || leaving().is_some();
+            if active {
+                idle_streak = 0;
+                std::thread::sleep(Duration::from_secs(1));
+            } else {
+                idle_streak = idle_streak.saturating_add(1);
+                std::thread::sleep(if idle_streak > 5 { Duration::from_secs(3) } else { Duration::from_secs(1) });
+            }
         }
     };
     if let Err(e) = std::thread::Builder::new().name("worktree-disk".into()).spawn(work) {
@@ -51,10 +65,28 @@ pub fn watch(app: &AppHandle) {
     }
 }
 
-/// What is worth telling the screens about. Free space changes all the time and is not.
-fn key(v: &View) -> String {
-    let chosen = v.chosen.as_ref().map(|c| (&c.id, &c.mount, c.present, c.space.low));
-    serde_json::to_string(&(chosen, v.mac.low, &v.tasks, &v.paused, &v.disks, v.locked)).unwrap_or_default()
+/// Typed change-detection key (avoids allocating & serializing JSON on every tick).
+#[derive(PartialEq, Eq)]
+struct ViewKey {
+    chosen: Option<(String, String, bool, bool)>,
+    mac_low: bool,
+    tasks: Vec<Task>,
+    paused: Vec<Paused>,
+    disks: Vec<super::Disk>,
+    locked: bool,
+}
+
+impl From<&View> for ViewKey {
+    fn from(v: &View) -> Self {
+        Self {
+            chosen: v.chosen.as_ref().map(|c| (c.id.clone(), c.mount.clone(), c.present, c.space.low)),
+            mac_low: v.mac.low,
+            tasks: v.tasks.clone(),
+            paused: v.paused.clone(),
+            disks: v.disks.clone(),
+            locked: v.locked,
+        }
+    }
 }
 
 pub fn tell(app: &AppHandle, disks: &Disks) {

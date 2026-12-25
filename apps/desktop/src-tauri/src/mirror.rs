@@ -31,6 +31,23 @@ const HISTORY_PROMPTS: usize = 40;
 /// What a command of the program printed is a preview; the terminal keeps all of it.
 const SAID_CHARS: usize = 4000;
 const POLL: Duration = Duration::from_millis(250);
+const POLL_IDLE_MAX: Duration = Duration::from_millis(1500);
+
+/// Adaptive polling interval: stays at 250 ms while output or hooks are active,
+/// and backs off up to 1.5 s when idle (6x fewer wakeups & tmux calls).
+fn next_poll(active: bool, idle_streak: &mut u32) -> Duration {
+    if active {
+        *idle_streak = 0;
+        return POLL;
+    }
+    *idle_streak = idle_streak.saturating_add(1);
+    match *idle_streak {
+        0..=8 => POLL,
+        9..=16 => Duration::from_millis(500),
+        17..=24 => Duration::from_millis(1000),
+        _ => POLL_IDLE_MAX,
+    }
+}
 /// A message sent from the chat that never showed up in the transcript stops
 /// hiding the next equal one after this long.
 const ECHO_TTL: Duration = Duration::from_secs(60);
@@ -788,10 +805,13 @@ fn follow(app: AppHandle, chat_id: String, slug: String, state_dir: PathBuf, m: 
     let mut partial = String::new();
     let mut last_hook: Option<HookState> = None;
     let mut waiting_told = false;
+    let mut idle_streak = 0u32;
     while !m.stop.load(Ordering::Relaxed) {
+        let mut activity = false;
         let st = read_hook_state(&state_dir, &slug);
         let path = st.as_ref().and_then(|s| s.transcript.clone()).filter(|p| p.is_file());
         if path != transcript {
+            activity = true;
             if let Some(p) = &path {
                 // New conversation in the pane (first prompt, /clear, resume): start over.
                 transcript = Some(p.clone());
@@ -826,6 +846,7 @@ fn follow(app: AppHandle, chat_id: String, slug: String, state_dir: PathBuf, m: 
         if let Some(p) = &transcript {
             let lines = read_new(p, &mut pos, &mut partial);
             if !lines.is_empty() {
+                activity = true;
                 let mut out = Vec::new();
                 let mut echo = |text: &str| {
                     let mut q = m.echoes.lock().unwrap_or_else(|e| e.into_inner());
@@ -849,15 +870,17 @@ fn follow(app: AppHandle, chat_id: String, slug: String, state_dir: PathBuf, m: 
         if let Some(st) = st.as_ref()
             && last_hook.as_ref() != Some(st)
         {
+            activity = true;
             let mut out = Vec::new();
             replay.hook(st, &mut out);
             m.record_permissions(&out, Some(st));
             emit(&app, &chat_id, out);
             last_hook = Some(st.clone());
         }
-        m.busy.store(replay.running || replay.asked.is_some(), Ordering::Relaxed);
+        let working = replay.running || replay.asked.is_some();
+        m.busy.store(working, Ordering::Relaxed);
         *m.observed_hook.lock().unwrap_or_else(|e| e.into_inner()) = st;
-        std::thread::sleep(POLL);
+        std::thread::sleep(next_poll(activity || working, &mut idle_streak));
     }
 }
 
@@ -928,6 +951,7 @@ fn follow_agent(app: AppHandle, chat_id: String, slug: String, state_dir: PathBu
         }
     };
     let mut searched = Instant::now() - Duration::from_secs(10);
+    let mut idle_streak = 0u32;
     while !m.stop.load(Ordering::Relaxed) {
         let state = app_state(&app);
         let Ok(tmux) = state.sessions.chat_tmux() else { break };
@@ -992,10 +1016,12 @@ fn follow_agent(app: AppHandle, chat_id: String, slug: String, state_dir: PathBu
             }
         }
         let shown = dialog::Dialog::read(&agent, &title, &screen);
+        let has_dialog = shown.is_some();
         m.dialog.lock().unwrap_or_else(|e| e.into_inner()).update(&pane, shown, &mut out);
+        let active = !out.is_empty() || has_dialog;
         emit(&app, &chat_id, out);
         drop(state);
-        std::thread::sleep(POLL);
+        std::thread::sleep(next_poll(active, &mut idle_streak));
     }
 }
 
@@ -1855,5 +1881,27 @@ mod tests {
         std::fs::write(&p, "one\ntwo\n").unwrap();
         assert_eq!(read_new(&p, &mut pos, &mut partial), ["two"]);
         assert!(read_new(&p, &mut pos, &mut partial).is_empty());
+    }
+
+    #[test]
+    fn adaptive_poll_stays_fast_when_active_and_backs_off_when_idle() {
+        let mut streak = 0;
+        assert_eq!(next_poll(true, &mut streak), POLL);
+        assert_eq!(streak, 0);
+        for _ in 0..8 {
+            assert_eq!(next_poll(false, &mut streak), POLL);
+        }
+        assert_eq!(next_poll(false, &mut streak), Duration::from_millis(500));
+        for _ in 0..8 {
+            let _ = next_poll(false, &mut streak);
+        }
+        assert_eq!(next_poll(false, &mut streak), Duration::from_millis(1000));
+        for _ in 0..10 {
+            let _ = next_poll(false, &mut streak);
+        }
+        assert_eq!(next_poll(false, &mut streak), POLL_IDLE_MAX);
+        // Any activity snaps immediately back to 250 ms.
+        assert_eq!(next_poll(true, &mut streak), POLL);
+        assert_eq!(streak, 0);
     }
 }

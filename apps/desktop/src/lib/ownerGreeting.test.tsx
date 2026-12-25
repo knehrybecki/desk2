@@ -23,7 +23,11 @@ vi.mock("@/state/prefs", () => ({
 vi.mock("@/state/deskContext", () => ({ useDesk: () => ({ ownerFirstName: state.ownerFirstName, projects: [], sessions: [], hiddenSessions: [], states: [], agents: [], accounts: [], branches: {}, dirtyCounts: new Map(), layout: null, setNewProjectOpen: vi.fn() }) }));
 // Shell wraps every screen in the real provider, which needs a camera and a DOM.
 vi.mock("@/state/gestures", () => ({ useGestures: () => ({ enabled: false, setEnabled: vi.fn() }) }));
-vi.mock("@/state/chats", () => ({ useChats: () => ({ threads: state.threads, store: {}, queue: {} }) }));
+vi.mock("@/state/chats", () => ({
+  useChats: () => ({ threads: state.threads, store: {}, queue: {} }),
+  useChatsCore: () => ({ store: {}, queue: {} }),
+  useChatThread: (id: string) => state.threads.find((t) => t.meta.id === id),
+}));
 vi.mock("@/components/chat/QueueBar", () => ({ QueueBar: () => null }));
 vi.mock("@/components/ui/toast", () => ({ useToast: () => vi.fn() }));
 

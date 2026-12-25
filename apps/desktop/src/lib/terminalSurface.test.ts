@@ -3,6 +3,7 @@ import {
   BACKGROUND_SCROLLBACK,
   FULL_SCROLLBACK,
   HIDDEN_BYTES,
+  HIDDEN_FALLBACK_BYTES,
   TerminalSurface,
   paneRestorePayload,
   type PaneRestore,
@@ -169,6 +170,19 @@ describe("terminal surface scrollback", () => {
     await surface.setVisible(true);
     expect(fake.writes.join("")).toBe("kept");
     expect(fake.resetCount).toBe(0);
+  });
+
+  it("caps buffered fallback bytes while hidden so noisy tmux tabs cannot leak memory", async () => {
+    const fake = fakeSink();
+    const surface = new TerminalSurface(fake.sink);
+    await surface.setVisible(false);
+    const chunk = new Uint8Array(32 * 1024).fill(65);
+    for (let i = 0; i < 20; i += 1) {
+      surface.push(chunk);
+    }
+    expect(surface.pendingBytes).toBeLessThanOrEqual(HIDDEN_FALLBACK_BYTES);
+    expect(surface.pendingBytes).toBeGreaterThan(0);
+    expect(fake.writes).toEqual([]);
   });
 });
 

@@ -3,7 +3,7 @@ import { api } from "@/lib/api";
 import { agentCalls } from "@/lib/agentCalls";
 import { CallEngine } from "@/lib/callEngine";
 import type { CallState } from "@/lib/callModel";
-import { useChats } from "./chats";
+import { useChatsCore } from "./chats";
 import { useDesk } from "./deskContext";
 
 interface CallContextValue {
@@ -15,7 +15,7 @@ const CallContext = createContext<CallContextValue | null>(null);
 
 /** Owns the live voice call lifecycle and bridges `call://incoming`, `voice://*`, and `chat://event`. */
 export function CallProvider({ children }: { children: React.ReactNode }) {
-  const { store, phone } = useChats();
+  const { store, phone } = useChatsCore();
   const { home } = useDesk();
   const homeRef = useRef(home);
   homeRef.current = home;

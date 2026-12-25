@@ -367,11 +367,20 @@ pub struct Saver {
     store: Store,
     /// Slugs this process has seen alive: only those can have "ended".
     seen: Mutex<HashSet<String>>,
+    /// Last observed tmux `pane_activity` timestamp per slug; unchanged panes skip capture & disk writes.
+    last_activity: Mutex<std::collections::HashMap<String, i64>>,
+    /// In-memory cache of last written snapshots so unchanged ticks never hit SSD.
+    last_saved: Mutex<std::collections::HashMap<String, Snapshot>>,
 }
 
 impl Saver {
     pub fn new(support: &Path) -> Self {
-        Self { store: Store::new(support), seen: Mutex::default() }
+        Self {
+            store: Store::new(support),
+            seen: Mutex::default(),
+            last_activity: Mutex::default(),
+            last_saved: Mutex::default(),
+        }
     }
 
     pub fn store(&self) -> &Store {
@@ -391,19 +400,68 @@ impl Saver {
         screen: impl Fn(&SessionInfo) -> Option<String>,
         conversation: impl Fn(&SessionInfo) -> Option<String>,
     ) {
+        self.tick_with_activity(live, now, prune, |_| None, screen, conversation);
+    }
+
+    /// Like [`Self::tick`], but when `activity(s)` matches the last saved tmux
+    /// `pane_activity` timestamp for an already-cached snapshot, skips spawning
+    /// `tmux capture-pane`, regex redaction, `lsof`, and SSD writes completely.
+    pub fn tick_with_activity(
+        &self,
+        live: &[SessionInfo],
+        now: u64,
+        prune: bool,
+        activity: impl Fn(&SessionInfo) -> Option<i64>,
+        screen: impl Fn(&SessionInfo) -> Option<String>,
+        conversation: impl Fn(&SessionInfo) -> Option<String>,
+    ) {
         let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+        let mut last_activity = self.last_activity.lock().unwrap_or_else(|e| e.into_inner());
+        let mut last_saved = self.last_saved.lock().unwrap_or_else(|e| e.into_inner());
+        let mut wrote_any = false;
+
         for s in live {
             // Run targets are commands, not conversations.
             if s.agent == "run" {
                 continue;
             }
             seen.insert(s.slug.clone());
-            let before = self.store.load(&s.slug);
+
+            let pane_act = activity(s);
+            if let (Some(act), Some(cached)) = (pane_act, last_saved.get(&s.slug))
+                && last_activity.get(&s.slug) == Some(&act)
+                && cached.path == s.path
+                && cached.agent == s.agent
+                && cached.instance == s.instance
+                && cached.account == s.account
+            {
+                continue;
+            }
+
+            let before = last_saved.get(&s.slug).cloned().or_else(|| self.store.load(&s.slug));
             let screen_text = screen(s)
                 .map(|t| cap_tail(&redact(&t), PANE_CAP))
                 .or_else(|| before.as_ref().map(|b| b.screen.clone()))
                 .unwrap_or_default();
             let resume = conversation(s).or_else(|| before.as_ref().and_then(|b| b.resume.clone()));
+            let unchanged = before.as_ref().is_some_and(|b| {
+                b.path == s.path
+                    && b.agent == s.agent
+                    && b.instance == s.instance
+                    && b.account == s.account
+                    && b.resume == resume
+                    && b.screen == screen_text
+            });
+            if pane_act.is_some() && unchanged {
+                if let Some(b) = before {
+                    last_saved.insert(s.slug.clone(), b);
+                }
+                if let Some(act) = pane_act {
+                    last_activity.insert(s.slug.clone(), act);
+                }
+                continue;
+            }
+
             let snap = Snapshot {
                 slug: s.slug.clone(),
                 path: s.path.clone(),
@@ -417,6 +475,12 @@ impl Saver {
             if let Err(e) = self.store.save(&snap) {
                 // Never the content: only that saving failed.
                 eprintln!("restore: could not save a snapshot ({e})");
+            } else {
+                last_saved.insert(s.slug.clone(), snap);
+                if let Some(act) = pane_act {
+                    last_activity.insert(s.slug.clone(), act);
+                }
+                wrote_any = true;
             }
         }
         if prune && !live.is_empty() {
@@ -424,14 +488,20 @@ impl Saver {
             for slug in gone {
                 self.store.remove(&slug);
                 seen.remove(&slug);
+                last_activity.remove(&slug);
+                last_saved.remove(&slug);
             }
         }
-        self.store.enforce_total(TOTAL_CAP);
+        if wrote_any {
+            self.store.enforce_total(TOTAL_CAP);
+        }
     }
 
     /// The human closed this session: it is not restored.
     pub fn forget(&self, slug: &str) {
         self.seen.lock().unwrap_or_else(|e| e.into_inner()).remove(slug);
+        self.last_activity.lock().unwrap_or_else(|e| e.into_inner()).remove(slug);
+        self.last_saved.lock().unwrap_or_else(|e| e.into_inner()).remove(slug);
         self.store.remove(slug);
     }
 }
@@ -637,5 +707,57 @@ mod tests {
         assert_eq!(p.len(), 1);
         assert!(p[0].preview.contains("restored-marker"), "{p:?}");
         assert_eq!(p[0].resume.as_deref(), Some(ID));
+    }
+
+    #[test]
+    fn unchanged_pane_activity_skips_capture_and_disk_writes() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let dir = tempfile::tempdir().unwrap();
+        let saver = Saver::new(dir.path());
+        let live = vec![info("idle-pane", "claude")];
+        let captures = AtomicUsize::new(0);
+
+        saver.tick_with_activity(
+            &live,
+            10,
+            true,
+            |_| Some(1_000),
+            |_| {
+                captures.fetch_add(1, Ordering::Relaxed);
+                Some("hello\n".into())
+            },
+            |_| Some(ID.into()),
+        );
+        assert_eq!(captures.load(Ordering::Relaxed), 1);
+
+        // Same pane_activity -> zero tmux capture calls and zero rewrites.
+        saver.tick_with_activity(
+            &live,
+            30,
+            true,
+            |_| Some(1_000),
+            |_| {
+                captures.fetch_add(1, Ordering::Relaxed);
+                Some("hello\n".into())
+            },
+            |_| Some(ID.into()),
+        );
+        assert_eq!(captures.load(Ordering::Relaxed), 1);
+        assert_eq!(saver.store().load("idle-pane").unwrap().saved_at, 10);
+
+        // New pane_activity with changed output -> captures and updates snapshot.
+        saver.tick_with_activity(
+            &live,
+            50,
+            true,
+            |_| Some(1_025),
+            |_| {
+                captures.fetch_add(1, Ordering::Relaxed);
+                Some("hello\nmore\n".into())
+            },
+            |_| Some(ID.into()),
+        );
+        assert_eq!(captures.load(Ordering::Relaxed), 2);
+        assert_eq!(saver.store().load("idle-pane").unwrap().saved_at, 50);
     }
 }

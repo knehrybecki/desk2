@@ -11,7 +11,7 @@ import { api, isTauriRuntime } from "@/lib/api";
 import { DcView } from "@/dc/logic";
 import { useTr } from "@/dc/useTr";
 import { useDesk } from "@/state/deskContext";
-import { useChats } from "@/state/chats";
+import { useChatsCore, useChatThread } from "@/state/chats";
 import { useOptionalCall } from "@/state/call";
 import { usePrefs } from "@/state/prefs";
 import { useToast } from "@/components/ui/toast";
@@ -66,7 +66,8 @@ export function ChatPane({
   toastRef.current = toast;
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const { store, threads, queue } = useChats();
+  const { store, queue } = useChatsCore();
+  const thread = useChatThread(threadId);
   const { projects, layout, updateLayout, ownerFirstName, agents, accounts, dirtyCounts } = useDesk();
   const callCtx = useOptionalCall();
   const view = useChatView();
@@ -138,7 +139,6 @@ export function ChatPane({
       setLocalCallId(null);
     }
   }, [callCtx?.state.phase, localCallId]);
-  const thread = threads.find((t) => t.meta.id === threadId);
   const cwd = thread?.meta.cwd ?? "";
   const extra = layout?.extraFolders ?? [];
   const { data: files = [] } = useQuery({ queryKey: ["project-files", cwd], queryFn: () => api.projectFiles(cwd), enabled: !!cwd, staleTime: 60_000 });
@@ -166,6 +166,8 @@ export function ChatPane({
     () => createElement(PersistentBar, { threadId, open: persistentOpen, onOpenChange: setPersistentOpen }),
     [threadId, persistentOpen],
   );
+  const branch = info[0]?.branch ?? null;
+  const dirtyCount = dirtyCounts.get(cwd) ?? info[0]?.dirtyCount ?? null;
 
   const props = useMemo<ChatPaneProps | null>(() => {
     if (!thread) return null;
@@ -181,7 +183,6 @@ export function ChatPane({
         void deliver();
       });
     };
-    const dirtyCount = dirtyCounts.get(cwd) ?? info[0]?.dirtyCount ?? null;
     return {
       thread,
       ownerFirstName,
@@ -194,7 +195,7 @@ export function ChatPane({
           .map((m) => ({ id: m.id, name: m.name })),
       projects: roots,
       cleanDir,
-      branch: info[0]?.branch ?? null,
+      branch,
       dirtyCount,
       agyInstalled,
       availableAgents,
@@ -433,7 +434,7 @@ export function ChatPane({
       toast: (t: string) => toast(t),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [thread, layout, updateLayout, ownerFirstName, files, discover, usesSharedMcp, sharedMcp, roots, cleanDir, info, dirtyCounts, agyInstalled, availableAgents, claudeAccounts, persistentOpen, persistentBar, artifacts, events, view, changesOpen, tile, botAvatar, botName, onUserMessage, callCtx, nativeLive, localCallId, store, queue, tr, lang, cwd, qc]);
+  }, [thread, layout, updateLayout, ownerFirstName, files, discover, usesSharedMcp, sharedMcp, roots, cleanDir, branch, dirtyCount, agyInstalled, availableAgents, claudeAccounts, persistentOpen, persistentBar, artifacts, events, view, changesOpen, tile, botAvatar, botName, onUserMessage, callCtx, nativeLive, localCallId, store, queue, tr, lang, cwd, qc]);
 
   const paneRef = useRef<HTMLDivElement>(null);
   const ready = !!props;

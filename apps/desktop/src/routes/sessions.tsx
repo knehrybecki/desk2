@@ -136,7 +136,9 @@ export function SessionsView() {
 
   const cacheTimerActive = Boolean(layout?.promptCacheTimer) && sessions.some((s) => s.agent === "claude");
   useEffect(() => {
-    const id = window.setInterval(() => setNow(Date.now()), cacheTimerActive ? 1_000 : 15_000);
+    const id = window.setInterval(() => {
+      if (!document.hidden) setNow(Date.now());
+    }, cacheTimerActive ? 1_000 : 15_000);
     return () => window.clearInterval(id);
   }, [cacheTimerActive]);
   useEffect(() => {

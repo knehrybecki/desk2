@@ -3,7 +3,7 @@ import type { PersistentStatus } from "@desk2/protocol";
 import { api } from "@/lib/api";
 import { useTr } from "@/dc/useTr";
 import { useToast } from "@/components/ui/toast";
-import { useChats } from "@/state/chats";
+import { useChatsCore, useChatThread } from "@/state/chats";
 import { budgetReason, budgetUsed, reasonText, startRequest, statusLine, type StartForm } from "@/lib/persistentMode";
 import "./persistent.css";
 
@@ -29,8 +29,8 @@ export function PersistentBar({
     return vars ? out.replace(/\{(\w+)\}/g, (m, k: string) => (vars[k] !== undefined ? String(vars[k]) : m)) : out;
   };
   const toast = useToast();
-  const { store, threads } = useChats();
-  const thread = threads.find((t) => t.meta.id === threadId);
+  const { store } = useChatsCore();
+  const thread = useChatThread(threadId);
   const status: PersistentStatus = thread?.chat.persistent ?? { status: "idle" };
   const [localOpen, setLocalOpen] = useState(false);
   const open = controlledOpen !== undefined ? controlledOpen : localOpen;

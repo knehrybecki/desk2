@@ -91,8 +91,10 @@ interface DeskContextValue {
   setWorkflowFocus: (role: WorkflowRoleFocus) => void;
   autostartNotice: AutostartNotice;
   clearAutostartNotice: () => void;
-  /** Sessions a restart took: saved and paused until the human resumes them. */
+  /** Sessions a restart took: saved and auto-resumed on launch (failed entries stay here for manual action). */
   restored: RestoredSession[];
+  /** True while startup auto-restore & autostart are still bringing sessions back. */
+  startupRestoring?: boolean;
   resumeRestored: (slugs: string[]) => Promise<void>;
   discardRestored: (slug: string) => Promise<void>;
   locked: boolean;
@@ -115,9 +117,33 @@ export function shouldHandleDeskShortcut(
 
 const DeskContext = createContext<DeskContextValue | null>(null);
 
+const ACTIVE_SLUG_KEY = "desk2.active-slug";
+
+function readSavedActiveSlug(): string | null {
+  try {
+    return typeof localStorage !== "undefined" ? localStorage.getItem(ACTIVE_SLUG_KEY) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeSavedActiveSlug(slug: string | null): void {
+  try {
+    if (typeof localStorage === "undefined") return;
+    if (slug) localStorage.setItem(ACTIVE_SLUG_KEY, slug);
+    else localStorage.removeItem(ACTIVE_SLUG_KEY);
+  } catch {
+    /* ignore storage errors */
+  }
+}
+
 export function DeskProvider({ children }: { children: React.ReactNode }) {
   const qc = useQueryClient();
-  const [activeSlug, setActiveSlug] = useState<string | null>(null);
+  const [activeSlug, setActiveSlugState] = useState<string | null>(() => readSavedActiveSlug());
+  const setActiveSlug = useCallback((next: string | null) => {
+    setActiveSlugState(next);
+    if (next) writeSavedActiveSlug(next);
+  }, []);
   const [accountSwitchSlug, setAccountSwitchSlug] = useState<string | null>(null);
   const accountSwitchBusy = useRef(false);
   const [accountAsk, setAccountAsk] = useState<AccountAsk | null>(null);
@@ -131,6 +157,8 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
   const clearAutostartNotice = useCallback(() => setAutostartNotice(null), []);
   const [restored, setRestored] = useState<RestoredSession[]>([]);
   const restoredLoadedRef = useRef<RestoredSession[] | null>(null);
+  const autoResumingRef = useRef(false);
+  const [startupRestoring, setStartupRestoring] = useState(() => isTauriRuntime());
   const [hiddenSlugs, setHiddenSlugs] = useState<Set<string>>(new Set());
   const closedSessionsRef = useRef(new Map<string, { session: SessionInfo; resume?: string }>());
   const pendingLayoutSave = useRef(Promise.resolve());
@@ -206,21 +234,31 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
   const rawSessions = liveSessions ?? bootstrap?.sessions ?? [];
   const rawSessionsRef = useRef(rawSessions);
   rawSessionsRef.current = rawSessions;
-  const archived = new Set(bootstrap?.layout.hiddenSessionSlugs ?? []);
-  const autostart = new Set(bootstrap?.layout.autostart ?? []);
-  const sleptSlugs = new Set((bootstrap?.layout.slept ?? []).map((item) => item.slug));
-  const hiddenProjectPaths = bootstrap?.layout.hiddenProjects ?? [];
-  const inHiddenProject = (path: string) =>
-    hiddenProjectPaths.some((root) => path === root || path.startsWith(`${root}/`) || path.startsWith(`${root}\\`));
-  const isHidden = (s: SessionInfo) => hiddenSlugs.has(s.slug) || (
-    archived.has(s.slug) && !autostart.has(s.path) && !autostart.has(legacySessionKey(s))
-  );
-  const sessions = rawSessions.filter((s) => !isHidden(s) && !sleptSlugs.has(s.slug) && !inHiddenProject(s.path));
-  const hiddenSessions = rawSessions.filter((s) => isHidden(s) && !sleptSlugs.has(s.slug) && !inHiddenProject(s.path));
-  // Forget per-tile choices on close even when the Sessions route is not mounted.
-  useEffect(() => { sessionTileViews.retain(sessions.map((s) => s.slug)); }, [sessions]);
+  const hiddenSessionSlugs = bootstrap?.layout.hiddenSessionSlugs;
+  const autostartList = bootstrap?.layout.autostart;
+  const sleptList = bootstrap?.layout.slept;
+  const { sessions, hiddenSessions } = useMemo(() => {
+    const archived = new Set(hiddenSessionSlugs ?? []);
+    const autostart = new Set(autostartList ?? []);
+    const sleptSlugs = new Set((sleptList ?? []).map((item) => item.slug));
+    const hiddenProjectPaths = hiddenProjects ?? [];
+    const inHiddenProject = (path: string) =>
+      hiddenProjectPaths.some((root) => path === root || path.startsWith(`${root}/`) || path.startsWith(`${root}\\`));
+    const isHidden = (s: SessionInfo) =>
+      hiddenSlugs.has(s.slug) ||
+      (archived.has(s.slug) && !autostart.has(s.path) && !autostart.has(legacySessionKey(s)));
+    return {
+      sessions: rawSessions.filter((s) => !isHidden(s) && !sleptSlugs.has(s.slug) && !inHiddenProject(s.path)),
+      hiddenSessions: rawSessions.filter((s) => isHidden(s) && !sleptSlugs.has(s.slug) && !inHiddenProject(s.path)),
+    };
+  }, [rawSessions, hiddenSlugs, hiddenSessionSlugs, autostartList, sleptList, hiddenProjects]);
+  // Forget per-tile choices on close only after startup restore finishes so persisted chat/term views survive restarts.
+  useEffect(() => {
+    if (!bootstrap || startupRestoring) return;
+    sessionTileViews.retain([...sessions, ...hiddenSessions, ...restored].map((s) => s.slug));
+  }, [bootstrap, startupRestoring, sessions, hiddenSessions, restored]);
 
-  const sessionPaths = Array.from(new Set(sessions.map((s) => s.path)));
+  const sessionPaths = useMemo(() => Array.from(new Set(sessions.map((s) => s.path))), [sessions]);
   const { data: tileInfos = [] } = useQuery<TileInfo[]>({
     queryKey: ["tile-info", sessionPaths],
     queryFn: () => api.tileInfo(sessionPaths),
@@ -228,8 +266,8 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
     refetchInterval: 10_000,
   });
 
-  const branches = new Map(tileInfos.map((t) => [t.path, t.branch]));
-  const dirtyCounts = new Map(tileInfos.map((t) => [t.path, t.dirtyCount ?? null]));
+  const branches = useMemo(() => new Map(tileInfos.map((t) => [t.path, t.branch])), [tileInfos]);
+  const dirtyCounts = useMemo(() => new Map(tileInfos.map((t) => [t.path, t.dirtyCount ?? null])), [tileInfos]);
 
   // First launch: adopt what the backend remembers when this webview has no stored choice yet.
   useEffect(() => {
@@ -240,15 +278,19 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
     if (!hasStored("lang") && (l.language === "pl" || l.language === "en")) setPrefs({ lang: l.language });
   }, [bootstrap?.layout]);
 
-  // Autostart: open projects listed in layout.autostart on Tauri launch, re-reading live
-  // sessions before each launch and resuming remaining entries after unlock (even if
-  // unlocked while the previous batch is still awaiting session query invalidation).
+  const bootstrapLayoutRef = useRef<Layout | null>(null);
+  bootstrapLayoutRef.current = bootstrap?.layout ?? null;
+  const bootstrapReady = Boolean(bootstrap);
+
+  // Startup restore & autostart: on launch (or immediately after unlock), automatically resume
+  // every interrupted session snapshot from before shutdown/reboot, then launch any remaining
+  // saved/autostart tiles that had no snapshot. Failed items stay in `restored` for manual retry.
   useEffect(() => {
-    if (!isTauriRuntime() || !bootstrap) return;
+    if (!isTauriRuntime() || !bootstrapReady) return;
     let alive = true;
     void (async () => {
-    // Sessions a restart took wait paused (their saved screen is shown); only
-    // the rest autostarts, so nothing runs by itself after a reboot.
+    const layoutNow = bootstrapLayoutRef.current;
+    if (!layoutNow) return;
     if (!restoredLoadedRef.current) {
       const pending = await api.restorePending().catch(() => [] as RestoredSession[]);
       if (!alive) return;
@@ -258,14 +300,15 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
     if (!autostartSchedulerRef.current) {
       autostartSchedulerRef.current = createAutostartScheduler({
         listSessions: () => api.listSessions(),
-        isRunning: (key, live) => startupSessionExists(key, bootstrap.layout, live),
+        isRunning: (key, live) => startupSessionExists(key, bootstrapLayoutRef.current ?? layoutNow, live),
         openSession: (key) => {
+          const curLayout = bootstrapLayoutRef.current ?? layoutNow;
           const session = parseStoredSession(key);
           if (!session) return Promise.resolve();
-          const account = bootstrap.layout.lanes.some((lane) => lane.includes(key)) || key !== session.path
-            ? restoreAccount(session, bootstrap.layout)
+          const account = curLayout.lanes.some((lane) => lane.includes(key)) || key !== session.path
+            ? restoreAccount(session, curLayout)
             : session.account;
-          return api.openSession(session.path, session.agent, session.instance, bootstrap.layout.runs[key], undefined, true, account, "term");
+          return api.openSession(session.path, session.agent, session.instance, curLayout.runs[key], undefined, true, account, "term");
         },
         isLocked: () => lockedRef.current,
         onPausedByLock: (remaining) => {
@@ -280,22 +323,60 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
         },
       });
     }
-    autostartSchedulerRef.current.init(autostartKeys(bootstrap.layout, restoredLoadedRef.current));
-    if (!locked) {
-      void autostartSchedulerRef.current.kick();
+    autostartSchedulerRef.current.init(autostartKeys(layoutNow, restoredLoadedRef.current));
+    if (locked) return;
+
+    // 1. Auto-resume every session interrupted by shutdown/reboot (respecting lock between each).
+    const pendingNow = restoredLoadedRef.current ?? [];
+    if (pendingNow.length > 0 && !autoResumingRef.current) {
+      autoResumingRef.current = true;
+      try {
+        const done: string[] = [];
+        for (const entry of pendingNow) {
+          if (lockedRef.current) break;
+          try {
+            await api.restoreResume(entry.slug);
+            done.push(entry.slug);
+          } catch (err) {
+            if (lockedRef.current) break;
+            console.warn("auto-restore failed:", entry.slug, err);
+            setAutostartNotice({ kind: "failed", path: entry.path || entry.slug, error: String(err) });
+          }
+        }
+        if (done.length > 0) {
+          const remaining = pendingNow.filter((r) => !done.includes(r.slug));
+          restoredLoadedRef.current = remaining;
+          if (alive) setRestored(remaining);
+          await qc.refetchQueries({ queryKey: ["sessions"] });
+        }
+      } finally {
+        autoResumingRef.current = false;
+      }
+    }
+
+    // 2. Open any remaining saved lanes / autostart projects that had no snapshot.
+    if (!lockedRef.current) {
+      await autostartSchedulerRef.current.kick();
+      await qc.refetchQueries({ queryKey: ["sessions"] });
+    }
+    if (alive && !lockedRef.current && !autoResumingRef.current) {
+      setStartupRestoring(false);
     }
     })();
     return () => {
       alive = false;
     };
-  }, [bootstrap, locked, qc]);
+  }, [bootstrapReady, locked, qc]);
 
-  // Select another tab if the active session closed or ended.
+  // Select another tab if the active session closed or ended (wait until startup restore finishes so saved tab stays intact).
   useEffect(() => {
+    if (startupRestoring) return;
     if (!sessions.some((s) => s.slug === activeSlug)) {
-      setActiveSlug(sessions[0]?.slug ?? null);
+      const fallback = sessions[0]?.slug ?? null;
+      setActiveSlugState(fallback);
+      if (fallback) writeSavedActiveSlug(fallback);
     }
-  }, [activeSlug, sessions]);
+  }, [activeSlug, sessions, startupRestoring]);
 
   // Listen to Rust hook state changes
   useEffect(() => {
@@ -322,11 +403,26 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
     };
   }, [qc]);
 
-  // lock.rs emits no events, so the lock state is polled across the whole provider tree.
+  // Event-driven lock sync (lock.rs emits "desk-lock" on every transition; zero 1s IPC polling).
   useEffect(() => {
     if (!isTauriRuntime()) return;
-    const id = window.setInterval(() => void api.isLocked().then(setLocked).catch(() => {}), 1000);
-    return () => window.clearInterval(id);
+    let unlisten: (() => void) | undefined;
+    let alive = true;
+    const sync = () => void api.isLocked().then((v) => { if (alive) setLocked(v); }).catch(() => {});
+    sync();
+    void listen<boolean>("desk-lock", (ev) => {
+      if (alive) setLocked(ev.payload);
+    }).then((fn) => {
+      if (alive) unlisten = fn;
+      else fn();
+    });
+    const onVisibility = () => { if (!document.hidden) sync(); };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      alive = false;
+      unlisten?.();
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [setLocked]);
 
   // Global Desk shortcuts (palette, lock from layout.keys + fixed ⌘1-9 switch)
@@ -561,7 +657,11 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
 
   const hideSessions = useCallback(async (slugs: string[]) => {
     setHiddenSlugs((prev) => new Set([...prev, ...slugs]));
-    setActiveSlug((cur) => (cur && slugs.includes(cur) ? null : cur));
+    setActiveSlugState((cur) => {
+      const next = cur && slugs.includes(cur) ? null : cur;
+      if (next !== cur && next) writeSavedActiveSlug(next);
+      return next;
+    });
     await persistLayout((layout) => ({ hiddenSessionSlugs: [...new Set([...layout.hiddenSessionSlugs ?? [], ...slugs])] }));
   }, [persistLayout]);
 
@@ -576,61 +676,85 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
       setHiddenSlugs((prev) => prev.has(slug) ? new Set([...prev].filter((item) => item !== slug)) : prev);
       if (session) await persistLayout((layout) => closedTile(layout, session)).catch(console.warn);
       await qc.invalidateQueries({ queryKey: ["sessions"] });
-      setActiveSlug((cur) => (cur === slug ? null : cur));
+      setActiveSlugState((cur) => {
+        const next = cur === slug ? null : cur;
+        if (next !== cur && next) writeSavedActiveSlug(next);
+        return next;
+      });
     },
     [persistLayout, qc],
   );
 
+  const home = bootstrap?.home ?? "";
+  const ownerFirstName = bootstrap?.ownerFirstName?.trim() ?? "";
+  const version = bootstrap?.version ?? "";
+  const isDev = bootstrap?.isDev ?? false;
+  const supportDir = bootstrap?.supportDir ?? "";
+  const tmuxSocket = bootstrap?.tmuxSocket ?? "desk";
+  const layout = bootstrap?.layout ?? null;
+
+  const value = useMemo<DeskContextValue>(
+    () => ({
+      home,
+      ownerFirstName,
+      version,
+      isDev,
+      supportDir,
+      tmuxSocket,
+      layout,
+      projects,
+      sessions,
+      hiddenSessions,
+      states,
+      agents,
+      accounts,
+      accountSwitchSlug,
+      setAccountSwitchSlug,
+      switchAccount,
+      branches,
+      dirtyCounts,
+      activeSlug,
+      setActiveSlug,
+      paletteOpen,
+      setPaletteOpen,
+      runOpen,
+      setRunOpen,
+      newProjectOpen,
+      setNewProjectOpen,
+      newProjectName,
+      setNewProjectName,
+      sessionPreviewRequested,
+      setSessionPreviewRequested,
+      workflowFocus,
+      setWorkflowFocus,
+      autostartNotice,
+      clearAutostartNotice,
+      restored,
+      startupRestoring,
+      resumeRestored,
+      discardRestored,
+      locked,
+      setLocked,
+      openProjectSession,
+      accountAsk,
+      restoreSessionTiles,
+      hideSessions,
+      killSession,
+      updateLayout,
+    }),
+    [
+      home, ownerFirstName, version, isDev, supportDir, tmuxSocket, layout,
+      projects, sessions, hiddenSessions, states, agents, accounts,
+      accountSwitchSlug, switchAccount, branches, dirtyCounts, activeSlug,
+      paletteOpen, runOpen, newProjectOpen, newProjectName, sessionPreviewRequested,
+      workflowFocus, autostartNotice, clearAutostartNotice, restored, startupRestoring, resumeRestored,
+      discardRestored, locked, setLocked, openProjectSession, accountAsk,
+      restoreSessionTiles, hideSessions, killSession, updateLayout,
+    ],
+  );
+
   return (
-    <DeskContext.Provider
-      value={{
-        home: bootstrap?.home ?? "",
-        ownerFirstName: bootstrap?.ownerFirstName?.trim() ?? "",
-        version: bootstrap?.version ?? "",
-        isDev: bootstrap?.isDev ?? false,
-        supportDir: bootstrap?.supportDir ?? "",
-        tmuxSocket: bootstrap?.tmuxSocket ?? "desk",
-        layout: bootstrap?.layout ?? null,
-        projects,
-        sessions,
-        hiddenSessions,
-        states,
-        agents,
-        accounts,
-        accountSwitchSlug,
-        setAccountSwitchSlug,
-        switchAccount,
-        branches,
-        dirtyCounts,
-        activeSlug,
-        setActiveSlug,
-        paletteOpen,
-        setPaletteOpen,
-        runOpen,
-        setRunOpen,
-        newProjectOpen,
-        setNewProjectOpen,
-        newProjectName,
-        setNewProjectName,
-        sessionPreviewRequested,
-        setSessionPreviewRequested,
-        workflowFocus,
-        setWorkflowFocus,
-        autostartNotice,
-        clearAutostartNotice,
-        restored,
-        resumeRestored,
-        discardRestored,
-        locked,
-        setLocked,
-        openProjectSession,
-        accountAsk,
-        restoreSessionTiles,
-        hideSessions,
-        killSession,
-        updateLayout,
-      }}
-    >
+    <DeskContext.Provider value={value}>
       {children}
     </DeskContext.Provider>
   );

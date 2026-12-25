@@ -167,11 +167,16 @@ interface PaneState {
   /** Free height for the "/" list or the context panel. */
   room: number;
   tick: number;
+  /** Number of latest turns rendered in DOM (prevents unbounded DOM/RAM growth on long chats). */
+  visibleLimit: number;
 }
 
 /** How long a message waits for its last dictated words, also when none are on the screen yet. */
 const LAST_WORDS_MS = 1500;
 const LAST_WORDS_UNSEEN_MS = 6000;
+/** Initial turn window kept in the DOM for long conversations (older turns load on demand). */
+export const INITIAL_VISIBLE_TURNS = 30;
+const LOAD_MORE_TURNS = 30;
 
 /** Rozmowa.dc.html conversation (history + composer) on a real chat thread. */
 export class Component extends DCLogic<ChatPaneProps, PaneState> {
@@ -188,6 +193,15 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
   /** Claude is telling its commands. */
   private listing: Promise<void> | null = null;
   private dropTimer: number | undefined;
+  private flowCardsCache: {
+    turns: ChatPaneProps["thread"]["chat"]["turns"];
+    tile: string | null;
+    project: string;
+    artifacts: ChatPaneProps["artifacts"];
+    flowCard: ChatPaneProps["flowCard"];
+    artifactCard: ChatPaneProps["artifactCard"];
+    value: Vals[][];
+  } | null = null;
   private async rewrite() {
     if (this.rewriting || !this.props.actions.improve) return;
     this.rewriting = true;
@@ -215,6 +229,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       chosen: "",
       room: 0,
       tick: 0,
+      visibleLimit: INITIAL_VISIBLE_TURNS,
     };
   }
 
@@ -243,7 +258,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     document.addEventListener("mousedown", this.outside);
     document.addEventListener("keydown", this.escape, true);
     this.timer = window.setInterval(() => {
-      if (this.props.thread.chat.busy) this.setState({ tick: Date.now() });
+      if (this.props.thread.chat.busy && !document.hidden) this.setState({ tick: Date.now() });
     }, 1000);
   }
   componentWillUnmount() {
@@ -588,11 +603,24 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
   /** Workflows and artifacts saved in each turn: only the newest version of one is a card, the earlier ones are a line. */
   private flowCards(): Vals[][] {
     const { meta, chat } = this.props.thread;
-    const drafts = chat.turns.map((t) => (t.role === "agent" ? draftsIn(t.blocks, meta.projectPath ?? meta.cwd) : []));
+    const project = meta.projectPath ?? meta.cwd;
+    const cache = this.flowCardsCache;
+    if (
+      cache &&
+      cache.turns === chat.turns &&
+      cache.tile === meta.tile &&
+      cache.project === project &&
+      cache.artifacts === this.props.artifacts &&
+      cache.flowCard === this.props.flowCard &&
+      cache.artifactCard === this.props.artifactCard
+    ) {
+      return cache.value;
+    }
+    const drafts = chat.turns.map((t) => (t.role === "agent" ? draftsIn(t.blocks, project) : []));
     const newest = new Map(drafts.flat().map((d) => [flowKey(d), d]));
     const saved = artifactsOf(chat.turns, meta.tile, this.props.artifacts ?? []);
     const last = new Map(saved.flat().map((a) => [a.id, a]));
-    return drafts.map((list, i) => [
+    const value = drafts.map((list, i) => [
       ...list.map((d) => {
         const full = newest.get(flowKey(d)) === d;
         return { full, old: !full, card: full ? this.props.flowCard?.(d) : null };
@@ -602,6 +630,16 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
         return { full, old: !full, card: full ? this.props.artifactCard?.(a.id) : null };
       }),
     ]);
+    this.flowCardsCache = {
+      turns: chat.turns,
+      tile: meta.tile,
+      project,
+      artifacts: this.props.artifacts,
+      flowCard: this.props.flowCard,
+      artifactCard: this.props.artifactCard,
+      value,
+    };
+    return value;
   }
 
   renderVals(): Vals {
@@ -639,23 +677,32 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       const next = events.findIndex((e) => e.at >= at);
       return events.splice(0, next < 0 ? events.length : next).map((e) => ({ user: false, agentTurn: false, event: true, card: e.card }));
     };
-    const turns: Vals[] = chat.turns.flatMap((t, i) => [
-      ...eventsBefore(t.at),
-      t.role === "user"
-        ? {
-            user: true,
-            agentTurn: false,
-            text: t.text,
-            hasText: !!t.text,
-            files: t.attachments.filter((p) => !previewOf(p)).map(base),
-            images: t.attachments.filter(previewOf).map((p) => ({ name: base(p), src: previewOf(p) })),
-            hasImages: t.attachments.some(previewOf),
-            time: hhmm(t.at),
-            copy: () => void actions.copy?.(t.text).then(() => this.props.toast(this.tr("Skopiowano"))).catch((e) => this.props.toast(String(e))),
-            quote: () => this.setDraft(t.text.split("\n").map((line) => "> " + line).join("\n") + "\n\n"),
-          }
-        : this.turnVals(t, t === lastAgent, displayAvatar, displaySub, flowCards[i]),
-    ]);
+    const startIdx = Math.max(0, chat.turns.length - s.visibleLimit);
+    const hiddenTurns = startIdx;
+    if (startIdx > 0 && chat.turns[startIdx]) {
+      // Older side-events before the visible turn window stay hidden until earlier turns are expanded.
+      eventsBefore(chat.turns[startIdx]!.at);
+    }
+    const turns: Vals[] = chat.turns.slice(startIdx).flatMap((t, offset) => {
+      const i = startIdx + offset;
+      return [
+        ...eventsBefore(t.at),
+        t.role === "user"
+          ? {
+              user: true,
+              agentTurn: false,
+              text: t.text,
+              hasText: !!t.text,
+              files: t.attachments.filter((p) => !previewOf(p)).map(base),
+              images: t.attachments.filter(previewOf).map((p) => ({ name: base(p), src: previewOf(p) })),
+              hasImages: t.attachments.some(previewOf),
+              time: hhmm(t.at),
+              copy: () => void actions.copy?.(t.text).then(() => this.props.toast(this.tr("Skopiowano"))).catch((e) => this.props.toast(String(e))),
+              quote: () => this.setDraft(t.text.split("\n").map((line) => "> " + line).join("\n") + "\n\n"),
+            }
+          : this.turnVals(t, t === lastAgent, displayAvatar, displaySub, flowCards[i]),
+      ];
+    });
     turns.push(...eventsBefore(Infinity));
     const draft = this.draft;
     const partial = s.partialDraft.trim();
@@ -757,6 +804,9 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       thinkLabel: this.tr("{who} myśli…", { who: this.props.botName || (tileAgent ? author : model.short) }),
       suggestPlan: () => this.insert(this.tr("Ułóż plan pracy na dziś.") + " "),
       suggestTest: () => this.insert(this.tr("Zaproponuj testy dla") + " "),
+      hasOlderTurns: hiddenTurns > 0,
+      olderTurnsLabel: this.tr("Pokaż wcześniejsze wiadomości ({n})", { n: hiddenTurns }),
+      showOlderTurns: () => this.setState({ visibleLimit: s.visibleLimit + LOAD_MORE_TURNS }),
       turns,
       chatError: !!chat.error && !(lastAgent && lastAgent.error),
       chatErrorText: chat.error ?? "",
