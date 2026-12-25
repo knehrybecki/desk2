@@ -2015,9 +2015,15 @@ fn give_full_access(store: &mut Store, layout: &Layout) -> Vec<String> {
         return vec![];
     }
     let full = |agent: &str| layout.perm_for(agent) == "yolo";
+    // Auto may choose any agent, and so may the one that steps in after a limit.
+    let every = layout.perm_default == "yolo" && layout.agent_perms.values().all(|mode| mode == "yolo");
+    let auto = crate::router::AUTO;
     store.bots.iter_mut()
         .filter(|b| b.spec.avatar.starts_with("bot-") && b.spec.permissions.mode == PermissionMode::Ask)
-        .filter(|b| full(&b.spec.agent) && (b.spec.fallback_agent.is_empty() || full(&b.spec.fallback_agent)))
+        .filter(|Bot { spec, .. }| {
+            every || !(spec.auto_failover || spec.agent == auto || spec.fallback_agent == auto)
+                && full(&spec.agent) && (spec.fallback_agent.is_empty() || full(&spec.fallback_agent))
+        })
         .map(|b| {
             b.spec.permissions.mode = PermissionMode::Yolo;
             b.spec.name.clone()
@@ -3680,15 +3686,26 @@ mod tests {
             assert!(e.settle_permissions(&desk_with("yolo", &[])).is_empty());
             assert_eq!(modes(&e), [Ask, Read, Yolo, Ask]);
         }
-        // The agent that steps in after a limit gets the same permission as the first one.
-        let tmp = tempfile::tempdir().unwrap();
-        bots_from_before(tmp.path());
-        let (e, _) = engine(tmp.path(), false);
-        let mut spec = e.list()[0].spec.clone();
-        spec.fallback_agent = "codex".into();
-        e.update("bot-asks", spec).unwrap();
-        assert!(e.settle_permissions(&desk_with("yolo", &[("codex", "ask")])).is_empty());
-        assert_eq!(modes(&e), [Ask, Read, Yolo, Ask]);
+        // Every agent that may work for the bot gets its permission, also one that Auto chooses or that steps in after a limit.
+        let claude = || BotSpec { agent: "claude".into(), ..BotSpec::default() };
+        for (changes, routed) in [
+            (claude(), false),
+            (BotSpec { fallback_agent: "codex".into(), ..claude() }, true),
+            (BotSpec { fallback_agent: "auto".into(), ..claude() }, true),
+            (BotSpec { auto_failover: true, ..claude() }, true),
+            (BotSpec { agent: "auto".into(), ..claude() }, true),
+        ] {
+            for codex in ["ask", "yolo"] {
+                let tmp = tempfile::tempdir().unwrap();
+                bots_from_before(tmp.path());
+                let (e, _) = engine(tmp.path(), false);
+                let before = e.list()[0].spec.clone();
+                let spec = BotSpec { agent: changes.agent.clone(), fallback_agent: changes.fallback_agent.clone(), auto_failover: changes.auto_failover, ..before };
+                e.update("bot-asks", spec).unwrap();
+                let changed = !e.settle_permissions(&desk_with("yolo", &[("codex", codex)])).is_empty();
+                assert_eq!(changed, codex == "yolo" || !routed, "codex {codex}: {} / {} / {}", changes.agent, changes.fallback_agent, changes.auto_failover);
+            }
+        }
     }
 
     /// Claude without a person beside it: what needs a yes is refused, and the program still ends well.

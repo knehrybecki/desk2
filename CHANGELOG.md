@@ -16,7 +16,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Changed
 - Consents for the cloud given in 2.0.11 have to be given again, because the question now says exactly what is sent and what Desk answers for you.
 - Every new bot has full access (YOLO), however it is made: an empty form, any template, the phone, or an agent with `create_bot`. Until now a bot made by an agent always got "ask", so its routines could only read, and four templates made a bot that only reads. The card on which you approve a bot made by an agent says that it gets full access; the agent cannot choose or change that.
-- Bots you already have with "ask for approval" get full access once, at the first start of this version, when Desk also gives their agent full access (Options). While they worked by themselves nobody could agree, so their web search, browser and commands were refused. A notice lists the bots that were changed. Bots that only read stay as they are, and so does an "ask" that you choose from now on.
+- Bots you already have with "ask for approval" get full access once, at the first start of this version, when Desk also gives full access to every agent that may work for the bot (Options). While they worked by themselves nobody could agree, so their web search, browser and commands were refused. A notice lists the bots that were changed. Bots that only read stay as they are, and so does an "ask" that you choose from now on.
 - The result of a run of a bot is formatted as in a conversation, in its card and in its activity.
 
 ### Fixed
