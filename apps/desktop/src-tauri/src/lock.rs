@@ -20,7 +20,7 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 /// Labels of the windows over the other screens: `lock-cover-0`, `-1`, ...
 const COVER: &str = "lock-cover";
@@ -154,6 +154,7 @@ impl Lock {
         if !self.lock_transition() {
             return Ok(());
         }
+        let _ = app.emit("desk-lock", true);
         // Neither the notifications of the system nor the list say anything while Desk is locked.
         crate::mac_notices::clear_all();
         crate::inbox::changed(app);
@@ -200,7 +201,9 @@ impl Lock {
         let result = authenticate(app, tr!("odblokować desk", "unlock desk"), password);
         self.authenticating.store(false, Ordering::SeqCst);
         result?;
-        self.unlock_transition();        {
+        self.unlock_transition();
+        let _ = app.emit("desk-lock", false);
+        {
             let _covers = self.covers.lock().unwrap_or_else(|e| e.into_inner());
             cover_screens(app, false);
         }

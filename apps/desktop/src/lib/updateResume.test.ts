@@ -267,6 +267,26 @@ describe("an update of Desk", () => {
     expect(d.b.start).not.toHaveBeenCalled();
     expect(await d.backend.claim("seschat:a")).toBeNull();
   });
+
+  it("resumes interrupted working chats after an ordinary restart or crash with restart wording", async () => {
+    const old = desk();
+    old.tile("work");
+    old.tile("idle");
+    await old.works("seschat:work", "Zrób migrację");
+    await old.works("seschat:idle", "Już skończone");
+    old.ends("seschat:idle");
+
+    const plan: ResumePlan = { ...planned(old), reason: "restart" };
+    expect(plan.items.map((i) => i.chatId)).toEqual(["seschat:work"]);
+    const d = next(plan);
+    await d.resume.run();
+    expect(d.b.start).toHaveBeenCalledTimes(1);
+    expect(d.b.start.mock.calls[0][0]).toBe("seschat:work");
+    expect(d.b.start.mock.calls[0][6]).toBe("s-seschat:work");
+    expect(sent(d)[0]).toContain("Restart Deska przerwał Twoją odpowiedź");
+    expect(isUpdateNote(sent(d)[0])).toBe(true);
+    expect(d.backend.done).toHaveBeenCalledWith("2.0.9", "Wznowione: Praca work.", "restart");
+  });
 });
 
 it("the report names as many as fit", () => {

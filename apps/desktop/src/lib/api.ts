@@ -1705,12 +1705,15 @@ export const api = {
           reason: "Sprawdzanie aktualizacji działa tylko w aplikacji desktopowej Desk.",
           releasesUrl: "https://github.com/knehrybecki/desk2/releases",
         },
-  /** An update is about to restart Desk: `cb` writes down what works now. */
+  /** An update or restart is about to close Desk: `cb` writes down what works now. */
   onUpdateLeaving: async (cb: () => void): Promise<() => void> => (isTauriRuntime() ? listenLocal<null>("update://leaving", cb) : () => {}),
   updateResumeSave: async (plan: Pick<ResumePlan, "items" | "left" | "leads">): Promise<void> => invoke("update_resume_save", { ...plan }),
+  updateResumeCheckpoint: async (plan: Pick<ResumePlan, "items" | "left" | "leads">): Promise<void> =>
+    isTauriRuntime() ? invoke("update_resume_checkpoint", { ...plan }) : undefined,
   updateResumePlan: async (): Promise<ResumePlan | null> => (isTauriRuntime() ? invoke("update_resume_plan") : null),
   updateResumeClaim: async (chatId: string): Promise<ResumeItem | null> => invoke("update_resume_claim", { chatId }),
-  updateResumeDone: async (version: string, text: string): Promise<void> => invoke("update_resume_done", { version, text }),
+  updateResumeDone: async (version: string, text: string, reason?: "update" | "restart"): Promise<void> =>
+    invoke("update_resume_done", { version, text, reason: reason ?? null }),
   updateInstall: async (version: string): Promise<void> => invoke<void>("update_install", { version }),
   // --- chat (chat.rs): headless agent chats streaming `chat://event` ---
   chatStart: async (chatId: string, agent: ChatAgent, cwd: string, model: string | null, effort: string | null, permission: ChatPermission, resume: string | null = null, options?:{disabledMcp?:string[];account?:string;provider?:string}): Promise<string | null> => {

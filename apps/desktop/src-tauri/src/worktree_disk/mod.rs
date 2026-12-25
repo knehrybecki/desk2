@@ -191,7 +191,7 @@ pub struct View {
 }
 
 /// A disk with worktrees, chosen now or earlier.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Disk {
     pub id: String,

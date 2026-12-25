@@ -26,7 +26,7 @@ import {
   SUMMARY_AGENTS,
   taskStatusLabel,
 } from "@/lib/transcriptionModel";
-import { useChats } from "@/state/chats";
+import { useChatsCore } from "@/state/chats";
 import { useDesk } from "@/state/deskContext";
 import { useToast } from "./ui/toast";
 
@@ -53,7 +53,7 @@ export function TranscriptionPanel() {
   const navigate = useNavigate();
   const toast = useToast();
   const desk = useDesk();
-  const { store: chatStore } = useChats();
+  const { store: chatStore } = useChatsCore();
 
   const [live, setLive] = useState<TranscriptionLiveStatus | null>(null);
   const [titleInput, setTitleInput] = useState("");

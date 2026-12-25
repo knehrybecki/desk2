@@ -33,18 +33,62 @@ export function initialTileView(agent: string, layout: ChatLayout = {}, hash = "
   return launchMode(agent, layout) === "chat" ? "chat" : "term";
 }
 
-/** Scoped to this app runtime, not persisted: a reopened tile follows the current defaults. */
+type TileViewStorage = Pick<Storage, "getItem" | "setItem">;
+const TILE_VIEWS_KEY = "desk2.tile-views";
+
+function safeStorage(): TileViewStorage | null {
+  try {
+    return typeof localStorage !== "undefined" ? localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Per-tile view choices (`chat` vs `term`), persisted across restarts & updates when backed by storage. */
 export class TileViewChoices {
   private readonly views = new Map<string, TileView>();
   private readonly workflows = new Set<string>();
+  private readonly storage: TileViewStorage | null;
+
+  constructor(storage: TileViewStorage | null = null) {
+    this.storage = storage;
+    this.load();
+  }
+
+  private load(): void {
+    if (!this.storage) return;
+    try {
+      const raw = this.storage.getItem(TILE_VIEWS_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      if (!parsed || typeof parsed !== "object") return;
+      for (const [id, view] of Object.entries(parsed)) {
+        if (view === "chat" || view === "term") this.views.set(id, view);
+      }
+    } catch {
+      /* ignore corrupted storage */
+    }
+  }
+
+  private save(): void {
+    if (!this.storage) return;
+    try {
+      this.storage.setItem(TILE_VIEWS_KEY, JSON.stringify(Object.fromEntries(this.views)));
+    } catch {
+      /* ignore quota / privacy errors */
+    }
+  }
 
   /** `workflow`: the session works in its terminal, so it shows that once it is known to be one. */
   get(id: string, agent: string, layout: ChatLayout = {}, hash = "", workflow = false): TileView {
     if (workflow && !this.workflows.has(id)) {
       this.workflows.add(id);
       this.views.set(id, "term");
+      this.save();
     }
-    const view = this.views.get(id) ?? initialTileView(agent, layout, hash);
+    const existing = this.views.get(id);
+    if (existing) return existing;
+    const view = initialTileView(agent, layout, hash);
     this.views.set(id, view);
     return view;
   }
@@ -55,16 +99,27 @@ export class TileViewChoices {
     return this.views.get(id) ?? initialTileView(agent, layout);
   }
 
-  set(id: string, view: TileView): void { this.views.set(id, view); }
+  set(id: string, view: TileView): void {
+    if (this.views.get(id) === view) return;
+    this.views.set(id, view);
+    this.save();
+  }
 
   retain(ids: string[]): void {
     const live = new Set(ids);
-    for (const id of this.views.keys()) if (!live.has(id)) this.views.delete(id);
+    let changed = false;
+    for (const id of this.views.keys()) {
+      if (!live.has(id)) {
+        this.views.delete(id);
+        changed = true;
+      }
+    }
     for (const id of this.workflows) if (!live.has(id)) this.workflows.delete(id);
+    if (changed) this.save();
   }
 }
 
-export const sessionTileViews = new TileViewChoices();
+export const sessionTileViews = new TileViewChoices(safeStorage());
 
 export function chatAppearance(layout: ChatLayout = {}): CSSProperties {
   const { matchTerminal, contrast } = chatSettings(layout);

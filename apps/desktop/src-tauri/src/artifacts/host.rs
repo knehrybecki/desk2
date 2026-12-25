@@ -17,6 +17,22 @@ use tauri::{AppHandle, Emitter, Manager, State};
 /// A new version, or a decision of the owner.
 pub const EVENT: &str = "artifact://changed";
 const LOOK_EVERY: Duration = Duration::from_secs(3);
+const LOOK_IDLE: Duration = Duration::from_secs(12);
+
+/// Adaptive cadence for `.desk/artifacts` folder watching: 3 s while artifact
+/// folders are active or just synced, backing off to 12 s when none exist.
+fn next_look(active: bool, idle_streak: &mut u32) -> Duration {
+    if active {
+        *idle_streak = 0;
+        return LOOK_EVERY;
+    }
+    *idle_streak = idle_streak.saturating_add(1);
+    match *idle_streak {
+        0..=2 => LOOK_EVERY,
+        3..=5 => Duration::from_secs(6),
+        _ => LOOK_IDLE,
+    }
+}
 
 pub struct AppArtifacts(pub Arc<Artifacts>);
 
@@ -86,9 +102,10 @@ pub fn setup(app: &AppHandle, support: &Path) {
     news::start(app, artifacts.clone());
     let app = app.clone();
     let _ = std::thread::Builder::new().name("artifact-folders".into()).spawn(move || {
+        let mut idle_streak = 0u32;
         loop {
-            std::thread::sleep(LOOK_EVERY);
-            look(&app, &artifacts);
+            let active = look(&app, &artifacts);
+            std::thread::sleep(next_look(active, &mut idle_streak));
         }
     });
 }
@@ -102,18 +119,24 @@ fn project_of(folder: &Path) -> String {
     crate::discovery::project_of(folder).to_string_lossy().into_owned()
 }
 
-fn look(app: &AppHandle, artifacts: &Artifacts) {
+fn look(app: &AppHandle, artifacts: &Artifacts) -> bool {
     let open: Vec<tiles::Tile> = app.state::<App>().tiles(&app.state::<chat::Chats>());
     let mut roots: BTreeSet<PathBuf> = artifacts.folders.roots().into_iter().collect();
     roots.extend(open.iter().map(|t| PathBuf::from(&t.info.path)).filter(|p| p.join(FOLDER).is_dir()));
+    if roots.is_empty() {
+        return false;
+    }
+    let mut synced = false;
     for root in roots {
         let here: Vec<(&str, &str)> = open.iter().filter(|t| Path::new(&t.info.path) == root).map(|t| (t.info.agent.as_str(), t.info.slug.as_str())).collect();
         let author = author(&here).map(|a| Author { lead: lead_of(app, a.tile.as_deref()), ..a });
         let now = chrono::Utc::now().timestamp_millis();
         for artifact in artifacts.folders.sync(&artifacts.store, &root, &project_of(&root), author, now) {
+            synced = true;
             tell(app, artifact, true);
         }
     }
+    synced
 }
 
 /// Whose file it is: known only when one session could have written it.
@@ -214,11 +237,12 @@ pub fn goodbye(app: &AppHandle) {
     }
 }
 
-/// Ends Desk a moment later: the windows need it to hear `goodbye`.
+/// Ends Desk a moment later: saves any running chats for restart resume and lets the windows hear `goodbye`.
 pub fn quit(app: &AppHandle) {
-    goodbye(app);
     let app = app.clone();
     std::thread::spawn(move || {
+        crate::after_update::prepare_restart(&app);
+        goodbye(&app);
         std::thread::sleep(Duration::from_millis(200));
         app.exit(0);
     });
@@ -303,5 +327,20 @@ mod tests {
         assert_eq!((&view["state"], &view["projectName"], &view["decision"]["note"], &view["version"]), (&"changes".into(), &"sklep".into(), &"Popraw".into(), &1.into()));
         assert_eq!(view["versions"][0]["author"]["via"], "tool");
         assert!(!view.to_string().contains(&*tmp.path().to_string_lossy()));
+    }
+
+    #[test]
+    fn adaptive_look_backs_off_when_idle() {
+        let mut streak = 0u32;
+        assert_eq!(next_look(true, &mut streak), LOOK_EVERY);
+        assert_eq!(streak, 0);
+        assert_eq!(next_look(false, &mut streak), LOOK_EVERY);
+        assert_eq!(next_look(false, &mut streak), LOOK_EVERY);
+        assert_eq!(next_look(false, &mut streak), Duration::from_secs(6));
+        assert_eq!(next_look(false, &mut streak), Duration::from_secs(6));
+        assert_eq!(next_look(false, &mut streak), Duration::from_secs(6));
+        assert_eq!(next_look(false, &mut streak), LOOK_IDLE);
+        assert_eq!(next_look(true, &mut streak), LOOK_EVERY);
+        assert_eq!(streak, 0);
     }
 }

@@ -354,6 +354,7 @@ export function AgentAvatar({
       style={mergedStyle}
       data-av-id={spec.id}
       data-av-shape={spec.shape}
+      data-has-eyes="true"
       data-state={resolvedState}
       data-has-level={hasLevel ? "true" : "false"}
       data-paused={pageHidden ? "true" : "false"}

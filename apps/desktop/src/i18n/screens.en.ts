@@ -1613,4 +1613,5 @@ export const screensEn: Record<string, string> = {
   "Na pewno usunąć bota {name}?": "Are you sure you want to remove the bot {name}?",
   "Z Deska znikną jego rozmowa, pamięć, rutyny i historia uruchomień, a tego nie da się cofnąć.": "Its conversation, memory, routines and run history disappear from Desk, and this cannot be undone.",
   "Bot pracuje. Poczekaj na zakończenie, zanim go usuniesz.": "The bot is working. Wait until it finishes before you remove it.",
+  "Pokaż wcześniejsze wiadomości ({n})": "Show earlier messages ({n})",
 };
