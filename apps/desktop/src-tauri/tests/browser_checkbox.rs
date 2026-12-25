@@ -314,7 +314,10 @@ mod mac {
 <a href="#" role="button">Close account</a>
 <form onsubmit="return false"><input placeholder="Amount"><input type="submit" value="Pay"></form>
 <form onsubmit="return false"><input placeholder="Words"><button>Search</button></form>
-<textarea placeholder="Note"></textarea>"##;
+<textarea placeholder="Note"></textarea>
+<div role="link" onclick="document.title = 'opened'">Buy one of our many sofas and get a second one for free today</div>
+<form onsubmit="document.title = 'bought'; return false"><input placeholder="Reason" oninput="this.form.buy.disabled = false"><button name="buy" disabled>Buy it</button><button>Look</button></form>
+<form onsubmit="document.title = 'ordered'; return false"><input placeholder="Street" oninput="this.form.order.disabled = false"><button name="order" disabled>Order it</button></form>"##;
 
     fn answer(mut stream: TcpStream) {
         let mut lines = BufReader::new(stream.try_clone().unwrap()).lines().map_while(Result::ok);
@@ -328,6 +331,7 @@ mod mac {
     }
 
     fn step(app: &AppHandle, chat: &str, args: Value) -> String {
+        browser_tool::pressed(app, chat, &args).unwrap_or_else(|e| panic!("browser_tool {args} was not looked at: {e}"));
         browser_tool::run(app, chat, &args)
             .unwrap_or_else(|e| panic!("browser_tool {args} failed: {e}"))["text"]
             .as_str()
@@ -554,6 +558,9 @@ mod mac {
                 (json!({ "action": "type", "ref": field("Words"), "text": "Pay", "submit": true }), Some("Search")),
                 (json!({ "action": "type", "ref": field("Note"), "text": "Pay", "submit": true }), Some("")),
                 (json!({ "action": "scroll", "to": "down" }), None),
+                (json!({ "action": "click", "text": "Buy one of our many sofas" }), Some("")),
+                (json!({ "action": "type", "ref": field("Reason"), "text": "x", "submit": true }), Some("Look")),
+                (json!({ "action": "type", "ref": field("Street"), "text": "x", "submit": true }), Some("Order it")),
             ] {
                 let found = pressed(args.clone());
                 check(&mut failures, found == Ok(names.map(String::from)), format!("the button of {args}: {found:?}"));
@@ -561,6 +568,21 @@ mod mac {
             step(&handle, bot, json!({ "action": "type", "ref": field("Amount"), "text": "12" }));
             let entered = pressed(json!({ "action": "press", "key": "Enter" }));
             check(&mut failures, entered == Ok(Some("Pay".into())), format!("Enter in a form presses its button: {entered:?}"));
+
+            // 13. Only the button that was looked at is pressed.
+            let title = || step(&handle, bot, json!({ "action": "tabs" }));
+            let unseen = browser_tool::run(&handle, bot, &json!({ "action": "click", "text": "Close account" }));
+            check(&mut failures, unseen.as_ref().is_err_and(|e| e.contains("not pressed")), format!("a button nobody looked at stays: {unseen:?}"));
+            let reason = json!({ "action": "type", "ref": field("Reason"), "text": "x", "submit": true });
+            let _ = pressed(reason.clone());
+            let woken = browser_tool::run(&handle, bot, &reason);
+            check(
+                &mut failures,
+                woken.as_ref().is_err_and(|e| e.contains("not pressed")) && !title().contains("bought"),
+                format!("typing woke up another button, so Enter does not press it: {woken:?} {}", title()),
+            );
+            step(&handle, bot, json!({ "action": "type", "ref": field("Street"), "text": "x", "submit": true }));
+            check(&mut failures, title().contains("ordered"), format!("the button that typing wakes up is known before: {}", title()));
 
             println!("DONE failures={}", failures.len());
             handle.exit(if failures.is_empty() { 0 } else { 1 });

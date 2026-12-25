@@ -1096,10 +1096,15 @@ fn remove_gemini_config_entry(path: &Path) -> Result<(), String> {
     write_json(path, &merged)
 }
 
+/// Whether Desk itself has a tool of this name.
+pub fn is_own_tool(tool: &str) -> bool {
+    tool == LOOK_TOOL || [READ_TOOLS, WRITE_TOOLS, CHAT_TOOLS, FLOW_TOOLS, crate::artifacts::tools::ALL].iter().any(|known| known.contains(&tool))
+}
+
 /// Hard-limit guard enforced in Rust for every MCP tool call.
 /// Refuses unknown/forbidden tool names and forbidden keys anywhere in arguments.
 pub fn check_hard_limits(tool: &str, args: &Value) -> Result<(), String> {
-    if ![READ_TOOLS, WRITE_TOOLS, CHAT_TOOLS, FLOW_TOOLS, crate::artifacts::tools::ALL].iter().any(|known| known.contains(&tool)) && tool != LOOK_TOOL {
+    if !is_own_tool(tool) {
         return Err(format!(
             "hard limit: tool '{tool}' is forbidden or does not exist"
         ));

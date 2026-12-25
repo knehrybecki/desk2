@@ -20,10 +20,6 @@ pub fn check(names: &str, host: &str) -> Option<Hit> {
 
 fn kind(words: &[String]) -> Option<(Kind, &'static str)> {
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
-    // A whole card that reacts to clicks has a text, not a name.
-    if words.len() > 8 {
-        return None;
-    }
     let first = |list: &[&str]| words.first().is_some_and(|w| list.contains(w));
     let any = |list: &[&str]| words.iter().any(|w| list.contains(w));
     let says = |phrases: &[&str]| phrases.iter().any(|p| words.join(" ").contains(p));
@@ -51,7 +47,7 @@ mod tests {
     #[test]
     fn a_button_is_known_by_what_it_says() {
         let of = |names: &str| check(names, "shop.example.com").map(|hit| hit.kind);
-        for name in ["Buy now", "Pay €12.00", "Kupuję i płacę", "Zamawiam z obowiązkiem zapłaty", "Złóż zamówienie", "Place your order", "Continue\nBuy now"] {
+        for name in ["Buy now", "Pay €12.00", "Kupuję i płacę", "Zamawiam z obowiązkiem zapłaty", "Złóż zamówienie", "Place your order", "Continue\nBuy now", "Pay with the card that ends in 4242 and accept the terms of the shop"] {
             assert_eq!(of(name), Some(Kind::Pay), "{name}");
         }
         for name in ["Delete", "Delete this repository", "Usuń konto", "Permanently delete"] {
@@ -62,7 +58,6 @@ mod tests {
         }
         for name in [
             "", "Search", "Szukaj", "Log in", "Continue", "Dalej", "Add to cart", "Dodaj do koszyka", "Usuń z koszyka", "Delete filter", "Remove", "Send code", "Wyślij kod ponownie", "Pay later", "Payments", "Unpublish", "Post a job", "Order by date",
-            "Buy one of our many sofas and get a second one for free today",
         ] {
             assert_eq!(of(name), None, "{name}");
         }
@@ -73,6 +68,7 @@ mod tests {
         for host in ["localhost", "127.0.0.1", "shop.test", "192.168.1.5"] {
             assert_eq!(check("Buy now", host), None, "{host}");
         }
+        assert!(check("Buy now", "").is_some(), "nobody knows whose page it is");
         let hit = check("Buy now", "shop.example.com").unwrap();
         assert!(hit.target == "\"Buy now\", shop.example.com" && hit.named.is_empty(), "no consent in words covers it");
     }

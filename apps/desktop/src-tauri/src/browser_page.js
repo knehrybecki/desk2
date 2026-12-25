@@ -599,6 +599,7 @@
 
   const click = () => {
     const el = usable(target());
+    asChecked();
     const kind = kindOf(el);
     const toggle = isToggle(kind);
     const beforeState = toggle ? toggleState(el) : null;
@@ -694,7 +695,10 @@
     Object.getOwnPropertyDescriptor(type.prototype, "value").set.call(el, value);
   };
   const sendOf = (form) => [...form.elements].find((b) => /^(submit|image)$/.test(b.type) && !b.disabled);
-  /** All names of the button a step is about to press, one in a line, for the safety brake (browser_tool.rs). */
+  /**
+   * All names of the button a step is about to press, one in a line, for the safety brake (browser_tool.rs). While no
+   * button of a form can be pressed yet, it is the one that typing may wake up.
+   */
   const pressed = () => {
     let el = input.of === "click" || (input.of === "type" && input.ref) ? target() : focused();
     if (input.of === "type") {
@@ -702,7 +706,7 @@
       if (el && !el.isContentEditable && !/^(INPUT|TEXTAREA)$/.test(el.tagName)) el = el.querySelector("input:not([type=hidden]),textarea");
     }
     if (input.of === "type" || input.of === "enter") {
-      if (el?.tagName === "INPUT") el = el.form && sendOf(el.form);
+      if (el?.tagName === "INPUT") el = el.form && (sendOf(el.form) ?? [...el.form.elements].find((b) => /^(submit|image)$/.test(b.type)));
       else if (!/^(A|BUTTON|SUMMARY)$/.test(el?.tagName) && roleOf(el ?? document.body) !== "button") el = null;
     }
     if (!el) return "";
@@ -712,9 +716,17 @@
     if (link && roleOf(el) !== "button" && !el.hasAttribute("onclick") && !el.hasAttribute("data-method")) return "";
     // Only buttons have their name in the value; in a field it is what somebody wrote.
     const value = /^(button|submit|reset)$/.test(el.type) ? el.value : "";
-    return [...new Set([nameOf(el), textOf(el), value, el.title].map((name) => clean(name)))].filter(Boolean).join("\n");
+    // A whole card that reacts to clicks has a text, not a name.
+    const button = /^(BUTTON|INPUT|SUMMARY)$/.test(el.tagName) || roleOf(el) === "button";
+    const names = [nameOf(el), textOf(el), value, el.title].map((name) => clean(name));
+    return [...new Set(names)].filter((name) => name && (button || name.split(" ").length <= 8)).join("\n");
+  };
+  /** Nothing but the button Desk has checked is pressed: the page may have changed since, also through the typing of this step. */
+  const asChecked = () => {
+    if (input.of && pressed() !== input.pressed) fail("The page has changed since Desk checked this button, so it was not pressed. Take a new snapshot, then press it.");
   };
   const enter = (el) => {
+    asChecked();
     const go = fire(el, "KeyboardEvent", "keydown", { key: "Enter", code: "Enter", keyCode: 13, which: 13 });
     if (go) fire(el, "KeyboardEvent", "keypress", { key: "Enter", code: "Enter", keyCode: 13, which: 13 });
     if (go && el.isConnected) {
@@ -779,6 +791,7 @@
       return "Pressed Enter.";
     }
     const isSpace = key === "Space" || key === " ";
+    if (isSpace) asChecked();
     const init = isSpace
       ? { key: " ", code: "Space", keyCode: 32, which: 32 }
       : { key, code: key.length === 1 ? "" : key };

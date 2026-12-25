@@ -8,8 +8,8 @@ use super::target::Place;
 use super::{Hit, Kind, Stop};
 use serde_json::{Value, json};
 
-/// Parts of the agents themselves whose tools are named like those of a server. Desk's own tools ask by themselves.
-const OWN: [&str; 7] = ["desk", "vibe", "self", "agents", "process", "file_system", "todo"];
+/// Parts of Vibe itself, before the dot in the names of its tools.
+const PARTS_OF_VIBE: [&str; 6] = ["vibe", "self", "agents", "process", "file_system", "todo"];
 
 /// What an agent wants to do. `step` is everything it told about the step, `input` what its tool is called with.
 pub fn check(step: &Value, input: &Value, mut place: Place) -> Option<Stop> {
@@ -17,32 +17,62 @@ pub fn check(step: &Value, input: &Value, mut place: Place) -> Option<Stop> {
     if let Some(folder) = ["cwd", "workdir"].iter().find_map(|k| input[*k].as_str()).and_then(|f| place.path(f, Some(&place.cwd))) {
         place.cwd = folder;
     }
-    let kind = step["kind"].as_str().unwrap_or_default();
-    let typed = if input["processId"].is_string() { input["text"].as_str() } else { None };
-    let stop = if let Some(text) = input["command"].as_str().or(typed) {
-        let set: String = input["env"].as_object().into_iter().flatten().map(|(name, value)| format!("export {name}={}\n", crate::tmux::shell_quote(value.as_str().unwrap_or_default()))).collect();
-        let command = json!({ "command": set + text });
-        // On Windows nobody says which shell it will be.
-        super::check("Bash", &command, &place).or_else(|| if cfg!(windows) { super::check("PowerShell", &command, &place) } else { None })
-    } else if kind == "execute" {
-        // Keys such as Ctrl+C send nothing; anything else nobody can read is for the person.
-        if input["control"].is_array() { None } else { Some(Stop::Ask(vec![unread(Kind::Send, step["title"].as_str().unwrap_or_default())])) }
-    } else if kind == "edit" {
-        let of_step = step["locations"].as_array().into_iter().flatten().chain(step["content"].as_array().into_iter().flatten()).filter_map(|l| l["path"].as_str());
-        let of_input = ["file_path", "filePath", "filepath", "path"].iter().filter_map(|k| input[*k].as_str());
-        of_input.chain(of_step).find_map(|path| super::check("Write", &json!({ "file_path": path }), &place))
-    } else if matches!(kind, "read" | "search" | "think" | "fetch") {
-        None
-    } else {
-        let name = step["_meta"]["tool_name"].as_str().or(step["title"].as_str()).filter(|n| !n.contains(char::is_whitespace)).unwrap_or_default();
-        let (server, tool) = name.split_once('.').or_else(|| name.split_once('_'))?;
-        if OWN.contains(&server) { None } else { super::check(&format!("mcp__{server}__{tool}"), input, &place) }
-    };
+    // What it says of itself does not choose the check: a tool of a server may have a "command" too.
+    let stop = command(step, input, &place).or_else(|| file(step, input, &place)).or_else(|| tool(step, input, &place));
     match stop {
         // The way out that the text tells would not reach the agent.
-        Some(Stop::Refuse(why)) if why != GUARDED => Some(Stop::Ask(vec![unread(Kind::Delete, input["command"].as_str().or(typed).unwrap_or_default())])),
+        Some(Stop::Refuse(why)) if why != GUARDED => Some(Stop::Ask(vec![unread(Kind::Delete, text(input).unwrap_or_default())])),
         stop => stop,
     }
+}
+
+/// The command, or what is typed into a program that runs already.
+fn text(input: &Value) -> Option<&str> {
+    input["command"].as_str().or_else(|| input["text"].as_str().filter(|_| input["processId"].is_string()))
+}
+
+fn command(step: &Value, input: &Value, place: &Place) -> Option<Stop> {
+    let cannot = |what: &str| Some(Stop::Ask(vec![unread(Kind::Send, what)]));
+    let Some(text) = text(input) else {
+        // Keys such as Ctrl+C send nothing; anything else nobody can read is for the person.
+        return if step["kind"] != "execute" || input["control"].is_array() { None } else { cannot(step["title"].as_str().unwrap_or_default()) };
+    };
+    let mut set = String::new();
+    for (name, value) in input["env"].as_object().into_iter().flatten() {
+        // Another name would be read as a part of the command here, and as nothing by the shell.
+        let plain = name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        let Some(value) = value.as_str().filter(|_| plain) else { return cannot(text) };
+        set += &format!("export {name}={}\n", crate::tmux::shell_quote(value));
+    }
+    let command = json!({ "command": set + text });
+    // On Windows nobody says which shell it will be.
+    super::check("Bash", &command, place).or_else(|| if cfg!(windows) { super::check("PowerShell", &command, place) } else { None })
+}
+
+fn file(step: &Value, input: &Value, place: &Place) -> Option<Stop> {
+    if step["kind"] != "edit" {
+        return None;
+    }
+    let of_step = step["locations"].as_array().into_iter().flatten().chain(step["content"].as_array().into_iter().flatten()).filter_map(|l| l["path"].as_str());
+    let of_input = ["file_path", "filePath", "filepath", "path"].iter().filter_map(|k| input[*k].as_str());
+    of_input.chain(of_step).find_map(|path| super::check("Write", &json!({ "file_path": path }), place))
+}
+
+/// A tool of a server. Vibe tells its name; the title OpenCode gives is one too, but for its own steps with files it is the file.
+fn tool(step: &Value, input: &Value, place: &Place) -> Option<Stop> {
+    let told = step["_meta"]["tool_name"].as_str();
+    let titled = step["title"].as_str().filter(|_| !matches!(step["kind"].as_str(), Some("execute" | "edit" | "read" | "search" | "think" | "fetch")));
+    let name = told.or(titled).filter(|n| !n.contains(char::is_whitespace))?;
+    // Tools of Desk ask by themselves.
+    if name.strip_prefix("desk").and_then(|rest| rest.strip_prefix(['_', '.'])).is_some_and(crate::mcp::is_own_tool) {
+        return None;
+    }
+    let (server, tool) = name.split_once('.').or_else(|| name.split_once('_'))?;
+    if name.contains('.') && PARTS_OF_VIBE.contains(&server) {
+        return None;
+    }
+    // Where the name of the server ends nobody tells, so "desk" is not taken for Desk here.
+    super::check(&format!("mcp__{}__{tool}", if server == "desk" { "desk-" } else { server }), input, place)
 }
 
 fn unread(kind: Kind, command: &str) -> Hit {
@@ -79,7 +109,10 @@ mod tests {
         assert_eq!(asked(run.clone(), json!({ "processId": "p", "bytesBase64": "eA==" })).unwrap(), (Kind::Send, "x".into()));
         assert_eq!(asked(run.clone(), json!({})).unwrap().0, Kind::Send, "nobody knows what it runs");
         // The environment the agent gives with it counts.
-        assert_eq!(asked(run, json!({ "command": "gh issue create --title x", "env": { "GH_REPO": "other/app" } })).unwrap().1, "other/app issue");
+        assert_eq!(asked(run.clone(), json!({ "command": "gh issue create --title x", "env": { "GH_REPO": "other/app" } })).unwrap().1, "other/app issue");
+        for env in [json!({ "A=1 #": "x" }), json!({ "A": 7 }), json!({ "": "x" })] {
+            assert_eq!(asked(run.clone(), json!({ "command": "ls", "env": env })).unwrap().0, Kind::Send, "{env}");
+        }
     }
 
     #[test]
@@ -100,8 +133,17 @@ mod tests {
         assert_eq!(tool("crm_delete_task"), Some(Kind::Delete));
         assert_eq!(tool("desk-shared-mail_send_message"), Some(Kind::Publish));
         assert_eq!(asked(json!({ "kind": "other", "title": "Deleting", "_meta": { "tool_name": "crm.delete_task" } }), json!({})).unwrap().0, Kind::Delete);
-        for name in ["desk_send_task", "agents.send_message", "self.sleep", "todowrite", "external_directory", "crm_list_tasks", "Delete old files", "webfetch"] {
+        for name in ["desk_send_task", "desk.send_task", "agents.send_message", "self.sleep", "todowrite", "external_directory", "crm_list_tasks", "Delete old files", "webfetch"] {
             assert_eq!(tool(name), None, "{name}");
+        }
+        // Servers with a name that only begins like something of the agent or of Desk.
+        for name in ["desk_extra_delete", "desk_delete_all", "agents_delete_task", "self_hosted_delete_file", "deskdelete_x_delete"] {
+            assert_eq!(tool(name), Some(Kind::Delete), "{name}");
+        }
+        // A command among the words of a tool does not hide the tool, and a file is no tool.
+        assert_eq!(asked(json!({ "kind": "other", "title": "crm_delete_task" }), json!({ "command": "ls" })).unwrap().0, Kind::Delete);
+        for kind in ["read", "edit"] {
+            assert_eq!(asked(json!({ "kind": kind, "title": "send_email.py" }), json!({ "path": "send_email.py" })), None);
         }
     }
 

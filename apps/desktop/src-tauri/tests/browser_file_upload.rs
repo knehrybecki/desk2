@@ -115,6 +115,7 @@ mod mac {
     }
 
     fn step(app: &AppHandle, chat: &str, args: Value) -> String {
+        browser_tool::pressed(app, chat, &args).unwrap_or_else(|e| panic!("browser_tool {args} was not looked at: {e}"));
         browser_tool::run(app, chat, &args)
             .unwrap_or_else(|e| panic!("browser_tool {args} failed: {e}"))["text"]
             .as_str()

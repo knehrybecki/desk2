@@ -167,6 +167,15 @@ struct Memory {
     seen: HashMap<String, Seen>,
     /// Steps of one browser run one after another, also when an agent calls several at once.
     turns: HashMap<String, Arc<Mutex<()>>>,
+    /// The button the safety brake has looked at for the next step of a chat.
+    checked: HashMap<String, Checked>,
+}
+
+/// All names of a button, and the host of its page.
+#[derive(Clone, Default, PartialEq)]
+struct Checked {
+    names: String,
+    host: String,
 }
 
 #[derive(Default)]
@@ -236,12 +245,14 @@ fn current_of<'a>(session: &str, tabs: &'a [Tab], own: Option<&str>) -> Option<&
     tabs.iter().find(|t| Some(t.id.as_str()) == own).or_else(|| tabs.iter().find(|t| t.current && session != SHARED))
 }
 
+/// Does a step. One that presses a button needs `braked` or `pressed` before it: only the button seen there is pressed.
 pub fn run(app: &AppHandle, chat: &str, args: &Value) -> Result<Value, String> {
     let step: Step = serde_json::from_value(args.clone()).map_err(|e| format!("Invalid browser call: {e}"))?;
     let session = session_of(chat);
     let turn = memory().turns.entry(session.clone()).or_default().clone();
     let _turn = turn.lock().unwrap_or_else(|e| e.into_inner());
-    Worker { app, chat, session }.run(&step)
+    let checked = memory().checked.remove(chat).unwrap_or_default();
+    Worker { app, chat, session, checked }.run(&step)
 }
 
 /// What the safety brake says to a step before it is done.
@@ -257,14 +268,22 @@ pub fn pressed(app: &AppHandle, chat: &str, args: &Value) -> Result<Option<(Stri
     let session = session_of(chat);
     let turn = memory().turns.entry(session.clone()).or_default().clone();
     let _turn = turn.lock().unwrap_or_else(|e| e.into_inner());
+    memory().checked.remove(chat);
     let own = memory().current.get(chat).cloned();
     let tabs = pages::tabs(&session);
     let Some(tab) = current_of(&session, &tabs, own.as_deref()).filter(|t| !t.failed) else { return Ok(None) };
-    let Some(host) = tauri::Url::parse(&tab.url).ok().and_then(|u| u.host_str().map(String::from)) else { return Ok(None) };
+    let host = host_of(&tab.url);
     pages::keep_awake(app, &tab.id);
     let input = json!({ "action": "pressed", "of": of, "ref": step.r#ref, "text": step.text });
-    let names = Worker { app, chat, session }.script(&tab.id, input).map_err(|reason| framed("The step did not work.", &[&reason], rand::random()))?;
+    let worker = Worker { app, chat, session, checked: Checked::default() };
+    let names = worker.script(&tab.id, input).map_err(|reason| framed("The step did not work.", &[&reason], rand::random()))?;
+    memory().checked.insert(chat.to_string(), Checked { names: names.clone(), host: host.clone() });
     Ok(Some((names, host)))
+}
+
+/// Empty for a page without one, such as `about:blank`, which another page may have written.
+fn host_of(url: &str) -> String {
+    tauri::Url::parse(url).ok().and_then(|u| u.host_str().map(String::from)).unwrap_or_default()
 }
 
 /// How a step presses a button, if it does.
@@ -282,6 +301,7 @@ struct Worker<'a> {
     app: &'a AppHandle,
     chat: &'a str,
     session: String,
+    checked: Checked,
 }
 
 impl Worker<'_> {
@@ -430,11 +450,18 @@ impl Worker<'_> {
 
     /// One action of browser_page.js.
     fn page(&self, id: &str, step: &Step) -> Result<String, String> {
-        let input = json!({
+        let mut input = json!({
             "action": format!("{:?}", step.action).to_lowercase(),
             "ref": step.r#ref, "text": step.text, "key": step.key, "value": step.value,
             "to": step.to, "from": step.from, "submit": step.submit,
         });
+        if let Some(of) = presses(step) {
+            let host = pages::tabs(&self.session).iter().find(|t| t.id == id).map(|t| host_of(&t.url)).unwrap_or_default();
+            // On another site the same name says nothing.
+            let known = if host == self.checked.host { &self.checked.names } else { "" };
+            input["of"] = json!(of);
+            input["pressed"] = json!(known);
+        }
         // The reason names things of the page too.
         self.script(id, input).map_err(|reason| framed("The step did not work.", &[&reason], rand::random()))
     }

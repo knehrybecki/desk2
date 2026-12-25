@@ -21,6 +21,8 @@ const TIMEOUT: u64 = 30;
 const FRESH: u64 = 60;
 /// Before the hits in what the hook tells the chat, where Desk reads them.
 const MARK: &str = "desk-brake:";
+/// Every refusal that an agent reads begins with this (also in rules.rs). By it the meter of a run knows them.
+pub const NAME: &str = "Desk's safety brake:";
 /// Tells the hook of a bot which one it is.
 pub const CHAT_ENV: &str = "DESK_BRAKE_CHAT";
 
@@ -242,7 +244,7 @@ pub fn refused(hits: &[Hit], mode: Mode, desk: bool) -> String {
         (_, true) => "The owner is done for today, so this waits until the morning.",
         (_, false) => "Desk is not running, so nobody can allow it now.",
     };
-    format!("Desk's safety brake: not done. {}. {why} Do the rest of the task, do not try this another way, and say at the end that it was left undone.", hits.iter().map(Hit::line).collect::<Vec<_>>().join("; "))
+    format!("{NAME} not done. {}. {why} Do the rest of the task, do not try this another way, and say at the end that it was left undone.", hits.iter().map(Hit::line).collect::<Vec<_>>().join("; "))
 }
 
 /// The hits the hook gave to the chat with its question, `None` when the question is of somebody else.
