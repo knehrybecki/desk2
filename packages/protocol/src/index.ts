@@ -99,6 +99,8 @@ export interface Notice {
   /** Its card hangs in the window. */
   card: boolean;
   muted: boolean;
+  /** A failure that was only read: its work still stands. */
+  stands?: boolean;
 }
 
 export interface NoticeView {
@@ -451,6 +453,24 @@ export interface EveningView {
   lid: boolean;
   /** At least one phone is told of things. */
   phone: boolean;
+  /** The night that has ended, as long as Start shows it. Never while Desk is locked or silent. */
+  morning?: EveningMorning;
+}
+
+interface EveningOf { at: number; chat: string; name: string; agent: string; project: string }
+/** What Desk did by itself in the silence: a session went on at another account, its failed tests went back to the agent, or it spoke up. */
+export type EveningStep =
+  | ({ is: "moved"; from: string; to: string } & EveningOf)
+  | ({ is: "tests"; root: string; branch: string; attempt: number; tests: string[]; /** How it is now, as `state` of `CiReturnView`. */ now: string } & EveningOf)
+  | { is: "said"; at: number; battery: boolean };
+
+export interface EveningMorning {
+  since: number;
+  ended: number;
+  /** The oldest first. */
+  steps: EveningStep[];
+  /** What had finished by the end, whether or not it was read since. */
+  results: Omit<Notice, "part" | "card" | "muted">[];
 }
 
 export interface UsageWindow {

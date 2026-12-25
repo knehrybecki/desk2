@@ -22,6 +22,7 @@ struct World {
     /// How the next message ends.
     answer: Option<Result<(), bool>>,
     sent: Vec<(String, String, String)>,
+    returned: Vec<String>,
     told: Vec<Matter>,
     settled: Vec<String>,
 }
@@ -65,6 +66,9 @@ impl Host for Fake {
         let mut w = self.0.lock().unwrap();
         w.sent.push((slug.into(), text.into(), key.into()));
         w.answer.unwrap_or(Ok(()))
+    }
+    fn returned(&self, slug: &str, place: &Place, attempt: u32, tests: &[String]) {
+        self.0.lock().unwrap().returned.push(format!("{slug} {} {attempt} {}", place.branch, tests.join(" ")));
     }
     fn tell(&self, matter: &Matter) {
         self.0.lock().unwrap().told.push(matter.clone());
@@ -203,6 +207,7 @@ fn the_session_gets_one_message_once_all_tests_of_the_change_have_ended() {
         let (slug, text, _) = &w.sent[0];
         assert_eq!(slug, "s1");
         assert!(text.contains("Test: test\nLink: https://github.com/o/r\nLog:\nlog of 1") && !text.contains("lint") && text.contains("próba 1 z 3"), "{text}");
+        assert_eq!(w.returned, ["s1 feat/x 1 test"]);
     }
     let view = t.watch.view(P, B);
     assert_eq!((view.attempt, view.of, view.tests), (1, 3, vec!["test".to_string()]));
@@ -493,6 +498,7 @@ fn a_message_that_perhaps_arrived_is_not_repeated_and_one_that_surely_did_not_is
     t.world().answer = Some(Err(false));
     t.tick();
     assert_eq!((t.sent(), t.state(), t.watch.view(P, B).attempt), (1, "ready", 1));
+    assert!(t.world().returned.is_empty(), "nobody got it");
     t.after(30);
     assert_eq!((t.sent(), t.logs()), (1, 1), "a pause first");
     t.world().answer = None;

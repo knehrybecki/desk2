@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { AgentInfo, Project, RunTarget } from "@desk2/protocol";
 import { isBrowserPreview } from "@/lib/runtime";
 import { api } from "@/lib/api";
@@ -23,13 +23,16 @@ export function NewProjectDialog({
   onClose,
   onCreate,
   onClone,
+  onOpen,
 }: {
   initialName: string;
   agents: AgentInfo[];
   projectsDir: string;
   onClose: () => void;
   onCreate: (o: { name: string; agent: string; git: boolean; auto: boolean }) => void;
-  onClone: (repo: string, agent: string) => void;
+  onClone: (repo: string, name: string, agent: string) => void;
+  /** The folder is already there: a session in it. */
+  onOpen: (path: string, agent: string) => void;
 }) {
   const t = useT();
   const [name, setName] = useState(initialName);
@@ -40,6 +43,26 @@ export function NewProjectDialog({
   const { data: repos = [] } = useQuery({ queryKey: ["github-repos"], queryFn: () => api.githubRepos(), staleTime: 60_000 });
   const shown = name.trim() || "nowy-projekt";
   const dir = projectsDir.replace(/\/$/, "");
+  /** Chosen to clone, while its folder needs another name. */
+  const [repo, setRepo] = useState<string | null>(null);
+  const qc = useQueryClient();
+  const folder = (of: string) => ({ queryKey: ["existing-project", projectsDir, of], queryFn: () => api.existingProject(projectsDir, of), staleTime: 0 });
+  const { data: existing = null } = useQuery({ ...folder(name.trim()), enabled: !!name.trim() });
+  const submit = async () => {
+    // Enter may come before the answer about the last letter: then the window says it first.
+    const found = await qc.fetchQuery(folder(shown)).catch(() => null);
+    if (found && found !== existing) return setName(shown);
+    if (found) onOpen(found, agent);
+    else if (repo) onClone(repo, shown, agent);
+    else onCreate({ name: shown, agent, git, auto });
+  };
+  const pickRepo = async (fullName: string) => {
+    if (repo === fullName) return setRepo(null);
+    const own = fullName.split("/").pop() ?? fullName;
+    if (!(await qc.fetchQuery(folder(own)).catch(() => null))) return onClone(fullName, own, agent);
+    setRepo(fullName);
+    setName(own);
+  };
 
   return (
     <Dialog onClose={onClose} label={t("np.title")}>
@@ -54,16 +77,19 @@ export function NewProjectDialog({
           autoFocus
           value={name}
           onChange={(e) => setName(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && onCreate({ name: shown, agent, git, auto })}
+          onKeyDown={(e) => { if (e.key === "Enter") void submit(); }}
           placeholder="sklep-landing"
         />
       </label>
       <div className="mono subtle" style={{ fontSize: 11 }}>{dir}/{shown}</div>
+      {existing && (
+        <div role="status" style={{ fontSize: 12 }}>{repo ? t("np.existsClone", { repo: repo.split("/").pop() ?? repo }) : t("np.exists")}</div>
+      )}
       <div className="stack" style={{ gap: 6 }}>
         <span className="muted" style={{ fontSize: 11 }}>{t("np.gh")}</span>
         <div className="row wrap" style={{ gap: 6 }}>
           {repos.slice(0, 3).map((r) => (
-            <Chip key={r.fullName} onClick={() => onClone(r.fullName, agent)}>{r.fullName.split("/").pop()}</Chip>
+            <Chip key={r.fullName} style={repo === r.fullName ? { color: "var(--cta-fg)", background: "var(--cta-bg)" } : undefined} aria-pressed={repo === r.fullName} onClick={() => void pickRepo(r.fullName)}>{r.fullName.split("/").pop()}</Chip>
           ))}
         </div>
       </div>
@@ -75,11 +101,15 @@ export function NewProjectDialog({
           options={options.map((a) => ({ id: a.id, label: agentName(a.id) }))}
         />
       </div>
-      <label className="check"><input type="checkbox" checked={git} onChange={() => setGit(!git)} />git init</label>
-      <label className="check"><input type="checkbox" checked={auto} onChange={() => setAuto(!auto)} />{t("np.autostart")}</label>
+      {!existing && !repo && (
+        <>
+          <label className="check"><input type="checkbox" checked={git} onChange={() => setGit(!git)} />git init</label>
+          <label className="check"><input type="checkbox" checked={auto} onChange={() => setAuto(!auto)} />{t("np.autostart")}</label>
+        </>
+      )}
       <div className="row" style={{ justifyContent: "flex-end", gap: 8 }}>
         <button type="button" className="btn-ghost" onClick={onClose}>{t("common.cancel")}</button>
-        <button type="button" className="btn-primary" onClick={() => onCreate({ name: shown, agent, git, auto })}>{t("np.create")}</button>
+        <button type="button" className="btn-primary" onClick={() => void submit()}>{t(existing ? "np.openExisting" : repo ? "np.clone" : "np.create")}</button>
       </div>
     </Dialog>
   );

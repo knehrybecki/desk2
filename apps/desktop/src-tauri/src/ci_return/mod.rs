@@ -56,6 +56,11 @@ fn person<R: Runtime>(app: &AppHandle<R>, slug: &str, text: &str) {
     }
 }
 
+/// How it stands with this branch, for the page of the morning (`evening.rs`).
+pub fn state<R: Runtime>(app: &AppHandle<R>, project: &str, branch: &str) -> &'static str {
+    app.try_state::<CiReturn>().map_or("none", |ci| ci.0.view(project, branch).state)
+}
+
 fn place(path: &str) -> (String, Option<String>) {
     let folder = Path::new(path);
     (discovery::project_of(folder).display().to_string(), git::branch(folder))

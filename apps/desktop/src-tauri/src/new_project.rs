@@ -86,6 +86,12 @@ pub fn create(parent: &Path, name: &str, git: bool) -> Result<PathBuf, String> {
     dir.canonicalize().map_err(|e| e.to_string())
 }
 
+/// `parent/name` when that folder is already there.
+pub fn existing(parent: &Path, name: &str) -> Option<PathBuf> {
+    let dir = parent.join(validate_name(name).ok()?);
+    dir.is_dir().then(|| dir.canonicalize().ok())?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -99,6 +105,18 @@ mod tests {
         assert!(validate_name("a/b").is_err());
         assert!(validate_name("a;rm").is_err());
         assert_eq!(validate_name("Nowy projekt"), Ok("Nowy projekt"));
+    }
+
+    #[test]
+    fn a_folder_that_is_already_there_is_found_by_its_name() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().canonicalize().unwrap();
+        std::fs::create_dir(dir.join("shop")).unwrap();
+        std::fs::write(dir.join("file"), "").unwrap();
+        assert_eq!(existing(&dir, " shop "), Some(dir.join("shop")));
+        for name in ["other", "file", "", "..", "../shop"] {
+            assert_eq!(existing(&dir, name), None, "{name}");
+        }
     }
 
     #[test]

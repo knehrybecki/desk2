@@ -1,3 +1,4 @@
+import type { EveningStep } from "@desk2/protocol";
 import { form } from "@/lib/notices";
 
 export type Tr = (text: string) => string;
@@ -78,6 +79,27 @@ export const renewsAt = (at: number, now: number, tr: Tr) => (at - now < 86_400_
 export function withoutMove(n: number, ms: number | null, tr: Tr): string {
   const long = ms === null ? tr("do rana") : count(Math.max(1, Math.round(ms / 3_600_000)), [tr("na około {n} godzinę"), tr("na około {n} godziny"), tr("na około {n} godzin")]);
   return fill(count(n, [tr("Bez zmiany konta {n} sesja stanie {long}."), tr("Bez zmiany konta {n} sesje staną {long}."), tr("Bez zmiany konta {n} sesji stanie {long}.")]), { long });
+}
+
+/** "5 spraw na około 4 minuty". */
+export function morningTitle(n: number, minutes: number, tr: Tr): string {
+  const time = count(minutes, [tr("{n} minutę"), tr("{n} minuty"), tr("{n} minut")]);
+  return fill(count(n, [tr("{n} sprawa na około {time}"), tr("{n} sprawy na około {time}"), tr("{n} spraw na około {time}")]), { time });
+}
+/** When Desk spoke up although it was silent, the last time for each reason. */
+export function spokeUp(steps: readonly EveningStep[], tr: Tr): string[] {
+  const last = (battery: boolean) => steps.findLast((s) => s.is === "said" && s.battery === battery);
+  return [last(false), last(true)].flatMap((s) => (s?.is === "said" ? [s] : [])).sort((a, b) => a.at - b.at)
+    .map((s) => fill(s.battery ? tr("Desk odezwał się o {time}: kończyła się bateria i Mac miał zaraz zasnąć.") : tr("Desk odezwał się o {time}: cała praca stanęła."), { time: clock(s.at * 1000) }));
+}
+/** How the tests that went back to an agent are now (`state` of `CiReturnView`). Empty: Desk does not know. */
+export function testsNow(now: string, tr: Tr): string {
+  if (now === "passed") return tr("Testy ostatniej zmiany przeszły.");
+  if (now === "sent") return tr("Agent je teraz poprawia.");
+  if (now === "ready") return tr("Agent dostanie kolejne, gdy będzie wolny.");
+  if (now === "watching") return tr("Desk czeka na wynik testów ostatniej zmiany.");
+  if (now === "stopped") return tr("Zatrzymane na tej gałęzi. Agent nie dostanie kolejnych nieudanych testów.");
+  return now === "none" || !now ? "" : tr("Sprawa czeka na Ciebie.");
 }
 
 /** The name goes before the line, the way one calls a person. */

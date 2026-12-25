@@ -1,5 +1,6 @@
 import type { Notice, NoticeAct, NoticeView } from "@desk2/protocol";
 import type { PermissionDetails } from "./chatModel";
+import { morningNotices } from "./morningFixture";
 import { withMute } from "./notices";
 
 /** Sample data of the browser preview: what `inbox.rs` holds in the application. */
@@ -52,10 +53,10 @@ const CONSENT: Notice[] = [
 /** The whole request behind a notice of the preview. */
 export const noticeFixtureAsked = (n: Notice): PermissionDetails | null => ASKED[n.id] ?? { id: n.request, tool: n.kind === "question" ? "AskUserQuestion" : "Bash", summary: n.kind === "question" ? JSON.stringify({ questions: [{ question: n.text, options: n.answers }] }) : JSON.stringify({ command: n.command }) };
 
-/** `#/…?notices=all|two|short|back|night|ask|consent|none` picks what the preview shows. */
+/** `#/…?notices=all|two|short|back|night|ask|consent|morning…|none` picks what the preview shows. */
 export function noticeFixture(hash = typeof window === "undefined" ? "" : window.location.hash): NoticeView {
   const which = new URLSearchParams(hash.split("?")[1] ?? "").get("notices") ?? "two";
-  const rows = which === "none" ? [] : which === "night" ? NIGHT : which === "ask" ? EVENING : which === "consent" ? CONSENT : which === "all" || which === "back" ? ALL
+  const rows = which === "none" ? [] : which.startsWith("morning") ? morningNotices(which, row, question) : which === "night" ? NIGHT : which === "ask" ? EVENING : which === "consent" ? CONSENT : which === "all" || which === "back" ? ALL
     : which === "short" ? [row({ id: "n10", chat: "talk:leave", kind: "short", name: "Plan urlopu w sierpniu", text: "Odpowiedź jest gotowa." }, 0)]
       : [ALL[0], ALL[4]];
   return { locked: false, rows, dots: rows.map((r) => r.chat), ...(which === "back" ? { back: [now - 7800, now] as [number, number] } : {}) };
