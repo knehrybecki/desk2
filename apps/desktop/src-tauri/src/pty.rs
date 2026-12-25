@@ -19,6 +19,15 @@ struct Pty {
     child: Box<dyn Child + Send + Sync>,
 }
 
+impl Pty {
+    /// `kill` gives the client time to leave and sleeps 50 to 200 ms: never call it with the map locked or on the
+    /// main thread.
+    fn end(mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
 #[derive(Default)]
 pub struct PtyManager {
     next: AtomicU32,
@@ -114,9 +123,10 @@ impl PtyManager {
                         }
                     }
                 }
-                if let Some(mut p) = ptys.lock().unwrap().remove(&id) {
-                    let _ = p.child.kill();
-                    let _ = p.child.wait();
+                // Out of the map first: ending the client may take a while and must not hold up the others.
+                let ended = ptys.lock().unwrap().remove(&id);
+                if let Some(p) = ended {
+                    p.end();
                 }
                 on_exit(id, slug);
             })
@@ -143,17 +153,76 @@ impl PtyManager {
         p.master.resize(size(cols, rows)).map_err(|e| e.to_string())
     }
 
-    /// Detach: kill the `tmux attach` client. The reader thread then sees EOF
-    /// and cleans up.
+    /// Detach: end the `tmux attach` client, on a thread of its own. The
+    /// reader thread then sees EOF.
     pub fn close(&self, id: u32) {
-        if let Some(p) = self.ptys.lock().unwrap().get_mut(&id) {
-            let _ = p.child.kill();
+        let closed = self.ptys.lock().unwrap().remove(&id);
+        if let Some(p) = closed {
+            std::thread::spawn(move || p.end());
         }
     }
 
     pub fn close_all(&self) {
-        for p in self.ptys.lock().unwrap().values_mut() {
-            let _ = p.child.kill();
+        for p in self.ptys.lock().unwrap().values() {
+            // Only the signal; the reader threads clean up.
+            let _ = p.child.clone_killer().kill();
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    struct Server(crate::tmux::Tmux, #[allow(dead_code)] tempfile::TempDir);
+    impl Drop for Server {
+        fn drop(&mut self) {
+            let _ = self.0.command().arg("kill-server").output();
+        }
+    }
+
+    /// Closing used to sleep in steps of 50 ms with the lock of every terminal held, on the main thread.
+    #[test]
+    fn closing_terminals_makes_nobody_wait() {
+        if std::process::Command::new("tmux").arg("-V").output().is_err() {
+            eprintln!("tmux not installed; skipped");
+            return;
+        }
+        const TILES: usize = 6;
+        let dir = tempfile::tempdir().unwrap();
+        let tmux = crate::tmux::Tmux::new(dir.path(), "tmux".into()).unwrap().with_socket(&format!("desk-close-{}", std::process::id()));
+        let server = Server(tmux, dir);
+        let ptys = PtyManager::default();
+        let (seen, shown) = mpsc::channel();
+        let (left, gone) = mpsc::channel();
+        let ids: Vec<u32> = (0..TILES).map(|i| {
+            let slug = format!("s{i}");
+            assert!(server.0.command().args(["new-session", "-d", "-s", &slug, "sleep 60"]).status().unwrap().success());
+            let (seen, left) = (seen.clone(), left.clone());
+            let id = ptys.attach_client(&server.0, &slug, 80, 24, move |_| { let _ = seen.send(i); true }, move |id, _| { let _ = left.send(id); }).unwrap();
+            while shown.recv_timeout(Duration::from_secs(5)).unwrap() != i {}
+            id
+        }).collect();
+
+        let start = Instant::now();
+        for id in &ids {
+            ptys.close(*id);
+        }
+        let closing = start.elapsed();
+        assert!(ptys.write(ids[0], b"x").is_err(), "a closed terminal takes no input");
+        let waited = start.elapsed();
+        eprintln!("closing {TILES} terminals: {closing:?}, the next call after {waited:?}");
+        // One sleep of the old way for each terminal would be 300 ms.
+        assert!(waited < Duration::from_millis(100), "{waited:?}");
+
+        let mut ended: Vec<u32> = ids.iter().map(|_| gone.recv_timeout(Duration::from_secs(5)).unwrap()).collect();
+        ended.sort();
+        assert_eq!(ended, ids);
+        assert!(ptys.ptys.lock().unwrap().is_empty());
+        // Only the views are closed, the sessions go on.
+        let live = server.0.command().args(["list-sessions", "-F", "#{session_name}"]).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&live.stdout).lines().count(), TILES);
     }
 }
