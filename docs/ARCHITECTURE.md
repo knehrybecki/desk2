@@ -295,6 +295,20 @@ Komendy Tauri: `workflow_list`, `workflow_save`, `workflow_delete`, `workflow_ru
 `workflow_run` i `workflow_approve` wymagają odblokowanego Deska.
 Zdarzenia wysyłane tylko do `main`: `workflow://status` (`STATUS_EVENT` / `WORKFLOW_STATUS_EVENT`) i `workflow://bus` (`BUS_EVENT` / `WORKFLOW_BUS_EVENT`).
 
+**`router.rs`** — Czysty router trybu `Auto` i magazyn `router.json` (`Store`: `rules`, `rules_version`, `custom_rules`, `log` do 100 wpisów, `savings`, dzienny `ledger` budżetu).
+`default_rules()` (wersja `BUILTIN_RULES_VERSION = 3`) definiuje reguły dla `Vision`, `Quick`, `Code` (`Large` osobno od `Small..Medium`), `Review`, `Research`, `Writing` oraz globalny fallback; `mistral-vibe` występuje w regułach zadań z narzędziami i tekstem (`Quick`, `Code Small..Medium`, `Review`, `Writing`, fallback), bez zadań z obrazami (`sees_images("mistral-vibe") == false`, `uses_tools("mistral-vibe") == true`) i bez czołówki `Code Large`.
+Przy ładowaniu magazyn z `custom_rules: false` i niższym `rules_version` automatycznie aktualizuje reguły do `default_rules()`, a `custom_rules: true` zostaje bez zmian.
+Zwykłe `route()` (boty, workflow, `routing_resolve`) wybiera deterministycznie pierwszą pasującą i dostępną regułę; `automations.rs` w `run_routed` wyklucza `mistral-vibe` dla botów `Read` (brak trybu tylko do odczytu) i `opencode` poza `Yolo`.
+
+**`routing_runtime.rs`** — Adaptery runtime routera: `current_availability` składa listę zainstalowanych CLI, kont, odczytów limitów (`usage`, `accounts::usage`, `agy_spent`), tymczasowych cooldownów w pamięci (`mark_runtime_spent`, 15 min, w tym dla `mistral-vibe`) i wpisów `spent`.
+Funkcje: `choose`, `execute_with`, `execute_with_progress`, `limited`, `status`.
+
+**`delegation.rs`** — Dobór agenta, konta, modelu i wysiłku dla podsesji otwieranych przez `open_session` (`suggest`, `decide`, `rules_for`, `payer`, `fit_session`, `why_ask`, `remember`).
+Dla reguł domyślnych (`!custom_rules`) bez jawnie wskazanego agenta i konta `route_balanced` grupuje pasujących dostępnych kandydatów w tiery jakości (najtrudniejsze zadania `Code Large` mają w czołówce wyłącznie `claude/opus`, `codex` i `agy`) i w obrębie najlepszego dostępnego tieru równoważy wybór według wolnego miejsca w limitach (`AccountUsage`), ostatnich przydziałów z `router.json` (okno 8 wpisów z 2 h) oraz bieżących rezerwacji w locie (`IN_FLIGHT`, 30 s, czyszczonych w `remember`) dla równoległych `open_session`.
+Własne reguły (`custom_rules: true`) oraz jawnie wskazany agent lub konto omijają równoważenie i idą ściśle przez `router::route()`.
+Zasada kosztów zostaje niezmieniona: konta z kluczem API nigdy nie są wybierane automatycznie, agenci bez znanych Deskowi abonamentów (np. `mistral-vibe`) wchodzą do automatycznego miksu dopiero po oznaczeniu w `freeAgents` (`Opcje → Orkiestracja`), a `why_ask` nadal wymaga zgody właściciela dla płatnego klucza API i agentów spoza `freeAgents`.
+Powód `why` podaje, czemu wybrano tego agenta względem rywali (limity, ostatnie zadania, darmowy status) oraz którzy agenci zostali pominięci i z jakiego powodu (wyczerpany limit, brak obsługi obrazów, nieoznaczony koszt).
+
 ### 3.5 Git i przegląd
 
 **`git.rs`** — Aktualna gałąź gita.

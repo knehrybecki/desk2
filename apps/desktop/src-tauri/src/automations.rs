@@ -962,11 +962,19 @@ fn run_routed(req: &RunRequest, progress: &dyn Fn(&str), computer: Option<&crate
         return crate::api_bots::run_profile(&req.bot.spec.agent, &full_prompt(req));
     }
     let s = &req.bot.spec;
-    let av = if s.agent == crate::router::AUTO || s.auto_failover || !s.fallback_agent.is_empty() {
+    let mut av = if s.agent == crate::router::AUTO || s.auto_failover || !s.fallback_agent.is_empty() {
         crate::routing_runtime::current_availability(&[])
     } else {
         crate::router::Availability::default()
     };
+    if s.permissions.mode == PermissionMode::Read {
+        // Mistral Vibe has no read-only mode (see `vibe_can_run`).
+        av.installed.remove("mistral-vibe");
+    }
+    if s.permissions.mode != PermissionMode::Yolo {
+        // OpenCode headless requires full access.
+        av.installed.remove("opencode");
+    }
     crate::routing_runtime::execute_with_progress(&env::support_dir(), req, &av, progress, |r, remaining, p| run_cli_attempt(&unattended(r), remaining, p, computer))
 }
 

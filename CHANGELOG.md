@@ -14,6 +14,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The bar of a cloud session says whether it is starting, works, waits for your answer, has finished, ended without changes or failed, and why. A lost connection, a used up limit or a result that cannot be applied does not lose the work: Desk tries again or leads to the session in Claude.
 
 ### Changed
+- Manager mode now spreads delegated tasks across similarly strong installed agents (Claude, Antigravity, Codex, and Mistral Vibe when marked free) instead of sending everything to Claude until its limit runs out. On the built-in rules (`customRules: false`), Desk weighs free limit room and recent assignments (including parallel opens in the same turn), keeps the hardest large coding tasks on the strongest frontier models first, skips spent accounts with the reason shown in `why`, and explains why the chosen agent beat the alternatives. Built-in rules upgrade automatically to version 3 (adding Mistral Vibe for tool/text tasks, excluding vision and read-only bots) while custom rules (`customRules: true`) stay untouched and plain Auto outside Manager mode keeps its sequential priority. The cost rule is unchanged: paid API keys and agents not marked free never run without asking.
 - Consents for the cloud given in 2.0.11 have to be given again, because the question now says exactly what is sent and what Desk answers for you.
 
 ### Fixed
