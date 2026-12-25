@@ -618,15 +618,17 @@ fn unmarked(answer: &str) -> &str {
 /// Why there is no report, for an error Desk knows; the same cases as `humanError` in packages/protocol.
 fn known_failure(error: &str) -> Option<&'static str> {
     let text = error.trim().to_lowercase();
-    // A long text is a report of the bot, not an error.
+    // What the bot had done follows, so this one may be long.
+    if text.starts_with("timed out after") || text.starts_with("przekroczono czas uruchomienia") {
+        return Some(tr!("Raport nie powstał: przebieg trwał za długo.", "No report: the run took too long."));
+    }
+    // Any other long text is a report of the bot, not an error.
     if text.len() > 400 {
         return None;
     }
     let has = |needles: &[&str]| needles.iter().any(|n| text.contains(n));
     if has(&["no output within"]) {
         Some(tr!("Raport nie powstał: model nie odpowiedział.", "No report: the model did not answer."))
-    } else if text.starts_with("timed out after") || text.starts_with("przekroczono czas uruchomienia") {
-        Some(tr!("Raport nie powstał: przebieg trwał za długo.", "No report: the run took too long."))
     } else if has(&["usage limit", "rate limit", "rate_limit", "hit your limit", "hit your weekly limit", "limit reached", "quota", "too many requests", "resource_exhausted", "out of credits", "weekly limit", "5-hour limit"]) {
         Some(tr!("Raport nie powstał: wyczerpany limit konta.", "No report: the account is at its limit."))
     } else if has(&["not logged in", "run /login", "please login", "please log in", "unauthorized", "invalid api key", "authentication_error", "not authenticated"]) {
@@ -3876,6 +3878,9 @@ mod tests {
         // A run that failed has no line of tokens; each attempt has its line.
         assert_eq!(told(&run(RunStatus::Failed, &format!("{route}\nagy /  / : Auto\nssh: permission denied\n{warning}"))), "ssh: permission denied");
         assert_eq!(told(&run(RunStatus::Failed, &format!("{route}\nPrzekroczono czas uruchomienia (30 min)"))), "Raport nie powstał: przebieg trwał za długo.");
+        // What the bot had done until then is on the card, not in the notification.
+        let done = format!("{route}\nPrzekroczono czas uruchomienia (30 min). Model pisał.\nOstatnio bot napisał:\n\n{}", "Sprawdzone. ".repeat(60));
+        assert_eq!(told(&run(RunStatus::Failed, &done)), "Raport nie powstał: przebieg trwał za długo.");
         // A warning of the bot is its word, and so is a text that only looks like a header.
         assert_eq!(told(&run(RunStatus::Ok, &format!("{route}\nTokeny: 1\nUwaga: certyfikat wygasa jutro."))), "Uwaga: certyfikat wygasa jutro.");
         let like = "Status / 2026-12-25\nAwaria.\nTokeny: 42\nKoniec.";

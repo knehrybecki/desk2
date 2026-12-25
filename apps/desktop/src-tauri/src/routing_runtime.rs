@@ -200,6 +200,16 @@ pub struct Attempt {
     pub note: Option<String>,
 }
 
+/// The note before the answer, but under its title: `parseReport` in packages/protocol takes a title only from the first line.
+fn noted(note: &str, answer: &str) -> String {
+    let answer = answer.trim();
+    let (first, rest) = answer.split_once('\n').unwrap_or((answer, ""));
+    if first.starts_with("# ") {
+        return format!("{first}\n\n{note}\n\n{}", rest.trim_start()).trim_end().to_string();
+    }
+    format!("{note}\n\n{answer}")
+}
+
 /// Bounded, auditable fallback. Caller always passes the original permissions to each attempt.
 pub fn execute_with(support: &Path, req: &crate::automations::RunRequest, av: &Availability,
     mut attempt: impl FnMut(&crate::automations::RunRequest, Option<u64>) -> Attempt) -> Result<String, String> {
@@ -416,7 +426,7 @@ pub fn execute_with_progress(support: &Path, req: &crate::automations::RunReques
         }
         let head = format!("{}\nTokeny: {}{accounting}{warning}", reasons.join("\n"), out.tokens);
         let text = match &out.note {
-            Some(note) => format!("{note}\n\n{}", out.text),
+            Some(note) => noted(note, &out.text),
             None => out.text,
         };
         // The agent ends such a run well, with a report of what it could not do.
@@ -530,6 +540,9 @@ mod tests {
         // Cut short and asked for the answer: the note comes before it.
         let ok = run(|| Attempt { text: "the report".into(), note: Some("cut short".into()), ..Default::default() }).unwrap();
         assert!(ok.ends_with("\ncut short\n\nthe report"), "{ok}");
+        // A title stays the first line, or the card would lose it.
+        let titled = run(|| Attempt { text: "# Morning report\n\nAll well.\n\n## Urgent\n- One".into(), note: Some("cut short".into()), ..Default::default() }).unwrap();
+        assert!(titled.ends_with("\n# Morning report\n\ncut short\n\nAll well.\n\n## Urgent\n- One"), "{titled}");
         let refused = run(|| Attempt { text: "the report".into(), note: Some("cut short".into()), denied: vec!["WebSearch".into()], ..Default::default() }).unwrap_err();
         assert!(refused.contains(crate::automations::DENIED) && refused.ends_with("\ncut short\n\nthe report"), "{refused}");
     }
