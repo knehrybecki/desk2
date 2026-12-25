@@ -24,7 +24,7 @@ class NoticeLoopTest {
   private val phone = object : NoticeLoop.Host {
     override fun canShow() = true
     override fun show(notice: Notice) = true.also { log += "show ${notice.id}" }
-    override fun hide(group: String) {}
+    override fun hide(group: String) { if (group == ALARM) log += "hide alarm" }
     override fun state(loop: NoticeLoop, state: LinkState) { if (states.lastOrNull() != state) states += state }
     override fun told(shows: Boolean) {}
     override fun done(loop: NoticeLoop) {}
@@ -93,6 +93,16 @@ class NoticeLoopTest {
     assertTrue("it has asked whether it may", "hang up" in log)
     assertFalse("alarm 700000" in log)
     assertEquals(LinkState.ON, states.last())
+  }
+
+  @Test fun anAlarmOfTheNightStaysUntilItIsOver() {
+    val alarm = { Answer(true, listOf(Notice("loop-alarm", ALARM, "text")), 0, 0, silent = true) }
+    run(alarm, answer())
+    assertTrue("show loop-alarm" in log)
+    assertFalse("it is still on, or an older Desk does not say", "hide alarm" in log)
+    log.clear()
+    run(alarm, { Answer(true, emptyList(), 0, 0, silent = false) })
+    assertTrue("hide alarm" in log)
   }
 
   @Test fun anOpenCallKeepsThePhoneAwake() {

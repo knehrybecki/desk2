@@ -8,7 +8,8 @@ use crate::remote_delivery::{EventKind, Note, Open};
 use crate::inbox::{self, Entry, Via};
 use crate::layout::Place;
 use crate::mac_notices::{Banner, Press};
-use crate::{App, evening, lock, mac_notices, remote, tiles};
+use crate::evening::{self, By};
+use crate::{App, lock, mac_notices, remote, tiles};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -450,19 +451,19 @@ fn of_a_session(chat: &str) -> bool {
     !chat.contains(':')
 }
 
-/// The owner is here: Desk's window is in front. In the morning, when only the clock has ended the silence, it may have
-/// been in front all night, so somebody must have used the computer too.
-fn is_here(window: bool, by_clock: bool, left: impl FnOnce() -> bool) -> bool {
-    window && !(by_clock && left())
+/// The owner is here: Desk's window is in front. When the clock or a phone has ended the silence, it may have been in
+/// front all night, so somebody must have used the computer too.
+fn is_here(window: bool, by: By, left: impl FnOnce() -> bool) -> bool {
+    window && (by == By::Window || !left())
 }
 
 /// A word of "Done for today" itself, to the phones and to this computer. It says nothing of any session, so also
-/// while Desk is locked. `by_clock`: the owner has not just pressed anything.
-pub fn say<R: Runtime>(app: &AppHandle<R>, note: Note, id: &str, by_clock: bool) {
-    let here = is_here(at_window(app), by_clock, || inbox::left_for(inbox::AWAY_SECS));
+/// while Desk is locked. The phone on which the owner has just ended the silence hears nothing.
+pub fn say<R: Runtime>(app: &AppHandle<R>, note: Note, id: &str, by: By) {
+    let here = is_here(at_window(app), by, || inbox::left_for(inbox::AWAY_SECS));
     if let Some(r) = app.try_state::<remote::RemoteState>()
         && (note.is_alarm() || phone_rings(here, false, inbox::layout_now(app).notices.phone_while_here))
-        && let Err(e) = r.push().note(id, note, remote::now())
+        && let Err(e) = r.push().note(id, note, if let By::Phone(node) = by { Some(node) } else { None }, remote::now())
     {
         eprintln!("evening: {e}");
     }
@@ -738,13 +739,15 @@ mod tests {
 
     #[test]
     fn in_the_morning_a_window_in_front_is_not_enough() {
-        let morning = |left: bool| is_here(true, true, || left);
-        let back = |left: bool| is_here(true, false, || left);
+        let morning = |left: bool| is_here(true, By::Clock, || left);
+        let back = |left: bool| is_here(true, By::Window, || left);
+        let on_a_phone = |left: bool| is_here(true, By::Phone("a"), || left);
         // The phones and this computer are told unless the owner is here.
         assert!(!morning(true) && phone_rings(morning(true), false, false), "nobody has used the computer");
         assert!(morning(false) && !phone_rings(morning(false), false, false), "somebody sits at it");
         assert!(back(true) && back(false), "\"I'm back\" was pressed in this window");
-        assert!(!is_here(false, true, || false) && !is_here(false, false, || false), "another program is in front");
+        assert!(!on_a_phone(true) && on_a_phone(false), "it was pressed on a phone, so the window alone says nothing");
+        assert!(!is_here(false, By::Clock, || false) && !is_here(false, By::Window, || false), "another program is in front");
     }
 
     fn rows(app: &AppHandle<tauri::test::MockRuntime>) -> Vec<serde_json::Value> {

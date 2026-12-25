@@ -112,6 +112,11 @@ impl Coffee {
         }
     }
 
+    /// `Lid` would first ask for a password, on the screen of this computer.
+    pub fn lid_asks(&self) -> bool {
+        cfg!(target_os = "macos") && self.level() != Level::Lid && !helper_installed()
+    }
+
     pub fn held(&self) -> bool {
         self.hold.lock().unwrap().child.is_some()
     }

@@ -759,7 +759,7 @@ pub trait Bridge: Send + Sync {
         Vec::new()
     }
     /// Carries out an action the device has the right to.
-    fn phone(&self, _action: crate::phone::Action) -> Result<serde_json::Value, String> {
+    fn phone(&self, _node: &str, _action: crate::phone::Action) -> Result<serde_json::Value, String> {
         Err("not available on this computer".into())
     }
     /// Declines a ring; false when there is none by that id.
@@ -1465,7 +1465,7 @@ impl Core {
                 }
                 let about = action == crate::phone::Action::Computer;
                 let list = matches!(action, crate::phone::Action::Inbox { .. });
-                let result = self.bridge.phone(action);
+                let result = self.bridge.phone(peer, action);
                 // A picture or a conversation is released only to a device that may still see it.
                 if self.stopped.load(Ordering::SeqCst) || self.generation(peer) != epoch {
                     return error("forbidden", "the right to do this was withdrawn");
@@ -1519,8 +1519,10 @@ impl Core {
                     // Its rights have changed: it asks again at once. After an error it would rest first.
                     Ok(_) if !alive() => Response::Done { data: serde_json::json!({ "notices": [], "on": self.push.view().devices.get(peer) }) },
                     Ok(notices) => {
-                        let rest = self.may_rest(now + asked.elapsed().as_secs()) && notices.is_empty();
-                        let mut data = serde_json::json!({ "notices": notices, "on": self.push.view().devices.get(peer), "open": self.push.counts() });
+                        let now = now + asked.elapsed().as_secs();
+                        let rest = self.may_rest(now) && notices.is_empty();
+                        // After "Done for today" the phone takes its alarms away.
+                        let mut data = serde_json::json!({ "notices": notices, "on": self.push.view().devices.get(peer), "open": self.push.counts(), "silent": self.silence.is_on(now) });
                         // An older app does not know it and stays connected.
                         if rest {
                             data["rest"] = PHONE_REST_SECS.into();
@@ -2470,7 +2472,7 @@ mod tests {
         fn idle(&self) -> bool {
             self.idle.load(Ordering::SeqCst)
         }
-        fn phone(&self, action: crate::phone::Action) -> Result<serde_json::Value, String> {
+        fn phone(&self, _node: &str, action: crate::phone::Action) -> Result<serde_json::Value, String> {
             match action {
                 crate::phone::Action::Inbox { .. } => Ok(serde_json::json!({ "rows": [
                     { "kind": "approval", "part": "waiting", "text": "rm x", "command": "rm x", "request": "r", "answers": [] },
@@ -2609,10 +2611,10 @@ mod tests {
     #[test]
     fn an_android_phone_comes_only_for_its_own_notices() {
         let dir = tempfile::tempdir().unwrap();
-        let (core, _) = core_in(dir.path());
+        let (core, fake) = core_in(dir.path());
         let come = |ack: &str, now| core.handle("a", serde_json::from_str(&format!(
             r#"{{"type":"notices","ack":[{ack}],"allowed":true,"wait":0,"language":"pl"}}"#)).unwrap(), now);
-        let nothing = || Response::Done { data: serde_json::json!({ "notices": [], "on": true, "open": { "waiting": 0, "finished": 0 } }) };
+        let nothing = || Response::Done { data: serde_json::json!({ "notices": [], "on": true, "open": { "waiting": 0, "finished": 0 }, "silent": false }) };
         assert!(matches!(come("", 100), Response::Error { code, .. } if code == "unauthorized"));
         let (token, _) = core.issue_token(100);
         assert_eq!(core.handle("a", Request::Pair { token, name: "Android".into() }, 101), Response::Paired);
@@ -2623,6 +2625,8 @@ mod tests {
         assert!(!data.to_string().contains("app-1234"));
         let id = data["notices"][0]["id"].to_string();
         assert_eq!(come(&id, 105), nothing());
+        fake.silence.until(106);
+        assert!(matches!(come("", 105), Response::Done { data } if data["silent"] == true));
         // A right taken away while it waits: it hears no error, so it asks again at once.
         let wait: Request = serde_json::from_str(r#"{"type":"notices","ack":[],"allowed":true,"wait":20,"language":"pl"}"#).unwrap();
         std::thread::scope(|t| {

@@ -8,8 +8,9 @@
 use crate::coffee::{self, Holder, Level};
 use crate::remote_delivery::Note;
 use crate::{AppCoffee, inbox, lock, owner_events, remote};
-use chrono::{DateTime, Days, Local, LocalResult, NaiveDateTime, TimeDelta, TimeZone};
+use chrono::{DateTime, Days, Local, LocalResult, NaiveDateTime, TimeDelta, TimeZone, Timelike};
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -48,6 +49,17 @@ pub fn is_silent<R: Runtime>(app: &AppHandle<R>) -> bool {
 /// The one of this Desk, for those who are made before anybody can ask with the app at hand.
 pub fn silence<R: Runtime>(app: &AppHandle<R>) -> Silence {
     app.try_state::<Evening>().map(|e| e.silence.clone()).unwrap_or_default()
+}
+
+/// Who has ended the silence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum By<'a> {
+    /// Its hour has come.
+    Clock,
+    /// The owner, in the window of Desk.
+    Window,
+    /// The owner, on this phone (its node).
+    Phone(&'a str),
 }
 
 /// Kept in a file, so a restart of Desk does not end it.
@@ -219,6 +231,44 @@ fn view(app: &AppHandle) -> View {
     }
 }
 
+/// What a phone asks for.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "act", rename_all = "camelCase")]
+pub enum Act {
+    /// Begins the silence, or gives it another hour. `lid`: only what the owner has changed there.
+    Start { hour: u32, #[serde(default)] lid: Option<bool> },
+    End,
+}
+
+/// For a phone, which may keep another time than this computer: so the hour as the clock here shows it. It names no
+/// session, so a phone gets it also while Desk is locked.
+pub fn for_phone(app: &AppHandle) -> Value {
+    let night = app.state::<Evening>().night().as_ref().filter(|n| remote::now() < n.until).map(|n| (n.since, n.until));
+    let hour = |at: u64| i64::try_from(at).ok().and_then(|at| Local.timestamp_opt(at, 0).earliest()).map(|t| t.hour());
+    let coffee = &app.state::<AppCoffee>().0;
+    json!({
+        "night": night.map(|(since, until)| json!({ "since": since, "until": until, "hour": hour(until) })),
+        "lid": coffee.level() == Level::Lid,
+        "lidAsks": coffee.lid_asks(),
+    })
+}
+
+/// `node`: the phone that asks. It has the answer before its eyes, so it hears nothing more of it.
+pub fn from_phone(app: &AppHandle, act: Act, node: &str) -> Result<Value, String> {
+    app.state::<lock::Lock>().begin_unlocked()?;
+    match act {
+        Act::Start { hour, lid } => {
+            // Nobody would see the question for a password, and the phone would wait for it.
+            if lid == Some(true) && app.state::<AppCoffee>().0.lid_asks() {
+                return Err(tr!("Pracę z zamkniętą klapą włącz pierwszy raz na Macu, bo zapyta o hasło.", "Switch on work with the lid closed on the Mac the first time: it asks for a password.").into());
+            }
+            start(app, hour, lid)?;
+        }
+        Act::End => back(app, By::Phone(node)),
+    }
+    Ok(for_phone(app))
+}
+
 fn changed<R: Runtime>(app: &AppHandle<R>) {
     let _ = app.emit_to("main", EVENT, ());
 }
@@ -231,6 +281,19 @@ pub fn evening_view(app: AppHandle) -> View {
 #[tauri::command(async)]
 pub fn evening_start(app: AppHandle, desk: State<lock::Lock>, hour: u32, lid: bool) -> Result<View, String> {
     crate::unlocked(&desk)?;
+    start(&app, hour, Some(lid))?;
+    Ok(view(&app))
+}
+
+#[tauri::command(async)]
+pub fn evening_end(app: AppHandle, desk: State<lock::Lock>) -> Result<View, String> {
+    crate::unlocked(&desk)?;
+    back(&app, By::Window);
+    Ok(view(&app))
+}
+
+/// `lid`: none leaves it as it is.
+fn start(app: &AppHandle, hour: u32, lid: Option<bool>) -> Result<(), String> {
     if !HOURS.contains(&hour) {
         return Err(tr!("Cisza trwa do godziny między 5:00 a 9:00.", "The silence ends at an hour between 5:00 and 9:00.").into());
     }
@@ -240,40 +303,39 @@ pub fn evening_start(app: AppHandle, desk: State<lock::Lock>, hour: u32, lid: bo
     let coffee = &app.state::<AppCoffee>().0;
     let before = coffee.level();
     // It may ask for a password and wait for it, so before anything else has changed.
-    if lid && before != Level::Lid {
+    let shut = lid == Some(true) && before != Level::Lid;
+    if shut {
         coffee.set(Level::Lid)?;
     }
     let evening = app.state::<Evening>();
     let turn = evening.turn();
     let low = coffee::on_battery().is_some_and(|p| p <= LOW_BATTERY);
-    let began = evening.begin(remote::now(), until, (lid && before != Level::Lid).then_some(before), low);
-    if began.is_err() && lid && before != Level::Lid {
+    let began = evening.begin(remote::now(), until, shut.then_some(before), low);
+    if began.is_err() && shut {
         let _ = coffee.set(before);
     }
     began?;
-    if !lid {
-        // Switched off in the window: what this night had set, or the owner before it.
+    if lid == Some(false) {
+        // Switched off by the owner: what this night had set, or the owner before it.
         let own = evening.change(|n| n.lid.take()).flatten();
         lid_back(coffee, own.or(Some(Level::Awake)));
     }
     if let Some(r) = app.try_state::<remote::RemoteState>() {
         r.push().quiet_begins();
     }
-    coffee.hold(Holder::Evening, work_goes_on(&app));
+    coffee.hold(Holder::Evening, work_goes_on(app));
     drop(turn);
-    changed(&app);
-    Ok(view(&app))
+    changed(app);
+    Ok(())
 }
 
-#[tauri::command(async)]
-pub fn evening_end(app: AppHandle, desk: State<lock::Lock>) -> Result<View, String> {
-    crate::unlocked(&desk)?;
+/// The owner is back.
+fn back<R: Runtime>(app: &AppHandle<R>, by: By) {
     let evening = app.state::<Evening>();
     let turn = evening.turn();
-    end(&app, &evening, false);
+    end(app, &evening, by);
     drop(turn);
-    changed(&app);
-    Ok(view(&app))
+    changed(app);
 }
 
 /// The lid as it was before this night, unless somebody has set it since.
@@ -285,8 +347,7 @@ fn lid_back(coffee: &coffee::Coffee, before: Option<Level>) {
     }
 }
 
-/// `by_clock`: its hour has come; otherwise the owner says that they are back.
-fn end<R: Runtime>(app: &AppHandle<R>, evening: &Evening, by_clock: bool) {
+fn end<R: Runtime>(app: &AppHandle<R>, evening: &Evening, by: By) {
     let Some(night) = evening.finish() else { return };
     let coffee = &app.state::<AppCoffee>().0;
     coffee.hold(Holder::Evening, false);
@@ -294,7 +355,7 @@ fn end<R: Runtime>(app: &AppHandle<R>, evening: &Evening, by_clock: bool) {
     if let Some(r) = app.try_state::<remote::RemoteState>() {
         r.push().quiet_ends();
     }
-    owner_events::say(app, Note::Morning, &format!("evening:{}:{}", night.since, night.until), by_clock);
+    owner_events::say(app, Note::Morning, &format!("evening:{}:{}", night.since, night.until), by);
 }
 
 /// The night that still goes on. One whose hour has come ends here.
@@ -303,7 +364,7 @@ fn going_on<R: Runtime>(app: &AppHandle<R>, evening: &Evening, now: u64) -> Opti
     if now < night.until {
         return Some(night);
     }
-    end(app, evening, true);
+    end(app, evening, By::Clock);
     changed(app);
     None
 }
@@ -328,7 +389,7 @@ fn tick(app: &AppHandle) {
         battery: if works { coffee::on_battery() } else { None },
     };
     for note in evening.change(|n| n.look(look)).unwrap_or_default() {
-        owner_events::say(app, note, &format!("evening:{}:{now}:{note:?}", night.since), true);
+        owner_events::say(app, note, &format!("evening:{}:{now}:{note:?}", night.since), By::Clock);
     }
 }
 
@@ -518,6 +579,28 @@ mod tests {
         assert!(app.state::<Evening>().night().is_none() && !dir.path().join("evening.json").exists());
         started(app);
         assert_eq!((told().len(), shown()), (1, 1), "once");
+    }
+
+    #[test]
+    fn a_phone_that_ends_it_hears_nothing_of_it_and_the_others_do() {
+        let told_after = |by: By| {
+            let dir = tempfile::tempdir().unwrap();
+            let app = tauri::test::mock_app();
+            let app = app.handle();
+            app.manage(AppCoffee(coffee::Coffee::new(dir.path())));
+            app.manage(inbox::Inbox::new(dir.path().join("inbox.json")));
+            inbox::add(app, inbox::Entry::new("1".into(), "s1".into(), What::Finished, remote::now()), false);
+            app.manage(Evening::silent(dir.path(), remote::now() + HOUR));
+            app.manage(remote::RemoteState::with_a_phone(dir.path()));
+            app.manage(crate::mac_notices::Shown::default());
+            inbox::changed(app);
+            back(app, by);
+            assert!(!is_silent(app));
+            (app.state::<remote::RemoteState>().push().notes(), app.state::<crate::mac_notices::Shown>().0.lock().unwrap().len())
+        };
+        assert_eq!(told_after(By::Phone("phone")), (vec![], 1), "the computer says it all the same");
+        assert_eq!(told_after(By::Phone("another")), (vec![Note::Morning], 1));
+        assert_eq!(told_after(By::Window), (vec![Note::Morning], 1), "Desk is not in front here");
     }
 
     #[test]

@@ -12,6 +12,7 @@ use base64::Engine;
 use desk_lib::accounts::AccountUsage;
 use desk_lib::automations::{Bot, BotSpec};
 use desk_lib::discovery::Project;
+use desk_lib::evening::Act;
 use desk_lib::mcp::{BotPatch, McpEngine, McpHost, NO_SUCH_APPROVAL, OpenSessionRequest, WorkflowSummary};
 use desk_lib::owner_events::What;
 use desk_lib::phone::Action;
@@ -72,6 +73,8 @@ struct DemoBridge {
     queue: Mutex<Option<Vec<serde_json::Value>>>,
     decided: Mutex<std::collections::HashMap<String, (serde_json::Value, String)>>,
     changes: AtomicU32,
+    /// The hour until which it is silent, and whether it works with the lid closed.
+    evening: Mutex<(Option<u32>, bool)>,
     /// When the work that never ends began, Unix ms.
     began: u64,
 }
@@ -169,15 +172,30 @@ impl Bridge for DemoBridge {
     }
 
     /// DEMO_SCREEN=<jpeg>: the picture of the computer's screen.
-    fn phone(&self, action: Action) -> Result<serde_json::Value, String> {
+    fn phone(&self, _node: &str, action: Action) -> Result<serde_json::Value, String> {
         use serde_json::json;
         let ms = now() * 1000;
         Ok(match action {
-            Action::Computer => json!({
-                "name": "Mac Studio", "os": "macos", "locked": false, "battery": { "percent": 82, "charging": true }, "celsius": 54,
-                "awake": true, "seesScreen": true, "controls": true,
-                "network": [{ "mac": "aa:bb:cc:dd:ee:ff", "ip": "192.168.1.5", "broadcast": "192.168.1.255" }],
-            }),
+            // DEMO_BATTERY=64: it works on its battery, with that much left.
+            Action::Computer => {
+                let battery = std::env::var("DEMO_BATTERY").ok().and_then(|p| p.parse::<u8>().ok());
+                let (hour, lid) = *self.evening.lock().unwrap();
+                json!({
+                    "name": "Mac Studio", "os": "macos", "locked": false, "battery": { "percent": battery.unwrap_or(82), "charging": battery.is_none() }, "celsius": 54,
+                    "awake": true, "seesScreen": true, "controls": true,
+                    "network": [{ "mac": "aa:bb:cc:dd:ee:ff", "ip": "192.168.1.5", "broadcast": "192.168.1.255" }],
+                    "evening": { "night": hour.map(|hour| json!({ "since": now() - 60, "until": now() + 8 * 3600, "hour": hour })), "lid": lid, "lidAsks": false },
+                })
+            }
+            Action::Evening { act: Act::Start { hour, lid } } => {
+                let mut evening = self.evening.lock().unwrap();
+                *evening = (Some(hour), lid.unwrap_or(evening.1));
+                json!({})
+            }
+            Action::Evening { act: Act::End } => {
+                self.evening.lock().unwrap().0 = None;
+                json!({})
+            }
             Action::Overview => {
                 let told = [
                     ("Szybsze łączenie telefonu", "Sprawdzam, czemu pierwsze połączenie trwa 3 sekundy.", "desk_2.0", "main", "Opus 5.6 · Wysoki"),

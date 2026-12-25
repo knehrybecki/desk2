@@ -195,6 +195,8 @@ pub enum Action {
     Unlock { password: Secret },
     /// "Always available": the computer does not fall asleep by itself.
     KeepAwake { on: bool },
+    /// "Done for today" (`evening.rs`). `Computer` tells whether it is on.
+    Evening { act: crate::evening::Act },
     /// A picture of the display the pointer is on. `after`: the picture the phone shows.
     Screen { width: u32, #[serde(default)] after: Option<String> },
     Input { events: Vec<Input> },
@@ -257,7 +259,7 @@ impl Action {
             | Self::BotChoices | Self::SaveBot { .. } | Self::DeleteBot { .. } | Self::PauseBot { .. } | Self::BotRun { .. } | Self::BotMemory { .. }
             | Self::SaveBotMemory { .. } | Self::Queue { .. } | Self::Mockups | Self::Mockup { .. } | Self::ChatAccount { .. } | Self::SetChatAccount { .. } => Right::Sessions,
             Self::Answer { .. } | Self::SetPermission { .. } | Self::DecideMockup { .. } => Right::Approvals,
-            Self::Power { .. } | Self::KeepAwake { .. } => Right::Power,
+            Self::Power { .. } | Self::KeepAwake { .. } | Self::Evening { .. } => Right::Power,
             Self::Unlock { .. } => Right::Unlock,
             Self::Screen { .. } | Self::Input { .. } => Right::Screen,
             Self::Clipboard | Self::SetClipboard { .. } | Self::Files { .. } | Self::ReadFile { .. }
@@ -710,6 +712,11 @@ mod tests {
         assert!(!chat.while_locked() && !screen.while_locked() && sleep.while_locked());
         // "Always available" changes a setting of the owner.
         assert!(!Action::KeepAwake { on: true }.while_locked());
+        for act in [json!({ "act": "start", "hour": 7 }), json!({ "act": "end" })] {
+            let evening = serde_json::from_value::<Action>(json!({ "kind": "evening", "act": act })).unwrap();
+            assert!(only(|r| r.power = true).allows(evening.right()) && !only(|r| r.sessions = true).allows(evening.right()));
+            assert!(!evening.while_locked() && !evening.in_window());
+        }
     }
 
     #[test]
@@ -720,6 +727,10 @@ mod tests {
             read(json!({ "kind": "input", "events": [{ "kind": "move", "dx": 1.5, "dy": -2 }, { "kind": "click" }] })),
             Action::Input { events: vec![Input::Move { dx: 1.5, dy: -2. }, Input::Click { right: false, double: false }] }
         );
+        use crate::evening::Act;
+        assert_eq!(read(json!({ "kind": "evening", "act": { "act": "start", "hour": 7 } })), Action::Evening { act: Act::Start { hour: 7, lid: None } });
+        assert_eq!(read(json!({ "kind": "evening", "act": { "act": "start", "hour": 8, "lid": false } })), Action::Evening { act: Act::Start { hour: 8, lid: Some(false) } });
+        assert_eq!(read(json!({ "kind": "evening", "act": { "act": "end" } })), Action::Evening { act: Act::End });
         assert!(serde_json::from_value::<Action>(json!({ "kind": "shell", "command": "ls" })).is_err());
         // The window learns that the words of a message are a bot's report, not an order of the owner.
         let quoted = read(json!({ "kind": "say", "slug": "bot:b1", "text": "x", "quote": true }));

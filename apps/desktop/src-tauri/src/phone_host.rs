@@ -23,7 +23,8 @@ const LINE_BYTES: u64 = 256 * 1024;
 const READ: Duration = Duration::from_secs(4);
 const WRITE: Duration = Duration::from_secs(20);
 
-pub(crate) fn run(app: &AppHandle, action: Action) -> Result<Value, String> {
+/// `node`: the phone that asks.
+pub(crate) fn run(app: &AppHandle, node: &str, action: Action) -> Result<Value, String> {
     if let Action::Say { files, .. } | Action::NewTalk { files, .. } = &action {
         // Only what this phone sent: the message must not point the agent at any other file.
         let sent = uploads();
@@ -115,6 +116,7 @@ pub(crate) fn run(app: &AppHandle, action: Action) -> Result<Value, String> {
             app.state::<AppCoffee>().0.set(if on { coffee::Level::Awake } else { coffee::Level::Off })?;
             done()
         }
+        Action::Evening { act } => crate::evening::from_phone(app, act, node),
         Action::Screen { width, after } => screen::phone_look(app, width, after.as_deref()),
         Action::Input { events } => {
             screen::phone_input(app, &events)?;
@@ -186,6 +188,7 @@ fn computer(app: &AppHandle) -> Value {
         "battery": coffee::battery(),
         "celsius": app.try_state::<Arc<cpu::Monitor>>().and_then(|m| m.celsius()),
         "awake": app.state::<AppCoffee>().0.status().level != coffee::Level::Off,
+        "evening": crate::evening::for_phone(app),
         "seesScreen": permissions.screen_recording,
         "controls": permissions.accessibility,
         "network": network(),

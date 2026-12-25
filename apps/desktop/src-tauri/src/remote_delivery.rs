@@ -912,7 +912,8 @@ impl PushStore {
         });
     }
     /// An alarm goes out always; the counts in the morning only when the owner wants to hear of one of them.
-    pub fn note(&self, id: &str, note: Note, now: u64) -> Result<(), String> {
+    /// `but`: a phone that knows it already.
+    pub fn note(&self, id: &str, note: Note, but: Option<&str>, now: u64) -> Result<(), String> {
         let (open, events) = (self.counts(), self.data.lock().unwrap().preferences.events.clone());
         let what = if note.is_alarm() {
             What::Approval
@@ -923,7 +924,7 @@ impl PushStore {
                 None => return Ok(()),
             }
         };
-        self.add(id, what, Some(note), "", now)
+        self.add(id, what, Some(note), "", but, now)
     }
     /// The words of "Done for today" that still wait for a phone.
     #[cfg(test)]
@@ -932,9 +933,9 @@ impl PushStore {
     }
     /// Queues an event that `told` has written down. During "Done for today" it only stays in the list of the owner.
     pub fn ring(&self, id: &str, what: What, chat: &str, now: u64) -> Result<(), String> {
-        self.add(id, what, None, chat, now)
+        self.add(id, what, None, chat, None, now)
     }
-    fn add(&self, id: &str, what: What, note: Option<Note>, chat: &str, now: u64) -> Result<(), String> {
+    fn add(&self, id: &str, what: What, note: Option<Note>, chat: &str, but: Option<&str>, now: u64) -> Result<(), String> {
         let kind = what.category();
         self.edit(|d| {
             let alarm = note.is_some_and(Note::is_alarm);
@@ -944,7 +945,7 @@ impl PushStore {
             let mut targets: Vec<_> = d
                 .devices
                 .iter()
-                .filter(|(_, v)| v.enabled && v.reachable(&d.server))
+                .filter(|(k, v)| v.enabled && v.reachable(&d.server) && Some(k.as_str()) != but)
                 .map(|(k, _)| k.clone())
                 .collect();
             if matches!(what, What::Approval | What::Question) {
@@ -1534,7 +1535,7 @@ mod tests {
         assert!(take(&s, &ask(true, &[]), 11).is_empty());
         // The end of the silence, by the clock or by the owner.
         s.quiet_ends();
-        s.note("morning", Note::Morning, 100).unwrap();
+        s.note("morning", Note::Morning, None, 100).unwrap();
         assert_eq!(s.dispatch(&paired, 100, 600, &sender).unwrap().accepted, 2);
         let text = "Sprawy, które czekają na Ciebie: 2. Skończone prace: 5. Otwórz Desk.";
         let alerts = sender.alerts.borrow().clone();
@@ -1553,7 +1554,7 @@ mod tests {
         let nothing = Preferences { events: vec![], quiet: true, quiet_start: 0, quiet_end: 0 };
         s.settings(SettingsInput { server: s.view().server, token: None, preferences: nothing }).unwrap();
         silence.until(100);
-        s.note("halted", Note::Halted, 10).unwrap();
+        s.note("halted", Note::Halted, None, 10).unwrap();
         s.open(0, 0);
         let sender = Fake::default();
         assert_eq!(s.dispatch(&paired, 11, 180, &sender).unwrap().accepted, 2);
@@ -1563,7 +1564,7 @@ mod tests {
         // One that has not arrived by the morning is old news.
         s.quiet_ends();
         assert!(take(&s, &ask(true, &[]), 101).is_empty());
-        s.note("morning", Note::Morning, 101).unwrap();
+        s.note("morning", Note::Morning, None, 101).unwrap();
         assert!(s.data.lock().unwrap().pending.is_empty(), "nothing has come, or the owner wants to hear of none of it");
     }
     #[test]
@@ -1576,7 +1577,7 @@ mod tests {
         let night = Preferences { events: vec![EventKind::Finished], quiet: true, quiet_start: 1320, quiet_end: 480 };
         s.settings(SettingsInput { server: s.view().server, token: None, preferences: night }).unwrap();
         s.open(2, 1);
-        s.note("morning", Note::Morning, 10).unwrap();
+        s.note("morning", Note::Morning, None, 10).unwrap();
         let sender = Fake::default();
         assert_eq!(s.dispatch(&paired, 11, 420, &sender).unwrap().accepted, 0, "the phones are quiet until 8:00");
         assert_eq!(s.dispatch(&paired, 12, 480, &sender).unwrap().accepted, 2);
@@ -1588,7 +1589,7 @@ mod tests {
         let path = dir.path().join("push.json");
         let s = PushStore::new(path.clone());
         take(&s, &ask(true, &[]), 1);
-        s.note("battery", Note::Battery, 2).unwrap();
+        s.note("battery", Note::Battery, None, 2).unwrap();
         assert_eq!(take(&PushStore::new(path.clone()), &ask(true, &[]), 3)[0].kind, "desk-alarm");
         let text = std::fs::read_to_string(&path).unwrap();
         std::fs::write(&path, text.replace(r#""note":"battery""#, r#""note":"fromTheFuture""#)).unwrap();

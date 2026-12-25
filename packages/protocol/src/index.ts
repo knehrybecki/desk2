@@ -1497,6 +1497,8 @@ export type PhoneAction =
   /** Only on the lock screen of macOS; the password is not kept anywhere. */
   | { kind: "unlock"; password: string }
   | { kind: "keepAwake"; on: boolean }
+  /** "Done for today". Answers `PhoneEvening`. An older Desk does not know it, and `computer` has no `evening` then. */
+  | { kind: "evening"; act: PhoneEveningAct }
   | { kind: "screen"; width: number; after?: string | null }
   | { kind: "input"; events: PhoneInput[] }
   | { kind: "clipboard" }
@@ -1507,6 +1509,19 @@ export type PhoneAction =
   | { kind: "upload"; id: string; name: string; offset: number; data: string }
   /** The owner's list, after `act` when there is one. Answers `PhoneInbox`. */
   | { kind: "inbox"; act?: NoticeAct };
+
+/** `lid`: only when the person has changed it. */
+export type PhoneEveningAct = { act: "start"; hour: number; lid?: boolean } | { act: "end" };
+
+/** The silence of "Done for today", as a phone gets it. It names no session. */
+export interface PhoneEvening {
+  /** In seconds; `hour` is what the clock of the computer shows then. */
+  night: { since: number; until: number; hour: number } | null;
+  /** Work goes on also with the lid closed. */
+  lid: boolean;
+  /** The computer would ask for a password first, so it can be switched on only there. */
+  lidAsks: boolean;
+}
 
 export interface PhoneComputer {
   name: string;
@@ -1519,6 +1534,8 @@ export interface PhoneComputer {
   celsius: number | null;
   /** "Always available" is on. */
   awake: boolean;
+  /** "Done for today". Missing in an older Desk. */
+  evening?: PhoneEvening;
   seesScreen: boolean;
   controls: boolean;
   /** Where a wake-up packet goes. */
@@ -2597,6 +2614,7 @@ export interface TranscriptionAnswer {
 }
 
 export * from "./avatar";
+export * from "./evening";
 export * from "./report";
 export interface AutomationChannels {
   smtp: { host: string; port: number; username: string; from: string; tls: "implicit" | "startTls" } | null;
