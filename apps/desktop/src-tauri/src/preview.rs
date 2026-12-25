@@ -383,6 +383,8 @@ pub fn open(app: &AppHandle, link: &str) -> Result<String, String> {
     let signal = app.clone();
     let builder = WebviewBuilder::new(LABEL, WebviewUrl::External(url.clone()))
         .initialization_script(LOGIN_SCRIPT)
+        // Files dropped here belong to the page, as in the browser.
+        .disable_drag_drop_handler()
         .on_navigation(move |u| {
             if u.scheme() == SIGNAL {
                 let _ = signal.emit_to("main", "preview-login", true);

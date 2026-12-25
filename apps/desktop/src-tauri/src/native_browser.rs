@@ -452,6 +452,8 @@ fn open_tab(app: &AppHandle, new: NewTab, url: Url, from_page: Option<FromPage>)
     let mut builder = WebviewBuilder::new(&label, WebviewUrl::External(first))
         .data_store_identifier(store_id_for_session(&session))
         .zoom_hotkeys_enabled(true)
+        // Tauri keeps dropped files for the app by default, and the page never hears of them.
+        .disable_drag_drop_handler()
         // Frames ask here too (ads, consent windows), so the address of the tab is not taken from it.
         .on_navigation(move |u| {
             if is_allowed_in_webview(u) {
