@@ -107,11 +107,59 @@
     const style = getComputedStyle(el);
     return style.visibility === "visible" && style.opacity !== "0";
   };
-  /** A styled checkbox is often invisible: its label is what the person sees and clicks. */
+  const TOGGLE_KIND = /^(checkbox|radio|switch|menuitemcheckbox|menuitemradio)$/;
+  const isToggle = (kind) => TOGGLE_KIND.test(kind);
+  const TOGGLE_SEL = 'input[type="checkbox"],input[type="radio"],[role="checkbox"],[role="radio"],[role="switch"],[role="menuitemcheckbox"],[role="menuitemradio"],[aria-checked]';
+  const ICON_CLASS = /\b(material-icons|material-symbols|google-material-icons|mat-icon)\b/i;
+  const isIcon = (el) =>
+    el.getAttribute("aria-hidden") === "true" ||
+    /^(MAT-ICON|MATERIAL-ICON|GMAT-ICON|M-ICON)$/i.test(el.tagName) ||
+    (typeof el.className === "string" && ICON_CLASS.test(el.className));
+  const isNestedControl = (el) =>
+    /^(SELECT|TEXTAREA|BUTTON|INPUT)$/.test(el.tagName) ||
+    /^(button|link|tooltip|menu|dialog)$/.test(roleOf(el)) ||
+    (el.tagName === "A" && el.hasAttribute("href"));
+  const isHiddenStyle = (el) => {
+    const style = getComputedStyle(el);
+    return style.display === "none" || style.visibility === "hidden";
+  };
+  const hasToggleInside = (el) =>
+    Boolean(el.querySelector(TOGGLE_SEL) || el.shadowRoot?.querySelector(TOGGLE_SEL));
+  const singleToggleHost = (el, maxDepth = 4, avoidNested = false) => {
+    const STOP = /^(HTML|BODY|MAIN|FORM|TABLE|TBODY|THEAD|TFOOT|UL|OL|SECTION|DIALOG|ARTICLE|NAV)$/;
+    let cur = parentOf(el);
+    for (let depth = 0; cur && depth < maxDepth; depth++, cur = parentOf(cur)) {
+      if (STOP.test(cur.tagName)) break;
+      const count = cur.querySelectorAll(TOGGLE_SEL).length + (cur.shadowRoot?.querySelectorAll(TOGGLE_SEL).length ?? 0);
+      if (count > 1) break;
+      const r = cur.getBoundingClientRect();
+      if (!visible(cur) || r.width <= 1 || r.height <= 1) continue;
+      if (avoidNested && cur.querySelector("button,a[href],[role='button'],[role='link']")) continue;
+      return cur;
+    }
+    return null;
+  };
+  /** A styled checkbox is often invisible: its visual box, label, or row is what the person sees and clicks. */
   const faceOf = (el) => {
     const r = el.getBoundingClientRect();
     if (visible(el) && r.width > 1 && r.height > 1) return el;
-    return el.labels ? ([...el.labels].find(visible) ?? null) : null;
+    const toggle = isToggle(kindOf(el));
+    if (toggle) {
+      const compact = singleToggleHost(el, 2, true);
+      if (compact) return compact;
+    }
+    const label = el.labels ? ([...el.labels].find(visible) ?? null) : null;
+    if (label) return label;
+    if (toggle) {
+      const root = el.getRootNode();
+      const by = (el.getAttribute("aria-labelledby") ?? "").split(/\s+/).filter(Boolean);
+      for (const id of by) {
+        const target = root.getElementById?.(id);
+        if (target && visible(target)) return target;
+      }
+      return singleToggleHost(el, 4, false);
+    }
+    return null;
   };
   /** Something else lies on top of the element, for example a cookie banner. */
   const coverOf = (el, rect) => {
@@ -146,42 +194,80 @@
       case "LABEL": case "HTML": case "BODY": case "MAIN": return "";
     }
     if (ROLES.has(role)) return role;
+    if (el.hasAttribute("aria-checked")) return "checkbox";
     if (el.isContentEditable && !parentOf(el)?.isContentEditable) return "text field";
     const pointer = () => getComputedStyle(el).cursor === "pointer" && getComputedStyle(parentOf(el) ?? el).cursor !== "pointer";
     if (!el.hasAttribute("onclick") && !(el.hasAttribute("tabindex") && el.tabIndex >= 0) && !pointer()) return "";
+    // A wrapper around a real checkbox/radio/switch is not a separate clickable control.
+    if (hasToggleInside(el)) return "";
     // A whole section that reacts to clicks is content, not one button.
     return (el.textContent ?? "").length > 300 || el.querySelectorAll("a[href],button,input,select,textarea,h1,h2,h3").length > 3 ? "" : "clickable";
   };
   const textOf = (el) => el.innerText ?? el.textContent ?? "";
-  /** The words of a label without the choices or the text of the field inside it. */
-  const labelText = (label) => {
+  /** The words of a label or control without nested controls, hidden text, or icon-font ligatures. */
+  const labelText = (root) => {
     let out = "";
     const add = (node) => {
-      for (const child of node.childNodes) {
+      for (const child of kids(node)) {
         if (child.nodeType === 3) out += child.data;
-        else if (child.nodeType === 1 && !/^(SELECT|TEXTAREA|BUTTON|STYLE|SCRIPT)$/.test(child.tagName)) add(child);
+        else if (child.nodeType === 1) {
+          if (SKIP.has(child.tagName) || isIcon(child) || isNestedControl(child) || isHiddenStyle(child)) continue;
+          const style = getComputedStyle(child);
+          add(child);
+          if (!/^(inline|contents)/.test(style.display)) out += " ";
+        }
       }
     };
-    add(label);
+    add(root);
     return out;
+  };
+  const toggleRowText = (el) => {
+    let cur = singleToggleHost(el, 4, false);
+    for (let i = 0; i < 3 && cur; i++) {
+      const text = clean(labelText(cur));
+      if (text) return text;
+      const next = singleToggleHost(cur, 1, false);
+      if (!next || next === cur) break;
+      cur = next;
+    }
+    return "";
   };
   const nameOf = (el) => {
     const root = el.getRootNode();
     const by = (el.getAttribute("aria-labelledby") ?? "").split(/\s+/).filter(Boolean);
-    const named = clean(by.map((id) => root.getElementById?.(id)?.textContent ?? "").join(" ")) || clean(el.getAttribute("aria-label"));
+    const named = clean(by.map((id) => {
+      const target = root.getElementById?.(id);
+      return target ? labelText(target) : "";
+    }).join(" ")) || clean(el.getAttribute("aria-label"));
     if (named) return named;
     if (el.matches("input,select,textarea")) {
       const label = clean([...(el.labels ?? [])].map(labelText).join(" "));
       if (label) return label;
+      if (isToggle(kindOf(el))) {
+        const row = toggleRowText(el);
+        if (row) return row;
+      }
       if (/^(button|submit|reset)$/.test(el.type)) return clean(el.value) || el.type;
       return clean(el.getAttribute("placeholder") || el.title || el.alt || el.name);
     }
     if (el.tagName === "IMG") return clean(el.alt || el.title);
-    const text = clean(textOf(el));
-    if (text) return text;
+    const cleanOwn = clean(labelText(el));
+    if (cleanOwn) return cleanOwn;
+    if (isToggle(kindOf(el))) {
+      const row = toggleRowText(el);
+      if (row) return row;
+    }
     const inner = el.querySelector("img[alt]:not([alt='']),[aria-label],svg title,[title]");
     const hidden = inner && (inner.getAttribute("alt") || inner.getAttribute("aria-label") || inner.getAttribute("title") || inner.textContent);
-    return clean(el.title || hidden || el.getAttribute("placeholder") || el.getAttribute("data-placeholder"));
+    return clean(el.title || hidden || el.getAttribute("placeholder") || el.getAttribute("data-placeholder") || textOf(el));
+  };
+  const toggleState = (el) => {
+    if (el.tagName === "INPUT" && /^(checkbox|radio)$/.test(el.type)) return el.checked ? "checked" : "not checked";
+    const aria = el.getAttribute("aria-checked");
+    if (aria === "true") return "checked";
+    if (aria === "false") return "not checked";
+    if (aria === "mixed") return "mixed";
+    return null;
   };
   const focused = () => {
     let el = document.activeElement;
@@ -270,7 +356,7 @@
       const rect = shifted(node.ownerDocument, range.getBoundingClientRect());
       if (rect.right - rect.left < 1 || (screen && !onScreen(rect))) return;
       const el = node.parentElement ?? node.getRootNode().host;
-      if (!el || getComputedStyle(el).visibility !== "visible" || el.closest("label")?.control) return;
+      if (!el || getComputedStyle(el).visibility !== "visible" || el.closest("label")?.control || isIcon(el)) return;
       words += node.data;
       owner ??= el;
       place ??= rect;
@@ -284,7 +370,13 @@
         }
         if (child.nodeType !== 1 || SKIP.has(child.tagName)) continue;
         const style = getComputedStyle(child);
-        if (style.display === "none" || child.closest("details:not([open]) > :not(summary)")) continue;
+        const hiddenToggle =
+          style.display === "none" &&
+          child.tagName === "INPUT" &&
+          /^(checkbox|radio)$/.test(child.type) &&
+          !child.closest("[hidden]") &&
+          faceOf(child);
+        if ((style.display === "none" && !hiddenToggle) || child.closest("details:not([open]) > :not(summary)")) continue;
         const block = !/^(inline|contents)/.test(style.display);
         if (block && !bare) flush();
         let kind = kindOf(child);
@@ -498,8 +590,18 @@
     return asked;
   };
 
+  const isInsideNestedControl = (node, limit, targetEl) => {
+    for (let n = node; n && n !== limit && n !== targetEl; n = parentOf(n)) {
+      if (isNestedControl(n)) return true;
+    }
+    return false;
+  };
+
   const click = () => {
     const el = usable(target());
+    const kind = kindOf(el);
+    const toggle = isToggle(kind);
+    const beforeState = toggle ? toggleState(el) : null;
     const said = describe(el);
     if (el.tagName === "SELECT") fail(`${said}: use the action select with value.`);
     if (el.tagName === "INPUT" && el.type === "file") fail(`${said}: only the person can choose a file. Ask them to do it in the browser beside the chat.`);
@@ -511,9 +613,27 @@
     bring(face);
     const rect = box(face);
     const cover = coverOf(face, rect);
-    const hit = cover ? null : elementAt(...middle(rect));
-    const spot = hit && within(face, hit) ? hit : face;
-    const own = face.getBoundingClientRect();
+    const elRect = el.getBoundingClientRect();
+    let spot;
+    let own;
+    if (toggle && el.tagName === "INPUT" && /^(checkbox|radio)$/.test(el.type) && elRect.width > 1 && elRect.height > 1) {
+      // Hit the actual input box directly instead of the middle of a wide row or label.
+      spot = el;
+      own = elRect;
+    } else {
+      const hit = cover ? null : elementAt(...middle(rect));
+      if (hit && within(face, hit) && !isInsideNestedControl(hit, face, el)) {
+        spot = hit;
+      } else if (hit && isInsideNestedControl(hit, face, el)) {
+        // Middle of the row landed on an inner button/link (e.g. a help icon): click near the leading edge or on el itself.
+        const edge = elementAt(rect.left + Math.min(12, Math.max(2, (rect.right - rect.left) / 4)), (rect.top + rect.bottom) / 2);
+        spot = edge && within(face, edge) && !isInsideNestedControl(edge, face, el) ? edge : el;
+      } else {
+        spot = face;
+      }
+      own = spot.getBoundingClientRect();
+      if (own.width <= 1 || own.height <= 1) own = face.getBoundingClientRect();
+    }
     const mouse = { clientX: own.left + own.width / 2, clientY: own.top + own.height / 2, button: 0, detail: 1 };
     const pointer = { ...mouse, pointerId: 1, isPrimary: true, pointerType: "mouse" };
     fire(spot, "PointerEvent", "pointerover", pointer);
@@ -521,7 +641,7 @@
     fire(spot, "PointerEvent", "pointermove", pointer);
     fire(spot, "MouseEvent", "mousemove", mouse);
     fire(spot, "PointerEvent", "pointerdown", { ...pointer, buttons: 1 });
-    if (fire(spot, "MouseEvent", "mousedown", { ...mouse, buttons: 1 })) focus(spot);
+    if (fire(spot, "MouseEvent", "mousedown", { ...mouse, buttons: 1 })) focus(toggle ? el : spot);
     fire(spot, "PointerEvent", "pointerup", pointer);
     fire(spot, "MouseEvent", "mouseup", mouse);
     const beforeClick = focused();
@@ -533,18 +653,33 @@
     clickDoc.addEventListener("blur", onClickBlur, true);
     clickDoc.addEventListener("focus", onClickFocus, true);
     let askedFile = false;
+    let clickAllowed = true;
     try {
-      askedFile = withoutFileWindow(() => fire(spot, "MouseEvent", "click", mouse));
+      askedFile = withoutFileWindow(() => {
+        clickAllowed = fire(spot, "MouseEvent", "click", mouse);
+      });
     } finally {
       clickDoc.removeEventListener("blur", onClickBlur, true);
       clickDoc.removeEventListener("focus", onClickFocus, true);
+    }
+    if (!askedFile && toggle && beforeState !== null && toggleState(el) === beforeState && clickAllowed && spot !== el) {
+      askedFile = withoutFileWindow(() => el.click());
     }
     syncFocus(beforeClick, focused(), clickBlurred, clickFocused);
     if (askedFile) {
       return `Clicked ${said}. It asks for a file, and only the person can choose one: ask them to do it in the browser beside the chat.`;
     }
-    const now = /checkbox|radio|switch/.test(kindOf(el)) ? ` Now ${stateOf(el, kindOf(el)).split(",")[0]}.` : "";
-    return `Clicked ${said}.${now}${cover ? ` It was under ${describe(cover)}, so a person could not click it now.` : ""}`;
+    const coverNote = cover ? ` It was under ${describe(cover)}, so a person could not click it now.` : "";
+    if (toggle) {
+      const afterState = toggleState(el);
+      if (afterState !== null) {
+        if (beforeState !== null && afterState === beforeState) {
+          return `Clicked ${said}, but its state did not change (still ${afterState}).${coverNote}`;
+        }
+        return `Clicked ${said}. Now ${afterState}.${coverNote}`;
+      }
+    }
+    return `Clicked ${said}.${coverNote}`;
   };
 
   const assign = (el, value) => {
@@ -617,14 +752,21 @@
       enter(el);
       return "Pressed Enter.";
     }
-    const init = { key: key === "Space" ? " " : key, code: key.length === 1 ? "" : key };
-    if (fire(el, "KeyboardEvent", "keydown", init)) {
+    const isSpace = key === "Space" || key === " ";
+    const init = isSpace
+      ? { key: " ", code: "Space", keyCode: 32, which: 32 }
+      : { key, code: key.length === 1 ? "" : key };
+    const kind = kindOf(el);
+    const toggle = isToggle(kind);
+    const beforeState = toggle ? toggleState(el) : null;
+    const go = fire(el, "KeyboardEvent", "keydown", init);
+    if (go) {
       const page = Math.round(innerHeight * 0.85);
       if (key === "Escape") [...document.querySelectorAll("dialog[open]")].pop()?.close();
       else if (key === "Tab") {
         const stops = outline(false)
           .controls.map((i) => i.el)
-          .filter((stop) => stop.tabIndex >= 0)
+          .filter((stop) => stop.tabIndex >= 0 && !stop.disabled && stop.getAttribute("aria-disabled") !== "true" && getComputedStyle(stop).display !== "none")
           .sort((a, b) => (a.compareDocumentPosition(b) & 4 ? -1 : 1));
         const next = stops[stops.indexOf(el) + 1] ?? stops[0];
         if (next) focusEl(next);
@@ -632,10 +774,23 @@
       else if (key === "Home" || key === "End") {
         if (!/^(INPUT|TEXTAREA)$/.test(el.tagName)) scrollTo({ top: key === "End" ? document.scrollingElement.scrollHeight : 0, behavior: "instant" });
       } else if (key === "Backspace" || key === "Delete") doc.execCommand(key === "Delete" ? "forwardDelete" : "delete");
-      else if (key === "Space" && /^(BUTTON|INPUT)$/.test(el.tagName) && /button|submit|checkbox|radio/.test(el.type)) el.click();
-      else if (init.key.length === 1) doc.execCommand("insertText", false, init.key);
+      else if (isSpace && ((el.tagName === "BUTTON") || (el.tagName === "INPUT" && /button|submit/.test(el.type)))) el.click();
+      else if (isSpace && toggle) {
+        // Handled after keyup if the element did not toggle itself on keydown/keyup.
+      } else if (init.key.length === 1) doc.execCommand("insertText", false, init.key);
     }
     fire(el, "KeyboardEvent", "keyup", init);
+    if (isSpace && toggle && go && el.isConnected && beforeState !== null && toggleState(el) === beforeState) {
+      el.click();
+    }
+    if (isSpace && toggle) {
+      const afterState = toggleState(el);
+      if (afterState !== null) {
+        return afterState === beforeState
+          ? `Pressed Space, but ${describe(el)} did not change (still ${afterState}).`
+          : `Pressed Space. ${describe(el)} is now ${afterState}.`;
+      }
+    }
     return `Pressed ${key}.`;
   };
 

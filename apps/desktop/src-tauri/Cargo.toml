@@ -25,6 +25,10 @@ harness = false
 name = "browser_focus"
 harness = false
 
+[[test]]
+name = "browser_checkbox"
+harness = false
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
