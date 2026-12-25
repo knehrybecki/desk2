@@ -295,8 +295,7 @@ function ShellInner() {
     async (o: { name: string; agent: string; git: boolean; auto: boolean }) => {
       if (locked) return;
       try {
-        const parent = layout?.projectsDir ?? "";
-        const created = await api.createProject(parent, o.name, o.git);
+        const created = await api.createProject(desk.projectsDir, o.name, o.git);
         if (o.auto) {
           await desk.updateLayout({ autostart: [...new Set([...(layout?.autostart ?? []), created])] });
         }
@@ -316,7 +315,7 @@ function ShellInner() {
       if (locked) return;
       try {
         const name = repo.split("/").pop() ?? repo;
-        const cloned = await api.cloneProject(layout?.projectsDir ?? "", name, repo);
+        const cloned = await api.cloneProject(desk.projectsDir, name, repo);
         setNewProjectOpen(false);
         await desk.openProjectSession(cloned, agent);
         go("sesje");
@@ -324,7 +323,7 @@ function ShellInner() {
         toast(t("toast.failed", { e: String(e) }));
       }
     },
-    [desk, go, layout, locked, setNewProjectOpen, t, toast],
+    [desk, go, locked, setNewProjectOpen, t, toast],
   );
 
   const openNew = useCallback(
@@ -689,7 +688,7 @@ function ShellInner() {
         <NewProjectDialog
           initialName={newProjectName}
           agents={onboardingAgentOptions(desk.agents, onboarding.data?.state.agent)}
-          projectsDir={layout?.projectsDir ?? "~/Documents/projects"}
+          projectsDir={desk.projectsDir}
           onClose={closeAll}
           onCreate={(o) => void createProject(o)}
           onClone={(repo, agent) => void cloneProject(repo, agent)}

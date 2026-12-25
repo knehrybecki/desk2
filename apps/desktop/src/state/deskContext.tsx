@@ -12,6 +12,7 @@ import { keepSince } from "@/lib/workSince";
 import { themeById } from "@/lib/themes";
 import { applyPrefs, hasStored, setPrefs } from "@/state/prefs";
 import { useClosingSlugs } from "@/state/closingSlugs";
+import { projectsFolder } from "@/state/projectsFolder";
 import { createAutostartScheduler } from "@/state/autostart";
 import { autostartKeys, resumeAll } from "@/state/restore";
 import {
@@ -65,6 +66,8 @@ interface DeskContextValue {
   version: string;
   isDev: boolean;
   supportDir: string;
+  /** Where new projects go. */
+  projectsDir: string;
   tmuxSocket: string;
   layout: Layout | null;
   projects: Project[];
@@ -722,6 +725,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
   const version = bootstrap?.version ?? "";
   const isDev = bootstrap?.isDev ?? false;
   const supportDir = bootstrap?.supportDir ?? "";
+  const projectsDir = projectsFolder(bootstrap);
   const tmuxSocket = bootstrap?.tmuxSocket ?? "desk";
   const layout = bootstrap?.layout ?? null;
 
@@ -732,6 +736,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
       version,
       isDev,
       supportDir,
+      projectsDir,
       tmuxSocket,
       layout,
       projects,
@@ -776,7 +781,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
       updateLayout,
     }),
     [
-      home, ownerFirstName, version, isDev, supportDir, tmuxSocket, layout,
+      home, ownerFirstName, version, isDev, supportDir, projectsDir, tmuxSocket, layout,
       projects, sessions, hiddenSessions, states, agents, accounts,
       accountSwitchSlug, switchAccount, moveAccount, branches, dirtyCounts, activeSlug,
       paletteOpen, runOpen, newProjectOpen, newProjectName, sessionPreviewRequested,
