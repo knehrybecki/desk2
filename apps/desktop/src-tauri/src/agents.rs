@@ -299,6 +299,16 @@ pub fn launch_api_script(id: &str, command: &str, hooks_settings: &Path, mcp_con
     script.strip_suffix(&suffix).unwrap_or(&script).to_owned()
 }
 
+/// The script of a terminal without an agent.
+fn plain_shell() -> String {
+    format!("exec {} -li", shell_quote(&crate::env::user_shell()))
+}
+
+/// Whether this launch script does nothing but start the person's shell.
+pub(crate) fn is_plain_shell(script: &str) -> bool {
+    script == plain_shell()
+}
+
 /// An install step: `installer`'s (POSIX sh, PowerShell) commands, or None.
 type Install = Option<(&'static str, &'static str)>;
 
@@ -330,7 +340,7 @@ fn script(
             claude_args(command)
         )
     } else if command.trim().is_empty() {
-        return format!("exec {shell} -li");
+        return plain_shell();
     } else {
         resolve_command(command, which)
     };
