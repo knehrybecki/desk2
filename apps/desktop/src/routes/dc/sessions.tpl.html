@@ -68,6 +68,11 @@
 <span class="se-branch" aria-hidden="true">↳</span><span class="grow">{{entry.queue.text}} <span class="muted">{{entry.queue.reason}}</span></span><span class="se-meta mono">{{entry.queue.time}}</span>
 </button>
 </sc-if>
+<sc-if value="{{entry.hasBackground}}" hint-placeholder-val="{{false}}">
+<button type="button" class="se-helper row pp-queue" data-depth="{{entry.helperDepth}}" data-status="{{entry.bg.status}}" title="{{entry.bg.tip}}" onClick="{{entry.bg.toggle}}" aria-haspopup="dialog">
+<span class="se-branch" aria-hidden="true">↳</span><span class="grow cut">{{entry.bg.text}} <span class="muted">{{entry.bg.names}}</span></span><span class="se-meta mono">{{entry.bg.time}}</span>
+</button>
+</sc-if>
 <sc-if value="{{entry.hasCloudHint}}" hint-placeholder-val="{{false}}">
 <button type="button" class="se-helper row pp-queue" data-depth="{{entry.helperDepth}}" onClick="{{entry.pick}}">
 <span class="se-branch" aria-hidden="true">↳</span><span class="grow">{{entry.cloudHint}}</span>
@@ -212,6 +217,9 @@
 <button type="button" class="badge ch-badge" title="Pracuje w chmurze, nie na tym Macu" aria-expanded="{{frame.cloudWhyOpen}}" onClick="{{frame.toggleCloudWhy}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>chmura</button>
 </sc-if>
 <span class="{{frame.badge}}"><span class="{{frame.dot}}"></span>{{frame.stateText}}</span>
+<sc-if value="{{frame.hasBackground}}" hint-placeholder-val="{{false}}">
+<button type="button" class="badge bt-chip" data-alert="{{frame.bg.alert}}" onClick="{{frame.bg.toggle}}" aria-haspopup="dialog" aria-expanded="{{frame.bg.open}}" title="{{frame.bg.tip}}" aria-label="{{frame.bg.label}}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 7 5 5-5 5M12 19h7"/></svg>{{frame.bg.text}}</button>
+</sc-if>
 <sc-if value="{{frame.paneWorking}}" hint-placeholder-val="{{false}}"><span class="se-tick thinking">{{frame.paneTimer}}</span></sc-if>
 <div class="row se-controls">
 <sc-if value="{{grid}}" hint-placeholder-val="{{true}}">
@@ -265,6 +273,9 @@
 </sc-if>
 </sc-for>
 </div>
+<sc-if value="{{pane.hasBackground}}" hint-placeholder-val="{{false}}">
+<button type="button" class="badge bt-chip" data-alert="{{pane.bg.alert}}" onClick="{{pane.bg.toggle}}" aria-haspopup="dialog" aria-expanded="{{pane.bg.open}}" title="{{pane.bg.tip}}" aria-label="{{pane.bg.label}}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 7 5 5-5 5M12 19h7"/></svg>{{pane.bg.text}}</button>
+</sc-if>
 <sc-if value="{{pane.showAccount}}" hint-placeholder-val="{{false}}"><button type="button" class="se-tool cut" onClick="{{pane.switchAccount}}" title="{{pane.accountTitle}}" aria-label="{{pane.accountTitle}} · {{pane.accountName}}">{{pane.accountName}}</button></sc-if>
 <sc-if value="{{pane.working}}" hint-placeholder-val="{{true}}"><span class="se-tick thinking">{{pane.timer}}</span></sc-if>
 </div>

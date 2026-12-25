@@ -16,6 +16,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - The agent has three tries for a branch. Then the matter waits for you on Start, with the changes that did not help. Tests that pass, or your own message in the session, begin the count again. Review shows the state, for example "The agent is fixing the failed tests, try 2 of 3", and stops it for the branch.
   - Desk waits while the session works or asks, while the limit of the account is used up and while Desk is locked. A test that fails on the target branch too goes to you and not to the agent, and so does a change that was not made on this computer. A cancelled run, or one GitHub had no machine for, starts once more and costs no try.
   - Desk merges and pushes nothing by itself and does not change the permissions of the session. After "Done for today" the agent goes on, and what needs you waits for the morning. Needs `gh` that is signed in; without it, or without a network, nothing happens and no error is shown.
+- Desk shows what an agent left working in the background, for now in chats with Claude: previews, tests, watches and helpers. "In background: 3" is in the header of the session, under the session in the tree and, for all sessions together, in the status bar. The list has the name and the command, how long it works, its last lines and how it ended.
+  - "Stop" ends one of them and "Stop all" asks first. The row says when it is being stopped, when that did not work and when it ended by itself. The agent stays on, hears with your next message what you stopped, and is told not to start it again without asking.
+  - Desk does not guess. After the agent or Desk was closed, for a session in a terminal and for other agents it says "In background: ?" and never that nothing works.
+  - The last lines are only on the screen and are never saved. An agent with something in the background is no longer put to sleep after ten minutes.
 
 ## [2.0.13] - 2026-12-25
 

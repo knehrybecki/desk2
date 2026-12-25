@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-background-busy"
+description = "Enables the background_busy command without any pre-configured scope."
+commands.allow = ["background_busy"]
+
+[[permission]]
+identifier = "deny-background-busy"
+description = "Denies the background_busy command without any pre-configured scope."
+commands.deny = ["background_busy"]

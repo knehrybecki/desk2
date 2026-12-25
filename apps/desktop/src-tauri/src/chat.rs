@@ -2,6 +2,7 @@
 //! payloads to the main webview. Stream JSON and RPC clients keep stdin open
 //! for the conversation. Only the legacy exec fallback consumes it to EOF.
 
+pub mod background;
 pub(crate) mod catalog;
 pub(crate) mod changes;
 pub(crate) mod control;
@@ -964,6 +965,7 @@ impl Writer {
 
 struct Process {
     desk_mcp: Option<crate::mcp::ChatProcessSession>,
+    _background: Option<background::Run>,
     child: Child,
     input: Option<Writer>,
     images: Vec<tempfile::NamedTempFile>,
@@ -1031,6 +1033,7 @@ struct Chat {
     asked: HashMap<String, mpsc::SyncSender<serde_json::Value>>,
     /// Messages given to the working agent that it has not read yet, by the id Claude repeats when it reads one.
     given: HashMap<String, (String, Vec<PathBuf>)>,
+    background: background::Own,
     /// Dropped with the chat, after its process.
     _isolated_dir: Option<tempfile::TempDir>,
 }
@@ -1131,6 +1134,7 @@ impl Chat {
         let stderr = child.stderr.take().unwrap();
         let mut process = Process {
             desk_mcp: None,
+            _background: (self.config.agent == Agent::Claude && !self.headless).then(|| self.background.run()),
             child,
             input: None,
             images: vec![],
@@ -1164,6 +1168,9 @@ impl Chat {
     fn receive(&mut self, line: &str) -> Result<Option<String>, String> {
         if self.answered(line) {
             return Ok(None);
+        }
+        if self.config.agent == Agent::Claude && !self.headless {
+            self.background.see(line);
         }
         let taken = self.taken(line);
         // Claude also answers without a message, when a command or an agent in the background is done.
@@ -1244,6 +1251,7 @@ impl Chat {
             return None;
         }
         let (id, (text, attachments)) = self.given.remove_entry(v["uuid"].as_str()?)?;
+        self.background.read(&id);
         Some(ChatEvent::MessageTaken { id, text, attachments })
     }
 
@@ -1291,7 +1299,7 @@ impl Chat {
         attachments: Vec<Attachment>,
         turn_id: Option<u64>,
     ) -> Result<(), String> {
-        let (input, generation, prompt, close_after) = {
+        let (input, generation, prompt, close_after, told) = {
             let mut chat = shared.lock().unwrap();
             if chat.closed {
                 return Err("Chat closed".into());
@@ -1304,6 +1312,7 @@ impl Chat {
             {
                 return Err("Turn expired before sending".into());
             }
+            let (text, stopped) = chat.background.note(text);
             let (prompt, images) = chat.config.prompt(text, attachments)?;
             chat.turn_serial += 1;
             chat.interrupting = false;
@@ -1342,9 +1351,10 @@ impl Chat {
             if process.rpc.as_ref().is_some_and(rpc::Client::starting) {
                 watchdog(shared, chat.turn_serial, false);
             }
-            (input.unwrap(), chat.generation, prompt, close_after)
+            let told = chat.background.told();
+            (input.unwrap(), chat.generation, prompt, close_after, move || told(&stopped))
         };
-        write_line(shared, input, generation, prompt, close_after)
+        write_line(shared, input, generation, prompt, close_after).map(|()| told())
     }
 
     fn interrupt(shared: &Shared) -> Result<(), String> {
@@ -1400,7 +1410,8 @@ impl Chat {
             let paths = attachments.iter().map(|a| match a {
                 Attachment::Path(path) | Attachment::Picked { path, .. } => path.clone(),
             }).collect();
-            let (line, images) = chat.config.prompt(text.clone(), attachments)?;
+            let (noted, stopped) = chat.background.note(text.clone());
+            let (line, images) = chat.config.prompt(noted, attachments)?;
             let mut line: serde_json::Value = serde_json::from_str(&line).map_err(|e| e.to_string())?;
             line["uuid"] = json!(id);
             let process = chat.process.as_mut().ok_or("Chat closed")?;
@@ -1410,6 +1421,7 @@ impl Chat {
             let input = process.input.clone().ok_or("Chat closed")?;
             // The pictures must live until Claude has read them.
             process.images.extend(images);
+            chat.background.carry(&id, stopped);
             chat.given.insert(id, (text, paths));
             (input, chat.generation, line.to_string())
         };
@@ -1590,7 +1602,7 @@ fn drain_stderr(mut stderr: impl Read, tail: &Mutex<String>) {
 pub(crate) const TILE_CHAT: &str = "seschat:";
 
 #[derive(Default)]
-pub struct Chats(Mutex<HashMap<String, Shared>>);
+pub struct Chats(Mutex<HashMap<String, Shared>>, background::Background);
 
 impl Chats {
     fn start(
@@ -1635,6 +1647,7 @@ impl Chats {
         if chats.contains_key(&id) {
             return Err("Chat already open".into());
         }
+        let background = background::Own::new(self.1.clone(), id.clone());
         chats.insert(
             id,
             Arc::new(Mutex::new(Chat {
@@ -1658,6 +1671,7 @@ impl Chats {
                 closed: false,
                 asked: HashMap::new(),
                 given: HashMap::new(),
+                background,
                 _isolated_dir: isolated_dir,
             })),
         );
@@ -1848,6 +1862,7 @@ impl Chats {
         let id = format!("{TILE_CHAT}{slug}");
         let open = self.0.lock().unwrap().contains_key(&id);
         self.close(&id);
+        self.background_closed(&id);
         open
     }
 

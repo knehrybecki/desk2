@@ -11,6 +11,7 @@ import { AgentAvatar } from "./AgentAvatar";
 import { CpuChip } from "./CpuPanel";
 import { useThermal, useThermalNews } from "./thermalStatus";
 import { WorkChip } from "./WorkPanel";
+import { BackgroundChip } from "./BackgroundPanel";
 import { useWork } from "./workStatus";
 
 function segmentRoute(id: string): Screen | null {
@@ -115,7 +116,7 @@ export function StatusBar({ coffee, locked }: { coffee: string; locked: boolean 
         )}
         {heat}
       </div>
-      <div className="statusbar-group"><WakeChip />{rightParts.map(renderPart)}</div>
+      <div className="statusbar-group"><WakeChip />{rightParts.filter((p) => p.id === "active").map(renderPart)}<BackgroundChip />{rightParts.filter((p) => p.id !== "active").map(renderPart)}</div>
     </footer>
   );
 }

@@ -1,0 +1,40 @@
+/* What works in the background: the button of a session, and the panel of one session or of all of them. */
+.bt-chip{display:inline-flex;align-items:center;gap:var(--space-1);min-height:20px;color:var(--fg-muted);white-space:nowrap;flex:none}
+.bt-chip:hover,.bt-chip[aria-expanded=true]{background:var(--elevated-2);color:var(--fg)}
+.bt-chip[data-alert=true]{color:var(--rose);border-color:color-mix(in oklab,var(--rose) 38%,transparent)}
+.bt-panel{outline:none;overflow:hidden}
+.bt-panel>header,.bt-panel>footer{flex:none}
+.bt-panel>footer{gap:var(--space-2);min-height:44px}
+.bt-list{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+.bt-list ol{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--space-3)}
+.bt-panel .bt-more{border-top:1px solid var(--hairline)}
+.bt-panel .bt-lead{margin-bottom:var(--space-1);color:var(--fg);font-size:var(--text-body)}
+.bt-top{display:flex;align-items:center;gap:var(--space-2);min-height:24px}
+.bt-name{flex:1;min-width:0;display:flex;align-items:center;gap:var(--space-1);min-height:24px;color:var(--fg);font-size:var(--text-body);text-align:left}
+.bt-name svg{flex:none;color:var(--fg-muted);transform:rotate(-90deg);transition:transform .14s ease}
+.bt-name[aria-expanded=true] svg{transform:none}
+.bt-panel .bt-top>b{color:var(--fg-muted);white-space:nowrap}
+.bt-top .btn-sm{flex:none}
+.bt-panel .bt-group ol{gap:var(--space-1)}
+.bt-top .btn-sm:disabled{opacity:.6}
+.bt-body{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--space-0\.5);padding-left:var(--space-4);font-size:var(--text-caption);line-height:16px;color:var(--fg-muted)}
+.bt-body code{padding:0;background:none;color:inherit;font:inherit;font-family:var(--font-mono);overflow-wrap:anywhere}
+.bt-panel .bt-out{margin:0;font:var(--text-caption)/16px var(--font-mono);color:var(--fg-muted);overflow:hidden;text-overflow:ellipsis;white-space:pre}
+.bt-name[aria-expanded=true]{font-weight:600}
+.bt-name[aria-expanded=true] .bt-cut{white-space:normal}
+.bt-panel>header>span,.bt-panel>footer>span{color:var(--fg-muted)}
+.bt-panel :is(.pp-link,.bt-session>button){min-height:24px}
+.bt-row:has([aria-expanded=true]) .bt-out{padding:var(--space-2);border-radius:var(--radius-md);background:color-mix(in oklab,var(--fg) 4%,transparent);white-space:pre-wrap;overflow-wrap:anywhere;color:var(--fg)}
+.bt-panel .bt-stage{color:var(--fg-muted)}
+.bt-panel .bt-stage[data-bad=true]{color:var(--rose)}
+.bt-panel .bt-list section>p:not(.bt-lead){color:var(--fg-muted);overflow-wrap:anywhere}
+.bt-ask{width:100%}
+.bt-ask .caption{color:var(--fg)}
+.bt-group+.bt-group{border-top:1px solid var(--hairline)}
+.bt-session{display:flex;align-items:center;gap:var(--space-1\.5);min-height:24px;color:var(--fg-muted)}
+.bt-cut{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bt-session>button.bt-cut,.bt-panel .bt-session>h3{flex:1;min-width:0;margin:0;font-size:var(--text-ui);font-weight:600;color:var(--fg);text-align:left}
+.bt-session>button.bt-cut:hover{text-decoration:underline}
+.bt-session .pp-link{flex:none}
+.bt-panel :is(button,a):focus-visible,.bt-chip:focus-visible{outline:2px solid var(--focus-ring);outline-offset:1px}
+@media (prefers-reduced-motion:reduce){.bt-name svg{transition:none}}

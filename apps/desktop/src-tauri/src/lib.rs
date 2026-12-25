@@ -3870,7 +3870,7 @@ pub fn run() {
             let watcher = state_watch::watch(app.handle().clone(), &hooks.state_dir).ok();
             app.manage(lock::Lock::in_dir(&env::support_dir()));
             app.manage(restore::Saver::new(&support));
-            app.manage(chat::Chats::default());
+            app.manage(chat::Chats::load(&support));
             app.manage(after_update::AfterUpdate::default());
             #[cfg(debug_assertions)]
             after_update::rehearse(app.handle());
@@ -4136,6 +4136,11 @@ pub fn run() {
             ci_return::ci_return_view,
             ci_return::ci_return_set,
             ci_return::ci_return_stop,
+            chat::background::background_view,
+            chat::background::background_busy,
+            chat::background::background_lines,
+            chat::background::background_stop,
+            chat::background::background_forget,
             owner_events::owner_event,
             owner_events::owner_looks,
             owner_events::owner_settled,

@@ -7,6 +7,7 @@ import { api, isTauriRuntime } from "@/lib/api";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import { ChatStore, IDLE_HIBERNATE_CHECK_MS, IDLE_HIBERNATE_MS, type ChatBackend, type Thread } from "@/lib/chatStore";
 import { visibleChats } from "@/lib/visibleChats";
+import { backgroundApi } from "@/lib/background";
 import { accountWithRoom, ChildReports } from "@/lib/childReports";
 import { DiskPauses } from "@/lib/diskPauses";
 import { planOf, UpdateResume } from "@/lib/updateResume";
@@ -211,7 +212,10 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!isTauriRuntime()) return;
     const timer = window.setInterval(() => {
-      store.hibernateIdle(IDLE_HIBERNATE_MS, { keepIds: visibleChats() });
+      // An agent with a command in the background stays: asleep, it would leave the command without a watch.
+      void backgroundApi.busy()
+        .then((busy) => store.hibernateIdle(IDLE_HIBERNATE_MS, { keepIds: new Set([...visibleChats(), ...busy]) }))
+        .catch((e) => console.error("hibernate idle chats", e));
     }, IDLE_HIBERNATE_CHECK_MS);
     return () => window.clearInterval(timer);
   }, [store]);

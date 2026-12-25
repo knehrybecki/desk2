@@ -45,20 +45,27 @@ export function CpuChip({ status }: { status: ThermalStatus }) {
   );
 }
 
-/** A panel over the status bar, above the button that opened it. Escape and a click outside close it. */
-export function BarPanel({ anchor, label, className = "", onClose, children }: { anchor: HTMLElement; label: string; className?: string; onClose: () => void; children: ReactNode }) {
+/** A panel over the status bar, above the button that opened it. `below`: under a button at the top, by its right edge. Escape and a click outside close it. */
+export function BarPanel({ anchor, label, className = "", below = false, onClose, children }: { anchor: HTMLElement; label: string; className?: string; below?: boolean; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const [at, setAt] = useState<CSSProperties>();
 
   useLayoutEffect(() => {
     const place = () => {
+      // The screen may have drawn its button again: the panel stays where it is.
+      if (!anchor.isConnected) return;
       const box = anchor.getBoundingClientRect();
+      const room = window.innerHeight - box.bottom - 2 * EDGE;
+      if (below && room >= box.top - 2 * EDGE) {
+        setAt({ left: Math.max(EDGE, Math.min(box.right, window.innerWidth - EDGE) - WIDTH), top: box.bottom + EDGE, maxHeight: room });
+        return;
+      }
       setAt({ left: Math.max(EDGE, Math.min(box.left, window.innerWidth - WIDTH - EDGE)), bottom: window.innerHeight - box.top + EDGE, maxHeight: box.top - 2 * EDGE });
     };
     place();
     window.addEventListener("resize", place);
     return () => window.removeEventListener("resize", place);
-  }, [anchor]);
+  }, [anchor, below]);
 
   useEffect(() => {
     ref.current?.focus({ preventScroll: true });
@@ -67,7 +74,8 @@ export function BarPanel({ anchor, label, className = "", onClose, children }: {
       if (!ref.current?.contains(on) && !anchor.contains(on)) onClose();
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      // A question in the panel takes its own Escape.
+      if (e.key !== "Escape" || (e.target instanceof Element && e.target.closest("[role='alertdialog']"))) return;
       e.preventDefault();
       e.stopPropagation();
       onClose();
