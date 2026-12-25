@@ -7,6 +7,7 @@
 //! schedule missed while the app was closed runs once on the next start.
 
 use crate::env;
+use crate::layout::Layout;
 use chrono::{DateTime, Datelike, Duration as Span, Local, NaiveDateTime, Timelike};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
@@ -2007,14 +2008,16 @@ fn close_interrupted(store: &mut Store) -> Vec<Run> {
 }
 
 /// Once: the bots of the Bots screen with "ask" get full access, because nobody answers while they run and every tool is
-/// refused. Only where Desk's own default is full access: elsewhere "ask" is what the owner wants. "Read" was somebody's
-/// choice and stays, and so does an "ask" that is chosen later. Returns their names.
-fn give_full_access(store: &mut Store, perm_default: &str) -> Vec<String> {
-    if std::mem::replace(&mut store.full_access_given, true) || perm_default != "yolo" {
+/// refused. Only where Desk itself gives the agent of the bot full access: elsewhere "ask" is what the owner wants. "Read"
+/// was somebody's choice and stays, and so does an "ask" that is chosen later. Returns their names.
+fn give_full_access(store: &mut Store, layout: &Layout) -> Vec<String> {
+    if std::mem::replace(&mut store.full_access_given, true) {
         return vec![];
     }
+    let full = |agent: &str| layout.perm_for(agent) == "yolo";
     store.bots.iter_mut()
         .filter(|b| b.spec.avatar.starts_with("bot-") && b.spec.permissions.mode == PermissionMode::Ask)
+        .filter(|b| full(&b.spec.agent) && (b.spec.fallback_agent.is_empty() || full(&b.spec.fallback_agent)))
         .map(|b| {
             b.spec.permissions.mode = PermissionMode::Yolo;
             b.spec.name.clone()
@@ -2377,13 +2380,13 @@ impl Automations {
     }
 
     /// At the first start with this rule, before anything runs: bots with "ask" get full access when that is what Desk
-    /// itself uses. Returns the names of the changed bots.
-    fn settle_permissions(&self, perm_default: &str) -> Vec<String> {
+    /// itself gives their agent. Returns the names of the changed bots.
+    fn settle_permissions(&self, layout: &Layout) -> Vec<String> {
         if self.store.lock().is_ok_and(|s| s.init_error.is_some() || s.data.full_access_given) {
             return vec![];
         }
         // Not written: the bots stay as they were, and the next start tries again.
-        self.with_store(|s| Ok(give_full_access(s, perm_default))).unwrap_or_else(|e| {
+        self.with_store(|s| Ok(give_full_access(s, layout))).unwrap_or_else(|e| {
             eprintln!("automations: the bots did not get full access: {e}");
             vec![]
         })
@@ -2838,8 +2841,7 @@ fn tell_full_access<R: tauri::Runtime>(app: &AppHandle<R>, names: &[String]) {
     crate::inbox::add(app, entry, false);
 }
 
-/// `perm_default`: what Desk itself lets agents do (`Layout::perm_default`).
-pub fn start(app: &AppHandle, support: &Path, perm_default: &str) -> Arc<Automations> {
+pub fn start(app: &AppHandle, support: &Path, layout: &Layout) -> Arc<Automations> {
     let engine = Arc::new(Automations::new(
         support,
         Arc::new(channels::ExtendedRunner {
@@ -2848,7 +2850,7 @@ pub fn start(app: &AppHandle, support: &Path, perm_default: &str) -> Arc<Automat
         }),
         make_notify(app.clone()),
     ));
-    let full_access = engine.settle_permissions(perm_default);
+    let full_access = engine.settle_permissions(layout);
     if let Some(err) = engine.init_error() {
         let _ = app.emit_to("main", "automations://error", err);
     }
@@ -3635,6 +3637,13 @@ mod tests {
     fn modes(e: &Automations) -> Vec<PermissionMode> {
         e.list().iter().map(|b| b.spec.permissions.mode).collect()
     }
+    fn desk_with(perm_default: &str, agents: &[(&str, &str)]) -> Layout {
+        Layout {
+            perm_default: perm_default.into(),
+            agent_perms: agents.iter().map(|(agent, mode)| (agent.to_string(), mode.to_string())).collect(),
+            ..Layout::default()
+        }
+    }
     fn choose_mode(e: &Automations, id: &str, mode: PermissionMode) {
         let mut spec = e.list().into_iter().find(|b| b.id == id).unwrap().spec;
         spec.permissions.mode = mode;
@@ -3647,29 +3656,39 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         bots_from_before(tmp.path());
         let (e, _) = engine(tmp.path(), false);
-        assert_eq!(e.settle_permissions("yolo"), ["bot-asks"]);
+        assert_eq!(e.settle_permissions(&desk_with("yolo", &[])), ["bot-asks"]);
         assert_eq!(modes(&e), [Yolo, Read, Yolo, Ask]);
-        assert!(e.settle_permissions("yolo").is_empty());
+        assert!(e.settle_permissions(&desk_with("yolo", &[])).is_empty());
         // Chosen after that, "ask" stays, also when Desk starts again.
         choose_mode(&e, "bot-asks", Ask);
         let (e, _) = engine(tmp.path(), false);
-        assert!(e.settle_permissions("yolo").is_empty());
+        assert!(e.settle_permissions(&desk_with("yolo", &[])).is_empty());
         assert_eq!(modes(&e), [Ask, Read, Yolo, Ask]);
     }
 
     #[test]
-    fn a_desk_that_asks_by_default_leaves_its_bots_asking() {
+    fn where_desk_asks_its_bots_stay_asking() {
         use PermissionMode::{Ask, Read, Yolo};
-        for perm_default in ["ask", "edits"] {
+        // By default, or only for the agent of the bot.
+        for desk in [desk_with("ask", &[]), desk_with("edits", &[]), desk_with("yolo", &[("claude", "ask")])] {
             let tmp = tempfile::tempdir().unwrap();
             bots_from_before(tmp.path());
             let (e, _) = engine(tmp.path(), false);
-            assert!(e.settle_permissions(perm_default).is_empty(), "{perm_default}");
+            assert!(e.settle_permissions(&desk).is_empty());
             // The default may change later. By then "ask" may be a choice, so it stays.
             let (e, _) = engine(tmp.path(), false);
-            assert!(e.settle_permissions("yolo").is_empty(), "{perm_default}");
-            assert_eq!(modes(&e), [Ask, Read, Yolo, Ask], "{perm_default}");
+            assert!(e.settle_permissions(&desk_with("yolo", &[])).is_empty());
+            assert_eq!(modes(&e), [Ask, Read, Yolo, Ask]);
         }
+        // The agent that steps in after a limit gets the same permission as the first one.
+        let tmp = tempfile::tempdir().unwrap();
+        bots_from_before(tmp.path());
+        let (e, _) = engine(tmp.path(), false);
+        let mut spec = e.list()[0].spec.clone();
+        spec.fallback_agent = "codex".into();
+        e.update("bot-asks", spec).unwrap();
+        assert!(e.settle_permissions(&desk_with("yolo", &[("codex", "ask")])).is_empty());
+        assert_eq!(modes(&e), [Ask, Read, Yolo, Ask]);
     }
 
     /// Claude without a person beside it: what needs a yes is refused, and the program still ends well.
@@ -3696,7 +3715,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         bots_from_before(tmp.path());
         let e = Automations::new(tmp.path(), Arc::new(AloneClaude(tmp.path().into())), Arc::new(|_, _| {}));
-        e.settle_permissions("yolo");
+        e.settle_permissions(&desk_with("yolo", &[]));
         for trigger in ["manual", "schedule", "catch-up"] {
             let run = e.run_blocking("bot-asks", trigger, true).unwrap();
             assert_eq!((run.status, denied_of(&run.summary)), (RunStatus::Ok, None), "{trigger}: {}", run.summary);
@@ -3716,12 +3735,12 @@ mod tests {
         s.avatar = "bot-blob-blue".into();
         e.create(s).unwrap();
         let (e, _) = engine(tmp.path(), false);
-        assert!(e.settle_permissions("yolo").is_empty());
+        assert!(e.settle_permissions(&desk_with("yolo", &[])).is_empty());
         assert_eq!(e.list()[0].spec.permissions.mode, PermissionMode::Ask);
         std::fs::write(tmp.path().join("automations.json"), "{ broken").unwrap();
         let (e, _) = engine(tmp.path(), false);
         assert!(e.init_error().is_some());
-        assert!(e.settle_permissions("yolo").is_empty());
+        assert!(e.settle_permissions(&desk_with("yolo", &[])).is_empty());
         assert_eq!(std::fs::read_to_string(tmp.path().join("automations.json")).unwrap(), "{ broken");
     }
 

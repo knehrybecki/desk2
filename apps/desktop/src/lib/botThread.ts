@@ -117,8 +117,9 @@ export async function configureChat(store: ChatStore, qc: QueryClient, id: strin
 function botPermission(meta: ThreadMeta, bots: readonly Bot[]): ChatPermission | undefined {
   const mode = bots.find((b) => b.id === botOfThread(meta.id))?.permissions.mode;
   const { agent } = threadModel(meta);
-  if (asksOnly(agent, meta.selectedModel?.program) || (mode === "read" && isGenericAcp(agent))) return undefined;
-  return mode;
+  if (!mode || asksOnly(agent, meta.selectedModel?.program)) return undefined;
+  // Such an agent has no mode that only reads: the strictest one it has.
+  return mode === "read" && isGenericAcp(agent) ? "ask" : mode;
 }
 
 /** The chats of the bots follow what changed in the bots, whoever changed it and whichever screen is open. Returns the way to stop. */

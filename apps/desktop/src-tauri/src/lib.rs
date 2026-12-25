@@ -3973,7 +3973,7 @@ pub fn run() {
                 }
             });
             agent_calls::setup(app.handle(), &support);
-            app.manage(automations::AppAutomations(automations::start(app.handle(), &support, &saved.perm_default)));
+            app.manage(automations::AppAutomations(automations::start(app.handle(), &support, &saved)));
             let mcp_engine = mcp::McpEngine::new(
                 support.clone(),
                 Arc::new(DesktopMcpHost::new(app.handle().clone())),

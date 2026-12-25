@@ -94,6 +94,16 @@ describe("what a bot may do is one setting", () => {
     expect(d.perm("a")).toBe("ask");
   });
 
+  it("takes full access from the chat with it from the bot, also where its agent cannot only read", async () => {
+    setAcpAgents([{ id: "sample", acp: true, acpModes: true, installed: true }]);
+    const d = start(bot("a", "yolo"));
+    await configureChat(d.store, d.qc, "bot:a", { selectedModel: { agent: "sample", id: "x", name: "X", efforts: [], effort: null } as never });
+    expect(d.perm("a")).toBe("yolo");
+    await api.automationsUpdate("a", { ...bot("a", "read") });
+    await settle();
+    expect(d.perm("a")).toBe("ask");
+  });
+
   it("leaves other chats alone", async () => {
     const d = start(bot("a", "yolo"));
     const id = d.store.create({ cwd: "/p", projectPath: null, projectName: "", perm: "ask" });
