@@ -32,6 +32,18 @@ impl Meter {
                 self.reported = true;
             }
         }
+        // Antigravity: everything that counts is in its last record.
+        if let ("result", Some(end)) = (v.get("event").and_then(Value::as_str).unwrap_or(""), v.get("result").filter(|r| r.is_object())) {
+            let text = |name: &str| end.get(name).and_then(Value::as_str).filter(|t| !t.trim().is_empty());
+            if end.get("status").and_then(Value::as_str) != Some("SUCCESS") {
+                self.error = Some(text("error").or_else(|| end.pointer("/error/message").and_then(Value::as_str)).unwrap_or("Błąd agenta").into());
+            }
+            for action in end.get("denied_actions").and_then(Value::as_array).into_iter().flatten() {
+                if let Some(tool) = action.get("action").and_then(Value::as_str) { self.refused(tool); }
+            }
+            if let Some(answer) = text("response") { self.text.clear(); self.append(answer.trim()); }
+            return;
+        }
         let kind = v.get("type").and_then(Value::as_str).unwrap_or("");
         if matches!(kind, "error" | "turn.failed") || v.get("is_error").and_then(Value::as_bool) == Some(true) {
             self.error = Some(v.get("error").and_then(Value::as_str)
@@ -43,9 +55,7 @@ impl Meter {
         // Claude lists them in its result; Vibe says it of each call.
         let refused = v.get("permission_denials").and_then(Value::as_array).into_iter().flatten().filter_map(|d| d.get("tool_name"))
             .chain(v.get("title").filter(|_| kind == "effect" && v.pointer("/state/error/code").and_then(Value::as_str) == Some("tool_denied")));
-        for tool in refused.filter_map(Value::as_str) {
-            if self.denied.len() < 20 && !self.denied.iter().any(|t| t == tool) { self.denied.push(tool.chars().take(80).collect()); }
-        }
+        for tool in refused.filter_map(Value::as_str) { self.refused(tool); }
         if kind == "assistant" {
             if let Some(content) = v.pointer("/message/content").and_then(Value::as_array) {
                 for block in content { if let Some(t) = block.get("text").and_then(Value::as_str) { self.append(t); } }
@@ -68,6 +78,9 @@ impl Meter {
     /// CLI usage wins; without it the explicitly labelled fallback is a text estimate.
     pub fn accounted(&self, input: u64) -> u64 {
         if self.reported { self.tokens } else { input.saturating_add(self.chars.div_ceil(4)) }
+    }
+    fn refused(&mut self, tool: &str) {
+        if self.denied.len() < 20 && !self.denied.iter().any(|t| t == tool) { self.denied.push(tool.chars().take(80).collect()); }
     }
     fn append(&mut self, text: &str) {
         let remain = (64 * 1024usize).saturating_sub(self.text.len());
@@ -123,6 +136,24 @@ mod tests {
         let mut m = Meter::default();
         m.line(r#"{"type":"result","result":"done","permission_denials":[]}"#);
         assert!(m.denied.is_empty());
+    }
+    #[test]
+    fn antigravity_says_all_in_its_last_record() {
+        // Shapes captured from a real `agy --output-format stream-json` 1.6.4 (ids and paths shortened).
+        let mut m = Meter::default();
+        m.line(r#"{"event":"init","init":{"model":"m","cwd":"/work","permission_mode":"always-proceed","tools":["run_command"]}}"#);
+        m.line(r#"{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"I will look."}}"#);
+        m.line(r#"{"event":"result","result":{"conversation_id":"c","status":"SUCCESS","response":"Created note.txt\n","num_turns":1,"usage":{"input_tokens":27014,"output_tokens":187,"total_tokens":27201}}}"#);
+        assert_eq!((m.text.as_str(), m.tokens, m.reported), ("Created note.txt", 27201, true));
+        assert!(m.error.is_none() && m.denied.is_empty());
+        // Nobody could agree: it stops there and still calls that a success.
+        let mut m = Meter::default();
+        m.line(r#"{"event":"result","result":{"status":"SUCCESS","response":"","denied_actions":[{"action":"write_file","display_name":"Edit"},{"action":"command","display_name":"Bash"},{"action":"command","display_name":"Bash"}]}}"#);
+        assert_eq!(m.denied, ["write_file", "command"]);
+        assert!(m.error.is_none() && m.text.is_empty());
+        let mut m = Meter::default();
+        m.line(r#"{"event":"result","result":{"conversation_id":"","status":"ERROR","response":"","error":"model x is not recognized"}}"#);
+        assert_eq!(m.error.as_deref(), Some("model x is not recognized"));
     }
     #[test]
     fn codex_usage_and_final_text_are_read_once() {

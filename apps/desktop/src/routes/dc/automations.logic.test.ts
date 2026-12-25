@@ -56,6 +56,27 @@ describe("automation dialog and cards", () => {
     expect(view().draft.permissions.mode).toBe("yolo");
   });
 
+  it("starts a new automation with full access, and keeps what the person chose", async () => {
+    const { actions, view, logic } = screen(false, "pl", { hosts: ["reports"] });
+    Object.assign(logic.props, { page: "jobs" });
+    const fill = () => { view().newJob(); view().typeName(input("Raport")); view().typePrompt(input("Podsumuj")); };
+    const saved = async () => { await view().saveJob(); return actions.save.mock.lastCall![0].permissions; };
+    fill();
+    expect(await saved()).toEqual({ mode: "yolo", allowedTools: [] });
+    for (const mode of ["ask", "read"]) {
+      fill(); view().pickMode(input(mode));
+      expect((await saved()).mode).toBe(mode);
+    }
+    // A server only reads. Back on this computer that rule is gone.
+    fill(); view().pickHost(input("reports"));
+    expect(view().draft.permissions.mode).toBe("read");
+    view().pickHost(input("local"));
+    expect(view().draft.permissions.mode).toBe("yolo");
+    // A chosen one does not grow by that.
+    fill(); view().pickMode(input("ask")); view().pickHost(input("reports")); view().pickHost(input("local"));
+    expect(view().draft.permissions.mode).not.toBe("yolo");
+  });
+
   it("requires a configured email channel and an explicit per-bot recipient", async () => {
     const h = screen(false, "pl", { smtpReady: true, grokReady: true });
     h.view().newJob(); h.view().typeName(input("Raport")); h.view().typePrompt(input("Podsumuj wynik"));

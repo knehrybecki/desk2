@@ -392,6 +392,13 @@ fn claude_unattended_mode(full: &str) -> &'static str {
     if full.ends_with(" auto") { "auto" } else { "bypassPermissions" }
 }
 
+/// Settings of Antigravity for one run; its own file stays as it is. Without a mode it would start in "auto", which
+/// approves by itself. What the owner always allows in Antigravity still works, the rest is refused.
+const AGY_ASK: &str = r#"{"agentMode":"","toolPermission":"request-review"}"#;
+/// Reading files and searching only. A refusal wins over whatever the owner always allows.
+/// Its `--mode plan` is no such limit: it does nothing together with `--disable-slash-commands`.
+const AGY_READ: &str = r#"{"agentMode":"","toolPermission":"request-review","permissions":{"allow":[],"ask":[],"deny":["command(*)","write_file(*)","mcp(*)","execute_url(*)","read_url(*)"]}}"#;
+
 /// Program and arguments of the agent CLI in non-interactive mode.
 /// The prompt is always sent over stdin (never on argv) so multiline prompts
 /// work through Windows `.cmd` shims and never risk option parsing.
@@ -441,8 +448,14 @@ pub fn cli_command(bot: &Bot) -> Result<(String, Vec<String>), String> {
             Ok(("gemini".into(), a))
         }
         "agy" => {
-            if p.mode == PermissionMode::Yolo { return Err("agy: uruchomienia bota wymagają trybu odczytu lub pytania".into()); }
-            a.extend(["--print".into(), "--mode".into(), "plan".into(), "--sandbox".into(), "--disable-slash-commands".into()]);
+            // The prompt on stdin is what makes it work without a person: `--print` takes the next flag as the prompt.
+            // No slash commands, because the prompt may carry the text of an event.
+            a.push("--disable-slash-commands".into());
+            match p.mode {
+                PermissionMode::Read => a.extend(["--sandbox", "--settings", AGY_READ].map(String::from)),
+                PermissionMode::Ask => a.extend(["--sandbox", "--settings", AGY_ASK].map(String::from)),
+                PermissionMode::Yolo => a.push("--dangerously-skip-permissions".into()),
+            }
             Ok(("agy".into(), a))
         }
         "opencode" => {
@@ -502,14 +515,15 @@ pub(crate) const DENIED: &str = "Brak uprawnień: ";
 pub(crate) fn denied_names(tools: &[String]) -> String {
     let mut names: Vec<&str> = vec![];
     for tool in tools {
-        // `mcp__server__browser` of Claude, `file_system.bash` of Vibe.
+        // `mcp__server__browser` of Claude, `file_system.bash` of Vibe, `command` of Antigravity.
         let short = tool.rsplit("__").next().unwrap_or(tool).rsplit('.').next().unwrap_or(tool);
         let name = match short.to_ascii_lowercase().as_str() {
             "websearch" | "web_search" => tr!("wyszukiwanie w internecie", "web search"),
-            "webfetch" | "web_fetch" => tr!("otwieranie stron", "opening pages"),
-            "browser" => tr!("przeglądarka", "browser"),
+            "webfetch" | "web_fetch" | "read_url" => tr!("otwieranie stron", "opening pages"),
+            "browser" | "execute_url" => tr!("przeglądarka", "browser"),
             "computer_control" => tr!("sterowanie komputerem", "computer control"),
-            "bash" => tr!("polecenia w terminalu", "terminal commands"),
+            "mcp" => tr!("dodatkowe narzędzia (MCP)", "extra tools (MCP)"),
+            "bash" | "command" | "unsandboxed" =>tr!("polecenia w terminalu", "terminal commands"),
             "edit" | "write" | "multiedit" | "notebookedit" | "write_file" | "search_replace" => tr!("zmiana plików", "changing files"),
             _ => short,
         };
@@ -1071,11 +1085,12 @@ impl BotRunner for CliRunner {
         self.run_with_progress(req, &|_| {})
     }
     fn run_with_progress(&self, req: &RunRequest, progress: &dyn Fn(&str)) -> Result<String, String> {
-        run_routed(req, progress, None)
+        run_routed(req, progress, &|_| Ok(None))
     }
 }
 
-/// The app's runner: a bot that may use Computer Use gets its own scoped session.
+/// The app's runner: a bot that may use Computer Use gets its own scoped session, made for the agent that does the work.
+/// Auto or a limit may choose another one than the bot was saved with.
 struct DesktopCliRunner(AppHandle);
 impl BotRunner for DesktopCliRunner {
     fn run(&self, req: &RunRequest) -> Result<String, String> {
@@ -1083,13 +1098,13 @@ impl BotRunner for DesktopCliRunner {
     }
     fn run_with_progress(&self, req: &RunRequest, progress: &dyn Fn(&str)) -> Result<String, String> {
         let mcp = self.0.try_state::<crate::mcp::AppMcp>().ok_or("Desk jeszcze uruchamia narzędzia. Spróbuj ponownie.")?;
-        let spec = &req.bot.spec;
-        let session = mcp.0.register_computer_session(&spec.agent, &spec.project_path, spec.permissions.mode == PermissionMode::Read, Some(&req.bot.id))?;
-        run_routed(req, progress, session.as_ref())
+        run_routed(req, progress, &|spec| mcp.0.register_run_session(&spec.agent, &spec.project_path, spec.permissions.mode, &req.bot.id))
     }
 }
 
-fn run_routed(req: &RunRequest, progress: &dyn Fn(&str), computer: Option<&crate::mcp::ComputerSession>) -> Result<String, String> {
+type SessionFor<'a> = &'a dyn Fn(&BotSpec) -> Result<Option<crate::mcp::ComputerSession>, String>;
+
+fn run_routed(req: &RunRequest, progress: &dyn Fn(&str), session_for: SessionFor) -> Result<String, String> {
     // An API bot answers through its saved provider profile: no CLI, no routing, text only.
     if req.bot.spec.agent.starts_with("api:") {
         return crate::api_bots::run_profile(&req.bot.spec.agent, &full_prompt(req));
@@ -1108,16 +1123,10 @@ fn run_routed(req: &RunRequest, progress: &dyn Fn(&str), computer: Option<&crate
         // OpenCode headless requires full access.
         av.installed.remove("opencode");
     }
-    crate::routing_runtime::execute_with_progress(&env::support_dir(), req, &av, progress, |r, remaining, p| run_cli_attempt(&unattended(r), remaining, p, computer))
-}
-
-/// Antigravity has no full access without a person: its bot reads and plans then, instead of failing.
-fn unattended(req: &RunRequest) -> RunRequest {
-    let mut req = req.clone();
-    if req.bot.spec.agent == "agy" && req.bot.spec.permissions.mode == PermissionMode::Yolo {
-        req.bot.spec.permissions.mode = PermissionMode::Ask;
-    }
-    req
+    crate::routing_runtime::execute_with_progress(&env::support_dir(), req, &av, progress, |r, remaining, p| match session_for(&r.bot.spec) {
+        Ok(session) => run_cli_attempt(r, remaining, p, session.as_ref()),
+        Err(e) => crate::routing_runtime::Attempt { error: Some(e), ..Default::default() },
+    })
 }
 
 #[cfg(test)]
@@ -2106,19 +2115,20 @@ fn close_interrupted(store: &mut Store) -> Vec<Run> {
     closed
 }
 
-/// Once: the bots of the Bots screen with "ask" get full access, because nobody answers while they run and every tool is
-/// refused. Only where Desk itself gives the agent of the bot full access: elsewhere "ask" is what the owner wants. "Read"
+/// Once: bots and automations with "ask" get full access, because nobody answers while they run and every tool is
+/// refused. Only where Desk itself gives the agent that works full access: elsewhere "ask" is what the owner wants. "Read"
 /// was somebody's choice and stays, and so does an "ask" that is chosen later. Returns their names.
 fn give_full_access(store: &mut Store, layout: &Layout) -> Vec<String> {
     if std::mem::replace(&mut store.full_access_given, true) {
         return vec![];
     }
-    let full = |agent: &str| layout.perm_for(agent) == "yolo";
+    // Options knows Antigravity by its name, a bot by its program.
+    let full = |agent: &str| layout.perm_for(if agent == "agy" { "antigravity" } else { agent }) == "yolo";
     // Auto may choose any agent, and so may the one that steps in after a limit.
     let every = layout.perm_default == "yolo" && layout.agent_perms.values().all(|mode| mode == "yolo");
     let auto = crate::router::AUTO;
     store.bots.iter_mut()
-        .filter(|b| b.spec.avatar.starts_with("bot-") && b.spec.permissions.mode == PermissionMode::Ask)
+        .filter(|b| b.spec.permissions.mode == PermissionMode::Ask)
         .filter(|Bot { spec, .. }| {
             every || !(spec.auto_failover || spec.agent == auto || spec.fallback_agent == auto)
                 && full(&spec.agent) && (spec.fallback_agent.is_empty() || full(&spec.fallback_agent))
@@ -2484,8 +2494,8 @@ impl Automations {
         Ok((run, bot))
     }
 
-    /// At the first start with this rule, before anything runs: bots with "ask" get full access when that is what Desk
-    /// itself gives their agent. Returns the names of the changed bots.
+    /// At the first start with this rule, before anything runs: bots and automations with "ask" get full access when that
+    /// is what Desk itself gives their agent. Returns the names of the changed ones.
     fn settle_permissions(&self, layout: &Layout) -> Vec<String> {
         if self.store.lock().is_ok_and(|s| s.init_error.is_some() || s.data.full_access_given) {
             return vec![];
@@ -2937,13 +2947,18 @@ fn tell_full_access<R: tauri::Runtime>(app: &AppHandle<R>, names: &[String]) {
     }
     let at = crate::remote::now();
     let mut entry = crate::inbox::Entry::new(format!("update:bots:{at}"), "update:bots".into(), crate::owner_events::What::Finished, at);
-    entry.name = tr!("Boty mają teraz pełny dostęp", "Bots now have full access").into();
-    let names = names.join(", ");
-    entry.text = tr!(
-        format!("Zmienione z „pytaj o zgodę” na pełny dostęp: {names}. Wcześniej w pracy bez Ciebie odmawiały im narzędzia. Inny wybór: Boty → Edytuj bota → Uprawnienia."),
-        format!("Changed from \"ask for approval\" to full access: {names}. Before, their tools were refused while they worked without you. To choose otherwise: Bots → Edit bot → Permissions.")
-    );
+    (entry.name, entry.text) = full_access_words(names);
     crate::inbox::add(app, entry, false);
+}
+
+/// Title and text of that card. The names may be of bots, of automations or of both.
+fn full_access_words(names: &[String]) -> (String, String) {
+    let names = names.join(", ");
+    let title = tr!("Pełny dostęp dla botów i automatyzacji", "Full access for bots and automations");
+    (title.into(), tr!(
+        format!("Zmienione z „pytaj o zgodę” na pełny dostęp: {names}. Wcześniej w pracy bez Ciebie odmawiano im narzędzi. Inny wybór: ekran Boty albo Automatyzacje → edycja → Uprawnienia."),
+        format!("Changed from \"ask for approval\" to full access: {names}. Before, they were refused their tools while they worked without you. To choose otherwise: the Bots or Automations screen → edit → Permissions.")
+    ))
 }
 
 pub fn start(app: &AppHandle, support: &Path, layout: &Layout) -> Arc<Automations> {
@@ -3016,23 +3031,59 @@ mod tests {
     use super::*;
 
     #[test]
-    fn agy_model_and_effort_never_enable_automatic_permissions() {
-        let mut bot = cli_bot("agy", PermissionMode::Ask);
-        bot.spec.model = "fixture-model".into(); bot.spec.effort = "high".into();
-        let (program, args) = cli_command(&bot).unwrap();
-        assert_eq!(program, "agy");
-        assert!(args.windows(2).any(|p| p == ["--mode", "plan"]));
-        assert!(args.windows(2).any(|p| p == ["--model", "fixture-model"]));
-        assert!(args.windows(2).any(|p| p == ["--effort", "high"]));
-        assert!(args.contains(&"--sandbox".into()));
-        assert!(!args.iter().any(|a| a.contains("skip-permissions") || a.contains("bypass")));
-        bot.spec.permissions.mode = PermissionMode::Yolo;
-        assert!(cli_command(&bot).is_err());
-        // A bot with full access still runs, only to read and plan.
-        let mut req = RunRequest { bot, trigger: "schedule".into(), memory: String::new(), event_data: None };
-        assert!(cli_command(&unattended(&req).bot).unwrap().1.contains(&"--sandbox".into()));
-        req.bot.spec.agent = "claude".into();
-        assert_eq!(unattended(&req).bot.spec.permissions.mode, PermissionMode::Yolo);
+    fn each_mode_of_agy_gives_what_it_says() {
+        use PermissionMode::{Ask, Read, Yolo};
+        const FULL: &str = "--dangerously-skip-permissions";
+        for mode in [Read, Ask, Yolo] {
+            let mut bot = cli_bot("agy", mode);
+            bot.spec.model = "fixture-model".into(); bot.spec.effort = "high".into();
+            let (program, mut args) = cli_command(&bot).unwrap();
+            stream_output("agy", &mut args);
+            assert_eq!(program, "agy");
+            for pair in [["--model", "fixture-model"], ["--effort", "high"], ["--output-format", "stream-json"]] {
+                assert!(args.windows(2).any(|p| p == pair), "{mode:?}: {args:?}");
+            }
+            // `--print` would take the flag after it as the prompt, and the prompt of a bot is text, not a command.
+            assert!(!args.iter().any(|a| a == "--print" || a == "-p" || a == "do it"), "{args:?}");
+            assert!(args.iter().any(|a| a == "--disable-slash-commands"));
+            assert_eq!(args.iter().any(|a| a == FULL), mode == Yolo, "{mode:?}");
+            assert_eq!(args.iter().any(|a| a == "--sandbox"), mode != Yolo, "{mode:?}");
+            let settings = args.iter().position(|a| a == "--settings").map(|at| serde_json::from_str::<serde_json::Value>(&args[at + 1]).unwrap());
+            if mode == Yolo {
+                assert_eq!(settings, None);
+                continue;
+            }
+            // Never the "auto" in which it starts by itself.
+            let settings = settings.unwrap();
+            assert_eq!((&settings["agentMode"], &settings["toolPermission"]), (&"".into(), &"request-review".into()));
+            let denied: Vec<&str> = settings["permissions"]["deny"].as_array().into_iter().flatten().filter_map(|r| r.as_str()).collect();
+            let all = ["command(*)", "write_file(*)", "mcp(*)", "execute_url(*)", "read_url(*)"];
+            assert_eq!(denied, if mode == Read { &all[..] } else { &[] }, "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn a_refusal_of_agy_is_named_in_the_words_of_a_person() {
+        // Its own names of what it refuses are the names of its permission rules.
+        for (rule, tool) in [("command", "Bash"), ("write_file", "Edit"), ("read_url", "WebFetch"), ("execute_url", "browser")] {
+            assert_eq!(denied_names(&[rule.into()]), denied_names(&[tool.into()]), "{rule}");
+        }
+        assert_ne!(denied_names(&["mcp".into()]), "mcp");
+    }
+
+    /// Auto or a limit may give the work to another agent than the one the bot was saved with.
+    #[test]
+    fn a_run_gets_its_tools_for_the_agent_that_works() {
+        let asked = std::cell::RefCell::new(vec![]);
+        let mut bot = cli_bot("agy", PermissionMode::Yolo);
+        bot.id = "tools-for-the-agent".into();
+        let req = RunRequest { bot, trigger: "manual".into(), memory: String::new(), event_data: None };
+        let out = run_routed(&req, &|_| {}, &|spec| {
+            asked.borrow_mut().push((spec.agent.clone(), spec.permissions.mode));
+            Err("stopped before the agent starts".into())
+        });
+        assert!(out.unwrap_err().contains("stopped before the agent starts"));
+        assert_eq!(*asked.borrow(), [("agy".to_string(), PermissionMode::Yolo)]);
     }
 
     #[cfg(unix)]
@@ -3796,7 +3847,7 @@ mod tests {
         assert_eq!(denied_names(&["WebSearch".into(), "vibe.web_search".into()]).split(", ").count(), 1);
     }
 
-    /// The file of a Desk from before: one bot of the Bots screen for each mode, and one of Automations.
+    /// The file of a Desk from before: one bot of the Bots screen for each mode, and one automation.
     fn bots_from_before(dir: &Path) {
         let bot = |id: &str, avatar: &str, mode: &str| serde_json::json!({ "id": id, "createdMs": 0, "name": id, "avatar": avatar, "agent": "claude", "permissions": { "mode": mode, "allowedTools": [] } });
         let old = serde_json::json!({ "version": SCHEMA_VERSION, "bots": [
@@ -3827,14 +3878,31 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         bots_from_before(tmp.path());
         let (e, _) = engine(tmp.path(), false);
-        assert_eq!(e.settle_permissions(&desk_with("yolo", &[])), ["bot-asks"]);
-        assert_eq!(modes(&e), [Yolo, Read, Yolo, Ask]);
+        // Bots and automations alike.
+        let changed = e.settle_permissions(&desk_with("yolo", &[]));
+        assert_eq!(changed, ["bot-asks", "bot-job"]);
+        assert_eq!(modes(&e), [Yolo, Read, Yolo, Yolo]);
+        assert!(full_access_words(&changed).1.contains("bot-asks, bot-job"));
         assert!(e.settle_permissions(&desk_with("yolo", &[])).is_empty());
         // Chosen after that, "ask" stays, also when Desk starts again.
         choose_mode(&e, "bot-asks", Ask);
+        choose_mode(&e, "bot-job", Ask);
         let (e, _) = engine(tmp.path(), false);
         assert!(e.settle_permissions(&desk_with("yolo", &[])).is_empty());
         assert_eq!(modes(&e), [Ask, Read, Yolo, Ask]);
+    }
+
+    #[test]
+    fn a_bot_on_agy_follows_what_options_says_of_antigravity() {
+        for (options, changes) in [("ask", false), ("yolo", true)] {
+            let tmp = tempfile::tempdir().unwrap();
+            bots_from_before(tmp.path());
+            let (e, _) = engine(tmp.path(), false);
+            let spec = BotSpec { agent: "agy".into(), ..e.list()[0].spec.clone() };
+            e.update("bot-asks", spec).unwrap();
+            let changed = e.settle_permissions(&desk_with("yolo", &[("antigravity", options)]));
+            assert_eq!(changed.contains(&"bot-asks".to_string()), changes, "{options}");
+        }
     }
 
     #[test]
@@ -3867,7 +3935,7 @@ mod tests {
                 let before = e.list()[0].spec.clone();
                 let spec = BotSpec { agent: changes.agent.clone(), fallback_agent: changes.fallback_agent.clone(), auto_failover: changes.auto_failover, ..before };
                 e.update("bot-asks", spec).unwrap();
-                let changed = !e.settle_permissions(&desk_with("yolo", &[("codex", codex)])).is_empty();
+                let changed = e.settle_permissions(&desk_with("yolo", &[("codex", codex)])).contains(&"bot-asks".to_string());
                 assert_eq!(changed, codex == "yolo" || !routed, "codex {codex}: {} / {} / {}", changes.agent, changes.fallback_agent, changes.auto_failover);
             }
         }
@@ -3899,8 +3967,10 @@ mod tests {
         let e = Automations::new(tmp.path(), Arc::new(AloneClaude(tmp.path().into())), Arc::new(|_, _| {}));
         e.settle_permissions(&desk_with("yolo", &[]));
         for trigger in ["manual", "schedule", "catch-up"] {
-            let run = e.run_blocking("bot-asks", trigger, true).unwrap();
-            assert_eq!((run.status, denied_of(&run.summary)), (RunStatus::Ok, None), "{trigger}: {}", run.summary);
+            for id in ["bot-asks", "bot-job"] {
+                let run = e.run_blocking(id, trigger, true).unwrap();
+                assert_eq!((run.status, denied_of(&run.summary)), (RunStatus::Ok, None), "{id} {trigger}: {}", run.summary);
+            }
         }
         // An "ask" chosen after that is what a run gets, and it does not say that all went well.
         choose_mode(&e, "bot-asks", PermissionMode::Ask);

@@ -67,7 +67,7 @@ describe("automations model", () => {
     const d = { ...draftFromSpec("projects/acme-crm"), name: " Raport ", prompt: "Zrób", agent: "codex", preset: 1 };
     expect(specFromDraft(d)).toMatchObject({
       name: "Raport", agent: "codex", triggers: [{ kind: "schedule", cron: "0 9 * * 1-5" }],
-      permissions: { mode: "ask" }, projectPath: "projects/acme-crm", dailyLimit: null,
+      permissions: { mode: "yolo", allowedTools: [] }, projectPath: "projects/acme-crm", dailyLimit: null,
     });
     expect(specFromDraft({ ...d, dailyLimit: "3", replies: ["notification", "phonePush"] })).toMatchObject({
       dailyLimit: 3, replies: ["notification", "phonePush"],

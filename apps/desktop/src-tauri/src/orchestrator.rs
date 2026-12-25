@@ -1966,8 +1966,8 @@ impl<R: tauri::Runtime> TauriHost<R> {
     }
 }
 
-/// Agents Auto may pick for a step. Antigravity runs in its plan mode (read only)
-/// and OpenCode has no sandbox, so each only takes steps whose permission fits.
+/// Agents Auto may pick for a step. Auto gives Antigravity only steps that read, and
+/// OpenCode has no sandbox, so each only takes steps whose permission fits.
 fn auto_agents(mode: NodeMode) -> &'static [&'static str] {
     match mode {
         NodeMode::ReadOnly => &["claude", "codex", "agy"],

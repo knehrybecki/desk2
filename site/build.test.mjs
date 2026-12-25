@@ -12,7 +12,9 @@ import { pick } from "./releases.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const LINE = /^const androidTest = ".*";$/m;
-const FORM = "https://docs.google.com/forms/d/e/1FAIpQLSdSScRXTV8kPioTWm8qEga2eeVVqXhB7Z3CURa8LJrd6Rrxew/viewform";
+const PLAY = "https://play.google.com/apps/testing/app.desk2.mobile";
+const GROUP = "https://groups.google.com/g/desk-app-testers";
+const group = (text) => `<a href="${GROUP}" target="_blank" rel="noopener">${text}</a>`;
 const TESTFLIGHT = "https://testflight.apple.com/join/TkKX8mEb";
 
 const asset = (name) => ({ name, browser_download_url: `https://example.test/${name}`, size: 1048576 });
@@ -22,13 +24,13 @@ const releases = [
   { tag_name: "mobile-v9.9.9", draft: false, prerelease: true, assets: [asset("desk-android.apk")] },
 ];
 const pages = [
-  { file: "index.html", join: "Zapisz się", soon: "Zapisy wkrótce", main: "Testuj na Androidzie", row: "Wersja testowa w Google Play", google: "Zapisujesz się kontem Google ze Sklepu Play, a link do instalacji przyjdzie po dodaniu do testu.", apple: "Potrzebna jest darmowa aplikacja TestFlight od Apple, w której można włączyć automatyczne aktualizacje." },
-  { file: "en/index.html", join: "Join the test", soon: "Opens soon", main: "Test on Android", row: "Test version in Google Play", google: "Sign up with the Google account you use in the Play Store, and the install link comes after you are added to the test.", apple: "You need Apple’s free TestFlight app, where you can turn on automatic updates." },
+  { file: "index.html", join: "Zapisz się", soon: "Zapisy wkrótce", main: "Testuj na Androidzie", row: "Wersja testowa w Google Play", google: `Najpierw ${group("dołącz do grupy testerów")} kontem Google, którego używasz w Sklepie Play. Bez tego Google Play nie pokaże aplikacji.`, apple: "Potrzebna jest darmowa aplikacja TestFlight od Apple, w której można włączyć automatyczne aktualizacje." },
+  { file: "en/index.html", join: "Join the test", soon: "Opens soon", main: "Test on Android", row: "Test version in Google Play", google: `First ${group("join the testers’ group")} with the Google account you use in the Play Store. Without it, Google Play does not show the app.`, apple: "You need Apple’s free TestFlight app, where you can turn on automatic updates." },
 ];
 
 const CONTROLLER = { name: "Example & Person", email: "privacy@example.test" };
 
-/** address: the form to build with; without it, the constant stays as in the repository. controller: what the file outside the repository holds, null when there is no file. */
+/** address: the Android test to build with; without it, the constant stays as in the repository. controller: what the file outside the repository holds, null when there is no file. */
 function build(t, address, controller = CONTROLLER) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "desk-site-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -64,20 +66,21 @@ test("the page as it is in the repository has no APK and leads to both tests", (
   assert.doesNotMatch(everything(), /\.apk/i);
   for (const p of pages) {
     const html = read(p.file);
-    assert.equal(row(html, "android"), `<li data-system="android"><div><b>Android</b><span>${p.row}</span></div><a href="${FORM}" target="_blank" rel="noopener">${p.join}</a><p class="note">${p.google}</p></li>`);
+    assert.equal(row(html, "android"), `<li data-system="android"><div><b>Android</b><span>${p.row}</span></div><a href="${PLAY}" target="_blank" rel="noopener">${p.join}</a><p class="note">${p.google}</p></li>`);
     assert.equal(row(html, "ios"), `<li data-system="ios"><div><b>iPhone</b><span>${p.file.startsWith("en") ? "Test version in TestFlight" : "Wersja testowa w TestFlight"}</span></div><a href="${TESTFLIGHT}">${p.join}</a><p class="note">${p.apple}</p></li>`);
     // Under the big button, which app.js turns into the Android test: the sentence, and no second button.
     assert.ok(html.includes(`<p class="note" id="test" hidden>${p.google}</p>`), `${p.file}: the sentence under the big button`);
-    assert.equal(html.split(`href="${FORM}"`).length - 1, 1, `${p.file}: one link to the form`);
+    assert.equal(html.split(`href="${PLAY}"`).length - 1, 1, `${p.file}: one link to the test`);
+    assert.ok(!html.includes("{group}"), `${p.file}: the place of the group link`);
     assert.equal(data(p.file).getFor.android.replaceAll("\u00a0", " "), p.main);
     assert.deepEqual(Object.keys(data(p.file).files.found), ["mac", "win", "linux", "deb"]);
     assert.equal(data(p.file).files.version, "9.9.9");
     assert.doesNotMatch(html, /Zapisy (już )?wkrótce|opens soon/i, p.file);
-    assert.doesNotMatch(html, /play\.google\.com|[\w.+-]+@[\w-]+\.\w/);
+    assert.doesNotMatch(html, /docs\.google\.com|forms\.gle|[\w.+-]+@[\w-]+\.\w/);
   }
 });
 
-test("without the form the Android row says that sign-up opens soon, and offers no file", (t) => {
+test("without the test link the Android row says that sign-up opens soon, and offers no file", (t) => {
   const { status, stderr, read, everything } = build(t, "");
   assert.equal(status, 0, stderr);
   assert.doesNotMatch(everything(), /\.apk/i);
@@ -121,23 +124,18 @@ test("a gap or a block that the page cannot show stops the policy", () => {
   assert.equal(render("# A\n\n1. **b** <i>\n2. c"), "<h1>A</h1>\n<ol>\n<li><b>b</b> &lt;i></li>\n<li>c</li>\n</ol>");
 });
 
-test("a short forms.gle address works too", (t) => {
-  const { status, stderr, read } = build(t, "https://forms.gle/abc123?a=1&b=2");
-  assert.equal(status, 0, stderr);
-  for (const p of pages) assert.ok(row(read(p.file), "android").includes(`<a href="https://forms.gle/abc123?a=1&amp;b=2" target="_blank" rel="noopener">${p.join}</a>`), p.file);
-});
-
 for (const address of [
-  "http://docs.google.com/forms/d/e/abc/viewform",
-  "https://docs.google.com.example.com/forms/abc",
-  "https://docs.google.com/document/d/abc",
+  "http://play.google.com/apps/testing/example.app",
+  "https://play.google.com.example.com/apps/testing/example.app",
+  "https://play.google.com/apps/internaltest/123",
   "https://play.google.com/store/apps/details?id=example",
+  "https://docs.google.com/forms/d/e/abc/viewform",
   "mailto:someone",
-  " https://forms.gle/abc123",
+  " https://play.google.com/apps/testing/example.app",
 ]) {
   test(`refuses ${address}`, (t) => {
     const { status, stderr } = build(t, address);
     assert.notEqual(status, 0);
-    assert.match(stderr, /Not a Google Form link/);
+    assert.match(stderr, /Not a Google Play test link/);
   });
 }
