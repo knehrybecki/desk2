@@ -450,7 +450,8 @@ pub(crate) fn assign(app: &AppHandle, slug: &str, text: &str) -> Result<usize, S
     }
 }
 
-/// The owner's decision about a mockup, for the queue of a conversation or for its terminal. `key`: the window
+/// The owner's decision about a mockup, or the failed tests of a branch (`ci_return`), for the queue of a conversation
+/// or for its terminal. `key`: the window
 /// takes one message only once. The error says whether it may have got there without a confirmation.
 pub(crate) fn tell_decision(app: &AppHandle, slug: &str, text: &str, key: &str) -> Result<(), bool> {
     use phone_window::Miss;

@@ -54,8 +54,8 @@ export async function switchClaudeAccount(
   return slug;
 }
 
-/** Move only the replaced identity; retain its lane, tab, title and proportions. */
-export function switchedTileLayout(layout: Layout, previous: SessionInfo, next: SessionInfo): Partial<Layout> {
+/** Move only the replaced identity; retain its lane, tab, title and proportions. `project`: its new sessions start at this account too. */
+export function switchedTileLayout(layout: Layout, previous: SessionInfo, next: SessionInfo, project = true): Partial<Layout> {
   const oldKey = storedSessionKey(previous);
   const classicKey = legacySessionKey(previous);
   const key = storedSessionKey(next);
@@ -72,6 +72,6 @@ export function switchedTileLayout(layout: Layout, previous: SessionInfo, next: 
     minimized: (layout.minimized ?? []).map(replace),
     hiddenSessionSlugs: (layout.hiddenSessionSlugs ?? []).filter((slug) => slug !== previous.slug && slug !== next.slug),
     tileAccounts: { ...layout.tileAccounts, [classicKey]: next.account! },
-    projectAccounts: { ...layout.projectAccounts, [next.path]: next.account! },
+    ...(project && { projectAccounts: { ...layout.projectAccounts, [next.path]: next.account! } }),
   };
 }

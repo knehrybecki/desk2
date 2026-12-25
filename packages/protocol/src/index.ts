@@ -438,10 +438,13 @@ export interface CoffeeStatus {
   stoppedBecause: string | null;
 }
 
+/** From one account to another, by their ids. */
+export interface EveningMove { from: string; to: string }
+
 /** "Done for today" (`evening.rs`). Times in Unix seconds. */
 export interface EveningView {
   /** The silence that is on now. */
-  night: { since: number; until: number } | null;
+  night: { since: number; until: number; /** Accounts whose sessions may go on at another one this night, when they are used up. */ moves?: EveningMove[] } | null;
   /** `null`: this computer has none. */
   battery: { percent: number; charging: boolean } | null;
   /** Work goes on also with the lid closed. */

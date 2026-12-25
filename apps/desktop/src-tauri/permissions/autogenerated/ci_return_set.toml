@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ci-return-set"
+description = "Enables the ci_return_set command without any pre-configured scope."
+commands.allow = ["ci_return_set"]
+
+[[permission]]
+identifier = "deny-ci-return-set"
+description = "Denies the ci_return_set command without any pre-configured scope."
+commands.deny = ["ci_return_set"]

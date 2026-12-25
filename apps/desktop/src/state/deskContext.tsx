@@ -11,6 +11,7 @@ import { type TileView } from "@/lib/tileChat";
 import { keepSince } from "@/lib/workSince";
 import { themeById } from "@/lib/themes";
 import { applyPrefs, hasStored, setPrefs } from "@/state/prefs";
+import { useClosingSlugs } from "@/state/closingSlugs";
 import { createAutostartScheduler } from "@/state/autostart";
 import { autostartKeys, resumeAll } from "@/state/restore";
 import {
@@ -77,6 +78,8 @@ interface DeskContextValue {
   setAccountSwitchSlug: (slug: string | null) => void;
   /** Returns the slug the session has now. */
   switchAccount: (session: SessionInfo, account: string) => Promise<string>;
+  /** Desk goes on with this session at another account: the project and the next new session keep theirs. `task`: its first message there. */
+  moveAccount: (session: SessionInfo, account: string, task?: string) => Promise<string>;
   /** Open while a new Claude session waits for the owner to pick its account. */
   accountAsk: AccountAsk | null;
   branches: Map<string, string | null>;
@@ -239,7 +242,9 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
     if (states) setStates((prev) => states.map((next) => keepSince(prev.find((s) => s.slug === next.slug), next)));
   }, [bootstrap]);
 
-  const rawSessions = liveSessions ?? bootstrap?.sessions ?? [];
+  const { closing, whileClosing } = useClosingSlugs();
+  const listed = liveSessions ?? bootstrap?.sessions;
+  const rawSessions = useMemo(() => (listed ?? []).filter((s) => !closing.has(s.slug)), [listed, closing]);
   const rawSessionsRef = useRef(rawSessions);
   rawSessionsRef.current = rawSessions;
   const hiddenSessionSlugs = bootstrap?.layout.hiddenSessionSlugs;
@@ -561,12 +566,14 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
           opts.model, opts.effort, opts.place, opts.task, opts.branch,
         );
         forgetTileChat(slug);
-        if (keepAccount) await persistLayout(keepAccount).catch(console.warn);
+        // `persistLayout` changes the layout on the screen at once; the terminal does not wait for the disk.
+        const saves: Promise<void>[] = [];
+        if (keepAccount) saves.push(persistLayout(keepAccount).catch(console.warn));
         // A project removed from the list comes back when it is opened again.
         const stored = qc.getQueryData<Bootstrap>(["bootstrap"])?.layout;
         if (stored && unhideProject(stored, path)) {
-          await persistLayout((layout) => unhideProject(layout, path) ?? {}).catch(console.warn);
-          void qc.invalidateQueries({ queryKey: ["projects"] });
+          saves.push(persistLayout((layout) => unhideProject(layout, path) ?? {}).catch(console.warn)
+            .then(() => void qc.invalidateQueries({ queryKey: ["projects"] })));
         }
         if (opts.input) await api.typeIntoSession(slug, opts.input);
         setHiddenSlugs((prev) => {
@@ -577,8 +584,9 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
         // Known to the screen before it is selected.
         await qc.refetchQueries({ queryKey: isCloudSlug(slug) ? CLOUD_RUNS_KEY : ["sessions"] });
         const started = qc.getQueryData<SessionInfo[]>(["sessions"])?.find((s) => s.slug === slug);
-        if (started) await persistLayout((layout) => rememberTile(layout, started, true, opts.command)).catch(console.warn);
+        if (started) saves.push(persistLayout((layout) => rememberTile(layout, started, true, opts.command)).catch(console.warn));
         setActiveSlug(slug);
+        await Promise.all(saves);
         return slug;
       } finally {
         releaseReservedInstance(inFlightInstancesRef.current, path, agent, nextInstance);
@@ -587,7 +595,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
     [persistLayout, qc],
   );
 
-  const switchAccount = useCallback(async (session: SessionInfo, account: string) => {
+  const changeAccount = useCallback(async (session: SessionInfo, account: string, chosen: boolean, task?: string) => {
     if (lockedRef.current) throw new Error("Desk jest zablokowany");
     if (accountSwitchBusy.current) throw new Error("Desk przełącza teraz konto innej sesji. Spróbuj za chwilę.");
     accountSwitchBusy.current = true;
@@ -605,26 +613,29 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
         prepare: api.prepareAccountSwitch,
         // Never consult saved hook state for the destination account:
         // a missing prepared id means an ordinary new Claude session.
-        open: (next, id) => api.openSession(next.path, next.agent, next.instance, undefined, id, false, next.account, session.view),
+        open: (next, id) => api.openSession(next.path, next.agent, next.instance, undefined, id, false, next.account, session.view, undefined, undefined, undefined, next.account === account ? task : undefined),
         save: (previous, next) => {
           // At once: the tile under the new slug may draw its chat any moment.
           moveTileChat(previous.slug, next.slug, next.account!);
-          return persistLayout((layout) => switchedTileLayout(layout, previous, next));
+          return persistLayout((layout) => switchedTileLayout(layout, previous, next, chosen));
         },
       });
       await qc.refetchQueries({ queryKey: ["sessions"] });
       if (slug) {
         closedSessionsRef.current.delete(session.slug);
         if (watched) setActiveSlug(slug);
-        rememberAccount(account);
+        if (chosen) rememberAccount(account);
       }
-      setAccountSwitchSlug(null);
+      if (chosen) setAccountSwitchSlug(null);
       return slug ?? session.slug;
     } finally {
       accountSwitchBusy.current = false;
       void qc.invalidateQueries({ queryKey: ["sessions"] });
     }
   }, [persistLayout, qc, states]);
+
+  const switchAccount = useCallback((session: SessionInfo, account: string) => changeAccount(session, account, true), [changeAccount]);
+  const moveAccount = useCallback((session: SessionInfo, account: string, task?: string) => changeAccount(session, account, false, task), [changeAccount]);
 
   const restoreSessionTiles = useCallback(async (slugs: string[]) => {
     if (lockedRef.current) throw new Error("Desk jest zablokowany");
@@ -685,20 +696,25 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
     async (slug: string) => {
       if (lockedRef.current) throw new Error("Desk jest zablokowany");
       const session = rawSessionsRef.current.find((s) => s.slug === slug);
-      await api.killSession(slug);
-      // A session put to sleep gets its chat back when it wakes up.
-      const slept = qc.getQueryData<Bootstrap>(["bootstrap"])?.layout.slept;
-      if (!slept?.some((s) => s.slug === slug)) forgetTileChat(slug);
-      setHiddenSlugs((prev) => prev.has(slug) ? new Set([...prev].filter((item) => item !== slug)) : prev);
-      if (session) await persistLayout((layout) => closedTile(layout, session)).catch(console.warn);
-      await qc.invalidateQueries({ queryKey: ["sessions"] });
-      setActiveSlugState((cur) => {
-        const next = cur === slug ? null : cur;
-        if (next !== cur && next) writeSavedActiveSlug(next);
-        return next;
-      });
+      const wasActive = activeRef.current === slug;
+      // The tile goes away with the click; the backend ends the session behind it.
+      setActiveSlugState((cur) => (cur === slug ? null : cur));
+      try {
+        await whileClosing(slug, async () => {
+          await api.killSession(slug);
+          // A session put to sleep gets its chat back when it wakes up.
+          const slept = qc.getQueryData<Bootstrap>(["bootstrap"])?.layout.slept;
+          if (!slept?.some((s) => s.slug === slug)) forgetTileChat(slug);
+          setHiddenSlugs((prev) => prev.has(slug) ? new Set([...prev].filter((item) => item !== slug)) : prev);
+          if (session) await persistLayout((layout) => closedTile(layout, session)).catch(console.warn);
+          await qc.invalidateQueries({ queryKey: ["sessions"] });
+        });
+      } catch (e) {
+        if (wasActive) setActiveSlugState((cur) => cur ?? slug);
+        throw e;
+      }
     },
-    [persistLayout, qc],
+    [persistLayout, qc, whileClosing],
   );
 
   const home = bootstrap?.home ?? "";
@@ -727,6 +743,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
       accountSwitchSlug,
       setAccountSwitchSlug,
       switchAccount,
+      moveAccount,
       branches,
       dirtyCounts,
       activeSlug,
@@ -761,7 +778,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
     [
       home, ownerFirstName, version, isDev, supportDir, tmuxSocket, layout,
       projects, sessions, hiddenSessions, states, agents, accounts,
-      accountSwitchSlug, switchAccount, branches, dirtyCounts, activeSlug,
+      accountSwitchSlug, switchAccount, moveAccount, branches, dirtyCounts, activeSlug,
       paletteOpen, runOpen, newProjectOpen, newProjectName, sessionPreviewRequested,
       workflowFocus, autostartNotice, clearAutostartNotice, restored, startupRestoring, resumeRestored,
       discardRestored, locked, setLocked, openProjectSession, accountAsk,

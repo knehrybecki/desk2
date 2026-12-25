@@ -38,6 +38,39 @@ function ghErrText(tr, err) {
   return err.message || tr("Błąd: {e}", { e: err.kind });
 }
 
+const CI_TEXT = {
+  none: "Desk sprawdza gałęzie z otwartą sesją.",
+  watching: "Desk czeka na wynik testów ostatniej zmiany.",
+  ready: "Testy nie przeszły. Agent dostanie je, gdy będzie wolny, próba {n} z {of}.",
+  sent: "Agent poprawia nieudane testy, próba {n} z {of}.",
+  passed: "Testy ostatniej zmiany przeszły.",
+  tried: "Testy nadal padają po {of} próbach agenta. Sprawa czeka na Ciebie.",
+  goal: "Te testy padają też na gałęzi {goal}, więc agent ich nie poprawia.",
+  cut: "GitHub przerwał testy mimo ponowienia. To nie wygląda na błąd kodu.",
+  noChange: "Agent skończył, ale na GitHubie nie ma nowej zmiany. Sprawa czeka na Ciebie.",
+  notPushed: "Poprawka agenta czeka na wypchnięcie.",
+  others: "Testy padły na zmianie spoza tego komputera, więc agent jej nie dostał.",
+  stopped: "Zatrzymane na tej gałęzi. Agent nie dostanie kolejnych nieudanych testów.",
+};
+/** Nothing goes on by itself: a person has to look. */
+const CI_WAITS = ["tried", "goal", "cut", "noChange", "notPushed", "others"];
+
+/** The switch "failed tests go back to the agent" and how it goes on the branch of this folder. */
+function ciReturn(tr, view) {
+  const waits = CI_WAITS.includes(view.state);
+  const names = view.tests.join(", ");
+  return {
+    hasCiReturn: true,
+    ciReturnOn: view.on,
+    ciReturnHint: tr("Agent, który pisał kod, dostaje nieudane testy z GitHuba i poprawia je, najwyżej trzy razy. Potem sprawa czeka na Ciebie. Ustawienie dotyczy całego projektu."),
+    ciText: tr(CI_TEXT[view.state] ?? CI_TEXT.none, { n: view.attempt, of: view.of, goal: view.goal }),
+    ciTone: waits ? "t-amber" : view.state === "passed" ? "t-emerald" : view.state === "sent" ? "t-accent" : "muted",
+    ciTests: names && view.state !== "stopped" ? tr("Nieudane: {names}", { names }) : "",
+    ciCanStop: ["watching", "ready", "sent"].includes(view.state),
+    ciCanBegin: waits || view.state === "stopped",
+  };
+}
+
 export class Component extends DCLogic {
   constructor(props) {
     super(props);
@@ -467,6 +500,10 @@ export class Component extends DCLogic {
       checksError: ghErrText(tr, checksError),
       checksEmpty: !checksError && checks.length === 0,
       checksSummary,
+      ...(this.props.ciReturn ? ciReturn(tr, this.props.ciReturn) : { hasCiReturn: false }),
+      toggleCiReturn: () => void this.runAction(() => actions.ciReturnSet(!this.props.ciReturn.on)),
+      ciStop: () => void this.runAction(() => actions.ciReturnStop(true)),
+      ciBegin: () => void this.runAction(() => actions.ciReturnStop(false)),
       hasActiveFile: !!activeStatus,
       showModes: !!activeStatus && !readOnly,
       activePathLabel,

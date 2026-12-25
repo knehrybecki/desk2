@@ -2,6 +2,8 @@ import type { AccountUsage, SessionInfo, SessionState } from "@desk2/protocol";
 import { decidingWindows } from "./limits";
 import type { AgentTurn } from "./chatModel";
 import type { ChatStore, Thread } from "./chatStore";
+import { isAccountNote } from "./accountNote";
+import { isCiNote } from "./ciNote";
 import { isDiskNote } from "./diskPauses";
 import type { MessageQueue } from "./messageQueue";
 import { tileChatId } from "./tileChat";
@@ -93,6 +95,8 @@ export class ChildReports {
     now: () => number = Date.now,
     /** Which account to use when the limit stopped a session. */
     private advise: (session: SessionInfo) => Promise<string> = async () => "",
+    /** Desk is about to go on with it at another account: it has not failed yet. */
+    private held: (slug: string) => boolean = () => false,
   ) {
     this.started = now();
   }
@@ -113,7 +117,13 @@ export class ChildReports {
     this.scan();
   }
 
+  /** Whom `held` held may have stayed as it was. */
+  again() {
+    this.scan();
+  }
+
   private now(slug: string): Now {
+    if (this.held(slug)) return { kind: "work", key: "work" };
     const id = tileChatId(slug);
     const thread = this.store.get(id);
     // A terminal with a chat beside it is still a terminal.
@@ -178,8 +188,8 @@ export class ChildReports {
   private rounds(lead: Thread): number {
     let n = 0;
     for (const t of lead.chat.turns.toReversed()) {
-      // A note about the disk or an update is neither a report nor a word of the owner.
-      if (t.role !== "user" || isDiskNote(t.text) || isUpdateNote(t.text)) continue;
+      // A note about the disk, an account, an update or failed tests is neither a report nor a word of the owner.
+      if (t.role !== "user" || isDiskNote(t.text) || isUpdateNote(t.text) || isAccountNote(t.text) || isCiNote(t.text)) continue;
       if (!isReport(t.text)) break;
       n++;
     }

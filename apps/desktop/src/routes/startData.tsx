@@ -3,6 +3,7 @@ import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { listen } from "@tauri-apps/api/event";
 import { AUTOMATIONS_RUN_EVENT, type BotRun } from "@desk2/protocol";
+import { accountDataApi } from "@/lib/accountDataApi";
 import { api } from "@/lib/api";
 import { onboardingProgress } from "@/lib/onboarding";
 import { useProgramStatuses } from "@/lib/programStatus";
@@ -21,11 +22,11 @@ import { useOnboardingStatus } from "@/state/onboarding";
 import { useResumeSession } from "@/state/resume";
 import { useToast } from "@/components/ui/toast";
 import { SCREEN_ROUTE } from "@/lib/nav";
-import { useFlowRuns } from "./flow/flowData";
+import { useFlows } from "./flow/flowData";
 import { flowSessions } from "./flow/flowModel";
 import { buildSesModel } from "./sessionsModel";
 import type { StartFeatureToggle } from "./startFunctions";
-import { buildStartSnapshot, workRows } from "./startModel";
+import { buildStartSnapshot, workAccounts, workRows } from "./startModel";
 import { NativeStartContent } from "./startView";
 
 /** Conversations to go back to: the last one large, the rest below it. */
@@ -63,7 +64,9 @@ export function NativeStartView() {
   // The names and states are those of the Sessions screen, so the two never say different things.
   const { layout, projects, sessions, hiddenSessions, states, branches, agents, accounts } = desk;
   const programs = useProgramStatuses();
-  const { data: flowRuns } = useFlowRuns();
+  const { flows, runs: flowRuns } = useFlows();
+  // The same readings as the screen of the accounts; without them the window only says what is left.
+  const samples = useQuery({ queryKey: ["account-usage-history"], queryFn: accountDataApi.history, refetchInterval: 60_000 });
   const { data: chatDir } = useQuery({ queryKey: ["chat-dir"], queryFn: () => api.chatDir(), staleTime: Infinity });
   const { disks } = useWorktreeDisk();
   const [now, setNow] = useState(() => Date.now());
@@ -76,9 +79,10 @@ export function NativeStartView() {
   const work = useMemo(() => {
     const model = layout ? buildSesModel({
       projects, sessions, hidden: hiddenSessions, states, branches, layout, now, accounts, programs,
-      threadOverrides: sessionOverrides(threads, agents), flows: flowSessions(flowRuns ?? []), chatDir, disks, tr,
+      threadOverrides: sessionOverrides(threads, agents), flows: flowSessions(flowRuns), chatDir, disks, tr,
     }) : null;
-    return workRows(model, workSince(states, threads), now);
+    const paidBy = workAccounts([...sessions, ...hiddenSessions], threads);
+    return workRows(model, workSince(states, threads), now).map((r) => ({ ...r, account: paidBy.get(r.slug) }));
   }, [layout, projects, sessions, hiddenSessions, states, branches, now, accounts, programs, threads, agents, flowRuns, chatDir, disks, tr]);
 
   const quiet = !parts.waiting.length && !work.length;
@@ -90,6 +94,7 @@ export function NativeStartView() {
     projects, sessions: [...sessions, ...hiddenSessions], states, accounts,
     bots: bots.data ?? [], tasks: tasks.data ?? [], usage: usage.data ?? [],
     runs: runs.flatMap(q => q.data ?? []),
+    samples: samples.data, flows, autoSwitch: layout?.autoSwitchAccounts,
   });
   const setup = useOnboardingStatus().data;
   const ownerName = setup?.state.ownerName?.trim() || desk.ownerFirstName;

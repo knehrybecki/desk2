@@ -4,9 +4,10 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type { Notice, NoticeAct, NoticeView } from "@desk2/protocol";
 import { api, isTauriRuntime } from "@/lib/api";
-import { parseQuestions } from "@/lib/attention";
-import { noticeFixture, noticeFixtureAct } from "@/lib/noticeFixture";
-import { EMPTY_VIEW, partsOf, SHORT_MS, threadOf, withKind, withMute, type Parts } from "@/lib/notices";
+import type { PermissionDetails } from "@/lib/chatModel";
+import { askedBy, sendAnswer, type Answer, type Answered } from "@/lib/noticeAnswer";
+import { noticeFixture, noticeFixtureAct, noticeFixtureAsked } from "@/lib/noticeFixture";
+import { EMPTY_VIEW, partsOf, SHORT_MS, withKind, withMute, type Parts } from "@/lib/notices";
 import { openChat } from "@/phone/useOwnerEvents";
 import { useToast } from "@/components/ui/toast";
 import { useTr } from "@/dc/useTr";
@@ -23,8 +24,10 @@ export interface Notices {
   act: (act: NoticeAct) => void;
   /** Shows the conversation; the other cards fold into one row. */
   open: (chat: string) => void;
-  /** Answers exactly this request; an older or a settled one does nothing. */
-  answer: (n: Notice, how: { allow: boolean } | { text: string }) => Promise<void>;
+  /** Answers exactly this request; an older or a settled one does nothing. `quiet`: the caller tells why it was not sent. */
+  answer: (n: Notice, how: Answer, quiet?: boolean) => Promise<Answered>;
+  /** The whole request of a conversation behind a notice, as long as it waits. */
+  asked: (n: Notice) => PermissionDetails | null;
   mute: (chat: string, on: boolean) => void;
 }
 
@@ -33,7 +36,7 @@ const Context = createContext<Notices | null>(null);
 /** Outside the main window (a test, a window of one session) there is no list. */
 const NONE: Notices = {
   view: EMPTY_VIEW, parts: { waiting: [], finished: [], earlier: [] }, folded: new Set(), boxOpen: false,
-  setBoxOpen: () => {}, act: () => {}, open: () => {}, answer: async () => {}, mute: () => {},
+  setBoxOpen: () => {}, act: () => {}, open: () => {}, answer: async () => "old", asked: () => null, mute: () => {},
 };
 export const useNotices = (): Notices => useContext(Context) ?? NONE;
 
@@ -106,24 +109,20 @@ export function NoticesProvider({ children }: { children: ReactNode }) {
     });
   }, [act, restoreSessionTiles, setActiveSlug]);
 
-  const answer = useCallback(async (n: Notice, how: { allow: boolean } | { text: string }) => {
-    const old = () => toast(tr("Ta prośba jest już nieaktualna."));
-    // The list may be a moment behind: what is not on it any more waits for nobody.
-    if (!latest.current.rows.some((r) => r.id === n.id && r.part === "waiting")) return old();
-    if (!isTauriRuntime()) return act({ act: "seen", chat: n.chat });
-    if (n.via === "tool") {
-      if ("allow" in how) await api.mcpAnswerApproval(n.request, how.allow).catch(old);
-      return;
-    }
-    const thread = threadOf(n.chat);
-    const pending = thread ? store.get(thread)?.chat.pending : null;
-    if (!thread || pending?.id !== n.request) return old();
-    if ("allow" in how) {
-      if (!(await store.answerPending(thread, n.request, how.allow))) old();
-      return;
-    }
-    const [question] = parseQuestions(pending.summary);
-    if (!question || !(await store.answerQuestion(thread, n.request, { [question.question]: how.text }))) old();
+  const asked = useCallback((n: Notice) => (isTauriRuntime() ? askedBy(store, n) : noticeFixtureAsked(n)), [store]);
+
+  const answer = useCallback(async (n: Notice, how: Answer, quiet = false): Promise<Answered> => {
+    const send = async (): Promise<Answered> => {
+      // The list may be a moment behind: what is not on it any more waits for nobody.
+      if (!latest.current.rows.some((r) => r.id === n.id && r.part === "waiting")) return "old";
+      if (isTauriRuntime()) return sendAnswer(n, how, store, api.mcpAnswerApproval);
+      act({ act: "seen", chat: n.chat });
+      return "sent";
+    };
+    const done = await send();
+    if (done === "old") toast(tr("Ta prośba jest już nieaktualna."));
+    else if (done !== "sent" && !quiet) toast(done.failed || tr("Nie udało się wysłać odpowiedzi. Spróbuj jeszcze raz."));
+    return done;
   }, [act, store, toast, tr]);
 
   // An answer from a notification of the computer or from a phone. It names one request, and only that one is answered.
@@ -158,6 +157,6 @@ export function NoticesProvider({ children }: { children: ReactNode }) {
   useEffect(() => { if (locked) setBoxOpen(false); }, [locked]);
 
   const parts = useMemo(() => partsOf(view), [view]);
-  const value = useMemo<Notices>(() => ({ view, parts, folded, boxOpen, setBoxOpen, act, open, answer, mute }), [view, parts, folded, boxOpen, act, open, answer, mute]);
+  const value = useMemo<Notices>(() => ({ view, parts, folded, boxOpen, setBoxOpen, act, open, answer, asked, mute }), [view, parts, folded, boxOpen, act, open, answer, asked, mute]);
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }
