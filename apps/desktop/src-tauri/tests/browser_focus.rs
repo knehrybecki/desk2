@@ -42,7 +42,7 @@ mod mac {
     use tauri::window::WindowBuilder;
 
     pub const PORT: &str = "DESK_FOCUS_TEST_PORT";
-    const PATIENCE: Duration = Duration::from_secs(30);
+    const PATIENCE: Duration = Duration::from_secs(60);
 
     // ── Local test server ───────────────────────────────────────────────────
 
@@ -53,7 +53,52 @@ mod mac {
         let body = match path {
             "/desk" => r#"<!doctype html><meta charset="utf-8"><title>Desk</title>
                 <textarea id="chat" placeholder="Write here"></textarea>
-                <script>document.getElementById('chat').focus();</script>"#
+                <script>
+                  const c = document.getElementById('chat');
+                  c.focus();
+                </script>"#
+                .to_string(),
+            "/dialog-page" => r#"<!doctype html><meta charset="utf-8"><title>Dialog page</title>
+                <style>
+                  body { margin: 0; padding: 16px; font-family: sans-serif; }
+                  dialog { padding: 16px; border: 1px solid #888; }
+                </style>
+                <button id="open-menu" type="button" aria-haspopup="menu">Menu</button>
+                <div id="site-menu" role="menu" hidden>
+                  <button id="mi-search" type="button" role="menuitem">Szukaj w ustawieniach</button>
+                </div>
+                <dialog id="search-dlg">
+                  <form id="dlg-form" method="dialog">
+                    <label for="dlg-search">Szukaj</label>
+                    <input id="dlg-search" type="search" autofocus placeholder="Szukaj">
+                    <button id="dlg-go" type="submit">Zastosuj</button>
+                  </form>
+                </dialog>
+                <pre id="dlg-log"></pre>
+                <script>
+                  const dlog = [];
+                  const dmark = (s) => { dlog.push(s); document.getElementById('dlg-log').textContent = dlog.join(','); };
+                  const dlg = document.getElementById('search-dlg');
+                  const inp = document.getElementById('dlg-search');
+                  inp.addEventListener('focus', () => dmark('dlg:focus'));
+                  inp.addEventListener('input', () => dmark('dlg:input:' + inp.value));
+                  document.getElementById('dlg-form').addEventListener('submit', (e) => {
+                    e.preventDefault();
+                    dmark('dlg:submit:' + inp.value);
+                  });
+                  dlg.addEventListener('close', () => dmark('dlg:closed'));
+                  document.getElementById('open-menu').addEventListener('click', () => {
+                    document.getElementById('site-menu').hidden = false;
+                    dmark('menu:opened');
+                  });
+                  document.getElementById('mi-search').addEventListener('click', () => {
+                    document.getElementById('site-menu').hidden = true;
+                    dlg.showModal();
+                    inp.focus();
+                    setTimeout(() => inp.focus(), 40);
+                    dmark('dlg:opened');
+                  });
+                </script>"#
                 .to_string(),
             "/plain" => r#"<!doctype html><meta charset="utf-8"><title>Plain</title>
                 <button id="plain-btn" type="button">Plain button</button>"#
@@ -178,6 +223,64 @@ mod mac {
         })
         .unwrap();
         rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    }
+
+    fn eval_main(app: &AppHandle, script: &str) -> String {
+        let wv = app.get_webview("main").unwrap();
+        let (tx, rx) = mpsc::channel();
+        wv.eval_with_callback(script.to_string(), move |out| {
+            let _ = tx.send(out);
+        })
+        .unwrap();
+        let raw = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        serde_json::from_str::<String>(&raw).unwrap_or(raw)
+    }
+
+    /// Type `text` as real AppKit `KeyDown` events routed through our offscreen `NSWindow` to its current
+    /// `firstResponder` (never touching system HID or activating the app).
+    fn type_keys_into_window(app: &AppHandle, text: &str) {
+        let chars: Vec<char> = text.chars().collect();
+        for ch in chars {
+            let (tx, rx) = mpsc::channel();
+            let handle = app.clone();
+            app.run_on_main_thread(move || {
+                let window = handle.get_window("main").unwrap();
+                let ns_win = window.ns_window().unwrap();
+                unsafe {
+                    let win = ns_win.cast::<AnyObject>().as_ref().unwrap();
+                    let win_num: isize = msg_send![win, windowNumber];
+                    let ns_app: Retained<AnyObject> = msg_send![class!(NSApplication), sharedApplication];
+                    let mode = NSString::from_str("kCFRunLoopDefaultMode");
+                    let s = NSString::from_str(&ch.to_string());
+                    let down: Retained<NSEvent> = msg_send![
+                        class!(NSEvent),
+                        keyEventWithType: NSEventType::KeyDown,
+                        location: NSPoint::new(0.0, 0.0),
+                        modifierFlags: NSEventModifierFlags::empty(),
+                        timestamp: 0.0f64,
+                        windowNumber: win_num,
+                        context: std::ptr::null::<AnyObject>(),
+                        characters: &*s,
+                        charactersIgnoringModifiers: &*s,
+                        isARepeat: Bool::NO,
+                        keyCode: 0u16
+                    ];
+                    let _: () = msg_send![&*ns_app, postEvent: &*down, atStart: Bool::YES];
+                    let _: Option<Retained<NSEvent>> = msg_send![
+                        &*ns_app,
+                        nextEventMatchingMask: NSEventMask::KeyDown,
+                        untilDate: std::ptr::null::<AnyObject>(),
+                        inMode: &*mode,
+                        dequeue: Bool::YES
+                    ];
+                    let _: () = msg_send![win, sendEvent: &*down];
+                }
+                let _ = tx.send(());
+            })
+            .unwrap();
+            rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            std::thread::sleep(Duration::from_millis(12));
+        }
     }
 
     fn focus_main(app: &AppHandle) {
@@ -507,6 +610,102 @@ mod mac {
                 &mut failures,
                 who_after_click == user_label,
                 format!("user mouse click inside page focuses tab: firstResponder={who_after_click} (expected {user_label})"),
+            );
+
+            // ── Scenario 4: Live 25.12 regression — user actively typing in Desk chat while a Desk chat agent
+            // clicks a menu item opening a `<dialog>` with autofocus + deferred `input.focus()`.
+            let chat = "chat-live-dialog";
+            pages::native_browser_select_session(handle.clone(), "desk".into(), None).unwrap();
+            // Close user's own tab first so follow_tab shows the agent's tab beside the chat.
+            pages::native_browser_close_tab(handle.clone(), user_tab_id).unwrap();
+            focus_main(&handle);
+            eval_main(&handle, "(() => { const c = document.getElementById('chat'); c.value = ''; c.focus(); return 'ok'; })()");
+
+            let was = is_active(&handle);
+            step(&handle, chat, json!({ "action": "open", "url": format!("{base}/dialog-page") }));
+            let agent_tab_id = pages::native_browser_state().tabs.last().unwrap().id.clone();
+            let agent_tab_label = format!("desk-browser-tab-{}", agent_tab_id.trim_start_matches('t'));
+            let _ = pages::native_browser_follow_tab(handle.clone(), agent_tab_id);
+            assert_stays(&mut failures, &handle, "main", was, "dialog scenario: agent open + follow_tab");
+
+            // User starts typing in Desk's chat input.
+            type_keys_into_window(&handle, "jes");
+            // Agent clicks menu button, then menu item that opens `<dialog>.showModal()` with autofocus + setTimeout focus().
+            let was = is_active(&handle);
+            step(&handle, chat, json!({ "action": "click", "text": "Menu" }));
+            assert_stays(&mut failures, &handle, "main", was, "dialog scenario: agent clicks Menu");
+
+            let was = is_active(&handle);
+            step(&handle, chat, json!({ "action": "click", "text": "Szukaj w ustawieniach" }));
+            // Wait past the page's 40ms deferred `setTimeout(() => inp.focus(), 40)` while user keeps typing!
+            type_keys_into_window(&handle, "zcze ");
+            std::thread::sleep(Duration::from_millis(80));
+            type_keys_into_window(&handle, "pisze w Desku");
+            assert_stays(&mut failures, &handle, "main", was, "dialog scenario: dialog autofocus + deferred focus() during live typing");
+
+            // Verify EVERY typed character landed in Desk's chat textarea and ZERO characters leaked to the dialog search input!
+            let chat_val = eval_main(&handle, "document.getElementById('chat').value");
+            check(
+                &mut failures,
+                chat_val == "jeszcze pisze w Desku",
+                format!("Desk chat received all typed characters without loss: {chat_val:?}"),
+            );
+            let dlg_snap = step(&handle, chat, json!({ "action": "snapshot" }));
+            check(
+                &mut failures,
+                !dlg_snap.contains("jes") && !dlg_snap.contains("pisze"),
+                format!("dialog search input received zero leaked owner characters:\n{dlg_snap}"),
+            );
+
+            // Agent can still type into the autofocused dialog input, submit it, and close the dialog with Escape!
+            let was = is_active(&handle);
+            let out_dlg_type = step(&handle, chat, json!({ "action": "type", "text": "bezpieczenstwo", "submit": true }));
+            assert_stays(&mut failures, &handle, "main", was, "dialog scenario: agent types & submits inside dialog");
+            check(
+                &mut failures,
+                out_dlg_type.contains("dlg:submit:bezpieczenstwo"),
+                format!("agent typed & submitted dialog form: {out_dlg_type}"),
+            );
+            let was = is_active(&handle);
+            step(&handle, chat, json!({ "action": "press", "key": "Escape" }));
+            assert_stays(&mut failures, &handle, "main", was, "dialog scenario: agent closes dialog with Escape");
+            let dlg_read = step(&handle, chat, json!({ "action": "read" }));
+            check(
+                &mut failures,
+                dlg_read.contains("dlg:closed") && dlg_read.contains("dlg:focus"),
+                format!("dialog fired focus and closed on Escape: {dlg_read}"),
+            );
+            let chat_val_after = eval_main(&handle, "document.getElementById('chat').value");
+            check(
+                &mut failures,
+                chat_val_after == "jeszcze pisze w Desku",
+                format!("Desk chat text stayed untouched after agent dialog actions: {chat_val_after:?}"),
+            );
+
+            // When the owner clicks the page themselves, the keyboard moves to the page and typing lands there.
+            step(&handle, chat, json!({ "action": "click", "text": "Menu" }));
+            step(&handle, chat, json!({ "action": "click", "text": "Szukaj w ustawieniach" }));
+            click_tab_in_window(&handle, &agent_tab_label, 675.0, 350.0);
+            std::thread::sleep(Duration::from_millis(120));
+            let (who_user_clicked, _, _) = focus_snapshot(&handle);
+            check(
+                &mut failures,
+                who_user_clicked == agent_tab_label,
+                format!("dialog scenario: owner clicking page moves keyboard to page: {who_user_clicked} (expected {agent_tab_label})"),
+            );
+            type_keys_into_window(&handle, "abc");
+            std::thread::sleep(Duration::from_millis(80));
+            let dlg_after_owner_type = step(&handle, chat, json!({ "action": "snapshot" }));
+            check(
+                &mut failures,
+                dlg_after_owner_type.contains("abc"),
+                format!("dialog scenario: owner typing after clicking page lands in page input:\n{dlg_after_owner_type}"),
+            );
+            let chat_val_final = eval_main(&handle, "document.getElementById('chat').value");
+            check(
+                &mut failures,
+                chat_val_final == "jeszcze pisze w Desku",
+                format!("dialog scenario: owner typing on page does not go into Desk chat: {chat_val_final:?}"),
             );
 
             println!("DONE failures={}", failures.len());
