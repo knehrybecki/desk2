@@ -55,6 +55,7 @@ import { ThemeProvider, useTheme } from './src/theme';
 import { useDeskTransport, type DeskTransportState } from './src/useDeskTransport';
 import { useDictation } from './src/useDictation';
 import { useLiveCall } from './src/useLiveCall';
+import { parseDeskOpenChatUrl } from './src/callLogic';
 import { speechLang } from './src/callVoice';
 import { useApplePush } from './src/useApplePush';
 import { useBackgroundNotices } from './src/useBackgroundNotices';
@@ -280,7 +281,11 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
       const request = approvals.requests.find((r) => r.id === id);
       if (request && inSession(sessions ?? NONE, approvals.requests, request)) openSession(request.slug);
       else if (request) setSheet({ k: 'ask', id: request.id });
-      else toTab('start');
+      else {
+        const missed = !id ? inbox?.rows.find((r) => r.fresh && r.id.startsWith('missed-call:') && r.chat) : null;
+        if (missed) openSession(missed.chat);
+        else toTab('start');
+      }
     },
   });
   // Null until the switch has been read: neither the iPhone nor the Android service may guess it.
@@ -892,12 +897,16 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     return () => sub.remove();
   }, []);
   useEffect(() => {
-    // A notice only opens the inbox; it never answers or picks an approval.
-    const inbox = (url: string | null | undefined) => { if (url === 'desk://notifications') open({ k: 'notifications' }); };
-    void Linking.getInitialURL().then(inbox).catch(() => {});
-    const sub = Linking.addEventListener('url', ({ url }) => inbox(url));
+    // A notice only opens the inbox or the conversation that called; it never answers or picks an approval.
+    const routeUrl = (url: string | null | undefined) => {
+      if (url === 'desk://notifications') { open({ k: 'notifications' }); return; }
+      const chat = parseDeskOpenChatUrl(url);
+      if (chat) openSession(chat);
+    };
+    void Linking.getInitialURL().then(routeUrl).catch(() => {});
+    const sub = Linking.addEventListener('url', ({ url }) => routeUrl(url));
     return () => sub.remove();
-  }, [open]);
+  }, [open, openSession]);
 
   // ---------------------------------------------------------------- view ----
 

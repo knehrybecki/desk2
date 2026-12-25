@@ -8,7 +8,7 @@ use crate::evening::Silence;
 use crate::owner_events::What;
 use chrono::{Local, Timelike};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex};
@@ -184,6 +184,29 @@ impl Note {
         })
     }
 }
+/// Generic summary of a missed call for the phone lock screen (who + general reason, never result text).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MissedCall {
+    /// Caller shown over encrypted iroh (Android / inbox), e.g. agent or bot name.
+    pub caller: String,
+    /// Fixed generic caller label safe for Apple APNs (e.g. "Claude", "Bot").
+    pub generic_caller: String,
+    pub pl: String,
+    pub en: String,
+}
+
+impl MissedCall {
+    fn text(&self, english: bool, generic: bool) -> String {
+        let who = if generic { &self.generic_caller } else { &self.caller };
+        if english {
+            format!("Missed call: {who} — {}", self.en)
+        } else {
+            format!("Nieodebrane połączenie: {who} — {}", self.pl)
+        }
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 struct Pending {
     id: String,
@@ -196,6 +219,9 @@ struct Pending {
     what: Option<What>,
     #[serde(default, deserialize_with = "known_note", skip_serializing_if = "Option::is_none")]
     note: Option<Note>,
+    /// Set for a missed-call follow-up notice (24 h TTL, who + general reason, no result text).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    missed_call: Option<MissedCall>,
     /// The conversation, for a phone that comes for its notices: it may have it open.
     #[serde(default)]
     chat: String,
@@ -213,17 +239,32 @@ impl Pending {
     }
     /// A note has only counts, or nothing of any session.
     fn may(&self, may: May) -> bool {
+        if self.missed_call.is_some() {
+            return may.calls;
+        }
         self.note.is_some() || may.hear(self.what())
     }
     /// An alarm must not be taken away with the notices of its group, nor replaced by them.
     fn group(&self) -> &'static str {
-        if self.is_alarm() { "desk-alarm" } else { self.what().group() }
+        if self.is_alarm() {
+            "desk-alarm"
+        } else if self.missed_call.is_some() {
+            "desk-missed-call"
+        } else {
+            self.what().group()
+        }
     }
     fn words(&self, english: bool, open: Open) -> Option<String> {
+        if let Some(m) = &self.missed_call {
+            return Some(m.text(english, false));
+        }
         self.note.map_or_else(|| Some(words(self.what(), english, open)), |n| n.words(english, open))
     }
     /// Neither the choice of the owner nor an hour of the night is against it now.
     fn is_allowed(&self, preferences: &Preferences, silent: bool, minute: u16) -> bool {
+        if self.missed_call.is_some() {
+            return !silent && (preferences.allows(self.kind, minute) || preferences.allows(EventKind::Call, minute));
+        }
         self.is_alarm() || (!silent && preferences.allows(self.kind, minute))
     }
 }
@@ -418,6 +459,9 @@ pub struct PushStore {
     open: Mutex<Open>,
     /// "Done for today": only its alarms go out.
     silence: Silence,
+    /// Call ids that at least one phone polled (`PendingCalls`), confirmed showing (Android ack),
+    /// or that an external push service (APNs / ntfy) accepted with HTTP 200.
+    reached_calls: Mutex<HashSet<String>>,
 }
 /// Of the list in `inbox.rs`. A phone takes away the notice of a group with nothing in it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -484,6 +528,7 @@ fn to_phone(device: &mut Device, server: &str, token: &str, event: Option<&Pendi
     let kind = event.map_or(EventKind::Finished, |e| e.kind);
     if let Some(apple) = &mut device.apple {
         let text = match (event, apple.english) {
+            (Some(e), english) if e.missed_call.is_some() => e.missed_call.as_ref().unwrap().text(english, true),
             (Some(e), english) => e.words(english, open).unwrap_or_else(|| e.what().message().into()),
             (None, false) => "Próbne powiadomienie z Deska.".into(),
             (None, true) => "A test notification from Desk.".into(),
@@ -581,7 +626,21 @@ impl PushStore {
             bell: Condvar::new(),
             open: Mutex::default(),
             silence: Silence::default(),
+            reached_calls: Mutex::new(HashSet::new()),
         }
+    }
+    pub fn mark_call_reached(&self, call_id: &str) {
+        if call_id.is_empty() {
+            return;
+        }
+        let mut set = self.reached_calls.lock().unwrap();
+        if set.len() >= 256 {
+            set.clear();
+        }
+        set.insert(call_id.to_string());
+    }
+    pub fn was_call_reached(&self, call_id: &str) -> bool {
+        self.reached_calls.lock().unwrap().contains(call_id)
     }
     pub fn heeding(self, silence: Silence) -> Self {
         Self { silence, ..self }
@@ -796,11 +855,20 @@ impl PushStore {
             }
             device.direct = Some(ask.allowed);
             let mut shown = 0;
+            let mut reached = vec![];
             for p in &mut d.pending {
                 let had = p.targets.len();
                 let done = ask.ack.contains(&p.notice);
                 p.targets.retain(|t| t != ask.node || (ask.allowed && !done));
-                shown += u32::from(done && p.targets.len() < had);
+                if done && p.targets.len() < had {
+                    shown += 1;
+                    if p.kind == EventKind::Call && let Some(cid) = Self::call_id_from_pending(&p.id) {
+                        reached.push(cid.to_string());
+                    }
+                }
+            }
+            for cid in reached {
+                self.mark_call_reached(&cid);
             }
             d.pending.retain(|p| !p.targets.is_empty());
             if shown > 0 {
@@ -939,6 +1007,46 @@ impl PushStore {
     pub fn ring(&self, id: &str, what: What, chat: &str, now: u64) -> Result<(), String> {
         self.add(id, what, None, chat, None, now)
     }
+    /// Queues a persistent (24 h) missed-call notification (who + general reason, no result text).
+    pub fn missed_call(&self, id: &str, kind: EventKind, chat: &str, info: MissedCall, now: u64) -> Result<bool, String> {
+        if !self.told(id)? {
+            return Ok(false);
+        }
+        let what = What::from(kind);
+        self.edit(|d| {
+            if self.silence.is_on(now) {
+                return Ok(());
+            }
+            let targets: Vec<_> = d
+                .devices
+                .iter()
+                .filter(|(_, v)| v.enabled && v.reachable(&d.server))
+                .map(|(k, _)| k.clone())
+                .collect();
+            let wants = d.preferences.events.contains(&kind) || d.preferences.events.contains(&EventKind::Call);
+            if !targets.is_empty() && wants {
+                if d.pending.len() >= 512 {
+                    d.pending.remove(0);
+                }
+                d.pending.push(Pending {
+                    id: id.into(),
+                    notice: new_notice(),
+                    kind,
+                    what: Some(what),
+                    note: None,
+                    missed_call: Some(info.clone()),
+                    chat: chat.into(),
+                    created: now,
+                    targets,
+                    attempts: 0,
+                    next_at: now,
+                });
+            }
+            Ok(())
+        })?;
+        self.bell.notify_all();
+        Ok(true)
+    }
     fn add(&self, id: &str, what: What, note: Option<Note>, chat: &str, but: Option<&str>, now: u64) -> Result<(), String> {
         let kind = what.category();
         self.edit(|d| {
@@ -970,6 +1078,7 @@ impl PushStore {
                     kind,
                     what: Some(what),
                     note,
+                    missed_call: None,
                     chat: chat.into(),
                     created: now,
                     targets,
@@ -982,7 +1091,11 @@ impl PushStore {
         self.bell.notify_all();
         Ok(())
     }
-    /// Calls that ring now. Everything else comes from `owner_events.rs`.
+    fn call_id_from_pending(id: &str) -> Option<&str> {
+    id.strip_prefix("call:")?.rsplit_once(':').map(|(cid, _)| cid).filter(|cid| !cid.is_empty())
+}
+
+/// Calls that ring now. Everything else comes from `owner_events.rs`.
     pub fn observe(&self, calls: &[(String, u64)], now: u64) {
         for (id, ts) in calls {
             let _ = self.send(&format!("call:{id}:{ts}"), EventKind::Call, now);
@@ -1012,7 +1125,9 @@ impl PushStore {
                 continue;
             }
             if now.saturating_sub(pending.created) > pending.kind.lives()
-                || !(pending.is_alarm() || next.preferences.events.contains(&pending.kind))
+                || !(pending.is_alarm()
+                    || next.preferences.events.contains(&pending.kind)
+                    || (pending.missed_call.is_some() && next.preferences.events.contains(&EventKind::Call)))
                 || pending.words(false, open).is_none()
             {
                 pending.targets.clear();
@@ -1050,6 +1165,11 @@ impl PushStore {
                         continue;
                     }
                     let sent = to_phone(device, &next.server, &next.token, Some(pending), open, now, sender);
+                    if matches!(sent, Sent::Accepted) && pending.kind == EventKind::Call
+                        && let Some(cid) = Self::call_id_from_pending(&pending.id)
+                    {
+                        self.mark_call_reached(cid);
+                    }
                     told.extend(device.apple.clone());
                     sent
                 };
@@ -1879,5 +1999,95 @@ mod tests {
             sender.messages.borrow()[0],
             serde_json::json!({"text": EventKind::Approval.message()})
         );
+    }
+
+    #[test]
+    fn reproduces_lost_call_ring_when_call_event_off_or_android_sleeps_and_tracks_delivery_honestly() {
+        // 1. Default preferences omit EventKind::Call: phone never receives the ring -> not reached.
+        let default_store = PushStore::new(PathBuf::new());
+        let ask_android = |s: &PushStore, ack: &[String], at: u64| {
+            let ask = Ask { node: "android", paired_at: 1, may: ALL, allowed: true, english: false, ack };
+            s.notices(&ask, at, Duration::ZERO, &|| true).unwrap()
+        };
+        assert!(ask_android(&default_store, &[], 10).is_empty());
+        default_store.observe(&[("agent-call-off".into(), 10)], 10);
+        assert!(ask_android(&default_store, &[], 11).is_empty(), "EventKind::Call is off by default");
+        assert!(!default_store.was_call_reached("agent-call-off"));
+
+        // 2. EventKind::Call ON, but sleeping Android wakes 10 minutes later (> 60 s TTL): ring expired unreached.
+        let s = store();
+        assert!(ask_android(&s, &[], 100).is_empty());
+        s.observe(&[("agent-call-slept".into(), 100)], 100);
+        assert!(ask_android(&s, &[], 100 + 600).is_empty(), "60 s ring expired during 10-min rest");
+        assert!(!s.was_call_reached("agent-call-slept"));
+
+        // 3. Awake Android gets and acks the ring within 60 s -> reached = true.
+        s.observe(&[("agent-call-awake".into(), 800)], 800);
+        let got = ask_android(&s, &[], 805);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].kind, "desk-call");
+        assert!(!s.was_call_reached("agent-call-awake"), "not reached until Android confirms showing it");
+        assert!(ask_android(&s, &[got[0].id.clone()], 806).is_empty());
+        assert!(s.was_call_reached("agent-call-awake"));
+
+        // 4. iPhone APNs: failure leaves reached = false (Desk knows it failed); 200 OK marks reached = true (Desk does not pretend it failed).
+        let apns = store();
+        let paired = [("ios".to_string(), 1, ALL)];
+        apns.apple_token("ios", 1, Some(&"ab".repeat(32)), false, None).unwrap();
+        apns.observe(&[("agent-call-apns-fail".into(), 900)], 900);
+        let down = Fake { apple: Some(AlertError::Failed("APPLE_NETWORK".into())), ..Default::default() };
+        apns.dispatch(&paired, 901, 600, &down).unwrap();
+        assert!(!apns.was_call_reached("agent-call-apns-fail"));
+
+        apns.observe(&[("agent-call-apns-ok".into(), 910)], 910);
+        apns.dispatch(&paired, 911, 600, &Fake::default()).unwrap();
+        assert!(apns.was_call_reached("agent-call-apns-ok"));
+    }
+
+    #[test]
+    fn missed_call_notification_survives_sleep_keeps_chat_and_hides_result_and_bot_name_from_apple() {
+        let s = PushStore::new(PathBuf::new());
+        let paired = [("ios".to_string(), 1, ALL), ("android".to_string(), 1, ALL)];
+        s.apple_token("ios", 1, Some(&"cd".repeat(32)), true, None).unwrap();
+        let ask_android = |at: u64| {
+            let ask = Ask { node: "android", paired_at: 1, may: ALL, allowed: true, english: false, ack: &[] };
+            s.notices(&ask, at, Duration::ZERO, &|| true).unwrap()
+        };
+        assert!(ask_android(100).is_empty());
+
+        s.missed_call(
+            "missed-call:bot-call-1",
+            EventKind::BotReply,
+            "bot:b1",
+            MissedCall {
+                caller: "Morning Bot".into(),
+                generic_caller: "Bot".into(),
+                pl: "bot ma dla Ciebie wynik swojej pracy.".into(),
+                en: "bot has a result for you.".into(),
+            },
+            100,
+        )
+        .unwrap();
+
+        // Android wakes 10 minutes later: missed-call notice is STILL delivered (24 h TTL) with chat target.
+        let android_notices = ask_android(100 + 600);
+        assert_eq!(android_notices.len(), 1);
+        assert_eq!(android_notices[0].kind, "desk-missed-call");
+        assert_eq!(android_notices[0].chat, "bot:b1");
+        assert_eq!(
+            android_notices[0].text,
+            "Nieodebrane połączenie: Morning Bot — bot ma dla Ciebie wynik swojej pracy."
+        );
+
+        // Apple APNs receives generic caller ("Bot"), never custom bot name or result text, with 24 h TTL.
+        let sender = Fake::default();
+        s.dispatch(&paired, 105, 600, &sender).unwrap();
+        let alerts = sender.alerts.borrow();
+        assert_eq!(alerts.len(), 1);
+        assert_eq!(alerts[0].group, "desk-missed-call");
+        assert_eq!(alerts[0].kind, "botReply");
+        assert_eq!(alerts[0].text, "Missed call: Bot — bot has a result for you.");
+        assert!(!alerts[0].text.contains("Morning Bot"));
+        assert_eq!(alerts[0].expires_at, 105 + 86400);
     }
 }

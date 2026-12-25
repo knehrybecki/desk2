@@ -205,6 +205,21 @@ fn ring_out<R: Runtime>(app: &AppHandle<R>, id: &str, caller: &Caller, greeting:
     std::thread::sleep(RINGS_FOR);
     if claim(app, id) {
         let _ = app.emit("call://remote-handled", id);
+        let to_phone = matches!(destination, Destination::Phone | Destination::Both);
+        let name = caller.name.trim();
+        let name = if name.is_empty() { "Bot" } else { name };
+        crate::owner_events::missed_call(
+            app,
+            id,
+            &format!("bot:{}", caller.id),
+            &caller.agent,
+            name,
+            "Bot",
+            "bot ma dla Ciebie wynik swojej pracy.",
+            "bot has a result for you.",
+            true,
+            to_phone,
+        );
     }
 }
 

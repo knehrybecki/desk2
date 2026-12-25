@@ -335,7 +335,12 @@ class DeskKeepAliveService : Service() {
       if (notice.isOnScreen(inFront, openChat)) return true
       // Switched off while the question waited: Android would drop it without a word.
       if (!canShow()) return false
-      val open = Intent(Intent.ACTION_VIEW, Uri.parse("desk://notifications")).setPackage(packageName)
+      val missed = notice.kind == MISSED_CALL && notice.chat.isNotEmpty()
+      val open = if (missed) {
+        Intent(Intent.ACTION_VIEW, Uri.parse("desk://open?chat=" + Uri.encode(notice.chat))).setPackage(packageName)
+      } else {
+        Intent(Intent.ACTION_VIEW, Uri.parse("desk://notifications")).setPackage(packageName)
+      }
       val builder = builder(NOTICE_CHANNEL_ID)
         .setContentTitle("Desk")
         .setContentText(notice.text)
@@ -344,7 +349,7 @@ class DeskKeepAliveService : Service() {
         .setCategory(Notification.CATEGORY_MESSAGE)
         // The text names nothing, so it may stand on a locked screen.
         .setVisibility(Notification.VISIBILITY_PUBLIC)
-      builder.setContentIntent(pending(open, 1))
+      builder.setContentIntent(pending(open, if (missed) 3 else 1))
       // A newer one of the same kind takes the place of the older, as on the iPhone, and sounds again.
       // Android drops everything above 50 notifications of one app.
       manager.notify(notice.kind, NOTICE_ID, builder.build())

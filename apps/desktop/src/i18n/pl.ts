@@ -59,6 +59,7 @@ export const pl = {
   "agentCalls.later": "Za 5 minut",
   "agentCalls.ended": "Zakończone",
   "agentCalls.missed": "Nieodebrane",
+  "agentCalls.undelivered": "Telefon nie dostał",
   ...dataPl,
   "account.switchTitle": "Zmień konto Claude",
   "account.switchConfirm": "Uruchomić {tile} na koncie {to} zamiast {from}?",

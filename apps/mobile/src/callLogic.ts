@@ -343,6 +343,18 @@ export function ringIdFromNotificationData(data: unknown): string | null {
   return d.kind === CALL_NOTIFICATION_KIND && typeof d.ringId === 'string' && d.ringId ? d.ringId : null;
 }
 
+/** Extracts the target conversation key from a `desk://open?chat=<chat>` notification deep link. */
+export function parseDeskOpenChatUrl(url: string | null | undefined): string | null {
+  if (!url || !url.startsWith('desk://open?chat=')) return null;
+  try {
+    const chat = decodeURIComponent(url.slice('desk://open?chat='.length)).trim();
+    if (!chat || chat.length > 200 || /[\x00-\x1f\x7f]/.test(chat)) return null;
+    return chat;
+  } catch {
+    return null;
+  }
+}
+
 /** `callSay` waits at most this many extra rounds for a turn that outlasts one request. */
 export const MAX_TURN_WAITS = 8;
 

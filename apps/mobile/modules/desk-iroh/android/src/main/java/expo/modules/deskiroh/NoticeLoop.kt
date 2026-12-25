@@ -22,6 +22,8 @@ internal fun settledGroups(waiting: Int, finished: Int, arrived: List<Notice>): 
 internal const val ALARM = "desk-alarm"
 /** An incoming call notification; dismissed as soon as the desktop stops ringing. */
 internal const val CALL = "desk-call"
+/** A missed-call notification; stays until read and opens the conversation that called. */
+internal const val MISSED_CALL = "desk-missed-call"
 
 /** `QUIET`: nothing works on the computer, so the phone has hung up and looks again later. */
 internal enum class LinkState { ON, OFF, OLD_DESK, AWAY, QUIET }

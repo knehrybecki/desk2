@@ -10,6 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 - Phone (Android): incoming calls delivered in the background or when the app is closed now ring through the dedicated call channel (`desk-incoming-call-v1`, `CATEGORY_CALL`, insistent ringtone, full-screen intent when permitted by Android, 60 s timeout) instead of a generic message notification, dismiss automatically when the computer stops ringing (`ringing: false`), and treat a turned-off screen as not in the foreground. Desk also wakes push delivery immediately for agent calls and shortens Android idle sleep (`rest`) ahead of upcoming scheduled calling bots, snoozed rings, or pending approval calls without increasing idle battery use.
+- Agent & bot calls: call history now distinguishes phone-only calls that Desk knows never reached any phone (`Not delivered to phone` / `Telefon nie dostał`) from unanswered calls (`Missed`), without guessing when APNs accepted a push; missed calls leave a persistent 24 h notification (who called and general reason, never the result text on the lock screen) whose tap opens the right conversation; fixed a deduplication bug where concurrent 5h and 7d ≥90% limit windows ping-ponged every 60 seconds.
 - Updated incoming-call delivery hints in the desktop and mobile apps to reflect actual Android and iPhone behavior accurately.
 
 ## [2.0.13] - 2026-12-25

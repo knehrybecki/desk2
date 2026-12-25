@@ -115,10 +115,8 @@ const PHONE_BLOCKED: &str =
     "Sparuj telefon i włącz przy nim „Terminal na telefonie” w „Zdalnie i telefon”.";
 
 fn ready(app: &AppHandle) -> bool {
-    app.state::<crate::remote::RemoteState>()
-        .devices()
-        .iter()
-        .any(|d| d.device.terminal_access)
+    let remote = app.state::<crate::remote::RemoteState>();
+    remote.is_running() && remote.devices().iter().any(|d| d.device.terminal_access)
 }
 #[tauri::command]
 pub fn agent_calls_status(app: AppHandle) -> Result<Status, String> {
@@ -719,6 +717,37 @@ fn follow_claude_reply(
         "Agent nie odpowiedział w ciągu dwóch minut. Sesja nadal działa.".into(),
     );
 }
+fn notify_missed(app: &AppHandle, ring: &Ring) {
+    let to_phone = matches!(ring.destination, Destination::Phone | Destination::Both);
+    let name = ring.name();
+    crate::owner_events::missed_call(
+        app,
+        &ring.id,
+        &ring.session.slug,
+        &ring.session.agent,
+        name,
+        name,
+        ring.reason.missed_pl(),
+        ring.reason.missed_en(),
+        false,
+        to_phone,
+    );
+}
+
+fn dispatch_or_record_undelivered(app: &AppHandle, ring: &Ring) {
+    if dispatch(app, ring).is_err() && ring.destination == Destination::Phone {
+        let calls = app.state::<Calls>();
+        let mut e = calls.store.engine.lock().unwrap();
+        // Only if still `ringing` (a `CallTarget::pin` failure already marked it `ended`).
+        let still_ringing = e.history.iter().any(|r| r.id == ring.id && r.status == "ringing");
+        if still_ringing && e.mark_undelivered(&ring.id) {
+            let _ = calls.store.save(&e);
+            drop(e);
+            notify_missed(app, ring);
+        }
+    }
+}
+
 pub fn end(app: &AppHandle, id: &str) {
     let active = {
         let calls = app.state::<Calls>();
@@ -762,7 +791,7 @@ pub fn hook_event(app: &AppHandle, path: &std::path::Path) {
     drop(e);
     if saved {
         if let Some(r) = r {
-            let _ = dispatch(app, &r);
+            dispatch_or_record_undelivered(app, &r);
         }
     }
 }
@@ -813,25 +842,37 @@ pub fn setup(app: &AppHandle, support: &std::path::Path) {
                     }
                 }
             }
-            let expired: Vec<_> = e
+            let expired: Vec<Ring> = e
                 .history
                 .iter()
                 .filter(|r| {
                     r.status == "missed"
                         && before.iter().any(|b| b.id == r.id && b.status == "ringing")
                 })
-                .map(|r| r.id.clone())
+                .cloned()
                 .collect();
+            let remote = handle.try_state::<crate::remote::RemoteState>();
+            for ring in &expired {
+                if ring.destination == Destination::Phone
+                    && remote.as_ref().is_none_or(|r| !r.push().was_call_reached(&ring.id))
+                {
+                    e.mark_undelivered(&ring.id);
+                }
+            }
             if e.history != before || e.seen != seen_before {
                 let _ = calls.store.save(&e);
             }
             drop(e);
-            for id in expired {
-                handle.state::<crate::remote::PendingCalls>().take(&id, now);
-                let _ = handle.emit("call://remote-handled", id);
+            for ring in expired {
+                handle.state::<crate::remote::PendingCalls>().take(&ring.id, now);
+                if let Some(r) = handle.try_state::<crate::remote::RemoteState>() {
+                    r.push().wake();
+                }
+                let _ = handle.emit("call://remote-handled", &ring.id);
+                notify_missed(&handle, &ring);
             }
             for r in rings {
-                let _ = dispatch(&handle, &r);
+                dispatch_or_record_undelivered(&handle, &r);
             }
         }
     });

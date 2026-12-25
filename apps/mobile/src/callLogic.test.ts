@@ -6,6 +6,7 @@ import {
   isFatalCallError,
   isNotAdmitted,
   isTurnTimeout,
+  parseDeskOpenChatUrl,
   rememberRing,
   ringKey,
   ringIdFromNotificationData,
@@ -274,6 +275,11 @@ describe('call notifications and turn waits', () => {
     expect(ringIdFromNotificationData({ kind: 'incoming-call', ringId: '' })).toBeNull();
     expect(ringIdFromNotificationData(null)).toBeNull();
     expect(ringIdFromNotificationData('x')).toBeNull();
+    expect(parseDeskOpenChatUrl('desk://open?chat=my-session')).toBe('my-session');
+    expect(parseDeskOpenChatUrl('desk://open?chat=bot%3Ab1')).toBe('bot:b1');
+    expect(parseDeskOpenChatUrl('desk://notifications')).toBeNull();
+    expect(parseDeskOpenChatUrl('desk://open?chat=bad%0Aline')).toBeNull();
+    expect(parseDeskOpenChatUrl('https://example.test')).toBeNull();
   });
 
   it('a timeout or collecting code means keep waiting for the turn', () => {

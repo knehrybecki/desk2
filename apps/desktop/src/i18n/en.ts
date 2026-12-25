@@ -59,6 +59,7 @@ export const en: Record<MessageKey, string> = {
   "agentCalls.later": "In 5 minutes",
   "agentCalls.ended": "Ended",
   "agentCalls.missed": "Missed",
+  "agentCalls.undelivered": "Not delivered to phone",
   ...dataEn,
   "account.switchTitle": "Switch Claude account",
   "account.switchConfirm": "Start {tile} on {to} instead of {from}?",

@@ -1887,7 +1887,11 @@ impl Core {
                 if !terminal_access {
                     return error("forbidden", "terminal access is disabled for this device");
                 }
-                Response::PendingCalls { calls: self.bridge.pending_calls() }
+                let calls = self.bridge.pending_calls();
+                for c in &calls {
+                    self.push.mark_call_reached(&c.id);
+                }
+                Response::PendingCalls { calls }
             }
             Request::AnswerPermission { id, allow } => {
                 if !rights.approvals {
@@ -2552,6 +2556,11 @@ impl RemoteState {
         let store = self.core.store.lock().unwrap();
         let d = store.list().iter().find(|d| d.node_id == node_id).ok_or("Urządzenie nie jest sparowane.")?;
         self.core.push.device(node_id, d.paired_at, enabled)
+    }
+
+    /// Is remote access currently switched on and running?
+    pub fn is_running(&self) -> bool {
+        !self.core.stopped.load(Ordering::SeqCst) && self.running.try_lock().is_ok_and(|r| r.is_some())
     }
 
     pub fn poll_push(&self, sender: &dyn crate::remote_delivery::Sender) -> Result<crate::remote_delivery::Delivery, String> {
@@ -4758,5 +4767,10 @@ mod tests {
         let r = ask(t);
         assert!(r.get("rest").is_none());
         assert_eq!(r["ringing"], true);
+
+        // Polling `PendingCalls` marks the ring as having reached a phone.
+        assert!(!core.push.was_call_reached("ring-1"));
+        assert!(matches!(core.handle("phone", Request::PendingCalls, t), Response::PendingCalls { calls } if calls.len() == 1));
+        assert!(core.push.was_call_reached("ring-1"));
     }
 }

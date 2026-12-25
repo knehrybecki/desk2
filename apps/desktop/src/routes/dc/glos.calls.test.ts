@@ -34,4 +34,18 @@ describe("native Agent dzwoni settings",()=>{
   it("test call targets the selected actual session",()=>{
     const a=make();a.vals().callNow();expect(a.call).toHaveBeenCalledWith("s");
   });
+  it("distinguishes undelivered phone calls from missed calls in history",()=>{
+    const c=new Component({
+      callStatus:{
+        rules:{...defaultCallRules(),destination:"phone"},agents:["claude"],sessions:[],phoneReady:true,
+        history:[
+          {id:"1",session:{slug:"s1",agent:"claude",path:"/p/app"},reason:"limit",at:100,destination:"phone",status:"undelivered",laterAt:null},
+          {id:"2",session:{slug:"s1",agent:"claude",path:"/p/app"},reason:"limit",at:200,destination:"phone",status:"missed",laterAt:null},
+        ],
+      },
+      saveCallRules:vi.fn(),call:vi.fn(),tr:(s:string)=>s,
+    });
+    const h=(c.renderVals() as Record<string,any>).callHistory;
+    expect(h.map((x:any)=>x.status)).toEqual(["Telefon nie dostał","Nieodebrane"]);
+  });
 });
