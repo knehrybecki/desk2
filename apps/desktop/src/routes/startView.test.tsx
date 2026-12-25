@@ -2,9 +2,9 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Bot, BotRun, EveningView, HistorySession, NoticeView } from "@desk2/protocol";
+import type { Account, Bot, BotRun, EveningView, HistorySession, NoticeView } from "@desk2/protocol";
 import { translate, type MessageKey } from "@/i18n";
-import { noticeFixture } from "@/lib/noticeFixture";
+import { noticeFixture, noticeFixtureAsked } from "@/lib/noticeFixture";
 import { partsOf } from "@/lib/notices";
 
 const fake = vi.hoisted(() => ({ now: null as any, go: vi.fn() }));
@@ -23,7 +23,7 @@ import { NativeStartContent, type StartContentProps } from "./startView";
 let host: HTMLDivElement;
 let root: Root;
 const set = (view: NoticeView) => {
-  fake.now = { view, parts: partsOf(view), folded: new Set(), boxOpen: false, setBoxOpen: vi.fn(), act: vi.fn(), open: vi.fn(), answer: vi.fn(async () => {}), mute: vi.fn() };
+  fake.now = { view, parts: partsOf(view), folded: new Set(), boxOpen: false, setBoxOpen: vi.fn(), act: vi.fn(), open: vi.fn(), answer: vi.fn(async () => "sent"), asked: noticeFixtureAsked, mute: vi.fn() };
 };
 const project = { path: "/p", name: "sklep", lastActiveMs: 1, isGit: true, worktreeOf: null, claudeSessions: 0 };
 const data = (over: Partial<StartInput> = {}) => buildStartSnapshot({ ...emptyStartInput(), projects: [project], ...over });
@@ -132,6 +132,151 @@ describe("done for today", () => {
     await go();
     expect(e.start).toHaveBeenCalledWith(7, false);
     expect(host.querySelector(".kd-window")).toBeNull();
+  });
+  const cards = () => [...host.querySelectorAll<HTMLElement>(".kd-ask")];
+  const card = (name: string) => cards().find((c) => c.querySelector("legend")!.textContent!.includes(name))!;
+  const choices = (name: string) => [...card(name).querySelectorAll<HTMLButtonElement>(".kd-pick")];
+  const pick = (name: string, text: string) => act(async () => choices(name).find((b) => b.textContent!.startsWith(text))!.click());
+  const picked = () => cards().flatMap((c) => [...c.querySelectorAll("[aria-pressed=true]")].map((b) => b.textContent));
+  const text = () => host.querySelector(".kd-window")!.textContent!;
+  const open = async (which: string, props: Partial<StartContentProps> = {}) => {
+    set(noticeFixture(`#/?notices=${which}`));
+    const e = evening();
+    await show({ evening: e, ...props });
+    await click("Kończę na dziś");
+    return e;
+  };
+
+  it("asks what holds a session, with nothing chosen, and shows at once what a choice changes", async () => {
+    const e = await open("ask");
+    expect(text()).toContain("Dwa pytania przed końcem");
+    expect(cards().map((c) => c.querySelector("legend")!.textContent)).toEqual(["Płatności w kursieRaty od razu czy dopiero od 300 zł?", "Mapa z trasą dniaIle miejsc pokazać na mapie na początku?"]);
+    expect(picked()).toEqual([]);
+    expect(text()).toContain("Bez odpowiedzi 2 sesje poczekają do rana.");
+    await pick("Płatności", "Od razu");
+    expect(plan()).toEqual([["Płatności w kursie", "pracuje"], ["Mapa z trasą dnia", "czeka na odpowiedź"]]);
+    expect(text()).toContain("Bez odpowiedzi 1 sesja poczeka do rana.");
+    await pick("Płatności", "Od 300 zł");
+    expect(picked()).toEqual(["Od 300 zł zalecane"]);
+    await pick("Płatności", "Od 300 zł");
+    expect(picked()).toEqual([]);
+    expect(plan()[0]).toEqual(["Płatności w kursie", "czeka na odpowiedź"]);
+    await pick("Mapa", "Wszystkie");
+    expect(fake.now.answer).not.toHaveBeenCalled();
+    await go();
+    expect(fake.now.answer).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "e2" }), { text: "Wszystkie" }, true);
+    expect(e.start).toHaveBeenCalledWith(7, false);
+    expect(host.querySelector(".kd-window")).toBeNull();
+  });
+  it("sends nothing on Anuluj, the cross or Esc", async () => {
+    const leave = [
+      () => click("Anuluj"),
+      () => act(async () => host.querySelector<HTMLButtonElement>(".kd-x")!.click()),
+      () => act(async () => { (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); }),
+    ];
+    for (const out of leave) {
+      const e = await open("ask");
+      await click("Przyjmij zalecane");
+      expect(picked()).toHaveLength(2);
+      await out();
+      expect(host.querySelector(".kd-window")).toBeNull();
+      expect(fake.now.answer).not.toHaveBeenCalled();
+      expect(e.start).not.toHaveBeenCalled();
+    }
+  });
+  it("puts consents first, three at the most, and never picks one of them for the owner", async () => {
+    await open("consent");
+    expect(text()).toContain("Trzy pytania przed końcem");
+    expect(cards().map((c) => c.dataset.card)).toEqual(["e3", "e4", "e1"]);
+    expect(text()).toContain("Jeszcze 1 pytanie poczeka do rana.");
+    expect(card("Poprawka").querySelector("pre")!.textContent).toBe("npm run deploy -- --env test");
+    expect(choices("Poprawka").map((b) => b.textContent)).toEqual(["Zezwól", "Odrzuć", "Poczekaj do rana"]);
+    expect(card("Opisy").textContent).toContain("Zgoda");
+    expect(plan().at(-1)).toEqual(["Opisy w sklepie", "czeka na zgodę"]);
+    await click("Przyjmij zalecane");
+    expect(picked()).toEqual(["Od 300 zł zalecane"]);
+    expect(text()).toContain("„Przyjmij zalecane” nie obejmuje zgody.");
+    await pick("Opisy", "Poczekaj do rana");
+    await pick("Poprawka", "Odrzuć");
+    await go();
+    expect(fake.now.answer.mock.calls.map(([n, how]: any) => [n.id, how])).toEqual([["e3", { allow: false }], ["e1", { text: "Od 300 zł (zalecane)" }]]);
+  });
+  it("stays open with the reason at the card when an answer was not taken, and does not send the others twice", async () => {
+    const e = await open("ask");
+    await click("Przyjmij zalecane");
+    fake.now.answer.mockImplementation(async (n: any) => (n.id === "e2" ? { failed: "Agent nie odpowiada." } : "sent"));
+    await go();
+    expect(e.start).not.toHaveBeenCalled();
+    expect(cards()).toHaveLength(1);
+    expect(card("Mapa").querySelector("[role=alert]")!.textContent).toBe("Agent nie odpowiada.");
+    expect(text()).toContain("Nie wszystkie odpowiedzi zostały wysłane.");
+    fake.now.answer.mockImplementation(async () => "sent");
+    await go();
+    expect(fake.now.answer.mock.calls.map(([n]: any) => n.id)).toEqual(["e1", "e2", "e2"]);
+    expect(e.start).toHaveBeenCalledTimes(1);
+  });
+  it("drops a card that was answered elsewhere and keeps the focus in the window", async () => {
+    const e = await open("ask");
+    await click("Przyjmij zalecane");
+    const [first, second] = noticeFixture("#/?notices=ask").rows;
+    await act(async () => choices("Płatności")[0].focus());
+    set({ ...noticeFixture("#/?notices=ask"), rows: [second] });
+    await show({ evening: e });
+    expect(cards()).toHaveLength(1);
+    expect(card("Mapa").contains(document.activeElement)).toBe(true);
+    await go();
+    expect(fake.now.answer.mock.calls.map(([n]: any) => n.id)).toEqual(["e2"]);
+    expect(first.id).toBe("e1");
+  });
+  it("names each question for a screen reader and says what is chosen", async () => {
+    await open("ask");
+    await pick("Płatności", "Od razu");
+    expect(card("Płatności").tagName).toBe("FIELDSET");
+    expect(choices("Płatności").map((b) => b.getAttribute("aria-pressed"))).toEqual(["false", "true"]);
+  });
+
+  const account = (id: string, name: string) => ({ id, name, agent: "claude", dir: "", builtin: false, isDefault: id === "one" }) as Account;
+  const limited = (over: Partial<StartInput> = {}) => {
+    const now = Math.floor(Date.now() / 1000);
+    return data({
+      accounts: [account("one", "Pierwsze"), account("two", "Drugie")],
+      usage: [
+        { accountId: "one", agent: "claude", windows: [{ label: "5h", usedPercent: 60, resetsAt: now + 4 * 3600 }] },
+        { accountId: "two", agent: "claude", windows: [{ label: "5h", usedPercent: 10, resetsAt: now + 4 * 3600 }] },
+      ],
+      samples: [[90, 30], [45, 45], [0, 60]].map(([ago, usedPercent]) => ({ accountId: "one", agent: "claude", label: "5h", recordedAt: now - ago * 60, usedPercent, resetsAt: now + 4 * 3600 })),
+      ...over,
+    });
+  };
+  const mine = { ...works, account: "one" };
+  beforeEach(() => { vi.setSystemTime(new Date(2027, 0, 11, 22)); });
+
+  it("asks where to go on when the limit of an account ends in the night, and agrees to it for that night only", async () => {
+    const e = await open("none", { work: [mine], snapshot: limited() });
+    expect(text()).toContain("Jedno pytanie przed końcem");
+    expect(cards()[0].textContent).toMatch(/Limit skończy się około 0:00.*Zgoda dotyczy tylko tej nocy\./);
+    expect(plan()).toEqual([["Poprawka koszyka", "pracuje do około 0:00"]]);
+    expect(choices("Pierwsze").map((b) => b.textContent)).toEqual([expect.stringMatching(/Drugie zalecane$/), "Poczekaj do 2:00"]);
+    await pick("Pierwsze", "Claude");
+    expect(plan()).toEqual([["Poprawka koszyka", "pracuje"]]);
+    await go();
+    expect(e.start).toHaveBeenCalledWith(7, false, [{ from: "one", to: "two" }]);
+  });
+  it("only says so when Desk may change the account by itself, and says nothing without enough readings", async () => {
+    await open("none", { work: [mine], snapshot: limited({ autoSwitch: true }) });
+    expect(cards()).toEqual([]);
+    expect(text()).toContain("Desk sam przejdzie wtedy na inne konto.");
+    await click("Anuluj");
+    await open("none", { work: [mine], snapshot: limited({ samples: [] }) });
+    expect(cards()).toEqual([]);
+    expect(text()).not.toContain("około");
+    expect(text()).toContain("Limity na teraz");
+  });
+  it("lists what starts by itself before the morning, and does not count it", async () => {
+    const bots = [{ id: "b", name: "Nocne testy", triggers: [{ kind: "schedule", cron: "0 3 * * *" }] } as unknown as Bot, { id: "c", name: "Poranna poczta", triggers: [{ kind: "schedule", cron: "0 8 * * *" }] } as unknown as Bot];
+    await open("none", { snapshot: data({ bots }) });
+    expect(plan()).toEqual([["Nocne testy", "start o 3:00"]]);
+    expect(host.querySelector(".kd-window footer")!.textContent).toContain("Włączy się sama cisza.");
   });
   it("says plainly that nothing is going on", async () => {
     set(noticeFixture("#/?notices=none"));

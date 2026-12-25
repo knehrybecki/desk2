@@ -66,5 +66,19 @@ export function silenceSaid(time: string, work: number, tr: Tr): string {
 export const waitTill =(n: number, tr: Tr) =>
   count(n, [tr("Bez odpowiedzi {n} sesja poczeka do rana."), tr("Bez odpowiedzi {n} sesje poczekają do rana."), tr("Bez odpowiedzi {n} sesji poczeka do rana.")]);
 
+/** Over the questions of the window; there are at most three. */
+export const questionsTitle = (n: number, tr: Tr) => [tr("Jedno pytanie przed końcem"), tr("Dwa pytania przed końcem"), tr("Trzy pytania przed końcem")][n - 1];
+export const moreWait = (n: number, tr: Tr) =>
+  count(n, [tr("Jeszcze {n} pytanie poczeka do rana."), tr("Jeszcze {n} pytania poczekają do rana."), tr("Jeszcze {n} pytań poczeka do rana.")]);
+export const limitStops = (n: number, at: number, tr: Tr) =>
+  fill(count(n, [tr("Limit zatrzyma {n} sesję około {time}."), tr("Limit zatrzyma {n} sesje około {time}."), tr("Limit zatrzyma {n} sesji około {time}.")]), { time: clock(at) });
+/** "o 5:00", and a day when it is further off. */
+export const renewsAt = (at: number, now: number, tr: Tr) => (at - now < 86_400_000 ? fill(tr("o {time}"), { time: clock(at) }) : whenText(at, now, tr));
+/** What an account without a limit costs: "Bez zmiany konta 2 sesje staną na około 3 godziny." `ms`: null until the morning. */
+export function withoutMove(n: number, ms: number | null, tr: Tr): string {
+  const long = ms === null ? tr("do rana") : count(Math.max(1, Math.round(ms / 3_600_000)), [tr("na około {n} godzinę"), tr("na około {n} godziny"), tr("na około {n} godzin")]);
+  return fill(count(n, [tr("Bez zmiany konta {n} sesja stanie {long}."), tr("Bez zmiany konta {n} sesje staną {long}."), tr("Bez zmiany konta {n} sesji stanie {long}.")]), { long });
+}
+
 /** The name goes before the line, the way one calls a person. */
 export const called = (name: string | undefined, line: string) => (name?.trim() ? `${name.trim()}, ${line}` : line[0].toUpperCase() + line.slice(1));

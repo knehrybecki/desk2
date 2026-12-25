@@ -62,6 +62,26 @@
 .kd-state::before { content: ""; width: 8px; height: 8px; border-radius: 4px; background: var(--emerald); }
 .kd-state.is-wait { color: var(--fg); }
 .kd-state.is-wait::before { background: var(--amber); }
+.kd-state.is-idle::before { background: none; box-shadow: inset 0 0 0 1.5px var(--fg-muted); }
+.kd-asks { display: flex; align-items: center; gap: 12px; min-height: 28px; }
+.desk-landing .kd-asks .st-b { flex: none; font-size: 12px; line-height: 16px; min-height: 28px; margin-right: -8px; }
+.desk-landing .kd-ask { background: var(--s2); border: 0; border-radius: 16px; padding: 16px; margin: 8px 0 0; min-width: 0; }
+.kd-ask legend { float: left; width: 100%; padding: 0; font-size: 16px; line-height: 24px; font-weight: 600; text-wrap: pretty; overflow-wrap: anywhere; }
+.kd-ask legend ~ * { clear: both; }
+.kd-ask p { overflow-wrap: anywhere; }
+.kd-who { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; font-size: 12px; line-height: 16px; font-weight: 400; color: var(--fg-muted); }
+.kd-sort { display: inline-flex; align-items: center; gap: 4px; color: var(--fg); font-weight: 600; }
+.kd-sort svg { color: var(--amber); }
+.kd-ask .st-acts { padding-top: 12px; }
+.kd-ask .st-cmd { max-height: 184px; margin: 0; overflow: auto; color: var(--fg); }
+.kd-ask .st-cmd:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.kd-ask .kd-failed { padding-top: 8px; color: var(--rose); }
+.desk-landing .kd-pick { min-height: 32px; max-width: 100%; padding: 4px 12px; border-radius: 8px; background: var(--s3); color: var(--fg); font-size: 14px; line-height: 20px; font-weight: 500; text-align: left; overflow-wrap: anywhere; transition: background .12s ease; }
+.desk-landing .kd-pick:hover { background: color-mix(in srgb, var(--fg) 20%, var(--elevated-2)); }
+.kd-pick em { margin-left: 4px; font-style: normal; font-size: 12px; line-height: 16px; font-weight: 500; color: color-mix(in srgb, var(--fg) 78%, transparent); }
+.desk-landing .kd-pick[aria-pressed="true"] { background: var(--cta-bg); color: var(--cta-fg); font-weight: 600; }
+.kd-pick[aria-pressed="true"] em { color: inherit; }
+.desk-landing .kd-pick:disabled { opacity: .55; }
 .desk-landing .kd-none { padding-top: 16px; color: var(--fg-muted); }
 .kd-info { display: grid; gap: 8px; }
 .kd-line { display: flex; gap: 12px; color: var(--fg-muted); }

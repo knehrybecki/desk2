@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { BatteryLow, CircleCheck, Clock, Coffee, Moon, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type FocusEvent, type ReactNode, type RefObject } from "react";
+import { BatteryLow, CircleCheck, Clock, Coffee, Moon, TriangleAlert, X } from "lucide-react";
 import type { EveningView, Notice } from "@desk2/protocol";
 import { AgentAvatar } from "@/components/AgentAvatar";
 import { Dialog } from "@/components/ui/dialog";
@@ -7,8 +7,11 @@ import { Face } from "@/components/notices/parts";
 import { useTr } from "@/dc/useTr";
 import { nameOf, placeOf } from "@/lib/notices";
 import type { Evening } from "@/state/evening";
+import { useNotices } from "@/state/notices";
+import { EveningCard } from "./startEveningCards";
 import type { Limit, StartSnapshot, WorkRow } from "./startModel";
-import { clock, collected, fill, waitTill } from "./startText";
+import { ALLOW, cardOf, LATER, limitCards, limitEnds, MOVE, nextHour, nightStarts, picksOf, shownCards, type Card, type LimitEnd } from "./startQuestions";
+import { clock, collected, fill, limitStops, moreWait, questionsTitle, renewsAt, waitTill } from "./startText";
 
 const HOURS = [5, 6, 7, 8, 9], USUAL = 7;
 /** Accounts named in the window. */
@@ -27,36 +30,134 @@ function planOf(work: WorkRow[], waits: Notice[], { bots, runs }: StartSnapshot)
 
 const limitsText = (limits: Limit[]) => limits.slice(0, LIMITS).map((l) => `${l.name} ${l.left}%`).join(", ");
 
-/** What will go on until the morning, and the hour until which everything is silent. */
+/** What the owner has chosen in the window. Nothing of it leaves the window before the last button. */
+function useAnswers(cards: Card[]) {
+  const { answer } = useNotices();
+  const tr = useTr();
+  const [picks, setPicks] = useState<Record<string, string>>({});
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  /** Sent already, although the list may not know it yet. */
+  const [sent, setSent] = useState<ReadonlySet<string>>(new Set());
+  const before = useRef<string[]>([]);
+  const shown = shownCards(cards.filter((c) => !sent.has(c.id)), before.current);
+  const ids = shown.map((c) => c.id).join("\n");
+  useEffect(() => { before.current = ids.split("\n"); }, [ids]);
+
+  const pick = (id: string, choice: string | null) => {
+    setPicks(({ [id]: _, ...rest }) => (choice === null ? rest : { ...rest, [id]: choice }));
+    setErrors(({ [id]: _, ...rest }) => rest);
+  };
+  /** False: at least one was not taken, and its card says why. */
+  const send = async (): Promise<boolean> => {
+    const wrong: Record<string, string> = {};
+    for (const c of shown) {
+      const choice = picks[c.id];
+      if (c.kind === "limit" || choice === undefined || choice === LATER) continue;
+      const how = c.kind === "approval" ? { allow: choice === ALLOW } : { text: c.options[Number(choice)].text };
+      const done = await answer(c.n, how, true).catch((e: unknown) => ({ failed: e instanceof Error ? e.message : String(e) }));
+      if (typeof done === "object") wrong[c.id] = done.failed || tr("Nie udało się wysłać odpowiedzi. Spróbuj jeszcze raz.");
+      else setSent((old) => new Set(old).add(c.id));
+    }
+    setErrors(wrong);
+    return !Object.keys(wrong).length;
+  };
+  return { shown, ids, picks, errors, sent, pick, recommended: picksOf(shown), pickAll: () => setPicks((old) => ({ ...old, ...picksOf(shown) })), send };
+}
+
+/** Keeps the focus in the window when the card that had it is gone. */
+function useKeptFocus(box: RefObject<HTMLElement | null>, main: RefObject<HTMLElement | null>, ids: string, busy: boolean) {
+  const at = useRef(0);
+  useEffect(() => {
+    if (busy || !box.current || (document.activeElement && document.activeElement !== document.body)) return;
+    const cards = box.current.querySelectorAll<HTMLElement>(".kd-ask");
+    const next = cards[Math.min(at.current, cards.length - 1)]?.querySelector<HTMLElement>("button");
+    (next ?? main.current)?.focus({ preventScroll: true });
+  }, [box, main, ids, busy]);
+  return (e: FocusEvent<HTMLElement>) => {
+    const card = e.target.closest(".kd-ask");
+    if (card) at.current = [...e.currentTarget.querySelectorAll(".kd-ask")].indexOf(card);
+  };
+}
+
+/** What will go on until the morning, what stops it, and the hour until which everything is silent. */
 export function EveningWindow({ evening, work, waits, snapshot, onClose }: { evening: Evening; work: WorkRow[]; waits: Notice[]; snapshot: StartSnapshot; onClose: () => void }) {
   const tr = useTr();
   const { view } = evening;
+  const { asked } = useNotices();
   const [hour, setHour] = useState(() => (view.night ? new Date(view.night.until * 1000).getHours() : USUAL));
   const [lid, setLid] = useState(view.lid);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState("");
   const main = useRef<HTMLButtonElement>(null);
+  const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const before = document.activeElement;
     main.current?.focus({ preventScroll: true });
     return () => { if (before instanceof HTMLElement && before.isConnected) before.focus({ preventScroll: true }); };
   }, []);
 
+  const minute = Math.floor(Date.now() / 60_000);
+  const now = minute * 60_000;
+  const until = nextHour(hour, now);
+  const { bots: allBots, runs, flows, accounts, limits, samples, autoSwitch } = snapshot;
+  const starts = useMemo(() => nightStarts(allBots, runs, flows, minute * 60_000, until), [allBots, runs, flows, minute, until]);
   const { works, stands, bots } = planOf(work, waits, snapshot);
-  const going = works.length + bots.length > 0;
-  const any = going || stands.length > 0;
+  const ends = limitEnds({ work: works, accounts, limits, samples, moves: view.night?.moves ?? [], auto: autoSwitch, now, until });
+  const cards = [...waits.flatMap((n) => cardOf(n, asked) ?? []), ...limitCards(ends)];
+  const { shown, ids, picks, errors, sent, pick, pickAll, recommended, send } = useAnswers(cards);
+  const onFocus = useKeptFocus(box, main, ids, busy);
+
+  const requests = waits.filter((n) => n.kind === "approval" || n.kind === "question");
+  /** The answers that let a session go on; nothing chosen is as good as "in the morning". */
+  const answered = (id: string) => sent.has(id) || (shown.some((c) => c.id === id) && picks[id] !== undefined && picks[id] !== LATER);
+  const goesOn = (chat: string) => requests.every((n) => n.chat !== chat || answered(n.id));
+  const left = stands.filter((n) => !goesOn(n.chat)).length;
+  const unseen = requests.filter((n) => !sent.has(n.id) && !shown.some((c) => c.id === n.id)).length;
+  const stops = ends.filter((e) => e.then.is === "none" || (e.then.is === "ask" && picks[`limit:${e.from}`] !== MOVE));
+  const said = ends.filter((e) => !shown.some((c) => c.id === `limit:${e.from}`));
+
+  const going = works.length + bots.length > 0 || left < stands.length;
+  const any = going || stands.length > 0 || starts.length > 0;
   const drains = going && view.battery !== null && !view.battery.charging;
   const start = async () => {
     setBusy(true);
     setFailed("");
     try {
-      await evening.start(hour, lid);
+      if (!(await send())) {
+        setFailed(tr("Nie wszystkie odpowiedzi zostały wysłane. Powód stoi przy pytaniu."));
+        setBusy(false);
+        return;
+      }
+      const moves = shown.flatMap((c) => (c.kind === "limit" && picks[c.id] === MOVE ? [{ from: c.from, to: c.to.id }] : []));
+      await (moves.length ? evening.start(hour, lid, moves) : evening.start(hour, lid));
       onClose();
     } catch (e) {
       setFailed(e instanceof Error ? e.message : String(e));
       setBusy(false);
     }
   };
+  const waiting = (n: Notice) => {
+    const own = requests.filter((x) => x.chat === n.chat && !answered(x.id));
+    if (!own.length) return { is: "work" as const, says: tr("pracuje") };
+    if (own.some((x) => picks[x.id] === LATER)) return { is: "wait" as const, says: tr("czeka do rana") };
+    const consent = (x: Notice) => x.kind === "approval" || cards.some((c) => c.id === x.id && c.kind === "question" && c.consent);
+    return { is: "wait" as const, says: own.some(consent) ? tr("czeka na zgodę") : tr("czeka na odpowiedź") };
+  };
+  const working = (r: WorkRow) => {
+    const end = stops.find((e) => e.slugs.includes(r.slug));
+    return end ? fill(tr("pracuje do około {time}"), { time: clock(end.out.at) }) : tr("pracuje");
+  };
+  const asksConsent = shown.some((c) => c.kind === "approval" || (c.kind === "question" && c.consent));
+  const asksAccount = shown.some((c) => c.kind === "limit");
+  const note = [
+    Object.keys(recommended).length > 0 && (asksConsent && asksAccount ? tr("„Przyjmij zalecane” nie obejmuje zgody ani zmiany konta.")
+      : asksConsent ? tr("„Przyjmij zalecane” nie obejmuje zgody.") : asksAccount && tr("„Przyjmij zalecane” nie obejmuje zmiany konta.")),
+    unseen > 0 && moreWait(unseen, tr),
+  ].filter(Boolean).join(" ");
+  const summary = [
+    left > 0 && waitTill(left, tr),
+    ...stops.map((e) => limitStops(e.slugs.length, e.out.at, tr)),
+  ].filter(Boolean).join(" ");
 
   return (
     <Dialog onClose={busy ? () => {} : onClose} className="desk-landing kd-window" label={tr("Kończę na dziś")} modal>
@@ -88,22 +189,41 @@ export function EveningWindow({ evening, work, waits, snapshot, onClose }: { eve
           <h2>{tr("Do rana")}</h2>
           {any ? (
             <ul className="kd-plan">
-              {works.map((r) => <Row key={r.slug} face={<AgentAvatar id={r.agent} size={28} />} name={r.title} place={r.place} is="work" says={tr("pracuje")} />)}
-              {stands.map((n) => <Row key={n.id} face={<Face n={n} size={28} />} name={nameOf(n, tr)} place={placeOf(n, tr)} is="wait" says={n.kind === "approval" ? tr("czeka na zgodę") : tr("czeka na odpowiedź")} />)}
+              {works.map((r) => <Row key={r.slug} face={<AgentAvatar id={r.agent} size={28} />} name={r.title} place={r.place} is="work" says={working(r)} />)}
+              {stands.map((n) => <Row key={n.id} face={<Face n={n} size={28} />} name={nameOf(n, tr)} place={placeOf(n, tr)} {...waiting(n)} />)}
               {bots.map((b) => <Row key={b.id} face={<AgentAvatar id={b.avatar || "bot-blob-yellow"} size={28} />} name={b.name} place={tr("bot")} is="work" says={tr("pracuje")} />)}
+              {starts.map((s) => (
+                <Row key={s.id} face={s.bot ? <AgentAvatar id={s.bot.avatar || "bot-blob-yellow"} size={28} /> : <Face n={{ chat: s.id, agent: "" }} size={28} />} name={s.name} place={s.bot ? tr("bot") : tr("workflow")}
+                  is="idle" says={fill(tr("start o {time}"), { time: clock(s.at) })} />
+              ))}
             </ul>
           ) : <p className="kd-none">{tr("Nic nie jest w toku. Żaden agent teraz nie pracuje.")}</p>}
         </section>
-        {going && !stands.length && <p className="kd-line is-ok"><CircleCheck size={16} aria-hidden="true" /><span>{tr("Brak pytań. Nikt nie czeka na odpowiedź.")}</span></p>}
+        {(shown.length > 0 || note) && (
+          <section ref={box as RefObject<HTMLElement>} onFocus={onFocus} aria-label={shown.length ? questionsTitle(shown.length, tr) : undefined}>
+            {shown.length > 0 && (
+              <div className="kd-asks">
+                <h2 className="st-grow">{questionsTitle(shown.length, tr)}</h2>
+                {Object.keys(recommended).length > 0 && <button type="button" className="st-b is-text" disabled={busy} onClick={pickAll}>{tr("Przyjmij zalecane")}</button>}
+              </div>
+            )}
+            {note && <p className="st-s">{note}</p>}
+            {shown.map((c) => (
+              <EveningCard key={c.id} card={c} pick={picks[c.id]} failed={errors[c.id]} busy={busy} now={now} until={until} accounts={accounts} onPick={(x) => pick(c.id, x)} />
+            ))}
+          </section>
+        )}
+        {going && !stands.length && !shown.length && <p className="kd-line is-ok"><CircleCheck size={16} aria-hidden="true" /><span>{tr("Brak pytań. Nikt nie czeka na odpowiedź.")}</span></p>}
         <section className="kd-info">
           <p className="kd-line"><Moon size={16} aria-hidden="true" /><span>{view.phone ? tr("Telefon i Mac odezwą się tylko wtedy, gdy stanie cała praca albo Mac będzie zaraz zasypiał.") : tr("Mac odezwie się tylko wtedy, gdy stanie cała praca albo będzie zaraz zasypiał.")}</span></p>
           {!drains && <p className="kd-line"><Coffee size={16} aria-hidden="true" /><span>{awakeText(view, going, lid, tr)}</span></p>}
           {going && snapshot.limits.length > 0 && <p className="kd-line"><Clock size={16} aria-hidden="true" /><span>{fill(tr("Limity na teraz: {list}."), { list: limitsText(snapshot.limits) })}</span></p>}
+          {said.map((e) => <p key={e.from} className="kd-line"><TriangleAlert size={16} aria-hidden="true" /><span>{endText(e, now, (id) => accounts.find((a) => a.id === id)?.name ?? id, tr)}</span></p>)}
         </section>
       </div>
       <footer>
         {failed ? <p className="st-grow kd-failed" role="alert">{failed}</p> : (
-          <p className="st-dim st-grow">{stands.length ? waitTill(stands.length, tr) : drains ? tr("Możesz skończyć mimo baterii.") : going ? tr("Wszystkie sesje mają to, czego potrzebują.") : tr("Włączy się sama cisza.")}</p>
+          <p className="st-dim st-grow">{summary ? summary : drains ? tr("Możesz skończyć mimo baterii.") : going ? tr("Wszystkie sesje mają to, czego potrzebują.") : tr("Włączy się sama cisza.")}</p>
         )}
         <div className="st-acts">
           <button type="button" className="st-b is-big" disabled={busy} onClick={onClose}>{tr("Anuluj")}</button>
@@ -114,13 +234,21 @@ export function EveningWindow({ evening, work, waits, snapshot, onClose }: { eve
   );
 }
 
+/** An account that runs out this night, when the window has no question about it. */
+function endText({ from, out, then }: LimitEnd, now: number, nameOf: (id: string) => string, tr: (text: string) => string): string {
+  const at = { name: nameOf(from), time: clock(out.at) };
+  if (then.is === "auto") return fill(tr("Limit konta {name} skończy się około {time}. Desk sam przejdzie wtedy na inne konto."), at);
+  if (then.is === "agreed") return fill(tr("Limit konta {name} skończy się około {time}. Praca przejdzie wtedy na konto {to}."), { ...at, to: nameOf(then.to.id) });
+  return fill(tr("Limit konta {name} skończy się około {time}, a odnowi {when}."), { ...at, when: renewsAt(out.renews, now, tr) });
+}
+
 function awakeText(view: EveningView, going: boolean, lid: boolean, tr: (text: string) => string): string {
   if (!going) return tr("Mac może zasnąć, bo nikt nie pracuje.");
   // Only a computer with a battery has a lid.
   return view.battery && !lid ? tr("Mac nie zaśnie, dopóki trwa praca i klapa jest otwarta.") : tr("Mac nie zaśnie, dopóki trwa praca.");
 }
 
-function Row({ face, name, place, is, says }: { face: ReactNode; name: string; place: string; is: "work" | "wait"; says: string }) {
+function Row({ face, name, place, is, says }: { face: ReactNode; name: string; place: string; is: "work" | "wait" | "idle"; says: string }) {
   return (
     <li>
       {face}

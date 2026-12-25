@@ -1,5 +1,8 @@
-import type { Account, AccountUsage, Bot, BotRun, HookState, McpPlanItem, Project, SessionInfo, SessionState } from "@desk2/protocol";
+import type { Account, AccountUsage, Bot, BotRun, FlowView, HookState, McpPlanItem, Project, SessionInfo, SessionState } from "@desk2/protocol";
+import type { UsageSample } from "../lib/accountDataApi";
+import type { Thread } from "../lib/chatStore";
 import { decidingWindows } from "../lib/limits";
+import { tileChatId } from "../lib/tileChat";
 import type { SesModel, SesSession } from "./sessionsModel";
 import { isToday } from "./startText";
 
@@ -12,6 +15,10 @@ export interface StartInput {
   tasks: McpPlanItem[];
   bots: Bot[];
   runs: BotRun[];
+  /** Of the window "Done for today": the readings of the accounts, the workflows with an hour, and whether Desk changes accounts by itself. */
+  samples?: UsageSample[];
+  flows?: FlowView[];
+  autoSwitch?: boolean;
 }
 export function emptyStartInput(): StartInput {
   return { projects: [], sessions: [], states: [], accounts: [], usage: [], tasks: [], bots: [], runs: [] };
@@ -44,7 +51,20 @@ export function botsToday(bots: readonly Bot[], runs: readonly BotRun[], now: nu
   }).sort((a, b) => bad(b.run) - bad(a.run) || b.run.startedMs - a.run.startedMs);
 }
 
-export interface WorkRow { slug: string; agent: string; title: string; place: string; since: number; helper: boolean; helpers: number }
+/**
+ * The account a session works on. A terminal has its own; a chat may have been given another one, and one that picks its
+ * agent by itself also goes over to another account by itself, so it has none here.
+ */
+export function workAccounts(sessions: readonly SessionInfo[], threads: readonly Thread[]): Map<string, string> {
+  return new Map(sessions.flatMap((s): [string, string][] => {
+    const meta = threads.find((t) => t.meta.id === tileChatId(s.slug) && !t.meta.mirror)?.meta;
+    if (meta?.autoModel) return [];
+    const id = meta?.account || s.account || (s.agent === "claude" || s.agent === "codex" ? `${s.agent}-default` : "");
+    return id ? [[s.slug, id]] : [];
+  }));
+}
+
+export interface WorkRow { slug: string; agent: string; title: string; place: string; since: number; helper: boolean; helpers: number; account?: string }
 /** Who works now, the longest first; a session that another working one started stands after them. */
 export function workRows(model: SesModel | null, since: ReadonlyMap<string, number>, now: number): WorkRow[] {
   const busy = (model?.sessions ?? []).filter((s) => s.status === "working");
@@ -71,6 +91,10 @@ export function buildStartSnapshot(input: StartInput) {
     tasks: [...input.tasks].sort((a, b) => b.createdMs - a.createdMs),
     bots: input.bots,
     runs: input.runs,
+    accounts: input.accounts,
+    samples: input.samples ?? [],
+    flows: input.flows ?? [],
+    autoSwitch: input.autoSwitch ?? false,
     totalSessions: input.sessions.length,
   };
 }
