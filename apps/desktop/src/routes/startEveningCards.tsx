@@ -15,7 +15,7 @@ function choicesOf(c: Card, until: number, accounts: readonly Account[], tr: Tr)
   return [{ id: MOVE, text: accountText(c.to.id, accounts), rec: true }, c.out.renews < until ? { id: LATER, text: fill(tr("Poczekaj do {time}"), { time: clock(c.out.renews) }) } : later];
 }
 
-const accountText = (id: string, accounts: readonly Account[]) => {
+export const accountText = (id: string, accounts: readonly Account[]) => {
   const a = accounts.find((x) => x.id === id);
   if (!a) return id;
   const agent = agentName(a.agent);

@@ -34,7 +34,7 @@ const mk = (first: SessionInfo[] = [session("a")]) => {
       }
       return next.slug;
     }),
-    sessions: vi.fn(async () => live), place: vi.fn(async () => {}), moved: vi.fn(async (_: string) => {}),
+    sessions: vi.fn(async () => live), place: vi.fn(async () => {}), moved: vi.fn(async (..._: string[]) => {}),
   };
   const nights = new NightMoves(store, queue, core);
   const stop = [queue.connect(), nights.connect()];
@@ -65,7 +65,7 @@ describe("NightMoves", () => {
     await wait();
     expect(core.account).toHaveBeenCalledExactlyOnceWith([ID, "a"], "claude-default");
     expect(core.move).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ slug: "a" }), "studio", undefined);
-    expect(core.moved).toHaveBeenCalledExactlyOnceWith("a");
+    expect(core.moved).toHaveBeenCalledExactlyOnceWith("a", "a-studio", "claude-default", "studio");
     expect(sent("a-studio")).toHaveLength(1);
     expect(isAccountNote(sent("a-studio")[0])).toBe(true);
     // It must not pass for an answer of the owner.
@@ -193,6 +193,39 @@ describe("NightMoves", () => {
     for (const e of [{ type: "turn_start" }, { type: "turn_end", sessionId: ID, interrupted: false }]) emit("a-studio", e);
     await wait();
     expect(sent("a-studio")[1]).toContain("Potem opis");
+  });
+
+  it("goes on by day only when the owner says so, and only with one that stands at its limit", async () => {
+    const { desk, spend, wait, core, nights, sent } = mk();
+    desk({ night: null });
+    expect(await nights.spentAt("a")).toBeNull();
+    expect(await nights.finish("a", "studio")).toBe(false);
+    await spend("a", [], "syntax error");
+    expect(await nights.spentAt("a")).toBeNull();
+    await spend("a");
+    await wait();
+    expect(core.move).not.toHaveBeenCalled();
+    expect(await nights.spentAt("a")).toBe("claude-default");
+    desk({ night: null, locked: true });
+    expect(await nights.spentAt("a")).toBeNull();
+    desk({ night: null });
+    const twice = [nights.finish("a", "studio"), nights.finish("a", "studio")];
+    await twice[0];
+    desk({ night: null, sessions: await core.sessions() });
+    expect(await Promise.all(twice)).toEqual([true, false]);
+    expect(core.move).toHaveBeenCalledOnce();
+    expect(core.moved).toHaveBeenCalledExactlyOnceWith("a", "a-studio", "claude-default", "studio");
+    expect(isAccountNote(sent("a-studio")[0])).toBe(true);
+    expect(nights.holds("a")).toBe(false);
+  });
+
+  it("asks a terminal by day too whether it was the limit", async () => {
+    const { desk, core, nights } = mk([session("t", { view: "term" })]);
+    desk({ night: null, states: [{ slug: "t", state: "idle", event: "Stop", ts: 6, message: null, sessionId: ID }] });
+    expect(await nights.spentAt("t")).toBeNull();
+    core.limit.mockResolvedValue(SPENT);
+    expect(await nights.finish("t", "studio")).toBe(true);
+    expect(core.move).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ slug: "t" }), "studio", expect.stringContaining("automatyczna wiadomość o koncie"));
   });
 
   it("does not let a lead give the work away again while it is being moved, and tells it when nothing could be done", async () => {
