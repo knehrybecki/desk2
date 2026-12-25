@@ -1181,7 +1181,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
       );
       case 'call': return (
         <CallScreen
-          w={w} call={live} computer={name} silent={!!night}
+          w={w} call={live} computer={name} owner={overview?.owner ?? ''} silent={!!night}
           note={wakeText ?? (last?.seen ? w.seen(when(last.seen)) : null)} canWake={canWake} waking={waking > 0} onWake={wake}
           speaker={speaker} onSpeaker={() => setSpeaker((v) => !v)} onCopy={copy} onClose={back}
           onSettings={() => { Linking.openSettings().catch(() => {}); }}

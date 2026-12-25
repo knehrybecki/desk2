@@ -2,29 +2,43 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount } from '../testing/hookRuntime';
 import { initialCallState, type CallState } from '../callLogic';
 
-const env = vi.hoisted(() => ({ names: (...all: string[]) => Object.fromEntries(all.map((n) => [n, n])), window: { width: 412, height: 915, fontScale: 1 }, os: { OS: 'android' } }));
+const env = vi.hoisted(() => ({
+  names: (...all: string[]) => Object.fromEntries(all.map((n) => [n, n])),
+  window: { width: 412, height: 915, fontScale: 1 },
+  os: { OS: 'android' },
+  look: 'obsidian' as 'obsidian' | 'light',
+  reducedMotion: false,
+}));
 vi.mock('react', async () => (await import('../testing/hookRuntime')).reactMock);
 vi.mock('react-native', () => ({
   ...env.names('Pressable', 'ScrollView', 'Text', 'TextInput', 'View', 'Modal'),
-  StyleSheet: { create: (s: unknown) => s }, Platform: env.os, useWindowDimensions: () => env.window,
+  StyleSheet: { create: (s: unknown) => s },
+  Platform: env.os,
+  useWindowDimensions: () => env.window,
 }));
-vi.mock('react-native-svg', () => ({ default: 'Svg', ...env.names('Defs', 'LinearGradient', 'Rect', 'Stop') }));
+vi.mock('react-native-svg', () => ({ default: 'Svg', ...env.names('Defs', 'LinearGradient', 'RadialGradient', 'Rect', 'Stop') }));
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
-vi.mock('../theme', () => ({ FONTS: {} }));
+vi.mock('../theme', () => ({ FONTS: {}, useTheme: () => ({ look: env.look, reducedMotion: env.reducedMotion }) }));
 vi.mock('../i18n', async () => {
   const { en } = await import('../i18n/en');
   return { useI18n: () => ({ t: en, locale: 'en' }), formatString: (s: string, p: Record<string, unknown>) => s.replace(/\{(\w+)\}/g, (_, k) => String(p[k])) };
 });
-vi.mock('./CallBars', () => env.names('CallBars'));
+vi.mock('./CallGlow', () => env.names('CallAura', 'DockAura', 'DeskLightBars'));
+vi.mock('./DeskMark', () => env.names('DeskMark'));
 vi.mock('./Markdown', () => env.names('Markdown'));
-vi.mock('./ui', () => ({ C: {}, ICON: {}, STRONG: {}, MEDIUM: {}, themed: (make: () => unknown) => make(), ...env.names('AgentIcon', 'Icon', 'Keyboard', 'Page', 'Spinner') }));
+vi.mock('./ui', () => ({ C: {}, ICON: {}, STRONG: {}, MEDIUM: {}, themed: (make: () => unknown) => make(), ...env.names('AgentIcon', 'Icon', 'Keyboard', 'Spinner') }));
 
 import { CallScreen } from './CallScreen';
 import { words } from './words';
 
 const w = words('en');
 let shown: ReturnType<typeof mount>;
-beforeEach(() => { env.window = { width: 412, height: 915, fontScale: 1 }; env.os.OS = 'android'; });
+beforeEach(() => {
+  env.window = { width: 412, height: 915, fontScale: 1 };
+  env.os.OS = 'android';
+  env.look = 'obsidian';
+  env.reducedMotion = false;
+});
 afterEach(() => shown?.unmount());
 
 const lines = [{ id: 'cl-1', who: 'u' as const, text: 'Run the tests' }, { id: 'cl-2', who: 'a' as const, text: 'Two fail.' }];
@@ -41,17 +55,31 @@ function screen(state: Partial<CallState> = {}, props: Record<string, unknown> =
 }
 
 describe('the call screen', () => {
-  it('shows a ring as a call to the user: who, about what, and what it asks for', () => {
-    const { texts, press, call } = screen({
+  it('shows an incoming call from an agent with Desk sage-green light bars', () => {
+    const { texts, press, call, all } = screen({
       phase: 'ringing', callId: null,
       ring: { id: 'r', agent: 'codex', title: 'Deploy', reason: 'Ready to ship?', project: '/x/shop-api', initialPrompt: 'run deploy.sh' },
     });
     expect(texts()).toEqual(expect.arrayContaining(['Codex is calling', 'shop-api', 'Ready to ship?', 'run deploy.sh', 'From “Mac”']));
+    expect(texts()).not.toContain('Bot');
+    expect(all('CallAura')[0].props.mode).toBe('ring');
+    expect(all('DeskLightBars')[0].props.mode).toBe('ring');
     press('Answer')!.onPress();
     press('Decline')!.onPress();
     press('Reply with text')!.onPress();
     expect(call.answer.mock.calls).toEqual([[], [true]]);
     expect(call.decline).toHaveBeenCalledOnce();
+  });
+
+  it('marks an incoming call from a bot with the Bot badge and icon', () => {
+    const { texts, all, press, call } = screen({
+      phase: 'ringing', callId: null,
+      ring: { id: 'bot-call-1', title: 'Test Assistant dzwoni', reason: 'Two tests failed.', project: '/x/shop-api', initialPrompt: null, ts: 1 },
+    });
+    expect(texts()).toEqual(expect.arrayContaining(['Bot', 'Test Assistant is calling', 'shop-api', 'Two tests failed.']));
+    expect(all('AgentIcon')).toHaveLength(0);
+    press('Answer')!.onPress();
+    expect(call.answer).toHaveBeenCalledOnce();
   });
 
   it('names the folder once when the ring is titled after it', () => {
@@ -68,34 +96,57 @@ describe('the call screen', () => {
     expect(screen({ ring }).texts()).toContain('Fixer');
   });
 
-  it('says that it connects, and only lets the call be ended', () => {
-    const { texts, press, call } = screen({ phase: 'connecting', callId: null });
-    expect(texts()).toContain('Connecting to “Mac”');
+  it('greets by owner name in Desk two-tone typography and omits the name when absent', () => {
+    const withName = screen({}, { owner: 'Alex' });
+    expect(withName.all('DeskMark')).toHaveLength(1);
+    expect(withName.texts()).toEqual(expect.arrayContaining(['Hi, Alex.', 'How can I help?', 'Listening', 'Ask Desk…']));
+    expect(withName.all('CallAura')[0].props.mode).toBe('listen');
+    expect(withName.all('DeskLightBars')[0].props.mode).toBe('listen');
+    withName.unmount();
+
+    const withoutName = screen({}, { owner: '' });
+    expect(withoutName.texts()).toEqual(expect.arrayContaining(['Hi.', 'How can I help?']));
+    expect(withoutName.texts()).not.toContain('Hi, .');
+  });
+
+  it('replaces the welcome with the conversation after the first words', () => {
+    const { all, texts } = screen({ lines }, { owner: 'Alex' });
+    expect(all('DeskMark')).toHaveLength(0);
+    expect(texts()).not.toContain('Hi, Alex.');
+    expect(texts()).toContain('Run the tests');
+  });
+
+  it('says that it connects, dims the mic, and lets the call be ended', () => {
+    const { texts, press, call, all } = screen({ phase: 'connecting', callId: null });
+    expect(texts()).toEqual(expect.arrayContaining(['Connecting to “Mac”', 'Connecting…']));
+    expect(all('CallAura')[0].props.mode).toBe('connect');
     expect(press('Mute')!.disabled).toBe(true);
     press('End')!.onPress();
     expect(call.end).toHaveBeenCalledOnce();
   });
 
-  it('listens with three things to do, always in the same place', () => {
-    const { texts, labels, press, call, all } = screen();
-    expect(texts()).toEqual(expect.arrayContaining(['Desk', 'Listening', 'What do you need?', 'You are talking to Claude on “Mac”.']));
+  it('listens with one Desk dock holding type, mute and end', () => {
+    const { labels, press, call, all } = screen({}, { owner: 'Alex' });
     expect(labels()).toEqual(['Type', 'Mute', 'End']);
-    expect(all('CallBars')[0].props.kind).toBe('you');
+    expect(all('DeskLightBars')[0].props.mode).toBe('listen');
     press('Type')!.onPress();
     press('Mute')!.onPress();
     expect(call.setTyping).toHaveBeenCalledWith(true);
     expect(call.toggleMute).toHaveBeenCalledOnce();
   });
 
-  it('shows the words while they are said', () => {
-    const { texts } = screen({ lines, heard: 'and fix' });
+  it('shows live recognized words and switches the light bars to hearing mode', () => {
+    const { texts, all } = screen({ lines, heard: 'and fix' });
     expect(texts()).toEqual(expect.arrayContaining(['Run the tests', 'and fix', 'I hear you']));
+    expect(all('CallAura')[0].props.mode).toBe('hear');
+    expect(all('DeskLightBars')[0].props.mode).toBe('hear');
   });
 
   it('shows the answer as in the chat and lets the reading be stopped', () => {
     const { texts, press, call, all } = screen({ phase: 'speaking', lines });
     expect(all('Markdown')[0].props.text).toBe('Two fail.');
-    expect(texts()).toContain('Answering');
+    expect(texts()).toContain('Speaking');
+    expect(all('DeskLightBars')[0].props.mode).toBe('speak');
     press('Stop reading')!.onPress();
     expect(call.bargeIn).toHaveBeenCalledOnce();
   });
@@ -104,19 +155,27 @@ describe('the call screen', () => {
     const muted = screen({ muted: true });
     expect(muted.texts()).toContain('Microphone muted');
     expect(muted.labels()).toContain('Turn mic on');
+    expect(muted.all('CallAura')[0].props.mode).toBe('muted');
+    expect(muted.all('DeskLightBars')[0].props.mode).toBe('muted');
     muted.unmount();
+
     const thinking = screen({ phase: 'thinking', lines: lines.slice(0, 1), sec: 20, since: 8 });
-    expect(thinking.texts()).toEqual(expect.arrayContaining(['Thinking', 'The computer is working, 12 s. I will listen after I answer.']));
+    expect(thinking.texts()).toEqual(expect.arrayContaining(['Thinking', 'The computer is working, 12 s.']));
+    expect(thinking.all('CallAura')[0].props.mode).toBe('think');
+    expect(thinking.all('DeskLightBars')[0].props.mode).toBe('think');
     thinking.unmount();
+
     const working = screen({ phase: 'thinking', working: true, lines });
     expect(working.texts()).toContain('Working in the background');
     working.unmount();
+
     expect(screen({ cut: true, lines }).texts()).toEqual(expect.arrayContaining(['Reading stopped', 'Reading stopped. The answer stays.']));
   });
 
-  it('writes in a field as in the chat, with "End" at the top', () => {
+  it('transforms the dock into a typing field with "End" at the top', () => {
     const { all, press, call, texts } = screen({ typing: true, lines });
     expect(texts()).toContain('The microphone waits while you type.');
+    expect(all('CallAura')[0].props.mode).toBe('type');
     expect(press('Send')!.disabled).toBe(true);
     all('TextInput')[0].props.onChangeText(' Fix both ');
     press('Send')!.onPress();
@@ -128,16 +187,19 @@ describe('the call screen', () => {
     expect(call.end).toHaveBeenCalledOnce();
   });
 
-  it('keeps a problem on the screen with a way on', () => {
+  it('keeps a problem on the screen with a way on and warm amber light', () => {
     const late = screen({ lines: lines.slice(0, 1), error: 'slow', again: 'collect' });
     expect(late.texts()).toContain('No answer in time');
+    expect(late.all('CallAura')[0].props.mode).toBe('warn');
     late.press('Keep waiting')!.onPress();
     late.press('Skip')!.onPress();
     expect(late.call.tryAgain).toHaveBeenCalledOnce();
     expect(late.call.dismissProblem).toHaveBeenCalledOnce();
     late.unmount();
+
     expect(screen({ error: 'no', again: 'send' }).labels()).toContain('Send again');
     shown.unmount();
+
     const other = screen({ error: 'The mic is off.', again: null });
     expect(other.texts()).toContain('The mic is off.');
     expect(other.labels()).toContain('Skip');
@@ -145,8 +207,9 @@ describe('the call screen', () => {
   });
 
   it('offers the settings or writing when the microphone is refused', () => {
-    const { press, call, on, texts } = screen({ phase: 'ended', failure: 'mic', error: 'x' });
+    const { press, call, on, texts, all } = screen({ phase: 'ended', failure: 'mic', error: 'x' });
     expect(texts()).toContain('No microphone access');
+    expect(all('CallAura')[0].props.mode).toBe('off');
     press('Open settings')!.onPress();
     press('Type instead')!.onPress();
     press('Close')!.onPress();
@@ -166,8 +229,9 @@ describe('the call screen', () => {
 
   it('keeps the talk after its end, to copy it or to go on', async () => {
     const { press, call, on, texts, all } = screen({ phase: 'ended', lines, sec: 134 });
-    expect(texts()).toEqual(expect.arrayContaining(['Call ended', '2:14, Mac', 'Run the tests']));
+    expect(texts()).toEqual(expect.arrayContaining(['Call ended', '2:14 · Mac', 'Run the tests']));
     expect(all('Markdown')[0].props.text).toBe('Two fail.');
+    expect(all('CallAura')[0].props.mode).toBe('off');
     await press('Copy conversation')!.onPress();
     expect(on.onCopy).toHaveBeenCalledWith('You: Run the tests\n\nDesk: Two fail.');
     press('Keep talking')!.onPress();
@@ -179,22 +243,30 @@ describe('the call screen', () => {
   it('says why a call failed when there is nothing else to offer', () => {
     const { texts, labels } = screen({ phase: 'ended', error: 'This phone has no access.' });
     expect(texts()).toContain('This phone has no access.');
-    expect(labels()).toEqual(['Close', 'Try again']);
+    expect(labels()).toEqual(['Close', 'Close', 'Try again']);
   });
 
-  it('has the speaker only on an iPhone, at the top', () => {
+  it('shows the speaker button only on iPhone, never on Android', () => {
+    expect(screen().press('Speaker')).toBeUndefined();
+    shown.unmount();
+
     env.os.OS = 'ios';
     const { press, on } = screen();
     press('Speaker')!.onPress();
     expect(on.onSpeaker).toHaveBeenCalledOnce();
   });
 
-  it('keeps room on a small phone with large letters', () => {
+  it('adapts cleanly on a small phone with 160% text while keeping Stop and thinking progress', () => {
     env.window = { width: 360, height: 640, fontScale: 1.6 };
-    const { texts, all, press } = screen({ phase: 'speaking', lines });
-    expect(texts()).not.toContain('Or just start talking.');
-    expect(all('CallBars')).toHaveLength(0);
+    const { texts, press, all } = screen({ phase: 'speaking', lines });
+    expect(texts()).not.toContain('Just speak or tap “Stop”.');
+    expect(texts()).toContain('Type…');
+    expect(all('DeskLightBars')[0].props.compact).toBe(true);
     expect(press('Stop reading')).toBeTruthy();
     expect(texts()).not.toContain('Stop');
+    shown.unmount();
+
+    const thinking = screen({ phase: 'thinking', lines: lines.slice(0, 1), sec: 15, since: 3 });
+    expect(thinking.texts()).toEqual(expect.arrayContaining(['Thinking', 'The computer is working, 12 s.']));
   });
 });

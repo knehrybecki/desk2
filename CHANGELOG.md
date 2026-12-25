@@ -5,6 +5,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+- Phone: "Talk to Desk" has a calmer full-screen look in dark and light themes — Desk's mark and a greeting (with your first name when known) give way to the conversation once you speak, one bottom bar holds typing, microphone and end, and vertical light bars above it react to your voice. Incoming calls from agents and bots share the same calm style. The light stops moving in the background, when muted or typing, and with reduced motion.
+
 ### Added
 - The morning after "Done for today": when the silence ends, or when you press "I'm back", Start becomes one page of the night. The title says how many things wait and about how long they take, and the counts under it lead to each part. The page stays for six hours from when you first use Desk, survives a restart, and a new silence ends it. After a night without work it says so.
   - "Stopped at night" says when and why. A Claude session that stands at the limit of its account goes on at the account with the most room with one press, in the same conversation. A bot can be started again.
