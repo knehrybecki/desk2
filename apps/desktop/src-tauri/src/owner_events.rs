@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 /// The owner clicked a system notification: the window shows that conversation.
@@ -203,13 +204,20 @@ fn at_window<R: Runtime>(app: &AppHandle<R>) -> bool {
         && crate::main_window(app).is_some_and(|w| w.is_focused().unwrap_or(false) && w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(true))
 }
 
+/// The session behind a chat, when it is one.
+fn tile_of<R: Runtime>(app: &AppHandle<R>, chat: &str) -> Option<tiles::Tile> {
+    let (state, chats) = (app.try_state::<App>()?, app.try_state::<crate::chat::Chats>()?);
+    if of_a_session(chat) { state.tiles(&chats).into_iter().find(|t| t.info.slug == chat) } else { None }
+}
+
+pub fn is_session<R: Runtime>(app: &AppHandle<R>, chat: &str) -> bool {
+    tile_of(app, chat).is_some()
+}
+
 pub fn tell(app: &AppHandle, news: News) {
     let News { mut entry, took } = news;
     let chat = entry.chat.clone();
-    let tile = match (app.try_state::<App>(), app.try_state::<crate::chat::Chats>()) {
-        (Some(state), Some(chats)) if !chat.contains(':') => state.tiles(&chats).into_iter().find(|t| t.info.slug == chat),
-        _ => None,
-    };
+    let tile = tile_of(app, &chat);
     let parent = app.try_state::<App>().filter(|_| !chat.contains(':')).and_then(|s| tiles::parent_of(&s.hooks.state_dir, &chat));
     inbox::about(&mut entry, tile.as_ref(), &inbox::layout_now(app));
     entry.child |= parent.is_some();
@@ -389,16 +397,69 @@ pub fn bot_ended<R: Runtime>(app: &AppHandle<R>, end: BotEnd) -> bool {
     first && spread(app, entry, Everywhere { here, looks, first, desk: end.desk, mac: end.mac, phone: end.phone })
 }
 
-/// A system notification on this computer, unless the owner has that conversation before their eyes.
-/// While Desk is locked it names nothing.
-pub fn show<R: Runtime>(app: &AppHandle<R>, chat: &str, title: &str, body: &str) {
-    banner(app, Banner { chat: chat.into(), title: title.into(), body: body.into(), hidden: "Desk".into(), ..Banner::default() });
+/// What a workflow, a disk, Guardian or an agent with a word for the owner says: no event of a conversation.
+pub struct Word<'a> {
+    /// A conversation, `flow:<...>` (`flow_chat`), `disk:<id>` or `guardian:`.
+    pub chat: &'a str,
+    pub what: What,
+    pub title: &'a str,
+    pub body: &'a str,
+    /// The path of its project; empty when it has none, and for a session, which is known by its slug.
+    pub project: &'a str,
+}
+
+/// The place in the list of one run of a workflow, or of another thing that is told of it (`which`). The window reads
+/// the workflow out of it.
+pub fn flow_chat(project: &Path, flow: &str, which: &str) -> String {
+    format!("flow:{}\n{flow}\n{which}", project.display())
+}
+
+/// A system notification on this computer, unless the owner has that conversation before their eyes. While Desk is
+/// locked it names nothing. After "Done for today" it waits in the list instead, whatever the settings say.
+/// `mac`: the settings allow the notification.
+pub fn show<R: Runtime>(app: &AppHandle<R>, word: Word, mac: bool) {
+    if evening::is_silent(app) {
+        keep(app, word);
+    } else if mac {
+        banner(app, Banner { chat: word.chat.into(), title: word.title.into(), body: word.body.into(), hidden: "Desk".into(), ..Banner::default() });
+    }
+}
+
+fn keep<R: Runtime>(app: &AppHandle<R>, word: Word) {
+    /// Two words may come within one second.
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let Word { chat, what, title, body, project } = word;
+    let at = remote::now();
+    let mut entry = Entry::new(format!("word:{at}:{}", NEXT.fetch_add(1, Ordering::Relaxed)), chat.into(), what, at);
+    entry.project = project.into();
+    if of_a_session(chat) || ["talk:", "bot:"].iter().any(|kind| chat.starts_with(kind)) {
+        // The conversation has a name of its own.
+        inbox::about(&mut entry, tile_of(app, chat).as_ref(), &inbox::layout_now(app));
+        entry.text = [title, body].into_iter().filter(|t| !t.trim().is_empty() && *t != chat).collect::<Vec<_>>().join(": ");
+    } else {
+        (entry.name, entry.text) = (title.into(), body.into());
+    }
+    // A run or a disk has one state; the rest stands beside what else is told of the conversation.
+    entry.note = !["flow:", "disk:"].iter().any(|kind| chat.starts_with(kind));
+    let id = entry.id.clone();
+    inbox::add(app, entry, false);
+    inbox::card_down(app, &id);
+}
+
+fn of_a_session(chat: &str) -> bool {
+    !chat.contains(':')
+}
+
+/// The owner is here: Desk's window is in front. In the morning, when only the clock has ended the silence, it may have
+/// been in front all night, so somebody must have used the computer too.
+fn is_here(window: bool, by_clock: bool, left: impl FnOnce() -> bool) -> bool {
+    window && !(by_clock && left())
 }
 
 /// A word of "Done for today" itself, to the phones and to this computer. It says nothing of any session, so also
-/// while Desk is locked.
-pub fn say<R: Runtime>(app: &AppHandle<R>, note: Note, id: &str) {
-    let here = at_window(app);
+/// while Desk is locked. `by_clock`: the owner has not just pressed anything.
+pub fn say<R: Runtime>(app: &AppHandle<R>, note: Note, id: &str, by_clock: bool) {
+    let here = is_here(at_window(app), by_clock, || inbox::left_for(inbox::AWAY_SECS));
     if let Some(r) = app.try_state::<remote::RemoteState>()
         && (note.is_alarm() || phone_rings(here, false, inbox::layout_now(app).notices.phone_while_here))
         && let Err(e) = r.push().note(id, note, remote::now())
@@ -413,12 +474,13 @@ pub fn say<R: Runtime>(app: &AppHandle<R>, note: Note, id: &str) {
     }
 }
 
+/// The owner may be at the window and still not see this conversation.
+fn may_ring<R: Runtime>(app: &AppHandle<R>, chat: &str) -> bool {
+    !evening::is_silent(app) && !(at_window(app) && seen(|s| s.chats.contains(chat)))
+}
+
 fn banner<R: Runtime>(app: &AppHandle<R>, new: Banner) {
-    if evening::is_silent(app) {
-        return;
-    }
-    // The owner may be at the window and still not see this conversation.
-    if at_window(app) && seen(|s| s.chats.contains(&new.chat)) {
+    if !may_ring(app, &new.chat) {
         return;
     }
     let locked = || app.try_state::<lock::Lock>().is_some_and(|l| l.is_locked());
@@ -672,6 +734,62 @@ mod tests {
         assert!(phone_rings(false, false, true) && phone_rings(true, false, true));
         assert!(!phone_rings(true, true, true));
         assert!(!phone_rings(true, false, false) && phone_rings(false, false, false), "peace while the owner works in Desk");
+    }
+
+    #[test]
+    fn in_the_morning_a_window_in_front_is_not_enough() {
+        let morning = |left: bool| is_here(true, true, || left);
+        let back = |left: bool| is_here(true, false, || left);
+        // The phones and this computer are told unless the owner is here.
+        assert!(!morning(true) && phone_rings(morning(true), false, false), "nobody has used the computer");
+        assert!(morning(false) && !phone_rings(morning(false), false, false), "somebody sits at it");
+        assert!(back(true) && back(false), "\"I'm back\" was pressed in this window");
+        assert!(!is_here(false, true, || false) && !is_here(false, false, || false), "another program is in front");
+    }
+
+    fn rows(app: &AppHandle<tauri::test::MockRuntime>) -> Vec<serde_json::Value> {
+        inbox::for_phone(app)["rows"].as_array().cloned().unwrap_or_default()
+    }
+
+    #[test]
+    fn in_the_silence_no_notification_is_shown_and_every_word_is_kept() {
+        let (dir, app) = (tempfile::tempdir().unwrap(), tauri::test::mock_app());
+        let app = app.handle();
+        app.manage(inbox::Inbox::new(dir.path().join("inbox.json")));
+        app.manage(mac_notices::Shown::default());
+        let shown = || app.state::<mac_notices::Shown>().0.lock().unwrap().len();
+        let word = |chat: &str, what, title: &str, body: &str| show(app, Word { chat, what, title, body, project: "" }, true);
+        word("s1", What::Finished, "Build", "It is ready.");
+        assert_eq!((shown(), rows(app).len()), (1, 0), "outside the silence this computer says it");
+        app.manage(evening::Evening::silent(dir.path(), remote::now() + 3600));
+
+        let shop = |flow: &str, run: &str| flow_chat(Path::new("/p/shop"), flow, run);
+        inbox::add(app, Entry { text: "Which one?".into(), ..Entry::new("q".into(), "s1".into(), What::Question, 1) }, false);
+        word("s1", What::Finished, "Build", "It is ready.");
+        word("s1", What::Finished, "Tests", "They pass.");
+        word(&shop("night", "r1"), What::Finished, "Night errors", "No errors left.");
+        word(&shop("prices", "r2"), What::Failed, "Prices", "Could not save.");
+        word("disk:d1", What::Failed, "The disk is not plugged in", "Paused sessions: 2.");
+        word("guardian:", What::Finished, "Guardian", "The limit is near.");
+        word("guardian:", What::Finished, "Guardian", "Tests fail.");
+        banner(app, Banner { chat: "s2".into(), ..Banner::default() });
+        assert_eq!(shown(), 1, "nothing more on the screen");
+
+        let all = rows(app);
+        let of = |chat: &str| all.iter().filter(|r| r["chat"] == chat).map(|r| r["text"].as_str().unwrap()).collect::<Vec<_>>();
+        assert_eq!(of("s1"), ["Tests: They pass.", "Build: It is ready.", "Which one?"], "the question still waits");
+        assert_eq!((of(&shop("night", "r1")), of(&shop("prices", "r2"))), (vec!["No errors left."], vec!["Could not save."]));
+        assert_eq!((of("disk:d1").len(), of("guardian:").len()), (1, 2));
+        assert!(all.iter().filter(|r| r["id"] != "q").all(|r| r["card"] == false && r["fresh"] == true), "in the list, without a card");
+        let part = |name: &str| all.iter().filter(|r| r["part"] == name).count();
+        assert_eq!((part("waiting"), part("finished")), (3, 5));
+
+        // The same run goes on and ends: one state, not two.
+        word(&shop("prices", "r2"), What::Finished, "Prices", "Done.");
+        assert_eq!(rows(app).iter().filter(|r| r["name"] == "Prices").map(|r| r["part"].as_str().unwrap()).collect::<Vec<_>>(), ["finished"]);
+        // A click reads the entry, a chat without a session too.
+        inbox::seen(app, &["disk:d1".into()]);
+        assert_eq!(rows(app).iter().find(|r| r["chat"] == "disk:d1").unwrap()["part"], "earlier");
     }
 
     #[test]

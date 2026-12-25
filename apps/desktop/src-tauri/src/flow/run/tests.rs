@@ -142,6 +142,7 @@ impl Sim {
                     self.briefs.push(slug);
                     self.ev(Event::Briefed { role, text: "(zebrane przez Deska)".into() })?;
                 }
+                Effect::Notify { quiet: true, .. } => {}
                 Effect::Notify { title, .. } => self.notices.push(title),
             }
         }

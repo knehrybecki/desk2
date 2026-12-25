@@ -627,6 +627,13 @@ pub(crate) fn somebody_works(app: &AppHandle) -> bool {
         || app.try_state::<automations::AppAutomations>().is_some_and(|a| a.0.list().iter().any(|b| a.0.runs(&b.id).iter().any(|r| r.status == automations::RunStatus::Running)))
 }
 
+/// Does a build or a whole test suite of a session run now, or wait for its turn? An agent often ends its answer and
+/// goes on once it is done.
+pub(crate) fn heavy_works(app: &AppHandle) -> bool {
+    let roots = work_roots(&app.state::<App>(), &app.state::<chat::Chats>());
+    app.state::<thermal::Guard>().work_goes_on(&roots)
+}
+
 /// Does a session in the cloud work now?
 pub(crate) fn cloud_works(app: &AppHandle) -> bool {
     app.try_state::<AppCloud>().is_some_and(|c| c.0.runs().iter().any(|r| r.state.is_active()))
@@ -3417,9 +3424,8 @@ impl mcp::McpHost for DesktopMcpHost {
             .into_iter()
             .find(|item| item.slug == session)
             .map(|item| item.path);
-        if layout::notifications_allowed(&layout, session, path.as_deref()) {
-            owner_events::show(&self.app, session, title, body);
-        }
+        let word = owner_events::Word { chat: session, what: owner_events::What::Finished, title, body, project: "" };
+        owner_events::show(&self.app, word, layout::notifications_allowed(&layout, session, path.as_deref()));
         let _ = self.app.emit_to(
             "main",
             mcp::NOTIFICATION_EVENT,
@@ -3605,9 +3611,21 @@ impl guardian::GuardianHost for DesktopGuardianHost {
             .app
             .try_state::<App>()
             .is_some_and(|a| layout::load(&a.layout_path).notifications);
-        if notify_enabled {
-            owner_events::show(&self.app, "guardian:", tr!("Strażnik Desku", "Desk Guardian"), &alert.reason_pl);
+        // An account near its limit or a line of a log belongs to no session.
+        let session = owner_events::is_session(&self.app, &alert.slug);
+        let what = alert.what(session);
+        // The list has the request or the failure of this session itself, and counts it once.
+        if evening::is_silent(&self.app) && what.waits() && inbox::waits(&self.app, &alert.slug) {
+            return;
         }
+        let word = owner_events::Word {
+            chat: if session { &alert.slug } else { "guardian:" },
+            what,
+            title: tr!("Strażnik Desku", "Desk Guardian"),
+            body: &alert.reason_pl,
+            project: "",
+        };
+        owner_events::show(&self.app, word, notify_enabled);
     }
 
     fn on_status_changed(&self, status: guardian::GuardianStatus) {

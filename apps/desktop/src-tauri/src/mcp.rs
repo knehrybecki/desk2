@@ -3968,8 +3968,9 @@ impl McpEngine {
                 Ok((serde_json::to_value(item).map_err(|e| e.to_string())?, summary))
             }
             WriteAction::NotifyOwner { title, body } => {
+                // A chat goes by its conversation: the slug of its access leads nowhere.
                 self.host
-                    .notify_owner(&session.agent, &session.slug, &title, &body)?;
+                    .notify_owner(&session.agent, &conversation_of(session), &title, &body)?;
                 let summary = format!("notified owner: {title}");
                 Ok((json!({ "sent": true, "title": title }), summary))
             }

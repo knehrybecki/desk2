@@ -4,6 +4,7 @@
 use super::{Disks, Held, Known, Paused, Task, View, current, is_away};
 use crate::flow::host::AppFlows;
 use crate::flow::run::{Event, RunState};
+use crate::owner_events::{What, Word};
 use crate::{App, accounts, agents, backend, chat, layout, lock, phone_host, tiles, tmux};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -267,8 +268,7 @@ fn report(app: &AppHandle, k: &Known, list: &[Paused], lost: bool) {
     }
     if lost {
         let n = list.len();
-        crate::evening::stopped(app);
-        notify(app, "disk:", &tr!(format!("Dysk „{}” jest odłączony", k.name), format!("The disk \"{}\" is not plugged in", k.name)),
+        notify(app, &disk_chat(k), &tr!(format!("Dysk „{}” jest odłączony", k.name), format!("The disk \"{}\" is not plugged in", k.name)),
             &tr!(format!("Wstrzymane sesje: {n}. Ruszą same, gdy go podłączysz."), format!("Paused sessions: {n}. They go on by themselves once you plug it in.")));
     }
 }
@@ -281,11 +281,15 @@ fn lead_message(disk: &str, children: &[&Paused]) -> String {
     )
 }
 
-/// A click opens the session, or only the window.
+/// The place of a disk in the list of the owner.
+fn disk_chat(k: &Known) -> String {
+    format!("disk:{}", k.id)
+}
+
+/// The work stands. A click opens the session, or all of them.
 fn notify(app: &AppHandle, chat: &str, title: &str, body: &str) {
-    if layout::load(&app.state::<App>().layout_path).notifications {
-        crate::owner_events::show(app, chat, title, body);
-    }
+    let word = Word { chat, what: What::Failed, title, body, project: "" };
+    crate::owner_events::show(app, word, layout::load(&app.state::<App>().layout_path).notifications);
 }
 
 // ── The disk is back ────────────────────────────────────────────────────────
@@ -324,6 +328,7 @@ fn go_on(app: &AppHandle, disks: &Disks, k: &Known) {
     }
     if !disks.locked() {
         resume_runs(app, disks.release(&k.id));
+        crate::inbox::works(app, &disk_chat(k));
     }
 }
 

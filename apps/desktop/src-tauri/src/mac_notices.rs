@@ -222,8 +222,17 @@ pub fn setup(app: &AppHandle) {
     let _ = app;
 }
 
+/// A test keeps here what would be shown, so that nothing of it comes up on the screen.
+#[cfg(test)]
+#[derive(Default)]
+pub struct Shown(pub std::sync::Mutex<Vec<Banner>>);
+
 /// A click opens the conversation. Only macOS shows the buttons and what kind of a notice it is.
 pub fn show<R: tauri::Runtime>(app: &AppHandle<R>, new: Banner) {
+    #[cfg(test)]
+    if let Some(shown) = tauri::Manager::try_state::<Shown>(app) {
+        return shown.0.lock().unwrap().push(new);
+    }
     #[cfg(target_os = "macos")]
     if has_center() {
         return center::show(new);

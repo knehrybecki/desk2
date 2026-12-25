@@ -10,6 +10,7 @@ use super::def::{ASIDE, Access, Definition, Link, Role, Seat, Stuck, slug};
 use super::prompt;
 use seats::Handing;
 pub use seats::{AccountRun, Limit, Parked};
+use crate::owner_events::What;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -530,10 +531,24 @@ pub enum Effect {
     Brief { role: String, slug: String, dir: String },
     Commit { job: u32, copy: String, message: String },
     SetAside { job: u32, copy: String, branch: String, message: String },
-    Notify { title: String, body: String },
+    /// `quiet`: said only after "Done for today", when it is kept for the morning.
+    Notify { title: String, body: String, #[serde(default = "stands")] what: What, #[serde(default)] quiet: bool },
+}
+
+/// A run saved by an older Desk does not say what its notice is.
+fn stands() -> What {
+    What::Failed
 }
 
 impl Effect {
+    pub fn notify(what: What, title: impl Into<String>, body: impl Into<String>) -> Self {
+        Self::Notify { title: title.into(), body: body.into(), what, quiet: false }
+    }
+
+    pub fn quiet(what: What, title: impl Into<String>, body: impl Into<String>) -> Self {
+        Self::Notify { title: title.into(), body: body.into(), what, quiet: true }
+    }
+
     /// Doing it a second time could be seen in a session.
     pub fn reaches_a_session(&self) -> bool {
         matches!(self, Self::Open { .. } | Self::Send { .. } | Self::Say { .. } | Self::Interrupt { .. })
@@ -739,7 +754,7 @@ impl Run {
             )
             .into();
             self.note(now, self.reason.clone());
-            self.pending.push_back(Effect::Notify { title: self.name.clone(), body: self.reason.clone() });
+            self.pending.push_back(Effect::notify(What::Failed, &self.name, &self.reason));
         }
     }
 
@@ -755,6 +770,11 @@ impl Run {
     /// Something goes on here without the owner, or will once a limit is back.
     pub fn works(&self) -> bool {
         self.state == RunState::Running || (self.active() && self.closing.is_some())
+    }
+
+    /// Something in it waits for the owner.
+    pub fn stands(&self) -> bool {
+        self.active() && (matches!(self.state, RunState::Paused | RunState::Waiting) || self.questions.iter().any(|q| q.answer.is_none()))
     }
 
     /// The role a session has in this run.
@@ -801,6 +821,7 @@ impl Run {
                 if self.state == RunState::Running && self.closing.is_none() {
                     self.state = RunState::Paused;
                     self.reason.clone_from(&why);
+                    fx.push(Effect::quiet(What::Failed, &self.name, &why));
                     self.note(now, why);
                 }
             }
@@ -1224,7 +1245,7 @@ impl Run {
         }
         if self.def.stuck == Stuck::Zapytaj {
             let who = self.role_name(id);
-            fx.push(Effect::Notify { title: tr!(format!("„{who}” pyta"), format!("\"{who}\" asks")), body: text });
+            fx.push(Effect::notify(What::Question, tr!(format!("„{who}” pyta"), format!("\"{who}\" asks")), text));
         }
     }
 
@@ -1649,7 +1670,7 @@ impl Run {
             )
             .into();
             self.note(now, self.reason.clone());
-            fx.push(Effect::Notify { title: self.name.clone(), body: self.reason.clone() });
+            fx.push(Effect::notify(What::Failed, &self.name, &self.reason));
         }
     }
 

@@ -973,6 +973,11 @@ impl Guard {
         self.work().view(fresh, slowed, cpu, roots)
     }
 
+    /// Does a build or a whole test suite run in the sessions, or wait for its turn?
+    pub fn work_goes_on(&self, roots: &[(String, u32)]) -> bool {
+        self.work().goes_on(roots)
+    }
+
     /// The thread of the queue (heavy/).
     pub fn spawn_work(&self, step: impl FnMut() -> bool + Send + 'static) {
         let folder = self.work().watched();

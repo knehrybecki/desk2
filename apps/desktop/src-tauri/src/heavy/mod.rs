@@ -594,6 +594,12 @@ pub fn spawn(bell: &Bell, folder: impl FnOnce() -> Option<std::path::PathBuf> + 
 }
 
 impl Work {
+    /// Does a build or a whole test suite run under these roots, or wait for its turn? Also with smooth work turned off.
+    pub fn goes_on(&mut self, roots: &[(String, u32)]) -> bool {
+        self.look(roots, Instant::now());
+        !self.queue.running().is_empty() || self.somebody_waits()
+    }
+
     pub fn somebody_waits(&self) -> bool {
         !self.queue.waiting().is_empty()
     }
@@ -650,6 +656,24 @@ mod tests {
         assert_eq!(owner_of(200, &roots, &table).as_deref(), Some("chat"));
         assert_eq!(owner_of(300, &roots, &table), None);
         assert_eq!(elapsed("1-02:03:04"), Some(93_784));
+    }
+
+    /// An agent that has ended its answer and waits for its build has no other sign of work.
+    #[cfg(unix)]
+    #[test]
+    fn a_build_left_running_is_work_also_with_smooth_work_off() {
+        use std::os::unix::process::CommandExt;
+        let dir = tempfile::tempdir().unwrap();
+        let mut work = Work { compilers: None, ..Work::new(Smooth { on: false, ..Smooth::default() }, dir.path()) };
+        // A shell that goes by the name of cargo and reads the script "build".
+        std::fs::write(dir.path().join("build"), "read x\n").unwrap();
+        let mut build = std::process::Command::new("/bin/sh").arg0("cargo").arg("build").current_dir(dir.path()).stdin(std::process::Stdio::piped()).spawn().unwrap();
+        let roots = [("shop".to_string(), build.id())];
+        assert!(work.goes_on(&roots));
+        assert!(!work.goes_on(&[]), "not from a session of Desk");
+        build.kill().unwrap();
+        build.wait().unwrap();
+        assert!(!work.goes_on(&roots));
     }
 
     #[cfg(unix)]

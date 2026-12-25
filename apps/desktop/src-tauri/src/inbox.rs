@@ -31,7 +31,7 @@ const KEEP_ALL: usize = 200;
 const TEXT: usize = 280;
 const COMMAND: usize = 2000;
 /// Without a key or a move of the mouse for so long the owner is not at the computer.
-const AWAY_SECS: u64 = 300;
+pub const AWAY_SECS: u64 = 300;
 
 /// Who takes the answer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -89,6 +89,9 @@ pub struct Entry {
     /// How it ended. Empty: nobody knows, the request is just gone.
     #[serde(default)]
     pub done: Option<String>,
+    /// A word beside the events of the conversation: neither takes the place of the other.
+    #[serde(default)]
+    pub note: bool,
 }
 
 impl Entry {
@@ -96,7 +99,7 @@ impl Entry {
         Self {
             id, chat, kind, at,
             name: String::new(), project: String::new(), agent: String::new(), child: false, text: String::new(), command: String::new(),
-            answers: vec![], request: String::new(), via: Via::Terminal, cut: false, up: false, fresh: false, done: None,
+            answers: vec![], request: String::new(), via: Via::Terminal, cut: false, up: false, fresh: false, done: None, note: false,
         }
     }
     /// It waits for the owner: nobody goes on without them.
@@ -182,7 +185,7 @@ impl Data {
         new = new.made_plain();
         (new.up, new.fresh) = (!on_screen || new.stands_alone(), !on_screen);
         self.dots.remove(&new.chat);
-        self.entries.retain(|e| e.chat != new.chat || e.stands_alone());
+        self.entries.retain(|e| e.chat != new.chat || new.note || e.note || e.stands_alone());
         self.entries.insert(0, new);
         self.prune();
         true
@@ -520,9 +523,14 @@ pub fn mockup<R: Runtime>(app: &AppHandle<R>, chat: &str, how: Option<&str>) {
     });
 }
 
-/// When the newest thing came, not before `from`, that a session stands still for.
+/// When the newest thing came, not before `from`, that a session, a workflow or a disk stands still for.
 pub fn stuck_since<R: Runtime>(app: &AppHandle<R>, from: u64) -> Option<u64> {
     inbox(app)?.read(|d| d.stuck_since(from))
+}
+
+/// Does something of this conversation wait for the owner already?
+pub fn waits<R: Runtime>(app: &AppHandle<R>, chat: &str) -> bool {
+    inbox(app).is_some_and(|i| i.read(|d| d.entries.iter().any(|e| e.chat == chat && e.waits())))
 }
 
 /// Called every few seconds: notices when the owner leaves the computer and when they are back.
@@ -833,6 +841,27 @@ mod tests {
         assert_eq!(d.waiting(), 1);
         d.settle("ok", |e| e.request == "r-t1");
         assert_eq!(d.entries.iter().find(|e| e.id == "t1").unwrap().done.as_deref(), Some("ok"), "said a moment after it was gone");
+    }
+
+    #[test]
+    fn a_word_beside_a_conversation_neither_replaces_its_question_nor_is_replaced() {
+        let note = |id: &str, kind| Entry { note: true, ..entry(id, "a", kind) };
+        let mut d = with(&[("1", "a", What::Question)]);
+        assert!(d.add(note("n1", What::Finished), false) && d.add(note("n2", What::Failed), false));
+        assert_eq!((d.waiting(), d.finished()), (2, 1), "the question still waits");
+        assert!(d.add(entry("2", "a", What::Finished), false));
+        assert_eq!(d.entries.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["2", "n2", "n1"], "only the event before it is gone");
+        d.settle("", |e| e.chat == "a");
+        assert_eq!((d.waiting(), d.finished()), (0, 2), "it works again");
+        d.seen("a");
+        assert_eq!(d.finished(), 0, "one look reads them all");
+    }
+
+    #[test]
+    fn a_list_from_before_the_notes_is_read_as_it_is() {
+        let mut old = serde_json::to_value(entry("1", "a", What::Finished)).unwrap();
+        old.as_object_mut().unwrap().remove("note");
+        assert!(!serde_json::from_value::<Entry>(old).unwrap().note);
     }
 
     #[test]

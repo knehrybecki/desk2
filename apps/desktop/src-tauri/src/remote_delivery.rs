@@ -925,6 +925,11 @@ impl PushStore {
         };
         self.add(id, what, Some(note), "", now)
     }
+    /// The words of "Done for today" that still wait for a phone.
+    #[cfg(test)]
+    pub fn notes(&self) -> Vec<Note> {
+        self.data.lock().unwrap().pending.iter().filter_map(|p| p.note).collect()
+    }
     /// Queues an event that `told` has written down. During "Done for today" it only stays in the list of the owner.
     pub fn ring(&self, id: &str, what: What, chat: &str, now: u64) -> Result<(), String> {
         self.add(id, what, None, chat, now)

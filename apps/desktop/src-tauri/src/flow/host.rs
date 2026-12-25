@@ -4,10 +4,11 @@ use super::def::{Definition, Role, Seat};
 use super::prompt::has_no_tools;
 use super::{brief, copies, limits};
 use super::run::{BUSY, CopyRun, Event, Limit, Run, Turn, TurnState};
-use super::runner::{AccountName, Flows, Host, Opened};
+use super::runner::{AccountName, Flows, Host, Opened, chat_of};
 use super::store::{FlowView, Store};
 use super::tools;
 use crate::mirror::turn::{Screen, Watch, screen, trust_key};
+use crate::owner_events::{What, Word, flow_chat};
 use crate::tmux::{ChatPane, Tmux};
 use crate::{App, accounts, agents, layout, lock, tiles, unlocked};
 use serde_json::{Value, json};
@@ -45,12 +46,6 @@ pub struct DeskHost {
 }
 
 impl DeskHost {
-    fn show(&self, title: &str, body: &str) {
-        if self.layout().notifications {
-            crate::owner_events::show(&self.app, "flow:", title, body);
-        }
-    }
-
     fn seen(&self) -> std::sync::MutexGuard<'_, HashMap<String, Seen>> {
         self.seen.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -279,14 +274,16 @@ impl Host for DeskHost {
         }
     }
 
-    /// The runner tells only what a workflow stands still for.
-    fn notify(&self, title: &str, body: &str) {
-        crate::evening::stopped(&self.app);
-        self.show(title, body);
+    fn notify(&self, word: Word, quiet: bool) {
+        crate::owner_events::show(&self.app, word, !quiet && self.layout().notifications);
     }
 
     fn changed(&self, run: &Run) {
         let _ = self.app.emit_to("main", RUN_EVENT, run);
+        // It goes on or has ended: what it stood for waits for nobody.
+        if !run.stands() {
+            crate::inbox::works(&self.app, &chat_of(run));
+        }
     }
 
     fn answer(&self, slug: &str) -> Option<String> {
@@ -297,9 +294,15 @@ impl Host for DeskHost {
         let name = card.def.as_ref().map_or(card.id.as_str(), |d| d.name.as_str());
         let _ = self.app.emit_to("main", DRAFT_EVENT, json!({ "project": card.project, "id": card.id, "name": name, "author": card.author }));
         // The app says it inside its window; the owner may be looking at another one.
-        if crate::main_window(&self.app).is_none_or(|w| !w.is_focused().unwrap_or(true)) {
-            self.show(name, tr!("Ten workflow czeka na Twoje sprawdzenie.", "This workflow is waiting for you to check it."));
-        }
+        let elsewhere = crate::main_window(&self.app).is_none_or(|w| !w.is_focused().unwrap_or(true));
+        let word = Word {
+            chat: &flow_chat(Path::new(&card.project), &card.id, "draft"),
+            what: What::Finished,
+            title: name,
+            body: tr!("Ten workflow czeka na Twoje sprawdzenie.", "This workflow is waiting for you to check it."),
+            project: &card.project,
+        };
+        self.notify(word, !elsewhere);
     }
 }
 

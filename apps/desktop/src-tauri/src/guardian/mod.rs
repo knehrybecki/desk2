@@ -22,6 +22,7 @@ use rules::{DedupCache, IncomingEvent, RuleOutcome};
 use runtime::{
     JsonCompletion, JsonRequest, LlamaRuntime, RuntimeConfig, RuntimePhase, RuntimeSnapshot,
 };
+use crate::owner_events::What;
 use schema::{EventCategory, EventClassification, LogSummary, McpToolRoute, Urgency};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, VecDeque};
@@ -100,6 +101,16 @@ pub struct GuardianAlert {
     pub reason_pl: String,
     pub source: String,
     pub ts_ms: i64,
+}
+
+impl GuardianAlert {
+    /// How the list of the owner shows it. Only a session can stand still.
+    pub fn what(&self, session: bool) -> What {
+        match self.category {
+            EventCategory::StuckAgent | EventCategory::WaitingApproval | EventCategory::LimitHit if session => What::Failed,
+            _ => What::Finished,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]

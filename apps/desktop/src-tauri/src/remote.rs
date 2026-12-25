@@ -2438,6 +2438,15 @@ impl RemoteState {
 mod tests {
     use super::*;
 
+    impl RemoteState {
+        /// With one phone that is told of everything.
+        pub fn with_a_phone(dir: &Path) -> Self {
+            let state = Self::new(dir, Arc::new(Fake::default()), Box::new(|_| {}));
+            state.push().apple_token("phone", 1, Some(&"ab".repeat(32)), false, None).unwrap();
+            state
+        }
+    }
+
     #[derive(Default)]
     struct Fake {
         sent: Mutex<Vec<(String, String)>>,

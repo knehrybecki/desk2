@@ -1,11 +1,12 @@
 //! Keeps the runs, gives them the time and the state of their sessions, and does
 //! what they ask for through a [`Host`].
-use super::def::{Definition, End, Role, slug as slug_of};
+use super::def::{Definition, End, Role, Stuck, slug as slug_of};
 use super::plans::{Due, Plan, due, next};
 use super::prompt::writes_results;
 use super::run::{BUSY, BusKind, CopyRun, Effect, Event, Limit, Phase, Run, RunState, Turn, TurnState};
 use super::store::{FlowView, Store, has_commits, too_old};
 use super::tools::{Handed, written};
+use crate::owner_events::{What, Word, flow_chat};
 use chrono::{Local, TimeZone};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -18,6 +19,11 @@ pub const TICK: Duration = Duration::from_secs(2);
 const IDLE_TICK: Duration = Duration::from_secs(30);
 /// How often the limits of the accounts are read.
 const LIMITS_MS: i64 = 60_000;
+
+/// The place of a run in the list of the owner.
+pub fn chat_of(run: &Run) -> String {
+    flow_chat(Path::new(&run.project), &run.flow_id, &run.id)
+}
 
 /// A session that has just been opened.
 #[derive(Debug, Clone)]
@@ -52,7 +58,8 @@ pub trait Host: Send + Sync + 'static {
     fn set_aside(&self, project: &Path, copy: &CopyRun, branch: &str, message: &str) -> Result<Option<String>, String>;
     /// Removes a copy nobody uses and that has no work in it.
     fn drop_empty_copy(&self, run: &Run, copy: &str);
-    fn notify(&self, title: &str, body: &str);
+    /// `quiet`: only for a silence, which keeps it for the morning.
+    fn notify(&self, word: Word, quiet: bool);
     fn changed(&self, run: &Run);
     /// What the session wrote in the turn that has ended, once: the next call finds nothing.
     fn answer(&self, slug: &str) -> Option<String>;
@@ -84,12 +91,18 @@ struct Slot {
 
 impl Slot {
     fn on(&mut self, ev: Event, now: i64) -> Result<(), String> {
-        let before = self.run.active();
+        let before = self.run.state;
         let effects = self.run.on(ev, now)?;
         self.run.pending.extend(effects);
-        if before && self.run.state == RunState::Done {
-            self.run.pending.push_back(Effect::Notify { title: self.run.name.clone(), body: self.run.reason.clone() });
-        }
+        let Run { state, name, reason, .. } = &self.run;
+        let ends = match state {
+            _ if before == *state => None,
+            RunState::Done => Some(Effect::notify(What::Finished, name, reason)),
+            // With "ask" its questions have been told one by one.
+            RunState::Waiting if self.run.def.stuck != Stuck::Zapytaj => Some(Effect::quiet(What::Question, name, reason)),
+            _ => None,
+        };
+        self.run.pending.extend(ends);
         Ok(())
     }
 
@@ -428,7 +441,10 @@ impl Flows {
                 lock(&self.plans).retain(|p| *p != plan);
             }
             if let Some(why) = why {
-                self.host.notify(def.as_ref().map_or(&plan.id, |d| &d.name), &why);
+                let title = def.as_ref().map_or(&plan.id, |d| &d.name);
+                // Beside the run that may still go on.
+                let chat = flow_chat(&plan.project, &plan.id, "start");
+                self.host.notify(Word { chat: &chat, what: What::Failed, title, body: &why, project: &plan.project.to_string_lossy() }, false);
             }
         }
     }
@@ -588,8 +604,8 @@ impl Flows {
                     Err(error) => Event::SaveFailed { job, copy, error },
                 }
             }
-            Effect::Notify { title, body } => {
-                self.host.notify(&title, &body);
+            Effect::Notify { title, body, what, quiet } => {
+                self.host.notify(Word { chat: &chat_of(&run), what, title: &title, body: &body, project: &run.project }, quiet);
                 return None;
             }
         })
@@ -776,8 +792,8 @@ pub(super) mod fake {
         fn drop_empty_copy(&self, run: &Run, copy: &str) {
             self.log(format!("drop {} {copy}", run.id));
         }
-        fn notify(&self, title: &str, _: &str) {
-            self.log(format!("notify {title}"));
+        fn notify(&self, word: Word, quiet: bool) {
+            self.log(format!("{} {} | {} | {}", if quiet { "quiet" } else { "notify" }, word.title, word.what.name(), word.chat));
         }
         fn changed(&self, _: &Run) {
             *self.changes.lock().unwrap() += 1;
@@ -938,10 +954,36 @@ mod tests {
         assert_eq!((run.state, run.round), (RunState::Done, 3));
         assert_eq!(run.items[0].commit.as_deref(), Some("abc1234"));
         assert_eq!((d.host.count("open"), d.host.count("commit Zły VAT")), (2, 1));
-        assert_eq!(d.host.count("notify Nocne błędy"), 1);
+        assert_eq!(d.host.count(&format!("notify Nocne błędy | finished | {}", chat_of(&run))), 1, "it has finished: nobody is woken");
+        assert_eq!(d.host.count("notify") + d.host.count("quiet"), 1);
         // Every change was announced with a higher number and written down.
         assert_eq!(u64::from(*d.host.changes.lock().unwrap()), run.seq);
         assert_eq!(d.flows.store.load_runs()[0].state, RunState::Done);
+    }
+
+    /// "ask" tells each question at once; by default the owner hears of it only from the list of a silence.
+    #[test]
+    fn a_run_that_stands_with_a_question_is_told_and_one_that_was_answered_stands_no_more() {
+        for (stuck, told) in [("zapytaj", "notify „Szuka” pyta | question"), ("odloz", "quiet Nocne błędy | question")] {
+            let mut v = sample();
+            v["stuck"] = json!(stuck);
+            let (d, id) = Desk::started(&v);
+            assert!(!d.run(&id).stands());
+            d.hand_in(&id, "szuka", None, Some("Którą wersję?"));
+            d.ticks(10);
+            let run = d.run(&id);
+            assert_eq!((run.state, run.stands()), (RunState::Waiting, true), "{stuck}");
+            assert_eq!((d.host.count(told), d.host.count("notify") + d.host.count("quiet")), (1, 1), "{stuck}: {:?}", d.host.done.lock().unwrap());
+            let question = run.questions[0].id;
+            d.flows.event(&id, Event::Answer { question, text: "Nową".into() }).unwrap();
+            assert!(!d.run(&id).stands());
+        }
+    }
+
+    #[test]
+    fn a_notice_saved_by_an_older_desk_is_still_read() {
+        let old: Effect = serde_json::from_value(json!({ "notify": { "title": "T", "body": "B" } })).unwrap();
+        assert_eq!(old, Effect::notify(What::Failed, "T", "B"));
     }
 
     #[test]
@@ -1068,7 +1110,8 @@ mod tests {
             let run = d.run(&id);
             assert!(run.pending.is_empty() && !run.doing);
             let sent: Vec<String> = d.host.sent.lock().unwrap().iter().map(|(slug, _)| slug.clone()).collect();
-            let done: Vec<String> = d.host.done.lock().unwrap().iter().filter(|w| *w != "limits").cloned().collect();
+            // Every try has a folder of its own.
+            let done: Vec<String> = d.host.done.lock().unwrap().iter().filter(|w| *w != "limits").map(|w| w.replace(&*d.project.to_string_lossy(), "sklep")).collect();
             (run.state, run.round, run.reason, sent, done, run.bus.len())
         };
         let calm = whole(false);
@@ -1157,7 +1200,8 @@ mod tests {
         d.ticks(100);
         let run = d.run(&id);
         assert_eq!((run.state, run.reason.as_str()), (RunState::Paused, "Mac został uruchomiony ponownie. Kliknij „Wznów”, a workflow ruszy dalej."));
-        assert_eq!((d.host.count("open"), d.host.count("notify")), (1, 1));
+        assert_eq!((d.host.count("open"), d.host.count("notify Nocne błędy | failed")), (1, 1));
+        assert!(run.stands());
         d.flows.event(&id, Event::Resume).unwrap();
         d.ticks(4);
         assert_eq!((d.host.count("open"), d.run(&id).state), (2, RunState::Running));
@@ -1331,7 +1375,7 @@ mod tests {
         let plan = plan_of(&d).unwrap();
         assert!(d.flows.runs().is_empty() && plan.next_ms.is_none());
         assert_eq!(plan.why.as_deref(), Some("Workflow zmienił się od czasu ustawienia godziny. Sprawdź go i potwierdź godzinę jeszcze raz."));
-        assert_eq!(d.host.count("notify Nocne błędy"), 1);
+        assert_eq!(d.host.count("notify Nocne błędy | failed"), 1);
         d.flows.plan(&d.project, "nocne-bledy", &hash, "23:30", true).unwrap();
         let plan = plan_of(&d).unwrap();
         assert!(!plan.stale && plan.why.is_none() && plan.next_ms == Some(ten + HOUR + HOUR / 2));
@@ -1348,7 +1392,7 @@ mod tests {
             assert!(d.flows.runs().is_empty());
             assert_eq!(plan.why.as_deref(), Some("Nie ruszył o 23:00, bo Mac spał albo Desk był zamknięty."));
             assert_eq!(plan.next_ms, daily.then_some(ten + 25 * HOUR));
-            assert_eq!(d.host.count("notify Nocne błędy"), 1);
+            assert_eq!(d.host.count(&format!("notify Nocne błędy | failed | {}", flow_chat(&d.project, "nocne-bledy", "start"))), 1);
         }
     }
 
