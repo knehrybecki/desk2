@@ -680,6 +680,8 @@ export const tplPl = {
   "op.012": "Ta instalacja wymaga ręcznego pobrania ze strony wydań GitHub.",
   "op.013": "Nie udało się odczytać stanu aktualizacji.",
   "op.014": "Ten skrót działa w każdej aplikacji: dodaj klawisz ⌘, Ctrl lub Alt (⌥).",
+  "op.015": "Pobieram…",
+  "op.016": "Postęp aktualizacji",
   "bots.001": "Nie masz jeszcze botów.",
   "bots.002": "Nie masz jeszcze automatyzacji.",
   "bots.003": "Dodaj nazwę, polecenie i folder projektu. Bot uruchomi się dopiero według wybranego wyzwalacza.",

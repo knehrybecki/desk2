@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { SessionInfo, UpdateCheckResult } from "@desk2/protocol";
+import type { UpdateProgress } from "@/lib/updateProgress";
 import { Component as OptionsLogic, RELEASES_URL } from "./options.logic";
 import logicSrc from "./options.logic.ts?raw";
 import tplSrc from "./options.tpl.html?raw";
@@ -16,7 +17,7 @@ function deferred<T>() {
 
 function makeOptions(overrides: {
   checkUpdate?: () => Promise<UpdateCheckResult>;
-  installUpdate?: (version: string) => Promise<void>;
+  installUpdate?: (version: string, onProgress?: (p: UpdateProgress) => void) => Promise<void>;
   listSessions?: () => Promise<SessionInfo[]>;
   openExternal?: (url: string) => void;
   sessions?: SessionInfo[];
@@ -172,9 +173,9 @@ describe("Options update section states", () => {
 
     await (inst.renderVals().installUpdate as () => Promise<void>)();
     const pendingInstall = (inst.renderVals().confirmInstall as () => Promise<void>)();
-    expect(installUpdate).toHaveBeenCalledWith("2.0.0-alpha.2");
+    expect(installUpdate).toHaveBeenCalledWith("2.0.0-alpha.2", expect.any(Function));
     expect(inst.renderVals().installing).toBe(true);
-    expect(inst.renderVals().installLabel).toBe("Instaluję…");
+    expect(inst.renderVals().installLabel).toBe("Pobieram…");
 
     d.resolve();
     await pendingInstall;
@@ -290,6 +291,46 @@ describe("Options update section states", () => {
     expect(inst.renderVals().installing).toBe(false);
     expect(inst.renderVals().available).toBe(true);
     expect(toast).toHaveBeenCalledWith("Error: signature verification failed");
+  });
+
+  it("asks about running sessions above the release notes, where the click was", () => {
+    const question = tplSrc.indexOf('value="{{confirming}}"');
+    expect(question).toBeGreaterThan(-1);
+    expect(question).toBeLessThan(tplSrc.indexOf('value="{{hasNotes}}"'));
+    expect(tplSrc).toContain('ref="{{confirmRef}}"');
+  });
+
+  it("hides the install button while the question about sessions is open", async () => {
+    const { inst } = makeOptions({
+      sessions: [{ slug: "acme-1", path: "/Users/dev/acme", agent: "claude", instance: 0 }],
+      checkUpdate: async () => ({ status: "available", version: "2.0.7", url: "https://example.test", notes: null, pubDate: null, installable: true, manualReason: null }),
+    });
+    await (inst.renderVals().checkUpdates as () => Promise<void>)();
+    expect(inst.renderVals().showInstall).toBe(true);
+    await (inst.renderVals().installUpdate as () => Promise<void>)();
+    expect(inst.renderVals().showInstall).toBe(false);
+    (inst.renderVals().cancelInstall as () => void)();
+    expect(inst.renderVals().showInstall).toBe(true);
+  });
+
+  it("shows how much of the update is downloaded, then that it installs", async () => {
+    const d = deferred<void>();
+    let report!: (p: UpdateProgress) => void;
+    const { inst } = makeOptions({
+      checkUpdate: async () => ({ status: "available", version: "2.0.7", url: "https://example.test", notes: null, pubDate: null, installable: true, manualReason: null }),
+      installUpdate: (_v, onProgress) => { report = onProgress!; return d.promise; },
+    });
+    await (inst.renderVals().checkUpdates as () => Promise<void>)();
+    const pending = (inst.renderVals().installUpdate as () => Promise<void>)();
+    report({ downloaded: 50_000_000, total: 200_000_000, finished: false });
+    expect(inst.renderVals()).toMatchObject({ installLabel: "Pobieram… 25%", updWidth: "25%", updPercent: 25, updSize: "50.0 / 200.0 MB" });
+    report({ downloaded: 7_500_000, total: null, finished: false });
+    expect(inst.renderVals()).toMatchObject({ installLabel: "Pobieram…", updWidth: "100%", updPercent: undefined, updSize: "7.5 MB" });
+    report({ downloaded: 200_000_000, total: 200_000_000, finished: true });
+    expect(inst.renderVals()).toMatchObject({ installLabel: "Instaluję…", updWidth: "100%" });
+    d.reject(new Error("offline"));
+    await pending;
+    expect(inst.renderVals()).toMatchObject({ installing: false, updSize: "" });
   });
 
   it("shows honest manual download link when in-place install is unsupported (e.g. Linux .deb)", async () => {

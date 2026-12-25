@@ -489,6 +489,7 @@ Gdy w buildzie zabrakło sekretu `TAURI_SIGNING_PRIVATE_KEY` (`DESK_UPDATER_SIGN
 Na Linuxie poza AppImage (np. `.deb`) oraz w buildzie deweloperskim `installable` wynosi `false` i UI pokazuje link do GitHub Releases.
 Funkcje: `check`, `install`, `parse_version`, `is_newer_version`, `updater_availability`, `select_prerelease_manifest`, `install_support`.
 Komendy Tauri: `update_check` i `update_install` (wymaga odblokowanego Deska).
+Podczas pobierania `install` wysyła zdarzenie `update://progress` (`downloaded`, `total`, `finished`), najwyżej raz na procent; pokazują je Opcje i okno nowej wersji.
 
 ### 3.9 Start i wspólne
 

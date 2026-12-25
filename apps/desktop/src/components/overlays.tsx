@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { MessageSquareText, Mic, MicOff, Monitor, Send, X } from "lucide-react";
 import { mapAvatarState, type SessionInfo, type Update } from "@desk2/protocol";
 import { api, isTauriRuntime } from "@/lib/api";
+import { updateProgressView, type UpdateProgress } from "@/lib/updateProgress";
 import { VoiceAvatar } from "@/components/VoiceAvatar";
 import { useT, usePrefs } from "@/state/prefs";
 import { isLinux } from "@/lib/platform";
@@ -121,11 +122,14 @@ export function UpdateDialog({
   const [checkingSessions, setCheckingSessions] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [confirmSessions, setConfirmSessions] = useState<SessionInfo[] | null>(null);
+  const [progress, setProgress] = useState<UpdateProgress | null>(null);
+  const bar = updateProgressView(progress);
   const runInstall = () => {
     setBusy(true);
+    setProgress(null);
     setConfirming(false);
     setConfirmSessions(null);
-    api.updateInstall(update.version).catch((e) => {
+    api.updateInstall(update.version, setProgress).catch((e) => {
       setBusy(false);
       toast(t("toast.failed", { e: String(e) }));
     });
@@ -184,11 +188,18 @@ export function UpdateDialog({
           </ul>
         </div>
       )}
-      {busy && <div className="bar"><i style={{ width: "64%", background: "var(--accent)" }} /></div>}
+      {busy && (
+        <div className="stack" style={{ gap: 6 }}>
+          <div className="bar" role="progressbar" aria-label={t("upd.progress")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={bar.percent}>
+            <i style={{ width: bar.width, background: "var(--accent)", transition: "width 0.2s linear" }} />
+          </div>
+          <span className="mono subtle caption">{bar.size}</span>
+        </div>
+      )}
       <div className="row" style={{ justifyContent: "flex-end", gap: 8 }}>
         <button type="button" className="btn-ghost" onClick={confirming ? () => { setConfirming(false); setConfirmSessions(null); } : onClose}>{t("upd.later")}</button>
         <button type="button" className="btn-primary" disabled={busy || checkingSessions} onClick={() => void go()}>
-          {busy ? t("upd.busy") : !update.installable ? t("upd.open") : confirming ? t("upd.installAnyway") : t("upd.go")}
+          {busy ? (bar.finished ? t("upd.installing") : t("upd.busy")) : !update.installable ? t("upd.open") : confirming ? t("upd.installAnyway") : t("upd.go")}
         </button>
       </div>
     </Dialog>

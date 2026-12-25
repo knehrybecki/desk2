@@ -475,6 +475,8 @@ export const en: Record<MessageKey, string> = {
   "upd.show": "See it",
   "upd.go": "Download and restart",
   "upd.busy": "Downloading…",
+  "upd.installing": "Installing…",
+  "upd.progress": "Update progress",
   "upd.manual": "This version needs a manual install.",
   "upd.open": "Open the page",
   "upd.item": "New version: Desk {v}",

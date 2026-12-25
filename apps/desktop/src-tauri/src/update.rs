@@ -18,7 +18,7 @@ use serde::Serialize;
 use std::cmp::Ordering;
 use std::fmt;
 use std::path::PathBuf;
-use tauri::AppHandle;
+use tauri::{AppHandle, Emitter};
 use url::Url;
 
 pub const REPO: &str = "knehrybecki/desk2";
@@ -736,6 +736,45 @@ pub async fn check(_app: &AppHandle) -> UpdateCheckResult {
     }
 }
 
+pub const PROGRESS_EVENT: &str = "update://progress";
+
+/// The state of the download, for the progress bar.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct UpdateProgress {
+    pub downloaded: u64,
+    pub total: Option<u64>,
+    pub finished: bool,
+}
+
+/// Adds up the chunks and lets through one report per percent (per 1 MB when the
+/// size is unknown), so a fast download does not flood the window with events.
+#[derive(Debug, Default)]
+struct ProgressMeter {
+    downloaded: u64,
+    total: Option<u64>,
+    last_step: Option<u64>,
+}
+
+impl ProgressMeter {
+    fn chunk(&mut self, len: usize, total: Option<u64>) -> Option<UpdateProgress> {
+        self.downloaded += len as u64;
+        self.total = total.filter(|t| *t > 0);
+        let step = match self.total {
+            Some(total) => self.downloaded.saturating_mul(100) / total,
+            None => self.downloaded / 1_000_000,
+        };
+        if self.last_step == Some(step) {
+            return None;
+        }
+        self.last_step = Some(step);
+        Some(self.report(false))
+    }
+
+    fn report(&self, finished: bool) -> UpdateProgress {
+        UpdateProgress { downloaded: self.downloaded, total: self.total, finished }
+    }
+}
+
 /// Downloads, verifies, installs `version`, and restarts Desk.
 /// Must only be called after explicit user confirmation.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -812,8 +851,19 @@ pub async fn install(app: &AppHandle, version: &str) -> Result<(), String> {
             format!("the latest version is {found}, not {requested}")
         ));
     }
+    let meter = std::sync::Mutex::new(ProgressMeter::default());
     update
-        .download_and_install(|_, _| {}, || crate::routing_runtime::downloaded(Some(version.to_string())))
+        .download_and_install(
+            |len, total| {
+                if let Some(progress) = meter.lock().unwrap_or_else(|e| e.into_inner()).chunk(len, total) {
+                    let _ = app.emit(PROGRESS_EVENT, progress);
+                }
+            },
+            || {
+                crate::routing_runtime::downloaded(Some(version.to_string()));
+                let _ = app.emit(PROGRESS_EVENT, meter.lock().unwrap_or_else(|e| e.into_inner()).report(true));
+            },
+        )
         .await
         .map_err(|e| format_updater_error(&e.to_string()))?;
     let (handle, version) = (app.clone(), version.to_string());
@@ -845,6 +895,23 @@ mod tests {
     fn fake_minisign_pubkey() -> String {
         let raw = "untrusted comment: minisign public key DEADBEEFCAFEBABE\nRWRlYWRiZWVmY2FmZWJhYmU0MjQyNDI0MjQyNDI0MjQyNDI0MjQyNDI0MjQyNDI0Mg==\n";
         base64::engine::general_purpose::STANDARD.encode(raw.as_bytes())
+    }
+
+    #[test]
+    fn reports_the_download_once_per_percent() {
+        let mut meter = ProgressMeter::default();
+        let sent: Vec<_> = (0..1000).filter_map(|_| meter.chunk(1_000, Some(1_000_000))).collect();
+        assert_eq!(sent.len(), 101);
+        assert_eq!(sent[100], UpdateProgress { downloaded: 1_000_000, total: Some(1_000_000), finished: false });
+        assert!(meter.report(true).finished);
+    }
+
+    #[test]
+    fn reports_the_download_without_a_known_size() {
+        let mut meter = ProgressMeter::default();
+        assert_eq!(meter.chunk(10, Some(0)).unwrap().total, None);
+        assert!(meter.chunk(10, None).is_none());
+        assert_eq!(meter.chunk(1_000_000, None).unwrap().downloaded, 1_000_020);
     }
 
     #[test]

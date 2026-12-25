@@ -19,6 +19,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The work tree of Sessions is calmer: no card around the open branch, one clear background for the open session, and the icons of sessions in line with their branch.
 
 ### Fixed
+- Options → Updates: "Download and restart" no longer looks dead while sessions run. The question about them was below the release notes, out of sight; now it is right under the button.
+- The bar of an update shows the real download: the percentage and the size, then that Desk installs it. Before, it stood still.
 - Dragging a project or a session over the work tree no longer leaves the rows on its way highlighted.
 - A new working copy of a Rust project starts again with the finished build of the project instead of compiling everything from the beginning. Since Rust 1.100 Cargo keeps its files in other folders, so Desk did not recognise the build. It also looked for Cargo's lock in the wrong folder and could copy a build that was still running.
 
