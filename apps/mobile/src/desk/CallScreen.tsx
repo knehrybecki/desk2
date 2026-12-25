@@ -4,8 +4,7 @@ import { formatString, useI18n } from '../i18n';
 import { FONTS, useTheme } from '../theme';
 import { callsBack, type PendingRing } from '../callLogic';
 import type { LiveCall } from '../useLiveCall';
-import { CallBars } from './CallBars';
-import { CallAura, PillGlowInner, PillHalo, type GlowMode } from './CallGlow';
+import { CallAura, DeskLightBars, DockAura, type GlowMode } from './CallGlow';
 import { Act, CopyAct, Fade, Kard, NARROW, NUMBERS, Pair, Txt } from './chatKit';
 import { DeskMark } from './DeskMark';
 import { agentName, folderName, lasted } from './logic';
@@ -14,9 +13,9 @@ import { AgentIcon, C, Icon, ICON, Keyboard, Page, Spinner, themed } from './ui'
 import type { Words } from './words';
 
 /**
- * A talk with Desk by voice: calm dark or paper canvas, Desk's mark and greeting at the start,
- * then the conversation transcript once the first words are spoken, and one glowing floating pill
- * at the bottom holding every real action (type, microphone, end).
+ * A talk with Desk by voice: calm dark or paper canvas, Desk's rounded-square mark and two-tone
+ * greeting at the start, then the conversation transcript once the first words are spoken, and one
+ * ChatScreen-family bottom dock (`p1`, 28→20 radius) crowned by Desk's 11 vertical voice-light bars.
  */
 
 type Call = Pick<LiveCall, 'state' | 'open' | 'answer' | 'decline' | 'end' | 'toggleMute' | 'setTyping' | 'tryAgain' | 'dismissProblem' | 'bargeIn' | 'submitText' | 'onLevel'>;
@@ -48,18 +47,17 @@ const calledBy = (title?: string) => /^(.+) dzwoni$/.exec(title ?? '')?.[1];
 /** Bot calls carry the `bot-call-` id prefix from the desktop (or `agent === 'bot'`). */
 const isBotRing = (ring: PendingRing) => ring.id.startsWith('bot-call-') || ring.agent === 'bot';
 
-/** Surface and high-contrast accents for the voice screen in Obsidian and Paper themes. */
+/** Surface and high-contrast accents for Desk's Obsidian and Paper voice screen. */
 function useVoiceColors() {
   const { look } = useTheme();
   const light = look === 'light';
   return {
     light,
     vbg: light ? C.p0 : C.stage,
-    pillBg: light ? '#FFFFFF' : '#14161E',
-    pillRim: light ? 'rgba(17,17,19,0.10)' : 'rgba(255,255,255,0.13)',
-    pillAsk: light ? '#444654' : '#C8CCD8',
-    endBg: light ? 'rgba(197,48,48,0.11)' : 'rgba(224,122,118,0.18)',
-    endFg: light ? '#862526' : '#F2B2AF',
+    dockWell: light ? '#FFFFFF' : C.p2,
+    askFg: light ? '#454754' : '#C6CAD6',
+    endBg: light ? 'rgba(197,48,48,0.11)' : 'rgba(224,122,118,0.16)',
+    endFg: light ? '#862526' : '#F0ABA8',
   };
 }
 
@@ -87,7 +85,7 @@ function Big({ label, d, kind = 'tone', turned, onPress, disabled, style }: {
   );
 }
 
-/** 48x48 icon button on both Android and iPhone. */
+/** 48x48 icon button with Desk's nested 20px corner radius on both Android and iPhone. */
 function IconTap({ d, label, onPress, color, back, selected, disabled }: {
   d: string; label: string; onPress: () => void; color?: string; back?: string; selected?: boolean; disabled?: boolean;
 }) {
@@ -162,10 +160,10 @@ function Screen({ glow, onLevel, children }: { glow: GlowMode; onLevel?: Call['o
   );
 }
 
-/** Somebody calls the user (agent or bot): calm canvas, bottom glow, clear reason and decision. */
+/** Somebody calls the user (agent or bot): calm Desk canvas, sage-green light bars, clear decision. */
 function Incoming({ w, call, computer }: Pick<Props, 'w' | 'call' | 'computer'>) {
   const { t } = useI18n();
-  const { fontScale, large, tight } = useScale();
+  const { fontScale, large, small, tight } = useScale();
   const ring = call.state.ring!;
   const bot = isBotRing(ring);
   const agent = ring.agent ?? 'claude';
@@ -175,10 +173,10 @@ function Incoming({ w, call, computer }: Pick<Props, 'w' | 'call' | 'computer'>)
 
   return (
     <Screen glow="ring">
-      <Head meta={computer} />
+      <Head meta={`Desk · ${computer}`} />
       <ScrollView style={{ flex: 1 }} contentContainerStyle={[s.ring, large && { gap: 10, paddingVertical: 14 }]}>
         {tight ? null : (
-          <View style={[s.caller, large && { width: 64, height: 64, borderRadius: 32 }]}>
+          <View style={[s.caller, large && { width: 64, height: 64, borderRadius: 20 }]}>
             {bot ? <Icon d={ICON.bot} size={large ? 30 : 38} color={C.accentText} /> : <AgentIcon agent={agent} size={large ? 30 : 38} />}
           </View>
         )}
@@ -187,7 +185,7 @@ function Incoming({ w, call, computer }: Pick<Props, 'w' | 'call' | 'computer'>)
         ) : null}
         <Text
           accessibilityRole="header"
-          style={[s.greet, { color: C.text, fontSize: tight ? 20 : 24, lineHeight: tight ? 26 : 32, fontWeight: '400' }]}
+          style={[s.greetMain, { color: C.text, fontSize: tight ? 20 : 24, lineHeight: tight ? 26 : 32 }]}
         >
           {formatString(t.callCalling, { agent: callerName })}
         </Text>
@@ -200,8 +198,9 @@ function Incoming({ w, call, computer }: Pick<Props, 'w' | 'call' | 'computer'>)
         {tight ? null : <Txt size="sm" muted style={{ textAlign: 'center' }}>{formatString(t.callFrom, { computer })}</Txt>}
       </ScrollView>
       <View style={s.dock}>
-        <View style={s.pillWrap}>
-          <PillHalo mode="ring" />
+        <View style={s.dockWrap}>
+          <DockAura mode="ring" />
+          <DeskLightBars mode="ring" compact={small} />
           <View style={s.pair}>
             <Big turned kind="bad" d={ICON.call} label={t.callDecline} onPress={() => call.decline()} style={{ flexGrow: 1, flexBasis: 126 * fontScale }} />
             <Big kind="good" d={ICON.call} label={t.callAnswer} onPress={() => call.answer()} style={{ flexGrow: 1, flexBasis: 126 * fontScale }} />
@@ -338,7 +337,7 @@ function Ended({ w, call, computer, onCopy, onClose, onSettings }: Props) {
   );
 }
 
-/** Calm status word right above the pill so every state is plain without colour or movement. */
+/** Calm status word sitting cleanly above Desk's vertical light bars so every state is plain without colour or motion. */
 function StatusStrip({ w, call, connecting, silent }: Pick<Props, 'w' | 'call' | 'silent'> & { connecting: boolean }) {
   const { t } = useI18n();
   const { large, tight } = useScale();
@@ -361,10 +360,9 @@ function StatusStrip({ w, call, connecting, silent }: Pick<Props, 'w' | 'call' |
 
   const sign = large ? null
     : connecting || phase === 'thinking' ? <Spinner size={18} color={C.accentText} />
-      : phase === 'speaking' ? <CallBars compact kind="agent" onLevel={call.onLevel} />
-        : muted ? <Icon d={ICON.micOff} size={18} color={C.waiting} />
-          : error ? <Icon d={ICON.alert} size={18} color={C.waiting} />
-            : <CallBars compact kind="you" onLevel={call.onLevel} />;
+      : muted ? <Icon d={ICON.micOff} size={18} color={C.waiting} />
+        : error ? <Icon d={ICON.alert} size={18} color={C.waiting} />
+          : null;
 
   return (
     <View style={[s.statusRow, hasAction && { justifyContent: 'space-between' }]}>
@@ -395,7 +393,7 @@ function StatusStrip({ w, call, connecting, silent }: Pick<Props, 'w' | 'call' |
 export function CallScreen(props: Props) {
   const { w, call, computer, owner, speaker, onSpeaker, onCopy, onSettings } = props;
   const { t } = useI18n();
-  const { large, tight } = useScale();
+  const { large, small, tight } = useScale();
   const vc = useVoiceColors();
   const [draft, setDraft] = useState('');
   const { state } = call;
@@ -413,7 +411,7 @@ export function CallScreen(props: Props) {
   const empty = !lines.length && !heard && !error;
   const caller = calledBy(state.ring?.title) ?? state.ring?.title;
   const who = caller || computer;
-  const meta = empty ? who : `${who} · ${clock(state.sec)}`;
+  const meta = empty ? (caller || `Desk · ${computer}`) : `${who} · ${clock(state.sec)}`;
 
   const glow: GlowMode = typing ? 'type'
     : connecting ? 'connect'
@@ -454,10 +452,10 @@ export function CallScreen(props: Props) {
           {empty ? (
             connecting ? (
               <View style={s.welcome}>
-                <DeskMark size={tight ? 40 : 52} dimmed />
+                <DeskMark size={tight ? 34 : 42} tileSize={tight ? 54 : 72} dimmed />
                 <Text
                   accessibilityRole="header"
-                  style={[s.greet, { color: C.text, fontSize: tight ? 20 : 24, lineHeight: tight ? 26 : 32, fontWeight: '400' }]}
+                  style={[s.greetMain, { color: C.text, fontSize: tight ? 20 : 24, lineHeight: tight ? 26 : 32 }]}
                 >
                   {formatString(t.callConnectingTo, { computer })}
                 </Text>
@@ -465,13 +463,20 @@ export function CallScreen(props: Props) {
               </View>
             ) : (
               <View style={s.welcome}>
-                <DeskMark size={tight ? 40 : 56} />
-                <Text
-                  accessibilityRole="header"
-                  style={[s.greet, { color: C.text, fontSize: tight ? 22 : 30, lineHeight: tight ? 28 : 38 }]}
-                >
-                  {`${greetLine1}\n${t.callGreetSub}`}
-                </Text>
+                <DeskMark size={tight ? 34 : 44} tileSize={tight ? 54 : 72} />
+                <View style={{ alignItems: 'center', gap: 4 }}>
+                  <Text
+                    accessibilityRole="header"
+                    style={[s.greetMain, { color: C.text, fontSize: tight ? 22 : 28, lineHeight: tight ? 28 : 36 }]}
+                  >
+                    {greetLine1}
+                  </Text>
+                  <Text
+                    style={[s.greetSub, { color: C.muted, fontSize: tight ? 20 : 26, lineHeight: tight ? 26 : 34 }]}
+                  >
+                    {t.callGreetSub}
+                  </Text>
+                </View>
               </View>
             )
           ) : null}
@@ -483,15 +488,14 @@ export function CallScreen(props: Props) {
               <Txt size="sm" muted accessibilityLiveRegion="polite" style={{ paddingHorizontal: 10 }}>
                 {busy && !connecting ? formatString(t.callBusy, { time: lasted((state.sec - state.since) * 1000, w) }) : t.callTypingHint}
               </Txt>
-              <View style={s.pillWrap}>
-                <PillHalo mode="type" />
-                <View style={[s.pillType, { backgroundColor: vc.pillBg, borderColor: vc.pillRim }]}>
-                  <PillGlowInner mode="type" />
-                  <IconTap d={ICON.mic} label={t.callTalk} onPress={() => call.setTyping(false)} />
+              <View style={s.dockWrap}>
+                <DockAura mode="type" />
+                <View style={[s.barType, { borderColor: C.edge }]}>
+                  <IconTap d={ICON.mic} label={t.callTalk} back={vc.dockWell} onPress={() => call.setTyping(false)} />
                   <TextInput
                     accessibilityLabel={t.callField}
                     placeholder={t.callField}
-                    placeholderTextColor={vc.pillAsk}
+                    placeholderTextColor={vc.askFg}
                     autoFocus
                     autoCorrect
                     multiline
@@ -515,18 +519,18 @@ export function CallScreen(props: Props) {
           ) : (
             <>
               <StatusStrip w={w} call={call} connecting={connecting} silent={props.silent && !callsBack(state.callId ?? '')} />
-              <View style={s.pillWrap}>
-                <PillHalo mode={glow} onLevel={call.onLevel} />
-                <View style={[s.pill, muted && s.pillMuted, { backgroundColor: vc.pillBg, borderColor: vc.pillRim }]}>
-                  <PillGlowInner mode={glow} onLevel={call.onLevel} />
+              <View style={s.dockWrap}>
+                <DockAura mode={glow} onLevel={call.onLevel} />
+                <DeskLightBars mode={glow} onLevel={call.onLevel} compact={small} />
+                <View style={[s.bar, { borderColor: C.edge }]}>
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel={t.callType}
                     onPress={() => call.setTyping(true)}
-                    style={({ pressed }) => [s.pillAskBtn, pressed && { opacity: 0.78 }]}
+                    style={({ pressed }) => [s.askBtn, { backgroundColor: vc.dockWell }, pressed && { opacity: 0.78 }]}
                   >
-                    {large ? null : <Icon d={ICON.keyboard} size={20} color={vc.pillAsk} />}
-                    <Txt one color={vc.pillAsk} style={{ flexShrink: 1 }}>
+                    {large ? null : <Icon d={ICON.keyboard} size={20} color={vc.askFg} />}
+                    <Txt one color={vc.askFg} style={{ flexShrink: 1 }}>
                       {large ? t.callAskShort : t.callAsk}
                     </Txt>
                   </Pressable>
@@ -535,7 +539,7 @@ export function CallScreen(props: Props) {
                     label={muted ? t.callUnmute : t.callMute}
                     selected={muted}
                     disabled={connecting}
-                    back={muted ? C.cta : undefined}
+                    back={muted ? C.cta : vc.dockWell}
                     color={muted ? C.ink : connecting ? C.muted : C.text}
                     onPress={() => call.toggleMute()}
                   />
@@ -559,32 +563,32 @@ export function CallScreen(props: Props) {
 const s = themed(() => StyleSheet.create({
   head: { minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 2, paddingLeft: 20, paddingRight: 8 },
   headTitled: { minHeight: 60, flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 6, paddingHorizontal: 16 },
-  headEnd: { minWidth: MIN_TOUCH, minHeight: MIN_TOUCH, paddingHorizontal: 12, borderRadius: 24, alignItems: 'center', justifyContent: 'center' },
-  iconTap: { width: MIN_TOUCH, height: MIN_TOUCH, borderRadius: 24, alignItems: 'center', justifyContent: 'center' },
+  headEnd: { minWidth: MIN_TOUCH, minHeight: MIN_TOUCH, paddingHorizontal: 12, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
+  iconTap: { width: MIN_TOUCH, height: MIN_TOUCH, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
   list: { flexGrow: 1, justifyContent: 'flex-end', gap: 16, paddingHorizontal: 16, paddingTop: 12, paddingBottom: 20 },
   welcome: { alignItems: 'center', justifyContent: 'center', gap: 18, paddingVertical: 16, paddingHorizontal: 28 },
-  greet: { fontFamily: FONTS.sans, fontWeight: '300', letterSpacing: -0.7, textAlign: 'center' },
+  greetMain: { fontFamily: FONTS.sans, fontWeight: '600', letterSpacing: -0.7, textAlign: 'center' },
+  greetSub: { fontFamily: FONTS.sans, fontWeight: '400', letterSpacing: -0.5, textAlign: 'center' },
   middle: { alignItems: 'center', gap: 12, paddingVertical: 16, paddingHorizontal: 24 },
-  sign: { width: 68, height: 68, borderRadius: 34, alignItems: 'center', justifyContent: 'center' },
+  sign: { width: 68, height: 68, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
   mine: { alignSelf: 'flex-end', maxWidth: '84%', paddingVertical: 12, paddingHorizontal: 16, borderRadius: 24, borderBottomRightRadius: 6, backgroundColor: C.said },
   mark: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: -6 },
   toEnd: { position: 'absolute', bottom: 8, alignSelf: 'center', zIndex: 2 },
-  dock: { gap: 10, paddingTop: 4, paddingHorizontal: 16, paddingBottom: 12 },
+  dock: { gap: 10, paddingTop: 6, paddingHorizontal: 16, paddingBottom: 12 },
+  dockWrap: { position: 'relative', gap: 8 },
   statusRow: { minHeight: 36, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, paddingHorizontal: 4 },
   statusLeft: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 10 },
-  stopBtn: { minWidth: MIN_TOUCH, minHeight: MIN_TOUCH, borderRadius: 24, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: C.p2 },
-  pillWrap: { position: 'relative' },
-  pill: { minHeight: 76, borderRadius: 38, paddingTop: 6, paddingBottom: 20, paddingLeft: 14, paddingRight: 10, flexDirection: 'row', alignItems: 'center', gap: 4, overflow: 'hidden', borderWidth: 1 },
-  pillMuted: { minHeight: 66, paddingBottom: 10 },
-  pillType: { minHeight: 60, borderRadius: 32, padding: 6, flexDirection: 'row', alignItems: 'center', gap: 4, overflow: 'hidden', borderWidth: 1 },
-  pillAskBtn: { flex: 1, minWidth: 0, minHeight: MIN_TOUCH, borderRadius: 24, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  stopBtn: { minWidth: MIN_TOUCH, minHeight: MIN_TOUCH, borderRadius: 20, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: C.p2, borderWidth: 1, borderColor: C.edge },
+  bar: { minHeight: 64, borderRadius: 28, padding: 8, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: C.p1, borderWidth: 1 },
+  barType: { minHeight: 60, borderRadius: 28, padding: 6, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: C.p1, borderWidth: 1 },
+  askBtn: { flex: 1, minWidth: 0, minHeight: MIN_TOUCH, borderRadius: 20, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 10 },
   field: { flex: 1, maxHeight: 120, paddingVertical: 8, paddingHorizontal: 8, color: C.text, fontFamily: FONTS.sans, fontSize: 16 },
-  sendBtn: { width: MIN_TOUCH, height: MIN_TOUCH, borderRadius: 24, alignItems: 'center', justifyContent: 'center', backgroundColor: C.cta },
-  big: { minHeight: 56, borderRadius: 28, paddingVertical: 8, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  sendBtn: { width: MIN_TOUCH, height: MIN_TOUCH, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: C.cta },
+  big: { minHeight: 56, borderRadius: 24, paddingVertical: 8, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
   pair: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  caller: { width: 84, height: 84, borderRadius: 42, alignItems: 'center', justifyContent: 'center', backgroundColor: C.p1 },
+  caller: { width: 84, height: 84, borderRadius: 26, alignItems: 'center', justifyContent: 'center', backgroundColor: C.p1, borderWidth: 1, borderColor: C.edge },
   botBadge: { paddingVertical: 2, paddingHorizontal: 10, borderRadius: 999, backgroundColor: C.tint },
   ring: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 24 },
-  chip: { paddingVertical: 4, paddingHorizontal: 12, borderRadius: 999, backgroundColor: C.p1 },
+  chip: { paddingVertical: 4, paddingHorizontal: 12, borderRadius: 10, backgroundColor: C.p1 },
   asks: { alignSelf: 'stretch', padding: 16, borderRadius: 16, backgroundColor: C.p1 },
 }));

@@ -23,8 +23,7 @@ vi.mock('../i18n', async () => {
   const { en } = await import('../i18n/en');
   return { useI18n: () => ({ t: en, locale: 'en' }), formatString: (s: string, p: Record<string, unknown>) => s.replace(/\{(\w+)\}/g, (_, k) => String(p[k])) };
 });
-vi.mock('./CallBars', () => env.names('CallBars'));
-vi.mock('./CallGlow', () => env.names('CallAura', 'PillHalo', 'PillGlowInner'));
+vi.mock('./CallGlow', () => env.names('CallAura', 'DockAura', 'DeskLightBars'));
 vi.mock('./DeskMark', () => env.names('DeskMark'));
 vi.mock('./Markdown', () => env.names('Markdown'));
 vi.mock('./ui', () => ({ C: {}, ICON: {}, STRONG: {}, MEDIUM: {}, themed: (make: () => unknown) => make(), ...env.names('AgentIcon', 'Icon', 'Keyboard', 'Page', 'Spinner') }));
@@ -56,7 +55,7 @@ function screen(state: Partial<CallState> = {}, props: Record<string, unknown> =
 }
 
 describe('the call screen', () => {
-  it('shows an incoming call from an agent in the same calm glowing style', () => {
+  it('shows an incoming call from an agent with Desk sage-green light bars', () => {
     const { texts, press, call, all } = screen({
       phase: 'ringing', callId: null,
       ring: { id: 'r', agent: 'codex', title: 'Deploy', reason: 'Ready to ship?', project: '/x/shop-api', initialPrompt: 'run deploy.sh' },
@@ -64,6 +63,7 @@ describe('the call screen', () => {
     expect(texts()).toEqual(expect.arrayContaining(['Codex is calling', 'shop-api', 'Ready to ship?', 'run deploy.sh', 'From “Mac”']));
     expect(texts()).not.toContain('Bot');
     expect(all('CallAura')[0].props.mode).toBe('ring');
+    expect(all('DeskLightBars')[0].props.mode).toBe('ring');
     press('Answer')!.onPress();
     press('Decline')!.onPress();
     press('Reply with text')!.onPress();
@@ -96,23 +96,23 @@ describe('the call screen', () => {
     expect(screen({ ring }).texts()).toContain('Fixer');
   });
 
-  it('greets by owner name at the start and omits the name when absent', () => {
+  it('greets by owner name in Desk two-tone typography and omits the name when absent', () => {
     const withName = screen({}, { owner: 'Alex' });
     expect(withName.all('DeskMark')).toHaveLength(1);
-    expect(withName.texts()).toEqual(expect.arrayContaining(['Hi, Alex.\nHow can I help?', 'Listening', 'Ask Desk…']));
+    expect(withName.texts()).toEqual(expect.arrayContaining(['Hi, Alex.', 'How can I help?', 'Listening', 'Ask Desk…']));
     expect(withName.all('CallAura')[0].props.mode).toBe('listen');
-    expect(withName.all('PillGlowInner')[0].props.mode).toBe('listen');
+    expect(withName.all('DeskLightBars')[0].props.mode).toBe('listen');
     withName.unmount();
 
     const withoutName = screen({}, { owner: '' });
-    expect(withoutName.texts()).toContain('Hi.\nHow can I help?');
-    expect(withoutName.texts()).not.toContain('Hi, .\nHow can I help?');
+    expect(withoutName.texts()).toEqual(expect.arrayContaining(['Hi.', 'How can I help?']));
+    expect(withoutName.texts()).not.toContain('Hi, .');
   });
 
   it('replaces the welcome with the conversation after the first words', () => {
     const { all, texts } = screen({ lines }, { owner: 'Alex' });
     expect(all('DeskMark')).toHaveLength(0);
-    expect(texts()).not.toContain('Hi, Alex.\nHow can I help?');
+    expect(texts()).not.toContain('Hi, Alex.');
     expect(texts()).toContain('Run the tests');
   });
 
@@ -125,28 +125,28 @@ describe('the call screen', () => {
     expect(call.end).toHaveBeenCalledOnce();
   });
 
-  it('listens with one floating pill holding type, mute and end', () => {
+  it('listens with one Desk dock holding type, mute and end', () => {
     const { labels, press, call, all } = screen({}, { owner: 'Alex' });
     expect(labels()).toEqual(['Type', 'Mute', 'End']);
-    expect(all('CallBars')[0].props.kind).toBe('you');
+    expect(all('DeskLightBars')[0].props.mode).toBe('listen');
     press('Type')!.onPress();
     press('Mute')!.onPress();
     expect(call.setTyping).toHaveBeenCalledWith(true);
     expect(call.toggleMute).toHaveBeenCalledOnce();
   });
 
-  it('shows live recognized words and switches the glow to hearing mode', () => {
+  it('shows live recognized words and switches the light bars to hearing mode', () => {
     const { texts, all } = screen({ lines, heard: 'and fix' });
     expect(texts()).toEqual(expect.arrayContaining(['Run the tests', 'and fix', 'I hear you']));
     expect(all('CallAura')[0].props.mode).toBe('hear');
-    expect(all('PillGlowInner')[0].props.mode).toBe('hear');
+    expect(all('DeskLightBars')[0].props.mode).toBe('hear');
   });
 
   it('shows the answer as in the chat and lets the reading be stopped', () => {
     const { texts, press, call, all } = screen({ phase: 'speaking', lines });
     expect(all('Markdown')[0].props.text).toBe('Two fail.');
     expect(texts()).toContain('Speaking');
-    expect(all('PillGlowInner')[0].props.mode).toBe('speak');
+    expect(all('DeskLightBars')[0].props.mode).toBe('speak');
     press('Stop reading')!.onPress();
     expect(call.bargeIn).toHaveBeenCalledOnce();
   });
@@ -156,11 +156,13 @@ describe('the call screen', () => {
     expect(muted.texts()).toContain('Microphone muted');
     expect(muted.labels()).toContain('Turn mic on');
     expect(muted.all('CallAura')[0].props.mode).toBe('muted');
+    expect(muted.all('DeskLightBars')[0].props.mode).toBe('muted');
     muted.unmount();
 
     const thinking = screen({ phase: 'thinking', lines: lines.slice(0, 1), sec: 20, since: 8 });
     expect(thinking.texts()).toEqual(expect.arrayContaining(['Thinking', 'The computer is working, 12 s.']));
     expect(thinking.all('CallAura')[0].props.mode).toBe('think');
+    expect(thinking.all('DeskLightBars')[0].props.mode).toBe('think');
     thinking.unmount();
 
     const working = screen({ phase: 'thinking', working: true, lines });
@@ -170,7 +172,7 @@ describe('the call screen', () => {
     expect(screen({ cut: true, lines }).texts()).toEqual(expect.arrayContaining(['Reading stopped', 'Reading stopped. The answer stays.']));
   });
 
-  it('transforms the pill into a typing field with "End" at the top', () => {
+  it('transforms the dock into a typing field with "End" at the top', () => {
     const { all, press, call, texts } = screen({ typing: true, lines });
     expect(texts()).toContain('The microphone waits while you type.');
     expect(all('CallAura')[0].props.mode).toBe('type');
@@ -185,7 +187,7 @@ describe('the call screen', () => {
     expect(call.end).toHaveBeenCalledOnce();
   });
 
-  it('keeps a problem on the screen with a way on and warm glow', () => {
+  it('keeps a problem on the screen with a way on and warm amber light', () => {
     const late = screen({ lines: lines.slice(0, 1), error: 'slow', again: 'collect' });
     expect(late.texts()).toContain('No answer in time');
     expect(late.all('CallAura')[0].props.mode).toBe('warn');
@@ -256,10 +258,10 @@ describe('the call screen', () => {
 
   it('adapts cleanly on a small phone with 160% text while keeping Stop and thinking progress', () => {
     env.window = { width: 360, height: 640, fontScale: 1.6 };
-    const { texts, all, press } = screen({ phase: 'speaking', lines });
+    const { texts, press, all } = screen({ phase: 'speaking', lines });
     expect(texts()).not.toContain('Just speak or tap “Stop”.');
-    expect(all('CallBars')).toHaveLength(0);
     expect(texts()).toContain('Type…');
+    expect(all('DeskLightBars')[0].props.compact).toBe(true);
     expect(press('Stop reading')).toBeTruthy();
     expect(texts()).not.toContain('Stop');
     shown.unmount();
