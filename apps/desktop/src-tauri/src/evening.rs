@@ -30,7 +30,7 @@ const LOW_BATTERY: u8 = 20;
 const STILL_SECS: u64 = 60;
 const LOOK_EVERY: Duration = Duration::from_secs(20);
 /// Start shows the page of the morning for so long after the owner has first been at Desk.
-const MORNING_SECS: u64 = 12 * 3600;
+const MORNING_SECS: u64 = 6 * 3600;
 /// More than this in one night nobody reads.
 const STEPS: usize = 200;
 

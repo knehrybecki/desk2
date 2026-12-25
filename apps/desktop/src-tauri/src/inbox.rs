@@ -187,6 +187,15 @@ impl Data {
         }
         new = new.made_plain();
         (new.up, new.fresh) = (!on_screen || new.stands_alone(), !on_screen);
+        // Its session may be gone, or not found yet after a start of Desk: the list knows what it was called.
+        if new.agent.is_empty() && let Some(old) = self.entries.iter().find(|e| e.chat == new.chat && !e.agent.is_empty()) {
+            new.agent = old.agent.clone();
+            for (to, from) in [(&mut new.name, &old.name), (&mut new.project, &old.project)] {
+                if to.is_empty() {
+                    to.clone_from(from);
+                }
+            }
+        }
         self.dots.remove(&new.chat);
         self.entries.retain(|e| e.chat != new.chat || new.note || e.note || e.stands_alone());
         self.entries.insert(0, new);
@@ -958,6 +967,17 @@ mod tests {
         d.unread("x");
         d.seen("x");
         assert_eq!(d.dots.len(), 1);
+    }
+
+    #[test]
+    fn an_entry_of_a_session_that_is_not_found_keeps_what_it_was_called() {
+        let mut d = Data::default();
+        d.add(Entry { name: "Koszyk".into(), agent: "claude".into(), project: "/p".into(), ..entry("1", "a", What::Approval) }, false);
+        d.add(entry("2", "b", What::Approval), false);
+        d.add(entry("3", "a", What::Approval), false);
+        let e = &d.entries[0];
+        assert_eq!((e.id.as_str(), e.name.as_str(), e.agent.as_str(), e.project.as_str()), ("3", "Koszyk", "claude", "/p"));
+        assert_eq!(d.entries[1].name, "", "another session gives it nothing");
     }
 
     #[test]

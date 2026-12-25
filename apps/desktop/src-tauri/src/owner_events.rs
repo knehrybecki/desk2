@@ -645,7 +645,7 @@ fn news_of(before: Option<&SessionState>, now: &SessionState, clock: u64) -> Opt
 
 /// A record of a hook, from the watcher or read again by the slow loop: the same one tells once.
 pub fn terminal(app: &AppHandle, state: SessionState) {
-    let (what, again, id, new) = {
+    let (what, again, id, new, first) = {
         let mut known = TERMINALS.lock().unwrap_or_else(|e| e.into_inner());
         let known = known.get_or_insert_default();
         let before = known.get(&state.slug);
@@ -653,12 +653,13 @@ pub fn terminal(app: &AppHandle, state: SessionState) {
         if before.is_some_and(|b| b.ts > state.ts) {
             return;
         }
+        let first = before.is_none();
         let what = news_of(before, &state, remote::now());
         let again = repeats(before, &state) && !same(before, &state);
         let id = format!("{}:{}:{}", state.event, state.slug, state.ts);
         let new = !same(before, &state);
         known.insert(state.slug.clone(), state.clone());
-        (what, again, id, new)
+        (what, again, id, new, first)
     };
     if !new {
         return;
@@ -674,6 +675,12 @@ pub fn terminal(app: &AppHandle, state: SessionState) {
     // After a restart of Desk the repeat is all that is left of the request: it must not look like a new one.
     if again && let Some(r) = app.try_state::<remote::RemoteState>() {
         let _ = r.push().told(&id);
+    }
+    // The list has outlived the restart, and its entry says what is asked. The repeat does not.
+    if first && state.event == "Notification" && inbox::waits(app, &state.slug)
+        && app.try_state::<remote::RemoteState>().is_some_and(|r| r.push().knows(&id))
+    {
+        return;
     }
     if let Some(what) = what {
         let mut news = News::new(id, what, state.slug.clone());
