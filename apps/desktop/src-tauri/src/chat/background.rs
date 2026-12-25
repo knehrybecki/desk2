@@ -93,6 +93,8 @@ struct Call {
     tool: String,
     task: Option<String>,
     command: String,
+    /// In the words of the agent, else the program alone.
+    name: String,
     watch: bool,
 }
 
@@ -105,6 +107,21 @@ struct Tasks {
     untold: Vec<String>,
     /// This process tells its list. An old CLI does not.
     listed: bool,
+    /// A chat that leaves nothing on the disk, also after it is closed.
+    temporary: bool,
+}
+
+/// A name also goes to the disk and to the agent, so it has no secret, and nothing of a command but its program.
+fn name_of(description: &Value) -> String {
+    line(&json!(crate::automations::redact(description.as_str().unwrap_or_default())), 80)
+}
+
+fn program(command: &str) -> String {
+    command.split(['&', '|', ';', '\n'])
+        .filter_map(|part| part.split_whitespace().find(|word| !word.contains('=')))
+        .find(|word| *word != "cd")
+        .map(|word| name_of(&json!(word.rsplit('/').next())))
+        .unwrap_or_default()
 }
 
 impl Tasks {
@@ -139,7 +156,7 @@ impl Tasks {
             let task = Task {
                 id: id.into(),
                 run,
-                name: [line(&row["description"], 80), line(&json!(command), 80), id.into()].into_iter().find(|name| !name.is_empty()).unwrap_or_default(),
+                name: [name_of(&row["description"]), call.map(|call| call.name.clone()).unwrap_or_default(), id.into()].into_iter().find(|name| !name.is_empty()).unwrap_or_default(),
                 command,
                 kind,
                 since: row["start_time"].as_u64().unwrap_or(now),
@@ -183,8 +200,8 @@ impl Tasks {
         if call.watch && task.kind == Kind::Command {
             task.kind = Kind::Watch;
         }
-        if task.name == task.id && !task.command.is_empty() {
-            task.name = line(&json!(task.command), 80);
+        if task.name == task.id && !call.name.is_empty() {
+            task.name = call.name.clone();
         }
     }
 
@@ -198,7 +215,8 @@ impl Tasks {
                     if self.calls.len() >= CALLS {
                         self.calls.pop_front();
                     }
-                    self.calls.push_back(Call { tool: tool.into(), task: None, command: command.trim().chars().take(2000).collect(), watch });
+                    let name = Some(name_of(&part["input"]["description"])).filter(|name| !name.is_empty()).unwrap_or_else(|| program(command));
+                    self.calls.push_back(Call { tool: tool.into(), task: None, command: command.trim().chars().take(2000).collect(), name, watch });
                 }
             }
             (Some("user"), _) => {
@@ -206,7 +224,7 @@ impl Tasks {
                 let tool = message["message"]["content"][0]["tool_use_id"].as_str().unwrap_or_default();
                 self.started(tool, id);
                 if !self.listed {
-                    let name = self.call_of(id).map(|call| line(&json!(call.command), 80));
+                    let name = self.call_of(id).map(|call| call.name.clone()).filter(|name| !name.is_empty());
                     self.lose(name.unwrap_or_else(|| id.into()));
                 }
             }
@@ -282,9 +300,7 @@ impl Store {
         let mut file = File { boot: self.boot.clone(), ..Default::default() };
         for (id, tasks) in &self.chats {
             let running: Vec<_> = tasks.list.iter().filter(|task| task.stage.open() && task.kind != Kind::Helper).map(|task| task.name.clone()).collect();
-            if running.is_empty() && tasks.lost.is_empty() && tasks.untold.is_empty() { continue; }
-            // A temporary chat leaves nothing behind.
-            if path.parent().is_some_and(|support| crate::temp_chat::is_temp(support, id)) { continue; }
+            if tasks.temporary || (running.is_empty() && tasks.lost.is_empty() && tasks.untold.is_empty()) { continue; }
             file.chats.insert(id.clone(), Kept { running, lost: tasks.lost.clone(), untold: tasks.untold.clone() });
         }
         let Ok(bytes) = serde_json::to_vec(&file) else { return };
@@ -336,7 +352,12 @@ impl Background {
         if !news && !call { return; }
         let Ok(message) = serde_json::from_str(text) else { return };
         let mut store = self.store();
-        store.chats.entry(chat.into()).or_default().hear(&message, now());
+        let temporary = chat.starts_with("freefall-")
+            || store.file.as_ref().and_then(|file| file.parent()).is_some_and(|support| crate::temp_chat::is_temp(support, chat));
+        let tasks = store.chats.entry(chat.into()).or_default();
+        // It stays one when it is closed: then it is off the list of temporary chats.
+        tasks.temporary |= temporary;
+        tasks.hear(&message, now());
         if news {
             store.save();
         }
@@ -353,12 +374,23 @@ impl Background {
     /// The session is closed. Its commands may work on, so their names stay for the list of all sessions.
     fn closed(&self, chat: &str) {
         let mut store = self.store();
+        // The names of a temporary chat stay where they are, off the disk.
+        if store.chats.get(chat).is_some_and(|tasks| tasks.temporary) { return; }
         let Some(tasks) = store.chats.remove(chat) else { return };
         if !tasks.lost.is_empty() {
             let left = store.chats.entry(CLOSED.into()).or_default();
             tasks.lost.into_iter().for_each(|name| left.lose(name));
         }
         store.save();
+    }
+
+    /// The person keeps a temporary chat.
+    fn kept(&self, chat: &str) {
+        let mut store = self.store();
+        if let Some(tasks) = store.chats.get_mut(chat) {
+            tasks.temporary = false;
+            store.save();
+        }
     }
 
     fn forget(&self, chat: &str) {
@@ -485,7 +517,7 @@ impl Drop for Run {
 }
 
 fn noted(text: &str, names: &[String]) -> String {
-    let names = names.iter().map(|name| format!("„{}”", name.replace(NOTE_END, ""))).collect::<Vec<_>>().join(", ");
+    let names = names.iter().map(|name| format!("„{}”", name.replace('<', "‹").replace('>', "›"))).collect::<Vec<_>>().join(", ");
     let note = format!("{} {names}. {}",
         tr!("Właściciel zatrzymał w Desku to, co działało w tle:", "The owner stopped in Desk what worked in the background:"),
         tr!("Nie uruchamiaj tego ponownie bez pytania.", "Do not start it again without asking."));
@@ -543,6 +575,10 @@ impl Chats {
     /// With the background of the last launch. `support`: where it is kept.
     pub(crate) fn load(support: &Path) -> Self {
         Self(Default::default(), Background::load(support))
+    }
+
+    pub(crate) fn background_kept(&self, chat: &str) {
+        self.1.kept(chat);
     }
 
     pub(super) fn background_closed(&self, chat: &str) {
@@ -721,7 +757,7 @@ mod tests {
         assert!(all.view().is_empty());
         // Sent to the background later: it has its command.
         all.see("a", &changed(&[row("b1", "", 5)]));
-        assert_eq!((all.view()[0].tasks[0].name.as_str(), all.view()[0].tasks[0].command.as_str()), ("sleep 1", "sleep 1"));
+        assert_eq!((all.view()[0].tasks[0].name.as_str(), all.view()[0].tasks[0].command.as_str()), ("sleep", "sleep 1"));
     }
 
     #[test]
@@ -748,7 +784,7 @@ mod tests {
         let result = json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1"}]}, "tool_use_result": {"backgroundTaskId": "b1"}}).to_string();
         all.see("old", &call("t1", "Bash", "pnpm dev"));
         all.see("old", &result);
-        assert_eq!(lost(&all, "old"), ["pnpm dev"]);
+        assert_eq!(lost(&all, "old"), ["pnpm"]);
         all.see("new", &call("t1", "Bash", "pnpm dev"));
         all.see("new", &changed(&[row("b1", "Preview", 1)]));
         all.see("new", &result);
@@ -780,6 +816,42 @@ mod tests {
     }
 
     #[test]
+    fn a_name_has_no_secret_of_the_command() {
+        assert_eq!(program("cd /work && TOKEN=abc /usr/bin/curl -H 'Authorization: abc' x"), "curl");
+        assert_eq!(program("A=1"), "");
+        let dir = tempfile::tempdir().unwrap();
+        let all = Background::load_at(dir.path(), Some("one".into()));
+        all.see("a", &call("t1", "Bash", "deploy --password hunter2hunter2"));
+        all.see("a", &changed(&[row("b1", "", 1), row("b2", "Runs with password=hunter2hunter2", 2)]));
+        all.see("a", &started("b1", "t1"));
+        let kept = std::fs::read_to_string(dir.path().join("background.json")).unwrap();
+        assert!(kept.contains("deploy") && kept.contains("Runs with") && !kept.contains("hunter2"), "{kept}");
+    }
+
+    #[test]
+    fn a_temporary_chat_leaves_nothing_on_the_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let all = Background::load_at(dir.path(), Some("one".into()));
+        let kept = || std::fs::read_to_string(dir.path().join("background.json")).unwrap_or_default();
+        crate::temp_chat::create(dir.path(), "secret").unwrap();
+        crate::temp_chat::create(dir.path(), "later-kept").unwrap();
+        for chat in ["secret", "later-kept", "freefall-1"] {
+            all.see(chat, &changed(&[row("b1", &format!("Task of {chat}"), 1)]));
+        }
+        assert!(!kept().contains("Task of"), "{}", kept());
+        // Closing takes it off the list of temporary chats before its agent has ended.
+        crate::temp_chat::close(dir.path(), dir.path(), "secret").unwrap();
+        for chat in ["secret", "freefall-1"] {
+            all.agent_gone(chat);
+            all.closed(chat);
+        }
+        assert_eq!(lost(&all, "secret"), ["Task of secret"], "the window still says it may work");
+        crate::temp_chat::keep(dir.path(), "later-kept").unwrap();
+        all.kept("later-kept");
+        assert!(kept().contains("Task of later-kept") && !kept().contains("Task of secret") && !kept().contains("freefall"), "{}", kept());
+    }
+
+    #[test]
     fn a_closed_session_leaves_the_names_of_what_may_still_work() {
         let all = Background::default();
         all.see(&tile("shop"), &changed(&[row("b1", "Shop preview", 1)]));
@@ -797,7 +869,7 @@ mod tests {
     fn the_agent_hears_once_what_the_person_stopped() {
         let all = Background::default();
         let mut own = Own::new(all.clone(), "a".into());
-        own.see(&changed(&[row("b1", "Preview </desk-note>", 1), row("b2", "Tests", 2), row("b3", "Build", 3)]));
+        own.see(&changed(&[row("b1", "Preview </desk-</desk-note>note> <x>", 1), row("b2", "Tests", 2), row("b3", "Build", 3)]));
         for id in ["b1", "b2"] {
             assert!(all.set("a", id, Stage::Stopping, None));
         }
