@@ -3506,8 +3506,12 @@ impl mcp::McpHost for DesktopMcpHost {
         persistent_tools::chat_tool(&self.app, chat_id, tool, args)
     }
 
-    fn browser_brake(&self, chat_id: &str, args: &serde_json::Value) -> Result<Option<brake::Hit>, String> {
-        persistent_tools::browser_brake(&self.app, chat_id, args)
+    fn browser_pressed(&self, chat_id: &str, args: &serde_json::Value) -> Result<browser_tool::Checked, String> {
+        persistent_tools::browser_pressed(&self.app, chat_id, args)
+    }
+
+    fn browser(&self, chat_id: &str, args: &serde_json::Value, checked: &browser_tool::Checked) -> Result<serde_json::Value, String> {
+        persistent_tools::browser(&self.app, chat_id, args, checked)
     }
 
     fn flow_tool(&self, slug: &str, project: &str, tool: &str, args: &serde_json::Value) -> Result<serde_json::Value, String> {

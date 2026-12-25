@@ -317,7 +317,8 @@ mod mac {
 <textarea placeholder="Note"></textarea>
 <div role="link" onclick="document.title = 'opened'">Buy one of our many sofas and get a second one for free today</div>
 <form onsubmit="document.title = 'bought'; return false"><input placeholder="Reason" oninput="this.form.buy.disabled = false"><button name="buy" disabled>Buy it</button><button>Look</button></form>
-<form onsubmit="document.title = 'ordered'; return false"><input placeholder="Street" oninput="this.form.order.disabled = false"><button name="order" disabled>Order it</button></form>"##;
+<form onsubmit="document.title = 'ordered'; return false"><input placeholder="Street" oninput="this.form.order.disabled = false"><button name="order" disabled>Order it</button></form>
+<form onsubmit="return false"><input placeholder="Card"><input type="image" title="Go on" alt="Pay now"></form>"##;
 
     fn answer(mut stream: TcpStream) {
         let mut lines = BufReader::new(stream.try_clone().unwrap()).lines().map_while(Result::ok);
@@ -331,8 +332,8 @@ mod mac {
     }
 
     fn step(app: &AppHandle, chat: &str, args: Value) -> String {
-        browser_tool::pressed(app, chat, &args).unwrap_or_else(|e| panic!("browser_tool {args} was not looked at: {e}"));
-        browser_tool::run(app, chat, &args)
+        let checked = browser_tool::pressed(app, chat, &args).unwrap_or_else(|e| panic!("browser_tool {args} was not looked at: {e}"));
+        browser_tool::run(app, chat, &args, &checked)
             .unwrap_or_else(|e| panic!("browser_tool {args} failed: {e}"))["text"]
             .as_str()
             .unwrap_or("")
@@ -548,34 +549,43 @@ mod mac {
             // 12. The safety brake knows the button of a step by all its names, before anything is pressed.
             let snap = step(&handle, bot, json!({ "action": "open", "url": format!("http://127.0.0.1:{port}/buttons") }));
             let field = |label: &str| ref_of(line_with(&snap, label).unwrap_or(""));
-            let pressed = |args: Value| browser_tool::pressed(&handle, bot, &args).map(|found| found.map(|(names, _)| names));
+            let pressed = |args: Value| browser_tool::pressed(&handle, bot, &args).map(|found| found.names);
             for (args, names) in [
-                (json!({ "action": "click", "text": "Next step" }), Some("Next step\nBuy now")),
-                (json!({ "action": "click", "text": "Delete guide" }), Some("")),
-                (json!({ "action": "click", "text": "Close account" }), Some("Close account")),
-                (json!({ "action": "type", "ref": field("Amount"), "text": "12", "submit": true }), Some("Pay")),
-                (json!({ "action": "type", "ref": field("Amount"), "text": "12" }), None),
-                (json!({ "action": "type", "ref": field("Words"), "text": "Pay", "submit": true }), Some("Search")),
-                (json!({ "action": "type", "ref": field("Note"), "text": "Pay", "submit": true }), Some("")),
-                (json!({ "action": "scroll", "to": "down" }), None),
-                (json!({ "action": "click", "text": "Buy one of our many sofas" }), Some("")),
-                (json!({ "action": "type", "ref": field("Reason"), "text": "x", "submit": true }), Some("Look")),
-                (json!({ "action": "type", "ref": field("Street"), "text": "x", "submit": true }), Some("Order it")),
+                (json!({ "action": "click", "text": "Next step" }), "Next step\nBuy now"),
+                (json!({ "action": "click", "text": "Delete guide" }), ""),
+                (json!({ "action": "click", "text": "Close account" }), "Close account"),
+                (json!({ "action": "type", "ref": field("Amount"), "text": "12", "submit": true }), "Pay"),
+                (json!({ "action": "type", "ref": field("Amount"), "text": "12" }), ""),
+                (json!({ "action": "type", "ref": field("Words"), "text": "Pay", "submit": true }), "Search"),
+                (json!({ "action": "type", "ref": field("Note"), "text": "Pay", "submit": true }), ""),
+                (json!({ "action": "scroll", "to": "down" }), ""),
+                (json!({ "action": "click", "text": "Buy one of our many sofas" }), ""),
+                (json!({ "action": "type", "ref": field("Reason"), "text": "x", "submit": true }), "Look"),
+                (json!({ "action": "type", "ref": field("Street"), "text": "x", "submit": true }), "Order it"),
+                (json!({ "action": "type", "ref": field("Card"), "text": "x", "submit": true }), "Go on\nPay now"),
             ] {
                 let found = pressed(args.clone());
-                check(&mut failures, found == Ok(names.map(String::from)), format!("the button of {args}: {found:?}"));
+                check(&mut failures, found.as_deref() == Ok(names), format!("the button of {args}: {found:?}"));
             }
             step(&handle, bot, json!({ "action": "type", "ref": field("Amount"), "text": "12" }));
             let entered = pressed(json!({ "action": "press", "key": "Enter" }));
-            check(&mut failures, entered == Ok(Some("Pay".into())), format!("Enter in a form presses its button: {entered:?}"));
+            check(&mut failures, entered.as_deref() == Ok("Pay"), format!("Enter in a form presses its button: {entered:?}"));
 
-            // 13. Only the button that was looked at is pressed.
+            // 13. Only the button that was looked at is pressed, and only on the page it was seen on.
             let title = || step(&handle, bot, json!({ "action": "tabs" }));
-            let unseen = browser_tool::run(&handle, bot, &json!({ "action": "click", "text": "Close account" }));
-            check(&mut failures, unseen.as_ref().is_err_and(|e| e.contains("not pressed")), format!("a button nobody looked at stays: {unseen:?}"));
+            let close = json!({ "action": "click", "text": "Close account" });
+            let refused = |seen: &browser_tool::Checked| browser_tool::run(&handle, bot, &close, seen).is_err_and(|e| e.contains("not pressed"));
+            check(&mut failures, refused(&browser_tool::Checked::default()), "a button nobody looked at stays");
+            let other = browser_tool::pressed(&handle, bot, &json!({ "action": "click", "text": "Next step" })).unwrap();
+            check(&mut failures, refused(&other), "a look at one button does not press another");
+            let before = browser_tool::pressed(&handle, bot, &close).unwrap();
+            step(&handle, bot, json!({ "action": "reload" }));
+            check(&mut failures, refused(&before), "a look at the page before does not press the same button on the next one");
+            let snap = step(&handle, bot, json!({ "action": "snapshot" }));
+            let field = |label: &str| ref_of(line_with(&snap, label).unwrap_or(""));
             let reason = json!({ "action": "type", "ref": field("Reason"), "text": "x", "submit": true });
-            let _ = pressed(reason.clone());
-            let woken = browser_tool::run(&handle, bot, &reason);
+            let seen = browser_tool::pressed(&handle, bot, &reason).unwrap();
+            let woken = browser_tool::run(&handle, bot, &reason, &seen);
             check(
                 &mut failures,
                 woken.as_ref().is_err_and(|e| e.contains("not pressed")) && !title().contains("bought"),

@@ -694,7 +694,9 @@
     // Past the setter a framework puts on the element itself, so that it sees the change.
     Object.getOwnPropertyDescriptor(type.prototype, "value").set.call(el, value);
   };
-  const sendOf = (form) => [...form.elements].find((b) => /^(submit|image)$/.test(b.type) && !b.disabled);
+  // Not form.elements: it leaves the buttons made of a picture out.
+  const sendsOf = (form) => [...form.getRootNode().querySelectorAll("button,input")].filter((b) => b.form === form && /^(submit|image)$/.test(b.type));
+  const sendOf = (form) => sendsOf(form).find((b) => !b.disabled);
   /**
    * All names of the button a step is about to press, one in a line, for the safety brake (browser_tool.rs). While no
    * button of a form can be pressed yet, it is the one that typing may wake up.
@@ -706,7 +708,7 @@
       if (el && !el.isContentEditable && !/^(INPUT|TEXTAREA)$/.test(el.tagName)) el = el.querySelector("input:not([type=hidden]),textarea");
     }
     if (input.of === "type" || input.of === "enter") {
-      if (el?.tagName === "INPUT") el = el.form && (sendOf(el.form) ?? [...el.form.elements].find((b) => /^(submit|image)$/.test(b.type)));
+      if (el?.tagName === "INPUT") el = el.form && (sendOf(el.form) ?? sendsOf(el.form)[0]);
       else if (!/^(A|BUTTON|SUMMARY)$/.test(el?.tagName) && roleOf(el ?? document.body) !== "button") el = null;
     }
     if (!el) return "";
@@ -718,7 +720,7 @@
     const value = /^(button|submit|reset)$/.test(el.type) ? el.value : "";
     // A whole card that reacts to clicks has a text, not a name.
     const button = /^(BUTTON|INPUT|SUMMARY)$/.test(el.tagName) || roleOf(el) === "button";
-    const names = [nameOf(el), textOf(el), value, el.title].map((name) => clean(name));
+    const names = [nameOf(el), textOf(el), value, el.title, el.alt].map((name) => clean(name));
     return [...new Set(names)].filter((name) => name && (button || name.split(" ").length <= 8)).join("\n");
   };
   /** Nothing but the button Desk has checked is pressed: the page may have changed since, also through the typing of this step. */

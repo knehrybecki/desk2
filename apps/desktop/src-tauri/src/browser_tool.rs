@@ -167,15 +167,23 @@ struct Memory {
     seen: HashMap<String, Seen>,
     /// Steps of one browser run one after another, also when an agent calls several at once.
     turns: HashMap<String, Arc<Mutex<()>>>,
-    /// The button the safety brake has looked at for the next step of a chat.
-    checked: HashMap<String, Checked>,
 }
 
-/// All names of a button, and the host of its page.
-#[derive(Clone, Default, PartialEq)]
-struct Checked {
-    names: String,
-    host: String,
+/// The button a step is about to press: all names it has, and the page it stands on. Only `pressed` makes one that
+/// names a button; an empty one lets nothing be pressed that has a name.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Checked {
+    pub names: String,
+    pub host: String,
+    tab: String,
+    page: u64,
+}
+
+impl Checked {
+    /// What the safety brake says to it.
+    pub fn hit(&self) -> Option<Hit> {
+        crate::brake::page::check(&self.names, &self.host)
+    }
 }
 
 #[derive(Default)]
@@ -245,40 +253,30 @@ fn current_of<'a>(session: &str, tabs: &'a [Tab], own: Option<&str>) -> Option<&
     tabs.iter().find(|t| Some(t.id.as_str()) == own).or_else(|| tabs.iter().find(|t| t.current && session != SHARED))
 }
 
-/// Does a step. One that presses a button needs `braked` or `pressed` before it: only the button seen there is pressed.
-pub fn run(app: &AppHandle, chat: &str, args: &Value) -> Result<Value, String> {
+/// Does a step. One that presses a button needs what `pressed` said to it: only that button is pressed.
+pub fn run(app: &AppHandle, chat: &str, args: &Value, checked: &Checked) -> Result<Value, String> {
     let step: Step = serde_json::from_value(args.clone()).map_err(|e| format!("Invalid browser call: {e}"))?;
     let session = session_of(chat);
     let turn = memory().turns.entry(session.clone()).or_default().clone();
     let _turn = turn.lock().unwrap_or_else(|e| e.into_inner());
-    let checked = memory().checked.remove(chat).unwrap_or_default();
     Worker { app, chat, session, checked }.run(&step)
 }
 
-/// What the safety brake says to a step before it is done.
-pub fn braked(app: &AppHandle, chat: &str, args: &Value) -> Result<Option<Hit>, String> {
-    Ok(pressed(app, chat, args)?.and_then(|(names, host)| crate::brake::page::check(&names, &host)))
-}
-
-/// The button a step would press, by all the names it has on the page now, and the host of the page. A step that will
-/// fail anyway has none, and `run` says why.
-pub fn pressed(app: &AppHandle, chat: &str, args: &Value) -> Result<Option<(String, String)>, String> {
+/// The button a step would press now. A step that presses none, or will fail anyway, has an empty one.
+pub fn pressed(app: &AppHandle, chat: &str, args: &Value) -> Result<Checked, String> {
     let step: Step = serde_json::from_value(args.clone()).map_err(|e| format!("Invalid browser call: {e}"))?;
-    let Some(of) = presses(&step) else { return Ok(None) };
+    let Some(of) = presses(&step) else { return Ok(Checked::default()) };
     let session = session_of(chat);
     let turn = memory().turns.entry(session.clone()).or_default().clone();
     let _turn = turn.lock().unwrap_or_else(|e| e.into_inner());
-    memory().checked.remove(chat);
     let own = memory().current.get(chat).cloned();
     let tabs = pages::tabs(&session);
-    let Some(tab) = current_of(&session, &tabs, own.as_deref()).filter(|t| !t.failed) else { return Ok(None) };
-    let host = host_of(&tab.url);
+    let Some(tab) = current_of(&session, &tabs, own.as_deref()).filter(|t| !t.failed) else { return Ok(Checked::default()) };
     pages::keep_awake(app, &tab.id);
     let input = json!({ "action": "pressed", "of": of, "ref": step.r#ref, "text": step.text });
-    let worker = Worker { app, chat, session, checked: Checked::default() };
+    let worker = Worker { app, chat, session, checked: &Checked::default() };
     let names = worker.script(&tab.id, input).map_err(|reason| framed("The step did not work.", &[&reason], rand::random()))?;
-    memory().checked.insert(chat.to_string(), Checked { names: names.clone(), host: host.clone() });
-    Ok(Some((names, host)))
+    Ok(Checked { names, host: host_of(&tab.url), tab: tab.id.clone(), page: tab.page })
 }
 
 /// Empty for a page without one, such as `about:blank`, which another page may have written.
@@ -301,7 +299,7 @@ struct Worker<'a> {
     app: &'a AppHandle,
     chat: &'a str,
     session: String,
-    checked: Checked,
+    checked: &'a Checked,
 }
 
 impl Worker<'_> {
@@ -456,9 +454,9 @@ impl Worker<'_> {
             "to": step.to, "from": step.from, "submit": step.submit,
         });
         if let Some(of) = presses(step) {
-            let host = pages::tabs(&self.session).iter().find(|t| t.id == id).map(|t| host_of(&t.url)).unwrap_or_default();
-            // On another site the same name says nothing.
-            let known = if host == self.checked.host { &self.checked.names } else { "" };
+            // On another page the same name says nothing.
+            let same = self.checked.tab == id && pages::tabs(&self.session).iter().any(|t| t.id == id && t.page == self.checked.page);
+            let known = if same { &self.checked.names } else { "" };
             input["of"] = json!(of);
             input["pressed"] = json!(known);
         }

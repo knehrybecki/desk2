@@ -1,6 +1,7 @@
 //! Glue between persistent mode and the rest of Desk: the round driver that runs after every
 //! finished chat turn, the Desk MCP tools of the agent, read-only helper agents and the Tauri
 //! commands the UI uses. Starting and resuming a run exist only as UI commands.
+use crate::browser_tool::Checked;
 use crate::chat::{Agent, ChatEvent, Chats, Config, Permission};
 use crate::local_worker::LocalWorker;
 use crate::persistent::{BatchEntry, Next, Persistent, ResumePatch, StartRequest};
@@ -190,20 +191,22 @@ fn team(app: &AppHandle, chat_id: &str, args: &Value) -> Result<Value, String> {
     Ok(out)
 }
 
-/// What the safety brake says to a step in the browser.
-pub fn browser_brake(app: &AppHandle, chat_id: &str, args: &Value) -> Result<Option<crate::brake::Hit>, String> {
+/// The button a step in the browser would press, for the safety brake.
+pub fn browser_pressed(app: &AppHandle, chat_id: &str, args: &Value) -> Result<Checked, String> {
     crate::chat::unlocked(&app.state::<crate::lock::Lock>())?;
-    crate::browser_tool::braked(app, chat_id, args)
+    crate::browser_tool::pressed(app, chat_id, args)
 }
 
-/// A chat agent's call of one of the `CHAT_TOOLS` of the Desk MCP.
+/// Does a step in the browser. It presses nothing but the button in `checked`.
+pub fn browser(app: &AppHandle, chat_id: &str, args: &Value, checked: &Checked) -> Result<Value, String> {
+    crate::chat::unlocked(&app.state::<crate::lock::Lock>())?;
+    crate::browser_tool::run(app, chat_id, args, checked)
+}
+
+/// A chat agent's call of one of the `CHAT_TOOLS` of the Desk MCP, all but the browser.
 pub fn chat_tool(app: &AppHandle, chat_id: &str, tool: &str, args: &Value) -> Result<Value, String> {
     let engine = app.state::<Persistent>();
     match tool {
-        crate::browser_tool::NAME => {
-            crate::chat::unlocked(&app.state::<crate::lock::Lock>())?;
-            crate::browser_tool::run(app, chat_id, args)
-        }
         "persistent_status" => Ok(engine.view(chat_id)),
         "persistent_finish" => {
             let (lead, cwd, _) = app.state::<Chats>().info(chat_id).ok_or("The chat is not open")?;

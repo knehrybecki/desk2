@@ -391,8 +391,8 @@ mod mac {
     }
 
     fn step(app: &AppHandle, chat: &str, args: Value) -> String {
-        browser_tool::pressed(app, chat, &args).unwrap_or_else(|e| panic!("browser_tool {args} was not looked at: {e}"));
-        let res = browser_tool::run(app, chat, &args).unwrap_or_else(|e| panic!("browser_tool {args} failed: {e}"));
+        let checked = browser_tool::pressed(app, chat, &args).unwrap_or_else(|e| panic!("browser_tool {args} was not looked at: {e}"));
+        let res = browser_tool::run(app, chat, &args, &checked).unwrap_or_else(|e| panic!("browser_tool {args} failed: {e}"));
         res["text"].as_str().unwrap_or("").to_string()
     }
 

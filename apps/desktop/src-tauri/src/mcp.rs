@@ -29,6 +29,7 @@ use crate::accounts::{
 use crate::automations::{
     self, Bot, BotSpec, Reply, Trigger,
 };
+use crate::browser_tool::Checked;
 use crate::claude_import::{self, McpScope, McpSpec};
 use crate::delegation::{Advice, Fit, Payer, Suggestion};
 use crate::discovery::Project;
@@ -622,9 +623,13 @@ pub trait McpHost: Send + Sync + 'static {
     fn chat_tool(&self, _chat_id: &str, _tool: &str, _args: &Value) -> Result<Value, String> {
         Err("Chat tools are not available".into())
     }
-    /// What the safety brake says to a step in the browser.
-    fn browser_brake(&self, _chat_id: &str, _args: &Value) -> Result<Option<crate::brake::Hit>, String> {
-        Ok(None)
+    /// The button a step in the browser would press, for the safety brake.
+    fn browser_pressed(&self, _chat_id: &str, _args: &Value) -> Result<Checked, String> {
+        Err("The browser is not available".into())
+    }
+    /// A step in the browser. It presses nothing but the button in `checked`.
+    fn browser(&self, _chat_id: &str, _args: &Value, _checked: &Checked) -> Result<Value, String> {
+        Err("The browser is not available".into())
     }
     /// A workflow tool, called by the session `slug` from its own folder `project`.
     fn flow_tool(&self, _slug: &str, _project: &str, _tool: &str, _args: &Value) -> Result<Value, String> {
@@ -3049,15 +3054,15 @@ impl McpEngine {
         if (delegates || browser) && self.host.is_locked() {
             return refuse(ActionDecision::Denied, Some("lock"), "Desk is locked; action aborted.");
         }
-        let stopped = if browser {
-            match self.host.browser_brake(id, args) {
-                Ok(hit) => hit,
+        // The button goes along to the step itself, so no other call can put its own in the place of it.
+        let mut checked = Checked::default();
+        if browser {
+            match self.host.browser_pressed(id, args) {
+                Ok(button) => checked = button,
                 Err(reason) => return refuse(ActionDecision::Blocked, None, &reason),
             }
-        } else {
-            None
-        };
-        let approved_by = if let Some(hit) = stopped {
+        }
+        let approved_by = if let Some(hit) = checked.hit() {
             use crate::brake::hook::{self, Mode};
             // A bot that runs by itself has nobody to ask, and in the quiet of the evening nobody is asked.
             let nobody = if session.computer_only { Some(Mode::Alone) } else { crate::brake::desk::is_quiet().then_some(Mode::Chat) };
@@ -3070,10 +3075,13 @@ impl McpEngine {
             match self.wait_for_approval(session, tool, format!("{}: {}", session.agent, hit.what), hit.target.clone()) {
                 Ok(d) if !d.allow => return refuse(ActionDecision::Denied, Some(&d.decided_by), "Owner denied this step. Do not try it another way."),
                 // The page went on while the card waited.
-                Ok(_) if self.host.browser_brake(id, args).as_ref() != Ok(&Some(hit)) => {
-                    return refuse(ActionDecision::Denied, Some("brake"), "The page has changed since the owner allowed this step, so it was not done. Take a new snapshot.");
-                }
-                Ok(d) => Some(d.decided_by),
+                Ok(d) => match self.host.browser_pressed(id, args) {
+                    Ok(now) if now.names == checked.names && now.host == checked.host => {
+                        checked = now;
+                        Some(d.decided_by)
+                    }
+                    _ => return refuse(ActionDecision::Denied, Some("brake"), "The page has changed since the owner allowed this step, so it was not done. Take a new snapshot."),
+                },
                 Err(reason) => return refuse(ActionDecision::Timeout, None, &reason),
             }
         } else if delegates && asks {
@@ -3093,7 +3101,7 @@ impl McpEngine {
         if (delegates || approved_by.is_some()) && self.host.is_locked() {
             return refuse(ActionDecision::Denied, Some("lock"), "Desk is locked; action aborted.");
         }
-        let result = self.host.chat_tool(id, tool, args);
+        let result = if browser { self.host.browser(id, args, &checked) } else { self.host.chat_tool(id, tool, args) };
         let decision = if approved_by.is_some() { ActionDecision::Approved } else { ActionDecision::Automatic };
         let summary = match &result {
             Ok(value) if value["accepted"] == false => "Completion was not accepted",
@@ -5266,15 +5274,17 @@ mod tests {
             self.logged.lock().unwrap().push(entry);
         }
         /// The button of a page is what stands in `text`.
-        fn browser_brake(&self, _: &str, args: &Value) -> Result<Option<crate::brake::Hit>, String> {
+        fn browser_pressed(&self, _: &str, args: &Value) -> Result<Checked, String> {
             let name = if self.page_changed.load(Ordering::SeqCst) { "Continue" } else { args["text"].as_str().unwrap_or_default() };
-            Ok(crate::brake::page::check(name, "shop.example.com"))
+            Ok(Checked { names: name.into(), host: "shop.example.com".into(), ..Default::default() })
+        }
+        fn browser(&self, chat_id: &str, args: &Value, checked: &Checked) -> Result<Value, String> {
+            assert_eq!(checked.names, args["text"].as_str().unwrap_or_default(), "the step gets the button that was looked at");
+            self.chat_calls.lock().unwrap().push((chat_id.into(), crate::browser_tool::NAME.into()));
+            Ok(json!({"chat": chat_id, "text": "Page: Shop\n[1-1] button \"Buy\"", "image": "anBn", "mimeType": "image/jpeg"}))
         }
         fn chat_tool(&self, chat_id: &str, tool: &str, _: &Value) -> Result<Value, String> {
             self.chat_calls.lock().unwrap().push((chat_id.into(), tool.into()));
-            if tool == crate::browser_tool::NAME {
-                return Ok(json!({"chat": chat_id, "text": "Page: Shop\n[1-1] button \"Buy\"", "image": "anBn", "mimeType": "image/jpeg"}));
-            }
             Ok(json!({"chat": chat_id}))
         }
         fn artifact_tool(&self, who: crate::artifacts::tools::Caller, tool: &str, _: &Value) -> Result<Value, String> {
