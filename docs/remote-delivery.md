@@ -159,6 +159,12 @@ Jedna cisza do wybranej godziny (5:00–9:00). Trzyma ją `evening.rs`, w `eveni
 - Zgoda na zmianę konta to para kont w `evening.json` (`moves`). Przeżywa restart i zmianę godziny, a znika z końcem ciszy. Ustawień kont nie zmienia.
 - Gdy limit zatrzyma w ciszy sesję Claude, `lib/nightMoves.ts` pyta `evening_account` o konto. Rust daje je tylko przy zgodzie na tę noc albo przy włączonym „Przełączaj konta automatycznie”, tylko z abonamentu i ze znanym wolnym miejscem. Każde konto rozmowa odwiedza najwyżej raz w ciągu nocy (`used`, zapisane przed przejściem). Sesję przenosi ten sam kod co ręczna zmiana konta, ale projekt i następne nowe sesje zostają przy swoim koncie. Potem Desk pisze do niej, żeby dokończyła pracę, i że nie jest to zgoda ani odpowiedź.
 - Na rano zostają: sesja, która o coś pytała, gdy limit się skończył, sesja bez wolnego konta i każda, gdy Desk jest zablokowany. Zablokowany Desk przeniesie ją po odblokowaniu, jeśli cisza jeszcze trwa. Model Auto i praca ciągła mają własne zasady i tej zmiany nie używają.
+- Strona rano (`morning.json`, `EveningView.morning`) powstaje na końcu ciszy: wyniki z listy właściciela, zmiany kont (`evening_moved`), nieudane testy oddane agentowi (`evening::tests_returned`, wołane przez `ci_return`) i chwile, gdy Desk się odezwał. Przeczytanie wpisu niczego z niej nie zabiera, a po zmianie konta wpisy prowadzą do nowej sesji. Stan testów jest czytany na bieżąco z `ci_return`.
+- Strona trwa 6 godzin od chwili, gdy ktoś pierwszy raz użył okna Deska po ciszy, i kończy ją następna cisza. Przy zablokowanym Desku i w ciszy `morning` nie jest podawane, bo zawiera nazwy sesji.
+- To, co czeka, i to, co stoi, strona bierze z żywej listy (`routes/morningModel.ts`). Błąd, który został tylko przeczytany, ma `stands`: znika, gdy jego rozmowa ruszy dalej. Wspólny przycisk obejmuje wyłącznie zwykłe pytania z jednym zaleceniem. Prośby z terminala mają samo przejście do sesji.
+- „Cofnij” wysyła agentowi wiadomość w imieniu właściciela, żeby przerwał i zapytał jeszcze raz. Wysłane odpowiedzi są w `localStorage` (`desk2.morning.sent`) do następnej nocy.
+- „Dokończ na…” używa tego samego przejścia co noc (`NightMoves.finish`), także w dzień. Jest tylko przy sesji Claude, którą zatrzymał limit, i gdy inne konto ma znane wolne miejsce.
+- W ciszy okno Deska na wierzchu, przy którym nikt nie siedzi, nie oznacza wpisów jako przeczytanych (`owner_events::at_window`).
 
 ## Dostarczanie i wspólny interfejs Rust
 

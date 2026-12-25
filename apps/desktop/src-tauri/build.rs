@@ -349,6 +349,7 @@ const COMMANDS: &[&str] = &[
     "create_project",
     "github_repos",
     "clone_project",
+    "existing_project",
     "dropped_paths",
     "pasted_paths",
     "recent_conversations",

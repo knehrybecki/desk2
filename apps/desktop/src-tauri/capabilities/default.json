@@ -335,6 +335,7 @@
     "allow-create-project",
     "allow-github-repos",
     "allow-clone-project",
+    "allow-existing-project",
     "allow-dropped-paths",
     "allow-recent-conversations",
     "allow-session-history",

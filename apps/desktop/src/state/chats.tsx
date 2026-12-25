@@ -260,7 +260,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       offProjects?.();
     };
   }, [qc, showSession]);
-  const core = useMemo<ChatsCoreValue>(() => ({ store, queue, kept, team, phone }), [store, queue, kept, team, phone]);
+  const core = useMemo<ChatsCoreValue>(() => ({ store, queue, kept, team, phone, nights }), [store, queue, kept, team, phone, nights]);
   return (
     <ChatsCoreContext.Provider value={core}>
       <ThreadsBridge core={core}>{children}</ThreadsBridge>

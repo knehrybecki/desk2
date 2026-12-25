@@ -2,6 +2,7 @@ import { createContext } from "react";
 import type { ChatStore } from "@/lib/chatStore";
 import type { KeptChats } from "@/lib/keptChats";
 import type { MessageQueue } from "@/lib/messageQueue";
+import type { NightMoves } from "@/lib/nightMoves";
 import type { TeamChannel } from "@/lib/teamChannel";
 import type { PhoneBridge } from "@/phone/bridge";
 
@@ -14,6 +15,8 @@ export interface ChatsCoreValue {
   /** The channel shared by the bots. */
   team: TeamChannel;
   phone: PhoneBridge;
+  /** Sessions that go on at another account. */
+  nights: NightMoves;
 }
 
 /**
