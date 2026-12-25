@@ -25,11 +25,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - Desk waits while the session works or asks, while the limit of the account is used up and while Desk is locked. A test that fails on the target branch too goes to you and not to the agent, and so does a change that was not made on this computer. A cancelled run, or one GitHub had no machine for, starts once more and costs no try.
   - Desk merges and pushes nothing by itself and does not change the permissions of the session. After "Done for today" the agent goes on, and what needs you waits for the morning. Needs `gh` that is signed in; without it, or without a network, nothing happens and no error is shown.
 - "New project" says when a folder of that name already exists and opens a session in it. A repository from GitHub whose folder is taken can be cloned beside it under another name. Before, both ended with "already exists".
+- Phone, "Talk to Desk": while the agent works, it says and shows what it does, for example which file it reads, and it starts to read the answer aloud at the first whole sentence. Needs the new Desk on the computer; with an older one the call works as before.
+- Phone, "Can this phone ring?" in Options: shows what keeps calls from ringing, such as notifications, the full screen on Android, battery limits, Do Not Disturb and the settings of Xiaomi phones, with buttons to the right settings. "Test ring" rings after 8 seconds, so there is time to lock the phone.
 
 ### Fixed
+- Calls from agents and bots ring on an Android phone also when the app is in the background or closed. Before, they came as an ordinary message. The ringing stops when the computer stops calling or somebody answers elsewhere.
+- A test call from the computer waits until the phone confirms that it rings, and says when the settings of the phone silence it. A call that never reached the phone is listed as "Not delivered to phone" and not as "Missed". A missed call leaves a notice for a day that opens its conversation.
+- Calls about the limits of an account no longer repeat every minute when both the five-hour and the weekly limit are nearly used up.
 - "New project" works before a projects folder was ever saved, also when it clones from GitHub. Desk now uses the folder it finds on the computer, such as `~/Projects`, and shows it in the window. Before, it showed one that might not exist and ended with "the parent folder does not exist".
-
-### Fixed
 - During "Done for today", with the window of Desk left in front and nobody at the computer, what came in the night no longer counts as read.
 - When Desk starts again while a terminal waits for a consent, the notice keeps the agent, the project and the command. It became a short sentence without them.
 

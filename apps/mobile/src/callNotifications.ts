@@ -12,14 +12,14 @@ export async function presentIncomingCallNotification(ring: {
   title: string;
   body: string;
   channelName: string;
-}): Promise<void> {
-  if (Platform.OS === 'web') return;
+}): Promise<'full-screen' | 'notification' | 'unavailable'> {
+  if (Platform.OS === 'web') return 'unavailable';
   try {
     if (Platform.OS === 'android') {
       const native = loadCallAlerts();
       if (native?.present) {
         const result = await native.present(ring.id, ring.title, ring.body, ring.channelName);
-        if (result !== "unavailable") return;
+        if (result === 'full-screen' || result === 'notification') return result;
       }
       await Notifications.setNotificationChannelAsync(CALL_CHANNEL, {
         name: ring.channelName,
@@ -42,8 +42,10 @@ export async function presentIncomingCallNotification(ring: {
       },
       trigger: Platform.OS === 'android' ? { channelId: CALL_CHANNEL } : null,
     });
+    return 'notification';
   } catch {
     // Permission revoked or notifications unavailable: the ring still shows in the app.
+    return 'unavailable';
   }
 }
 

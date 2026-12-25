@@ -29,6 +29,7 @@
     "allow-inbox-act",
     "allow-open-notification-settings",
     "allow-bot-call-live",
+    "allow-bot-call-progress",
     "allow-onboarding-open-permission",
     "allow-api-bots-snapshot",
     "allow-api-bots-save",

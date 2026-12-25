@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest';
 import {
   callNotificationId,
   callReducer,
+  extractSpokenChunks,
   isFatalCallError,
   isNotAdmitted,
   isTurnTimeout,
+  parseDeskOpenChatUrl,
   rememberRing,
   ringKey,
   ringIdFromNotificationData,
@@ -273,6 +275,11 @@ describe('call notifications and turn waits', () => {
     expect(ringIdFromNotificationData({ kind: 'incoming-call', ringId: '' })).toBeNull();
     expect(ringIdFromNotificationData(null)).toBeNull();
     expect(ringIdFromNotificationData('x')).toBeNull();
+    expect(parseDeskOpenChatUrl('desk://open?chat=my-session')).toBe('my-session');
+    expect(parseDeskOpenChatUrl('desk://open?chat=bot%3Ab1')).toBe('bot:b1');
+    expect(parseDeskOpenChatUrl('desk://notifications')).toBeNull();
+    expect(parseDeskOpenChatUrl('desk://open?chat=bad%0Aline')).toBeNull();
+    expect(parseDeskOpenChatUrl('https://example.test')).toBeNull();
   });
 
   it('a timeout or collecting code means keep waiting for the turn', () => {
@@ -310,5 +317,56 @@ describe('call notifications and turn waits', () => {
     expect(seen.size).toBe(64);
     expect(seen.has('k199')).toBe(true);
     expect(seen.has('k0')).toBe(false);
+  });
+});
+
+describe('Etap 2 progress and first-sentence streaming', () => {
+  it('extractSpokenChunks waits for a confirmed sentence end while streaming and flushes on final', () => {
+    expect(extractSpokenChunks('Przechodzi 41 z', false)).toEqual([]);
+    expect(extractSpokenChunks('Sprawdzam plik app.', false)).toEqual([]);
+    expect(extractSpokenChunks('Poprawiłem np. ', false)).toEqual([]);
+    expect(extractSpokenChunks('1. Pierwszy', false)).toEqual([]);
+    expect(extractSpokenChunks('Przechodzi 41 z 44. Nie przechodzą', false)).toEqual(['Przechodzi 41 z 44.']);
+    expect(extractSpokenChunks('Przechodzi 41 z 44. Nie przechodzą dwa rabaty. Mam', false)).toEqual([
+      'Przechodzi 41 z 44.',
+      'Nie przechodzą dwa rabaty.',
+    ]);
+    expect(extractSpokenChunks('Gotowe. ```ts\nconst x = 1. ', false)).toEqual(['Gotowe.']);
+    expect(extractSpokenChunks('Przechodzi 41 z 44. Mam poprawić?', true)).toEqual([
+      'Przechodzi 41 z 44.',
+      'Mam poprawić?',
+    ]);
+  });
+
+  it('tracks capabilities, live activity, streaming reply in place, and barge-in during streaming', () => {
+    const live = run([
+      { type: 'ring', ring: null },
+      { type: 'answer' },
+      { type: 'connected', callId: 'c', greeting: null, can: ['progress'] },
+    ]);
+    expect(live.can).toEqual(['progress']);
+    const thinking = run([{ type: 'heard', text: 'Sprawdź testy' }], live);
+    const active = run([{ type: 'progress', activity: 'Czytam cart.ts', text: null }], thinking);
+    expect(active).toMatchObject({ phase: 'thinking', activity: 'Czytam cart.ts' });
+    expect(active.lines).toHaveLength(1);
+
+    // First sentence arrives: switches to speaking and creates one streaming agent line.
+    const speaking = run([{ type: 'progress', activity: null, text: 'Pierwsze zdanie. Drugie', speaking: true }], active);
+    expect(speaking).toMatchObject({ phase: 'speaking', streaming: true, activity: null });
+    expect(speaking.lines.map((l) => [l.who, l.text])).toEqual([['u', 'Sprawdź testy'], ['a', 'Pierwsze zdanie. Drugie']]);
+    const streamId = speaking.lines[1].id;
+
+    // More text updates the same line in place.
+    const more = run([{ type: 'progress', text: 'Pierwsze zdanie. Drugie zdanie.', speaking: true }], speaking);
+    expect(more.lines).toHaveLength(2);
+    expect(more.lines[1]).toEqual({ id: streamId, who: 'a', text: 'Pierwsze zdanie. Drugie zdanie.' });
+
+    // Barge-in during streaming stops speaking, and the final reply updates the text silently.
+    const cut = run([{ type: 'barge_in' }], more);
+    expect(cut).toMatchObject({ phase: 'listening', cut: true, streaming: false });
+    const done = run([{ type: 'reply', text: 'Pierwsze zdanie. Drugie zdanie. Trzecie.' }], cut);
+    expect(done).toMatchObject({ phase: 'listening', cut: true, streamLineId: null });
+    expect(done.lines).toHaveLength(2);
+    expect(done.lines[1].text).toBe('Pierwsze zdanie. Drugie zdanie. Trzecie.');
   });
 });

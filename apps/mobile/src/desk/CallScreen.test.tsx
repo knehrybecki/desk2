@@ -165,6 +165,10 @@ describe('the call screen', () => {
     expect(thinking.all('DeskLightBars')[0].props.mode).toBe('think');
     thinking.unmount();
 
+    const withActivity = screen({ phase: 'thinking', lines: lines.slice(0, 1), sec: 20, since: 8, activity: 'Reading cart.ts' });
+    expect(withActivity.texts()).toEqual(expect.arrayContaining(['Thinking', 'Reading cart.ts, 12 s']));
+    withActivity.unmount();
+
     const working = screen({ phase: 'thinking', working: true, lines });
     expect(working.texts()).toContain('Working in the background');
     working.unmount();

@@ -354,8 +354,16 @@ pub enum Request {
     CallStart { project: Option<String>, incoming_id: Option<String> },
     /// One spoken turn: the agent's reply text.
     CallSay { call_id: String, text: String },
+    /// Live progress (what the agent is doing and partial reply text) during an active turn.
+    CallProgress { call_id: String },
     /// Hangs up; for a still-ringing desktop call id, declines it.
     CallEnd { call_id: String },
+    /// Phone confirms that an incoming call is actively ringing (or reports that system settings silenced it).
+    CallRinging {
+        call_id: String,
+        #[serde(default)]
+        blocked: bool,
+    },
     /// Calls the desktop is ringing the phone with.
     PendingCalls,
     PushSubscription,
@@ -363,7 +371,16 @@ pub enum Request {
     PushToken { token: Option<String>, language: Option<String>, key: Option<String> },
     /// An Android phone comes for its notices: `ack` are the ones it has shown, `allowed` whether it
     /// may show any, `wait` how many seconds to hold the answer when there is nothing.
-    Notices { ack: Vec<String>, allowed: bool, wait: u32, language: Option<String> },
+    Notices {
+        ack: Vec<String>,
+        allowed: bool,
+        wait: u32,
+        language: Option<String>,
+        #[serde(default)]
+        ring_cap: bool,
+        #[serde(default)]
+        ring_blocked: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -379,8 +396,21 @@ pub enum Response {
     Permissions { requests: Vec<PermissionRequest> },
     BotReplies { replies: Vec<BotReply> },
     Answered,
-    CallStarted { call_id: String, project: Option<String>, greeting: Option<String> },
+    CallStarted {
+        call_id: String,
+        project: Option<String>,
+        greeting: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        can: Vec<String>,
+    },
     CallReply { call_id: String, text: String },
+    CallProgress {
+        call_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        activity: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
     CallEnded,
     PendingCalls { calls: Vec<PendingCall> },
     Error { code: String, message: String },
@@ -561,12 +591,84 @@ impl PendingCalls {
     }
 }
 
+/// Live snapshot of an in-progress agent turn during a voice call.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CallProgress {
+    pub activity: Option<String>,
+    pub text: Option<String>,
+}
+
+/// Short, localized activity labels for voice call progress.
+pub fn thinking_activity() -> String {
+    tr!("Analizuję", "Analyzing").into()
+}
+
+pub fn compacting_activity() -> String {
+    tr!("Porządkuję rozmowę", "Summarizing conversation").into()
+}
+
+pub fn working_session_activity() -> String {
+    tr!("Pracuję w sesji", "Working in the session").into()
+}
+
+/// Short, safe description of a tool call for voice call progress (basename only, never secrets or raw args).
+pub fn describe_tool_activity(name: &str, input: &str) -> String {
+    let lower = name.trim().to_ascii_lowercase();
+    let parsed: serde_json::Value = serde_json::from_str(input).unwrap_or(serde_json::Value::Null);
+    let file = ["file_path", "path", "notebook_path", "target_file"]
+        .iter()
+        .find_map(|k| parsed[k].as_str())
+        .and_then(|p| Path::new(p).file_name())
+        .and_then(|n| n.to_str())
+        .map(|s| s.chars().filter(|c| !c.is_control()).take(48).collect::<String>())
+        .filter(|s| !s.is_empty());
+
+    if matches!(lower.as_str(), "read" | "read_file" | "view_file" | "read_resource") {
+        return match file {
+            Some(f) => tr!(format!("Czytam {f}"), format!("Reading {f}")),
+            None => tr!("Czytam plik", "Reading a file").into(),
+        };
+    }
+    if matches!(lower.as_str(), "edit" | "write" | "notebookedit" | "edit_file" | "write_file" | "apply_patch" | "replace") {
+        return match file {
+            Some(f) => tr!(format!("Zmieniam {f}"), format!("Editing {f}")),
+            None => tr!("Zmieniam plik", "Editing a file").into(),
+        };
+    }
+    if matches!(lower.as_str(), "grep" | "glob" | "search" | "find" | "grep_search" | "find_by_name") {
+        return tr!("Szukam w plikach", "Searching files").into();
+    }
+    if matches!(lower.as_str(), "bash" | "run_command" | "shell") {
+        let cmd = parsed["command"]
+            .as_str()
+            .or_else(|| parsed["cmd"].as_str())
+            .or_else(|| (!input.trim_start().starts_with('{')).then_some(input))
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        if cmd.contains("test") || cmd.contains("pytest") || cmd.contains("vitest") {
+            return tr!("Uruchamiam testy", "Running tests").into();
+        }
+        if cmd.contains("git ") || cmd.starts_with("git") {
+            return tr!("Sprawdzam git", "Checking git").into();
+        }
+        return tr!("Uruchamiam polecenie", "Running a command").into();
+    }
+    if matches!(lower.as_str(), "webfetch" | "websearch" | "search_web") {
+        return tr!("Szukam w sieci", "Searching the web").into();
+    }
+    if matches!(lower.as_str(), "agent" | "task" | "invoke_subagent") {
+        return tr!("Pytam pomocnika", "Asking a helper").into();
+    }
+    tr!("Korzystam z narzędzia", "Using a tool").into()
+}
+
 #[derive(Default)]
 struct TurnState {
     running: bool,
     /// Bumped by every `begin`, so a watchdog never interrupts a later turn.
     turn: u64,
     text: String,
+    activity: Option<String>,
     done: bool,
     interrupted: bool,
     error: Option<String>,
@@ -634,6 +736,39 @@ impl TurnWaiter {
 
     pub fn push(&self, text: &str) {
         self.state.lock().unwrap().text.push_str(text);
+    }
+
+    /// Replaces the partial/final text snapshot for the current turn (used by bot calls).
+    pub fn set_text(&self, text: String) {
+        self.state.lock().unwrap().text = text;
+    }
+
+    /// Separates text before a tool call so subsequent sentences do not run into the previous one.
+    pub fn separate_text(&self) {
+        let mut s = self.state.lock().unwrap();
+        if !s.text.is_empty() && !s.text.ends_with(char::is_whitespace) {
+            s.text.push('\n');
+        }
+    }
+
+    pub fn set_activity(&self, activity: Option<String>) {
+        self.state.lock().unwrap().activity = activity.and_then(|a| {
+            let clean: String = a.chars().filter(|c| !c.is_control()).collect();
+            let clean = clean.trim();
+            (!clean.is_empty()).then(|| tail_fitting_json_head(clean, 200))
+        });
+    }
+
+    /// Snapshot of the current turn's live activity and partial text.
+    pub fn progress(&self) -> CallProgress {
+        let s = self.state.lock().unwrap();
+        if !s.running {
+            return CallProgress::default();
+        }
+        CallProgress {
+            activity: s.activity.clone(),
+            text: (!s.text.is_empty()).then(|| s.text.clone()),
+        }
     }
 
     pub fn fail(&self, message: String) {
@@ -747,6 +882,14 @@ pub trait Bridge: Send + Sync {
     fn call_say(&self, _call_id: &str, _text: &str) -> Result<String, String> {
         Err("voice calls are not available".into())
     }
+    /// Capabilities announced in `callStarted.can` (e.g. `["progress"]`). Empty mimics an older Desk.
+    fn call_capabilities(&self) -> Vec<String> {
+        Vec::new()
+    }
+    /// Live activity and partial reply text for an active call turn.
+    fn call_progress(&self, _call_id: &str) -> Result<CallProgress, String> {
+        Err("call progress is not available".into())
+    }
     fn call_end(&self, _call_id: &str) {}
     /// Desk is locked: nothing may be typed or approved from outside until it is unlocked.
     fn locked(&self) -> bool {
@@ -769,6 +912,10 @@ pub trait Bridge: Send + Sync {
     /// Nothing works here and the owner has left, so no notice is to be expected soon.
     fn idle(&self) -> bool {
         false
+    }
+    /// Seconds until the earliest known scheduled call or snoozed ring, so a resting phone wakes in time.
+    fn next_wake_secs(&self) -> Option<u32> {
+        None
     }
     /// "Done for today" of this Desk, asked for once.
     fn silence(&self) -> Silence {
@@ -1188,13 +1335,25 @@ impl Core {
         })
     }
 
-    /// The phone may hang up and come back later: an open connection costs it its battery.
-    fn may_rest(&self, now: u64) -> bool {
+    /// How many seconds the phone may hang up and rest: an open connection costs battery,
+    /// but we never rest during an active call or past an upcoming scheduled call.
+    fn rest_secs(&self, now: u64) -> Option<u32> {
         // A call lives on this connection, on this phone or on another one.
         if !self.calls.lock().unwrap().is_empty() || !self.bridge.idle() {
             self.busy.store(now, Ordering::SeqCst);
         }
-        now.saturating_sub(self.busy.load(Ordering::SeqCst)) >= QUIET_SECS
+        if now.saturating_sub(self.busy.load(Ordering::SeqCst)) < QUIET_SECS {
+            return None;
+        }
+        const WAKE_LEAD_SECS: u32 = 90;
+        const MIN_REST_SECS: u32 = 60;
+        match self.bridge.next_wake_secs() {
+            Some(due_in) => {
+                let target = due_in.saturating_sub(WAKE_LEAD_SECS);
+                (target >= MIN_REST_SECS).then(|| target.min(PHONE_REST_SECS))
+            }
+            None => Some(PHONE_REST_SECS),
+        }
     }
 
     fn queue_bot_reply(&self, reply: BotReply) -> bool {
@@ -1501,13 +1660,20 @@ impl Core {
                     Err(e) => error("bad_request", e),
                 }
             }
-            Request::Notices { ack, allowed, wait, language } => {
+            Request::Notices { ack, allowed, wait, language, ring_cap, ring_blocked } => {
                 let paired = self.store.lock().unwrap().list().iter().find(|d| d.node_id == peer).map(|d| d.paired_at);
                 let Some(paired_at) = paired else {
                     return error("unauthorized", "device is not paired");
                 };
                 let ask = crate::remote_delivery::Ask {
-                    node: peer, paired_at, may: rights.into(), allowed, english: language.as_deref() == Some("en"), ack: &ack,
+                    node: peer,
+                    paired_at,
+                    may: rights.into(),
+                    allowed,
+                    english: language.as_deref() == Some("en"),
+                    ack: &ack,
+                    ring_cap,
+                    ring_blocked,
                 };
                 let alive = || !self.stopped.load(Ordering::SeqCst) && self.generation(peer) == epoch;
                 let wait = Duration::from_secs(wait.into()).min(CALL_TURN_TIMEOUT);
@@ -1520,12 +1686,19 @@ impl Core {
                     Ok(_) if !alive() => Response::Done { data: serde_json::json!({ "notices": [], "on": self.push.view().devices.get(peer) }) },
                     Ok(notices) => {
                         let now = now + asked.elapsed().as_secs();
-                        let rest = self.may_rest(now) && notices.is_empty();
-                        // After "Done for today" the phone takes its alarms away.
-                        let mut data = serde_json::json!({ "notices": notices, "on": self.push.view().devices.get(peer), "open": self.push.counts(), "silent": self.silence.is_on(now) });
+                        let ringing = !self.bridge.pending_calls().is_empty();
+                        let rest = if notices.is_empty() { self.rest_secs(now) } else { None };
+                        // After "Done for today" the phone takes its alarms away; `ringing` lets Android drop stale call rings.
+                        let mut data = serde_json::json!({
+                            "notices": notices,
+                            "on": self.push.view().devices.get(peer),
+                            "open": self.push.counts(),
+                            "silent": self.silence.is_on(now),
+                            "ringing": ringing,
+                        });
                         // An older app does not know it and stays connected.
-                        if rest {
-                            data["rest"] = PHONE_REST_SECS.into();
+                        if let Some(secs) = rest {
+                            data["rest"] = secs.into();
                         }
                         // The phone must hear the agent also with its screen off, as long as they talk.
                         if self.calls.lock().unwrap().values().any(|(owner, _)| owner == peer) {
@@ -1634,12 +1807,14 @@ impl Core {
                         calls.insert(started.call_id.clone(), (peer.to_string(), now));
                         drop(calls);
                         if let Some(ring) = incoming_id.as_deref() {
+                            self.push.mark_call_reach(ring, crate::remote_delivery::CallReach::Confirmed);
                             self.bridge.call_committed(ring);
                         }
                         Response::CallStarted {
                             call_id: started.call_id,
                             project: started.project,
                             greeting: started.greeting,
+                            can: self.bridge.call_capabilities(),
                         }
                     }
                     Err(e) => {
@@ -1684,6 +1859,30 @@ impl Core {
                     Err(e) => error("call", e),
                 }
             }
+            Request::CallProgress { call_id } => {
+                if !terminal_access {
+                    return error("forbidden", "terminal access is disabled for this device");
+                }
+                if self.bridge.locked() {
+                    return locked_error();
+                }
+                if !self.touch_call(peer, &call_id, now) {
+                    return error("no_call", "no such call");
+                }
+                let epoch = self.generation(peer);
+                let result = self.bridge.call_progress(&call_id);
+                if result.is_ok() && !(self.still_authorized(peer, epoch) && self.owns_call(peer, &call_id)) {
+                    return error("forbidden", "terminal access was withdrawn during the turn");
+                }
+                match result {
+                    Ok(progress) => Response::CallProgress {
+                        call_id,
+                        activity: progress.activity.map(|a| tail_fitting_json_head(&a, 200)),
+                        text: progress.text.map(|t| tail_fitting_json_head(&t, MAX_CALL_REPLY)),
+                    },
+                    Err(e) => error("no_call", e),
+                }
+            }
             Request::CallEnd { call_id } => {
                 if !terminal_access {
                     return error("forbidden", "terminal access is disabled for this device");
@@ -1702,16 +1901,33 @@ impl Core {
                     self.bridge.call_end(&call_id);
                     Response::CallEnded
                 } else if self.bridge.decline_pending_call(&call_id) {
+                    self.push.mark_call_reach(&call_id, crate::remote_delivery::CallReach::Confirmed);
                     Response::CallEnded
                 } else {
                     error("no_call", "no such call")
                 }
             }
+            Request::CallRinging { call_id, blocked } => {
+                if !terminal_access {
+                    return error("forbidden", "terminal access is disabled for this device");
+                }
+                let reach = if blocked {
+                    crate::remote_delivery::CallReach::Blocked
+                } else {
+                    crate::remote_delivery::CallReach::Confirmed
+                };
+                self.push.mark_call_reach(&call_id, reach);
+                Response::Done { data: serde_json::json!({ "ok": true }) }
+            }
             Request::PendingCalls => {
                 if !terminal_access {
                     return error("forbidden", "terminal access is disabled for this device");
                 }
-                Response::PendingCalls { calls: self.bridge.pending_calls() }
+                let calls = self.bridge.pending_calls();
+                for c in &calls {
+                    self.push.mark_call_reach(&c.id, crate::remote_delivery::CallReach::OldApp);
+                }
+                Response::PendingCalls { calls }
             }
             Request::AnswerPermission { id, allow } => {
                 if !rights.approvals {
@@ -2378,6 +2594,11 @@ impl RemoteState {
         self.core.push.device(node_id, d.paired_at, enabled)
     }
 
+    /// Is remote access currently switched on and running?
+    pub fn is_running(&self) -> bool {
+        !self.core.stopped.load(Ordering::SeqCst) && self.running.try_lock().is_ok_and(|r| r.is_some())
+    }
+
     pub fn poll_push(&self, sender: &dyn crate::remote_delivery::Sender) -> Result<crate::remote_delivery::Delivery, String> {
         let now = now();
         if self.core.stopped.load(Ordering::SeqCst) || !self.running.try_lock().is_ok_and(|r| r.is_some()) {
@@ -2614,7 +2835,7 @@ mod tests {
         let (core, fake) = core_in(dir.path());
         let come = |ack: &str, now| core.handle("a", serde_json::from_str(&format!(
             r#"{{"type":"notices","ack":[{ack}],"allowed":true,"wait":0,"language":"pl"}}"#)).unwrap(), now);
-        let nothing = || Response::Done { data: serde_json::json!({ "notices": [], "on": true, "open": { "waiting": 0, "finished": 0 }, "silent": false }) };
+        let nothing = || Response::Done { data: serde_json::json!({ "notices": [], "on": true, "open": { "waiting": 0, "finished": 0 }, "silent": false, "ringing": true }) };
         assert!(matches!(come("", 100), Response::Error { code, .. } if code == "unauthorized"));
         let (token, _) = core.issue_token(100);
         assert_eq!(core.handle("a", Request::Pair { token, name: "Android".into() }, 101), Response::Paired);
@@ -3693,7 +3914,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (core, fake) = core_in(dir.path());
         paired_phone(&core, true);
-        let Response::CallStarted { call_id, project, greeting } = start(&core, "phone", 110) else {
+        let Response::CallStarted { call_id, project, greeting, .. } = start(&core, "phone", 110) else {
             panic!("call did not start")
         };
         assert_eq!((call_id.as_str(), project.as_deref(), greeting), ("call-1", Some("/p/app"), None));
@@ -3866,7 +4087,7 @@ mod tests {
             serde_json::json!({"type":"callReply","callId":"c","text":"t"})
         );
         assert_eq!(
-            serde_json::to_value(Response::CallStarted { call_id: "c".into(), project: None, greeting: None }).unwrap(),
+            serde_json::to_value(Response::CallStarted { call_id: "c".into(), project: None, greeting: None, can: vec![] }).unwrap(),
             serde_json::json!({"type":"callStarted","callId":"c","project":null,"greeting":null})
         );
         assert_eq!(serde_json::to_value(Response::CallEnded).unwrap(), serde_json::json!({"type":"callEnded"}));
@@ -4383,5 +4604,226 @@ mod tests {
             .expect("the client declares its frame limit");
         assert_eq!(MAX_FRAME, 1024 * 1024);
         assert!(line.ends_with("= 1024 * 1024;"), "client: {line}");
+    }
+
+    #[test]
+    fn call_progress_enforces_ownership_access_lock_and_closed_call() {
+        struct ProgressBridge {
+            waiter: Arc<TurnWaiter>,
+            locked: AtomicBool,
+            open: AtomicBool,
+        }
+        impl Bridge for ProgressBridge {
+            fn sessions(&self) -> Vec<RemoteSession> { vec![] }
+            fn read_lines(&self, _: &str, _: u32) -> Result<String, String> { Ok(String::new()) }
+            fn send_text(&self, _: &str, _: &str) -> Result<(), String> { Ok(()) }
+            fn permissions(&self) -> Vec<PermissionRequest> { vec![] }
+            fn answer_permission(&self, _: &str, _: bool) -> Result<(), String> { Ok(()) }
+            fn locked(&self) -> bool { self.locked.load(Ordering::SeqCst) }
+            fn call_capabilities(&self) -> Vec<String> { vec!["progress".into()] }
+            fn call_start(&self, _: Option<&str>, _: Option<&str>) -> Result<StartedCall, String> {
+                self.open.store(true, Ordering::SeqCst);
+                Ok(StartedCall { call_id: "call-p1".into(), project: None, greeting: None })
+            }
+            fn call_progress(&self, id: &str) -> Result<CallProgress, String> {
+                if !self.open.load(Ordering::SeqCst) || id != "call-p1" {
+                    return Err("no such call".into());
+                }
+                Ok(self.waiter.progress())
+            }
+            fn call_end(&self, _: &str) {
+                self.open.store(false, Ordering::SeqCst);
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let waiter = Arc::new(TurnWaiter::default());
+        let bridge = Arc::new(ProgressBridge {
+            waiter: waiter.clone(),
+            locked: AtomicBool::new(false),
+            open: AtomicBool::new(false),
+        });
+        let core = Core::new(DeviceStore::load(&dir.path().join("devices.json")), bridge.clone(), Box::new(|_| {}));
+        paired_phone(&core, true);
+
+        let Response::CallStarted { call_id, can, .. } = start(&core, "phone", 110) else {
+            panic!("call did not start");
+        };
+        assert_eq!(can, vec!["progress"]);
+
+        // Active turn reports live activity and partial reply text.
+        let _turn = waiter.begin().unwrap();
+        waiter.set_activity(Some("Czytam app.ts".into()));
+        waiter.push("Pierwsze zdanie. Drugie");
+        assert_eq!(
+            core.handle("phone", Request::CallProgress { call_id: call_id.clone() }, 111),
+            Response::CallProgress {
+                call_id: call_id.clone(),
+                activity: Some("Czytam app.ts".into()),
+                text: Some("Pierwsze zdanie. Drugie".into()),
+            }
+        );
+
+        // Another paired device cannot read progress of someone else's call ("cudza rozmowa").
+        let (tok, _) = core.issue_token(112);
+        core.handle("tablet", Request::Pair { token: tok, name: "Tablet".into() }, 113);
+        core.set_terminal_access("tablet", true).unwrap();
+        assert!(matches!(
+            core.handle("tablet", Request::CallProgress { call_id: call_id.clone() }, 114),
+            Response::Error { ref code, .. } if code == "no_call"
+        ));
+
+        // Locked Desk refuses progress.
+        bridge.locked.store(true, Ordering::SeqCst);
+        assert!(matches!(
+            core.handle("phone", Request::CallProgress { call_id: call_id.clone() }, 115),
+            Response::Error { ref code, .. } if code == "locked"
+        ));
+        bridge.locked.store(false, Ordering::SeqCst);
+
+        // Closed call refuses progress ("zamknięta rozmowa").
+        assert_eq!(core.handle("phone", Request::CallEnd { call_id: call_id.clone() }, 116), Response::CallEnded);
+        assert!(matches!(
+            core.handle("phone", Request::CallProgress { call_id: call_id.clone() }, 117),
+            Response::Error { ref code, .. } if code == "no_call"
+        ));
+
+        // Revoked access ends the call and refuses progress ("odebrany dostęp").
+        let Response::CallStarted { call_id: c2, .. } = start(&core, "phone", 120) else { panic!("start") };
+        core.set_terminal_access("phone", false).unwrap();
+        assert!(matches!(
+            core.handle("phone", Request::CallProgress { call_id: c2 }, 121),
+            Response::Error { ref code, .. } if code == "forbidden"
+        ));
+    }
+
+    #[test]
+    fn call_progress_wire_compatibility_old_and_new() {
+        // New Desk -> old app: extra `can` field is harmless to an older client schema.
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct OldAppCallStarted {
+            #[serde(rename = "type")]
+            kind: String,
+            call_id: String,
+            project: Option<String>,
+            greeting: Option<String>,
+        }
+        let wire = serde_json::to_string(&Response::CallStarted {
+            call_id: "c1".into(),
+            project: None,
+            greeting: Some("Cześć".into()),
+            can: vec!["progress".into()],
+        })
+        .unwrap();
+        let old_app: OldAppCallStarted = serde_json::from_str(&wire).unwrap();
+        assert_eq!((old_app.kind.as_str(), old_app.call_id.as_str(), old_app.project, old_app.greeting.as_deref()), ("callStarted", "c1", None, Some("Cześć")));
+
+        // Old Desk -> new app: missing `can` deserializes as empty vec.
+        let from_old_desk: Response = serde_json::from_str(r#"{"type":"callStarted","callId":"c0","project":null,"greeting":null}"#).unwrap();
+        assert_eq!(
+            from_old_desk,
+            Response::CallStarted { call_id: "c0".into(), project: None, greeting: None, can: vec![] }
+        );
+
+        // CallProgress wire round-trip.
+        let req: Request = serde_json::from_str(r#"{"type":"callProgress","callId":"c1"}"#).unwrap();
+        assert_eq!(req, Request::CallProgress { call_id: "c1".into() });
+        assert_eq!(
+            serde_json::to_value(Response::CallProgress { call_id: "c1".into(), activity: Some("Czytam".into()), text: None }).unwrap(),
+            serde_json::json!({"type":"callProgress","callId":"c1","activity":"Czytam"})
+        );
+    }
+
+    #[test]
+    fn describe_tool_activity_stays_safe_and_concise() {
+        let read = describe_tool_activity("Read", r#"{"file_path":"/secret/project/src/cart.ts"}"#);
+        assert!(read.contains("cart.ts") && !read.contains("/secret/"), "{read}");
+        let secret_bash = describe_tool_activity("Bash", r#"{"command":"curl -H 'Authorization: Bearer SUPERSECRET' https://example.test"}"#);
+        assert!(!secret_bash.contains("SUPERSECRET") && !secret_bash.contains("example.test"), "{secret_bash}");
+        let test_bash = describe_tool_activity("Bash", r#"{"command":"pnpm test"}"#);
+        assert!(test_bash.to_lowercase().contains("test"), "{test_bash}");
+    }
+
+    #[test]
+    fn rest_caps_before_scheduled_call_and_reports_ringing_state() {
+        struct WakeBridge {
+            idle: AtomicBool,
+            wake: Mutex<Option<u32>>,
+            pending: PendingCalls,
+        }
+        impl Bridge for WakeBridge {
+            fn sessions(&self) -> Vec<RemoteSession> { vec![] }
+            fn read_lines(&self, _: &str, _: u32) -> Result<String, String> { Ok(String::new()) }
+            fn send_text(&self, _: &str, _: &str) -> Result<(), String> { Ok(()) }
+            fn permissions(&self) -> Vec<PermissionRequest> { vec![] }
+            fn answer_permission(&self, _: &str, _: bool) -> Result<(), String> { Ok(()) }
+            fn idle(&self) -> bool { self.idle.load(Ordering::SeqCst) && self.pending.list(now()).is_empty() }
+            fn next_wake_secs(&self) -> Option<u32> { *self.wake.lock().unwrap() }
+            fn pending_calls(&self) -> Vec<PendingCall> { self.pending.list(now()) }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = Arc::new(WakeBridge {
+            idle: AtomicBool::new(true),
+            wake: Mutex::new(None),
+            pending: PendingCalls::default(),
+        });
+        let core = Core::new(DeviceStore::load(&dir.path().join("devices.json")), bridge.clone(), Box::new(|_| {}));
+        paired_phone(&core, true);
+        let t = now() + QUIET_SECS + 10;
+        let ask = |at: u64| {
+            let Response::Done { data } = core.handle(
+                "phone",
+                Request::Notices { ack: vec![], allowed: true, wait: 0, language: Some("pl".into()), ring_cap: true, ring_blocked: false },
+                at,
+            ) else { panic!("notices") };
+            data
+        };
+
+        // Far away scheduled call: full rest (600 s).
+        *bridge.wake.lock().unwrap() = Some(3600);
+        let d = ask(t);
+        assert_eq!(d["rest"], PHONE_REST_SECS);
+        assert_eq!(d["ringing"], false);
+
+        // Scheduled call in 240 s: rest shortened to 150 s (wakes 90 s early).
+        *bridge.wake.lock().unwrap() = Some(240);
+        assert_eq!(ask(t)["rest"], 150);
+
+        // Scheduled call in 100 s: too close (< 60 s after lead), do not rest.
+        *bridge.wake.lock().unwrap() = Some(100);
+        assert!(ask(t).get("rest").is_none());
+
+        // Active pending ring: never rest and report `ringing: true`.
+        *bridge.wake.lock().unwrap() = None;
+        bridge.pending.push(PendingCall {
+            id: "ring-1".into(), agent: "claude".into(), title: "Bot dzwoni".into(),
+            reason: "Wynik".into(), project: None, initial_prompt: None, ts: now(),
+        });
+        let r = ask(t);
+        assert!(r.get("rest").is_none());
+        assert_eq!(r["ringing"], true);
+
+        // Polling `PendingCalls` records only OldApp until a newer phone confirms with `CallRinging`.
+        assert_eq!(core.push.call_reach("ring-1"), None);
+        assert!(matches!(core.handle("phone", Request::PendingCalls, t), Response::PendingCalls { calls } if calls.len() == 1));
+        assert_eq!(core.push.call_reach("ring-1"), Some(crate::remote_delivery::CallReach::OldApp));
+        assert!(core.push.was_call_reached("ring-1"));
+
+        // New phone confirms active ringing -> upgraded to Confirmed.
+        assert!(matches!(
+            core.handle("phone", Request::CallRinging { call_id: "ring-1".into(), blocked: false }, t),
+            Response::Done { .. }
+        ));
+        assert_eq!(core.push.call_reach("ring-1"), Some(crate::remote_delivery::CallReach::Confirmed));
+
+        // Backward compatibility: older Android app omits `ringCap` / `ringBlocked` in `Notices` JSON.
+        let legacy: Request = serde_json::from_value(serde_json::json!({
+            "type": "notices", "ack": [], "allowed": true, "wait": 0, "language": "pl"
+        })).unwrap();
+        assert_eq!(
+            legacy,
+            Request::Notices { ack: vec![], allowed: true, wait: 0, language: Some("pl".into()), ring_cap: false, ring_blocked: false }
+        );
     }
 }

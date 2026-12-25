@@ -115,10 +115,8 @@ const PHONE_BLOCKED: &str =
     "Sparuj telefon i włącz przy nim „Terminal na telefonie” w „Zdalnie i telefon”.";
 
 fn ready(app: &AppHandle) -> bool {
-    app.state::<crate::remote::RemoteState>()
-        .devices()
-        .iter()
-        .any(|d| d.device.terminal_access)
+    let remote = app.state::<crate::remote::RemoteState>();
+    remote.is_running() && remote.devices().iter().any(|d| d.device.terminal_access)
 }
 #[tauri::command]
 pub fn agent_calls_status(app: AppHandle) -> Result<Status, String> {
@@ -141,6 +139,39 @@ pub fn agent_calls_status(app: AppHandle) -> Result<Status, String> {
         phone_ready: ready(&app),
     })
 }
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TestCallResult {
+    pub status: &'static str,
+    pub confirmed: bool,
+    pub message: String,
+}
+
+fn describe_phone_test_reach(reach: Option<crate::remote_delivery::CallReach>) -> Result<TestCallResult, String> {
+    use crate::remote_delivery::CallReach;
+    match reach {
+        Some(CallReach::Confirmed) => Ok(TestCallResult {
+            status: "confirmed",
+            confirmed: true,
+            message: "Telefon potwierdził dzwonek.".into(),
+        }),
+        Some(CallReach::OldApp) => Ok(TestCallResult {
+            status: "unknown_old_app",
+            confirmed: false,
+            message: "Starsza aplikacja na telefonie nie potwierdza dzwonka — Desk nie wie, czy telefon zadzwonił.".into(),
+        }),
+        Some(CallReach::Blocked) => Err(
+            "Telefon odebrał sygnał, ale system wyciszył dzwonek (sprawdź Nie przeszkadzać i uprawnienia w aplikacji na telefonie).".into(),
+        ),
+        Some(CallReach::SentUnconfirmed) => Err(
+            "Powiadomienie wysłano przez serwer (APNs/ntfy), ale telefon nie potwierdził, że dzwoni.".into(),
+        ),
+        None => Err(
+            "Telefon nie potwierdził dzwonka w ciągu 12 s. Sprawdź w aplikacji na telefonie sekcję „Czy telefon może dzwonić”.".into(),
+        ),
+    }
+}
+
 #[tauri::command]
 pub fn agent_calls_save(app: AppHandle, rules: Rules) -> Result<(), String> {
     crate::unlocked(&app.state::<crate::lock::Lock>())?;
@@ -148,10 +179,15 @@ pub fn agent_calls_save(app: AppHandle, rules: Rules) -> Result<(), String> {
     let calls = app.state::<Calls>();
     let mut e = calls.store.engine.lock().unwrap();
     let old = e.rules.clone();
+    let targets_phone = matches!(rules.destination, Destination::Phone | Destination::Both);
     e.rules = rules;
     if let Err(err) = calls.store.save(&e) {
         e.rules = old;
         return Err(err);
+    }
+    drop(e);
+    if targets_phone && let Some(remote) = app.try_state::<crate::remote::RemoteState>() {
+        let _ = remote.push().enable_calls();
     }
     Ok(())
 }
@@ -173,9 +209,14 @@ impl PhonePush for IrohPhonePush<'_> {
                 initial_prompt: None,
                 ts: r.at,
             });
-        // At integration the same function also queues:
-        // RemoteState::push().send(&r.id, EventKind::Call, r.at).
-        // The adapter must keep pairing + explicit device opt-in; its payload is generic.
+        // Wake push delivery immediately (on a background thread, since `dispatch` holds the engine lock).
+        let app = self.0.clone();
+        std::thread::spawn(move || {
+            if let Some(remote) = app.try_state::<crate::remote::RemoteState>() {
+                let _ = remote.push().enable_calls();
+                let _ = remote.poll_push(&crate::remote_delivery::HttpSender);
+            }
+        });
         Ok(())
     }
 }
@@ -222,23 +263,42 @@ fn dispatch(app: &AppHandle, r: &Ring) -> Result<(), String> {
     )
 }
 #[tauri::command]
-pub fn agent_calls_test(app: AppHandle, slug: String) -> Result<(), String> {
-    crate::unlocked(&app.state::<crate::lock::Lock>())?;
-    let session = sessions(&app)
-        .into_iter()
-        .find(|s| s.slug == slug)
-        .ok_or("Wybierz działającą sesję agenta.")?;
-    let calls = app.state::<Calls>();
-    let mut e = calls.store.engine.lock().unwrap();
-    if matches!(e.rules.destination, Destination::Phone | Destination::Both) && !ready(&app) {
-        return Err(PHONE_BLOCKED.into());
-    }
-    let ring = e
-        .observe(&session, Event::Test, crate::remote::now(), minute())
-        .ok_or("Trwa inne połączenie albo cisza.")?;
-    calls.store.save(&e)?;
-    drop(e);
-    dispatch(&app, &ring)
+pub async fn agent_calls_test(app: AppHandle, slug: String) -> Result<TestCallResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::unlocked(&app.state::<crate::lock::Lock>())?;
+        let session = sessions(&app)
+            .into_iter()
+            .find(|s| s.slug == slug)
+            .ok_or("Wybierz działającą sesję agenta.")?;
+        let calls = app.state::<Calls>();
+        let mut e = calls.store.engine.lock().unwrap();
+        let targets_phone = matches!(e.rules.destination, Destination::Phone | Destination::Both);
+        if targets_phone && !ready(&app) {
+            return Err(PHONE_BLOCKED.into());
+        }
+        let ring = e
+            .observe(&session, Event::Test, crate::remote::now(), minute())
+            .ok_or("Trwa inne połączenie albo cisza.")?;
+        calls.store.save(&e)?;
+        drop(e);
+        if targets_phone && let Some(remote) = app.try_state::<crate::remote::RemoteState>() {
+            let _ = remote.push().enable_calls();
+        }
+        dispatch(&app, &ring)?;
+        if !targets_phone {
+            return Ok(TestCallResult {
+                status: "mac_only",
+                confirmed: true,
+                message: "Dzwoni na Macu.".into(),
+            });
+        }
+        let reach = app
+            .try_state::<crate::remote::RemoteState>()
+            .and_then(|r| r.push().wait_call_reach(&ring.id, Duration::from_secs(12), Duration::from_millis(2500)));
+        describe_phone_test_reach(reach)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 #[tauri::command]
 pub fn agent_call_finish(app: AppHandle, id: String, status: String) -> Result<(), String> {
@@ -257,6 +317,9 @@ pub fn finish(app: &AppHandle, id: &str, status: &str) -> Result<(), String> {
     calls.store.save(&e)?;
     app.state::<crate::remote::PendingCalls>()
         .take(id, crate::remote::now());
+    if let Some(remote) = app.try_state::<crate::remote::RemoteState>() {
+        remote.push().wake();
+    }
     let _ = app.emit("call://remote-handled", id);
     Ok(())
 }
@@ -351,6 +414,51 @@ pub async fn agent_call_say(app: AppHandle, id: String, text: String) -> Result<
         .await
         .map_err(|e| e.to_string())?
 }
+pub fn progress(app: &AppHandle, id: &str) -> Result<crate::remote::CallProgress, String> {
+    let waiter = app
+        .state::<Calls>()
+        .active
+        .lock()
+        .unwrap()
+        .get(id)
+        .map(|a| a.waiter.clone())
+        .ok_or("Połączenie zakończone.")?;
+    Ok(waiter.progress())
+}
+
+/// Seconds until the earliest expected agent call (a snoozed ring or a session waiting for approval).
+pub fn next_wake_secs(app: &AppHandle, now: u64) -> Option<u32> {
+    let calls = app.try_state::<Calls>()?;
+    let (mut soonest, approval_on, delay_secs, agents, phone_dest) = {
+        let e = calls.store.engine.lock().unwrap();
+        let phone_dest = matches!(e.rules.destination, Destination::Phone | Destination::Both);
+        (
+            e.next_wake_secs(now),
+            e.rules.approval,
+            u64::from(e.rules.approval_minutes) * 60,
+            e.rules.agents.clone(),
+            phone_dest,
+        )
+    };
+    if !phone_dest {
+        return None;
+    }
+    if approval_on {
+        let dir = app.state::<crate::App>().hooks.state_dir.clone();
+        for s in sessions(app) {
+            if !agents.contains(&s.agent) {
+                continue;
+            }
+            if let Some(st) = crate::mirror::read_hook_state(&dir, &s.slug).filter(|st| st.is_permission()) {
+                let due = st.ts.saturating_add(delay_secs);
+                let left = u32::try_from(due.saturating_sub(now)).unwrap_or(u32::MAX);
+                soonest = Some(soonest.map_or(left, |cur| cur.min(left)));
+            }
+        }
+    }
+    soonest
+}
+
 pub fn say(app: &AppHandle, id: &str, text: &str) -> Result<String, String> {
     crate::unlocked(&app.state::<crate::lock::Lock>())?;
     let a = app
@@ -539,6 +647,7 @@ fn follow_terminal_reply(
         }
         if a.target.agent.check_input(&frame, None).is_err() {
             idle_since = Instant::now();
+            a.waiter.set_activity(Some(crate::remote::working_session_activity()));
         }
         previous = reply;
         pause(started);
@@ -612,7 +721,17 @@ fn follow_claude_reply(
                                 a.waiter.push(&text);
                                 result.push_str(&text);
                             }
-                            crate::chat::ChatEvent::ToolCall { .. } => result.clear(),
+                            crate::chat::ChatEvent::ThinkingDelta { .. } => {
+                                a.waiter.set_activity(Some(crate::remote::thinking_activity()));
+                            }
+                            crate::chat::ChatEvent::ToolCall { name, input, .. } => {
+                                result.clear();
+                                a.waiter.separate_text();
+                                a.waiter.set_activity(Some(crate::remote::describe_tool_activity(&name, &input)));
+                            }
+                            crate::chat::ChatEvent::ToolResult { .. } => {
+                                a.waiter.set_activity(Some(crate::remote::thinking_activity()));
+                            }
                             crate::chat::ChatEvent::TurnEnd { interrupted, .. } => {
                                 if !a.is_left(turn) {
                                     a.waiter.finish(interrupted);
@@ -656,6 +775,37 @@ fn follow_claude_reply(
         "Agent nie odpowiedział w ciągu dwóch minut. Sesja nadal działa.".into(),
     );
 }
+fn notify_missed(app: &AppHandle, ring: &Ring) {
+    let to_phone = matches!(ring.destination, Destination::Phone | Destination::Both);
+    let name = ring.name();
+    crate::owner_events::missed_call(
+        app,
+        &ring.id,
+        &ring.session.slug,
+        &ring.session.agent,
+        name,
+        name,
+        ring.reason.missed_pl(),
+        ring.reason.missed_en(),
+        false,
+        to_phone,
+    );
+}
+
+fn dispatch_or_record_undelivered(app: &AppHandle, ring: &Ring) {
+    if dispatch(app, ring).is_err() && ring.destination == Destination::Phone {
+        let calls = app.state::<Calls>();
+        let mut e = calls.store.engine.lock().unwrap();
+        // Only if still `ringing` (a `CallTarget::pin` failure already marked it `ended`).
+        let still_ringing = e.history.iter().any(|r| r.id == ring.id && r.status == "ringing");
+        if still_ringing && e.mark_undelivered(&ring.id) {
+            let _ = calls.store.save(&e);
+            drop(e);
+            notify_missed(app, ring);
+        }
+    }
+}
+
 pub fn end(app: &AppHandle, id: &str) {
     let active = {
         let calls = app.state::<Calls>();
@@ -699,13 +849,21 @@ pub fn hook_event(app: &AppHandle, path: &std::path::Path) {
     drop(e);
     if saved {
         if let Some(r) = r {
-            let _ = dispatch(app, &r);
+            dispatch_or_record_undelivered(app, &r);
         }
     }
 }
 pub fn setup(app: &AppHandle, support: &std::path::Path) {
     let store = Store::new(support.join("agent-calls.json"));
-    store.engine.lock().unwrap().silence = crate::evening::silence(app);
+    let enable_phone_calls = {
+        let mut e = store.engine.lock().unwrap();
+        e.silence = crate::evening::silence(app);
+        matches!(e.rules.destination, Destination::Phone | Destination::Both)
+            && (e.rules.approval || e.rules.tests || e.rules.deploy || e.rules.limit)
+    };
+    if enable_phone_calls && let Some(remote) = app.try_state::<crate::remote::RemoteState>() {
+        let _ = remote.push().enable_calls();
+    }
     app.manage(Calls {
         store,
         active: Mutex::new(BTreeMap::new()),
@@ -750,25 +908,37 @@ pub fn setup(app: &AppHandle, support: &std::path::Path) {
                     }
                 }
             }
-            let expired: Vec<_> = e
+            let expired: Vec<Ring> = e
                 .history
                 .iter()
                 .filter(|r| {
                     r.status == "missed"
                         && before.iter().any(|b| b.id == r.id && b.status == "ringing")
                 })
-                .map(|r| r.id.clone())
+                .cloned()
                 .collect();
+            let remote = handle.try_state::<crate::remote::RemoteState>();
+            for ring in &expired {
+                if ring.destination == Destination::Phone
+                    && remote.as_ref().is_none_or(|r| !r.push().was_call_reached(&ring.id))
+                {
+                    e.mark_undelivered(&ring.id);
+                }
+            }
             if e.history != before || e.seen != seen_before {
                 let _ = calls.store.save(&e);
             }
             drop(e);
-            for id in expired {
-                handle.state::<crate::remote::PendingCalls>().take(&id, now);
-                let _ = handle.emit("call://remote-handled", id);
+            for ring in expired {
+                handle.state::<crate::remote::PendingCalls>().take(&ring.id, now);
+                if let Some(r) = handle.try_state::<crate::remote::RemoteState>() {
+                    r.push().wake();
+                }
+                let _ = handle.emit("call://remote-handled", &ring.id);
+                notify_missed(&handle, &ring);
             }
             for r in rings {
-                let _ = dispatch(&handle, &r);
+                dispatch_or_record_undelivered(&handle, &r);
             }
         }
     });
@@ -787,5 +957,22 @@ mod tests {
             Err("Sesja zakończona".into())
         );
         assert!(!waiter.running());
+    }
+
+    #[test]
+    fn test_call_only_succeeds_on_confirmation_and_admits_uncertainty_for_older_app() {
+        use crate::remote_delivery::CallReach;
+        let ok = describe_phone_test_reach(Some(CallReach::Confirmed)).unwrap();
+        assert!(ok.confirmed);
+        assert_eq!(ok.status, "confirmed");
+
+        let old = describe_phone_test_reach(Some(CallReach::OldApp)).unwrap();
+        assert!(!old.confirmed);
+        assert_eq!(old.status, "unknown_old_app");
+        assert!(old.message.contains("nie wie"));
+
+        assert!(describe_phone_test_reach(Some(CallReach::Blocked)).is_err());
+        assert!(describe_phone_test_reach(Some(CallReach::SentUnconfirmed)).is_err());
+        assert!(describe_phone_test_reach(None).is_err());
     }
 }

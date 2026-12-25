@@ -10,7 +10,7 @@ import type {
   RemoteSession,
 } from '@desk2/protocol';
 import { parsePairingCode } from './pairingPayload';
-import type { DeskInfoResult, DeskTransport, PairResult, StartedCall } from './transport';
+import type { CallProgress, DeskInfoResult, DeskTransport, PairResult, StartedCall } from './transport';
 
 export const DESK_IROH_ALPN = 'desk/1';
 
@@ -29,6 +29,7 @@ export interface IrohNative {
   clearNotices?(): Promise<void>;
   setOpenChat?(chat: string | null): void;
   noticesStopped?(): boolean;
+  keepAliveRunning?(): boolean;
   clearStop?(): void;
 }
 
@@ -198,6 +199,11 @@ export class IrohTransport implements DeskTransport {
     return this.native.noticesStopped?.() ?? false;
   }
 
+  /** Android: whether the keep-alive background service is currently running. */
+  keepAliveRunning(): boolean | undefined {
+    return this.native.keepAliveRunning?.();
+  }
+
   /** The user has decided what happens after the stop; the next `keepAlive` counts again. */
   clearStop(): void {
     this.native.clearStop?.();
@@ -252,7 +258,7 @@ export class IrohTransport implements DeskTransport {
       incomingId: opts.incomingId ?? null,
     });
     return res.type === 'callStarted'
-      ? { callId: res.callId, project: res.project, greeting: res.greeting }
+      ? { callId: res.callId, project: res.project, greeting: res.greeting, ...(res.can?.length ? { can: res.can } : {}) }
       : this.unexpected(res);
   }
 
@@ -261,9 +267,21 @@ export class IrohTransport implements DeskTransport {
     return res.type === 'callReply' ? res.text : this.unexpected(res);
   }
 
+  async callProgress(callId: string): Promise<CallProgress> {
+    const res = await this.send({ type: 'callProgress', callId });
+    return res.type === 'callProgress'
+      ? { activity: res.activity ?? null, text: res.text ?? null }
+      : this.unexpected(res);
+  }
+
   async callEnd(callId: string): Promise<void> {
     const res = await this.send({ type: 'callEnd', callId });
     if (res.type !== 'callEnded') this.unexpected(res);
+  }
+
+  async callRinging(callId: string, blocked = false): Promise<void> {
+    const res = await this.send({ type: 'callRinging', callId, ...(blocked ? { blocked: true } : {}) });
+    if (res.type !== 'done') this.unexpected(res);
   }
 
   async pendingCalls(): Promise<RemotePendingCall[]> {

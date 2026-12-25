@@ -698,6 +698,25 @@ describe("bots", () => {
     await expect(next).rejects.toThrow("Brak sieci");
   });
 
+  it("reports live bot activity and streaming text during a bot voice call", async () => {
+    vi.mocked(invoke).mockImplementation(async (cmd) => (cmd === "bot_call_live" ? true : undefined));
+    const { bridge, backend, store } = setup();
+    const said = bridge.answer({ kind: "botCallSay", call: "bot-call-2", id: "b1", text: "Sprawdź testy", greeting: null });
+    await vi.waitFor(() => expect(backend.send).toHaveBeenCalledOnce());
+    store.handleEvent({ chatId: "bot:b1", type: "tool_call", id: "t1", name: "Read", input: '{"file_path":"/p/cart.ts"}' } as never);
+    await vi.waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("bot_call_progress", { id: "bot-call-2", activity: "Czytam cart.ts", text: null }),
+    );
+    store.handleEvent({ chatId: "bot:b1", type: "tool_result", id: "t1", ok: true, output: "ok" } as never);
+    store.handleEvent({ chatId: "bot:b1", type: "text_delta", text: "Pierwsze zdanie. Drugie" } as never);
+    await vi.waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("bot_call_progress", { id: "bot-call-2", activity: null, text: "Pierwsze zdanie. Drugie" }),
+    );
+    store.handleEvent({ chatId: "bot:b1", type: "text_delta", text: " gotowe." } as never);
+    store.handleEvent({ chatId: "bot:b1", type: "turn_end", sessionId: "x", interrupted: false } as never);
+    expect(await said).toEqual({ text: "Pierwsze zdanie. Drugie gotowe." });
+  });
+
   it("gives a bot nothing from a call that is over", async () => {
     vi.mocked(invoke).mockResolvedValue(false);
     const { bridge, backend } = setup();

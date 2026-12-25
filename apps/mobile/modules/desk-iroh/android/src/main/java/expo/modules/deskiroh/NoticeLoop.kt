@@ -20,12 +20,16 @@ internal fun settledGroups(waiting: Int, finished: Int, arrived: List<Notice>): 
 
 /** What Desk has said during "Done for today" is old news once that is over. */
 internal const val ALARM = "desk-alarm"
+/** An incoming call notification; dismissed as soon as the desktop stops ringing. */
+internal const val CALL = "desk-call"
+/** A missed-call notification; stays until read and opens the conversation that called. */
+internal const val MISSED_CALL = "desk-missed-call"
 
 /** `QUIET`: nothing works on the computer, so the phone has hung up and looks again later. */
 internal enum class LinkState { ON, OFF, OLD_DESK, AWAY, QUIET }
 
-/** What Desk says to one question. `rest`: seconds in which nothing is to be expected, 0 from an older Desk. `silent`: "Done for today" is on, or an older Desk does not say. */
-internal class Answer(val on: Boolean, val notices: List<Notice>, val waiting: Int?, val finished: Int?, val rest: Int = 0, val call: Boolean = false, val silent: Boolean = true) {
+/** What Desk says to one question. `rest`: seconds in which nothing is to be expected, 0 from an older Desk. `silent`: "Done for today" is on, or an older Desk does not say. `ringing`: a call is still ringing on Desk, or an older Desk does not say. */
+internal class Answer(val on: Boolean, val notices: List<Notice>, val waiting: Int?, val finished: Int?, val rest: Int = 0, val call: Boolean = false, val silent: Boolean = true, val ringing: Boolean = true) {
   companion object {
     fun from(data: JSONObject): Answer {
       val list = data.getJSONArray("notices")
@@ -34,7 +38,7 @@ internal class Answer(val on: Boolean, val notices: List<Notice>, val waiting: I
       return Answer(
         data.optBoolean("on", true), List(list.length()) { i -> Notice.from(list.getJSONObject(i)) },
         open?.getInt("waiting"), open?.getInt("finished"), data.optInt("rest"), data.optBoolean("call"),
-        data.optBoolean("silent", true)
+        data.optBoolean("silent", true), data.optBoolean("ringing", true)
       )
     }
   }
@@ -80,6 +84,8 @@ internal class NoticeLoop(val settings: LinkSettings, private val host: Host, pr
   interface Host {
     /** Notifications are allowed in the phone's settings. */
     fun canShow(): Boolean
+    /** True when system settings (e.g. DND without channel bypass or muted call channel) silence call rings. */
+    fun isRingBlocked(): Boolean = false
     /** False when the phone did not show it, so Desk must not hear that it did. */
     fun show(notice: Notice): Boolean
     /** Takes the notice of this group away, when there is one. */
@@ -108,7 +114,7 @@ internal class NoticeLoop(val settings: LinkSettings, private val host: Host, pr
     /** Hangs up until the next question. False while the app has a request on its way. */
     fun sleep(pointer: Long): Boolean
     /** Without `wait` the answer comes at once: the first one tells that the connection works. */
-    fun ask(pointer: Long, ack: List<String>, allowed: Boolean, wait: Boolean, english: Boolean): Answer
+    fun ask(pointer: Long, ack: List<String>, allowed: Boolean, wait: Boolean, english: Boolean, ringBlocked: Boolean = false): Answer
   }
   internal class Refused(val code: String) : Exception(code)
 
@@ -192,7 +198,7 @@ internal class NoticeLoop(val settings: LinkSettings, private val host: Host, pr
             if (!call && host.clock() >= awakeTill) host.stayAwake(this, SEND_MS)
           }
           askedAt = host.clock()
-          val data = desk.ask(pointer, ack, allowed, waits, settings.english)
+          val data = desk.ask(pointer, ack, allowed, waits, settings.english, host.isRingBlocked())
           host.stayAwake(this, WORK_MS)
           if (stopped) return
           failures = 0
@@ -206,6 +212,7 @@ internal class NoticeLoop(val settings: LinkSettings, private val host: Host, pr
           host.state(this, if (!allowed || !data.on) LinkState.OFF else if (quiet) LinkState.QUIET else LinkState.ON)
           if (data.waiting != null && data.finished != null) settledGroups(data.waiting, data.finished, data.notices).forEach(host::hide)
           if (!data.silent) host.hide(ALARM)
+          if (!data.ringing && data.notices.none { it.kind == CALL }) host.hide(CALL)
           ack = data.notices.filter { showOnce(it, host) }.map { it.id }
           if (quiet) {
             rest(data.rest.coerceIn(60, 1_800) * 1_000L, false)
@@ -294,9 +301,15 @@ internal object NativeDesk : NoticeLoop.Desk {
   override fun release(pointer: Long) = DeskClients.shared.release(pointer)
   override fun isCurrent(pointer: Long): Boolean = DeskClients.shared.isCurrent(pointer)
   override fun sleep(pointer: Long): Boolean = NativeBridge.sleep(pointer)
-  override fun ask(pointer: Long, ack: List<String>, allowed: Boolean, wait: Boolean, english: Boolean): Answer {
-    val question = JSONObject().put("type", "notices").put("ack", JSONArray(ack)).put("allowed", allowed)
-      .put("wait", if (wait) 25 else 0).put("language", if (english) "en" else "pl")
+  override fun ask(pointer: Long, ack: List<String>, allowed: Boolean, wait: Boolean, english: Boolean, ringBlocked: Boolean): Answer {
+    val question = JSONObject()
+      .put("type", "notices")
+      .put("ack", JSONArray(ack))
+      .put("allowed", allowed)
+      .put("wait", if (wait) 25 else 0)
+      .put("language", if (english) "en" else "pl")
+      .put("ringCap", true)
+      .put("ringBlocked", ringBlocked)
     val answer = JSONObject(NativeBridge.request(pointer, question.toString().toByteArray(Charsets.UTF_8)).toString(Charsets.UTF_8))
     if (answer.getString("type") == "error") throw NoticeLoop.Refused(answer.optString("code"))
     return Answer.from(answer.getJSONObject("data"))

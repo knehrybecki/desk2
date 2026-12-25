@@ -119,6 +119,35 @@ describe('IrohTransport', () => {
     ]);
   });
 
+  it('supports callStarted.can + callProgress and stays compatible with older Desk and older app payloads', async () => {
+    const { native, calls } = fakeNative((req) => {
+      switch (req.type) {
+        case 'callStart':
+          return { type: 'callStarted', callId: 'call-2', project: null, greeting: null, can: ['progress'] };
+        case 'callProgress':
+          return { type: 'callProgress', callId: req.callId, activity: 'Czytam app.ts', text: 'Pierwsze zdanie. ' };
+        default:
+          return { type: 'callEnded' };
+      }
+    });
+    const t = new IrohTransport(native, SECRET, host);
+    const started = await t.callStart();
+    expect(started).toEqual({ callId: 'call-2', project: null, greeting: null, can: ['progress'] });
+    expect(await t.callProgress('call-2')).toEqual({ activity: 'Czytam app.ts', text: 'Pierwsze zdanie. ' });
+    expect(calls.requests).toEqual([
+      { type: 'callStart', project: null, incomingId: null },
+      { type: 'callProgress', callId: 'call-2' },
+    ]);
+
+    // Older Desk omits `can`: new app sees no `can` field and falls back cleanly.
+    const older = new IrohTransport(
+      fakeNative(() => ({ type: 'callStarted', callId: 'call-old', project: null, greeting: 'Cześć' })).native,
+      SECRET,
+      host
+    );
+    expect(await older.callStart()).toEqual({ callId: 'call-old', project: null, greeting: 'Cześć' });
+  });
+
   it('surfaces the desktop call errors with their codes', async () => {
     const { native } = fakeNative(() => ({ type: 'error', code: 'no_call', message: 'no such call' }));
     const t = new IrohTransport(native, SECRET, host);

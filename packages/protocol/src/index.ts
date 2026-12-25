@@ -1890,8 +1890,12 @@ export type RemoteRequest =
   /** Voice call as text. `project` must be a known project (else home, Read). `incomingId` answers a ring from `pendingCalls`. */
   | { type: "callStart"; project?: string | null; incomingId?: string | null }
   | { type: "callSay"; callId: string; text: string }
+  /** Live progress (what the agent is doing and partial reply text) during an active turn. */
+  | { type: "callProgress"; callId: string }
   /** Hangs up; for a still-ringing call id, declines it. */
   | { type: "callEnd"; callId: string }
+  /** Phone confirms that an incoming call is actively ringing (or reports that system settings silenced it). */
+  | { type: "callRinging"; callId: string; blocked?: boolean }
   | { type: "pendingCalls" }
   | { type: "pushSubscription" }
   /**
@@ -1900,7 +1904,7 @@ export type RemoteRequest =
    */
   | { type: "pushToken"; token: string | null; language: "pl" | "en"; key?: string | null }
   /** Sent by the Android service, not by JavaScript. `done` answers with `{ notices: { id, kind, text }[], on }`. */
-  | { type: "notices"; ack: string[]; allowed: boolean; wait: number; language: "pl" | "en" };
+  | { type: "notices"; ack: string[]; allowed: boolean; wait: number; language: "pl" | "en"; ringCap?: boolean; ringBlocked?: boolean };
 
 export type RemoteResponse =
   | { type: "paired" }
@@ -1913,8 +1917,9 @@ export type RemoteResponse =
   | { type: "permissions"; requests: RemotePermissionRequest[] }
   | { type: "botReplies"; replies: RemoteBotReply[] }
   | { type: "answered" }
-  | { type: "callStarted"; callId: string; project: string | null; greeting: string | null }
+  | { type: "callStarted"; callId: string; project: string | null; greeting: string | null; can?: string[] }
   | { type: "callReply"; callId: string; text: string }
+  | { type: "callProgress"; callId: string; activity?: string | null; text?: string | null }
   | { type: "callEnded" }
   | { type: "pendingCalls"; calls: RemotePendingCall[] }
   | { type: "error"; code: string; message: string };

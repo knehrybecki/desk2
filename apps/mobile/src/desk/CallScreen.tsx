@@ -351,8 +351,7 @@ function Ended({ w, call, computer, onCopy, onClose, onSettings }: Props) {
 function StatusStrip({ w, call, connecting, silent }: Pick<Props, 'w' | 'call' | 'silent'> & { connecting: boolean }) {
   const { t } = useI18n();
   const { large, tight } = useScale();
-  const { phase, muted, heard, cut, working, error, sec, since } = call.state;
-  const activity = (call.state as { activity?: string | null }).activity ?? null;
+  const { phase, muted, heard, cut, working, activity, error, sec, since } = call.state;
   const elapsed = lasted((sec - since) * 1000, w);
   const thinkingHint = activity
     ? `${activity}, ${elapsed}`
@@ -496,7 +495,11 @@ export function CallScreen(props: Props) {
           {typing ? (
             <>
               <Txt size="sm" muted accessibilityLiveRegion="polite" style={{ paddingHorizontal: 10 }}>
-                {busy && !connecting ? formatString(t.callBusy, { time: lasted((state.sec - state.since) * 1000, w) }) : t.callTypingHint}
+                {busy && !connecting
+                  ? (state.activity
+                      ? `${state.activity}, ${lasted((state.sec - state.since) * 1000, w)}`
+                      : formatString(t.callBusy, { time: lasted((state.sec - state.since) * 1000, w) }))
+                  : t.callTypingHint}
               </Txt>
               <View style={s.dockWrap}>
                 <DockAura mode="type" />

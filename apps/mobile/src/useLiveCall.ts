@@ -3,6 +3,7 @@ import { Platform, Settings } from 'react-native';
 import {
   callReducer,
   callsBack,
+  extractSpokenChunks,
   initialCallState,
   isFatalCallError,
   isNotAdmitted,
@@ -125,9 +126,78 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
   /** The desktop this call was dialed on; every later step of the call goes to it, never to a newer pairing. */
   const callTransport = useRef<DeskTransport | null>(null);
   const seenRings = useRef<Set<string>>(new Set());
+  /** Per-turn streaming TTS state: lets first sentences start speaking while `callSay` still runs. */
+  const stream = useRef({
+    gen: 0,
+    active: false,
+    queue: [] as string[],
+    spokenCount: 0,
+    speakingChunk: false,
+    activitySpeaking: false,
+    lastActivity: null as string | null,
+    lastActivityAt: 0,
+    cut: false,
+    done: false,
+  });
+
+  const resetStream = useCallback((gen = stream.current.gen) => {
+    stream.current = {
+      gen,
+      active: false,
+      queue: [],
+      spokenCount: 0,
+      speakingChunk: false,
+      activitySpeaking: false,
+      lastActivity: null,
+      lastActivityAt: 0,
+      cut: false,
+      done: false,
+    };
+  }, []);
+
+  const pumpStream = useCallback((gen: number) => {
+    const st = stream.current;
+    if (st.gen !== gen || st.cut || !voice || stateRef.current.typing) return;
+    if (st.speakingChunk) return;
+    const next = st.queue.shift();
+    if (next !== undefined) {
+      if (st.activitySpeaking) {
+        st.activitySpeaking = false;
+        voice.stopSpeaking();
+      }
+      st.speakingChunk = true;
+      voice.speak([next], () => {
+        if (stream.current.gen !== gen) return;
+        stream.current.speakingChunk = false;
+        pumpStream(gen);
+      }, live.current.lang);
+      return;
+    }
+    if (st.done && st.active) {
+      st.active = false;
+      send({ type: 'spoken' });
+    }
+  }, [send, voice]);
+
+  const speakActivity = useCallback((gen: number, activity: string) => {
+    const st = stream.current;
+    if (st.gen !== gen || st.cut || st.active || st.spokenCount > 0 || !voice || stateRef.current.typing || stateRef.current.working) return;
+    const now = Date.now();
+    if (st.lastActivity === activity) return;
+    if (st.lastActivityAt > 0 && now - st.lastActivityAt < 4000) return;
+    st.lastActivity = activity;
+    st.lastActivityAt = now;
+    if (st.activitySpeaking) voice.stopSpeaking();
+    st.activitySpeaking = true;
+    voice.speak([activity], () => {
+      if (stream.current.gen === gen) stream.current.activitySpeaking = false;
+    }, live.current.lang);
+  }, [voice]);
+
   const runTurn = useCallback(
     async (callId: string, text: string) => {
       const gen = ++turnGen.current;
+      resetStream(gen);
       const peer = callTransport.current;
       const current = () => turnGen.current === gen && stateRef.current.callId === callId && callTransport.current === peer;
       if (!peer) return;
@@ -140,6 +210,50 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
           send({ type: 'reply', text: said });
           return;
         }
+      }
+      const canProgress = stateRef.current.can.includes('progress') && typeof peer.callProgress === 'function';
+      let pollAlive = canProgress;
+      let pollTimer: ReturnType<typeof setTimeout> | undefined;
+      const stopPoll = () => {
+        pollAlive = false;
+        if (pollTimer) clearTimeout(pollTimer);
+        pollTimer = undefined;
+      };
+      const pollProgress = async () => {
+        if (!pollAlive || !current()) return;
+        try {
+          const p = await peer.callProgress!(callId);
+          if (!pollAlive || !current()) return;
+          const partial = p.text ?? '';
+          const ready = partial ? extractSpokenChunks(partial, false) : [];
+          const st = stream.current;
+          const canSpeak = !!voice && !stateRef.current.typing && !st.cut;
+          let startedSpeaking = false;
+          if (ready.length > st.spokenCount && canSpeak) {
+            st.queue.push(...ready.slice(st.spokenCount));
+            st.spokenCount = ready.length;
+            st.active = true;
+            startedSpeaking = true;
+          }
+          send({ type: 'progress', activity: p.activity, text: p.text, speaking: startedSpeaking || st.active });
+          if (startedSpeaking) {
+            pumpStream(gen);
+          } else if (p.activity && !st.active && st.spokenCount === 0) {
+            speakActivity(gen, p.activity);
+          }
+        } catch (e) {
+          // Older Desk or unsupported progress: stop polling without disturbing the turn.
+          if (e instanceof DeskRemoteError && (e.code === 'bad_request' || e.code === 'no_call')) {
+            stopPoll();
+            return;
+          }
+        }
+        if (pollAlive && current()) {
+          pollTimer = setTimeout(() => { void pollProgress(); }, 600);
+        }
+      };
+      if (pollAlive) {
+        pollTimer = setTimeout(() => { void pollProgress(); }, 600);
       }
       let say = text;
       try {
@@ -158,14 +272,37 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
             say = ''; // the turn is still running: keep waiting for it
           }
         }
-        if (current()) send({ type: 'reply', text: reply });
-      } catch (e) {
+        stopPoll();
         if (!current()) return;
+        const st = stream.current;
+        st.done = true;
+        if (st.activitySpeaking) {
+          st.activitySpeaking = false;
+          voice?.stopSpeaking();
+        }
+        if (st.active && voice && !stateRef.current.typing && !st.cut) {
+          const all = extractSpokenChunks(reply, true);
+          if (all.length > st.spokenCount) {
+            st.queue.push(...all.slice(st.spokenCount));
+            st.spokenCount = all.length;
+          }
+          send({ type: 'reply', text: reply });
+          pumpStream(gen);
+        } else {
+          st.active = false;
+          send({ type: 'reply', text: reply });
+        }
+      } catch (e) {
+        stopPoll();
+        if (!current()) return;
+        const st = stream.current;
+        if (st.activitySpeaking || st.speakingChunk) voice?.stopSpeaking();
+        resetStream(gen);
         const again = isTurnTimeout(e) || (say === '' && isNotAdmitted(e)) ? 'collect' : isNotAdmitted(e) ? 'send' : null;
         send({ type: 'fail', message: describe(e, live.current.texts), fatal: isFatalCallError(e), again });
       }
     },
-    [send]
+    [pumpStream, resetStream, send, speakActivity, voice]
   );
 
   const submit = useCallback(
@@ -181,6 +318,11 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
 
   const bargeIn = useCallback(() => {
     if (stateRef.current.phase !== 'speaking') return;
+    stream.current.cut = true;
+    stream.current.active = false;
+    stream.current.queue = [];
+    stream.current.speakingChunk = false;
+    stream.current.activitySpeaking = false;
     voice?.stopSpeaking();
     send({ type: 'barge_in' });
   }, [send, voice]);
@@ -213,7 +355,7 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
           return;
         }
         if (ring) dismissIncomingCallNotification(ring.id).catch(() => {});
-        const next = send({ type: 'connected', callId: started.callId, greeting: started.greeting });
+        const next = send({ type: 'connected', callId: started.callId, greeting: started.greeting, can: started.can });
         if (next.callId !== started.callId) peer.callEnd(started.callId).catch(() => {});
       } catch (e) {
         if (!mine()) return;
@@ -245,11 +387,12 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
     const peer = callTransport.current ?? live.current.transport;
     turnGen.current++;
     attemptGen.current++;
+    resetStream(turnGen.current);
     voice?.stopSpeaking();
     voice?.stopListening();
     send({ type: 'end' });
     if (callId) peer.callEnd(callId).catch(() => {});
-  }, [send, voice]);
+  }, [resetStream, send, voice]);
 
   // Another desktop took over (paired again): the call with the old one ends, on the old one,
   // and nothing of it (ring, call id, pending speech) carries over.
@@ -277,6 +420,11 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
 
   const setTyping = useCallback((on: boolean) => {
     if (on) {
+      stream.current.cut = true;
+      stream.current.active = false;
+      stream.current.queue = [];
+      stream.current.speakingChunk = false;
+      stream.current.activitySpeaking = false;
       voice?.stopSpeaking();
       voice?.stopListening();
       send({ type: 'typing', on: true });
@@ -315,10 +463,12 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
 
   // Rings from the desktop: poll `pendingCalls` while no call is on; an ended one may still be on the screen.
   const phase = state.phase;
-  useEffect(()=>{
+  useEffect(() => {
     if (!real || phase !== 'ringing' || !state.ring || !appActive) return;
-    return startCallAlert();
-  },[real,phase,state.ring?.id,state.ring?.ts,appActive]);
+    const stop = startCallAlert();
+    void live.current.transport.callRinging?.(state.ring.id).catch(() => {});
+    return stop;
+  }, [real, phase, state.ring?.id, state.ring?.ts, appActive]);
   const polling = real && (phase === 'idle' || phase === 'ringing' || phase === 'ended');
   useEffect(() => {
     if (!polling) return;
@@ -353,7 +503,13 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
                 title: l.texts.ringTitle(ring),
                 body: ring.reason,
                 channelName: l.texts.ringChannel,
-              }).catch(() => {});
+              })
+                .then((shown) => {
+                  if (shown === 'full-screen' || shown === 'notification') {
+                    void l.transport.callRinging?.(ring.id).catch(() => {});
+                  }
+                })
+                .catch(() => {});
             }
           }
         } else if (cur.phase === 'ringing' && cur.ring && !rings.some((r) => r.id === cur.ring!.id)) {
@@ -381,9 +537,11 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
   }, [isLive, send]);
 
   // The agent's reply, spoken sentence by sentence; leaving the phase silences it.
+  // When streaming TTS already owns the current turn, it drives `voice.speak` chunk by chunk.
   const lastAgentLine = state.lines.filter((l) => l.who === 'a').at(-1)?.id ?? '';
   useEffect(() => {
     if (phase !== 'speaking') return;
+    if (stream.current.active) return;
     const text = stateRef.current.lines.at(-1)?.text ?? '';
     if (!voice || stateRef.current.typing) {
       send({ type: 'spoken' });

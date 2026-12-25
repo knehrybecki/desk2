@@ -96,6 +96,27 @@ impl Reason {
             Self::Done => "Zlecona praca jest skończona.",
         }
     }
+    /// Short general reason for a missed-call notification (never contains result text).
+    pub fn missed_pl(self) -> &'static str {
+        match self {
+            Self::Approval => "czeka na Twoją decyzję.",
+            Self::Tests => "testy nie przeszły trzy razy z rzędu.",
+            Self::Deploy => "wdrożenie zakończyło się pomyślnie.",
+            Self::Limit => "wykorzystano co najmniej 90% limitu konta.",
+            Self::Test => "połączenie próbne.",
+            Self::Done => "zlecona praca jest skończona.",
+        }
+    }
+    pub fn missed_en(self) -> &'static str {
+        match self {
+            Self::Approval => "waiting for your decision.",
+            Self::Tests => "tests failed three times in a row.",
+            Self::Deploy => "deployment succeeded.",
+            Self::Limit => "at least 90% of the account limit has been used.",
+            Self::Test => "test call.",
+            Self::Done => "the requested work is done.",
+        }
+    }
     /// The same, as the agent says it itself.
     fn told(self) -> &'static str {
         match self {
@@ -207,7 +228,11 @@ struct Seen {
     failures: u8,
     last_test: Option<String>,
     deploys: BTreeSet<String>,
+    /// Legacy single-window limit reset; kept for loading older files.
     limit_reset: Option<u64>,
+    /// Distinct reset timestamps already rung for (keeps 5h and 7d windows from ping-ponging).
+    #[serde(default)]
+    limit_resets: BTreeSet<u64>,
 }
 #[derive(Default)]
 pub struct Engine {
@@ -221,6 +246,15 @@ impl Engine {
     /// Nobody may ring now.
     pub fn is_quiet(&self, now: u64, minute: u16) -> bool {
         self.silence.is_on(now) || self.rules.quiet_at(minute)
+    }
+    /// Seconds until the earliest snoozed call ("later"), if any.
+    pub fn next_wake_secs(&self, now: u64) -> Option<u32> {
+        self.history
+            .iter()
+            .filter(|r| r.status == "later")
+            .filter_map(|r| r.later_at)
+            .map(|at| u32::try_from(at.saturating_sub(now)).unwrap_or(u32::MAX))
+            .min()
     }
     pub fn observe(
         &mut self,
@@ -276,11 +310,17 @@ impl Engine {
                     || !(90.0..=100.0).contains(&used)
                     || reset <= now
                     || seen.limit_reset == Some(reset)
+                    || seen.limit_resets.contains(&reset)
                     || !self.rules.limit
                 {
                     return None;
                 }
                 seen.limit_reset = Some(reset);
+                seen.limit_resets.insert(reset);
+                while seen.limit_resets.len() > 16 {
+                    let first = *seen.limit_resets.iter().next().unwrap();
+                    seen.limit_resets.remove(&first);
+                }
                 Reason::Limit
             }
             Event::Test => Reason::Test,
@@ -322,7 +362,7 @@ impl Engine {
         Some(ring)
     }
     pub fn finish(&mut self, id: &str, status: &str, now: u64) -> bool {
-        if !["answered", "declined", "later", "ended"].contains(&status) {
+        if !["answered", "declined", "later", "ended", "undelivered"].contains(&status) {
             return false;
         }
         let Some(r) = self.history.iter_mut().find(|r| r.id == id) else {
@@ -337,6 +377,19 @@ impl Engine {
         if status != "later" {
             r.target = None;
         }
+        true
+    }
+    /// Reclassifies a phone-only ring as `undelivered` when Desk can prove no phone received it.
+    pub fn mark_undelivered(&mut self, id: &str) -> bool {
+        let Some(r) = self.history.iter_mut().find(|r| r.id == id) else {
+            return false;
+        };
+        if !["ringing", "missed"].contains(&r.status.as_str()) {
+            return false;
+        }
+        r.status = "undelivered".into();
+        r.target = None;
+        r.reminder = false;
         true
     }
     pub fn tick(&mut self, now: u64, minute: u16) -> Vec<Ring> {
@@ -849,5 +902,27 @@ mod tests {
             Some(Event::TestResult { ok: false, .. })
         ));
         assert!(tool_event(&serde_json::json!({"event":"PostToolUse","payload":{"tool_response":"deploy finished"}})).is_none());
+    }
+    #[test]
+    fn five_hour_and_seven_day_limits_do_not_ping_pong_and_undelivered_is_distinct_from_missed() {
+        let mut e = engine();
+        // Reproduces two concurrent >=90% windows with distinct resets: each window rings once, never ping-ponging.
+        let r1 = e
+            .observe(&session(), Event::Limit { used: 92.0, reset: 2000 }, 100, 600)
+            .unwrap();
+        assert_eq!(r1.reason, Reason::Limit);
+        assert!(e.mark_undelivered(&r1.id));
+        assert_eq!(e.history.last().unwrap().status, "undelivered");
+
+        let r2 = e
+            .observe(&session(), Event::Limit { used: 95.0, reset: 9000 }, 200, 600)
+            .unwrap();
+        assert_eq!(r2.reason, Reason::Limit);
+        e.tick(260, 600);
+        assert_eq!(e.history.last().unwrap().status, "missed");
+
+        // Neither window may fire again after both resets were seen.
+        assert!(e.observe(&session(), Event::Limit { used: 92.0, reset: 2000 }, 300, 600).is_none());
+        assert!(e.observe(&session(), Event::Limit { used: 95.0, reset: 9000 }, 300, 600).is_none());
     }
 }

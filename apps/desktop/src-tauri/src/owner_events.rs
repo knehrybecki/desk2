@@ -416,6 +416,49 @@ pub fn bot_ended<R: Runtime>(app: &AppHandle<R>, end: BotEnd) -> bool {
     first && spread(app, entry, Everywhere { here, looks, first, desk: end.desk, mac: end.mac, phone: end.phone })
 }
 
+/// Records a missed incoming call in the owner's inbox and queues a persistent phone notification
+/// (who called + general reason, never the result text), so tapping opens the right conversation.
+#[allow(clippy::too_many_arguments)]
+pub fn missed_call<R: Runtime>(
+    app: &AppHandle<R>,
+    id: &str,
+    chat: &str,
+    agent: &str,
+    caller: &str,
+    generic_caller: &str,
+    pl: &str,
+    en: &str,
+    is_bot: bool,
+    to_phone: bool,
+) {
+    if evening::is_silent(app) {
+        return;
+    }
+    let at = remote::now();
+    let what = if is_bot { What::BotReply } else { What::Finished };
+    let mut entry = Entry::new(format!("missed-call:{id}"), chat.into(), what, at);
+    entry.name = caller.into();
+    entry.agent = agent.into();
+    entry.text = tr!(format!("Nieodebrane połączenie — {pl}"), format!("Missed call — {en}"));
+    entry.note = true;
+    inbox::add(app, entry, false);
+    if to_phone && let Some(r) = app.try_state::<remote::RemoteState>() {
+        let kind = if is_bot { EventKind::BotReply } else { EventKind::Finished };
+        let _ = r.push().missed_call(
+            &format!("missed-call:{id}"),
+            kind,
+            chat,
+            crate::remote_delivery::MissedCall {
+                caller: caller.into(),
+                generic_caller: generic_caller.into(),
+                pl: pl.into(),
+                en: en.into(),
+            },
+            at,
+        );
+    }
+}
+
 /// What a workflow, a disk, Guardian or an agent with a word for the owner says: no event of a conversation.
 pub struct Word<'a> {
     /// A conversation, `flow:<...>` (`flow_chat`), `disk:<id>` or `guardian:`.

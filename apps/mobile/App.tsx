@@ -25,6 +25,7 @@ import { ALL_RIGHTS, NEW_TALK, agentName, ago, allFiles, finished, folderName, g
 import { loadComputer, saveComputer, forgetComputer, type LastComputer } from './src/desk/memory';
 import { MockupRow, MockupScreen, MockupsScreen } from './src/desk/Mockups';
 import type { ReadPart } from './src/desk/mockupPage';
+import { CallReadinessCard } from './src/components/CallReadinessCard';
 import { MoreScreen, NotificationsScreen, RemoteAccessScreen, SettingsScreen, type MorePlace, type Notice } from './src/desk/MoreScreens';
 import { pickFile, type Pick } from './src/desk/pickFile';
 import { pathOf, pictureOf, type OnDemand } from './src/desk/pictures';
@@ -55,6 +56,7 @@ import { ThemeProvider, useTheme } from './src/theme';
 import { useDeskTransport, type DeskTransportState } from './src/useDeskTransport';
 import { useDictation } from './src/useDictation';
 import { useLiveCall } from './src/useLiveCall';
+import { parseDeskOpenChatUrl } from './src/callLogic';
 import { speechLang } from './src/callVoice';
 import { useApplePush } from './src/useApplePush';
 import { useBackgroundNotices } from './src/useBackgroundNotices';
@@ -280,7 +282,11 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
       const request = approvals.requests.find((r) => r.id === id);
       if (request && inSession(sessions ?? NONE, approvals.requests, request)) openSession(request.slug);
       else if (request) setSheet({ k: 'ask', id: request.id });
-      else toTab('start');
+      else {
+        const missed = !id ? inbox?.rows.find((r) => r.fresh && r.id.startsWith('missed-call:') && r.chat) : null;
+        if (missed) openSession(missed.chat);
+        else toTab('start');
+      }
     },
   });
   // Null until the switch has been read: neither the iPhone nor the Android service may guess it.
@@ -892,12 +898,16 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     return () => sub.remove();
   }, []);
   useEffect(() => {
-    // A notice only opens the inbox; it never answers or picks an approval.
-    const inbox = (url: string | null | undefined) => { if (url === 'desk://notifications') open({ k: 'notifications' }); };
-    void Linking.getInitialURL().then(inbox).catch(() => {});
-    const sub = Linking.addEventListener('url', ({ url }) => inbox(url));
+    // A notice only opens the inbox or the conversation that called; it never answers or picks an approval.
+    const routeUrl = (url: string | null | undefined) => {
+      if (url === 'desk://notifications') { open({ k: 'notifications' }); return; }
+      const chat = parseDeskOpenChatUrl(url);
+      if (chat) openSession(chat);
+    };
+    void Linking.getInitialURL().then(routeUrl).catch(() => {});
+    const sub = Linking.addEventListener('url', ({ url }) => routeUrl(url));
     return () => sub.remove();
-  }, [open]);
+  }, [open, openSession]);
 
   // ---------------------------------------------------------------- view ----
 
@@ -1145,7 +1155,17 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
         <SettingsScreen
           w={w} locale={locale} onLocale={setLocale} look={look} onTheme={() => setSheet({ k: 'theme' })} notices={approvals.enabled && !noticesStopped} onNotices={() => { if (noticesStopped) resumeNotices(); else void approvals.setNotices(!approvals.enabled); }}
           noticesNote={Platform.OS !== 'android' || !approvals.known ? undefined : approvals.blocked ? w.noticesBlockedNote : noticesStopped ? w.noticesStopped : approvals.enabled ? undefined : w.noticesAreOff}
-          onAllowNotices={Platform.OS === 'android' && approvals.blocked ? approvals.allowInPhone : undefined} ntfy={applePush ? null : ntfy} computer={name}
+          onAllowNotices={Platform.OS === 'android' && approvals.blocked ? approvals.allowInPhone : undefined}
+          callReadiness={
+            <CallReadinessCard
+              locale={locale}
+              noticesEnabled={approvals.enabled}
+              noticesStopped={noticesStopped}
+              keepAliveRunning={transport.keepAliveRunning?.()}
+              onEnableNotices={() => { if (noticesStopped) resumeNotices(); else void approvals.setNotices(true); }}
+            />
+          }
+          ntfy={applePush ? null : ntfy} computer={name}
           onRemote={() => open({ k: 'access' })} onPolicy={openPolicy} onBack={back}
           noticeOptions={inbox && !inbox.locked ? <NoticeSwitches i={i} off={inbox.off} disabled={!on || !approvals.enabled} onChange={(what, tell) => { void attempt(() => tellInbox({ act: 'phone', what, on: tell })); }} /> : undefined}
         />
