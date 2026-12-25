@@ -681,3 +681,95 @@ fn an_agent_with_known_modes_gets_no_prompt_without_the_right_one() {
         assert!(!fs::read_to_string(dir.path().join("frames")).unwrap().contains("\"session/prompt\""));
     }
 }
+
+/// An Antigravity chat that has just asked its two questions.
+fn asked(dir: &Path, permission: Permission) -> (Chats, Receiver<ChatEvent>, String, serde_json::Value) {
+    let path = dir.join("agy");
+    fs::write(&path, include_bytes!("../../tests/fixtures/chat/agy.py")).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+    let wanted = match permission {
+        Permission::Ask => "default",
+        Permission::Read => "plan",
+        Permission::Edit => "accept-edits",
+        Permission::Yolo => "auto",
+    };
+    let config = Config {
+        computer: None,
+        agent: Agent::Gemini, program: path, cwd: dir.into(), model: None, effort: None, permission,
+        env: vec![("TEST_MODE".into(), "question".into()), ("TEST_POLICY".into(), wanted.into())],
+        disabled_mcp: vec![], mcp: Default::default(), acp: None,
+    };
+    let chats = Chats::default();
+    let (tx, rx) = mpsc::channel();
+    chats.start("agy-test".into(), config, None, move |ev| { let _ = tx.send(ev); }).unwrap();
+    chats.send_text("agy-test", "hello".into()).unwrap();
+    loop {
+        match next(&rx) {
+            PermissionRequest { id, tool, summary, .. } => {
+                assert_eq!(tool, "ask_question");
+                return (chats, rx, id, serde_json::from_str(&summary).unwrap());
+            }
+            TurnEnd { .. } => panic!("{permission:?}: the answer ended with the question written as text"),
+            _ => {}
+        }
+    }
+}
+
+/// The events up to the end of the answer.
+fn rest_of_turn(rx: &Receiver<ChatEvent>) -> Vec<ChatEvent> {
+    let mut events = Vec::new();
+    loop {
+        events.push(next(rx));
+        if matches!(events.last(), Some(TurnEnd { .. })) {
+            return events;
+        }
+    }
+}
+
+fn said(events: &[ChatEvent]) -> String {
+    events.iter().filter_map(|e| match e { TextDelta { text } => Some(text.as_str()), _ => None }).collect()
+}
+
+#[test]
+fn an_antigravity_question_waits_for_the_owner_in_every_mode_and_the_answer_goes_back() {
+    for permission in [Permission::Ask, Permission::Yolo, Permission::Edit, Permission::Read] {
+        let dir = tempfile::tempdir().unwrap();
+        let (chats, rx, id, asked) = asked(dir.path(), permission);
+        assert_eq!(asked["questions"], json!([
+            {"question": "Which fruit?", "header": "", "multiSelect": false,
+             "options": [{"label": "apple (Recommended)"}, {"label": "pear, ripe"}]},
+            {"question": "Which colors?", "header": "", "multiSelect": true,
+             "options": [{"label": "red"}, {"label": "blue"}]},
+        ]));
+        // Nothing answered it by itself, and a bare "allow" does not either.
+        assert!(rx.recv_timeout(Duration::from_millis(200)).is_err());
+        assert!(chats.answer("agy-test", &id, true).is_err(), "{permission:?}");
+        let shared = chats.get("agy-test").unwrap();
+        let answers = json!({"Which fruit?": "pear, ripe", "Which colors?": "red, blue, green"});
+        Chat::answer_question(&shared, &id, answers.as_object().unwrap()).unwrap();
+        let events = rest_of_turn(&rx);
+        assert_eq!(said(&events), r#"reply: {"action": "accept", "content": {"q1": "2", "q2": ["1", "2"], "q2_other": "green"}}"#);
+        assert!(events.iter().any(|e| matches!(e, ToolResult { id, ok: true, .. } if id == "call_1")), "{events:?}");
+        assert!(!events.iter().any(|e| matches!(e, Error { .. })), "{events:?}");
+        chats.shutdown();
+    }
+}
+
+#[test]
+fn a_rejected_antigravity_question_tells_the_agent_and_a_stop_cancels_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (chats, rx, id, _) = asked(dir.path(), Permission::Yolo);
+    chats.answer("agy-test", &id, false).unwrap();
+    assert_eq!(said(&rest_of_turn(&rx)), r#"reply: {"action": "decline"}"#);
+    assert!(chats.answer("agy-test", &id, false).is_err(), "answered once");
+    chats.shutdown();
+
+    let dir = tempfile::tempdir().unwrap();
+    let (chats, rx, _, _) = self::asked(dir.path(), Permission::Ask);
+    chats.interrupt("agy-test").unwrap();
+    let events = rest_of_turn(&rx);
+    assert!(matches!(events.last(), Some(TurnEnd { interrupted: true, .. })), "{events:?}");
+    chats.shutdown();
+    let frames = fs::read_to_string(dir.path().join("frames")).unwrap();
+    assert!(frames.contains(r#""result":{"action":"cancel"}"#), "{frames}");
+}

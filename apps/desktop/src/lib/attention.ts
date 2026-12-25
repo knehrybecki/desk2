@@ -72,5 +72,6 @@ export const questionLabel = (q: Question): string =>
 export const questionCount = (n: number): "{n} pytania" | "{n} pytań" =>
   n % 10 > 1 && n % 10 < 5 && !(n % 100 > 11 && n % 100 < 15) ? "{n} pytania" : "{n} pytań";
 
-const QUESTION_TOOLS = /^(AskUserQuestion|ask_user|request_user_input)$/i;
+/** `ask_question`: Antigravity and Mistral Vibe (chat/ask.rs). */
+const QUESTION_TOOLS = /^(AskUserQuestion|ask_user|request_user_input|ask_question)$/i;
 export const isQuestionTool = (tool: string): boolean => QUESTION_TOOLS.test(tool);

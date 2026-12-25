@@ -144,6 +144,7 @@ fn is_question_tool(tool: &str) -> bool {
     tool.eq_ignore_ascii_case("AskUserQuestion")
         || tool.eq_ignore_ascii_case("ask_user")
         || tool.eq_ignore_ascii_case("request_user_input")
+        || tool.eq_ignore_ascii_case("ask_question")
 }
 
 impl Turn {
