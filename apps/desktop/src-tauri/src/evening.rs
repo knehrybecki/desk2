@@ -3,6 +3,8 @@
 //! of their own. What comes meanwhile waits in the list of the owner (`inbox.rs`). Only two things are said at once:
 //! all work has stopped, and the computer is about to fall asleep. At the end comes one notice with the counts.
 //!
+//! What the night has brought stays for the page of the morning on Start (`Morning`), also after a restart.
+//!
 //! The quiet hours of the phones (`remote_delivery.rs`) and of the calls (`agent_calls.rs`) stay as they are beside it.
 
 use crate::coffee::{self, Holder, Level};
@@ -27,6 +29,10 @@ const LOW_BATTERY: u8 = 20;
 /// Between two steps nobody works for a moment.
 const STILL_SECS: u64 = 60;
 const LOOK_EVERY: Duration = Duration::from_secs(20);
+/// Start shows the page of the morning for so long after the owner has first been at Desk.
+const MORNING_SECS: u64 = 6 * 3600;
+/// More than this in one night nobody reads.
+const STEPS: usize = 200;
 
 /// Whether nobody may disturb the owner now. All its copies are the same one.
 #[derive(Clone, Debug, Default)]
@@ -70,6 +76,58 @@ pub struct Move {
     to: String,
 }
 
+/// What Desk did by itself while it was silent. `name`, `agent` and `project`: of the session, as it was called then.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "camelCase")]
+enum Step {
+    /// The account `from` was used up, and the session went on at `to`.
+    Moved { at: u64, chat: String, name: String, agent: String, project: String, from: String, to: String },
+    /// Its failed tests on GitHub went back to the agent. `root` and `branch`: the place of `ci_return`.
+    Tests {
+        at: u64, chat: String, name: String, agent: String, project: String, root: String, branch: String, attempt: u32, tests: Vec<String>,
+        /// How it is now, as in `ci_return::watch::View`. Only for the window.
+        #[serde(default, skip_deserializing)]
+        now: String,
+    },
+    /// What was said although it was silent: the battery, or that all work has stopped.
+    Said { at: u64, battery: bool },
+}
+
+impl Step {
+    fn chat(&mut self) -> Option<&mut String> {
+        match self {
+            Self::Moved { chat, .. } | Self::Tests { chat, .. } => Some(chat),
+            Self::Said { .. } => None,
+        }
+    }
+}
+
+/// The last night, for Start.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Morning {
+    since: u64,
+    ended: u64,
+    /// The oldest first.
+    steps: Vec<Step>,
+    /// As the list of the owner had it at the end. Reading them there takes nothing away here.
+    results: Vec<inbox::Entry>,
+    /// When the owner was first at Desk after it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    seen: Option<u64>,
+}
+
+/// The session goes on under another slug, and so does what is known of it.
+fn renamed(steps: &mut [Step], old: &str, new: &str) {
+    steps.iter_mut().filter_map(Step::chat).filter(|c| *c == old).for_each(|c| *c = new.into());
+}
+
+impl Morning {
+    fn is_over(&self, now: u64) -> bool {
+        self.seen.is_some_and(|at| now >= at + MORNING_SECS)
+    }
+}
+
 /// Kept in a file, so a restart of Desk does not end it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -85,6 +143,7 @@ struct Night {
     halted: Option<u64>,
     /// Said that the battery is low.
     low: bool,
+    steps: Vec<Step>,
     #[serde(skip)]
     still: Option<u64>,
 }
@@ -122,6 +181,16 @@ impl Night {
         Some(to)
     }
 
+    fn step(&mut self, step: Step) {
+        // One branch has one state: the newest try says it.
+        if let Step::Tests { root, branch, .. } = &step {
+            self.steps.retain(|old| !matches!(old, Step::Tests { root: r, branch: b, .. } if r == root && b == branch));
+        }
+        self.steps.push(step);
+        let more = self.steps.len().saturating_sub(STEPS);
+        self.steps.drain(..more);
+    }
+
     /// What has to be said although it is silent, each once.
     fn look(&mut self, l: Look) -> Vec<Note> {
         let mut say = vec![];
@@ -147,8 +216,10 @@ impl Night {
 
 pub struct Evening {
     path: PathBuf,
+    morning_path: PathBuf,
     silence: Silence,
     night: Mutex<Option<Night>>,
+    morning: Mutex<Option<Morning>>,
     /// Held while the silence begins, ends or is looked at: an old look must not hold the computer awake again.
     turn: Mutex<()>,
 }
@@ -160,7 +231,9 @@ impl Evening {
         let night: Option<Night> = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok());
         let silence = Silence::default();
         silence.until(night.as_ref().map_or(0, |n| n.until));
-        Self { path, silence, night: Mutex::new(night), turn: Mutex::default() }
+        let morning_path = support.join("morning.json");
+        let morning = std::fs::read(&morning_path).ok().and_then(|b| serde_json::from_slice(&b).ok());
+        Self { path, morning_path, silence, night: Mutex::new(night), morning: Mutex::new(morning), turn: Mutex::default() }
     }
 
     /// One with a silence that is on until then.
@@ -179,13 +252,26 @@ impl Evening {
         self.turn.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    fn morning(&self) -> MutexGuard<'_, Option<Morning>> {
+        self.morning.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn save(&self, night: &Night) -> Result<(), String> {
-        let dir = self.path.parent().ok_or("no folder")?;
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
-        tmp.write_all(&serde_json::to_vec(night).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-        tmp.persist(&self.path).map_err(|e| e.to_string())?;
-        Ok(())
+        write(&self.path, night)
+    }
+
+    /// None: the page is over. One that cannot be written is there until Desk ends.
+    fn keep(&self, morning: Option<Morning>) {
+        let mut kept = self.morning();
+        let done = match &morning {
+            Some(m) => write(&self.morning_path, m),
+            None if self.morning_path.exists() => std::fs::remove_file(&self.morning_path).map_err(|e| e.to_string()),
+            None => Ok(()),
+        };
+        if let Err(e) = done {
+            eprintln!("evening: {e}");
+        }
+        *kept = morning;
     }
 
     /// Another hour for the same night, or a new one. `lid`: what was set for the lid when this night changes it.
@@ -223,6 +309,16 @@ impl Evening {
     }
 }
 
+fn write(path: &Path, what: &impl Serialize) -> Result<(), String> {
+    let dir = path.parent().ok_or("no folder")?;
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    // Private (0600), and never half written.
+    let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
+    tmp.write_all(&serde_json::to_vec(what).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    tmp.persist(path).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 /// The next time a clock on the wall shows this hour. `on`: what that is in real time, which a change of the clocks
 /// moves; an hour that it leaves out comes one later.
 fn next<T: TimeZone>(hour: u32, now: &NaiveDateTime, on: impl Fn(&NaiveDateTime) -> LocalResult<DateTime<T>>) -> Option<DateTime<T>> {
@@ -251,6 +347,24 @@ pub struct View {
     lid: bool,
     /// At least one phone is told of things.
     phone: bool,
+    /// The night that has ended, as long as Start shows it. It names sessions, so not while Desk is locked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    morning: Option<Morning>,
+}
+
+fn morning_view<R: Runtime>(app: &AppHandle<R>) -> Option<Morning> {
+    let evening = app.state::<Evening>();
+    let now = remote::now();
+    if evening.silence.is_on(now) || app.try_state::<lock::Lock>().is_some_and(|l| l.is_locked()) {
+        return None;
+    }
+    let mut morning = evening.morning().clone().filter(|m| !m.is_over(now))?;
+    for step in &mut morning.steps {
+        if let Step::Tests { root, branch, now, .. } = step {
+            *now = crate::ci_return::state(app, root, branch).into();
+        }
+    }
+    Some(morning)
 }
 
 fn view(app: &AppHandle) -> View {
@@ -261,6 +375,7 @@ fn view(app: &AppHandle) -> View {
         battery: coffee::battery(),
         lid: app.state::<AppCoffee>().0.level() == Level::Lid,
         phone: app.try_state::<remote::RemoteState>().is_some_and(|r| r.phones_hear()),
+        morning: morning_view(app),
     }
 }
 
@@ -302,7 +417,8 @@ pub fn from_phone(app: &AppHandle, act: Act, node: &str) -> Result<Value, String
     Ok(for_phone(app))
 }
 
-fn changed<R: Runtime>(app: &AppHandle<R>) {
+/// The silence has changed, or Desk was unlocked and may name sessions again.
+pub fn changed<R: Runtime>(app: &AppHandle<R>) {
     let _ = app.emit_to("main", EVENT, ());
 }
 
@@ -336,12 +452,46 @@ pub fn evening_account(app: AppHandle, desk: State<lock::Lock>, conversation: Ve
     Ok(evening.change(|n| n.account(&conversation, &from, auto, &free)).flatten())
 }
 
-/// The session goes on under another slug: what the old one stopped for waits for nobody.
+/// The session goes on at the account `to` under the slug `new`: what the old one stopped for waits for nobody.
 #[tauri::command(async)]
-pub fn evening_moved(app: AppHandle, desk: State<lock::Lock>, slug: String) -> Result<(), String> {
+pub fn evening_moved(app: AppHandle, desk: State<lock::Lock>, slug: String, new: String, from: String, to: String) -> Result<(), String> {
     crate::unlocked(&desk)?;
-    inbox::works(&app, &slug);
+    moved(&app, &slug, &new, from, to);
     Ok(())
+}
+
+fn moved<R: Runtime>(app: &AppHandle<R>, slug: &str, new: &str, from: String, to: String) {
+    let who = owner_events::about(app, &[new, slug]);
+    inbox::works(app, slug);
+    inbox::renamed(app, slug, new);
+    let at = remote::now();
+    let evening = app.state::<Evening>();
+    let kept = evening.morning().clone();
+    if let Some(mut m) = kept {
+        renamed(&mut m.steps, slug, new);
+        m.results.iter_mut().filter(|e| e.chat == slug).for_each(|e| e.chat = new.into());
+        evening.keep(Some(m));
+        changed(app);
+    }
+    let silent = evening.silence.is_on(at);
+    evening.change(|n| {
+        renamed(&mut n.steps, slug, new);
+        if silent {
+            n.step(Step::Moved { at, chat: new.into(), name: who.name, agent: who.agent, project: who.project, from, to });
+        }
+    });
+}
+
+/// `ci_return` has given these failed tests back to the session. By day Review shows it, and nobody has missed it.
+pub fn tests_returned<R: Runtime>(app: &AppHandle<R>, slug: &str, root: &str, branch: &str, attempt: u32, tests: &[String]) {
+    let Some(evening) = app.try_state::<Evening>().filter(|e| e.silence.is_on(remote::now())) else { return };
+    let who = owner_events::about(app, &[slug]);
+    evening.change(|n| {
+        n.step(Step::Tests {
+            at: remote::now(), chat: slug.into(), name: who.name, agent: who.agent, project: who.project,
+            root: root.into(), branch: branch.into(), attempt, tests: tests.to_vec(), now: String::new(),
+        });
+    });
 }
 
 #[tauri::command(async)]
@@ -375,6 +525,7 @@ fn start(app: &AppHandle, hour: u32, lid: Option<bool>, moves: Vec<Move>) -> Res
     }
     began?;
     evening.change(|n| n.agree(moves));
+    evening.keep(None);
     if lid == Some(false) {
         // Switched off by the owner: what this night had set, or the owner before it.
         let own = evening.change(|n| n.lid.take()).flatten();
@@ -412,6 +563,9 @@ fn end<R: Runtime>(app: &AppHandle<R>, evening: &Evening, by: By) {
     let coffee = &app.state::<AppCoffee>().0;
     coffee.hold(Holder::Evening, false);
     lid_back(coffee, night.lid);
+    // Desk may have been off at the hour, so it is not always now.
+    let ended = remote::now().min(night.until);
+    evening.keep(Some(Morning { since: night.since, ended, steps: night.steps, results: inbox::results(app, night.since), seen: None }));
     if let Some(r) = app.try_state::<remote::RemoteState>() {
         r.push().quiet_ends();
     }
@@ -434,11 +588,24 @@ fn work_goes_on(app: &AppHandle) -> bool {
     crate::somebody_works(app) || crate::heavy_works(app)
 }
 
+/// The page of the morning counts from when the owner is at Desk, not from the end of the silence: it may be Monday.
+fn look_at_morning<R: Runtime>(app: &AppHandle<R>, evening: &Evening, now: u64, here: impl FnOnce() -> bool) {
+    let Some(morning) = evening.morning().clone() else { return };
+    if morning.is_over(now) {
+        evening.keep(None);
+        changed(app);
+    } else if morning.seen.is_none() && here() {
+        evening.keep(Some(Morning { seen: Some(now), ..morning }));
+    }
+}
+
 fn tick(app: &AppHandle) {
     let evening = app.state::<Evening>();
     let _turn = evening.turn();
     let now = remote::now();
-    let Some(night) = going_on(app, &evening, now) else { return };
+    let Some(night) = going_on(app, &evening, now) else {
+        return look_at_morning(app, &evening, now, || owner_events::is_at_desk(app));
+    };
     let works = work_goes_on(app);
     app.state::<AppCoffee>().0.hold(Holder::Evening, works);
     let look = Look {
@@ -449,6 +616,7 @@ fn tick(app: &AppHandle) {
         battery: if works { coffee::on_battery() } else { None },
     };
     for note in evening.change(|n| n.look(look)).unwrap_or_default() {
+        evening.change(|n| n.step(Step::Said { at: now, battery: note == Note::Battery }));
         owner_events::say(app, note, &format!("evening:{}:{now}:{note:?}", night.since), By::Clock);
     }
 }
@@ -691,6 +859,73 @@ mod tests {
         assert!(app.state::<Evening>().night().is_none() && !dir.path().join("evening.json").exists());
         started(app);
         assert_eq!((told().len(), shown()), (1, 1), "once");
+    }
+
+    fn desk(dir: &Path) -> (tauri::App<tauri::test::MockRuntime>, AppHandle<tauri::test::MockRuntime>) {
+        let app = tauri::test::mock_app();
+        let handle = app.handle().clone();
+        handle.manage(AppCoffee(coffee::Coffee::new(dir)));
+        handle.manage(inbox::Inbox::new(dir.join("inbox.json")));
+        handle.manage(Evening::new(dir));
+        handle.manage(crate::mac_notices::Shown::default());
+        (app, handle)
+    }
+
+    #[test]
+    fn the_morning_keeps_what_the_night_has_brought_after_a_restart_and_after_it_was_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let now = remote::now();
+        {
+            let (_app, app) = desk(dir.path());
+            app.state::<Evening>().begin(now, now + HOUR, None, false).unwrap();
+            assert_eq!(morning_view(&app), None, "not while it is silent");
+            inbox::add(&app, inbox::Entry::new("1".into(), "s1".into(), What::Finished, now), false);
+            tests_returned(&app, "a", "/p", "feat/x", 1, &["unit".into()]);
+            tests_returned(&app, "a", "/p", "feat/x", 2, &["unit".into()]);
+            inbox::add(&app, inbox::Entry::new("2".into(), "a".into(), What::Failed, now), false);
+            moved(&app, "a", "b", "home".into(), "second".into());
+            assert_eq!(inbox::stuck_since(&app, 0), None);
+            inbox::add(&app, inbox::Entry::new("3".into(), "b".into(), What::Finished, now), false);
+            moved(&app, "b", "c", "second".into(), "third".into());
+            back(&app, By::Window);
+            inbox::seen(&app, &["s1".into()]);
+        }
+        let (_app, app) = desk(dir.path());
+        let m = morning_view(&app).unwrap();
+        assert_eq!((m.since, m.results.iter().map(|e| e.id.as_str()).collect::<Vec<_>>()), (now, vec!["3", "1"]));
+        assert_eq!(m.results[0].chat, "c");
+        let steps: Vec<_> = m.steps.iter().map(|s| match s {
+            Step::Tests { chat, attempt, now, .. } => format!("tests {chat} {attempt} {now}"),
+            Step::Moved { chat, from, to, .. } => format!("{chat} {from} {to}"),
+            Step::Said { .. } => String::new(),
+        }).collect();
+        assert_eq!(steps, ["tests c 2 none", "c home second", "c second third"], "one state of a branch, and every step leads to the session of now");
+        moved(&app, "c", "d", "third".into(), "home".into());
+        tests_returned(&app, "d", "/p", "feat/x", 3, &[]);
+        let mut day = morning_view(&app).unwrap();
+        assert_eq!((day.steps.len(), day.results[0].chat.as_str(), day.steps[0].chat().unwrap().as_str()), (3, "d", "d"), "nothing of the day comes to it, and it leads to the session of now");
+    }
+
+    #[test]
+    fn a_quiet_night_has_a_page_too_and_it_lasts_from_when_the_owner_comes() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_app, app) = desk(dir.path());
+        let evening = app.state::<Evening>();
+        let now = remote::now();
+        evening.begin(now - 9 * HOUR, now - HOUR, None, false).unwrap();
+        started(&app);
+        let m = morning_view(&app).unwrap();
+        assert_eq!((m.ended, m.steps.len(), m.results.len()), (now - HOUR, 0, 0));
+        look_at_morning(&app, &evening, now + 48 * HOUR, || false);
+        assert_eq!(evening.morning().as_ref().unwrap().seen, None, "nobody has been here all weekend");
+        look_at_morning(&app, &evening, now, || true);
+        assert!(morning_view(&app).is_some());
+        look_at_morning(&app, &evening, now + MORNING_SECS - 1, || true);
+        assert_eq!(evening.morning().as_ref().unwrap().seen, Some(now), "the first time counts");
+        look_at_morning(&app, &evening, now + MORNING_SECS, || true);
+        assert!(evening.morning().is_none() && !dir.path().join("morning.json").exists());
+        std::fs::write(dir.path().join("morning.json"), "{").unwrap();
+        assert!(Evening::new(dir.path()).morning().is_none(), "a broken file is no morning");
     }
 
     #[test]

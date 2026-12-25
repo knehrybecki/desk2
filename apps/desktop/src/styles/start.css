@@ -97,6 +97,47 @@
 .kd-switch input:checked { background: var(--emerald); }
 .kd-switch input:checked::after { left: 20px; }
 
+/* The page of the morning after "Done for today" */
+.kd-counts { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-left: -4px; }
+.kd-counts button { min-height: 24px; padding: 0 4px; border-radius: 4px; color: var(--fg-muted); }
+.kd-counts b { color: var(--fg); font-weight: 600; }
+.kd-counts button:not(:disabled):hover { text-decoration: underline; text-underline-offset: 4px; }
+.kd-morning { display: grid; grid-template-columns: minmax(0, 1fr); gap: 32px; }
+.kd-morning:empty { display: none; }
+.kd-group { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.kd-group, #kd-done { scroll-margin-top: 16px; border-radius: 16px; }
+.desk-landing :is(.kd-group, #kd-done, .kd-accepted, summary):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.kd-field { background: var(--s2); border-radius: 16px; padding: 24px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.kd-field.is-quiet { background: var(--s1); padding: 16px 24px; }
+.kd-field.is-folded { gap: 0; }
+.kd-field.is-folded .kd-lead { padding-bottom: 8px; }
+.kd-lead { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.kd-lead > .st-grow { flex: 1 1 260px; }
+.kd-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.kd-row > .st-grow { flex: 1 1 280px; }
+.kd-row :is(h3, p), .kd-accepted p, .kd-result p { overflow-wrap: anywhere; }
+.kd-row h3 .st-s { font-weight: 400; margin-left: 4px; display: inline-block; }
+.kd-row p.is-short { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.kd-row .kd-failed, .st-item .kd-failed { color: var(--rose); padding-top: 4px; }
+.kd-open { color: inherit; font: inherit; border-radius: 4px; }
+.kd-open:hover { text-decoration: underline; text-underline-offset: 4px; }
+.desk-landing summary { cursor: default; list-style: none; border-radius: 8px; }
+.desk-landing summary::-webkit-details-marker { display: none; }
+.desk-landing summary > svg:last-child { flex: none; color: var(--fg-muted); transition: transform .12s ease; }
+.desk-landing details[open] > summary > svg:last-child { transform: rotate(180deg); }
+.kd-fold > summary { display: flex; align-items: center; gap: 12px; min-height: 40px; }
+.kd-fold > summary > .st-name { overflow-wrap: anywhere; }
+.kd-fold > .kd-row { padding-bottom: 16px; }
+.kd-said { color: var(--fg-muted); text-align: right; }
+.kd-rest > summary { display: inline-flex; align-items: center; min-height: 32px; color: var(--fg-muted); }
+.kd-rest > summary:hover { color: var(--fg); text-decoration: underline; text-underline-offset: 4px; }
+.kd-rest > p { padding-bottom: 4px; }
+.kd-rest b { color: var(--fg); font-weight: 600; }
+.kd-results { display: grid; grid-template-columns: minmax(0, 1fr); padding-top: 4px; }
+.kd-result > summary { display: flex; align-items: center; gap: 12px; min-height: 48px; }
+.kd-result > summary .st-grow > span { display: block; overflow-wrap: anywhere; }
+.kd-result > div { display: grid; gap: 8px; justify-items: start; padding: 0 0 12px 32px; }
+
 /* The mark of a state: a shape with a sign, always beside its word */
 .st-i { width: 20px; height: 20px; flex: none; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; background: var(--c); color: var(--s0); font-size: 14px; line-height: 20px; font-weight: 700; }
 .st-i.is-wait { --c: var(--amber); }
@@ -180,6 +221,7 @@
   .st-page { grid-template-columns: minmax(0, 1fr); padding: 24px; }
   .st-side { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
   .st-side:not(.st-functions) > section:first-child { grid-row: 1 / span 2; }
+  .st-side:not(.st-functions) > #kd-done { grid-column: 1 / -1; grid-row: auto; }
   /* The less important buttons stay as icons with a tooltip, so the title keeps its line. */
   .desk-landing .st-top .st-b:not(:first-child) { width: 40px; padding: 0; justify-content: center; }
   .st-top .st-b:not(:first-child) span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

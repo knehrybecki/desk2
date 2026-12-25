@@ -1311,9 +1311,9 @@ export const api = {
   /** The account a session may go on at this night, now that its own is used up. Null: none, it waits for the morning. */
   eveningAccount: async (conversation: string[], from: string): Promise<string | null> =>
     isTauriRuntime() ? invoke<string | null>("evening_account", { conversation, from }) : null,
-  /** The session goes on under another slug: what it stopped for waits for nobody. */
-  eveningMoved: async (slug: string): Promise<void> => {
-    if (isTauriRuntime()) await invoke("evening_moved", { slug });
+  /** The session goes on under the slug `next` at the account `to`: what it stopped for waits for nobody. */
+  eveningMoved: async (slug: string, next: string, from: string, to: string): Promise<void> => {
+    if (isTauriRuntime()) await invoke("evening_moved", { slug, new: next, from, to });
   },
   eveningEnd: async (): Promise<EveningView> => (isTauriRuntime() ? invoke<EveningView>("evening_end") : eveningFixture("end")),
   lockDesk: async (): Promise<void> => {

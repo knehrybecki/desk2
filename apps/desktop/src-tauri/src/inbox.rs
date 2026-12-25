@@ -92,6 +92,9 @@ pub struct Entry {
     /// A word beside the events of the conversation: neither takes the place of the other.
     #[serde(default)]
     pub note: bool,
+    /// A failure that was only read: nothing has gone on since.
+    #[serde(default)]
+    pub stands: bool,
 }
 
 impl Entry {
@@ -99,7 +102,7 @@ impl Entry {
         Self {
             id, chat, kind, at,
             name: String::new(), project: String::new(), agent: String::new(), child: false, text: String::new(), command: String::new(),
-            answers: vec![], request: String::new(), via: Via::Terminal, cut: false, up: false, fresh: false, done: None, note: false,
+            answers: vec![], request: String::new(), via: Via::Terminal, cut: false, up: false, fresh: false, done: None, note: false, stands: false,
         }
     }
     /// It waits for the owner: nobody goes on without them.
@@ -184,6 +187,15 @@ impl Data {
         }
         new = new.made_plain();
         (new.up, new.fresh) = (!on_screen || new.stands_alone(), !on_screen);
+        // Its session may be gone, or not found yet after a start of Desk: the list knows what it was called.
+        if new.agent.is_empty() && let Some(old) = self.entries.iter().find(|e| e.chat == new.chat && !e.agent.is_empty()) {
+            new.agent = old.agent.clone();
+            for (to, from) in [(&mut new.name, &old.name), (&mut new.project, &old.project)] {
+                if to.is_empty() {
+                    to.clone_from(from);
+                }
+            }
+        }
         self.dots.remove(&new.chat);
         self.entries.retain(|e| e.chat != new.chat || new.note || e.note || e.stands_alone());
         self.entries.insert(0, new);
@@ -206,7 +218,7 @@ impl Data {
             (e.up, e.fresh) = (e.up && e.stands_alone(), false);
             // There is nothing to answer: the owner knows now that the work stands.
             if e.kind == What::Failed && e.done.is_none() {
-                e.done = Some(String::new());
+                (e.done, e.stands) = (Some(String::new()), true);
             }
         }
     }
@@ -235,7 +247,12 @@ impl Data {
     fn settle(&mut self, how: &str, which: impl Fn(&Entry) -> bool) {
         // The request may be gone a moment before anybody says how it ended.
         let open = |e: &Entry| e.waits() || (e.kind.waits() && e.done.as_deref() == Some("") && !how.is_empty());
-        self.entries.iter_mut().filter(|e| open(e) && which(e)).for_each(|e| e.end(how));
+        for e in self.entries.iter_mut().filter(|e| which(e)) {
+            e.stands = false;
+            if open(e) {
+                e.end(how);
+            }
+        }
     }
     /// Nobody waits any more for what the last run of Desk asked, unless it asks again.
     fn after_restart(&mut self) {
@@ -250,6 +267,10 @@ impl Data {
     fn stuck_since(&self, from: u64) -> Option<u64> {
         let stands = |e: &&Entry| e.waits() && e.at >= from && (e.kind.asks() || e.kind == What::Failed) && !e.chat.starts_with("bot:");
         self.entries.iter().filter(stands).map(|e| e.at).max()
+    }
+    /// What has finished since then, read or not, and what else nobody has read. The newest first.
+    fn results(&self, from: u64) -> Vec<Entry> {
+        self.entries.iter().filter(|e| e.finished() || (e.at >= from && !e.kind.waits())).cloned().collect()
     }
     fn finished(&self) -> usize {
         self.entries.iter().filter(|e| e.finished()).count()
@@ -496,6 +517,11 @@ pub fn works<R: Runtime>(app: &AppHandle<R>, chat: &str) {
     edit(app, |d| d.settle("", |e| e.chat == chat && e.via != Via::Tool));
 }
 
+/// The conversation goes on under another slug: what is in the list leads there.
+pub fn renamed<R: Runtime>(app: &AppHandle<R>, old: &str, new: &str) {
+    edit(app, |d| d.entries.iter_mut().filter(|e| e.chat == old).for_each(|e| e.chat = new.into()));
+}
+
 /// The program was closed: nobody waits for the answer, and a failure stays one.
 pub fn closed<R: Runtime>(app: &AppHandle<R>, chat: &str) {
     edit(app, |d| d.settle("", |e| e.chat == chat && e.via != Via::Tool && e.kind != What::Failed));
@@ -526,6 +552,11 @@ pub fn mockup<R: Runtime>(app: &AppHandle<R>, chat: &str, how: Option<&str>) {
 /// When the newest thing came, not before `from`, that a session, a workflow or a disk stands still for.
 pub fn stuck_since<R: Runtime>(app: &AppHandle<R>, from: u64) -> Option<u64> {
     inbox(app)?.read(|d| d.stuck_since(from))
+}
+
+/// What has finished since `from`, for the page of the morning.
+pub fn results<R: Runtime>(app: &AppHandle<R>, from: u64) -> Vec<Entry> {
+    inbox(app).map_or_else(Vec::new, |i| i.read(|d| d.results(from)))
 }
 
 /// Does something of this conversation wait for the owner already?
@@ -801,6 +832,29 @@ mod tests {
     }
 
     #[test]
+    fn a_failure_that_was_only_read_stands_until_its_work_goes_on() {
+        let stands = |d: &Data| d.entries.iter().filter(|e| e.stands).map(|e| e.id.as_str()).collect::<Vec<_>>().join(" ");
+        let mut d = with(&[("1", "a", What::Failed), ("2", "b", What::Failed), ("3", "c", What::Question)]);
+        assert_eq!(stands(&d), "");
+        ["a", "b", "c"].iter().for_each(|c| d.seen(c));
+        assert_eq!((stands(&d).as_str(), d.waiting()), ("2 1", 1), "read, and nobody has gone on");
+        d.settle("", |e| e.chat == "a");
+        assert_eq!(stands(&d), "2");
+        d.add(entry("4", "b", What::Finished), false);
+        assert_eq!(stands(&d), "", "the newer event of the conversation says it all");
+    }
+
+    #[test]
+    fn the_morning_has_what_ended_in_the_night_and_what_nobody_has_read() {
+        let mut d = with(&[("1", "a", What::Finished), ("2", "b", What::Finished), ("3", "c", What::Failed), ("4", "d", What::BotReply)]);
+        for (id, at) in [("1", 10), ("2", 10), ("3", 60), ("4", 60)] {
+            d.entries.iter_mut().find(|e| e.id == id).unwrap().at = at;
+        }
+        ["b", "d"].iter().for_each(|c| d.seen(c));
+        assert_eq!(d.results(50).iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["4", "1"]);
+    }
+
+    #[test]
     fn a_closed_card_of_a_request_still_counts_and_a_finished_one_is_read() {
         let mut d = with(&[("1", "a", What::Question), ("2", "b", What::BotReply)]);
         d.close(&["1".into(), "2".into()]);
@@ -913,6 +967,17 @@ mod tests {
         d.unread("x");
         d.seen("x");
         assert_eq!(d.dots.len(), 1);
+    }
+
+    #[test]
+    fn an_entry_of_a_session_that_is_not_found_keeps_what_it_was_called() {
+        let mut d = Data::default();
+        d.add(Entry { name: "Koszyk".into(), agent: "claude".into(), project: "/p".into(), ..entry("1", "a", What::Approval) }, false);
+        d.add(entry("2", "b", What::Approval), false);
+        d.add(entry("3", "a", What::Approval), false);
+        let e = &d.entries[0];
+        assert_eq!((e.id.as_str(), e.name.as_str(), e.agent.as_str(), e.project.as_str()), ("3", "Koszyk", "claude", "/p"));
+        assert_eq!(d.entries[1].name, "", "another session gives it nothing");
     }
 
     #[test]

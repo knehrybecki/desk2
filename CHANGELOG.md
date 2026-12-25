@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- The morning after "Done for today": when the silence ends, or when you press "I'm back", Start becomes one page of the night. The title says how many things wait and about how long they take, and the counts under it lead to each part. The page stays for six hours from when you first use Desk, survives a restart, and a new silence ends it. After a night without work it says so.
+  - "Stopped at night" says when and why. A Claude session that stands at the limit of its account goes on at the account with the most room with one press, in the same conversation. A bot can be started again.
+  - "To decide" has the ordinary questions with a recommendation, and one button takes them all. Consents stand apart and are answered one by one, and so are questions without a recommendation. Every press on an answer sends it at once. "Undo" asks the agent to stop and to ask again; what it has already done stays. Questions of terminals, those with several parts, mockups and workflows show the button that opens them.
+  - "Went on at night" lists the sessions that went on at another account and the failed tests on GitHub that went back to their agent, with how those tests are now.
+  - "Finished" keeps every result of the night also after it was read. Each unfolds to its last words, where Desk knows them, and opens its conversation.
 - Questions in the window "Done for today" on the computer: at most three, only those a session stands still for. Consents come first, then what waits longest; one sentence says how many more wait until the morning. Nothing is chosen in advance, a choice can be changed or taken back, and the plan and the line at the bottom show its effect at once. The answers go out only with "Done for today"; "Cancel", the cross and Esc send nothing. When an answer cannot be sent, the window stays open and the card says why. A question answered elsewhere meanwhile leaves the window.
   - "Take the recommended" chooses the recommended answers of the ordinary questions. It leaves consents, commands, questions without a recommendation and the change of an account alone.
   - A consent has a lock, the whole command, and "Allow", "Reject" and "Wait until the morning". Questions with several parts or several answers, and those of terminals, are answered in their session.
@@ -20,6 +25,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 - "New project" works before a projects folder was ever saved, also when it clones from GitHub. Desk now uses the folder it finds on the computer, such as `~/Projects`, and shows it in the window. Before, it showed one that might not exist and ended with "the parent folder does not exist".
+
+### Fixed
+- During "Done for today", with the window of Desk left in front and nobody at the computer, what came in the night no longer counts as read.
+- When Desk starts again while a terminal waits for a consent, the notice keeps the agent, the project and the command. It became a short sentence without them.
 
 ## [2.0.13] - 2026-12-25
 
