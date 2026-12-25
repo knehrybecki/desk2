@@ -424,10 +424,43 @@
   };
   const fire = (el, type, name, extra) =>
     el.dispatchEvent(new el.ownerDocument.defaultView[type](name, { bubbles: true, cancelable: true, composed: true, view: el.ownerDocument.defaultView, ...extra }));
+  /** When Desk keeps the OS keyboard in another field, WebKit moves document.activeElement without firing blur/focus. */
+  const syncFocus = (prev, next, blurred, focusedNow) => {
+    if (prev && prev !== next && !blurred && prev.isConnected) {
+      const view = prev.ownerDocument.defaultView;
+      prev.dispatchEvent(new view.FocusEvent("blur", { bubbles: false, composed: true, relatedTarget: next }));
+      prev.dispatchEvent(new view.FocusEvent("focusout", { bubbles: true, composed: true, relatedTarget: next }));
+    }
+    if (next && next !== prev && !focusedNow && next.isConnected) {
+      const view = next.ownerDocument.defaultView;
+      next.dispatchEvent(new view.FocusEvent("focus", { bubbles: false, composed: true, relatedTarget: prev }));
+      next.dispatchEvent(new view.FocusEvent("focusin", { bubbles: true, composed: true, relatedTarget: prev }));
+    }
+  };
+  const focusEl = (el) => {
+    const prev = focused();
+    if (prev === el) {
+      el.focus({ preventScroll: true });
+      return;
+    }
+    let blurred = false;
+    let focusedNow = false;
+    const onBlur = () => (blurred = true);
+    const onFocus = () => (focusedNow = true);
+    if (prev) prev.addEventListener("blur", onBlur, { once: true });
+    el.addEventListener("focus", onFocus, { once: true });
+    try {
+      el.focus({ preventScroll: true });
+    } finally {
+      if (prev) prev.removeEventListener("blur", onBlur);
+      el.removeEventListener("focus", onFocus);
+    }
+    syncFocus(prev, focused(), blurred, focusedNow);
+  };
   const focus = (el) => {
     for (let n = el; n; n = parentOf(n)) {
       if (n.tabIndex >= 0 || n.isContentEditable) {
-        n.focus({ preventScroll: true });
+        focusEl(n);
         return;
       }
     }
@@ -471,7 +504,7 @@
     if (el.tagName === "SELECT") fail(`${said}: use the action select with value.`);
     if (el.tagName === "INPUT" && el.type === "file") fail(`${said}: only the person can choose a file. Ask them to do it in the browser beside the chat.`);
     if (el.tagName === "INPUT" && /date|time|month|week|color/.test(el.type)) {
-      el.focus();
+      focusEl(el);
       return `Focused ${said}. Use the action type to fill it in.`;
     }
     const face = faceOf(el) ?? el;
@@ -491,7 +524,23 @@
     if (fire(spot, "MouseEvent", "mousedown", { ...mouse, buttons: 1 })) focus(spot);
     fire(spot, "PointerEvent", "pointerup", pointer);
     fire(spot, "MouseEvent", "mouseup", mouse);
-    if (withoutFileWindow(() => fire(spot, "MouseEvent", "click", mouse))) {
+    const beforeClick = focused();
+    let clickBlurred = false;
+    let clickFocused = false;
+    const onClickBlur = () => (clickBlurred = true);
+    const onClickFocus = () => (clickFocused = true);
+    const clickDoc = spot.ownerDocument;
+    clickDoc.addEventListener("blur", onClickBlur, true);
+    clickDoc.addEventListener("focus", onClickFocus, true);
+    let askedFile = false;
+    try {
+      askedFile = withoutFileWindow(() => fire(spot, "MouseEvent", "click", mouse));
+    } finally {
+      clickDoc.removeEventListener("blur", onClickBlur, true);
+      clickDoc.removeEventListener("focus", onClickFocus, true);
+    }
+    syncFocus(beforeClick, focused(), clickBlurred, clickFocused);
+    if (askedFile) {
       return `Clicked ${said}. It asks for a file, and only the person can choose one: ask them to do it in the browser beside the chat.`;
     }
     const now = /checkbox|radio|switch/.test(kindOf(el)) ? ` Now ${stateOf(el, kindOf(el)).split(",")[0]}.` : "";
@@ -532,7 +581,7 @@
     }
     if (el.readOnly) fail(`${describe(el)} is read-only.`);
     bring(el);
-    el.focus({ preventScroll: true });
+    focusEl(el);
     const doc = el.ownerDocument;
     if (editable) doc.defaultView.getSelection().selectAllChildren(el);
     else if (el.select) el.select();
@@ -577,7 +626,8 @@
           .controls.map((i) => i.el)
           .filter((stop) => stop.tabIndex >= 0)
           .sort((a, b) => (a.compareDocumentPosition(b) & 4 ? -1 : 1));
-        (stops[stops.indexOf(el) + 1] ?? stops[0])?.focus();
+        const next = stops[stops.indexOf(el) + 1] ?? stops[0];
+        if (next) focusEl(next);
       } else if (key === "PageDown" || key === "PageUp") scrollBy({ top: key === "PageDown" ? page : -page, behavior: "instant" });
       else if (key === "Home" || key === "End") {
         if (!/^(INPUT|TEXTAREA)$/.test(el.tagName)) scrollTo({ top: key === "End" ? document.scrollingElement.scrollHeight : 0, behavior: "instant" });
