@@ -161,9 +161,18 @@ nie udajemy działającego uruchomienia dla nieobsługiwanego protokołu.
 - Wykrywanie przez PATH, zwykła sesja `agy`, logowanie `agy login`.
 - Jedno wbudowane konto zarządzane przez CLI. Desk nie zgaduje zmiennej
   katalogu konfiguracji dla dodatkowych kont agy.
-- Bot: `--print --mode plan --sandbox --disable-slash-commands`, dane
-  polecenia przez stdin, wynik `stream-json`. Tryb bez ograniczeń nie jest
-  obsługiwany. Nie dokładamy automatycznego zatwierdzania narzędzi.
+- Bot i automatyzacja: `--disable-slash-commands`, polecenie przez stdin,
+  wynik `stream-json`. Bez `--print`, bo od wersji 1.6 bierze ono następną
+  flagę za treść polecenia.
+  - „Pełny dostęp”: `--dangerously-skip-permissions` i przeglądarka Deska.
+    Reguły odmowy właściciela i blokady samego `agy` nadal działają.
+  - „Pytaj”: `--sandbox` i tryb pytania w `--settings`. Działa to, na co
+    właściciel dał w `agy` stałą zgodę, a pierwsza odmowa kończy przebieg.
+  - „Odczyt”: to samo i reguły odmowy dla poleceń, zapisu, MCP i stron.
+    `--mode plan` nic nie daje razem z `--disable-slash-commands`.
+- Przeglądarkę Deska `agy` dostaje z prywatnego folderu jednego przebiegu
+  (`mcp-sessions/…/.agents/mcp_config.json`, `--add-dir`). Desk nie zmienia
+  `~/.gemini`. Folder i token znikają po przebiegu.
 - Wersja co najmniej 1.5.22: `agy usage --output-format json`, odczyt grup
   limitów 5h/7d, najwyżej raz na minutę. Starsza wersja lub błąd daje brak
   segmentu limitu, nigdy zastępcze płatne polecenie `/usage` do modelu.

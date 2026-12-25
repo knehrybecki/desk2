@@ -209,6 +209,9 @@ export interface JobDraft {
   paused: boolean;
 }
 
+/** What a new bot or automation may do until the person chooses something else: nobody is there to answer its questions. */
+export const FULL_ACCESS: BotSpec["permissions"] = { mode: "yolo", allowedTools: [] };
+
 export function draftFromSpec(project: string, spec?: BotSpec, templateId = ""): JobDraft {
   const t: BotTrigger = spec ? primaryTrigger(spec) : { kind: "schedule", cron: SCHEDULES[0].cron };
   const cron = t.kind === "schedule" ? t.cron : SCHEDULES[0].cron;
@@ -236,7 +239,7 @@ export function draftFromSpec(project: string, spec?: BotSpec, templateId = ""):
     path: t.kind === "webhook" ? t.path : "/webhook",
     glob: t.kind === "fileChange" ? t.glob : "src/**/*",
     additional: spec?.triggers.filter((trigger) => trigger !== t) ?? [],
-    permissions: spec?.permissions ?? { mode: "ask", allowedTools: [] },
+    permissions: spec?.permissions ?? FULL_ACCESS,
     replies: spec?.replies ?? USUAL_REPLIES,
     dailyLimit: spec?.dailyLimit?.toString() ?? "",
     host: spec?.host || "local",

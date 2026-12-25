@@ -1,7 +1,7 @@
 import { mapAvatarState, type BotPermissionMode, type BotReply, type BotSpec, type BotTemplate, type McpActionLogEntry, type Project } from "@desk2/protocol";
 import { DCLogic } from "@/dc/logic";
 import {
-  AGENTS, EVENTS, REPLIES, SCHEDULES, draftFromSpec, isJob, specFromDraft, triggerLabel, trimMemory, validLimit,
+  AGENTS, EVENTS, FULL_ACCESS, REPLIES, SCHEDULES, draftFromSpec, isJob, specFromDraft, triggerLabel, trimMemory, validLimit,
   type BotView, type JobDraft, type JobView,
 } from "../automationsModel";
 import { mcpLogRows } from "../mcpModel";
@@ -65,8 +65,6 @@ interface State {
   /** The person chose what the bot may do: a template does not change it. */
   modeChosen?: boolean;
 }
-
-const FULL_ACCESS: BotSpec["permissions"] = { mode: "yolo", allowedTools: [] };
 
 type Input = { target: { value: string } };
 
@@ -269,7 +267,7 @@ export class Component extends DCLogic<Props, State> {
       projectOptions, channels, noPhone: !paired, paired, templateError: this.props.templateError,
       newJob: () => {
         const next = draftFromSpec(projectList[0]?.path ?? "");
-        if (!showJobs) Object.assign(next, { kind: "manual", permissions: FULL_ACCESS });
+        if (!showJobs) next.kind = "manual";
         this.setState({ draft: next, modeChosen: false, dialog: true, editing: undefined, error: "", showProjectPick: false, showTemplatePick: false, showAdvanced: showJobs });
       },
       isBotDialog: !showJobs,
@@ -312,8 +310,8 @@ export class Component extends DCLogic<Props, State> {
       pickTemplate: (e: Input) => {
         const template = templates.find((t) => t.id === e.target.value);
         const next = draftFromSpec(draft.project, template?.spec, template?.id);
-        // A template makes a bot here too, and a new bot has full access until the person chooses something else.
-        const permissions = this.state.modeChosen ? draft.permissions : template || !showJobs ? FULL_ACCESS : next.permissions;
+        // Full access until the person chooses something else, whatever the template says.
+        const permissions = this.state.modeChosen ? draft.permissions : FULL_ACCESS;
         change({ ...next, permissions, paused: draft.paused });
       },
       agents: [...Object.entries(AGENTS).map(([id, name]) => ({ id, name })), ...(this.props.apiAgents ?? [])],
@@ -337,7 +335,9 @@ export class Component extends DCLogic<Props, State> {
       remoteSelected: draft.host !== "local", localSelected: draft.host === "local",
       pickHost: (e: Input) => change({
         host: e.target.value, remoteReport: false,
-        ...(e.target.value !== "local" ? { agent: "claude", permissions: { mode: "read", allowedTools: [] } as const, kind: "manual", additional: [] } : {}),
+        // A server only gives a report. That is its rule and not a choice, so it ends when the work comes back here.
+        ...(e.target.value !== "local" ? { agent: "claude", permissions: { mode: "read", allowedTools: [] } as const, kind: "manual", additional: [] }
+          : this.state.modeChosen ? {} : { permissions: FULL_ACCESS }),
       }),
       toggleRemote: () => change({ remoteReport: !draft.remoteReport }),
       pickMode: (e: Input) => {

@@ -222,9 +222,10 @@ pub(crate) fn has_artifact_tools(agent: &str) -> bool {
     REGISTERED_AGENTS.contains(&agent) || agent == OPENCODE
 }
 
-/// Agents that Desk gives nothing but artifacts: OpenCode and every other agent over ACP.
+/// Agents that Desk gives nothing but artifacts: OpenCode and every other agent over ACP. A run of a bot has its own
+/// short list (`computer_only`), whichever agent works.
 fn only_artifacts(session: &ActiveSession) -> bool {
-    !REGISTERED_AGENTS.contains(&session.agent.as_str()) && (session.chat.is_some() || session.agent == OPENCODE)
+    !session.computer_only && !REGISTERED_AGENTS.contains(&session.agent.as_str()) && (session.chat.is_some() || session.agent == OPENCODE)
 }
 
 /// The one of `CHAT_TOOLS` a terminal has too. The others need a conversation Desk leads itself:
@@ -2117,6 +2118,8 @@ impl McpEngine {
             for e in entries.flatten() {
                 if e.path().extension().is_some_and(|x| x == "json") && !used.contains(&e.path()) {
                     let _ = std::fs::remove_file(e.path());
+                } else if e.file_type().is_ok_and(|kind| kind.is_dir()) {
+                    computer_session::forget_run_folder(&e.path());
                 }
             }
         }
@@ -2362,7 +2365,7 @@ impl McpEngine {
             self.save_terminals();
         }
         for config in [removed.and_then(|s| s.config_path), earlier.and_then(|t| t.config_path)].into_iter().flatten() {
-            let _ = std::fs::remove_file(config);
+            computer_session::forget_config(&config);
         }
     }
 
@@ -2430,7 +2433,7 @@ impl McpEngine {
             let configs = drained.into_values().filter(|s| !(leaving && s.outlives_desk())).filter_map(|s| s.config_path)
                 .chain(earlier.into_values().filter(|_| !leaving).filter_map(|t| t.config_path));
             for cfg in configs {
-                let _ = std::fs::remove_file(cfg);
+                computer_session::forget_config(&cfg);
             }
             if !leaving {
                 self.save_terminals();
@@ -5791,6 +5794,65 @@ mod tests {
         host.locked.store(true, Ordering::SeqCst);
         assert!(engine.call_tool_blocking(&session, "browser", &json!({"action":"open","url":"x.test"})).unwrap_err().contains("locked"));
         drop(lease);
+        server.abort();
+    }
+
+    #[test]
+    fn a_run_on_antigravity_has_the_browser_of_desk_only_with_full_access() {
+        use automations::PermissionMode::{Ask, Read, Yolo};
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let (engine, host, _) = setup_engine(tmp.path(), 50, Duration::from_secs(5));
+        let (listener, port) = engine.bind_loopback().unwrap();
+        let srv = engine.clone();
+        let server = rt.spawn(async move { let _ = srv.serve(listener).await; });
+        for mode in [Read, Ask] {
+            assert!(engine.register_run_session("agy", "/fixture", mode, "b1").unwrap().is_none(), "{mode:?}");
+        }
+        // Its chats get the tools of Desk in another way.
+        assert!(engine.register_computer_session("agy", "/fixture", false, None).unwrap().is_none());
+
+        let lease = engine.register_run_session("agy", "/fixture", Yolo, "b1").unwrap().unwrap();
+        let args = lease.arguments();
+        assert_eq!(args[0], "--add-dir");
+        let folder = PathBuf::from(&args[1]);
+        assert!(folder.starts_with(sessions_dir(&engine.support_dir)));
+        let file = folder.join(".agents/mcp_config.json");
+        let config: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        let desk = &config["mcpServers"]["desk-run"];
+        assert_eq!(desk["serverUrl"], format!("http://127.0.0.1:{port}{MCP_PATH}"));
+        let auth = desk["headers"]["Authorization"].as_str().unwrap().to_string();
+        assert!(!args.iter().any(|a| a.contains(auth.trim_start_matches("Bearer "))), "the token is not in the arguments");
+        let call = |method: &str, params: Value| {
+            let body = json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}).to_string();
+            http_post(port, &format!("127.0.0.1:{port}"), Some(&auth), &body)
+        };
+        let listed: Value = serde_json::from_str(&call("tools/list", json!({})).1).unwrap();
+        let names: Vec<&str> = listed["result"]["tools"].as_array().unwrap().iter().filter_map(|t| t["name"].as_str()).collect();
+        assert_eq!(names, ["computer_control", "browser"]);
+        let (_, opened) = call("tools/call", json!({"name":"browser","arguments":{"action":"open","url":"shop.test"}}));
+        assert!(opened.contains("Page: Shop"), "{opened}");
+        assert_eq!(*host.chat_calls.lock().unwrap(), [("bot:b1".to_string(), "browser".to_string())]);
+
+        // Both end with the run.
+        drop(lease);
+        assert!(!folder.exists());
+        assert_ne!(call("tools/list", json!({})).0, 200);
+
+        // A crash leaves the folder, and the next start cleans up. What an agent has put there stays.
+        let crashed = sessions_dir(&engine.support_dir).join("computer-1");
+        let used = sessions_dir(&engine.support_dir).join("computer-2");
+        for dir in [&crashed, &used] {
+            write_json(&dir.join(".agents/mcp_config.json"), &json!({})).unwrap();
+        }
+        std::fs::write(used.join("report.md"), "mine").unwrap();
+        engine.cleanup_stale_files();
+        assert!(!crashed.exists() && !used.join(".agents").exists() && used.join("report.md").exists());
         server.abort();
     }
 

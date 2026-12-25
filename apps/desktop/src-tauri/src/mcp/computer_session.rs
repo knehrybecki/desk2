@@ -2,6 +2,28 @@
 use super::*;
 use std::{process::Command, sync::Weak};
 
+/// Where Antigravity looks for tool servers in a folder of its work.
+const AGY_CONFIG: &str = ".agents/mcp_config.json";
+/// One name for all runs, because Antigravity keeps a folder for every name it has seen. Not the name that its chats
+/// have: those get other tools of Desk.
+const AGY_SERVER: &str = "desk-run";
+
+/// Deletes the settings that a session had. Those of Antigravity lie in a folder of their own; it goes too, unless the
+/// agent has put something there.
+pub(super) fn forget_config(path: &Path) {
+    let _ = std::fs::remove_file(path);
+    if path.ends_with(AGY_CONFIG) {
+        for dir in path.ancestors().skip(1).take(2) {
+            let _ = std::fs::remove_dir(dir);
+        }
+    }
+}
+
+/// The same for the folder of a run that a crash has left behind.
+pub(super) fn forget_run_folder(dir: &Path) {
+    forget_config(&dir.join(AGY_CONFIG));
+}
+
 pub(crate) struct ComputerSession {
     registration: SessionRegistration,
     engine: Weak<McpEngine>,
@@ -56,7 +78,35 @@ impl McpEngine {
         read: bool,
         bot: Option<&str>,
     ) -> Result<Option<ComputerSession>, String> {
-        if read || !REGISTERED_AGENTS.contains(&agent) || self.stopped.load(Ordering::SeqCst) {
+        if read || !REGISTERED_AGENTS.contains(&agent) {
+            return Ok(None);
+        }
+        self.open_computer_session(agent, project, bot)
+    }
+
+    /// The same for a run of a bot or an automation. Here Antigravity has these tools too, but only with full access:
+    /// with "ask" it would end its run at the first of them, because nobody can agree.
+    pub(crate) fn register_run_session(
+        self: &Arc<Self>,
+        agent: &str,
+        project: &str,
+        mode: automations::PermissionMode,
+        bot: &str,
+    ) -> Result<Option<ComputerSession>, String> {
+        use automations::PermissionMode::{Read, Yolo};
+        if agent == "agy" {
+            return if mode == Yolo { self.open_computer_session(agent, project, Some(bot)) } else { Ok(None) };
+        }
+        self.register_computer_session(agent, project, mode == Read, Some(bot))
+    }
+
+    fn open_computer_session(
+        self: &Arc<Self>,
+        agent: &str,
+        project: &str,
+        bot: Option<&str>,
+    ) -> Result<Option<ComputerSession>, String> {
+        if self.stopped.load(Ordering::SeqCst) {
             return Ok(None);
         }
         let _guard = self.fs_lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -97,6 +147,22 @@ impl McpEngine {
                     &json!({"mcpServers": {&slug: config["mcpServers"][SERVER_NAME]}}),
                 )?;
                 env.push((GEMINI_DEFAULTS, path.display().to_string()));
+                config_path = Some(path);
+            }
+            // It also reads tool servers from a folder that is added to one run, so its own settings stay as they are.
+            // It fills in no variables there: the token is in this private file, which goes away with the run.
+            "agy" => {
+                let dir = sessions_dir(&self.support_dir).join(&slug);
+                let path = dir.join(AGY_CONFIG);
+                write_json(
+                    &path,
+                    &json!({"mcpServers": {AGY_SERVER: {
+                        "serverUrl": url,
+                        "timeoutSeconds": CLIENT_TIMEOUT_SECS,
+                        "headers": {"Authorization": format!("Bearer {token}")},
+                    }}}),
+                )?;
+                args.extend(["--add-dir".into(), dir.to_string_lossy().into_owned()]);
                 config_path = Some(path);
             }
             _ => return Ok(None),
