@@ -15,6 +15,7 @@ import type {
 import { CHAT_MODELS } from "./chatCatalog";
 import type { SelectedModel } from "./chatChoices";
 import type { ChatAttachment } from "./chatStore";
+import type { EveningWords } from "./eveningWords";
 import {
   callReducer,
   emptySentenceBuffer,
@@ -73,6 +74,8 @@ export interface CallBackend {
   /** Captures the live screen for Freefall (voice + screen vision) mode. */
   captureScreen?(): Promise<ScreenCapture>;
   /** Direct turn against Desk's built-in local llama-server (zero Ollama/CLI required). */
+  /** What is for Desk itself ("Done for today"), in a conversation that is not about one session. */
+  evening?: EveningWords;
   localChat?(
     history: { role: "user" | "assistant"; text: string }[],
     text: string,
@@ -633,6 +636,15 @@ export class CallEngine {
       }
       this.lastVoiceSentNorm = norm;
       this.lastVoiceSentAt = now;
+    }
+    const answer = this.state.call?.sessionSlug ? null : this.backend.evening?.(text);
+    if (answer) {
+      this.dispatch({ type: "append_line", role: "u", text, at: this.now() });
+      const said = await answer;
+      if (this.state.phase !== "active" || this.state.chatId !== chatId) return;
+      this.dispatch({ type: "append_line", role: "a", text: said, at: this.now() });
+      if (speakReply) this.speakText(said);
+      return;
     }
     if (this.state.call?.agent === "local") {
       if (this.localInFlight) {

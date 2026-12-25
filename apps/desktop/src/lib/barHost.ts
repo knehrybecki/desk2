@@ -3,6 +3,7 @@
 import type { Lang } from "@/i18n";
 import { barMarks, barView, quickFrame, quickMarks, type BarMarks, type BarOrder, type BarPermissionId, type BarView } from "./bar";
 import type { BarTalk } from "./barTalk";
+import type { EveningWords } from "./eveningWords";
 import type { LiveMic } from "./liveMic";
 import { QuickBar, type QuickDeps } from "./quickBar";
 import { plain, spokenAnswer } from "./spokenAnswer";
@@ -51,6 +52,8 @@ export interface BarHostDeps {
   /** Draws over the other applications, instead of what was there; null takes it away. */
   draw(marks: BarMarks | null): void;
   close(): void;
+  /** What is for Desk itself ("Done for today"): done at once, and answered in one sentence. */
+  evening?: EveningWords;
   /** Short commands without a model; without it the bar has none. */
   quick?: Omit<QuickDeps, "mic" | "tr" | "policy">;
   /** Shows the bar without taking the keyboard from the application in front. */
@@ -73,6 +76,7 @@ export class BarHost {
   private app = "";
   private error = "";
   private stopped = false;
+  private told = "";
   private missing: Record<BarPermissionId, boolean> | null = null;
   /** The bar has started the session, so it also ends it. */
   private own = false;
@@ -115,6 +119,7 @@ export class BarHost {
             this.handed = true;
             this.refresh();
           },
+          takes: (words) => this.tell(words, true),
           rest: () => (deps.session.active ? "listening" : "off"),
         },
       );
@@ -318,7 +323,36 @@ export class BarHost {
     this.refresh();
   }
 
+  /** What Claude has heard in its own conversation. True: it was for Desk, and the conversation is over. */
+  heard(text: string): boolean {
+    return this.open && this.talking && this.tell(text, true);
+  }
+
+  private tell(text: string, spoken: boolean): boolean {
+    const answer = this.deps.evening?.(text);
+    if (!answer) return false;
+    this.fresh();
+    this.again = null;
+    if (!this.foreign) this.deps.mic.close();
+    this.deps.talk?.close();
+    const { turn } = this;
+    void answer.then(async (said) => {
+      if (turn !== this.turn) return;
+      this.told = said;
+      // Set before it is shown: it does not go away in the middle of its sentence.
+      this.speaking = spoken;
+      this.refresh();
+      if (!spoken) return;
+      await this.deps.speak(said);
+      if (turn !== this.turn) return;
+      this.speaking = false;
+      this.refresh();
+    });
+    return true;
+  }
+
   private say(text: string, spoken: boolean) {
+    if (this.tell(text, spoken)) return;
     if (this.talking) return this.deps.talk?.say(text);
     this.fresh();
     this.spoken = spoken;
@@ -465,6 +499,7 @@ export class BarHost {
     this.deps.hush();
     this.speaking = false;
     this.error = "";
+    this.told = "";
     this.stopped = false;
     this.missing = null;
     this.handed = false;
@@ -531,6 +566,7 @@ export class BarHost {
         talk,
         quick: this.shownQuick(),
         handed: this.handed,
+        told: this.told,
         app: this.app,
         listening: talk ? talk.mode === "listening" : this.open && on && !(this.foreign && muted()),
         heard,

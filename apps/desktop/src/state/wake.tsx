@@ -17,6 +17,7 @@ import { LiveLookPicker } from "@/components/LiveLookPicker";
 import { useToast } from "@/components/ui/toast";
 import { useDesk } from "./deskContext";
 import { useCall } from "./call";
+import { speakAnswer, useEveningWords } from "./eveningWords";
 import { useScreenLive } from "./live";
 import { usePrefs } from "./prefs";
 import "@/styles/wake.css";
@@ -106,8 +107,9 @@ export function WakeProvider({ children }: { children: React.ReactNode }) {
   const toast = useToast();
   const { lang } = usePrefs();
   const native = isTauriRuntime();
-  const latest = useRef({ desk, navigate, toast, lang, callEngine });
-  latest.current = { desk, navigate, toast, lang, callEngine };
+  const evening = useEveningWords();
+  const latest = useRef({ desk, navigate, toast, lang, callEngine, evening });
+  latest.current = { desk, navigate, toast, lang, callEngine, evening };
   const ready = useRef(false);
   const settings = useRef(loadWakeSettings(storage()));
   const [speaking, setSpeaking] = useState(false);
@@ -120,7 +122,14 @@ export function WakeProvider({ children }: { children: React.ReactNode }) {
     if (busy.current || latest.current.desk.locked) return;
     busy.current = true;
     setStarting(true);
-    try { await summonAssistant(latest.current.callEngine, question); }
+    try {
+      const answer = question && latest.current.evening(question);
+      if (answer) {
+        const said = await answer;
+        latest.current.toast(said);
+        await speakAnswer(said).catch(() => {});
+      } else await summonAssistant(latest.current.callEngine, question);
+    }
     catch (e) { latest.current.toast(e instanceof Error ? e.message : String(e)); }
     finally { setStarting(false); }
   }).current;

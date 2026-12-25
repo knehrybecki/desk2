@@ -5,6 +5,7 @@ import { CallEngine } from "@/lib/callEngine";
 import type { CallState } from "@/lib/callModel";
 import { useChatsCore } from "./chats";
 import { useDesk } from "./deskContext";
+import { useEveningWords } from "./eveningWords";
 
 interface CallContextValue {
   engine: CallEngine;
@@ -19,6 +20,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
   const { home } = useDesk();
   const homeRef = useRef(home);
   homeRef.current = home;
+  const evening = useEveningWords();
   const engine = useMemo(
     () =>
       new CallEngine(
@@ -47,9 +49,10 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
           agentCallFinish: agentCalls.finish,
           captureScreen: api.screenCapture,
           localChat: api.localLlmChat,
+          evening,
         },
       ),
-    [store, phone],
+    [store, phone, evening],
   );
 
   const state = useSyncExternalStore(engine.subscribe, engine.getSnapshot);

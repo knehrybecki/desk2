@@ -74,6 +74,16 @@ beforeEach(() => {
 });
 
 describe("sessions", () => {
+  it("counts the ones that work", () => {
+    const { bridge, now } = setup();
+    expect(bridge.working()).toBe(0);
+    const model = now.model()!;
+    now.model = () => ({ ...model, sessions: model.sessions.map((s, i) => ({ ...s, status: i ? "working" : "waiting" })) }) as typeof model;
+    expect(bridge.working()).toBe(2);
+    now.model = () => null;
+    expect(bridge.working()).toBe(0);
+  });
+
   it("writes and reads in the conversation that the tile shows", async () => {
     const { bridge, backend, store, chat } = setup();
     expect(await bridge.answer({ kind: "say", slug: "a", text: "Cześć" })).toEqual({});

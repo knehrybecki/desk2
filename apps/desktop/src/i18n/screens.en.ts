@@ -132,6 +132,10 @@ export const screensEn: Record<string, string> = {
   "Mac działa na baterii. Przy 20% się odezwie.": "The Mac runs on battery. At 20% it will speak up.",
   "Wracam": "I'm back",
   "Zmień godzinę": "Change the hour",
+  "Cisza do {time}, {what}.": "Silence until {time}, {what}.",
+  "żadna sesja nie pracuje": "no session is working",
+  "Cisza skończona.": "The silence is over.",
+  "Cisza może trwać do pełnej godziny od 5:00 do 9:00.": "The silence can last until a full hour from 5:00 to 9:00.",
   // The agent's questions above the message field
   "Pytania agenta": "The agent's questions",
   "Agent ma pytanie": "The agent has a question",

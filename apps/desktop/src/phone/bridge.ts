@@ -450,6 +450,11 @@ export class PhoneBridge {
 
   // ---- sessions ----------------------------------------------------------------------------------------------
 
+  /** How many sessions work now, as Start counts them. */
+  working(): number {
+    return this.p.desk().model()?.sessions.filter((s) => s.status === "working").length ?? 0;
+  }
+
   private overview() {
     const { desk, store } = this.p;
     const { owner, tr } = desk();

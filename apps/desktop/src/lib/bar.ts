@@ -152,6 +152,8 @@ export interface BarState {
   quick?: QuickState | null;
   /** Its words have just gone to Claude. */
   handed?: boolean;
+  /** What Desk itself has answered ("Done for today"). It needs no control of the computer. */
+  told?: string;
 }
 
 type Tr = (text: string, vars?: Record<string, string | number>) => string;
@@ -282,6 +284,7 @@ export function barView(s: BarState, tr: Tr): BarView {
     options: { ask: ask && !free && !live.trusted, takeover, draw, shortcut: s.shortcut },
     ...more,
   });
+  if (s.told && !live.consent) return show(s.told.length <= ONE_LINE ? "done" : "answer", { text: s.told, ok: true, app: s.app });
   if (s.off) {
     return show("off", { text: tr("Sterowanie komputerem jest wyłączone"), detail: tr("Desk nie patrzy teraz na ekran i niczego nie klika.") });
   }

@@ -12,12 +12,15 @@ import { BarSpeech } from "@/lib/barSpeech";
 import { BarTalk } from "@/lib/barTalk";
 import { computer } from "@/lib/computer";
 import { computerPolicy } from "@/lib/computerPolicy";
+import { SettledWords } from "@/lib/eveningWords";
 import { displayCombo } from "@/lib/keys";
+import { nextCaption } from "@/lib/liveStage";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import { onboardingApi } from "@/lib/onboardingApi";
 import { isMac } from "@/lib/platform";
 import { getDefaultVoiceAgent, rememberAsking,resolveTtsEngineForAgent, useVoiceDefaults } from "@/lib/voiceDefaults";
 import { useDesk } from "./deskContext";
+import { useEveningWords } from "./eveningWords";
 import { useScreenLive } from "./live";
 import { usePrefs } from "./prefs";
 
@@ -49,8 +52,10 @@ export function SystemBar() {
   const { enabled, preview } = computerPolicy(layout, clickApproval);
   const shortcut = useBarKeys();
   const { lang } = usePrefs();
+  const evening = useEveningWords();
+  const toast = useToast();
 
-  const now = { live, navigate, tr, settings: { enabled, preview, listens: micMode === "live", shortcut, lang } };
+  const now = { live, navigate, tr, toast, settings: { enabled, preview, listens: micMode === "live", shortcut, lang } };
   const latest = useRef(now);
   latest.current = now;
   const host = useRef<BarHost | null>(null);
@@ -104,6 +109,7 @@ export function SystemBar() {
       },
       close: () => void api.freefallClose().catch(ignore),
       appear: () => void api.freefallAppear().catch(ignore),
+      evening,
       quick: {
         plan: api.screenQuickPlan,
         run: api.screenQuickRun,
@@ -120,6 +126,23 @@ export function SystemBar() {
     });
     host.current = bar;
 
+    // A conversation in which the agent hears by itself, in the bar or in Desk's window.
+    const heard = new SettledWords((text) => {
+      if (bar.heard(text)) return;
+      const answer = evening(text);
+      if (!answer) return;
+      void api.voiceLiveStop().catch(ignore);
+      void answer.then((said) => {
+        latest.current.toast(said);
+        return speech.speak(said);
+      });
+    });
+    const hear = (ev: { kind?: string; mode?: string; text?: string }) => {
+      if (ev.kind === "stop" || ev.kind === "fallback") return heard.drop();
+      const said = nextCaption(null, ev);
+      if (said?.role === "u") heard.hear(said.text);
+    };
+
     // One reading after another: the orders must be carried out as they were given.
     let reading = Promise.resolve();
     const read = () => {
@@ -134,17 +157,21 @@ export function SystemBar() {
       api.onFreefallOrders(read),
       api.onVoiceQuick((phase) => bar.quickKey(phase)),
       api.onLiveStop(() => bar.escape()),
-      api.onVoiceLive((ev) => talk.handle(ev as Parameters<BarTalk["handle"]>[0])),
+      api.onVoiceLive((ev) => {
+        talk.handle(ev as Parameters<BarTalk["handle"]>[0]);
+        hear(ev as Parameters<typeof hear>[0]);
+      }),
       api.onVoiceSpeaking((ev) => speech.handleSpeaking(ev)),
       api.onVoiceError((ev) => speech.handleError(ev)),
     ];
     read();
     return () => {
       host.current = null;
+      heard.drop();
       bar.dispose();
       offs.forEach((off) => void off.then((stop) => stop()).catch(ignore));
     };
-  }, [session, mic]);
+  }, [session, mic, evening]);
 
   useEffect(() => host.current?.refresh(), [enabled, muted, shortcut, tr]);
   useEffect(() => {

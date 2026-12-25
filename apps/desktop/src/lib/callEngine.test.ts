@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { CallEngine, type CallBackend } from "./callEngine";
 import { MicLease } from "./micLease";
 import { setTtsOutputMode } from "./voiceDefaults";
@@ -67,6 +67,34 @@ describe("CallEngine stops the phone ringing", () => {
     d.engine.handleIncoming(incoming({ id: "r3" }));
     d.engine.decline();
     expect(d.dismissed).toEqual(["r3"]);
+  });
+});
+
+describe("what is for Desk itself", () => {
+  const backend: Partial<CallBackend> = {
+    evening: (text) => (text === "Kończę na dziś" ? Promise.resolve("Cisza do 7:00.") : null),
+    agentCallAnswer: async () => "s1",
+  };
+
+  it("is answered out loud and never reaches the agent", async () => {
+    const a = make({ backend });
+    await a.engine.startLive(incoming({ id: "l1", initialPrompt: null }));
+    const before = a.sent.length;
+    await a.engine.sendUserMessage("Kończę na dziś");
+    expect(a.sent).toHaveLength(before);
+    expect(a.spoken.at(-1)).toBe("Cisza do 7:00.");
+    expect(a.engine.getSnapshot().lines.slice(-2).map((l) => l.text)).toEqual(["Kończę na dziś", "Cisza do 7:00."]);
+    await a.engine.sendUserMessage("Co robią moje sesje?");
+    expect(a.sent).toHaveLength(before + 1);
+  });
+
+  it("stays with the session in a call about that session", async () => {
+    const evening = vi.fn(() => null);
+    const a = make({ backend: { ...backend, evening } });
+    a.engine.handleIncoming(incoming({ sessionSlug: "p" }));
+    await a.engine.answer();
+    await a.engine.sendUserMessage("Kończę na dziś");
+    expect(evening).not.toHaveBeenCalled();
   });
 });
 

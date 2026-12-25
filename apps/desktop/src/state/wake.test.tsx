@@ -14,6 +14,8 @@ const runtime = vi.hoisted(() => ({
   live: null as ((ev: { kind: string; engine?: string }) => void) | null,
   screen: null as ((screen: string) => void) | null,
   startLocal: vi.fn(async () => {}), sayLocal: vi.fn(async () => {}),
+  speak: vi.fn(async (_text: string) => {}),
+  evening: vi.fn((text: string) => (text === "kończę na dziś" ? Promise.resolve("Cisza do 7:00.") : null)),
   api: {
     freefallOpen: vi.fn(async (_voice?: boolean) => {}),
     showDesk: vi.fn(async () => {}),
@@ -40,7 +42,8 @@ vi.mock("@/state/deskContext", () => ({
 vi.mock("@/state/call", () => ({
   useCall: () => ({ state: { phase: "idle" }, engine: { startLive: runtime.startLocal, sendUserMessage: runtime.sayLocal } }),
 }));
-vi.mock("@/state/live", () => ({ useScreenLive: () => ({ state: { phase: "idle" }, fnHold: false }) }));
+vi.mock("@/state/eveningWords", () => ({ useEveningWords: () => runtime.evening, speakAnswer: runtime.speak }));
+vi.mock("@/state/live",() => ({ useScreenLive: () => ({ state: { phase: "idle" }, fnHold: false }) }));
 vi.mock("@/state/prefs", () => ({ usePrefs: () => ({ lang: runtime.lang }) }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -125,6 +128,17 @@ describe("Hej Desk", () => {
     await emit("voice://agent", { text: "co robią moje sesje", owner: "wake", captureId: 1 });
     expect(runtime.api.voiceLiveStart).toHaveBeenCalledTimes(1);
     expect(runtime.api.voiceLiveText).toHaveBeenCalledWith("co robią moje sesje");
+  });
+
+  it("answers \"done for today\" itself and starts no conversation", async () => {
+    localStorage.setItem(WAKE_SETTINGS_KEY, JSON.stringify({ enabled: true, phrase: "hej desk" }));
+    setDefaultVoiceAgent("claude");
+    await render();
+    await emit("voice://state", { listening: true, held: false, owner: "wake", captureId: 1 });
+    await emit("voice://agent", { text: "kończę na dziś", owner: "wake", captureId: 1 });
+    expect(runtime.toast).toHaveBeenCalledWith("Cisza do 7:00.");
+    expect(runtime.speak).toHaveBeenCalledExactlyOnceWith("Cisza do 7:00.");
+    expect(runtime.api.voiceLiveStart).not.toHaveBeenCalled();
   });
 
   it("starts one conversation, also when the phrase is heard twice", async () => {

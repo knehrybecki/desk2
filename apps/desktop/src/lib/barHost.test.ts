@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ScreenCapture } from "@desk2/protocol";
+import type { EveningView, ScreenCapture } from "@desk2/protocol";
 import type { BarMarks, BarOrder, BarPermissionId, BarView } from "./bar";
 import { BarHost } from "./barHost";
 import { BarSpeech } from "./barSpeech";
+import { sayEvening } from "./eveningWords";
 import { LiveMic } from "./liveMic";
 import { LiveBlocked, LiveSession } from "./liveSession";
 import { MicLease } from "./micLease";
@@ -38,7 +39,10 @@ function desk() {
     report: async (): Promise<QuickReport> => ({ state: "done", text: "Zrobione" }),
     numbers: async (_id?: number, _part?: number): Promise<QuickNumbers | { none: true; app: string } | null> => numbered(),
     window: "Notatki 3",
+    night: null as { since: number; until: number } | null,
   };
+  /** The silences that were started, by their hour; 0: one was ended. */
+  const hours: number[] = [];
   const picked: number[] = [];
   /** What the core was asked to plan, did, and how it was armed. */
   const planned: QuickIntent[] = [];
@@ -124,6 +128,13 @@ function desk() {
     draw: (marks) => void drawn.push(marks),
     close: () => void closed++,
     appear: () => void appeared++,
+    evening: (text) => sayEvening(text, {
+      view: { night: mac.night } as EveningView,
+      start: async (hour) => void hours.push(hour),
+      end: async () => void hours.push(0),
+      works: () => 3,
+      tr: (words) => words,
+    }),
     quick: {
       plan: (intent) => {
         planned.push(intent);
@@ -147,7 +158,7 @@ function desk() {
   const pass = (ms = 1) => vi.advanceTimersByTimeAsync(ms);
   return {
     mac, replies, done, told, spoken, views, drawn, opened, session, mic, host, pass,
-    planned, ran, guards, picked,
+    planned, ran, guards, picked, hours,
     /** How many times the bar came up without taking the keyboard. */
     appeared: () => appeared,
     /** A short command: right ⌘ held, let go, and then the sentence comes. */
@@ -189,6 +200,8 @@ function desk() {
     },
   };
 }
+/** Longer than a finished task stays on the screen. */
+const DONE = 4000;
 const open: BarOrder = { type: "opened", voice: false };
 /** "Hej Desk". */
 const call: BarOrder = { type: "opened", voice: true };
@@ -204,6 +217,64 @@ const missing = (screen: boolean, accessibility: boolean): Record<BarPermissionI
 
 beforeEach(() => void vi.useFakeTimers());
 afterEach(() => void vi.useRealTimers());
+
+describe("\"done for today\" in the bar", () => {
+  it("written, it is answered in the bar without a session, and goes away", async () => {
+    const t = await opened();
+    await t.order(say("Kończę na dziś, do ósmej"));
+    expect(t.hours).toEqual([8]);
+    expect(t.bar().text).toBe("Cisza do 8:00, 3 sesje pracują.");
+    expect([t.started(), t.told, t.spoken]).toEqual([0, [], []]);
+    await t.pass(DONE);
+    expect(t.closed()).toBe(1);
+  });
+
+  it("said, it is also answered out loud, and stays until the end of the sentence", async () => {
+    const t = desk();
+    await t.order(open);
+    await t.hear("kończę na dziś");
+    expect(t.hours).toEqual([7]);
+    expect(t.spoken).toEqual(["Cisza do 7:00, 3 sesje pracują."]);
+    await t.pass(DONE);
+    expect(t.closed()).toBe(0);
+    await t.said();
+    await t.pass(DONE);
+    expect(t.closed()).toBe(1);
+  });
+
+  it("said with right ⌘, it is no short command for the Mac", async () => {
+    const t = desk();
+    await t.hold("kończę na dziś");
+    expect([t.hours, t.planned, t.started()]).toEqual([[7], [], 0]);
+    expect(t.bar().text).toBe("Cisza do 7:00, 3 sesje pracują.");
+  });
+
+  it("works also when control of the computer is off", async () => {
+    const t = await opened();
+    t.mac.enabled = false;
+    await t.order(say("kończę na dziś"));
+    expect(t.hours).toEqual([7]);
+    expect(t.bar().text).toBe("Cisza do 7:00, 3 sesje pracują.");
+  });
+
+  it("starts nothing for an hour that is not there", async () => {
+    const t = await opened();
+    await t.order(say("kończę na dziś, do dziesiątej"));
+    expect([t.hours, t.started()]).toEqual([[], 0]);
+    expect(t.bar().text).toContain("od 5:00 do 9:00");
+  });
+
+  it("\"I'm back\" ends the silence; without one Claude hears it like any other sentence", async () => {
+    const day = await opened();
+    await day.order(say("Wracam"));
+    expect([day.hours, day.started()]).toEqual([[], 1]);
+    const t = await opened();
+    t.mac.night = { since: 0, until: Date.now() / 1000 + 3600 };
+    await t.order(say("Wracam"));
+    expect([t.hours, t.started()]).toEqual([[0], 0]);
+    expect(t.bar().text).toBe("Cisza skończona.");
+  });
+});
 
 describe("the bar and what stands behind it", () => {
   it("opens over the application in front and listens when the person has chosen so", async () => {

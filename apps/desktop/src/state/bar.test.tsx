@@ -111,7 +111,16 @@ vi.mock("@/lib/computer", async (original) => {
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
 vi.mock("@/components/lockContext", () => ({ useDeskLocked: () => world.locked }));
 vi.mock("@/components/ui/toast", () => ({ useToast: () => toast }));
-vi.mock("./chats", () => ({ useChats: () => ({ store: chats }) }));
+vi.mock("./chats", () => ({
+  useChats: () => ({ store: chats }),
+  useChatsCore: () => ({ phone: { working: () => 3 } }),
+}));
+const evening = vi.hoisted(() => ({
+  view: { night: null as object | null, lid: false },
+  start: vi.fn(async (_hour: number, _lid: boolean) => {}),
+  end: vi.fn(async () => {}),
+}));
+vi.mock("./evening", () => ({ useEvening: () => evening }));
 vi.mock("./deskContext", () => ({ useDesk: () => ({ layout: world.layout }) }));
 
 import { CHAT_MODELS } from "@/lib/chatCatalog";
@@ -182,6 +191,19 @@ describe("the bar over the system", () => {
     expect(view()).toMatchObject({ mode: "answer", text: "Cześć." });
     await order({ type: "leave" });
     expect(api.voiceLiveStop).toHaveBeenCalled();
+  });
+
+  it("said to Claude in its own conversation, \"done for today\" is for Desk, which ends the conversation and answers", async () => {
+    setDefaultVoiceAgent("claude");
+    await render();
+    await order({ type: "opened", voice: true });
+    await emit("live", { kind: "status", mode: "listening", text: "Ty: kończę na" });
+    await emit("live", { kind: "status", mode: "listening", text: "Ty: kończę na dziś" });
+    await wait(1000);
+    expect(evening.start).toHaveBeenCalledExactlyOnceWith(7, false);
+    expect(api.voiceLiveStop).toHaveBeenCalled();
+    expect(view()).toMatchObject({ mode: "done", text: "Cisza do 7:00, 3 sesje pracują." });
+    expect(api.voiceLiveText).not.toHaveBeenCalled();
   });
 
   describe("a short command with right ⌘ never waits for Claude", () => {

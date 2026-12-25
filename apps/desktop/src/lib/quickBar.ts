@@ -94,6 +94,8 @@ export interface QuickHost {
   over(): void;
   /** The words go to Claude, as if they had been written in the bar. */
   handOver(words: string): void;
+  /** The words are for Desk itself, and it does them now. */
+  takes(words: string): boolean;
   /** The guard that stays when this step is over. */
   rest(): Guard;
 }
@@ -237,6 +239,12 @@ export class QuickBar {
       if (allows(answer)) return allows(answers(withoutLostNo(words))) ? this.answer(true) : undefined;
       // Other words drop the question; a command among them is then done.
       if (answer !== "instead") return answer ? this.answer(false) : undefined;
+    }
+    if (words && this.host.takes(words)) {
+      this.turn++;
+      this.leave();
+      this.state = null;
+      return this.host.changed();
     }
     const command = words ? parseQuick(words) : null;
     // Under numbers, what is neither a number nor a command leaves them there.

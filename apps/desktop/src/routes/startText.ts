@@ -58,7 +58,12 @@ export function collected(finished: number, tr: Tr): string {
   const what = finished ? count(finished, [tr("{n} gotowa praca"), tr("{n} gotowe prace"), tr("{n} gotowych prac")]) : tr("nic");
   return fill(tr("Zebrane na rano: {what}"), { what });
 }
-export const waitTill = (n: number, tr: Tr) =>
+/** "Cisza do 7:00, 3 sesje pracują." */
+export function silenceSaid(time: string, work: number, tr: Tr): string {
+  const what = work ? count(work, [tr("{n} sesja pracuje"), tr("{n} sesje pracują"), tr("{n} sesji pracuje")]) : tr("żadna sesja nie pracuje");
+  return fill(tr("Cisza do {time}, {what}."), { time, what });
+}
+export const waitTill =(n: number, tr: Tr) =>
   count(n, [tr("Bez odpowiedzi {n} sesja poczeka do rana."), tr("Bez odpowiedzi {n} sesje poczekają do rana."), tr("Bez odpowiedzi {n} sesji poczeka do rana.")]);
 
 /** The name goes before the line, the way one calls a person. */
