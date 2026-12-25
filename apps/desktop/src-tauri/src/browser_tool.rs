@@ -4,6 +4,7 @@
 //! A bot works in its own browser (its tabs and logins), every other chat in the shared one. There it sees
 //! and uses only its own tab, until `switch` takes it to a page the person has open.
 
+use crate::brake::Hit;
 use crate::chat::ChatEvent;
 use crate::native_browser::{self as pages, Tab};
 use base64::Engine;
@@ -241,6 +242,40 @@ pub fn run(app: &AppHandle, chat: &str, args: &Value) -> Result<Value, String> {
     let turn = memory().turns.entry(session.clone()).or_default().clone();
     let _turn = turn.lock().unwrap_or_else(|e| e.into_inner());
     Worker { app, chat, session }.run(&step)
+}
+
+/// What the safety brake says to a step before it is done.
+pub fn braked(app: &AppHandle, chat: &str, args: &Value) -> Result<Option<Hit>, String> {
+    Ok(pressed(app, chat, args)?.and_then(|(names, host)| crate::brake::page::check(&names, &host)))
+}
+
+/// The button a step would press, by all the names it has on the page now, and the host of the page. A step that will
+/// fail anyway has none, and `run` says why.
+pub fn pressed(app: &AppHandle, chat: &str, args: &Value) -> Result<Option<(String, String)>, String> {
+    let step: Step = serde_json::from_value(args.clone()).map_err(|e| format!("Invalid browser call: {e}"))?;
+    let Some(of) = presses(&step) else { return Ok(None) };
+    let session = session_of(chat);
+    let turn = memory().turns.entry(session.clone()).or_default().clone();
+    let _turn = turn.lock().unwrap_or_else(|e| e.into_inner());
+    let own = memory().current.get(chat).cloned();
+    let tabs = pages::tabs(&session);
+    let Some(tab) = current_of(&session, &tabs, own.as_deref()).filter(|t| !t.failed) else { return Ok(None) };
+    let Some(host) = tauri::Url::parse(&tab.url).ok().and_then(|u| u.host_str().map(String::from)) else { return Ok(None) };
+    pages::keep_awake(app, &tab.id);
+    let input = json!({ "action": "pressed", "of": of, "ref": step.r#ref, "text": step.text });
+    let names = Worker { app, chat, session }.script(&tab.id, input).map_err(|reason| framed("The step did not work.", &[&reason], rand::random()))?;
+    Ok(Some((names, host)))
+}
+
+/// How a step presses a button, if it does.
+fn presses(step: &Step) -> Option<&'static str> {
+    match (step.action, step.key.as_deref()) {
+        (Action::Click, _) => Some("click"),
+        (Action::Type, _) if step.submit => Some("type"),
+        (Action::Press, Some("Enter")) => Some("enter"),
+        (Action::Press, Some("Space" | " ")) => Some("space"),
+        _ => None,
+    }
 }
 
 struct Worker<'a> {

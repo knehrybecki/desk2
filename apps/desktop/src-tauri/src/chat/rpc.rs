@@ -1,10 +1,14 @@
 //! Line-delimited stdio. One outstanding client request during startup, then
 //! one prompt at a time. Server request ids are a separate namespace.
 use super::{Agent, ChatEvent, CompactionState, Config, ModelInfo, Permission, ask, changes, parse::Turn, policy::AskPolicy, short, valid_session};
+use crate::brake::consent::Consents;
+use crate::brake::hook::{self, Mode};
+use crate::brake::{Hit, Stop};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
 use tempfile::NamedTempFile;
 
 // Subset of codex app-server generate-json-schema (0.177.1), v1 initialize
@@ -174,7 +178,8 @@ enum Approval {
     /// Codex asks for a tool of an MCP server with an empty form. `session`: it may stay allowed.
     Mcp { session: bool },
     Legacy,
-    Acp { options: Vec<Value> },
+    /// `braked`: what the safety brake stopped in the step, and which step it is.
+    Acp { options: Vec<Value>, step: String, braked: Vec<Hit> },
     /// An ACP agent asks the person: a form that only the person fills in.
     Question(ask::Form),
 }
@@ -187,7 +192,7 @@ impl Approval {
             Self::Mcp { .. } => json!({"action":"decline"}),
             Self::Legacy if allow => json!({"decision":"approved"}),
             Self::Legacy => json!({"decision":{"denied":{"rejection":"Denied by the user"}}}),
-            Self::Acp { options } => {
+            Self::Acp { options, .. } => {
                 // A one-shot approval must never pick an "always" option.
                 let kind = if allow { "allow_once" } else { "reject_once" };
                 match options
@@ -214,7 +219,7 @@ impl Approval {
 
     fn decision_yolo(&self) -> Value {
         match self {
-            Self::Acp { options } => {
+            Self::Acp { options, .. } => {
                 let pick = |kind: &str| {
                     options
                         .iter()
@@ -272,6 +277,10 @@ pub(super) struct Client {
     /// What ACP steps change in files: some agents tell it before the end of the step only.
     changes: HashMap<String, Vec<changes::FileChange>>,
     text: HashMap<String, String>,
+    /// The folder of the session, when the safety brake looks at the steps of this agent.
+    guarded: Option<PathBuf>,
+    /// What the person has just allowed in a step. OpenCode asks twice about one that leaves the project.
+    passed: HashMap<String, Vec<Hit>>,
 }
 
 impl Client {
@@ -293,6 +302,8 @@ impl Client {
             items: HashMap::new(),
             changes: HashMap::new(),
             text: HashMap::new(),
+            guarded: None,
+            passed: HashMap::new(),
         }
     }
 
@@ -373,6 +384,8 @@ impl Client {
         self.items.clear();
         self.changes.clear();
         self.text.clear();
+        self.passed.clear();
+        self.guarded = super::policy::braked(cfg).then(|| cfg.cwd.clone());
         self.turn_id = None;
         self.prompt = Some(text);
         if self.stage != Stage::Init {
@@ -560,11 +573,65 @@ impl Client {
             .pending
             .remove(id)
             .ok_or("Unknown or expired permission request")?;
+        if let Approval::Acp { step, braked, .. } = &req
+            && allow
+            && !braked.is_empty()
+            // After the question about the command itself comes no other.
+            && self.items.get(step).is_some_and(|told| told["kind"] != "execute")
+        {
+            self.passed.insert(step.clone(), braked.clone());
+        }
         let mut result = req.decision(allow);
         if allow && always && matches!(req, Approval::Mcp { session: true }) {
             result["_meta"] = json!({"persist":"session"});
         }
         Ok(self.encode(json!({"id":wire,"result":result})))
+    }
+
+    /// What the safety brake stopped in a request.
+    pub fn braked(&self, id: &str) -> &[Hit] {
+        match self.pending.get(id) {
+            Some((_, Approval::Acp { braked, .. })) => braked,
+            _ => &[],
+        }
+    }
+
+    /// Answers what the safety brake stopped, when no person has to: it was allowed before, or `nobody` can answer now.
+    /// Gives the answer and what stays undone.
+    pub fn brake(&mut self, events: &mut Vec<ChatEvent>, nobody: Option<Mode>, consents: &mut Consents) -> Option<(String, Vec<Hit>)> {
+        let (at, id, hits) = events.iter().enumerate().find_map(|(at, event)| match event {
+            ChatEvent::PermissionRequest { id, brake, .. } if !brake.is_empty() => Some((at, id.clone(), brake.clone())),
+            _ => None,
+        })?;
+        let covered = consents.cover(&hits, Instant::now());
+        if !covered && nobody.is_none() {
+            return None;
+        }
+        let answer = self.answer(&id, covered, false).ok()?;
+        events.remove(at);
+        Some((answer, if covered { Vec::new() } else { hits }))
+    }
+
+    /// Refuses what still waits with the safety brake: the requests, the lines for the agent, and what stays undone.
+    pub fn refuse_braked(&mut self) -> Vec<(String, String, Vec<Hit>)> {
+        let waiting: Vec<String> = self.pending.keys().filter(|id| !self.braked(id).is_empty()).cloned().collect();
+        waiting
+            .into_iter()
+            .filter_map(|id| {
+                let hits = self.braked(&id).to_vec();
+                let line = self.answer(&id, false, false).ok()?;
+                Some((id, line, hits))
+            })
+            .collect()
+    }
+
+    /// What the safety brake says to a step. `before`: what the step was called with, as told before this question.
+    fn look(&self, call: &Value, before: &Value) -> Option<Stop> {
+        let folder = self.guarded.as_ref()?;
+        let mut input = before.as_object().cloned().unwrap_or_default();
+        input.extend(call["rawInput"].as_object().cloned().unwrap_or_default());
+        let step = self.items.get(&string(call, "toolCallId")).unwrap_or(call);
+        crate::brake::acp::check(step, &input.into(), hook::place(&crate::env::runtime_dir(&crate::env::support_dir()), folder, folder))
     }
 
     pub fn interrupt(&mut self, session: &str) -> Option<String> {
@@ -787,6 +854,8 @@ impl Client {
         permission: Permission,
         out: &mut Vec<ChatEvent>,
     ) -> Option<String> {
+        let step = string(&p["toolCall"], "toolCallId");
+        let before = self.items.get(&step).map(|told| told["rawInput"].clone()).unwrap_or_default();
         if self.acp && method == "session/request_permission" {
             // For some agents this is the first word about the step, and the only one about what it changes.
             self.step(&p["toolCall"], out);
@@ -810,7 +879,7 @@ impl Client {
             meta["tool_name"].as_str().unwrap_or("tool")
         );
         let browser = mcp_tool == crate::browser_tool::CLI_NAME;
-        let (request, tool) = match (self.acp, method) {
+        let (mut request, tool) = match (self.acp, method) {
             // Real forms of a server cannot be filled in here: they stay unsupported.
             (false, "mcpServer/elicitation/request") if meta["codex_approval_kind"] == "mcp_tool_call" => {
                 let offered = meta["persist"] == "session"
@@ -825,6 +894,8 @@ impl Client {
             (true, "session/request_permission") => (
                 Approval::Acp {
                     options: p["options"].as_array().cloned().unwrap_or_default(),
+                    step: step.clone(),
+                    braked: Vec::new(),
                 },
                 p["toolCall"]["title"].as_str().unwrap_or("tool"),
             ),
@@ -837,7 +908,22 @@ impl Client {
         if matches!(permission, Permission::Read) {
             return Some(self.encode(json!({"id":wire,"result":request.decision(false)})));
         }
-        if matches!(permission, Permission::Yolo) {
+        let mut brake = Vec::new();
+        if let Approval::Acp { braked, .. } = &mut request {
+            match self.look(&p["toolCall"], &before) {
+                None => {}
+                Some(Stop::Refuse(_)) => return Some(self.encode(json!({"id":wire,"result":request.decision(false)}))),
+                Some(Stop::Ask(hits)) => {
+                    if self.passed.get(&step).is_some_and(|passed| hits.iter().all(|hit| passed.contains(hit))) {
+                        self.passed.remove(&step);
+                        return Some(self.encode(json!({"id":wire,"result":request.decision(true)})));
+                    }
+                    braked.clone_from(&hits);
+                    brake = hits;
+                }
+            }
+        }
+        if matches!(permission, Permission::Yolo) && brake.is_empty() {
             return Some(self.encode(json!({"id":wire,"result":request.decision_yolo()})));
         }
         if !self.acp && matches!(permission, Permission::Edit) {
@@ -866,7 +952,7 @@ impl Client {
             summary: details.to_string(),
             cwd: p["cwd"].as_str().map(str::to_owned),
             always_rule,
-            brake: Vec::new(),
+            brake,
         });
         None
     }
@@ -1352,5 +1438,94 @@ mod tests {
         let reply: Value = serde_json::from_str(&raw).unwrap();
         assert_eq!(reply["result"]["outcome"], json!({"outcome": "selected", "optionId": "always"}));
         assert!(!out.iter().any(|e| matches!(e, ChatEvent::PermissionRequest { .. })));
+    }
+
+    #[cfg(unix)]
+    mod brake {
+        use super::*;
+        use crate::brake::Kind;
+
+        /// A chat with full rights whose steps the safety brake looks at.
+        fn client(dir: &Path) -> Client {
+            let mut client = Client::new(Agent::Opencode);
+            client.guarded = Some(dir.to_path_buf());
+            client
+        }
+
+        fn step(client: &mut Client, id: i64, call: Value) -> (Option<Value>, Vec<ChatEvent>) {
+            let mut out = Vec::new();
+            let asked = json!({"sessionId":"s","options":[{"optionId":"yes","kind":"allow_once"},{"optionId":"ever","kind":"allow_always"},{"optionId":"no","kind":"reject_once"}],"toolCall":call});
+            let reply = client.approval(RequestId::Number(id), "session/request_permission", &asked, Permission::Yolo, &mut out);
+            out.retain(|event| matches!(event, ChatEvent::PermissionRequest { .. }));
+            (reply.map(|line| chosen(&line)), out)
+        }
+
+        fn chosen(line: &str) -> Value {
+            serde_json::from_str::<Value>(line).unwrap()["result"]["outcome"]["optionId"].clone()
+        }
+
+        fn run(id: &str, kind: &str, command: &str) -> Value {
+            json!({"toolCallId":id,"status":"pending","title":"bash","kind":kind,"rawInput":{"command":command}})
+        }
+
+        fn card(events: &[ChatEvent]) -> (&str, &[Hit]) {
+            let [ChatEvent::PermissionRequest { id, brake, always_rule: None, .. }] = events else { panic!("{events:?}") };
+            (id, brake)
+        }
+
+        const RELEASE: &str = "git push origin v1.0";
+
+        #[test]
+        fn full_rights_answer_yes_except_where_the_brake_stops() {
+            let dir = tempfile::tempdir().unwrap();
+            let mut client = client(dir.path());
+            assert_eq!(step(&mut client, 1, run("1", "execute", "pnpm test")).0, Some(json!("yes")));
+            let (reply, events) = step(&mut client, 2, run("2", "execute", RELEASE));
+            assert!(reply.is_none());
+            let (id, hits) = card(&events);
+            assert_eq!((hits[0].kind, client.braked(id)), (Kind::Publish, hits));
+            assert_eq!(chosen(&client.answer(id, true, true).unwrap()), "yes", "never for ever");
+            // The next one asks again, also under the same number.
+            assert!(step(&mut client, 3, run("2", "execute", RELEASE)).0.is_none());
+        }
+
+        #[test]
+        fn two_questions_about_one_command_are_one_card() {
+            let dir = tempfile::tempdir().unwrap();
+            let mut client = client(dir.path());
+            let (_, events) = step(&mut client, 1, run("1", "other", RELEASE));
+            client.answer(card(&events).0, true, false).unwrap();
+            assert_eq!(step(&mut client, 2, run("1", "execute", RELEASE)).0, Some(json!("yes")));
+            assert!(step(&mut client, 3, run("1", "execute", RELEASE)).0.is_none(), "the yes is used up");
+            // It was for this command, not for the step.
+            let (_, events) = step(&mut client, 4, run("4", "other", RELEASE));
+            client.answer(card(&events).0, true, false).unwrap();
+            assert!(step(&mut client, 5, run("4", "execute", "git push origin v2.0")).0.is_none());
+        }
+
+        #[test]
+        fn a_question_without_the_command_is_about_the_one_told_before() {
+            let dir = tempfile::tempdir().unwrap();
+            let mut client = client(dir.path());
+            client.update(&json!({"sessionUpdate":"tool_call","toolCallId":"1","status":"pending","title":"bash","kind":"execute","rawInput":{"command":RELEASE}}), &mut Vec::new());
+            assert_eq!(card(&step(&mut client, 1, json!({"toolCallId":"1"})).1).1[0].kind, Kind::Publish);
+            assert_eq!(card(&step(&mut client, 2, json!({"toolCallId":"2","kind":"execute","title":"bash"})).1).1[0].kind, Kind::Send, "nobody knows what it runs");
+        }
+
+        #[test]
+        fn with_nobody_there_it_is_refused_at_once_and_told() {
+            let dir = tempfile::tempdir().unwrap();
+            let mut client = client(dir.path());
+            let mut none = Consents::default();
+            let (_, mut events) = step(&mut client, 1, run("1", "execute", RELEASE));
+            assert!(client.brake(&mut events, None, &mut none).is_none() && events.len() == 1, "the person answers");
+            let (line, undone) = client.brake(&mut events, Some(Mode::Chat), &mut none).unwrap();
+            assert_eq!((chosen(&line), undone.len(), events.len()), (json!("no"), 1, 0));
+            // What still waits when the quiet begins.
+            let (_, events) = step(&mut client, 2, run("2", "execute", RELEASE));
+            let refused = client.refuse_braked();
+            assert_eq!((refused.len(), refused[0].0.as_str(), chosen(&refused[0].1)), (1, card(&events).0, json!("no")));
+            assert!(client.refuse_braked().is_empty());
+        }
     }
 }

@@ -116,7 +116,8 @@ pub const CATALOG: &[Entry] = &[
         acp: acp(&["acp", "--agent-engine", "v3", "--auth-method", "cli"]), yolo: "--trust-all-tools", ..NONE },
     Entry { id: "mistral-vibe", name: "Mistral Vibe", cmd: "vibe", aliases: &["mistral-vibe"], home: "mistral.ai",
         acp: Some(Acp { program: Some("vibe-acp"), args: &[],
-            modes: Some(AcpModes { ask: "ask", edits: "accept-edits", yolo: "auto-approve" }) }),
+            // With full rights Vibe asks too, and Desk answers yes at once: the safety brake sees each step that way.
+            modes: Some(AcpModes { ask: "ask", edits: "accept-edits", yolo: "ask" }) }),
         yolo: "--agent auto-approve", ..NONE },
     Entry { id: "qwen-code", name: "Qwen Code", cmd: "qwen",
         install_sh: "curl -fsSL https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.sh | bash",
@@ -316,7 +317,7 @@ mod tests {
         assert_eq!(program, "dsh");
         let (program, args) = get("mistral-vibe").unwrap().acp_command("vibe").unwrap();
         assert_eq!((program.as_str(), args.len()), ("vibe-acp", 0));
-        assert_eq!(acp_modes("mistral-vibe").unwrap().yolo, "auto-approve");
+        assert_eq!(acp_modes("mistral-vibe").unwrap().yolo, "ask", "the safety brake needs the questions");
         assert!(acp_modes("goose").is_none() && acp_modes("aider").is_none() && acp_modes("mine").is_none());
         assert!(get("aider").unwrap().acp_command("aider").is_none());
         assert!(CATALOG.iter().filter(|e| e.acp.is_some()).count() >= 18);

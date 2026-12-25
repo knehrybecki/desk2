@@ -7,9 +7,11 @@
 //! gives the same answer in the hook of an agent (`hook`) and in Desk. A command hidden in a script or in a program the
 //! agent wrote is not seen here.
 
+pub mod acp;
 pub mod consent;
 pub mod desk;
 pub mod hook;
+pub mod page;
 mod rules;
 pub mod shell;
 pub mod target;

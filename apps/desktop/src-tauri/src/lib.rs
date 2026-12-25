@@ -3500,6 +3500,10 @@ impl mcp::McpHost for DesktopMcpHost {
         persistent_tools::chat_tool(&self.app, chat_id, tool, args)
     }
 
+    fn browser_brake(&self, chat_id: &str, args: &serde_json::Value) -> Result<Option<brake::Hit>, String> {
+        persistent_tools::browser_brake(&self.app, chat_id, args)
+    }
+
     fn flow_tool(&self, slug: &str, project: &str, tool: &str, args: &serde_json::Value) -> Result<serde_json::Value, String> {
         flow::host::tool(&self.app, slug, project, tool, args, |path| self.is_known_project(path))
     }

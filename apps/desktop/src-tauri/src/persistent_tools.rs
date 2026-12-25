@@ -190,6 +190,12 @@ fn team(app: &AppHandle, chat_id: &str, args: &Value) -> Result<Value, String> {
     Ok(out)
 }
 
+/// What the safety brake says to a step in the browser.
+pub fn browser_brake(app: &AppHandle, chat_id: &str, args: &Value) -> Result<Option<crate::brake::Hit>, String> {
+    crate::chat::unlocked(&app.state::<crate::lock::Lock>())?;
+    crate::browser_tool::braked(app, chat_id, args)
+}
+
 /// A chat agent's call of one of the `CHAT_TOOLS` of the Desk MCP.
 pub fn chat_tool(app: &AppHandle, chat_id: &str, tool: &str, args: &Value) -> Result<Value, String> {
     let engine = app.state::<Persistent>();

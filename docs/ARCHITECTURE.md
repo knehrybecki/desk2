@@ -194,6 +194,10 @@ Nie zna procesu ani webview.
 Łączy identyfikatory narzędzi, zgody i migawek w obrębie tury.
 Typ `Turn` buduje zdarzenia `ChatEvent`.
 
+**`brake/`** — Hamulec bezpieczeństwa: pyta przed wysłaniem na obcy adres, płatnością, publikacją i trwałym usunięciem.
+Reguły są tylko w `rules.rs`. Sprawdza je hook Claude (`hook.rs`), rozmowa OpenCode i Vibe (`acp.rs`) oraz przeglądarka Deska (`page.rs`).
+Opis i granice: [SAFETY_BRAKE.md](SAFETY_BRAKE.md).
+
 **`usage.rs`** — Limity planów agentów.
 Czyta tylko pliki lokalne.
 Claude daje limity przez status line.

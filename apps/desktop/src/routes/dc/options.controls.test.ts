@@ -18,6 +18,11 @@ describe("native Options controls", () => {
     expect(patchLayout).toHaveBeenCalledWith({ permDefault: "edits" });
     expect(inst.renderVals().permDefaults.find((p: any) => p.selected)!.id).toBe("edits");
   });
+  it("says which agents have no safety brake in a terminal", () => {
+    const { inst } = options();
+    inst.props.agents = [{ id: "claude", installed: true, brake: "everywhere" }, { id: "opencode", installed: true, brake: "chat" }, { id: "codex", installed: true }];
+    expect(inst.renderVals().agents.map((a: any) => a.yoloName.includes("bez hamulca"))).toEqual([false, true, true]);
+  });
   it("persists the leader, depth and worker-close options", async () => {
     const { inst, patchLayout } = options();
     await inst.renderVals().agents[0].pick();

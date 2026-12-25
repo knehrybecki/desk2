@@ -636,7 +636,7 @@ fn a_catalog_acp_agent_never_starts_wider_than_ask() {
 
 #[test]
 fn an_agent_with_known_modes_works_in_the_mode_of_the_permission() {
-    for (permission, mode, answer) in [(Permission::Ask, "ask", "no"), (Permission::Edit, "accept-edits", "no"), (Permission::Yolo, "auto-approve", "yes")] {
+    for (permission, mode, answer) in [(Permission::Ask, "ask", "no"), (Permission::Edit, "accept-edits", "no"), (Permission::Yolo, "ask", "yes")] {
         let dir = tempfile::tempdir().unwrap();
         let chats = Chats::default();
         let rx = start_acp(&chats, dir.path(), "mistral-vibe", permission, &[("TEST_POLICY", mode), ("TEST_ANSWER", answer)]).unwrap();

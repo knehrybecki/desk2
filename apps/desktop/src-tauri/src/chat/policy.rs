@@ -15,8 +15,32 @@ pub(super) fn opencode_command(cmd: &mut std::process::Command) -> &mut std::pro
         .env("OPENCODE_DISABLE_PROJECT_CONFIG", "true")
         .env("OPENCODE_CONFIG_CONTENT", json!({
             "default_agent": OPENCODE_ASK,
-            "agent": {OPENCODE_ASK: {"mode":"primary","permission":{"*":"ask","task":"deny"}}}
+            "agent": {OPENCODE_ASK: {"mode":"primary","permission":{"*":"ask","task":"deny"}}},
+            // Without this a refused step ends the whole answer, and the rest of the task is not done.
+            "experimental": {"continue_loop_on_deny": true}
         }).to_string())
+}
+
+/// Whether the safety brake stands before every step: only these agents ask Desk about each of them.
+pub(super) fn braked(cfg: &Config) -> bool {
+    cfg.agent == Agent::Opencode || is_vibe(cfg)
+}
+
+fn is_vibe(cfg: &Config) -> bool {
+    cfg.acp.as_ref().is_some_and(|acp| acp.id == "mistral-vibe")
+}
+
+/// Commands Vibe itself runs without a question. Its own list is longer, and a yes for ever in its terminal adds to it.
+const VIBE_READS: &str = r#"["cat","date","diff","du","echo","file","git diff","git log","git status","grep","head","ls","pwd","rg","stat","tail","uname","wc","whoami"]"#;
+
+pub(super) fn acp_command<'a>(cmd: &'a mut std::process::Command, cfg: &Config) -> &'a mut std::process::Command {
+    cmd.args(cfg.acp.iter().flat_map(|a| a.args.iter()));
+    if is_vibe(cfg) {
+        // For this start only, whatever its settings allow: a command nobody asks about would pass the safety brake.
+        let reads = if cfg.permission == Permission::Yolo { "[]" } else { VIBE_READS };
+        cmd.env("VIBE_TOOLS__BASH__PERMISSION", "ask").env("VIBE_TOOLS__BASH__ALLOWLIST", reads);
+    }
+    cmd
 }
 
 pub(super) fn check_opencode(init: &Value) -> Result<(), String> {

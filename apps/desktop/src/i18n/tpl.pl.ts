@@ -397,7 +397,6 @@ export const tplPl = {
   "rz.119": "Agent pyta przed każdą zmianą pliku i poleceniem.",
   "rz.120": "Tylko odczyt",
   "rz.121": "Agent czyta i planuje, niczego nie zmienia.",
-  "rz.122": "Domyślnie. Zmienia pliki i uruchamia polecenia bez pytania.",
   "rz.123": "Niski",
   "rz.124": "Średni",
   "rz.125": "Wysoki",

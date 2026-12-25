@@ -397,7 +397,6 @@ export const tplEn = {
   "rz.119": "The agent asks before every file change and command.",
   "rz.120": "Read only",
   "rz.121": "The agent reads and plans, changes nothing.",
-  "rz.122": "Default. Changes files and runs commands without asking.",
   "rz.123": "Low",
   "rz.124": "Medium",
   "rz.125": "High",

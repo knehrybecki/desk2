@@ -48,6 +48,9 @@ pub struct AgentInfo {
     pub acp: bool,
     /// Its ACP chat has all the permission modes, so it is a choice in the model picker.
     pub acp_modes: bool,
+    /// Where the safety brake looks at its steps: in its chats, or `everywhere`, so in terminals, bots and workflows too.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub brake: Option<&'static str>,
     /// How to install a missing agent: the command, or the page to read.
     pub install_hint: String,
 }
@@ -71,6 +74,7 @@ pub fn list(custom: &[CustomAgent]) -> Vec<AgentInfo> {
             install_hint: if installed { String::new() } else { install_hint(entry) },
             acp: entry.is_some_and(|e| e.acp.is_some()),
             acp_modes: catalog::acp_modes(id).is_some(),
+            brake: brake(id),
             command,
             installed,
             builtin: true,
@@ -88,6 +92,7 @@ pub fn list(custom: &[CustomAgent]) -> Vec<AgentInfo> {
             builtin: false,
             acp: c.acp,
             acp_modes: false,
+            brake: None,
             install_hint: String::new(),
         });
     builtin.chain(custom).collect()
@@ -185,7 +190,25 @@ fn catalog_command_with(entry: &catalog::Entry, which: impl Fn(&str) -> Option<P
 /// mode, and Claude then quietly asks about everything; `auto` is the freest
 /// mode such a policy leaves.
 pub fn claude_full() -> &'static str {
-    claude_full_under(Path::new(if cfg!(test) {
+    claude_full_under(claude_policies())
+}
+
+/// Claude has the brake as a hook, the other two ask Desk before each step of a chat (chat/policy.rs).
+fn brake(id: &str) -> Option<&'static str> {
+    match id {
+        "claude" => brake_under(claude_policies()),
+        "opencode" | "mistral-vibe" => Some("chat"),
+        _ => None,
+    }
+}
+
+/// A company policy may close all hooks but its own.
+fn brake_under(policies: &Path) -> Option<&'static str> {
+    (!policy(policies, |v| v["disableAllHooks"] == true || v["allowManagedHooksOnly"] == true)).then_some("everywhere")
+}
+
+fn claude_policies() -> &'static Path {
+    Path::new(if cfg!(test) {
         "/nonexistent"
     } else if cfg!(target_os = "macos") {
         "/Library/Application Support/ClaudeCode"
@@ -193,17 +216,20 @@ pub fn claude_full() -> &'static str {
         "C:\\Program Files\\ClaudeCode"
     } else {
         "/etc/claude-code"
-    }))
+    })
+}
+
+/// Whether any of the policies in this folder says it.
+fn policy(policies: &Path, says: impl Fn(&serde_json::Value) -> bool) -> bool {
+    let parts = std::fs::read_dir(policies.join("managed-settings.d")).into_iter().flatten().flatten().map(|e| e.path());
+    std::iter::once(policies.join("managed-settings.json"))
+        .chain(parts)
+        .filter_map(|file| serde_json::from_slice(&std::fs::read(file).ok()?).ok())
+        .any(|v| says(&v))
 }
 
 fn claude_full_under(policies: &Path) -> &'static str {
-    let parts = std::fs::read_dir(policies.join("managed-settings.d")).into_iter().flatten().flatten().map(|e| e.path());
-    let forbidden = std::iter::once(policies.join("managed-settings.json")).chain(parts).any(|file| {
-        std::fs::read(file)
-            .ok()
-            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
-            .is_some_and(|v| v["permissions"]["disableBypassPermissionsMode"] == "disable")
-    });
+    let forbidden = policy(policies, |v| v["permissions"]["disableBypassPermissionsMode"] == "disable");
     if forbidden { "--permission-mode auto" } else { "--dangerously-skip-permissions" }
 }
 
@@ -841,6 +867,16 @@ printf 'started\n'
         std::fs::remove_dir_all(&parts).unwrap();
         std::fs::write(t.path().join("managed-settings.json"), r#"{"permissions":{"disableBypassPermissionsMode":"disable"}}"#).unwrap();
         assert_eq!(claude_full_under(t.path()), "--permission-mode auto");
+    }
+
+    #[test]
+    fn only_agents_the_brake_can_stop_are_shown_with_it() {
+        assert_eq!(["claude", "opencode", "mistral-vibe", "codex", "antigravity", "gemini", "shell"].map(brake), [Some("everywhere"), Some("chat"), Some("chat"), None, None, None, None]);
+        let t = tempfile::tempdir().unwrap();
+        for (text, seen) in [(r#"{"allowManagedHooksOnly":false}"#, true), (r#"{"allowManagedHooksOnly":true}"#, false), (r#"{"disableAllHooks":true}"#, false)] {
+            std::fs::write(t.path().join("managed-settings.json"), text).unwrap();
+            assert_eq!(brake_under(t.path()).is_some(), seen, "{text}");
+        }
     }
 
     #[test]

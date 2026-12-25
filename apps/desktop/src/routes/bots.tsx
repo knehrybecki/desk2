@@ -1620,7 +1620,11 @@ export function BotsView() {
                 >
                   <option value="read">{tr("Tylko odczyt (raporty)")}</option>
                   <option value="ask">{tr("Pytaj o zgodę")}</option>
-                  <option value="yolo">{tr("Pełny dostęp (autonomiczny)")}</option>
+                  <option value="yolo">
+                    {agent === "auto" || agents.find((a) => a.id === agent)?.brake === "everywhere"
+                      ? tr("Pełny dostęp (autonomiczny)")
+                      : tr("Pełny dostęp (autonomiczny), bez hamulca")}
+                  </option>
                 </select>
               </div>
             </div>

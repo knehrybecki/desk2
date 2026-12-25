@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- Safety brake: agents go on with full rights, and Desk asks before four things: sending to a foreign address, paying, publishing and deleting for good on a server, in a repository, a database or the cloud. The usual card shows the target, taken from the command, and has no "Always". Everything else runs without a question.
+  - Files outside the project, and a whole project, are not deleted: the agent is told to move them to the Trash.
+  - It works for Claude in chats, terminals, bots and workflows, and for OpenCode and Mistral Vibe in chats. Other agents, and these two in terminals and bots, are marked "no safety brake" where their permissions are chosen.
+  - In the browser of Desk it asks for every agent before a button that pays, publishes, sends or deletes, by the name of the button. Pages on this computer and its network are left out.
+  - A bot or a workflow step that runs by itself gets a refusal at once and goes on with the rest. The same holds after "Done for today", and for a terminal while Desk is not running. What was not done waits on Start.
+  - A consent you gave to a question of a Claude chat, by holding the button, covers the step it named, once and within an hour; for the release of one version 12 hours. Payments always show the card.
+  - It reads commands and is no sandbox: what a script or a program does inside is not seen. The limits are in docs/SAFETY_BRAKE.md.
 - Questions in the window "Done for today" on the computer: at most three, only those a session stands still for. Consents come first, then what waits longest; one sentence says how many more wait until the morning. Nothing is chosen in advance, a choice can be changed or taken back, and the plan and the line at the bottom show its effect at once. The answers go out only with "Done for today"; "Cancel", the cross and Esc send nothing. When an answer cannot be sent, the window stays open and the card says why. A question answered elsewhere meanwhile leaves the window.
   - "Take the recommended" chooses the recommended answers of the ordinary questions. It leaves consents, commands, questions without a recommendation and the change of an account alone.
   - A consent has a lock, the whole command, and "Allow", "Reject" and "Wait until the morning". Questions with several parts or several answers, and those of terminals, are answered in their session.

@@ -307,10 +307,19 @@ mod mac {
         .to_string()
     }
 
+    /// Buttons whose names the safety brake reads before a step presses them.
+    const BUTTONS: &str = r##"<!doctype html><meta charset="utf-8"><title>Buttons</title>
+<button aria-label="Next step"><span>Buy now</span></button>
+<a href="https://example.com/help">Delete guide</a>
+<a href="#" role="button">Close account</a>
+<form onsubmit="return false"><input placeholder="Amount"><input type="submit" value="Pay"></form>
+<form onsubmit="return false"><input placeholder="Words"><button>Search</button></form>
+<textarea placeholder="Note"></textarea>"##;
+
     fn answer(mut stream: TcpStream) {
         let mut lines = BufReader::new(stream.try_clone().unwrap()).lines().map_while(Result::ok);
-        let _ = lines.next();
-        let body = page_html();
+        let buttons = lines.next().is_some_and(|line| line.contains("/buttons"));
+        let body = if buttons { BUTTONS.to_string() } else { page_html() };
         let _ = write!(
             stream,
             "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -531,6 +540,27 @@ mod mac {
                     check(&mut failures, end_ok, format!("async {label}: final state is not checked"));
                 }
             }
+
+            // 12. The safety brake knows the button of a step by all its names, before anything is pressed.
+            let snap = step(&handle, bot, json!({ "action": "open", "url": format!("http://127.0.0.1:{port}/buttons") }));
+            let field = |label: &str| ref_of(line_with(&snap, label).unwrap_or(""));
+            let pressed = |args: Value| browser_tool::pressed(&handle, bot, &args).map(|found| found.map(|(names, _)| names));
+            for (args, names) in [
+                (json!({ "action": "click", "text": "Next step" }), Some("Next step\nBuy now")),
+                (json!({ "action": "click", "text": "Delete guide" }), Some("")),
+                (json!({ "action": "click", "text": "Close account" }), Some("Close account")),
+                (json!({ "action": "type", "ref": field("Amount"), "text": "12", "submit": true }), Some("Pay")),
+                (json!({ "action": "type", "ref": field("Amount"), "text": "12" }), None),
+                (json!({ "action": "type", "ref": field("Words"), "text": "Pay", "submit": true }), Some("Search")),
+                (json!({ "action": "type", "ref": field("Note"), "text": "Pay", "submit": true }), Some("")),
+                (json!({ "action": "scroll", "to": "down" }), None),
+            ] {
+                let found = pressed(args.clone());
+                check(&mut failures, found == Ok(names.map(String::from)), format!("the button of {args}: {found:?}"));
+            }
+            step(&handle, bot, json!({ "action": "type", "ref": field("Amount"), "text": "12" }));
+            let entered = pressed(json!({ "action": "press", "key": "Enter" }));
+            check(&mut failures, entered == Ok(Some("Pay".into())), format!("Enter in a form presses its button: {entered:?}"));
 
             println!("DONE failures={}", failures.len());
             handle.exit(if failures.is_empty() { 0 } else { 1 });

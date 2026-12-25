@@ -1103,7 +1103,7 @@ impl Chat {
                     .args(["--acp", "--approval-mode", "default"])
                     .env("NO_BROWSER", "true"),
                 Agent::Opencode => policy::opencode_command(&mut cmd),
-                Agent::Acp => cmd.args(self.config.acp.iter().flat_map(|a| a.args.iter())),
+                Agent::Acp => policy::acp_command(&mut cmd, &self.config),
                 Agent::Claude => unreachable!(),
             };
             self.config.mcp_args(&mut cmd);
@@ -1199,11 +1199,18 @@ impl Chat {
         let turn = self.turn.as_mut().unwrap();
         let process = self.process.as_mut().unwrap();
         let mut events = Vec::new();
+        let nobody = if self.headless { Some(Mode::Alone) } else { crate::brake::desk::is_quiet().then_some(Mode::Chat) };
         let response = if let Some(rpc) = &mut process.rpc {
-            rpc.receive(line, &self.config, &process.images, turn, &mut events)?
+            let reply = rpc.receive(line, &self.config, &process.images, turn, &mut events)?;
+            match rpc.brake(&mut events, nobody, &mut self.consents) {
+                Some((answer, undone)) => {
+                    left_undone(&self.key, turn, &self.config, undone);
+                    Some(answer)
+                }
+                None => reply,
+            }
         } else {
             (*turn, events) = parse::line(self.config.agent, std::mem::take(turn), line);
-            let nobody = if self.headless { Some(Mode::Alone) } else { crate::brake::desk::is_quiet().then_some(Mode::Chat) };
             if let Some((refusal, undone)) = turn.brake(&mut events, &self.config.cwd, nobody, &mut self.consents) {
                 left_undone(&self.key, turn, &self.config, undone);
                 Some(refusal)
@@ -1471,7 +1478,12 @@ impl Chat {
                 return Err("Unknown or expired permission request".into());
             }
             let response = if let Some(rpc) = chat.process.as_mut().and_then(|p| p.rpc.as_mut()) {
-                rpc.answer(id, allow, always)?
+                let braked = rpc.braked(id).to_vec();
+                let line = rpc.answer(id, allow, always)?;
+                if allow && !braked.is_empty() && consent::take_click(Instant::now()) {
+                    chat.consents.allowed(&braked, Instant::now());
+                }
+                line
             } else {
                 let request = chat.turn.as_mut().and_then(|turn| turn.pending.remove(id)).ok_or("Unknown or expired permission request")?;
                 if allow && !request.braked().is_empty() && consent::take_click(Instant::now()) {
@@ -1774,7 +1786,8 @@ impl Chats {
                 let Chat { key, config, turn: Some(turn), emit, process: Some(process), interrupting: false, .. } = &mut *chat else { continue };
                 let Some(input) = process.input.clone() else { continue };
                 let mut lines = Vec::new();
-                for (id, line, undone) in turn.refuse_braked() {
+                let refused = process.rpc.as_mut().map_or_else(|| turn.refuse_braked(), |rpc| rpc.refuse_braked());
+                for (id, line, undone) in refused {
                     left_undone(key, turn, config, undone);
                     emit(ChatEvent::PermissionCancelled { id });
                     lines.push(line);

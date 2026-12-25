@@ -305,6 +305,8 @@ export interface AgentInfo {
   acp: boolean;
   /** Its ACP chat has all the permission modes, so it is a choice in the model picker. */
   acpModes?: boolean;
+  /** Where the safety brake looks at its steps: in its chats only, or in terminals, bots and workflows too. */
+  brake?: "chat" | "everywhere";
   /** How to install a missing agent: the command, or the page to read. */
   installHint: string;
 }

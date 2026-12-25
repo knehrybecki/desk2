@@ -693,13 +693,34 @@
     // Past the setter a framework puts on the element itself, so that it sees the change.
     Object.getOwnPropertyDescriptor(type.prototype, "value").set.call(el, value);
   };
+  const sendOf = (form) => [...form.elements].find((b) => /^(submit|image)$/.test(b.type) && !b.disabled);
+  /** All names of the button a step is about to press, one in a line, for the safety brake (browser_tool.rs). */
+  const pressed = () => {
+    let el = input.of === "click" || (input.of === "type" && input.ref) ? target() : focused();
+    if (input.of === "type") {
+      el = el?.control ?? el;
+      if (el && !el.isContentEditable && !/^(INPUT|TEXTAREA)$/.test(el.tagName)) el = el.querySelector("input:not([type=hidden]),textarea");
+    }
+    if (input.of === "type" || input.of === "enter") {
+      if (el?.tagName === "INPUT") el = el.form && sendOf(el.form);
+      else if (!/^(A|BUTTON|SUMMARY)$/.test(el?.tagName) && roleOf(el ?? document.body) !== "button") el = null;
+    }
+    if (!el) return "";
+    el = el.closest("button,[role=button]") ?? el;
+    // A link only leads to a page, unless the site made a button of it.
+    const link = el.tagName === "A" && /^https?:/.test(el.href) && !/#$/.test(el.href);
+    if (link && roleOf(el) !== "button" && !el.hasAttribute("onclick") && !el.hasAttribute("data-method")) return "";
+    // Only buttons have their name in the value; in a field it is what somebody wrote.
+    const value = /^(button|submit|reset)$/.test(el.type) ? el.value : "";
+    return [...new Set([nameOf(el), textOf(el), value, el.title].map((name) => clean(name)))].filter(Boolean).join("\n");
+  };
   const enter = (el) => {
     const go = fire(el, "KeyboardEvent", "keydown", { key: "Enter", code: "Enter", keyCode: 13, which: 13 });
     if (go) fire(el, "KeyboardEvent", "keypress", { key: "Enter", code: "Enter", keyCode: 13, which: 13 });
     if (go && el.isConnected) {
       if (el.tagName === "TEXTAREA" || el.isContentEditable) el.ownerDocument.execCommand("insertLineBreak");
       else if (el.tagName === "INPUT" && el.form) {
-        const send = [...el.form.elements].find((b) => /^(submit|image)$/.test(b.type) && !b.disabled);
+        const send = sendOf(el.form);
         if (send) send.click();
         else el.form.requestSubmit();
       } else if (/^(A|BUTTON|SUMMARY)$/.test(el.tagName)) el.click();
@@ -858,7 +879,7 @@
       withoutFileWindow(() => el.click());
       return toggleState(el) ?? "";
     },
-    snapshot, find, read, click, type, press, select, scroll,
+    snapshot, find, read, pressed, click, type, press, select, scroll,
   };
   try {
     const out = actions[input.action]();

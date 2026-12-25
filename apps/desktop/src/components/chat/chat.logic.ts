@@ -15,7 +15,7 @@ import type { Vals } from "@/dc/render";
 import type { Lang } from "@/i18n";
 import { isQuestionTool } from "@/lib/attention";
 import { asksOnly, isAcp, isGenericAcp, threadModel } from "@/lib/tileChat";
-import { CHAT_EFFORTS, CHAT_MODELS, CHAT_PERMS, effortArg } from "@/lib/chatCatalog";
+import { CHAT_EFFORTS, CHAT_MODELS, CHAT_PERMS, NO_BRAKE_NOTE, effortArg } from "@/lib/chatCatalog";
 import { brandAvatarId, effortLabel, effortTier, type DiscoveredModel, type SelectedModel } from "@/lib/chatChoices";
 import { BROWSER_TOOL } from "@/lib/browserSteps";
 import type { ChatView } from "@/lib/answerParts";
@@ -49,6 +49,8 @@ export interface ChatPaneProps {
   dirtyCount?: number | null;
   agyInstalled?: boolean;
   availableAgents?: string[];
+  /** Agents whose chats the safety brake looks at. */
+  brakedAgents?: string[];
   claudeAccounts?: Account[];
   persistentOpen?: boolean;
   persistentStatus?: PersistentState;
@@ -674,6 +676,8 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     const effectiveProgram = meta.selectedModel?.program ?? (model.agent === "gemini" && this.props.agyInstalled ? "agy" : undefined);
     const author = tileAgent === "gemini" ? (this.props.agyInstalled ? "Antigravity" : "Gemini") : tileAgent === "agy" || tileAgent === "antigravity" ? "Antigravity" : model.author;
     const perm = CHAT_PERMS.find((p) => p.id === meta.perm) ?? CHAT_PERMS[2];
+    // Until "Auto" has chosen, it may be an agent without the brake.
+    const braked = !(meta.autoModel && !meta.autoDecision) && !!this.props.brakedAgents?.includes(model.agent);
     const lastAgent = [...chat.turns].reverse().find((t) => t.role === "agent");
     const rawBrand = meta.autoModel && !meta.autoDecision
       ? "auto"
@@ -918,7 +922,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       modelLabel: acp && !meta.selectedModel?.effort ? this.tr("Model {n}", { n: modelName }) : this.tr("Model {n}, wysiłek {e}", { n: modelName, e: this.tr(effortName) }),
       mirrored: !!meta.mirror, mirrorNote: this.tr("Ta sama rozmowa co w terminalu"),
       perm: meta.perm === "yolo" ? "full" : meta.perm, permName: this.tr(perm.name), showPerm: s.menu === "perm", permMenu: menu("perm"),
-      perms: CHAT_PERMS.filter((p) => !(model.agent === "codex" && p.id === "ask") && !(isGenericAcp(model.agent) && p.id === "read")).map((p) => ({ name: this.tr(p.name), note: this.tr(p.note), on: p.id === meta.perm, pick: () => set({ perm: p.id as ChatPermission }, this.tr("Uprawnienia: {n}", { n: this.tr(p.name) })) })),
+      perms: CHAT_PERMS.filter((p) => !(model.agent === "codex" && p.id === "ask") && !(isGenericAcp(model.agent) && p.id === "read")).map((p) => ({ name: this.tr(p.name), note: this.tr(p.id === "yolo" && !braked ? NO_BRAKE_NOTE : p.note), on: p.id === meta.perm, pick: () => set({ perm: p.id as ChatPermission }, this.tr("Uprawnienia: {n}", { n: this.tr(p.name) })) })),
       picker: s.menu === "model"
         ? meta.mirror
           ? createElement(ModelPicker, {
