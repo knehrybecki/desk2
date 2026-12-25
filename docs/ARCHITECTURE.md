@@ -189,6 +189,18 @@ Tryb `Edit` jest w `chat.rs` i używa go `orchestrator.rs`.
 Funkcja `redact` maskuje sekrety w `ChatEvent::Error` i `stderr` przed wysłaniem do webview.
 Metody `Chats::open`, `send_text`, `answer`, `interrupt`, `close` i `shutdown` służą też innym modułom (`orchestrator.rs`).
 
+**`chat/background.rs`** — Co agent zostawił włączone w tle („W tle: N”). Na razie tylko Claude w czacie.
+Lista pochodzi z wierszy, które Claude wysyła sam: `background_tasks_changed` mówi, co działa teraz, a `task_started`, `task_updated` i `task_notification` dodają polecenie i wynik. Desk nie zagląda do procesów i nie wysyła im sygnałów.
+Zasady:
+- Zatrzymanie to prośba `stop_task` do Claude. Claude odpowiada „success” także na nieznany identyfikator, więc liczy się dopiero jego wiadomość o końcu; bez niej wiersz mówi po 10 sekundach „Nie udało się”.
+- Okno podaje tylko identyfikator wiersza z listy. Zablokowany Desk odmawia. Agenci nie mają do tego narzędzia.
+- Gdy proces agenta się kończy albo Desk startuje od nowa, polecenia mogą działać dalej, ale nikt ich już nie śledzi. Ich nazwy zostają jako „W tle: ?”, nigdy jako zero. Kończy to człowiek przyciskiem „Ukryj” albo ponowny start komputera. Pomocnik agenta żyje w jego procesie, więc kończy się razem z nim.
+- Agent dowiaduje się z następną wiadomością, co zatrzymał właściciel. Dopisek stoi w bloku `<desk-note>`, którego rozmowa nie pokazuje.
+- Czat z działającym poleceniem nie jest usypiany po 10 minutach (`background_busy`).
+- Wyjście poleceń (`get_task_output`, pięć ostatnich linii) idzie tylko do otwartego panelu, nigdy do dziennika ani pliku. W `background.json` w folderze danych są same nazwy: opis od agenta bez sekretów (`automations::redact`), a gdy go nie ma, sam program z polecenia albo identyfikator. Argumenty polecenia zostają na ekranie. Czaty tymczasowe nie zapisują nic, także po zamknięciu.
+Komendy Tauri: `background_view`, `background_busy`, `background_lines`, `background_stop`, `background_forget`.
+W oknie: `src/lib/background.ts` i `src/components/BackgroundPanel.tsx` (przycisk w nagłówku kafelka, wiersz w drzewie sesji, licznik na pasku stanu). Sesje innych agentów i terminale dostają tam „?”, bo Desk nie zna ich poleceń.
+
 **`chat/parse.rs`** — Dekoduje JSONL z procesów.
 Nie zna procesu ani webview.
 Łączy identyfikatory narzędzi, zgody i migawek w obrębie tury.

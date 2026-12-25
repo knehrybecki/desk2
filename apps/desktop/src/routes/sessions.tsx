@@ -64,6 +64,7 @@ import { flowSessions } from "./flow/flowModel";
 import { buildSesModel, type ChatPendingEntry, type WorkflowLoadStatus } from "./sessionsModel";
 import { useProgramStatuses } from "@/lib/programStatus";
 import { Component } from "./dc/sessions.logic";
+import { useSessionBackground } from "@/components/BackgroundPanel";
 import { useQueued } from "@/components/workStatus";
 import { useCloudRuns, useCloudStatus } from "@/components/cloudStatus";
 import { CLOUD_RUNS_KEY, cloudApi, isCloudSlug, type CloudRunAction, type CloudWish } from "@/lib/cloud";
@@ -112,6 +113,7 @@ export function SessionsView() {
   const bots: Bot[] = botsQuery.data ?? [];
   const [fromChat, setFromChat] = useState<{ title: string; fromChat: string } | null>(null);
   const queued = useQueued(tauri && !locked);
+  const background = useSessionBackground(tauri && !locked, now);
   const mainProjectPaths = useMemo(() => projects.filter((p) => !p.worktreeOf).map((p) => p.path), [projects]);
   const { data: cloudStatus } = useCloudStatus(mainProjectPaths, tauri && !locked);
   const { data: cloudRuns } = useCloudRuns(tauri && !locked);
@@ -666,6 +668,7 @@ export function SessionsView() {
           openRun: () => setRunOpen(true),
           openHelper: (slug: string, id: string) => setHelper({ slug, id }),
           queued,
+          background: background.rows,
           cloudStatus,
           openHistory: () => openHistory(pathOf(activeSlug ?? "") ?? ""),
           changesOpen,
@@ -713,6 +716,7 @@ export function SessionsView() {
           );
         })}
       </div>
+      {background.panel}
       {helper && (
         <HelperDialog
           chatId={tileChatId(helper.slug)}

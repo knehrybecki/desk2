@@ -10,6 +10,8 @@ import { SessionsView } from "./sessions";
 
 const desk = vi.hoisted(() => ({}) as Record<string, any>);
 const chats = vi.hoisted(() => ({ threads: [] as any[] }));
+const background = vi.hoisted(() => ({ rows: {} as Record<string, any> }));
+vi.mock("@/components/BackgroundPanel", () => ({ useSessionBackground: () => ({ rows: background.rows, panel: null }) }));
 vi.mock("@/state/deskContext", () => ({ useDesk: () => desk }));
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn() }));
 vi.mock("@/components/ui/toast", () => ({ useToast: () => vi.fn() }));
@@ -72,6 +74,7 @@ beforeEach(async () => {
   const boot = await api.bootstrap();
   const session = (slug: string, path: string, parent?: string) => ({ slug, path, agent: "claude", instance: 0, view: "chat", parent });
   chats.threads = [];
+  background.rows = {};
   Object.assign(desk, {
     home: "/p", layout: { ...boot.layout, keys: {}, lanes: [[]], slept: [], hiddenProjects: [], unread: [] },
     projects: [{ path: "/p/one", name: "one", lastActiveMs: 0, isGit: true, worktreeOf: null, claudeSessions: 0 },
@@ -88,6 +91,26 @@ beforeEach(async () => {
   await mount();
 });
 afterEach(unmount);
+
+describe("what works in the background", () => {
+  it("has a row under its session and a button in the header; an agent Desk does not follow says so and has no row", async () => {
+    const { rows } = background;
+    const toggle = vi.fn();
+    const row = { text: "W tle: 2", names: "Podgląd sklepu i inne", time: "4 h", tip: "", status: "", toggle };
+    rows.lead = { text: "W tle: 2", label: "W tle: 2", tip: "", alert: false, open: false, toggle, row };
+    rows.two = { text: "W tle: ?", label: "Desk nie wie, co działa w tle", tip: "", alert: false, open: false, toggle, row: null };
+    await agentEvent();
+    const helpers = [...host.querySelectorAll<HTMLElement>(".pp-queue")];
+    expect(helpers.map((e) => e.textContent!.replace(/\s+/g, " ").trim())).toEqual(["↳W tle: 2 Podgląd sklepu i inne4 h"]);
+    await click(helpers[0]);
+    const chips = [...host.querySelectorAll<HTMLElement>(".bt-chip")];
+    expect(chips.map((e) => e.textContent)).toContain("W tle: 2");
+    expect(chips.map((e) => e.getAttribute("aria-haspopup"))).toEqual(chips.map(() => "dialog"));
+    expect(new Set(chips.map((e) => e.textContent)).size).toBe(chips.length);
+    await click(chips[0]);
+    expect(toggle).toHaveBeenCalledTimes(2);
+  });
+});
 
 describe("folding", () => {
   it("one click folds a branch and a project, and the events of working agents do not open them again", async () => {

@@ -1092,6 +1092,12 @@ export class Component extends DCLogic {
     return sess.status === 'waiting' || sess.status === 'error' ? null : this.props.queued?.[sess.slug];
   }
 
+  /** What works in the background of a session, for the button of its header. */
+  backgroundOf(sess) {
+    const bg = sess ? this.props.background?.[sess.slug] : null;
+    return { hasBackground: !!bg, bg: bg || {} };
+  }
+
   buildPane(sess, proj, activeFlag, choices, forceMode) {
     const s = this.state;
     const canChat = this.canChat(sess);
@@ -1102,6 +1108,7 @@ export class Component extends DCLogic {
       id: sess.id,
       isLive: true,
       isPicker: false,
+      ...this.backgroundOf(sess),
       path: sess.wtId,
       projPath: proj.path,
       active: activeFlag,
@@ -1283,6 +1290,7 @@ export class Component extends DCLogic {
         approvalHasAlways: false,
         approvalAlways: '',
         isCloud: false,
+        ...this.backgroundOf(null),
         cloudWhyOpen: false,
         toggleCloudWhy: () => {},
         hasCloudBar: false,
@@ -1334,6 +1342,10 @@ export class Component extends DCLogic {
       }
     }
 
+    // Its button is in the header of the tile; beside others, each session has it in its own.
+    const alone = panes.length === 1 ? pSessions.find((x) => x.id === panes[0].id) : null;
+    if (alone) panes = [{ ...panes[0], hasBackground: false }];
+
     const classes = [
       'frame',
       'surface',
@@ -1381,6 +1393,7 @@ export class Component extends DCLogic {
       // In Chat mode the interactive branch switcher lives in the bottom composer meta bar.
       showHeadBranch: !!(cloudBranch || proj.branch) && !(panes.length === 1 && !!panes[0].chat),
       isCloud: !!cloudRun,
+      ...this.backgroundOf(alone),
       cloudWhyOpen,
       toggleCloudWhy: () => cloudRun && this.setState((prev) => ({ cloudWhyById: { ...prev.cloudWhyById, [cloudRun.id]: !prev.cloudWhyById[cloudRun.id] } })),
       hasCloudBar: !!bar,
@@ -1523,6 +1536,7 @@ export class Component extends DCLogic {
                 const queue = this.queueOf(en);
                 const status = queue ? 'queued' : en.status;
                 const tm = treeStatusMeta(status);
+                const bg = this.props.background?.[en.slug]?.row;
                 const cloudHint = en.cloud ? cloudTreeHint(en.cloud, (t) => this.tr(t)) : '';
                 const helpers = (closed ? [] : en.helpers || []).map((h) => ({
                   name: h.name,
@@ -1560,6 +1574,8 @@ export class Component extends DCLogic {
                   hasCacheTimer: !!en.cacheCountdown,
                   queue: queue || {},
                   queued: !!queue,
+                  hasBackground: !!bg,
+                  bg: bg || {},
                   isCloud: !!en.cloud,
                   hasCloudHint: !!cloudHint,
                   cloudHint,

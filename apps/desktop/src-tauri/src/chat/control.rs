@@ -132,7 +132,7 @@ impl Chat {
         Self::request(shared, json!({ "subtype": subtype }), wait)
     }
 
-    fn request(shared: &Shared, request: Value, wait: Duration) -> Result<Option<Value>, String> {
+    pub(super) fn request(shared: &Shared, request: Value, wait: Duration) -> Result<Option<Value>, String> {
         static SERIAL: AtomicU64 = AtomicU64::new(0);
         let id = format!("ask-{}", SERIAL.fetch_add(1, Ordering::Relaxed));
         let (send, receive) = mpsc::sync_channel(1);
@@ -278,7 +278,7 @@ fn talk(config: &Config, resume: Option<&str>) -> Result<Talk, String> {
 }
 
 /// One line of at most `max` characters.
-fn line(value: &Value, max: usize) -> String {
+pub(super) fn line(value: &Value, max: usize) -> String {
     let text = value.as_str().unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ");
     match text.char_indices().nth(max) {
         Some((end, _)) => format!("{}…", text[..end].trim_end()),
@@ -303,7 +303,7 @@ pub struct SlashCommand {
 const LEFT_OUT: &[&str] = &["clear", "color", "config", "effort", "fast", "focus", "heapdump", "model", "rename", "workflow-launch-exec"];
 
 /// The same names the page takes for a command (`COMMAND` in chatStore.ts). It leaves out the internal `__` ones.
-fn command_name(name: &str) -> bool {
+pub(super) fn command_name(name: &str) -> bool {
     (1..=200).contains(&name.len())
         && name.starts_with(|c: char| c.is_ascii_alphanumeric())
         && name.chars().all(|c| c.is_ascii_alphanumeric() || "_:.-".contains(c))
