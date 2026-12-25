@@ -524,6 +524,10 @@ fn idle_secs() -> u64 {
 fn idle_secs() -> u64 {
     0
 }
+/// Whether the owner left the computer that long ago. Only a Mac can tell; elsewhere the work decides alone.
+pub fn left_for(secs: u64) -> bool {
+    !cfg!(target_os = "macos") || idle_secs() >= secs
+}
 
 /// What the owner does with the list, in the window, in a notification or on a phone.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
