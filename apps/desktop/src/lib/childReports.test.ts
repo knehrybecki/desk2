@@ -203,14 +203,18 @@ describe("ChildReports", () => {
     expect(told().at(-1)).toContain(`runda ${MAX_ROUNDS + 1}`);
   });
 
-  it("does not take a note about the disk for a word of the owner", async () => {
+  it.each([
+    "[Desk: automatyczna wiadomość o dysku, nie od właściciela]\nDysk „agents” jest odłączony.",
+    "[Desk: automatyczna wiadomość o testach na GitHubie, nie od właściciela]\nTesty skończyły się błędem.",
+    "[Desk: an automatic message about the tests on GitHub, not from the owner]\nThe tests have failed.",
+  ])("does not take a note of Desk for a word of the owner: %s", async (note) => {
     const { store, work, end, settle, told } = await mk();
     for (let i = 0; i < MAX_ROUNDS + 2; i++) {
       await work("a", `runda ${i}`);
       await settle();
       if (store.get(LEAD)!.chat.busy) end("lead");
       if (i !== 2) continue;
-      await store.send(LEAD, "[Desk: automatyczna wiadomość o dysku, nie od właściciela]\nDysk „agents” jest odłączony.");
+      await store.send(LEAD, note);
       end("lead");
     }
     expect(told()).toHaveLength(MAX_ROUNDS);

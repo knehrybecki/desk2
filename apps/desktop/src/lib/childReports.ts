@@ -3,6 +3,7 @@ import { decidingWindows } from "./limits";
 import type { AgentTurn } from "./chatModel";
 import type { ChatStore, Thread } from "./chatStore";
 import { isAccountNote } from "./accountNote";
+import { isCiNote } from "./ciNote";
 import { isDiskNote } from "./diskPauses";
 import type { MessageQueue } from "./messageQueue";
 import { tileChatId } from "./tileChat";
@@ -187,8 +188,8 @@ export class ChildReports {
   private rounds(lead: Thread): number {
     let n = 0;
     for (const t of lead.chat.turns.toReversed()) {
-      // A note about the disk, an account or an update is neither a report nor a word of the owner.
-      if (t.role !== "user" || isDiskNote(t.text) || isUpdateNote(t.text) || isAccountNote(t.text)) continue;
+      // A note about the disk, an account, an update or failed tests is neither a report nor a word of the owner.
+      if (t.role !== "user" || isDiskNote(t.text) || isUpdateNote(t.text) || isAccountNote(t.text) || isCiNote(t.text)) continue;
       if (!isReport(t.text)) break;
       n++;
     }

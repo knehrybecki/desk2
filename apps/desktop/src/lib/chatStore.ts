@@ -3,6 +3,7 @@ import { chatReducer, emptyChat, type ChatAction, type ChatState, type ChatUsage
 import { isQuestionTool } from "./attention";
 import { CHAT_MODELS, DEFAULT_CHAT, effortArg } from "./chatCatalog";
 import { isAccountNote } from "./accountNote";
+import { isCiNote } from "./ciNote";
 import { isDiskNote } from "./diskPauses";
 import { isUpdateNote } from "./updateNote";
 import { routedModel,type SelectedModel, type RouteDecision,type ChatRouteOptions } from "./chatChoices";
@@ -251,9 +252,9 @@ export interface CreateOptions {
   temporary?: boolean;
 }
 
-/** The name of a conversation that starts with this message. "/init" alone, or what Desk says about a disk or an update, says nothing about it: the next one names it. */
+/** The name of a conversation that starts with this message. "/init" alone, or what Desk says about a disk, an account, an update or failed tests, says nothing about it: the next one names it. */
 const titleOf = (text: string, attachments: string[] = []) =>
-  (parseCommand(text)?.args === "" || isDiskNote(text) || isUpdateNote(text) || isAccountNote(text) ? "" : text || attachments[0] || "").slice(0, 52);
+  (parseCommand(text)?.args === "" || isDiskNote(text) || isUpdateNote(text) || isAccountNote(text) || isCiNote(text) ? "" : text || attachments[0] || "").slice(0, 52);
 
 /** What Desk tells the agent beside the person's own words. The history leaves it out (`without_note` in conversations.rs). */
 const withNotes = (notes: string[], text: string) =>

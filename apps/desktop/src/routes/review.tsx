@@ -140,6 +140,15 @@ export function ReviewView({ tile, thread, cloud }: { tile?: string; thread?: st
     retry: false,
   });
 
+  // Desk's own notes on this computer: GitHub is not asked here.
+  const ciReturnQuery = useQuery({
+    queryKey: ["ci-return", projectPath],
+    queryFn: () => api.ciReturnView(projectPath),
+    enabled: enabled && !locked,
+    refetchInterval: 5_000,
+    retry: false,
+  });
+
   const prDiffQuery = useQuery({
     queryKey: ["review-pr-diff", projectPath, activePrNumber],
     queryFn: () => api.reviewPrDiff(projectPath, activePrNumber!),
@@ -277,6 +286,14 @@ export function ReviewView({ tile, thread, cloud }: { tile?: string; thread?: st
         await refreshActions();
       },
       refreshActions,
+      ciReturnSet: async (on: boolean) => {
+        await api.ciReturnSet(projectPath, on);
+        await qc.invalidateQueries({ queryKey: ["ci-return"] });
+      },
+      ciReturnStop: async (stop: boolean) => {
+        await api.ciReturnStop(projectPath, stop);
+        await qc.invalidateQueries({ queryKey: ["ci-return"] });
+      },
       sendNotesToAgent: async (text: string) => {
         if (!canSend || !isTauriRuntime()) throw new Error(tr("Brak aktywnego agenta w tej sesji."));
         const prompt = tr("Popraw poniższe uwagi z przeglądu zmian.") + "\n\n" + text;
@@ -294,7 +311,7 @@ export function ReviewView({ tile, thread, cloud }: { tile?: string; thread?: st
         }
       },
     }),
-    [canSend, projectPath, refreshActions, refreshGit, refreshPrs, reviewAgent, store, targetThread, tr, undo],
+    [canSend, projectPath, qc, refreshActions, refreshGit, refreshPrs, reviewAgent, store, targetThread, tr, undo],
   );
 
   const prsError = useMemo(() => (prsQuery.isError ? parseGhError(prsQuery.error) : null), [prsQuery.isError, prsQuery.error]);
@@ -332,6 +349,7 @@ export function ReviewView({ tile, thread, cloud }: { tile?: string; thread?: st
         prsError,
         checks: checksQuery.data ?? [],
         checksError,
+        ciReturn: ciReturnQuery.data ?? null,
         prDiffs: prDiffQuery.data ?? [],
         resultBranch,
         resultDiffs: resultQuery.data ?? [],

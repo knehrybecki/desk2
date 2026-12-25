@@ -19,6 +19,7 @@ pub mod backend;
 pub mod browser;
 pub mod chat;
 pub mod chatgpt_dot;
+pub mod ci_return;
 #[cfg(desk_computer)]
 pub mod computer;
 pub mod chat_mcp;
@@ -4086,6 +4087,7 @@ pub fn run() {
             flow::host::setup(app.handle(), &support);
             // Asks all of them whether anybody works.
             evening::watch(app.handle());
+            ci_return::start(app.handle(), &support);
             artifacts::host::setup(app.handle(), &support);
             let mut disabled_guardian = saved.guardian.clone();
             disabled_guardian.enabled = false;
@@ -4131,6 +4133,9 @@ pub fn run() {
             evening::evening_end,
             evening::evening_account,
             evening::evening_moved,
+            ci_return::ci_return_view,
+            ci_return::ci_return_set,
+            ci_return::ci_return_stop,
             owner_events::owner_event,
             owner_events::owner_looks,
             owner_events::owner_settled,
