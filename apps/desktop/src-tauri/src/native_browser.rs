@@ -85,6 +85,8 @@ struct TabRecord {
     /// Opened by a script and not by a link: a sign-in window, for example. Its opener waits for an answer.
     scripted: bool,
     awake_until: Option<Instant>,
+    /// True while the background timer for `awake_until` (and occlusion override) is running.
+    awake_task: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -119,19 +121,22 @@ impl ManagerState {
     fn waits_for_window(&self, id: &str) -> bool {
         self.tabs.iter().any(|t| t.scripted && t.opener.as_deref() == Some(id))
     }
-    /// Make the tab the current one of its session, unless the person reads a page of their own there now.
-    fn follow(&mut self, id: &str) -> Result<bool, String> {
+    /// Make the tab the current one of its session, unless the person reads a page of their own there now
+    /// (or actively has the keyboard in the tab on screen).
+    fn follow(&mut self, id: &str, screen_has_keys: bool) -> Result<bool, String> {
         let session = self.find(id).ok_or_else(no_tab)?.session_id.clone();
-        if self.on_screen().is_some_and(|t| t.session_id == session && t.id != id && t.awake_until.is_none()) {
+        if self.on_screen().is_some_and(|t| t.session_id == session && t.id != id && (t.awake_until.is_none() || screen_has_keys)) {
             return Ok(false);
         }
         self.active_tab_by_session.insert(session, id.to_string());
         Ok(true)
     }
-    /// May the tab take the keyboard? Only when the person asked for it, or follows a link in a page of their own.
-    fn takes_keys(&self, id: &str, asked: bool, opener: Option<&str>) -> bool {
+    /// May the tab take the keyboard? Only when the person asked for it, or follows a link in a page
+    /// of their own that actually holds the keyboard.
+    fn takes_keys(&self, id: &str, asked: bool, opener: Option<&str>, opener_has_keys: bool) -> bool {
         self.on_screen().is_some_and(|t| t.id == id)
-            && (asked || opener.and_then(|id| self.find(id)).is_some_and(|t| t.awake_until.is_none()))
+            && (asked
+                || (opener_has_keys && opener.and_then(|id| self.find(id)).is_some_and(|t| t.awake_until.is_none())))
     }
 }
 
@@ -387,6 +392,8 @@ struct NewTab<'a> {
     activate: bool,
     /// The person asked for it: its session goes on screen.
     foreground: bool,
+    /// Opened by an agent (or by an agent's page): starts awake so it never counts as the person's own.
+    agent: bool,
     opener: Option<String>,
     /// See `TabRecord::scripted`.
     scripted: bool,
@@ -429,6 +436,7 @@ fn open_tab(app: &AppHandle, new: NewTab, url: Url, from_page: Option<FromPage>)
             zoom: 1.0,
             opener: new.opener.clone(),
             scripted: new.scripted,
+            awake_until: new.agent.then(|| Instant::now() + AWAKE),
             ..Default::default()
         });
         if new.activate || !st.active_tab_by_session.contains_key(&session) {
@@ -450,6 +458,9 @@ fn open_tab(app: &AppHandle, new: NewTab, url: Url, from_page: Option<FromPage>)
 
     let first = if from_page.is_some() { Url::parse("about:blank").map_err(|e| e.to_string())? } else { url };
     let mut builder = WebviewBuilder::new(&label, WebviewUrl::External(first))
+        // Never activate the app or steal focus on creation (wry defaults to focused: true).
+        // Explicit user opens/activations focus the tab below via `focus_tab`.
+        .focused(false)
         .data_store_identifier(store_id_for_session(&session))
         .zoom_hotkeys_enabled(true)
         // Tauri keeps dropped files for the app by default, and the page never hears of them.
@@ -558,10 +569,11 @@ fn open_tab(app: &AppHandle, new: NewTab, url: Url, from_page: Option<FromPage>)
                 let session = session.clone();
                 let opener = opener.clone();
                 let url = target_url.to_string();
+                let agent = lock().find(&opener).is_some_and(|t| t.awake_until.is_some());
                 tauri::async_runtime::spawn(async move {
                     let _ = open_tab_internal(
                         &app,
-                        NewTab { session: &session, url: &url, activate: true, foreground: false, opener: Some(opener), scripted: false },
+                        NewTab { session: &session, url: &url, activate: true, foreground: false, agent, opener: Some(opener), scripted: false },
                     );
                 });
             } else if should_open_externally(&target_url) {
@@ -597,12 +609,36 @@ fn open_tab(app: &AppHandle, new: NewTab, url: Url, from_page: Option<FromPage>)
     if !blank {
         watch_load(app, &tab_id);
     }
-    let takes_keys = lock().takes_keys(&tab_id, new.foreground, new.opener.as_deref());
+    let opener_label = new.opener.as_deref().and_then(|id| lock().find(id).map(|t| t.label.clone()));
+    let opener_has_keys = opener_label.as_deref().is_some_and(|l| tab_has_keys(app, l, true));
+    let takes_keys = lock().takes_keys(&tab_id, new.foreground, new.opener.as_deref(), opener_has_keys);
     if takes_keys {
-        let _ = child.set_focus();
+        focus_tab(&child);
     }
     emit_snapshot(app);
     Ok(tab_id)
+}
+
+fn focus_tab(page: &tauri::Webview) {
+    #[cfg(target_os = "macos")]
+    mac::focus_tab(page);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = page.set_focus();
+    }
+}
+
+fn tab_has_keys(app: &AppHandle, label: &str, non_macos_fallback: bool) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = non_macos_fallback;
+        mac::has_keys(app, label)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, label);
+        non_macos_fallback
+    }
 }
 
 /// The address the page shows now, also after a change without a load.
@@ -751,7 +787,7 @@ pub(crate) fn tabs(session: &str) -> Vec<Tab> {
 
 /// A tab of `session` without changing which session is on screen.
 pub(crate) fn open_in(app: &AppHandle, session: &str, url: &str, activate: bool) -> Result<String, String> {
-    open_tab_internal(app, NewTab { session, url, activate, foreground: false, opener: None, scripted: false })
+    open_tab_internal(app, NewTab { session, url, activate, foreground: false, agent: true, opener: None, scripted: false })
 }
 
 pub(crate) fn navigate(app: &AppHandle, tab_id: &str, url: &str) -> Result<(), String> {
@@ -760,11 +796,16 @@ pub(crate) fn navigate(app: &AppHandle, tab_id: &str, url: &str) -> Result<(), S
     Ok(())
 }
 
-/// Make the tab the current one of its session.
+/// Make the tab the current one of its session, unless the person is actively typing in another tab on screen.
 pub(crate) fn activate(app: &AppHandle, tab_id: &str) -> Result<(), String> {
+    let on_screen_label = lock().on_screen().filter(|t| t.id != tab_id).map(|t| t.label.clone());
+    let screen_has_keys = on_screen_label.as_deref().is_some_and(|l| tab_has_keys(app, l, false));
     {
         let mut st = lock();
         let session = st.find(tab_id).ok_or_else(no_tab)?.session_id.clone();
+        if screen_has_keys && st.on_screen().is_some_and(|t| t.session_id == session && t.id != tab_id) {
+            return Ok(());
+        }
         st.active_tab_by_session.insert(session, tab_id.to_string());
     }
     apply_places(app);
@@ -792,6 +833,8 @@ pub(crate) fn close(app: &AppHandle, tab_id: &str) {
         }
         removed
     };
+    #[cfg(target_os = "macos")]
+    mac::cancel_open_panels(app, tab_id);
     if let Some(wv) = app.get_webview(&removed.label) {
         let _ = wv.close();
     }
@@ -831,9 +874,11 @@ pub(crate) fn keep_awake(app: &AppHandle, tab_id: &str) {
     let label = {
         let mut st = lock();
         let Some(tab) = st.find_mut(tab_id) else { return };
-        if tab.awake_until.replace(Instant::now() + AWAKE).is_some() {
+        tab.awake_until = Some(Instant::now() + AWAKE);
+        if tab.awake_task {
             return;
         }
+        tab.awake_task = true;
         tab.label.clone()
     };
     #[cfg(target_os = "macos")]
@@ -849,6 +894,7 @@ pub(crate) fn keep_awake(app: &AppHandle, tab_id: &str) {
                 let left = tab.awake_until.map(|until| until.saturating_duration_since(Instant::now())).unwrap_or_default();
                 if left.is_zero() {
                     tab.awake_until = None;
+                    tab.awake_task = false;
                 }
                 left
             };
@@ -879,14 +925,299 @@ pub(crate) fn picture(app: &AppHandle, tab_id: &str, width: f64) -> Result<Vec<u
 }
 
 #[cfg(target_os = "macos")]
+#[doc(hidden)]
+pub use mac::{OpenPanelDriver, OpenPanelRequest, set_open_panel_driver};
+
+#[cfg(target_os = "macos")]
 mod mac {
     use super::*;
     use block2::RcBlock;
     use objc2::rc::Retained;
-    use objc2::runtime::{AnyObject, Bool, NSObject, Sel};
+    use objc2::runtime::{AnyClass, AnyObject, Bool, NSObject, Sel};
     use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, class, define_class, msg_send, sel};
-    use objc2_foundation::{NSData, NSDate, NSHTTPCookie, NSMutableDictionary, NSRect, NSString, NSURL, NSUUID};
+    use objc2_app_kit::{NSEvent, NSEventType, NSModalResponseOK};
+    use objc2_foundation::{NSData, NSDate, NSHTTPCookie, NSMutableDictionary, NSPoint, NSRect, NSString, NSURL, NSUUID};
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
     use tauri::webview::cookie::{Cookie, SameSite};
+
+    /// Request parameters forwarded from WebKit's `WKOpenPanelParameters` (used by tests to drive
+    /// file selection without popping a real Finder dialog over the desktop).
+    #[doc(hidden)]
+    #[derive(Debug, Clone)]
+    pub struct OpenPanelRequest {
+        pub tab: String,
+        pub allows_multiple: bool,
+        pub allows_directories: bool,
+    }
+
+    #[doc(hidden)]
+    pub type OpenPanelDriver =
+        Arc<dyn Fn(OpenPanelRequest, Box<dyn FnOnce(Option<Vec<PathBuf>>) + Send>) + Send + Sync>;
+
+    use std::sync::Arc;
+
+    static OPEN_PANEL_DRIVER: Mutex<Option<OpenPanelDriver>> = Mutex::new(None);
+    static NEXT_PANEL_ID: AtomicU64 = AtomicU64::new(1);
+
+    /// Install a test-only driver for `webView:runOpenPanelWithParameters:initiatedByFrame:completionHandler:`.
+    #[doc(hidden)]
+    pub fn set_open_panel_driver(driver: Option<OpenPanelDriver>) {
+        *OPEN_PANEL_DRIVER.lock().unwrap_or_else(|e| e.into_inner()) = driver;
+    }
+
+    fn current_open_panel_driver() -> Option<OpenPanelDriver> {
+        OPEN_PANEL_DRIVER.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Guarantees WebKit's open-panel completionHandler is called on the main thread at most once,
+    /// and falls back to `null` (cancel) on Drop so WebKit never aborts on an uncalled handler.
+    struct OpenPanelAnswer {
+        handler: Cell<Option<RcBlock<dyn Fn(*const AnyObject)>>>,
+    }
+
+    impl OpenPanelAnswer {
+        fn new(handler: &block2::Block<dyn Fn(*const AnyObject)>) -> Self {
+            Self { handler: Cell::new(Some(handler.copy())) }
+        }
+        fn finish_raw(&self, urls: *const AnyObject) {
+            if let Some(block) = self.handler.take() {
+                block.call((urls,));
+            }
+        }
+        fn finish_paths(&self, paths: Option<&[PathBuf]>) {
+            let Some(block) = self.handler.take() else { return };
+            // SAFETY: NSMutableArray and NSURL fileURLWithPath: on the main thread.
+            unsafe {
+                match paths {
+                    Some(list) => {
+                        let arr: Retained<AnyObject> = msg_send![class!(NSMutableArray), arrayWithCapacity: list.len()];
+                        for path in list {
+                            let s = NSString::from_str(&path.to_string_lossy());
+                            let url: Retained<NSURL> = msg_send![class!(NSURL), fileURLWithPath: &*s];
+                            let _: () = msg_send![&*arr, addObject: &*url];
+                        }
+                        block.call((Retained::as_ptr(&arr),));
+                    }
+                    None => block.call((std::ptr::null(),)),
+                }
+            }
+        }
+    }
+
+    impl Drop for OpenPanelAnswer {
+        fn drop(&mut self) {
+            self.finish_raw(std::ptr::null());
+        }
+    }
+
+    struct ActivePanel {
+        id: u64,
+        tab: String,
+        panel: Option<Retained<AnyObject>>,
+        answer: Rc<OpenPanelAnswer>,
+    }
+
+    thread_local! {
+        /// Open file-upload panels currently active on the main thread, tracked so closing a tab
+        /// cancels its panel and completes WebKit's handler cleanly.
+        static OPEN_PANELS: RefCell<Vec<ActivePanel>> = const { RefCell::new(Vec::new()) };
+    }
+
+    fn take_panel(id: u64) -> Option<ActivePanel> {
+        OPEN_PANELS.with_borrow_mut(|list| list.iter().position(|p| p.id == id).map(|pos| list.remove(pos)))
+    }
+
+    /// Cancel and complete any open file-upload panel belonging to `tab` before closing its webview.
+    pub fn cancel_open_panels(app: &AppHandle, tab: &str) {
+        let tab = tab.to_string();
+        let _ = app.run_on_main_thread(move || {
+            let doomed: Vec<ActivePanel> = OPEN_PANELS.with_borrow_mut(|list| {
+                let mut taken = Vec::new();
+                let mut i = 0;
+                while i < list.len() {
+                    if list[i].tab == tab {
+                        taken.push(list.remove(i));
+                    } else {
+                        i += 1;
+                    }
+                }
+                taken
+            });
+            for item in doomed {
+                if let Some(panel) = item.panel {
+                    // SAFETY: NSOpenPanel responds to cancel: on the main thread.
+                    unsafe {
+                        let _: () = msg_send![&*panel, cancel: std::ptr::null::<AnyObject>()];
+                    }
+                }
+                item.answer.finish_raw(std::ptr::null());
+            }
+        });
+    }
+
+    /// Associated-object key marking every WKWebView managed by `native_browser.rs`.
+    /// Its value is the retained `PageWindows` delegate, so it lives exactly as long as the view.
+    static PAGE_GUARD: u8 = 0;
+
+    /// Original `-[NSWindow makeFirstResponder:]` IMP, saved once on the main thread.
+    static ORIG_MAKE_FR: AtomicUsize = AtomicUsize::new(0);
+
+    thread_local! {
+        /// Pointer to a guarded WKWebView that Desk explicitly asked to focus (user open/activate).
+        static ALLOW_FOCUS: Cell<usize> = const { Cell::new(0) };
+        /// Objective-C window classes already patched with our `makeFirstResponder:` guard.
+        static GUARDED_CLASSES: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
+    }
+
+    /// If `responder` is a guarded browser tab WKWebView (or a subview of one), returns that tab view.
+    /// Main thread only.
+    unsafe fn guarded_tab_of(responder: *const AnyObject) -> Option<*const AnyObject> {
+        if responder.is_null() {
+            return None;
+        }
+        unsafe {
+            let mut cur: Option<Retained<AnyObject>> = Retained::retain(responder.cast_mut());
+            while let Some(at) = cur {
+                let ptr = Retained::as_ptr(&at);
+                if !objc2::ffi::objc_getAssociatedObject(ptr.cast(), std::ptr::from_ref(&PAGE_GUARD).cast()).is_null() {
+                    return Some(ptr);
+                }
+                let is_view: Bool = msg_send![&*at, isKindOfClass: class!(NSView)];
+                cur = if is_view.as_bool() { msg_send![&*at, superview] } else { None };
+            }
+            None
+        }
+    }
+
+    /// True when `window.firstResponder` is `view` or a subview inside `view`. Main thread only.
+    unsafe fn view_is_first_responder(view: &AnyObject) -> bool {
+        unsafe {
+            let Some(window): Option<Retained<AnyObject>> = msg_send![view, window] else { return false };
+            let target = std::ptr::from_ref(view);
+            let mut cur: Option<Retained<AnyObject>> = msg_send![&*window, firstResponder];
+            while let Some(at) = cur {
+                if Retained::as_ptr(&at) == target {
+                    return true;
+                }
+                let is_view: Bool = msg_send![&*at, isKindOfClass: class!(NSView)];
+                cur = if is_view.as_bool() { msg_send![&*at, superview] } else { None };
+            }
+            false
+        }
+    }
+
+    /// True when the person is currently clicking inside this visible `view` in its window. Main thread only.
+    unsafe fn user_clicking_view(view: &AnyObject) -> bool {
+        unsafe {
+            let hidden: Bool = msg_send![view, isHiddenOrHasHiddenAncestor];
+            if hidden.as_bool() {
+                return false;
+            }
+            let Some(window): Option<Retained<AnyObject>> = msg_send![view, window] else { return false };
+            let ns_app: Retained<AnyObject> = msg_send![class!(NSApplication), sharedApplication];
+            let Some(event): Option<Retained<NSEvent>> = msg_send![&*ns_app, currentEvent] else { return false };
+            if !matches!(
+                event.r#type(),
+                NSEventType::LeftMouseDown | NSEventType::RightMouseDown | NSEventType::OtherMouseDown
+            ) {
+                return false;
+            }
+            let ev_win: Option<Retained<AnyObject>> = msg_send![&*event, window];
+            if !ev_win.is_some_and(|w| Retained::as_ptr(&w) == Retained::as_ptr(&window)) {
+                return false;
+            }
+            let loc: NSPoint = event.locationInWindow();
+            let pt: NSPoint = msg_send![view, convertPoint: loc, fromView: std::ptr::null::<AnyObject>()];
+            let bounds: NSRect = msg_send![view, bounds];
+            pt.x >= bounds.origin.x
+                && pt.x <= bounds.origin.x + bounds.size.width
+                && pt.y >= bounds.origin.y
+                && pt.y <= bounds.origin.y + bounds.size.height
+        }
+    }
+
+    /// Replacement for `-[NSWindow makeFirstResponder:]`.
+    /// Untouched for Desk's `main` webview, native controls and previews. For browser tabs (and any
+    /// subview inside one), refuses unsolicited focus requests from WebKit (`el.focus()`, `autofocus`,
+    /// `window.focus()`, agent clicks) before `resignFirstResponder` is ever called on the current field,
+    /// unless Desk explicitly focused the tab, the tab already holds focus, or the person clicked it.
+    unsafe extern "C-unwind" fn make_first_responder(this: &AnyObject, cmd: Sel, responder: *const AnyObject) -> Bool {
+        unsafe {
+            if let Some(tab_ptr) = guarded_tab_of(responder) {
+                let tab = &*tab_ptr;
+                let allowed = ALLOW_FOCUS.with(|p| p.get()) == tab_ptr as usize
+                    || view_is_first_responder(tab)
+                    || user_clicking_view(tab);
+                if !allowed {
+                    return Bool::NO;
+                }
+            }
+            let orig = ORIG_MAKE_FR.load(Ordering::Acquire);
+            if orig != 0 {
+                let func: unsafe extern "C-unwind" fn(&AnyObject, Sel, *const AnyObject) -> Bool = std::mem::transmute(orig);
+                func(this, cmd, responder)
+            } else {
+                Bool::NO
+            }
+        }
+    }
+
+    /// Installs the `makeFirstResponder:` guard once on the tab's hosting `NSWindow` class. Main thread only.
+    unsafe fn install_focus_guard(view: &AnyObject) {
+        unsafe {
+            let Some(window): Option<Retained<AnyObject>> = msg_send![view, window] else { return };
+            let cls: *const AnyClass = msg_send![&*window, class];
+            if cls.is_null() {
+                return;
+            }
+            let cls_addr = cls as usize;
+            let already = GUARDED_CLASSES.with_borrow(|list| list.contains(&cls_addr));
+            if already {
+                return;
+            }
+            let sel = sel!(makeFirstResponder:);
+            let method = objc2::ffi::class_getInstanceMethod(cls.cast(), sel);
+            if method.is_null() {
+                return;
+            }
+            let Some(orig_imp) = objc2::ffi::method_getImplementation(method) else { return };
+            let encoding = objc2::ffi::method_getTypeEncoding(method);
+            let _ = ORIG_MAKE_FR.compare_exchange(0, orig_imp as usize, Ordering::Release, Ordering::Relaxed);
+            let new_imp: objc2::runtime::Imp = std::mem::transmute(
+                make_first_responder as unsafe extern "C-unwind" fn(&AnyObject, Sel, *const AnyObject) -> Bool,
+            );
+            let added = objc2::ffi::class_addMethod(cls.cast_mut().cast(), sel, new_imp, encoding);
+            if !added.as_bool() {
+                let _ = objc2::ffi::method_setImplementation(method.cast_mut(), new_imp);
+            }
+            GUARDED_CLASSES.with_borrow_mut(|list| list.push(cls_addr));
+        }
+    }
+
+    /// Explicitly move keyboard focus into a browser tab (user open/activate or link from focused tab).
+    pub fn focus_tab(page: &tauri::Webview) {
+        let _ = page.with_webview(|view| {
+            // SAFETY: live WKWebView on the main thread.
+            unsafe {
+                let Some(view) = view.inner().cast::<AnyObject>().as_ref() else { return };
+                let Some(window): Option<Retained<AnyObject>> = msg_send![view, window] else { return };
+                let prev = ALLOW_FOCUS.with(|p| p.replace(std::ptr::from_ref(view) as usize));
+                let _: Bool = msg_send![&*window, makeFirstResponder: view];
+                ALLOW_FOCUS.with(|p| p.set(prev));
+            }
+        });
+    }
+
+    /// True if `label`'s WKWebView currently owns `NSWindow.firstResponder`.
+    pub fn has_keys(app: &AppHandle, label: &str) -> bool {
+        with_view(app, label, Duration::from_secs(2), |view, tx| {
+            // SAFETY: live WKWebView on the main thread.
+            let _ = tx.send(unsafe { view_is_first_responder(view) });
+        })
+        .unwrap_or(false)
+    }
 
     /// The `WKWebViewConfiguration` of a window that a page opens.
     pub struct WindowConfig(Retained<AnyObject>);
@@ -942,6 +1273,80 @@ mod mac {
                 });
             }
 
+            /// `window.focus()`. Never pull Desk to the front or steal keyboard focus from the person.
+            #[unsafe(method(_webViewFocus:))]
+            fn focus_window(&self, _view: &AnyObject) {}
+
+            /// File upload dialog (`<input type="file">`). Replaces wry's blocking `NSOpenPanel::runModal()`
+            /// with an asynchronous sheet/panel so the main thread, `stage.rs` heartbeats, and `browser`
+            /// tool calls never freeze while the person picks files.
+            #[unsafe(method(webView:runOpenPanelWithParameters:initiatedByFrame:completionHandler:))]
+            fn open_panel(
+                &self,
+                view: &AnyObject,
+                params: &AnyObject,
+                _frame: &AnyObject,
+                handler: &block2::Block<dyn Fn(*const AnyObject)>,
+            ) {
+                let tab = self.ivars().tab.clone();
+                let app = self.ivars().app.clone();
+                // SAFETY: documented BOOL getters of WKOpenPanelParameters on the main thread.
+                let (allow_multi, allow_dir): (Bool, Bool) = unsafe {
+                    (msg_send![params, allowsMultipleSelection], msg_send![params, allowsDirectories])
+                };
+                let id = NEXT_PANEL_ID.fetch_add(1, Ordering::Relaxed);
+                let answer = Rc::new(OpenPanelAnswer::new(handler));
+
+                if let Some(driver) = current_open_panel_driver() {
+                    OPEN_PANELS.with_borrow_mut(|list| {
+                        list.push(ActivePanel { id, tab: tab.clone(), panel: None, answer });
+                    });
+                    let finish: Box<dyn FnOnce(Option<Vec<PathBuf>>) + Send> = Box::new(move |paths| {
+                        let _ = app.run_on_main_thread(move || {
+                            if let Some(item) = take_panel(id) {
+                                item.answer.finish_paths(paths.as_deref());
+                            }
+                        });
+                    });
+                    driver(
+                        OpenPanelRequest {
+                            tab,
+                            allows_multiple: allow_multi.as_bool(),
+                            allows_directories: allow_dir.as_bool(),
+                        },
+                        finish,
+                    );
+                    return;
+                }
+
+                // SAFETY: NSOpenPanel configured and presented asynchronously on the main thread.
+                unsafe {
+                    let panel: Retained<AnyObject> = msg_send![class!(NSOpenPanel), openPanel];
+                    let _: () = msg_send![&*panel, setCanChooseFiles: Bool::YES];
+                    let _: () = msg_send![&*panel, setAllowsMultipleSelection: allow_multi];
+                    let _: () = msg_send![&*panel, setCanChooseDirectories: allow_dir];
+                    OPEN_PANELS.with_borrow_mut(|list| {
+                        list.push(ActivePanel { id, tab, panel: Some(panel.clone()), answer });
+                    });
+                    let panel_for_done = panel.clone();
+                    let done = RcBlock::new(move |response: isize| {
+                        let Some(item) = take_panel(id) else { return };
+                        if response == NSModalResponseOK {
+                            let urls: Retained<AnyObject> = msg_send![&*panel_for_done, URLs];
+                            item.answer.finish_raw(Retained::as_ptr(&urls));
+                        } else {
+                            item.answer.finish_raw(std::ptr::null());
+                        }
+                    });
+                    let window: Option<Retained<AnyObject>> = msg_send![view, window];
+                    if let Some(window) = window {
+                        let _: () = msg_send![&*panel, beginSheetModalForWindow: &*window, completionHandler: &*done];
+                    } else {
+                        let _: () = msg_send![&*panel, beginWithCompletionHandler: &*done];
+                    }
+                }
+            }
+
             #[unsafe(method(respondsToSelector:))]
             fn responds(&self, selector: Sel) -> Bool {
                 // SAFETY: every object has this method; `wry` is alive as long as `self`.
@@ -966,8 +1371,12 @@ mod mac {
             }
             return None;
         }
-        let session = lock().find(tab)?.session_id.clone();
-        let new = NewTab { session: &session, url: address, activate: true, foreground: false, opener: Some(tab.into()), scripted };
+        let (session, agent) = {
+            let st = lock();
+            let t = st.find(tab)?;
+            (t.session_id.clone(), t.awake_until.is_some())
+        };
+        let new = NewTab { session: &session, url: address, activate: true, foreground: false, agent, opener: Some(tab.into()), scripted };
         let id = open_tab(app, new, url, Some(config)).ok()?;
         let label = lock().find(&id)?.label.clone();
         let (tx, rx) = mpsc::channel();
@@ -982,21 +1391,21 @@ mod mac {
         unsafe { Retained::retain(view) }
     }
 
-    /// Desk answers when this page opens or closes a window.
+    /// Desk answers when this page opens or closes a window, and guards it from stealing keyboard focus.
     pub fn watch_windows(app: &AppHandle, page: &tauri::Webview, tab: &str) {
-        static OURS: u8 = 0;
         let (app, tab) = (app.clone(), tab.to_string());
         let _ = page.with_webview(move |view| {
             // SAFETY: the live WKWebView of this tab, on the main thread. It holds its delegate only weakly,
             // so ours is tied to it for as long as it lives.
             unsafe {
                 let Some(view) = view.inner().cast::<AnyObject>().as_ref() else { return };
+                install_focus_guard(view);
                 let (Some(main), Some(wry)) = (MainThreadMarker::new(), msg_send![view, UIDelegate]) else { return };
                 let ours = PageWindows::alloc(main).set_ivars(Windows { app, tab, wry });
                 let ours: Retained<PageWindows> = msg_send![super(ours), init];
                 objc2::ffi::objc_setAssociatedObject(
                     std::ptr::from_ref(view).cast_mut(),
-                    std::ptr::from_ref(&OURS).cast(),
+                    std::ptr::from_ref(&PAGE_GUARD).cast(),
                     Retained::as_ptr(&ours).cast_mut().cast(),
                     objc2::ffi::OBJC_ASSOCIATION_RETAIN_NONATOMIC,
                 );
@@ -1204,6 +1613,7 @@ pub fn native_browser_open_tab(
             url: url.as_deref().unwrap_or(DEFAULT_HOME_URL),
             activate,
             foreground: activate,
+            agent: false,
             opener: None,
             scripted: false,
         },
@@ -1221,11 +1631,11 @@ pub fn native_browser_activate_tab(
         let tab = st.find(&tab_id).cloned().ok_or_else(no_tab)?;
         st.active_session = tab.session_id.clone();
         st.active_tab_by_session.insert(tab.session_id, tab.id);
-        (tab.label, st.takes_keys(&tab_id, true, None))
+        (tab.label, st.takes_keys(&tab_id, true, None, false))
     };
     apply_places(&app);
     if let Some(wv) = app.get_webview(&label).filter(|_| takes_keys) {
-        let _ = wv.set_focus();
+        focus_tab(&wv);
     }
     Ok(emit_snapshot(&app))
 }
@@ -1233,7 +1643,9 @@ pub fn native_browser_activate_tab(
 /// The chat of an agent is on screen and the agent opened this tab.
 #[tauri::command]
 pub fn native_browser_follow_tab(app: AppHandle, tab_id: String) -> Result<NativeBrowserSnapshot, String> {
-    if lock().follow(&tab_id)? {
+    let on_screen_label = lock().on_screen().filter(|t| t.id != tab_id).map(|t| t.label.clone());
+    let screen_has_keys = on_screen_label.as_deref().is_some_and(|l| tab_has_keys(&app, l, false));
+    if lock().follow(&tab_id, screen_has_keys)? {
         apply_places(&app);
     }
     Ok(emit_snapshot(&app))
@@ -1268,7 +1680,7 @@ pub fn native_browser_select_session(
 
     if !has_tab {
         if let Some(url) = default_url.filter(|u| !u.trim().is_empty()) {
-            open_tab_internal(&app, NewTab { session: &sess, url: &url, activate: true, foreground: true, opener: None, scripted: false })?;
+            open_tab_internal(&app, NewTab { session: &sess, url: &url, activate: true, foreground: true, agent: false, opener: None, scripted: false })?;
             return Ok(native_browser_state());
         }
     }
@@ -1434,21 +1846,25 @@ mod tests {
         // The agent of a chat on screen opened t2, while the person reads their own t1.
         (st.place, st.active_session) = (here, "desk".into());
         st.find_mut("t2").unwrap().awake_until = Some(now + AWAKE);
-        assert_eq!(st.follow("t2"), Ok(false));
+        assert_eq!(st.follow("t2", false), Ok(false));
         assert_eq!(st.on_screen().unwrap().id, "t1");
         // The pane is closed, or shows a page of an agent: the new page takes its place.
         st.place = None;
-        assert_eq!(st.follow("t2"), Ok(true));
+        assert_eq!(st.follow("t2", false), Ok(true));
         assert_eq!(st.active("desk").unwrap().id, "t2");
         st.place = here;
+        // Even an agent's tab stays on screen while the person actively has keyboard focus in it.
+        assert_eq!(st.follow("t1", true), Ok(false));
+        assert_eq!(st.on_screen().unwrap().id, "t2");
         // The person writes in the chat: a page an agent opened, or a link of one, leaves the keyboard there.
-        assert!(!st.takes_keys("t2", false, None));
-        assert!(!st.takes_keys("t2", false, Some("t2")));
-        assert!(st.takes_keys("t2", false, Some("t1")), "a link in the person's own page");
-        assert!(st.takes_keys("t2", true, None), "asked for by the person");
-        assert!(!st.takes_keys("t1", true, None), "not on screen");
-        assert_eq!(st.follow("t1"), Ok(true));
-        assert!(st.follow("gone").is_err());
+        assert!(!st.takes_keys("t2", false, None, false));
+        assert!(!st.takes_keys("t2", false, Some("t2"), true));
+        assert!(!st.takes_keys("t2", false, Some("t1"), false), "opener does not have keyboard");
+        assert!(st.takes_keys("t2", false, Some("t1"), true), "a link in the person's own focused page");
+        assert!(st.takes_keys("t2", true, None, false), "asked for by the person");
+        assert!(!st.takes_keys("t1", true, None, false), "not on screen");
+        assert_eq!(st.follow("t1", false), Ok(true));
+        assert!(st.follow("gone", false).is_err());
     }
 
     #[cfg(target_os = "macos")]

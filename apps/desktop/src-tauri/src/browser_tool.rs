@@ -29,6 +29,11 @@ const LOAD: Duration = Duration::from_secs(20);
 const RESTLESS: Duration = Duration::from_millis(2500);
 const POLL: Duration = Duration::from_millis(150);
 const EVAL: Duration = Duration::from_secs(8);
+/// How long `click`/`press(Space)` waits for an async framework update on a checkbox/radio/switch.
+const TOGGLE_WAIT: Duration = Duration::from_millis(500);
+/// Wait before a fallback click on Space for a click-only ARIA toggle, so delayed Space handlers finish first.
+const SPACE_FALLBACK_WAIT: Duration = Duration::from_millis(250);
+const TOGGLE_POLL: Duration = Duration::from_millis(25);
 const MAX_WAIT: u64 = 45;
 const PICTURE_WIDTH: f64 = 1280.0;
 /// More than browser_page.js answers with, unless the page meddles with it.
@@ -56,6 +61,16 @@ enum Action {
     Switch,
     Close,
     Screenshot,
+}
+
+#[derive(Debug, Deserialize)]
+struct PendingToggle {
+    kind: String,
+    r#ref: String,
+    said: String,
+    before: String,
+    cover: String,
+    fallback: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -395,8 +410,55 @@ impl Worker<'_> {
         let out = pages::evaluate(self.app, id, format!("({PAGE})({})", js_literal(&input)), EVAL)?;
         match out.split_at_checked(1) {
             Some(("+", text)) => Ok(text.to_string()),
+            Some(("?", json)) => {
+                let pending: PendingToggle = serde_json::from_str(json).map_err(|_| "The page gave no answer.".to_string())?;
+                Ok(self.wait_toggle(id, pending))
+            }
             Some(("!", reason)) => Err(reason.to_string()),
             _ => Err("The page gave no answer.".into()),
+        }
+    }
+
+    fn poll_toggle(&self, id: &str, r#ref: &str, before: &str, deadline: Instant) -> Option<String> {
+        loop {
+            if let Ok(state) = self.script(id, json!({ "action": "toggle_state", "ref": r#ref }))
+                && !state.is_empty()
+                && state != before
+            {
+                return Some(state);
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return None;
+            }
+            std::thread::sleep(TOGGLE_POLL.min(left));
+        }
+    }
+
+    fn wait_toggle(&self, id: &str, pending: PendingToggle) -> String {
+        let started = Instant::now();
+        let total_end = started + TOGGLE_WAIT;
+        if pending.kind == "space" {
+            let first_end = if pending.fallback { started + SPACE_FALLBACK_WAIT } else { total_end };
+            if let Some(after) = self.poll_toggle(id, &pending.r#ref, &pending.before, first_end) {
+                return format!("Pressed Space. {} is now {after}.", pending.said);
+            }
+            if pending.fallback {
+                if let Ok(state) = self.script(id, json!({ "action": "toggle_click", "ref": pending.r#ref }))
+                    && !state.is_empty()
+                    && state != pending.before
+                {
+                    return format!("Pressed Space. {} is now {state}.", pending.said);
+                }
+                if let Some(after) = self.poll_toggle(id, &pending.r#ref, &pending.before, total_end) {
+                    return format!("Pressed Space. {} is now {after}.", pending.said);
+                }
+            }
+            return format!("Pressed Space, but {} did not change (still {}).", pending.said, pending.before);
+        }
+        match self.poll_toggle(id, &pending.r#ref, &pending.before, total_end) {
+            Some(after) => format!("Clicked {}. Now {after}.{}", pending.said, pending.cover),
+            None => format!("Clicked {}, but its state did not change (still {}).{}", pending.said, pending.before, pending.cover),
         }
     }
 

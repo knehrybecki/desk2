@@ -66,7 +66,7 @@ pub mod mcp;
 pub mod memory;
 pub mod model_benchmarks;
 pub mod native;
-mod browser_tool;
+pub mod browser_tool;
 pub mod native_browser;
 pub mod stage;
 pub mod new_project;

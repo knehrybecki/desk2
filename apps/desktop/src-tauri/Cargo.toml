@@ -21,6 +21,18 @@ crate-type = ["rlib"]
 name = "browser_sign_in"
 harness = false
 
+[[test]]
+name = "browser_focus"
+harness = false
+
+[[test]]
+name = "browser_checkbox"
+harness = false
+
+[[test]]
+name = "browser_file_upload"
+harness = false
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
