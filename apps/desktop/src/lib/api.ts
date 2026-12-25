@@ -1788,6 +1788,8 @@ export const api = {
   },
   chatKnownSession: async (chatId: string, agent: string, account: string | undefined): Promise<string | null> =>
     isTauriRuntime() ? invoke<string | null>("chat_known_session", { chatId, agent, account: account ?? null }) : null,
+  chatCarrySession: async (path: string, fromAccount: string, toAccount: string, session: string): Promise<boolean> =>
+    isTauriRuntime() ? invoke<boolean>("chat_carry_session", { path, fromAccount, toAccount, session }) : false,
   routingLimited: async (agent: string, accountId: string, model: string): Promise<string | null> =>
     isTauriRuntime() ? invoke<string | null>("routing_limited", { agent, accountId, model }) : null,
   chatClose: async (chatId: string): Promise<void> => {

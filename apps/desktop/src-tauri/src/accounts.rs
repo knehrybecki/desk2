@@ -17,7 +17,7 @@ pub mod api_keys;
 pub(crate) mod skills_hub;
 mod classic;
 mod switch;
-pub use switch::prepare_account_switch;
+pub use switch::{carry_session, prepare_account_switch};
 pub use classic::{Whose, delegated_choice, import_classic, session_accounts, session_choice};
 
 use crate::claude_import::{self, McpSpec};

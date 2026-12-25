@@ -123,6 +123,15 @@ mod platform {
         }
 
         pub(super) fn copy_new(&self, name: &str, source: &mut File) -> io::Result<()> {
+            self.write(name, source, false)
+        }
+
+        /// Swaps the whole file at once. A rename replaces the name itself, so a link put there meanwhile is not followed.
+        pub(super) fn replace(&self, name: &str, source: &mut File) -> io::Result<()> {
+            self.write(name, source, true)
+        }
+
+        fn write(&self, name: &str, source: &mut File, replace: bool) -> io::Result<()> {
             let tmp = format!(".desk-account-{:032x}.tmp", rand::random::<u128>());
             let flags =
                 OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
@@ -132,8 +141,10 @@ mod platform {
                 flags,
                 Mode::RUSR | Mode::WUSR,
             )?);
-            let result =
-                copy_snapshot(source, &mut file).and_then(|()| self.publish_new(&tmp, name));
+            let result = copy_snapshot(source, &mut file).and_then(|()| match replace {
+                true => Ok(fs::renameat(&self.0, tmp.as_str(), &self.0, name)?),
+                false => self.publish_new(&tmp, name),
+            });
             // Also clean up our own temporary file on every error (including EEXIST).
             if result.is_err() {
                 let _ = fs::unlinkat(&self.0, tmp.as_str(), AtFlags::empty());
@@ -291,6 +302,17 @@ mod platform {
                 .map(|_| ())
                 .map_err(|e| e.error)
         }
+
+        pub(super) fn replace(&self, name: &str, source: &mut File) -> io::Result<()> {
+            let mut tmp = tempfile::Builder::new()
+                .prefix(".desk-account-")
+                .suffix(".tmp")
+                .tempfile_in(&self.path)?;
+            copy_snapshot(source, tmp.as_file_mut())?;
+            tmp.persist(self.path.join(name))
+                .map(|_| ())
+                .map_err(|e| e.error)
+        }
     }
 }
 
@@ -322,5 +344,9 @@ impl Directory {
 
     pub(super) fn copy_new(&self, name: &str, source: &mut File) -> io::Result<()> {
         self.0.copy_new(name, source)
+    }
+
+    pub(super) fn replace(&self, name: &str, source: &mut File) -> io::Result<()> {
+        self.0.replace(name, source)
     }
 }

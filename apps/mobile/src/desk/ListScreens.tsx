@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { PhoneBot, PhoneBots, PhoneUsage } from '@desk2/protocol';
 import { BotFace } from './BotFace';
+import { deciding } from './chatLogic';
 import type { News } from './inboxLogic';
 import { agentName, lasted } from './logic';
 import { Button, C, Empty, Group, Icon, IconButton, ICON, Mark, MEDIUM, NewsDot, Page, Row, Scroll, STRONG, T, themed, Top } from './ui';
@@ -97,39 +98,59 @@ export function BotsScreen({ w, data, news, banner, online, message, busy, onOpe
 const DAY = 86_400_000;
 
 /** In how long, and from a day on: when. */
-function renewed(then: number, now: number, w: Words, locale: string): string {
+export function renewed(then: number, now: number, w: Words, locale: string): string {
   if (then <= now) return '';
   if (then - now < DAY) return w.resetsIn(lasted(Math.max(60_000, Math.ceil((then - now) / 60_000) * 60_000), w));
   return w.resets(new Date(then).toLocaleString(locale === 'en' ? 'en-GB' : 'pl-PL', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }));
 }
 
-/** How much of each account is used. `short`: only the first limit of each, for the first screen. */
-export function Limits({ w, now, accounts, short, locale = 'pl' }: { w: Words; now: number; accounts: PhoneUsage[]; short?: boolean; locale?: string }) {
-  const shown = accounts.filter((a) => a.windows.length);
+/** From this age on an account says when its numbers are from, as on the computer. */
+const OLD_MS = 15 * 60_000;
+
+/** "14:05" today, else "23 gru, 14:05". */
+function readAt(then: number, now: number, locale: string): string {
+  const at = new Date(then);
+  const tag = locale === 'en' ? 'en-GB' : 'pl-PL';
+  const time = at.toLocaleTimeString(tag, { hour: '2-digit', minute: '2-digit' });
+  return at.toDateString() === new Date(now).toDateString() ? time : `${at.toLocaleDateString(tag, { day: 'numeric', month: 'short' })}, ${time}`;
+}
+
+/**
+ * How much of each account is used. `short`: for the first screen, the accounts with a reading and one limit of each.
+ * `lost`: the computer does not answer now, so every reading says when it was made.
+ */
+export function Limits({ w, now, accounts, short, lost, locale = 'pl' }: { w: Words; now: number; accounts: PhoneUsage[]; short?: boolean; lost?: boolean; locale?: string }) {
+  const shown = short ? accounts.filter((a) => a.windows.length) : accounts;
   return (
     <>
       {shown.map((a, i) => {
-        const same = shown.filter((b) => b.agent === a.agent);
+        const same = accounts.filter((b) => b.agent === a.agent);
         const name = same.length > 1 ? `${agentName(a.agent, w)} · ${a.name || w.account}` : agentName(a.agent, w);
-        const all = short ? a.windows.slice(0, 1) : a.windows;
+        const all = short ? deciding(a.windows).slice(0, 1) : a.all ?? a.windows;
+        const why = short ? '' : a.api ? w.apiNoLimit : w.usageProblems[a.problem ?? ''] ?? '';
+        const from = all.length && a.checkedAt && (lost || now - a.checkedAt * 1000 > OLD_MS) ? w.asOf(readAt(a.checkedAt * 1000, now, locale)) : '';
+        const note = [why, from].filter(Boolean).join(' ');
         return (
           <View key={`${a.agent}:${a.account}`} style={[s.limit, i > 0 && { borderTopWidth: 1, borderTopColor: C.line }]}>
             <Mark agent={a.agent} />
             <View style={{ flex: 1, minWidth: 0, gap: short ? 0 : 8 }}>
+              {all.length ? null : <T one style={{ lineHeight: 20, ...MEDIUM }}>{name}</T>}
               {all.map((v, j) => {
                 const used = Math.min(100, Math.max(0, Math.round(v.usedPercent)));
-                const when = [v.label === '5h' ? w.hours5 : v.label === '7d' ? w.week : v.label, renewed(v.resetsAt * 1000, now, w, locale)].filter(Boolean).join(' · ');
+                const group = v.group === 'Claude and GPT' ? w.claudeGpt : v.group;
+                const when = [group, v.label === '5h' ? w.hours5 : v.label === '7d' ? w.week : v.label, renewed(v.resetsAt * 1000, now, w, locale)].filter(Boolean).join(' · ');
                 return (
-                  <View key={v.label} accessible accessibilityLabel={[j ? '' : name, `${used}%`, when].filter(Boolean).join(', ')}>
+                  <View key={`${v.group ?? ''}:${v.label}`} accessible accessibilityLabel={[j ? '' : name, `${used}%`, when].filter(Boolean).join(', ')}>
                     <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}>
-                      {j ? <T look="sm" muted one style={{ flexShrink: 1 }}>{when}</T> : <T one style={{ flexShrink: 1, lineHeight: 20, ...MEDIUM }}>{name}</T>}
+                      {j ? <T look="sm" muted style={{ flexShrink: 1 }}>{when}</T> : <T one style={{ flexShrink: 1, lineHeight: 20, ...MEDIUM }}>{name}</T>}
                       <T mono look="sm" style={{ lineHeight: 20, ...MEDIUM }}>{`${used}%`}</T>
                     </View>
                     <View style={s.track}><View style={{ height: 4, borderRadius: 2, width: `${used}%`, backgroundColor: used > 70 ? C.waiting : C.muted }} /></View>
-                    {j ? null : <T look="sm" muted one>{when}</T>}
+                    {j ? null : <T look="sm" muted>{when}</T>}
                   </View>
                 );
               })}
+              {note || !all.length ? <T look="sm" muted>{note || w.noReading}</T> : null}
             </View>
           </View>
         );
@@ -139,13 +160,15 @@ export function Limits({ w, now, accounts, short, locale = 'pl' }: { w: Words; n
 }
 
 export function UsageScreen({ w, locale, now, accounts, banner, message, onBack }: { w: Words; locale: string; now: number; accounts: PhoneUsage[] | null; banner: ReactNode; message: string | null; onBack: () => void }) {
-  const some = accounts?.some((a) => a.windows.length);
+  const some = !!accounts?.length;
   return (
     <Page>
       <Scroll middle={!some}>
         {banner}
         <Top title={w.tabUsage} onBack={onBack} backLabel={w.back} />
-        {some ? <Group><Limits w={w} now={now} locale={locale} accounts={accounts!} /></Group> : accounts && !message ? <Empty d={ICON.user} title={w.noAccountsTitle} text={w.noUsage} /> : <Empty text={message ?? w.loading} />}
+        {/* Old numbers stay, with what keeps newer ones away. The banner of a computer that is off says it already. */}
+        {some && message && !banner ? <T look="sm" muted style={{ marginBottom: 10 }}>{message}</T> : null}
+        {some ? <Group><Limits w={w} now={now} locale={locale} lost={!!message || !!banner} accounts={accounts!} /></Group> : accounts && !message ? <Empty d={ICON.user} title={w.noAccountsTitle} text={w.noUsage} /> : <Empty text={message ?? w.loading} />}
       </Scroll>
     </Page>
   );

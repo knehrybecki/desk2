@@ -252,6 +252,7 @@ const COMMANDS: &[&str] = &[
     "chat_steer",
     "chat_unsteer",
     "chat_known_session",
+    "chat_carry_session",
     "chat_adjust",
     "chat_title",
     "chat_answer_permission",

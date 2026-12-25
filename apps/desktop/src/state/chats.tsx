@@ -44,6 +44,7 @@ const agentChats: ChatBackend = {
   limited: api.routingLimited,
   send: api.chatSend,
   known: api.chatKnownSession,
+  carry: api.chatCarrySession,
   interrupt: api.chatInterrupt,
   steer: api.chatSteer,
   unsteer: api.chatUnsteer,

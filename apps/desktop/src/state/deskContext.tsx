@@ -5,7 +5,7 @@ import { api, isTauriRuntime } from "@/lib/api";
 import { focusShortcutIndex, matchesKeyEvent } from "@/lib/keys";
 import { hasDeskModifier } from "@/lib/platform";
 import { sessionTileViews } from "@/lib/chatUi";
-import { forgetTileChat } from "@/lib/keptChats";
+import { forgetTileChat, moveTileChat } from "@/lib/keptChats";
 import { type TileView } from "@/lib/tileChat";
 import { keepSince } from "@/lib/workSince";
 import { themeById } from "@/lib/themes";
@@ -70,7 +70,8 @@ interface DeskContextValue {
   accounts: Account[];
   accountSwitchSlug: string | null;
   setAccountSwitchSlug: (slug: string | null) => void;
-  switchAccount: (session: SessionInfo, account: string) => Promise<void>;
+  /** Returns the slug the session has now. */
+  switchAccount: (session: SessionInfo, account: string) => Promise<string>;
   /** Open while a new Claude session waits for the owner to pick its account. */
   accountAsk: AccountAsk | null;
   branches: Map<string, string | null>;
@@ -120,6 +121,8 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
   const [activeSlug, setActiveSlug] = useState<string | null>(null);
   const [accountSwitchSlug, setAccountSwitchSlug] = useState<string | null>(null);
   const accountSwitchBusy = useRef(false);
+  const activeRef = useRef(activeSlug);
+  activeRef.current = activeSlug;
   const [accountAsk, setAccountAsk] = useState<AccountAsk | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [runOpen, setRunOpen] = useState(false);
@@ -484,8 +487,10 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
 
   const switchAccount = useCallback(async (session: SessionInfo, account: string) => {
     if (lockedRef.current) throw new Error("Desk jest zablokowany");
-    if (accountSwitchBusy.current) return;
+    if (accountSwitchBusy.current) throw new Error("Desk przełącza teraz konto innej sesji. Spróbuj za chwilę.");
     accountSwitchBusy.current = true;
+    // Asked for by a phone, the session may be another than the one the owner looks at.
+    const watched = activeRef.current === session.slug;
     try {
       const available = await api.accountsList();
       const resume = session.view === "chat" ? session.sessionId ?? undefined : states.find((s) => s.slug === session.slug)?.sessionId || session.sessionId || undefined;
@@ -499,15 +504,20 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
         // Never consult saved hook state for the destination account:
         // a missing prepared id means an ordinary new Claude session.
         open: (next, id) => api.openSession(next.path, next.agent, next.instance, undefined, id, false, next.account, session.view),
-        save: (previous, next) => persistLayout((layout) => switchedTileLayout(layout, previous, next)),
+        save: (previous, next) => {
+          // At once: the tile under the new slug may draw its chat any moment.
+          moveTileChat(previous.slug, next.slug, next.account!);
+          return persistLayout((layout) => switchedTileLayout(layout, previous, next));
+        },
       });
       await qc.refetchQueries({ queryKey: ["sessions"] });
       if (slug) {
         closedSessionsRef.current.delete(session.slug);
-        setActiveSlug(slug);
+        if (watched) setActiveSlug(slug);
         rememberAccount(account);
       }
       setAccountSwitchSlug(null);
+      return slug ?? session.slug;
     } finally {
       accountSwitchBusy.current = false;
       void qc.invalidateQueries({ queryKey: ["sessions"] });

@@ -78,6 +78,8 @@ export interface ChatPaneProps {
     /** Answers to the agent's questions, by the question. False when they did not get there. */
     answerQuestion?: (id: string, answers: Record<string, string>) => Promise<boolean>;
     configure: (patch: Partial<Pick<ThreadMeta, "modelIdx" | "acpModel" | "effort" | "perm" | "selectedModel" | "autoModel" | "managerMode" | "availableAgents" | "account" | "fastMode" | "ultracode" | "disabledMcp">>) => boolean | Promise<boolean>;
+    /** Asks which account the session of this tile goes on with. */
+    switchSessionAccount?: () => void;
     /** When what was changed since `before` starts to work. */
     changeApplies?: (before: ThreadMeta) => ChangeApplies;
     setMcp?: (name: string, enabled: boolean) => Promise<void>;
@@ -894,6 +896,11 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
               onClose: () => this.setState({ menu: "" }),
               onAccountChange: (accountId) => {
                 if (meta.autoModel || model.agent !== "claude") return;
+                // A tile works on the account of its session, which the chat alone cannot change.
+                if (meta.tile && actions.switchSessionAccount) {
+                  this.setState({ menu: "" });
+                  return actions.switchSessionAccount();
+                }
                 void set({ account: accountId }, this.tr("Profil Claude zmieniony"), true);
               },
               onToggleManager: () => {

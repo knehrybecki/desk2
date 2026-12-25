@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { StyleSheet, TextInput, View } from 'react-native';
-import type { PhoneAction, PhoneAgent, PhoneBot, PhoneChoices, PhoneModel, PhoneModels, PhonePermission, PhoneQueued, PhoneQueueMode } from '@desk2/protocol';
+import type { PhoneAccount, PhoneAction, PhoneAgent, PhoneBot, PhoneChoices, PhoneModel, PhoneModels, PhonePermission, PhoneQueued, PhoneQueueMode, PhoneUsage } from '@desk2/protocol';
+import { accountState } from './accounts';
 import { big, branchName, effortFor, modelName } from './logic';
 import { BotFace } from './BotFace';
 import { botLine, botWorks } from './ListScreens';
@@ -101,8 +102,10 @@ export function QueueSheet({ w, item, busy, onPick, onFix, onRemove, onClose }: 
 const LONG = 8;
 
 /** The model and how hard it thinks, in one place. A tap works at once and the sheet stays open. */
-export function ModelSheet({ w, hint, context, load, apply, setManager, explain, onClose }: {
+export function ModelSheet({ w, hint, context, load, apply, setManager, account, explain, onClose }: {
   w: Words; hint: string;
+  /** The Claude account of the conversation: `read` gives its name, null when there is none to choose. */
+  account?: { read: () => Promise<string | null>; open: () => void };
   /** How full the memory of the conversation is, in percent. */
   context?: number | null;
   load: () => Promise<PhoneModels>; explain: (e: unknown) => string;
@@ -127,6 +130,16 @@ export function ModelSheet({ w, hint, context, load, apply, setManager, explain,
     read.current().then((d) => { if (alive) { works.current = d; setData(d); } }).catch((e) => { if (alive) setError(explain(e)); });
     return () => { alive = false; };
   }, [explain]);
+  /** The account in use; null till it is known, and where there is none to choose. */
+  const [who, setWho] = useState<string | null>(null);
+  const whose = useRef(account?.read);
+  whose.current = account?.read;
+  useEffect(() => {
+    let alive = true;
+    // Without it the sheet is as it was: the account can be chosen from the menu of the conversation too.
+    whose.current?.().then((name) => { if (alive) setWho(name); }).catch(() => {});
+    return () => { alive = false; };
+  }, []);
 
   if (!data) return <Sheet title={w.model} closeLabel={w.close} onClose={onClose}><Empty text={error || w.loading} /></Sheet>;
 
@@ -221,10 +234,80 @@ export function ModelSheet({ w, hint, context, load, apply, setManager, explain,
         );
       })}
       {data.agents.length ? null : <Option title={modelName(data.model) || w.modelUnknown} note={w.modelOther} />}
+      {/* No agent chosen yet: a new conversation that the computer starts with Claude. */}
+      {account && who && (data.agent === 'claude' || !data.agent) ? <Option d={ICON.user} title={w.accountOne} note={who} onPress={account.open} right={<Icon d={ICON.right} size={16} color={C.subtle} />} /> : null}
       {data.manager === undefined ? null : (
         <SwitchRow left={<View style={{ width: 28, alignItems: 'center' }}><Crown size={18} /></View>} title={w.manager} note={w.managerNote} on={data.manager} onChange={() => lead(!data.manager)} />
       )}
       {typeof context === 'number' ? <T look="sm" muted style={s.note}>{w.contextUsed(Math.round(context))}</T> : null}
+    </Sheet>
+  );
+}
+
+/** The Claude accounts with their limits: which one a conversation works on, and another one for it. */
+export function AccountSheet({ w, locale, load, change, explain, onClose }: {
+  w: Words; locale: string;
+  /** `current` null: this conversation has no account to choose. */
+  load: () => Promise<{ accounts: PhoneUsage[]; current: PhoneAccount | null }>;
+  /** Resolves when the computer has taken it; who opened the sheet closes it then. */
+  change: (account: PhoneUsage) => Promise<void>;
+  explain: (e: unknown) => string; onClose: () => void;
+}) {
+  const [data, setData] = useState<{ accounts: PhoneUsage[]; current: PhoneAccount | null } | null>(null);
+  const [error, setError] = useState('');
+  /** The one that waits for a yes, because the session starts again with it. */
+  const [asked, setAsked] = useState<PhoneUsage | null>(null);
+  const [busy, setBusy] = useState(false);
+  const read = useRef(load);
+  read.current = load;
+  useEffect(() => {
+    let alive = true;
+    read.current().then((d) => { if (alive) setData(d); }).catch((e) => { if (alive) setError(explain(e)); });
+    return () => { alive = false; };
+  }, [explain]);
+
+  if (!data?.current) return <Sheet title={w.accountTitle} closeLabel={w.close} onClose={onClose}><Empty text={data ? w.noAccount : error || w.loading} /></Sheet>;
+
+  const { accounts, current } = data;
+  const name = (a: PhoneUsage) => a.name || w.account;
+  const send = async (a: PhoneUsage) => {
+    setBusy(true);
+    setError('');
+    try {
+      await change(a);
+    } catch (e) {
+      setError(explain(e));
+      setAsked(null);
+      setBusy(false);
+      // The computer says which account it is on now.
+      read.current().then(setData, () => {});
+    }
+  };
+  const row = (a: PhoneUsage, on: boolean, run?: () => void) => {
+    const state = accountState(w, a, Date.now(), locale);
+    return <Option key={a.account} role="radio" d={ICON.user} title={name(a)} note={state.note} bad={state.bad} on={on} onPress={run} />;
+  };
+  if (asked) {
+    return (
+      <Sheet title={w.accountTitle} closeLabel={w.close} onClose={onClose}>
+        {row(asked, false)}
+        <T muted style={[s.note, { lineHeight: 22 }]}>{w.accountRestart(name(asked))}</T>
+        <View style={s.two}>
+          <Button label={w.cancel} disabled={busy} onPress={() => setAsked(null)} style={{ flex: 1 }} />
+          <Button kind="main" label={busy ? w.accountSwitching : w.accountSwitch} disabled={busy} onPress={() => { void send(asked); }} style={{ flex: 1 }} />
+        </View>
+      </Sheet>
+    );
+  }
+  return (
+    <Sheet title={w.accountTitle} closeLabel={w.close} onClose={onClose}>
+      {error ? <T look="sm" color={C.minus} accessibilityLiveRegion="polite" style={{ paddingHorizontal: 10, paddingBottom: 8 }}>{error}</T> : null}
+      {busy ? <T look="sm" muted accessibilityLiveRegion="polite" style={{ paddingHorizontal: 10, paddingBottom: 8 }}>{w.changing}</T> : null}
+      {accounts.map((a) => row(a, a.account === current.id, busy ? undefined : () => {
+        if (a.account === current.id) onClose();
+        else if (current.restarts) setAsked(a);
+        else void send(a);
+      }))}
     </Sheet>
   );
 }
@@ -268,8 +351,8 @@ export function TextSheet({ w, title, hint, long, load, save, onClose }: {
 /** Project, agent and branch, then the task. The last choices are remembered while the app runs. */
 let last: { project?: string; agent?: string; copy?: boolean } = {};
 
-export function NewSessionSheet({ w, computer, preset, place, act, explain, onDone, onClose }: {
-  w: Words; computer: string;
+export function NewSessionSheet({ w, locale, computer, preset, place, act, explain, onDone, onClose }: {
+  w: Words; locale: string; computer: string;
   /** The project whose plus was pressed. */
   place?: string;
   /** The agent to start with, for example the plain terminal. */
@@ -282,9 +365,12 @@ export function NewSessionSheet({ w, computer, preset, place, act, explain, onDo
   const [copy, setCopy] = useState(last.copy ?? false);
   const [task, setTask] = useState('');
   const [query, setQuery] = useState('');
-  const [picking, setPicking] = useState<'project' | 'agent' | 'branch' | null>(null);
+  const [picking, setPicking] = useState<'project' | 'agent' | 'account' | 'branch' | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [accounts, setAccounts] = useState<PhoneUsage[]>([]);
+  /** A Claude account chosen here; none: the one of the project. */
+  const [account, setAccount] = useState<string | null>(null);
   useEffect(() => {
     let alive = true;
     let again: ReturnType<typeof setTimeout> | undefined;
@@ -304,15 +390,28 @@ export function NewSessionSheet({ w, computer, preset, place, act, explain, onDo
     void load();
     return () => { alive = false; clearTimeout(again); };
   }, [act, explain]);
+  // An older Desk names no account of a project and would not listen to a choice.
+  const offered = !!choices?.projects.some((p) => p.account);
+  useEffect(() => {
+    if (!offered) return;
+    let alive = true;
+    // Without the list the computer takes the account of the project, as always.
+    act<{ accounts: PhoneUsage[] }>({ kind: 'usage' }).then((u) => { if (alive) setAccounts(u.accounts.filter((a) => a.agent === 'claude')); }).catch(() => {});
+    return () => { alive = false; };
+  }, [offered, act]);
   const here = choices?.projects.find((p) => p.path === project);
   const own = copy && !!here?.git;
+  const chooses = agent === 'claude' && !!here?.account && accounts.length > 1;
+  const chosen = chooses ? accounts.find((a) => a.account === (account ?? here?.account)) : undefined;
+  const state = (a: PhoneUsage) => accountState(w, a, Date.now(), locale);
+  const worry = chosen && state(chosen).bad ? state(chosen).note : '';
   const start = async () => {
     if (!project || !agent || busy) return;
     setBusy(true);
     setError('');
     last = { project, agent: preset ? last.agent : agent, copy };
     try {
-      const { slug } = await act<{ slug: string }>({ kind: 'newSession', project, agent, branch: own ? branchName(task, new Date()) : null, task: task.trim() || null });
+      const { slug } = await act<{ slug: string }>({ kind: 'newSession', project, agent, branch: own ? branchName(task, new Date()) : null, task: task.trim() || null, ...(chooses && account && { account }) });
       onDone(slug);
     } catch (e) {
       setError(explain(e));
@@ -325,24 +424,29 @@ export function NewSessionSheet({ w, computer, preset, place, act, explain, onDo
     const items: Item[] = picking === 'project'
       ? (choices?.projects ?? [])
         .filter((p) => `${p.name} ${p.path}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
-        .map((p) => ({ name: p.name, d: ICON.folder, note: p.path, on: p.path === project, run: () => { setProject(p.path); back(); } }))
+        // Each project has an account of its own, so a choice made for another one does not carry over.
+        .map((p) => ({ name: p.name, d: ICON.folder, note: p.path, on: p.path === project, run: () => { setProject(p.path); setAccount(null); back(); } }))
       : picking === 'agent'
         ? (choices?.agents ?? []).map((a) => ({ name: a.name, left: <Mark agent={a.id} />, on: a.id === agent, run: () => { setAgent(a.id); back(); } }))
-        : [
+        : picking === 'account'
+          ? accounts.map((a) => ({ name: a.name || w.account, d: ICON.user, ...state(a), on: a === chosen, run: () => { setAccount(a.account); back(); } }))
+          : [
           { name: w.projectFolder, d: ICON.folder, note: w.projectFolderNote, on: !own, run: () => { setCopy(false); back(); } },
           { name: w.newCopy, d: ICON.worktree, note: w.newCopyNote, on: own, run: () => { setCopy(true); back(); } },
         ];
     return (
-      <Sheet title={picking === 'project' ? w.project : picking === 'agent' ? w.agent : w.branch} closeLabel={w.close} onClose={back}>
+      <Sheet title={picking === 'project' ? w.project : picking === 'agent' ? w.agent : picking === 'account' ? w.accountTitle : w.branch} closeLabel={w.close} onClose={back}>
         {picking === 'project' && (choices?.projects.length ?? 0) > 8 ? <Search w={w} value={query} onChange={setQuery} /> : null}
-        {items.map((item) => <Option key={item.note ?? item.name} d={item.d} left={item.left} title={item.name} note={item.note} onPress={item.run} on={item.on} />)}
+        {items.map((item) => <Option key={`${item.name}\n${item.note ?? ''}`} d={item.d} left={item.left} title={item.name} note={item.note} onPress={item.run} on={item.on} bad={item.bad} />)}
         {items.length ? null : <Empty text={w.nothingFound} />}
       </Sheet>
     );
   }
-  const rows: ['project' | 'agent' | 'branch' | null, string, string, ReactNode][] = [
+  type Line = ['project' | 'agent' | 'account' | 'branch' | null, string, string, ReactNode];
+  const rows: Line[] = [
     ['project', w.project, here?.name ?? (choices ? w.choose : w.loading), <Icon d={ICON.folder} color={C.muted} />],
     ['agent', w.agent, choices?.agents.find((a) => a.id === agent)?.name ?? (choices ? w.choose : w.loading), <Mark agent={agent} />],
+    ...(chooses ? [['account', w.accountOne, chosen ? chosen.name || w.account : w.choose, <Icon d={ICON.user} color={C.muted} />] as Line] : []),
     [null, w.computer, computer, <Icon d={ICON.laptop} color={C.muted} />],
     [here?.git ? 'branch' : null, w.branch, own ? w.newCopy : w.projectFolder, <Icon d={ICON.worktree} color={C.muted} />],
   ];
@@ -356,6 +460,7 @@ export function NewSessionSheet({ w, computer, preset, place, act, explain, onDo
           />
         ))}
       </Card>
+      {worry ? <T look="sm" color={C.minus} accessibilityLiveRegion="polite" style={{ marginTop: 10 }}>{worry}</T> : null}
       <T style={s.label}>{w.task}</T>
       <TextInput autoCorrect multiline value={task} onChangeText={setTask} accessibilityLabel={w.task} placeholder={w.ask} placeholderTextColor={C.subtle} style={[FIELD.one, { minHeight: 88, maxHeight: 180, textAlignVertical: 'top' }]} />
       {error ? <T look="sm" color={C.minus} accessibilityLiveRegion="polite" style={{ marginTop: 10 }}>{error}</T> : null}

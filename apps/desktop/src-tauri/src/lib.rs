@@ -1912,6 +1912,21 @@ async fn prepare_account_switch(
     }).await.map_err(|e| e.to_string())?
 }
 
+/// As `prepare_account_switch`, for a chat that has no session: it goes on at another account.
+#[tauri::command]
+async fn chat_carry_session(
+    lock: State<'_, lock::Lock>,
+    path: String,
+    from_account: Option<String>,
+    to_account: Option<String>,
+    session: String,
+) -> Result<bool, String> {
+    unlocked(&lock)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        accounts::carry_session(&env::support_dir(), &env::home(), Path::new(&path), from_account.as_deref(), to_account.as_deref(), &session)
+    }).await.map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 fn account_add(agent: String, name: String) -> Result<accounts::AddedAccount, String> {
     accounts::add(&env::support_dir(), &env::home(), &agent, &name)
@@ -4463,6 +4478,7 @@ pub fn run() {
             cpu_details, work_status, work_power, work_shared_clear, cloud_status, cloud_rules, cloud_consent, cloud_decide, cloud_runs, cloud_run_action, thermal_status, thermal_resume, fans_info, fans_install, fans_uninstall,
             accounts_list,
             prepare_account_switch,
+            chat_carry_session,
             account_add,
             account_rename,
             account_remove,

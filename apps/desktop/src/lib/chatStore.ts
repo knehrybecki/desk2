@@ -75,6 +75,8 @@ export interface ChatBackend {
   send(chatId: string, text: string, attachments: ChatAttachment[]): Promise<void>;
   /** The agent conversation that this chat held last, as the core keeps it. Null: none that this account can continue. */
   known?(chatId: string, agent: string, account: string | undefined): Promise<string | null>;
+  /** Copies a Claude conversation of this folder to another account (none: the default one). False: it cannot go on there. */
+  carry?(cwd: string, from: string | undefined, to: string | undefined, session: string): Promise<boolean>;
   interrupt(chatId: string): Promise<void>;
   /** A message for the running turn; rejects when the agent cannot take it now. */
   /** Takes back a message given with `steer`. False: the agent has read it. */
@@ -370,7 +372,7 @@ export class ChatStore {
 
   /** What the agent was to be told belongs to the conversation that was here. */
   private forgetNotes(id: string) {
-    for (const kept of [this.memoryInjected, this.injectedBotContext, this.forkContext, this.notes, this.unknown, this.gone, this.owners, this.lastSent]) kept.delete(id);
+    for (const kept of [this.memoryInjected, this.injectedBotContext, this.forkContext, this.notes, this.unknown, this.gone, this.owners, this.lastSent, this.moves]) kept.delete(id);
   }
 
   subscribe = (l: () => void) => {
@@ -784,6 +786,22 @@ export class ChatStore {
   private unknown = new Set<string>();
   /** The agent said that it has no such conversation. */
   private gone = new Set<string>();
+  /** Conversations moved to another account: the one that still holds what their agent knows. */
+  private moves = new Map<string, string | undefined>();
+
+  /** Before the first message on the new account. When the record cannot go there, the words do, and the chat says so. */
+  private async takeAlong(id: string, g: number): Promise<void> {
+    const from = this.moves.get(id)!;
+    const { meta, chat } = this.threads.get(id)!;
+    const taken = !!chat.sessionId && !!await this.backend.carry?.(meta.cwd, from, meta.account, chat.sessionId).catch(() => false);
+    const t = this.threads.get(id);
+    if (!t || !this.isCurrent(id, g)) return;
+    this.moves.delete(id);
+    if (taken) return void this.owners.set(id, ownerOf(t.meta));
+    this.threads.set(id, { ...t, chat: { ...t.chat, sessionId: null } });
+    this.publish();
+    this.handOver(id);
+  }
 
   /** A tool-free chat gets an empty folder of its own, and there each process is a new conversation. */
   private static fresh = (meta: ThreadMeta) => meta.perm === "read" && !meta.cwd;
@@ -868,6 +886,7 @@ export class ChatStore {
     this.forgetChanges(id);
     this.autoAttempt.delete(id);
     this.leftPlaces.delete(id);
+    this.moves.delete(id);
     this.threads.set(id, {
       meta: {
         ...meta, started: false, fileBase: undefined, autoDecision: undefined, apiFallback: null, createdAt: this.now(),
@@ -1028,14 +1047,24 @@ export class ChatStore {
       meta.autoDecision = undefined;
       this.autoAttempt.delete(id);
     }
-    const sameIdentity = threadModel(meta).agent === threadModel(t.meta).agent
-      && meta.selectedModel?.program === t.meta.selectedModel?.program
-      && meta.account === t.meta.account && meta.cwd === t.meta.cwd;
-    if (!sameIdentity) {
+    const sameAgent = threadModel(meta).agent === threadModel(t.meta).agent
+      && meta.selectedModel?.program === t.meta.selectedModel?.program && meta.cwd === t.meta.cwd;
+    const sameIdentity = sameAgent && meta.account === t.meta.account;
+    // Only Claude keeps a conversation in a file that another account of it can continue. A tile has the account of its
+    // session, which is changed there.
+    const moves = sameAgent && !sameIdentity && !meta.tile && !meta.autoModel && threadModel(meta).agent === "claude"
+      && !ChatStore.fresh(meta) && !!t.chat.sessionId;
+    if (moves) {
+      // After several changes without a message the record is still where the last one was written.
+      const from = this.moves.has(id) ? this.moves.get(id) : t.meta.account;
+      if (from === meta.account) this.moves.delete(id);
+      else this.moves.set(id, from);
+    } else if (!sameIdentity) {
+      this.moves.delete(id);
       meta.fileBase = undefined;
       this.injectedBotContext.delete(id);
     }
-    const chat = { ...t.chat, sessionId: sameIdentity ? t.chat.sessionId : null };
+    const chat = { ...t.chat, sessionId: sameIdentity || moves ? t.chat.sessionId : null };
     if (p.autoModel !== undefined || p.selectedModel || p.acpModel || p.modelIdx !== undefined || !sameIdentity) {
       chat.currentModel = null;
       if (!sameIdentity) chat.models = [];
@@ -1371,6 +1400,12 @@ export class ChatStore {
           this.publish();
         }
         m = threadModel(cur.meta);
+      }
+      if (!cur.meta.started && this.moves.has(id)) {
+        await this.takeAlong(id, g);
+        if (!this.isCurrent(id, g)) return;
+        if (mySend.interrupted) { finishInterrupted(); return; }
+        cur = this.threads.get(id)!;
       }
       if (!cur.meta.started && this.unknown.has(id)) {
         await this.findSession(id, g);

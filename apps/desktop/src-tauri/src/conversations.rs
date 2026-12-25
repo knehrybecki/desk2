@@ -164,21 +164,46 @@ pub(crate) fn prepare_transfer(
         }
     };
     let target = Directory::project(to, cwd, true)?;
-    match target.copy_new(&format!("{id}.jsonl"), &mut file) {
+    let name = format!("{id}.jsonl");
+    match target.copy_new(&name, &mut file) {
         Ok(()) => {}
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
             // The chosen account may have newer messages under the same id.
             // Keep them, but never start Claude with an unsafe or foreign file.
-            if transferable(&target, cwd, &id)?.is_none() {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "existing transcript is not for this project",
-                ));
+            let mut there = transferable(&target, cwd, &id)?.ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidData, "existing transcript is not for this project")
+            })?;
+            // What an earlier switch left behind: all of it is in the source too, which went on since.
+            if goes_on(&mut file, &mut there)? {
+                drop(there);
+                target.replace(&name, &mut file)?;
             }
         }
         Err(e) => return Err(e),
     }
     Ok(Some(id))
+}
+
+/// Whether `longer` holds all of `shorter` and more after it.
+fn goes_on(longer: &mut File, shorter: &mut File) -> io::Result<bool> {
+    let short = shorter.metadata()?.len();
+    if longer.metadata()?.len() <= short {
+        return Ok(false);
+    }
+    longer.seek(SeekFrom::Start(0))?;
+    shorter.seek(SeekFrom::Start(0))?;
+    let (mut a, mut b) = ([0; 8192], [0; 8192]);
+    let mut left = short;
+    while left > 0 {
+        let take = left.min(a.len() as u64) as usize;
+        longer.read_exact(&mut a[..take])?;
+        shorter.read_exact(&mut b[..take])?;
+        if a[..take] != b[..take] {
+            return Ok(false);
+        }
+        left -= take as u64;
+    }
+    Ok(true)
 }
 
 fn latest_transferable(dir: &Directory, cwd: &Path) -> io::Result<Option<(String, File)>> {

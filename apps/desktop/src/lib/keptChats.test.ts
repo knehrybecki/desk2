@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChatEvent, FileChange } from "@desk2/protocol";
 import type { AgentTurn, Block, ToolBlock, Turn } from "./chatModel";
 import { ChatStore, type ChatBackend } from "./chatStore";
-import { forgetTileChat, keptTurns, KeptChats, looseRows, reopened } from "./keptChats";
+import { forgetTileChat, keptTurns, KeptChats, looseRows, moveTileChat, reopened } from "./keptChats";
 
 const memory = (limit = Infinity) => {
   const data = new Map<string, string>();
@@ -111,6 +111,22 @@ describe("KeptChats", () => {
     expect(store.get("seschat:p-2")!).toMatchObject({ meta: { tile: "p-2", title: "Popraw koszyk" }, chat: { sessionId: "sess-1", turns: [{ text: "Popraw koszyk" }, { role: "agent" }] } });
     kept.carry("nothing")("p-3");
     expect(store.get("seschat:p-3")).toBeUndefined();
+  });
+
+  it("follows a session to another account: the words stay, the old tile's chat does not", async () => {
+    const { store, createTile, talk, storage } = mk();
+    createTile("p-1");
+    await talk("seschat:p-1", "Popraw koszyk", "Gotowe.", "sess-1", 2000);
+    // The new tile may be on the screen already, with an empty chat.
+    createTile("p-1-b");
+    moveTileChat("p-1", "p-1-b", "claude-biuro");
+    expect(store.get("seschat:p-1")).toBeUndefined();
+    expect(store.get("seschat:p-1-b")!).toMatchObject({
+      meta: { tile: "p-1-b", account: "claude-biuro", title: "Popraw koszyk" },
+      chat: { sessionId: "sess-1", turns: [{ text: "Popraw koszyk" }, { role: "agent" }] },
+    });
+    expect(storage.getItem("desk2.loose.seschat:p-1")).toBeNull();
+    expect(storage.getItem("desk2.loose.seschat:p-1-b")).toContain("Popraw koszyk");
   });
 
   it("gives a closed chat back whole, under another slug too, and never over a conversation that is there", async () => {

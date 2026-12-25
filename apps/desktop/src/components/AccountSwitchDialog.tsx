@@ -5,7 +5,7 @@ import { Dialog } from "./ui/dialog";
 
 export function AccountSwitchDialog({ session, accounts, title, onSwitch, onClose }: {
   session: SessionInfo; accounts: Account[]; title: string;
-  onSwitch: (session: SessionInfo, account: string) => Promise<void>;
+  onSwitch: (session: SessionInfo, account: string) => Promise<unknown>;
   onClose: () => void;
 }) {
   const t = useT();

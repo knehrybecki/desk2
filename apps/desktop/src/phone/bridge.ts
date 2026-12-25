@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { QueryClient } from "@tanstack/react-query";
-import type { AgentInfo, Account, Bot, HistorySession, Layout, PhoneAction, PhoneBotChoices, PhoneBots, PhoneModels, PhoneTalk, Project, SessionInfo } from "@desk2/protocol";
+import type { AgentInfo, Account, Bot, HistorySession, Layout, PhoneAccount, PhoneAction, PhoneBotChoices, PhoneBots, PhoneModels, PhoneTalk, Project, SessionInfo } from "@desk2/protocol";
 import { api } from "@/lib/api";
 import { botThreadId, botThreadSettings, manageByMessage, readyBotThread, saveBotMemory, type BotWorld } from "@/lib/botThread";
 import { effortLabel, type Catalog, type SelectedModel } from "@/lib/chatChoices";
@@ -9,7 +9,7 @@ import type { ChatStore, PickedAttachment, Thread } from "@/lib/chatStore";
 import { preparePicked } from "@/lib/attachments";
 import { initialTileView, sessionTileViews } from "@/lib/chatUi";
 import { awaitsDot, dotHistoryKey, dotOutgoingKey, readDotPage, sendToDot, withNewest, type DotOutgoing, type DotPage } from "@/lib/dotChat";
-import { forgetTileChat, isLoose, looseRows, TRANSCRIPT_ROW, type KeptChats } from "@/lib/keptChats";
+import { earlierSlugs, forgetTileChat, isLoose, looseRows, TRANSCRIPT_ROW, type KeptChats } from "@/lib/keptChats";
 import type { MessageQueue } from "@/lib/messageQueue";
 import { fetchModelBenchmarks, FALLBACK_BENCHMARKS_SNAPSHOT } from "@/lib/modelBenchmarks";
 import { fetchChatCatalogCached, readCachedCatalog } from "@/lib/modelCatalogCache";
@@ -40,6 +40,10 @@ export interface PhoneDesk {
   /** The list on the Sesje screen. */
   model: () => SesModel | null;
   tr: (text: string) => string;
+  /** As the button in the header of a session: it starts again on the account. Returns its slug. */
+  switchAccount: (session: SessionInfo, account: string) => Promise<string>;
+  /** The Claude account that further sessions of this project start with. */
+  keepAccount: (path: string, account: string) => Promise<unknown>;
 }
 
 export interface PhoneParts {
@@ -62,6 +66,8 @@ export type PhoneAskAction = Picked<PhoneAction>
   /** How the chat of a session stands before a further task; `model`: what the rules would take for it. */
   | { kind: "fit"; slug: string; size: RoutingSize; model: string }
   | { kind: "account"; slug: string }
+  /** A session that the phone opens on this account: further ones of the project start with it too. */
+  | { kind: "keepAccount"; path: string; account: string }
   /** Answered once the session is on the list; an error when it does not get there. */
   | { kind: "shown"; slug: string }
   | { kind: "assign"; slug: string; text: string }
@@ -114,6 +120,12 @@ export class PhoneBridge {
       case "models": return this.models(ask.slug);
       case "setModel": return this.setModel(ask);
       case "setManager": return this.setManager(ask);
+      case "chatAccount": return this.chatAccount(ask.slug);
+      case "setChatAccount": return this.setChatAccount(ask.slug, ask.account);
+      case "keepAccount": {
+        await this.p.desk().keepAccount(ask.path, this.claudeAccount(ask.account));
+        return {};
+      }
       case "startsInChat": {
         const { layout } = this.p.desk();
         // From a phone the new session comes to the front with its chat asked for. One that another session gives work
@@ -382,6 +394,58 @@ export class PhoneBridge {
     return thread;
   }
 
+  // ---- accounts ----------------------------------------------------------------------------------------------
+
+  private claudeAccount(id: string): string {
+    const { accounts, tr } = this.p.desk();
+    if (!accounts.some((a) => a.agent === "claude" && a.id === id)) throw new Error(tr("Tego konta nie ma w Desku."));
+    return id;
+  }
+
+  /** Where the account of a conversation is: a session has its own, any other conversation keeps it with its settings. */
+  private async accountOf(slug: string): Promise<{ session: SessionInfo; thread?: undefined } | { session?: undefined; thread: Thread } | null> {
+    if (slug === "team:" || slug.startsWith("dot:")) return null;
+    if (!slug.includes(":")) {
+      const { sessions, hiddenSessions } = this.p.desk();
+      const session = [...sessions, ...hiddenSessions].find((s) => s.slug === slug);
+      return session?.agent === "claude" ? { session } : null;
+    }
+    const id = await this.thread(slug);
+    const thread = id ? this.p.store.get(id) : undefined;
+    return thread && !thread.meta.autoModel && threadAgent(thread) === "claude" ? { thread } : null;
+  }
+
+  private async chatAccount(slug: string): Promise<PhoneAccount | null> {
+    const own = this.p.desk().accounts.find((a) => a.agent === "claude" && a.isDefault)?.id ?? "claude-default";
+    // A conversation that is not there yet starts on the default account.
+    if (slug === "talk:") return { id: own };
+    const at = await this.accountOf(slug);
+    if (!at) return null;
+    if (at.session) return { id: at.session.account || "claude-default", restarts: true };
+    return { id: at.thread.meta.account ?? own };
+  }
+
+  private async setChatAccount(slug: string, account: string) {
+    const { store, desk } = this.p;
+    const { tr, switchAccount } = desk();
+    const at = await this.accountOf(slug);
+    if (!at) throw new Error(tr("Ta rozmowa nie ma konta do wyboru."));
+    this.claudeAccount(account);
+    if (at.session) {
+      // Starting it again would end what the agent is doing.
+      const chat = store.get(tileChatId(slug))?.chat;
+      const state = desk().model()?.sessions.find((s) => s.slug === slug)?.status;
+      if (chat?.busy || chat?.pending || state === "working" || state === "waiting") {
+        throw new Error(tr("Agent jeszcze pracuje. Zmień konto, gdy skończy."));
+      }
+      // What keeps the computer from switching is told to the phone in the owner's language.
+      return { slug: await switchAccount(at.session, account).catch((e) => { throw new Error(tr(e instanceof Error ? e.message : String(e))); }) };
+    }
+    const { id } = at.thread.meta;
+    if (!await store.configure(id, { account })) throw new Error(tr("Tej zmiany nie da się zrobić w tej rozmowie."));
+    return { slug, waits: store.waits(id) };
+  }
+
   // ---- sessions ----------------------------------------------------------------------------------------------
 
   private overview() {
@@ -399,8 +463,10 @@ export class PhoneBridge {
       const thread = id ? store.get(id) : undefined;
       const effort = thread && threadEffort(thread.meta);
       const ask = phoneAsk(thread?.chat.pending ?? null, tr);
+      const was = earlierSlugs(s.slug);
       return {
         slug: s.slug,
+        ...(was.length > 0 && { was }),
         title: s.title,
         ...(project && { project: { path: project.path, name: project.name, color: project.color, group: project.groupName } }),
         ...(branch && { branch }),
@@ -665,12 +731,15 @@ export class PhoneBridge {
     return made;
   }
 
-  private async newTalk({ text, files, agent, model, effort, permission }: Extract<PhoneAskAction, { kind: "newTalk" }>) {
+  private async newTalk({ text, files, agent, model, effort, permission, account }: Extract<PhoneAskAction, { kind: "newTalk" }>) {
     const { store, desk } = this.p;
     const { layout, home } = desk();
-    const settings = agent ? await this.picked(agent, model ?? "", effort ?? "") : {};
+    if (account) this.claudeAccount(account);
+    const settings = agent ? await this.picked(agent, model ?? "", effort ?? "") : undefined;
     const cwd = (await this.cleanDir()) || home || "/";
-    const id = store.create({ cwd, projectPath: null, projectName: "", perm: permission ?? (layout?.permDefault === "yolo" ? "yolo" : "ask"), ...settings });
+    // A Claude account means nothing to another agent.
+    const claude = !settings || settings.selectedModel?.agent === "claude";
+    const id = store.create({ cwd, projectPath: null, projectName: "", perm: permission ?? (layout?.permDefault === "yolo" ? "yolo" : "ask"), ...settings, ...(account && claude && { account }) });
     await this.deliver(id, text, files);
     return { id: `talk:${id}` };
   }

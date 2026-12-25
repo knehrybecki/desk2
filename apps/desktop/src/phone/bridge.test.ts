@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { QueryClient } from "@tanstack/react-query";
-import type { AgentInfo, Bot, HistorySession, Layout, PhoneBotForm, PhoneBots, PhoneChat, PhoneModels, PhoneOverview, PhoneTalk, Project, SessionInfo } from "@desk2/protocol";
+import type { Account, AgentInfo, Bot, HistorySession, Layout, PhoneBotForm, PhoneBots, PhoneChat, PhoneModels, PhoneOverview, PhoneTalk, Project, SessionInfo } from "@desk2/protocol";
 
 const api = vi.hoisted(() => ({
   automationsList: vi.fn(), automationsCreate: vi.fn(), automationsUpdate: vi.fn(), automationsDelete: vi.fn(),
@@ -17,7 +17,7 @@ vi.mock("@/lib/modelCatalogCache", async (real) => ({ ...await real<object>(), f
 
 import { ChatStore } from "@/lib/chatStore";
 import { sessionTileViews } from "@/lib/chatUi";
-import { KeptChats } from "@/lib/keptChats";
+import { KeptChats, moveTileChat } from "@/lib/keptChats";
 import { MessageQueue } from "@/lib/messageQueue";
 import { TeamChannel } from "@/lib/teamChannel";
 import { setAcpAgents } from "@/lib/tileChat";
@@ -52,6 +52,7 @@ function setup() {
   const projects = [project("/a"), project("/b"), project("/b-wt", "/b")];
   const now: PhoneDesk = {
     sessions, hiddenSessions: [], layout, accounts: [], projects, home: "/home", owner: "Ala", flows: new Map(), tr: (t) => t,
+    switchAccount: vi.fn(async () => "a-biuro"), keepAccount: vi.fn(async () => {}),
     agents: ["claude", "codex"].map((id) => ({ id, name: id, command: id, installed: true })) as AgentInfo[],
     model: () => buildSesModel({ projects, sessions: now.sessions, hidden: [], states: [], branches: new Map([["/a", "main"], ["/b", "main"], ["/b-wt", "nowe"]]), layout, now: 0 }),
   };
@@ -725,5 +726,112 @@ describe("bots", () => {
     const read = await chat("team:");
     expect(read.turns.map((t) => [t.user, t.by, t.blocks[0]])).toEqual([["@Poranek co dziś?", undefined, undefined], ["", "Poranek", { kind: "text", text: "Dwa zadania" }]]);
     expect(read.state).toBe("idle");
+  });
+});
+
+describe("the account of a conversation", () => {
+  const accounts = [
+    { id: "claude-default", agent: "claude", name: "Prywatne", builtin: true, dir: "/c", isDefault: false },
+    { id: "claude-biuro", agent: "claude", name: "Biuro", builtin: false, dir: "/b", isDefault: true },
+    { id: "codex-default", agent: "codex", name: "Codex", builtin: true, dir: "/x", isDefault: true },
+  ] as Account[];
+  const prepared = () => {
+    const all = setup();
+    all.now.accounts = accounts;
+    return all;
+  };
+
+  it("is the session's for a tile, and only Claude has one to choose", async () => {
+    const { bridge, now } = prepared();
+    now.sessions[0] = { ...now.sessions[0], account: "claude-biuro" };
+    expect(await bridge.answer({ kind: "chatAccount", slug: "a" })).toEqual({ id: "claude-biuro", restarts: true });
+    expect(await bridge.answer({ kind: "chatAccount", slug: "t" })).toEqual({ id: "claude-default", restarts: true });
+    expect(await bridge.answer({ kind: "chatAccount", slug: "w" })).toBeNull();
+    expect(await bridge.answer({ kind: "chatAccount", slug: "team:" })).toBeNull();
+  });
+
+  it("changes a session the way the computer does and tells its new slug", async () => {
+    const { bridge, now } = prepared();
+    expect(await bridge.answer({ kind: "setChatAccount", slug: "a", account: "claude-biuro" })).toEqual({ slug: "a-biuro" });
+    expect(now.switchAccount).toHaveBeenCalledExactlyOnceWith(now.sessions[0], "claude-biuro");
+  });
+
+  it("does not restart a session that works or waits for an answer", async () => {
+    const { bridge, now, store } = prepared();
+    await bridge.answer({ kind: "say", slug: "a", text: "Popraw" });
+    store.handleEvent({ chatId: "seschat:a", type: "text_delta", text: "Robię" });
+    store.flush();
+    await expect(bridge.answer({ kind: "setChatAccount", slug: "a", account: "claude-biuro" })).rejects.toThrow("Agent jeszcze pracuje");
+    expect(now.switchAccount).not.toHaveBeenCalled();
+  });
+
+  it("refuses an account that is not one of Claude's on this computer", async () => {
+    const { bridge, now } = prepared();
+    await expect(bridge.answer({ kind: "setChatAccount", slug: "a", account: "codex-default" })).rejects.toThrow("Tego konta nie ma");
+    await expect(bridge.answer({ kind: "setChatAccount", slug: "a", account: "inne" })).rejects.toThrow("Tego konta nie ma");
+    await expect(bridge.answer({ kind: "setChatAccount", slug: "w", account: "claude-biuro" })).rejects.toThrow("nie ma konta do wyboru");
+    expect(now.switchAccount).not.toHaveBeenCalled();
+  });
+
+  it("tells why the computer could not change it", async () => {
+    const { bridge, now } = prepared();
+    vi.mocked(now.switchAccount).mockRejectedValueOnce(new Error("Nie udało się przygotować rozmowy"));
+    await expect(bridge.answer({ kind: "setChatAccount", slug: "a", account: "claude-biuro" })).rejects.toThrow("Nie udało się przygotować rozmowy");
+  });
+
+  it("changes a conversation without a session in place, and lets a running answer finish", async () => {
+    const { bridge, store, backend } = prepared();
+    const { id } = await bridge.answer({ kind: "newTalk", text: "Hej" }) as { id: string };
+    const thread = id.slice("talk:".length);
+    await vi.waitFor(() => expect(backend.send).toHaveBeenCalled());
+    // The owner made another account the default: a conversation without a named one works there.
+    expect(await bridge.answer({ kind: "chatAccount", slug: id })).toEqual({ id: "claude-biuro" });
+    store.handleEvent({ chatId: thread, type: "text_delta", text: "Cześć" });
+    store.flush();
+    expect(await bridge.answer({ kind: "setChatAccount", slug: id, account: "claude-default" })).toEqual({ slug: id, waits: true });
+    expect(store.get(thread)!.meta.account).toBe("claude-default");
+    expect(await bridge.answer({ kind: "chatAccount", slug: id })).toEqual({ id: "claude-default" });
+    expect(backend.close).not.toHaveBeenCalled();
+  });
+
+  it("starts a new conversation on the chosen account", async () => {
+    const { bridge, store } = prepared();
+    expect(await bridge.answer({ kind: "chatAccount", slug: "talk:" })).toEqual({ id: "claude-biuro" });
+    const { id } = await bridge.answer({ kind: "newTalk", text: "Hej", account: "claude-default" }) as { id: string };
+    expect(store.get(id.slice("talk:".length))!.meta.account).toBe("claude-default");
+    await expect(bridge.answer({ kind: "newTalk", text: "Hej", account: "inne" })).rejects.toThrow("Tego konta nie ma");
+  });
+
+  // The desktop once set a Claude profile on a conversation of another agent and broke it.
+  it("never puts a Claude account on a conversation of another agent", async () => {
+    const { bridge, store, backend } = prepared();
+    const { id } = await bridge.answer({ kind: "newTalk", text: "Hej", agent: "codex", account: "claude-biuro" }) as { id: string };
+    const thread = id.slice("talk:".length);
+    await vi.waitFor(() => expect(backend.send).toHaveBeenCalled());
+    const before = { ...store.get(thread)!.meta };
+    expect(before.account).toBeUndefined();
+    expect(await bridge.answer({ kind: "chatAccount", slug: id })).toBeNull();
+    await expect(bridge.answer({ kind: "setChatAccount", slug: id, account: "claude-biuro" })).rejects.toThrow("nie ma konta do wyboru");
+    expect(store.get(thread)!.meta).toEqual(before);
+    expect(backend.close).not.toHaveBeenCalled();
+  });
+
+  it("tells under which slug a session was before, so that a phone with it open can follow", async () => {
+    const { bridge, now } = prepared();
+    moveTileChat("a-old", "a-older", "claude-biuro");
+    moveTileChat("a-older", "a", "claude-default");
+    const rows = await rowsOf(bridge);
+    expect(rows.find((r) => r.slug === "a")?.was).toEqual(["a-old", "a-older"]);
+    expect(rows.find((r) => r.slug === "t")).not.toHaveProperty("was");
+    // Back on the first account the session has its first slug again, which is no earlier one.
+    moveTileChat("a", "a-old", "claude-biuro");
+    now.sessions[0] = { ...now.sessions[0], slug: "a-old" };
+    expect((await rowsOf(bridge)).find((r) => r.slug === "a-old")?.was).toEqual(["a-older", "a"]);
+  });
+
+  it("keeps the chosen account for the project, as the computer does", async () => {
+    const { bridge, now } = prepared();
+    await bridge.answer({ kind: "keepAccount", path: "/b", account: "claude-biuro" });
+    expect(now.keepAccount).toHaveBeenCalledExactlyOnceWith("/b", "claude-biuro");
   });
 });

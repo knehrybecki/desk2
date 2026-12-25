@@ -396,7 +396,7 @@ fn hand_over(app: &AppHandle, task: &Task, path: &Path) -> Result<(), String> {
     let path = path.display().to_string();
     let Some(asked) = &task.by else {
         let agent = task.agent.clone().unwrap_or_else(|| "shell".into());
-        return phone_host::start_in(app, path, agent, task.text.clone()).map(drop);
+        return phone_host::start_in(app, path, agent, task.text.clone(), None).map(drop);
     };
     let there = app.state::<App>().tiles(&app.state::<chat::Chats>()).iter().any(|t| t.info.slug == *asked);
     if !there {

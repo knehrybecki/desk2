@@ -1,4 +1,4 @@
-import type { ChangeApplies, Notice as InboxNotice, NoticeAct, PhoneBot, PhoneBotChoices, PhoneBotForm, PhoneBots, PhoneChat, PhoneChoices, PhoneComputer, PhoneInbox, PhoneMockup, PhoneModels, PhoneOutput, PhoneOverview, PhonePermission, PhoneQueued, PhoneQueueMode, PhoneRights, PhoneSession, PhoneTalk, PhoneTurn, PhoneUsage, RemotePermissionRequest } from '@desk2/protocol';
+import type { ChangeApplies, Notice as InboxNotice, NoticeAct, PhoneAccount, PhoneBot, PhoneBotChoices, PhoneBotForm, PhoneBots, PhoneChat, PhoneChoices, PhoneComputer, PhoneInbox, PhoneMockup, PhoneModels, PhoneOutput, PhoneOverview, PhonePermission, PhoneQueued, PhoneQueueMode, PhoneRights, PhoneSession, PhoneTalk, PhoneTurn, PhoneUsage, RemotePermissionRequest } from '@desk2/protocol';
 import * as Clipboard from 'expo-clipboard';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -31,7 +31,7 @@ import { ReportSheet } from './src/desk/ReportSheet';
 import { answerOf, type Answer } from './src/desk/reportText';
 import { TerminalScreen } from './src/desk/SessionScreens';
 import { sharePicture } from './src/desk/sharePicture';
-import { AskSheet, BotSheet, ClipboardSheet, ConfirmSheet, ListSheet, ModelSheet, NewSessionSheet, PermissionSheet, QueueSheet, TextSheet, UnlockSheet, type Item } from './src/desk/Sheets';
+import { AccountSheet, AskSheet, BotSheet,ClipboardSheet, ConfirmSheet, ListSheet, ModelSheet, NewSessionSheet, PermissionSheet, QueueSheet, TextSheet, UnlockSheet, type Item } from './src/desk/Sheets';
 import { AccessScreen, HelloScreen } from './src/desk/StartScreens';
 import { TalksScreen } from './src/desk/Talks';
 import { C, ICON, Segment, type Tone } from './src/desk/ui';
@@ -75,7 +75,7 @@ type Sheet =
   | { k: 'queue'; id: string }
   | { k: 'confirm'; title: string; text: string; yes: string; bad: boolean; run: () => void }
   | { k: 'report'; id: string; answer: Answer; send: (text: string) => Promise<void> }
-  | { k: 'menu' | 'rename' | 'move' | 'routines' | 'memory'; slug: string }
+  | { k: 'menu' | 'rename' | 'move' | 'routines' | 'memory' | 'account'; slug: string }
   | { k: 'model' | 'permission' | 'clipboard' | 'options' | 'when' | 'unlock' | 'theme' };
 interface Attached { id: string; name: string; path: string | null; image?: string }
 interface Written { text: string; seen: number; at: number }
@@ -138,6 +138,8 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   /** Who a new conversation starts with; null: the computer decides. */
   const [talkWith, setTalkWith] = useState<{ agent: string; model: string; effort: string; name: string } | null>(null);
   const [talkPermission, setTalkPermission] = useState<PhonePermission | null>(null);
+  /** The Claude account of a new conversation; null: the computer decides. */
+  const [talkAccount, setTalkAccount] = useState<string | null>(null);
   /** Chosen for an agent in a terminal, which tells its new model only with the next answer. `was`: what it told before. */
   const [chosen, setChosen] = useState<Record<string, Partial<Record<'model' | 'effort', { value: string; was: string | null }>>>>({});
   const [bots, setBots] = useState<PhoneBots | null>(null);
@@ -218,6 +220,18 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     setStack((s) => [...s.filter((x) => !OF_SESSION.includes(x.k)), { k: 'session', slug: id, terminal: !!agent && isShell(agent) }]);
   }, []);
   const leaveSession = useCallback(() => setStack((s) => s.filter((x) => !OF_SESSION.includes(x.k))), []);
+  /** A session goes on under another slug, at another account: the open screen and what was being written go along. */
+  const follow = useCallback((from: string, to: string) => {
+    const carry = <T,>(all: Record<string, T>): Record<string, T> => {
+      if (!(from in all)) return all;
+      const { [from]: kept, ...rest } = all;
+      return { ...rest, [to]: kept };
+    };
+    setStack((s) => s.map((x) => (x.k === 'session' && x.slug === from ? { ...x, slug: to } : x)));
+    setDrafts(carry);
+    setAttached(carry);
+    setQuotes(carry);
+  }, []);
 
   const inboxTurn = useRef({ asked: 0, shown: 0 });
   /** Reads the list of the computer, after `what` when there is something to tell it. */
@@ -329,6 +343,10 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
       const next = await act<PhoneOverview>({ kind: 'overview' });
       const done = finished(sessionsRef.current, next.sessions).filter((s) => s !== slugRef.current);
       sessionsRef.current = next.sessions;
+      // Its account was changed on the computer: the same session is now under another slug.
+      const gone = slugRef.current;
+      const moved = gone && !next.sessions.some((s) => s.slug === gone) ? next.sessions.find((s) => s.was?.includes(gone)) : undefined;
+      if (gone && moved) follow(gone, moved.slug);
       // While the window is busy only the sessions come: the rest is still true.
       setOverview((old) => ({ ...next, owner: next.owner ?? old?.owner, places: next.places ?? old?.places, permission: next.permission ?? old?.permission }));
       setHomeError(null);
@@ -586,7 +604,9 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     setSending(true);
     const paths = files.map((f) => f.path ?? '');
     if (slug === NEW_TALK) {
-      act<{ id: string }>({ kind: 'newTalk', text, files: paths, ...(talkPermission && { permission: talkPermission }), ...(talkWith && { agent: talkWith.agent, model: talkWith.model, effort: talkWith.effort }) })
+      // An account is Claude's: a conversation with another agent has none.
+      const account = overview?.accounts && (!talkWith || talkWith.agent === 'claude') ? talkAccount : null;
+      act<{ id: string }>({ kind: 'newTalk', text, files: paths, ...(talkPermission && { permission: talkPermission }), ...(talkWith && { agent: talkWith.agent, model: talkWith.model, effort: talkWith.effort }), ...(account && { account }) })
         .then(({ id }) => {
           setDraft(slug, () => '');
           setFiles(slug, () => []);
@@ -712,6 +732,49 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     if (slug) await act({ kind: 'setManager', slug, on });
     askSessions();
     return on ? w.managerOn : w.managerOff;
+  };
+
+  const loadAccount = async (id: string): Promise<{ accounts: PhoneUsage[]; current: PhoneAccount | null }> => {
+    const [usage, current] = await Promise.all([act<{ accounts: PhoneUsage[] }>({ kind: 'usage' }), act<PhoneAccount | null>({ kind: 'chatAccount', slug: id })]);
+    return { accounts: usage.accounts.filter((a) => a.agent === 'claude'), current: current?.id && id === NEW_TALK && talkAccount ? { ...current, id: talkAccount } : current?.id ? current : null };
+  };
+  const changeAccount = async (id: string, account: PhoneUsage) => {
+    const done = () => setSheet((s) => (s?.k === 'account' && s.slug === id ? null : s));
+    if (id === NEW_TALK) { setTalkAccount(account.account); done(); return; }
+    try {
+      const { slug: next, waits: later } = await act<{ slug: string; waits?: boolean }>({ kind: 'setChatAccount', slug: id, account: account.account });
+      done();
+      if (next !== id) follow(id, next);
+      notify(later ? w.changeWaits : w.accountChanged(account.name || w.account));
+      askChat();
+      askSessions();
+    } catch (e) {
+      // The sheet says it; once it is closed, the toast does.
+      if (sheetRef.current?.k !== 'account') notify(explain(e));
+      throw e;
+    }
+  };
+  /** Claude is the only agent with more than one account, and an older Desk does not change it for a phone. */
+  const hasAccount = (id: string): boolean => {
+    if (!overview?.accounts) return false;
+    const what = kindOf(id);
+    const of = what === 'bot' ? bots?.bots.find((b) => `bot:${b.id}` === id)?.agent
+      : what === 'talk' ? chats[id]?.agent ?? talks?.find((x) => x.id === id)?.agent
+        : what === 'session' ? sessions?.find((s) => s.slug === id)?.agent ?? chats[id]?.agent : undefined;
+    return of === 'claude';
+  };
+  /** Beside the model, where the computer has it too. */
+  const accountBesideModel = () => {
+    if (!slug || !(slug === NEW_TALK ? overview?.accounts && (!talkWith || talkWith.agent === 'claude') : hasAccount(slug))) return undefined;
+    const id = slug;
+    return {
+      read: async () => {
+        const { accounts, current } = await loadAccount(id);
+        const mine = accounts.find((a) => a.account === current?.id);
+        return mine ? mine.name || w.account : null;
+      },
+      open: () => setSheet({ k: 'account', slug: id }),
+    };
   };
 
   // An older Desk does not tell what a new conversation starts with, and would not listen to a choice: then there is none.
@@ -874,7 +937,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     w, locale, now, news: marks, places: placed, computer: name, online: on, message: sessions === null ? homeError ?? silent ?? w.loading : placed.length ? null : homeError,
     onComputer: () => open({ k: 'computer' }), onOpen: (id) => openSession(id, agentOf(id)), onNew: (project) => { setTree(false); setSheet({ k: 'new', place: project }); }, onProject: (place) => { setTree(false); setSheet({ k: 'project', place }); },
   };
-  const newTalk = () => { setTalkPermission(null); openSession(NEW_TALK); };
+  const newTalk = () => { setTalkPermission(null); setTalkAccount(null); openSession(NEW_TALK); };
   const go = (place: MorePlace) => {
     if (place === 'files') setTrail([]);
     if (place === 'search') setQuery('');
@@ -1097,7 +1160,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
           listed={on && !waiting.length ? asking : 0} onList={() => go('notifications')}
           w={w} locale={locale} now={now} greeting={greeting(new Date(now), overview?.owner ?? '', w)} online={on} loading={sessions === null} message={homeError ?? silent} banner={banner}
           note={online === false ? (last?.seen ? w.lastKnown(when(last.seen)) : '') : sessions ? w.nowRuns(rows.filter((r) => r.group === 'working').length, asking) : ''}
-          waits={on ? waiting : NONE} busy={approvals.answering || deciding} onAllow={(x) => onWaitAnswer(x, true)} onReject={(x) => onWaitAnswer(x, false)} onWait={onWait} places={placed} talks={talked} usage={usage ?? NONE} toReview={toReview}
+          waits={on ? waiting : NONE} busy={approvals.answering || deciding} onAllow={(x) => onWaitAnswer(x, true)} onReject={(x) => onWaitAnswer(x, false)} onWait={onWait} places={placed} talks={talked} usage={usage ?? NONE} usageLost={usageError} toReview={toReview}
           onNew={() => setSheet({ k: 'new' })} onTalks={() => toTab('talks')} onTalk={(id) => openSession(id)} onVoice={() => openCall.current()} onOpen={(id) => openSession(id, agentOf(id))} onSessions={() => toTab('sessions')} onAccounts={() => open({ k: 'usage' })} onMockups={() => toTab('mockups')} onSearch={() => go('search')}
         />
       );
@@ -1139,6 +1202,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
       run: () => { setSheet(null); void attempt(async () => { for (const one of mute.acts) await tellInbox(one); }); },
     }];
     const changed: Item = { d: ICON.git, name: w.fileChanges, note: w.fileChangesNote, run: () => (its ? open({ k: 'changes', files: allFiles(turns), title }) : reviewOf(id, title)) };
+    const account: Item[] = hasAccount(id) ? [{ d: ICON.user, name: w.accountOne, note: w.accountHint, run: () => setSheet({ k: 'account', slug: id }) }] : [];
     if (what === 'dot') {
       return [
         { d: ICON.refresh, name: w.refresh, run: () => { setSheet(null); askChat(); } },
@@ -1152,6 +1216,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
         { d: ICON.clock, name: w.routines, note: helper.schedule, run: () => setSheet({ k: 'routines', slug: id }) },
         { d: ICON.layers, name: w.memory, note: w.memoryHint, run: () => setSheet({ k: 'memory', slug: id }) },
         { d: ICON.pencil, name: w.editBot, run: () => editBot(helper) },
+        ...account,
         ...(turns.some((x) => x.files.length) ? [changed] : []),
         {
           d: helper.paused ? ICON.play : ICON.pause, name: helper.paused ? w.resumeBot : w.pauseBot,
@@ -1167,6 +1232,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     if (what === 'talk') {
       return [
         { d: ICON.pencil, name: w.rename, run: () => setSheet({ k: 'rename', slug: id }) },
+        ...account,
         {
           d: ICON.folder, name: w.toProject,
           run: () => {
@@ -1184,6 +1250,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     }
     const shell = isShell(agentOf(id) ?? its?.agent ?? 'shell');
     return [
+      ...account,
       ...(shell ? [] : [changed]),
       { d: ICON.panel, name: w.openSessions, note: w.openSessionsNote, run: () => { setSheet(null); setTree(true); } },
       ...(!shell && state === 'working' ? [{ d: ICON.stop, name: w.stopAgent, run: () => { setSheet(null); void attempt(() => act({ kind: 'interrupt', slug: id }), w.stopped); } }] : []),
@@ -1203,7 +1270,8 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   const sheets = () => {
     const close = () => setSheet(null);
     switch (sheet?.k) {
-      case 'new': return <NewSessionSheet w={w} computer={name} preset={sheet.preset} place={sheet.place} act={act} explain={explain} onClose={close} onDone={(id) => { openSession(id, sheet.preset); askSessions(); }} />;
+      case 'account': return <AccountSheet key={sheet.slug} w={w} locale={locale} load={() => loadAccount(sheet.slug)} change={(a) => changeAccount(sheet.slug, a)} explain={explain} onClose={close} />;
+      case 'new': return <NewSessionSheet w={w} locale={locale} computer={name}preset={sheet.preset} place={sheet.place} act={act} explain={explain} onClose={close} onDone={(id) => { openSession(id, sheet.preset); askSessions(); }} />;
       case 'bot': return (
         <BotSheet
           w={w} bot={bots?.bots.find((b) => b.id === sheet.bot.id) ?? sheet.bot} busy={busy} onClose={close}
@@ -1307,7 +1375,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
           ) : undefined}
         />
       );
-      case 'model': return <ModelSheet w={w} hint={slug === NEW_TALK ? w.modelNew : w.modelHint} context={chat?.context} load={loadModels} apply={applyModel} setManager={setManager} explain={explain} onClose={close} />;
+      case 'model': return <ModelSheet w={w} hint={slug === NEW_TALK ? w.modelNew : w.modelHint} context={chat?.context} load={loadModels} apply={applyModel} setManager={setManager} account={accountBesideModel()} explain={explain} onClose={close} />;
       case 'options': return slug && options();
       case 'when': return slug && canWait && <WhenSheet w={w} value={moment} onPick={(mode) => { setMoments((all) => ({ ...all, [slug]: mode })); close(); }} onClose={close} />;
       case 'unlock': return <UnlockSheet w={w} name={name} onUnlock={unlock} onClose={close} />;

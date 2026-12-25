@@ -68,7 +68,7 @@ function WaitCard({ w, wait, busy, onAllow, onReject, onOpen }: { w: Words; wait
   );
 }
 
-export function HomeScreen({ w, locale, now, greeting, note, online, loading, message, banner, stopped, bell, listed, onList, waits, busy, onAllow, onReject, onWait, places, talks, usage, toReview, onNew, onTalks, onTalk, onVoice, onOpen, onSessions, onAccounts, onMockups, onSearch }: {
+export function HomeScreen({ w, locale, now, greeting, note, online, loading, message, banner, stopped, bell, listed, onList, waits, busy, onAllow, onReject, onWait, places, talks, usage, usageLost, toReview, onNew, onTalks, onTalk, onVoice, onOpen, onSessions, onAccounts, onMockups, onSearch }: {
   w: Words; locale: string; now: number; greeting: string; note: string; online: boolean; loading: boolean; message: string | null; banner: ReactNode;
   /** The card about stopped notifications. */
   stopped?: ReactNode;
@@ -78,11 +78,14 @@ export function HomeScreen({ w, locale, now, greeting, note, online, loading, me
   listed: number; onList: () => void;
   waits: Wait[]; busy: boolean; onAllow: (wait: Wait) => void; onReject: (wait: Wait) => void; onWait: (wait: Wait) => void;
   places: Place[]; talks: TalkRow[]; usage: PhoneUsage[]; toReview: number;
+  /** Why the limits of the accounts did not come with the last question. */
+  usageLost?: string | null;
   onNew: () => void; onTalks: () => void; onTalk: (id: string) => void; onVoice: () => void; onOpen: (slug: string) => void;
   onSessions: () => void; onAccounts: () => void; onMockups: () => void; onSearch: () => void;
 }) {
   const live = liveProjects(places);
-  const empty = !waits.length && !listed && !live.length && !talks.length && !usage.length && !toReview;
+  const limits = usage.some((a) => a.windows.length);
+  const empty = !waits.length && !listed && !live.length && !talks.length && !limits && !toReview;
   return (
     <Page>
       <Scroll middle={empty}>
@@ -117,7 +120,9 @@ export function HomeScreen({ w, locale, now, greeting, note, online, loading, me
             })}
           </Group>
         ) : null}
-        {usage.length ? <Group name={w.limits} right={<Link label={w.manageAccounts} onPress={onAccounts} />}><Limits short w={w} now={now} accounts={usage} /></Group> : null}
+        {limits ? <Group name={w.limits} right={<Link label={w.manageAccounts} onPress={onAccounts} />}><Limits short w={w} locale={locale} now={now} lost={!online || !!usageLost} accounts={usage} /></Group>
+          // Without a word the lack of an answer would look like the lack of limits.
+          : usageLost && !empty ? <Group name={w.limits}><T look="sm" muted style={{ paddingVertical: 12, paddingHorizontal: 14 }}>{usageLost}</T></Group> : null}
         {talks.length ? <Group name={w.recentTalks}>{talks.slice(0, 3).map((row) => <TalkLine key={row.talk.id} w={w} locale={locale} now={now} row={row} onPress={() => onTalk(row.talk.id)} />)}</Group> : null}
         {empty ? message || loading ? <Empty text={message ?? w.loading} /> : <Empty d={ICON.home} title={w.nothingWaitsTitle} text={w.nothingWaitsText} /> : null}
       </Scroll>
