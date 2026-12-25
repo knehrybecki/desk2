@@ -24,6 +24,7 @@
 //! when the machine is too hot or the battery is low.
 
 use serde::Serialize;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
@@ -52,14 +53,22 @@ pub struct Status {
     pub sleep_disabled: bool,
     /// Why coffee was last turned off automatically, if it was.
     pub stopped_because: Option<String>,
-    /// Desk keeps the computer awake by itself: a workflow has work.
+    /// Desk keeps the computer awake by itself: a workflow has work, or there is some during "Done for today".
     pub held: bool,
+}
+
+/// What Desk stays awake for by itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Holder {
+    Flow,
+    /// Work during "Done for today" (`evening.rs`).
+    Evening,
 }
 
 /// Desk's own wish to stay awake, next to the owner's setting.
 #[derive(Default)]
 struct Hold {
-    wanted: bool,
+    wanted: BTreeSet<Holder>,
     child: Option<Child>,
 }
 
@@ -109,24 +118,25 @@ impl Coffee {
 
     /// Keeps the computer awake for Desk's own work, or stops doing so. The owner's
     /// setting stays as it is, and the screen may go dark.
-    pub fn hold(&self, on: bool) {
+    pub fn hold(&self, who: Holder, on: bool) {
         let mut hold = self.hold.lock().unwrap();
-        hold.wanted = on;
-        if !on {
+        let new = if on { hold.wanted.insert(who) } else { hold.wanted.remove(&who); false };
+        if hold.wanted.is_empty() {
             stop(hold.child.take());
-        } else if hold.child.is_none() {
-            hold.child = quietly(keepawake_command(Level::Awake, false, None)).inspect_err(|e| eprintln!("coffee: not held awake: {e}")).ok();
+        } else if new && hold.child.is_none() {
+            hold.child = held_awake();
         }
     }
 
     /// One look of the guard; true when something was turned off or on again.
     fn guard(&self, reason: Option<String>) -> bool {
         let Some(reason) = reason else {
-            let again = { self.hold.lock().unwrap().wanted } && !self.held();
+            let mut hold = self.hold.lock().unwrap();
+            let again = !hold.wanted.is_empty() && hold.child.is_none();
             if again {
-                self.hold(true);
+                hold.child = held_awake();
             }
-            return again && self.held();
+            return again && hold.child.is_some();
         };
         let child = self.hold.lock().unwrap().child.take();
         if child.is_none() && self.level() == Level::Off {
@@ -217,14 +227,23 @@ impl Coffee {
 
     /// Turn everything off on app exit.
     pub fn shutdown(&self) {
-        self.hold(false);
+        let child = {
+            let mut hold = self.hold.lock().unwrap();
+            hold.wanted.clear();
+            hold.child.take()
+        };
+        stop(child);
         let _ = self.set(Level::Off);
         *self.stopped_because.lock().unwrap() = None;
     }
 
     fn watched(&self) -> bool {
-        self.level() != Level::Off || self.hold.lock().unwrap().wanted
+        self.level() != Level::Off || !self.hold.lock().unwrap().wanted.is_empty()
     }
+}
+
+fn held_awake() -> Option<Child> {
+    quietly(keepawake_command(Level::Awake, false, None)).inspect_err(|e| eprintln!("coffee: not held awake: {e}")).ok()
 }
 
 fn quietly(mut command: Command) -> Result<Child, String> {
@@ -243,7 +262,7 @@ pub fn on_battery() -> Option<u8> {
     battery().filter(|b| !b.charging).map(|b| b.percent)
 }
 
-/// Background check every 20 s while coffee is on or a workflow has work.
+/// Background check every 20 s while coffee is on or Desk has its own reason.
 pub fn spawn_guard(app: AppHandle) {
     std::thread::spawn(move || {
         loop {
@@ -701,10 +720,13 @@ mod tests {
         assert_eq!(args(keepawake_command(Level::Awake, true, None)), "-dims");
         for level in [Level::Off, Level::Awake] {
             *c.level.lock().unwrap() = level;
-            c.hold(true);
-            c.hold(true);
+            c.hold(Holder::Flow, true);
+            c.hold(Holder::Flow, true);
+            c.hold(Holder::Evening, true);
             assert!(c.held() && c.level() == level);
-            c.hold(false);
+            c.hold(Holder::Flow, false);
+            assert!(c.held(), "the other one still needs it");
+            c.hold(Holder::Evening, false);
             assert!(!c.held() && c.level() == level);
         }
     }
@@ -715,8 +737,10 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let c = Coffee::new(tmp.path());
         assert!(!c.guard(Some("bateria 15%".into())), "nothing is on");
-        c.hold(true);
+        c.hold(Holder::Evening, true);
         assert!(c.guard(Some("bateria 15%".into())) && !c.held());
+        c.hold(Holder::Evening, true);
+        assert!(!c.held(), "only the guard lets it go on");
         assert_eq!(c.stopped_because.lock().unwrap().as_deref(), Some("bateria 15%"));
         // Plugged in again while there is still work.
         assert!(c.guard(None) && c.held());

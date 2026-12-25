@@ -1,0 +1,476 @@
+//! "Done for today": one silence until an hour of the morning. The phones, the notifications and sounds of this
+//! computer and the calls of agents and bots all ask here whether it is on (`Silence`), and nobody else keeps an hour
+//! of their own. What comes meanwhile waits in the list of the owner (`inbox.rs`). Only two things are said at once:
+//! all work has stopped, and the computer is about to fall asleep. At the end comes one notice with the counts.
+//!
+//! The quiet hours of the phones (`remote_delivery.rs`) and of the calls (`agent_calls.rs`) stay as they are beside it.
+
+use crate::coffee::{self, Holder, Level};
+use crate::remote_delivery::Note;
+use crate::{AppCoffee, inbox, lock, owner_events, remote};
+use chrono::{DateTime, Days, Local, LocalResult, NaiveDateTime, TimeDelta, TimeZone};
+use serde::{Deserialize, Serialize};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+use tauri::{AppHandle, Emitter, Manager, Runtime, State};
+
+/// The silence has begun, has another hour, or is over.
+pub const EVENT: &str = "evening://changed";
+const HOURS: std::ops::RangeInclusive<u32> = 5..=9;
+/// Said before the guard of `coffee.rs` lets the computer sleep.
+const LOW_BATTERY: u8 = 20;
+/// Between two steps nobody works for a moment.
+const STILL_SECS: u64 = 60;
+const LOOK_EVERY: Duration = Duration::from_secs(20);
+
+/// Whether nobody may disturb the owner now. All its copies are the same one.
+#[derive(Clone, Debug, Default)]
+pub struct Silence(Arc<AtomicU64>);
+
+impl Silence {
+    pub fn is_on(&self, now: u64) -> bool {
+        now < self.0.load(Ordering::SeqCst)
+    }
+    /// `at` in Unix seconds; 0 ends it.
+    pub fn until(&self, at: u64) {
+        self.0.store(at, Ordering::SeqCst);
+    }
+}
+
+/// Is the silence of "Done for today" on?
+pub fn is_silent<R: Runtime>(app: &AppHandle<R>) -> bool {
+    app.try_state::<Evening>().is_some_and(|e| e.silence.is_on(remote::now()))
+}
+
+/// The one of this Desk, for those who are made before anybody can ask with the app at hand.
+pub fn silence<R: Runtime>(app: &AppHandle<R>) -> Silence {
+    app.try_state::<Evening>().map(|e| e.silence.clone()).unwrap_or_default()
+}
+
+/// Kept in a file, so a restart of Desk does not end it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+struct Night {
+    since: u64,
+    until: u64,
+    /// What the owner had set for the lid before this night.
+    lid: Option<Level>,
+    /// When it was last said that all work has stopped.
+    halted: Option<u64>,
+    /// Said that the battery is low.
+    low: bool,
+    /// When a workflow or a disk stopped the work: neither is in the list.
+    stopped: Option<u64>,
+    #[serde(skip)]
+    still: Option<u64>,
+}
+
+/// What one look finds.
+#[derive(Clone, Copy, Debug, Default)]
+struct Look {
+    now: u64,
+    works: bool,
+    /// When the newest thing came that a session stands still for.
+    stuck: Option<u64>,
+    /// While work goes on: how full the battery is, when the computer runs on it.
+    battery: Option<u8>,
+}
+
+impl Night {
+    /// What has to be said although it is silent, each once.
+    fn look(&mut self, l: Look) -> Vec<Note> {
+        let mut say = vec![];
+        if l.works {
+            self.still = None;
+            let low = l.battery.is_some_and(|p| p <= LOW_BATTERY);
+            if low && !self.low {
+                say.push(Note::Battery);
+            }
+            self.low = low;
+            return say;
+        }
+        let still = *self.still.get_or_insert(l.now);
+        // Work that has simply ended waits for the morning like everything else.
+        let stuck = l.stuck.max(self.stopped).filter(|at| self.halted.is_none_or(|told| *at > told));
+        if stuck.is_some() && l.now.saturating_sub(still) >= STILL_SECS {
+            self.halted = Some(l.now);
+            say.push(Note::Halted);
+        }
+        say
+    }
+}
+
+pub struct Evening {
+    path: PathBuf,
+    silence: Silence,
+    night: Mutex<Option<Night>>,
+    /// Held while the silence begins, ends or is looked at: an old look must not hold the computer awake again.
+    turn: Mutex<()>,
+}
+
+impl Evening {
+    pub fn new(support: &Path) -> Self {
+        let path = support.join("evening.json");
+        // One that has ended while Desk was off is still there: its notice is due.
+        let night: Option<Night> = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok());
+        let silence = Silence::default();
+        silence.until(night.as_ref().map_or(0, |n| n.until));
+        Self { path, silence, night: Mutex::new(night), turn: Mutex::default() }
+    }
+
+    fn night(&self) -> MutexGuard<'_, Option<Night>> {
+        self.night.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn turn(&self) -> MutexGuard<'_, ()> {
+        self.turn.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn save(&self, night: &Night) -> Result<(), String> {
+        let dir = self.path.parent().ok_or("no folder")?;
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
+        tmp.write_all(&serde_json::to_vec(night).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        tmp.persist(&self.path).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// Another hour for the same night, or a new one. `lid`: what was set for the lid when this night changes it.
+    fn begin(&self, now: u64, until: u64, lid: Option<Level>, low: bool) -> Result<(), String> {
+        let mut night = self.night();
+        let next = match &*night {
+            Some(n) if self.silence.is_on(now) => Night { until, lid: n.lid.or(lid), ..n.clone() },
+            _ => Night { since: now, until, lid, low, ..Night::default() },
+        };
+        self.save(&next)?;
+        self.silence.until(until);
+        *night = Some(next);
+        Ok(())
+    }
+
+    /// Only one of those who end it gets the night.
+    fn finish(&self) -> Option<Night> {
+        let night = self.night().take()?;
+        self.silence.until(0);
+        if let Err(e) = std::fs::remove_file(&self.path) {
+            eprintln!("evening: {e}");
+        }
+        Some(night)
+    }
+
+    fn change<T>(&self, change: impl FnOnce(&mut Night) -> T) -> Option<T> {
+        let mut night = self.night();
+        let night = night.as_mut()?;
+        let before = night.clone();
+        let out = change(night);
+        if *night != before && let Err(e) = self.save(night) {
+            eprintln!("evening: {e}");
+        }
+        Some(out)
+    }
+}
+
+/// The next time a clock on the wall shows this hour. `on`: what that is in real time, which a change of the clocks
+/// moves; an hour that it leaves out comes one later.
+fn next<T: TimeZone>(hour: u32, now: &NaiveDateTime, on: impl Fn(&NaiveDateTime) -> LocalResult<DateTime<T>>) -> Option<DateTime<T>> {
+    let today = now.date().and_hms_opt(hour, 0, 0)?;
+    let wall = if today > *now { today } else { today.checked_add_days(Days::new(1))? };
+    on(&wall).earliest().or_else(|| on(&(wall + TimeDelta::hours(1))).earliest())
+}
+
+// ── Desk ────────────────────────────────────────────────────────────────────
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Hours {
+    since: u64,
+    until: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct View {
+    night: Option<Hours>,
+    /// None: this computer has none.
+    battery: Option<coffee::Battery>,
+    /// Work goes on also with the lid closed.
+    lid: bool,
+    /// At least one phone is told of things.
+    phone: bool,
+}
+
+fn view(app: &AppHandle) -> View {
+    let evening = app.state::<Evening>();
+    let night = evening.night().as_ref().filter(|n| remote::now() < n.until).map(|n| Hours { since: n.since, until: n.until });
+    View {
+        night,
+        battery: coffee::battery(),
+        lid: app.state::<AppCoffee>().0.level() == Level::Lid,
+        phone: app.try_state::<remote::RemoteState>().is_some_and(|r| r.phones_hear()),
+    }
+}
+
+fn changed(app: &AppHandle) {
+    let _ = app.emit_to("main", EVENT, ());
+}
+
+#[tauri::command(async)]
+pub fn evening_view(app: AppHandle) -> View {
+    view(&app)
+}
+
+#[tauri::command(async)]
+pub fn evening_start(app: AppHandle, desk: State<lock::Lock>, hour: u32, lid: bool) -> Result<View, String> {
+    crate::unlocked(&desk)?;
+    if !HOURS.contains(&hour) {
+        return Err(tr!("Cisza trwa do godziny między 5:00 a 9:00.", "The silence ends at an hour between 5:00 and 9:00.").into());
+    }
+    let until = next(hour, &Local::now().naive_local(), |t| Local.from_local_datetime(t))
+        .and_then(|t| u64::try_from(t.timestamp()).ok())
+        .ok_or_else(|| tr!("Nie udało się ustawić godziny.", "The hour could not be set.").to_string())?;
+    let coffee = &app.state::<AppCoffee>().0;
+    let before = coffee.level();
+    // It may ask for a password and wait for it, so before anything else has changed.
+    if lid && before != Level::Lid {
+        coffee.set(Level::Lid)?;
+    }
+    let evening = app.state::<Evening>();
+    let turn = evening.turn();
+    let low = coffee::on_battery().is_some_and(|p| p <= LOW_BATTERY);
+    let began = evening.begin(remote::now(), until, (lid && before != Level::Lid).then_some(before), low);
+    if began.is_err() && lid && before != Level::Lid {
+        let _ = coffee.set(before);
+    }
+    began?;
+    if !lid {
+        // Switched off in the window: what this night had set, or the owner before it.
+        let own = evening.change(|n| n.lid.take()).flatten();
+        lid_back(coffee, own.or(Some(Level::Awake)));
+    }
+    if let Some(r) = app.try_state::<remote::RemoteState>() {
+        r.push().quiet_begins();
+    }
+    coffee.hold(Holder::Evening, crate::somebody_works(&app));
+    drop(turn);
+    changed(&app);
+    Ok(view(&app))
+}
+
+#[tauri::command(async)]
+pub fn evening_end(app: AppHandle, desk: State<lock::Lock>) -> Result<View, String> {
+    crate::unlocked(&desk)?;
+    let evening = app.state::<Evening>();
+    let turn = evening.turn();
+    end(&app, &evening);
+    drop(turn);
+    changed(&app);
+    Ok(view(&app))
+}
+
+/// The lid as it was before this night, unless somebody has set it since.
+fn lid_back(coffee: &coffee::Coffee, before: Option<Level>) {
+    if let Some(before) = before.filter(|_| coffee.level() == Level::Lid)
+        && let Err(e) = coffee.set(before)
+    {
+        eprintln!("evening: the lid stays as it is: {e}");
+    }
+}
+
+fn end(app: &AppHandle, evening: &Evening) {
+    let Some(night) = evening.finish() else { return };
+    let coffee = &app.state::<AppCoffee>().0;
+    coffee.hold(Holder::Evening, false);
+    lid_back(coffee, night.lid);
+    if let Some(r) = app.try_state::<remote::RemoteState>() {
+        r.push().quiet_ends();
+    }
+    owner_events::say(app, Note::Morning, &format!("evening:{}:{}", night.since, night.until));
+}
+
+/// Something other than a session has stopped the work: a workflow that cannot go on, a disk that is away.
+pub fn stopped<R: Runtime>(app: &AppHandle<R>) {
+    if is_silent(app) && let Some(evening) = app.try_state::<Evening>() {
+        evening.change(|n| n.stopped = Some(remote::now()));
+    }
+}
+
+fn tick(app: &AppHandle) {
+    let evening = app.state::<Evening>();
+    let _turn = evening.turn();
+    let Some(night) = evening.night().clone() else { return };
+    let now = remote::now();
+    if now >= night.until {
+        end(app, &evening);
+        return changed(app);
+    }
+    let works = crate::somebody_works(app);
+    app.state::<AppCoffee>().0.hold(Holder::Evening, works);
+    let look = Look {
+        now,
+        // Work in the cloud goes on without this computer.
+        works: works || crate::cloud_works(app),
+        stuck: inbox::stuck_since(app, night.since),
+        battery: if works { coffee::on_battery() } else { None },
+    };
+    for note in evening.change(|n| n.look(look)).unwrap_or_default() {
+        owner_events::say(app, note, &format!("evening:{}:{now}:{note:?}", night.since));
+    }
+}
+
+/// After the phones, the calls and the list are there.
+pub fn watch(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let evening = app.state::<Evening>();
+        // Desk lets the lid go when it ends.
+        if evening.silence.is_on(remote::now()) && evening.night().as_ref().is_some_and(|n| n.lid.is_some()) {
+            let _ = app.state::<AppCoffee>().0.set(Level::Lid);
+        }
+        // The phones count from the list, and after a start nobody has told them yet: a silence that ended while Desk
+        // was off would have nothing to say.
+        inbox::changed(&app);
+        loop {
+            tick(&app);
+            std::thread::sleep(LOOK_EVERY);
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::{FixedOffset, NaiveDate};
+
+    const HOUR: u64 = 3600;
+
+    fn wall(day: u32, month: u32, hour: u32, minute: u32) -> NaiveDateTime {
+        NaiveDate::from_ymd_opt(2027, month, day).unwrap().and_hms_opt(hour, minute, 0).unwrap()
+    }
+    /// Winter time until 28 March 2027 2:00 and from 31 October 2027 3:00, as in Warsaw.
+    fn warsaw(t: &NaiveDateTime) -> LocalResult<DateTime<FixedOffset>> {
+        let at = |hours: i32| FixedOffset::east_opt(hours * 3600).unwrap().from_local_datetime(t).unwrap();
+        let (spring, autumn) = (wall(28, 3, 2, 0), wall(31, 10, 2, 0));
+        let hour = TimeDelta::hours(1);
+        if *t >= spring && *t < spring + hour {
+            LocalResult::None
+        } else if *t >= autumn && *t < autumn + hour {
+            LocalResult::Ambiguous(at(2), at(1))
+        } else if *t >= spring && *t < autumn {
+            LocalResult::Single(at(2))
+        } else {
+            LocalResult::Single(at(1))
+        }
+    }
+    fn hours_until(from: NaiveDateTime, hour: u32) -> i64 {
+        let until = next(hour, &from, warsaw).unwrap();
+        assert_eq!(until.naive_local().format("%H:%M").to_string(), format!("{hour:02}:00"));
+        (until - warsaw(&from).earliest().unwrap()).num_hours()
+    }
+
+    #[test]
+    fn it_ends_at_the_next_seven_on_the_clock_before_and_after_midnight() {
+        assert_eq!(hours_until(wall(10, 1, 22, 0), 7), 9);
+        assert_eq!(hours_until(wall(11, 1, 0, 0), 7), 7);
+        assert_eq!(hours_until(wall(11, 1, 1, 0), 7), 6, "after midnight it is this very morning");
+        assert_eq!(hours_until(wall(11, 1, 7, 0), 7), 24, "never at once");
+        assert_eq!(hours_until(wall(31, 12, 23, 0), 5), 6, "over the new year");
+    }
+
+    #[test]
+    fn a_change_of_the_clocks_moves_the_end_and_not_the_hour() {
+        assert_eq!(hours_until(wall(27, 3, 22, 0), 7), 8, "one hour is left out");
+        assert_eq!(hours_until(wall(30, 10, 22, 0), 7), 10, "one hour comes twice");
+        let skipped = next(2, &wall(27, 3, 22, 0), warsaw).unwrap();
+        assert_eq!(skipped.naive_local(), wall(28, 3, 3, 0), "an hour that is not there that day");
+    }
+
+    #[test]
+    fn a_restart_does_not_end_it_and_one_that_ended_meanwhile_is_still_told() {
+        let tmp = tempfile::tempdir().unwrap();
+        let e = Evening::new(tmp.path());
+        assert!(!e.silence.is_on(1000) && e.night().is_none());
+        e.begin(1000, 1000 + 9 * HOUR, Some(Level::Off), false).unwrap();
+        e.change(|n| n.halted = Some(2000));
+        let again = Evening::new(tmp.path());
+        assert!(again.silence.is_on(1000 + 9 * HOUR - 1) && !again.silence.is_on(1000 + 9 * HOUR));
+        let night = again.finish().unwrap();
+        assert_eq!((night.since, night.lid, night.halted), (1000, Some(Level::Off), Some(2000)));
+        assert!(again.finish().is_none(), "told once");
+        assert!(Evening::new(tmp.path()).night().is_none());
+        std::fs::write(tmp.path().join("evening.json"), "{").unwrap();
+        assert!(Evening::new(tmp.path()).night().is_none(), "a broken file is no silence");
+    }
+
+    #[test]
+    fn back_in_the_middle_of_the_night_ends_it_for_everybody_who_asks() {
+        let tmp = tempfile::tempdir().unwrap();
+        let e = Evening::new(tmp.path());
+        let (phones, calls) = (e.silence.clone(), e.silence.clone());
+        e.begin(1000, 1000 + 9 * HOUR, None, false).unwrap();
+        assert!(phones.is_on(5000) && calls.is_on(5000));
+        e.finish().unwrap();
+        assert!(!phones.is_on(5000) && !calls.is_on(5000));
+        e.begin(6000, 7000, None, false).unwrap();
+        assert_eq!(e.night().as_ref().unwrap().since, 6000, "a new night");
+    }
+
+    #[test]
+    fn another_hour_belongs_to_the_same_night() {
+        let tmp = tempfile::tempdir().unwrap();
+        let e = Evening::new(tmp.path());
+        e.begin(1000, 9000, Some(Level::Awake), false).unwrap();
+        e.change(|n| n.low = true);
+        e.begin(2000, 12_000, None, false).unwrap();
+        let night = e.night().clone().unwrap();
+        assert_eq!((night.since, night.until, night.lid, night.low), (1000, 12_000, Some(Level::Awake), true));
+    }
+
+    fn at(now: u64) -> Look {
+        Look { now, ..Look::default() }
+    }
+
+    #[test]
+    fn work_that_has_ended_waits_for_the_morning_and_work_that_stands_is_told_once() {
+        let mut n = Night::default();
+        assert_eq!(n.look(Look { works: true, ..at(0) }), []);
+        assert_eq!(n.look(at(100)), []);
+        assert_eq!(n.look(at(100 + HOUR)), [], "it has only ended");
+
+        let mut n = Night::default();
+        let stands = |now| Look { stuck: Some(90), ..at(now) };
+        assert_eq!(n.look(Look { works: true, stuck: Some(90), ..at(95) }), [], "another one still works");
+        assert_eq!(n.look(stands(100)), []);
+        assert_eq!(n.look(stands(100 + STILL_SECS - 1)), [], "the next step may follow");
+        assert_eq!(n.look(stands(100 + STILL_SECS)), [Note::Halted]);
+        assert_eq!(n.look(stands(100 + HOUR)), []);
+        // A bot works for a while; nothing new stands still after it.
+        assert_eq!(n.look(Look { works: true, ..stands(200 + HOUR) }), []);
+        assert_eq!(n.look(stands(300 + HOUR)), []);
+        assert_eq!(n.look(stands(400 + HOUR)), []);
+        // It went on, and stands again for another reason.
+        assert_eq!(n.look(Look { stuck: Some(500 + HOUR), ..at(600 + HOUR) }), [Note::Halted]);
+    }
+
+    #[test]
+    fn a_workflow_or_a_disk_that_stops_everything_is_told_too() {
+        let mut n = Night { stopped: Some(50), ..Night::default() };
+        assert_eq!(n.look(at(100)), []);
+        assert_eq!(n.look(at(100 + STILL_SECS)), [Note::Halted]);
+    }
+
+    #[test]
+    fn a_low_battery_is_told_once_while_there_is_work() {
+        let mut n = Night::default();
+        let on = |battery| Look { works: true, battery, ..at(100) };
+        assert_eq!(n.look(on(Some(21))), []);
+        assert_eq!(n.look(on(Some(20))), [Note::Battery]);
+        assert_eq!(n.look(on(Some(18))), []);
+        assert_eq!(n.look(on(None)), [], "plugged in");
+        assert_eq!(n.look(on(Some(20))), [Note::Battery], "and pulled out again");
+        assert_eq!(Night::default().look(Look { battery: Some(5), ..at(100) }), [], "without work it may sleep");
+        assert_eq!(Night { low: true, ..Night::default() }.look(on(Some(17))), [], "the window has said it already");
+    }
+}

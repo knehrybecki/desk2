@@ -243,8 +243,18 @@ impl Data {
     fn waiting(&self) -> usize {
         self.entries.iter().filter(|e| e.waits()).count()
     }
+    /// Bots stand for themselves: they are started again at their hour.
+    fn stuck_since(&self, from: u64) -> Option<u64> {
+        let stands = |e: &&Entry| e.waits() && e.at >= from && (e.kind.asks() || e.kind == What::Failed) && !e.chat.starts_with("bot:");
+        self.entries.iter().filter(stands).map(|e| e.at).max()
+    }
     fn finished(&self) -> usize {
         self.entries.iter().filter(|e| e.finished()).count()
+    }
+    /// What was not seen anywhere and may be told of in this place: what waits, and what has ended.
+    fn unseen(&self, layout: &Layout, place: Place) -> (u32, u32) {
+        let open = |waits: bool| self.entries.iter().filter(|e| e.fresh && e.done.is_none() && e.kind.waits() == waits && layout.tells(place, e.kind, &e.chat, &e.project)).count() as u32;
+        (open(true), open(false))
     }
 }
 
@@ -413,6 +423,12 @@ fn view<R: Runtime>(app: &AppHandle<R>) -> View {
     inbox.read(|d| View::of(d, &layout, back))
 }
 
+/// How much waits and how much has ended, of what this place is told of.
+pub fn unseen<R: Runtime>(app: &AppHandle<R>, place: Place) -> (u32, u32) {
+    let layout = layout_now(app);
+    inbox(app).map_or((0, 0), |i| i.read(|d| d.unseen(&layout, place)))
+}
+
 /// Tells everybody who shows the list.
 pub fn changed<R: Runtime>(app: &AppHandle<R>) {
     let Some(inbox) = inbox(app) else { return };
@@ -422,11 +438,7 @@ pub fn changed<R: Runtime>(app: &AppHandle<R>) {
         let _ = w.set_badge_count(Some((waiting + finished) as i64).filter(|n| *n > 0));
     }
     // The lock screen of a phone counts what was not seen anywhere.
-    let layout = layout_now(app);
-    let (waits, ended) = inbox.read(|d| {
-        let open = |waits: bool| d.entries.iter().filter(|e| e.fresh && e.done.is_none() && e.kind.waits() == waits && layout.tells(Place::Phone, e.kind, &e.chat, &e.project)).count() as u32;
-        (open(true), open(false))
-    });
+    let (waits, ended) = unseen(app, Place::Phone);
     if let Some(r) = app.try_state::<remote::RemoteState>() {
         r.push().open(waits, ended);
     }
@@ -506,6 +518,11 @@ pub fn mockup<R: Runtime>(app: &AppHandle<R>, chat: &str, how: Option<&str>) {
         Some(how) => d.entries.iter_mut().filter(|e| e.chat == chat && e.kind == What::Mockup).for_each(|e| e.end(how)),
         None => d.entries.iter_mut().filter(|e| e.chat == chat && e.kind == What::Mockup).for_each(|e| e.done = None),
     });
+}
+
+/// When the newest thing came, not before `from`, that a session stands still for.
+pub fn stuck_since<R: Runtime>(app: &AppHandle<R>, from: u64) -> Option<u64> {
+    inbox(app)?.read(|d| d.stuck_since(from))
 }
 
 /// Called every few seconds: notices when the owner leaves the computer and when they are back.
@@ -755,6 +772,16 @@ mod tests {
     }
 
     #[test]
+    fn each_place_counts_only_what_it_is_told_of() {
+        let mut d = with(&[("1", "a", What::Approval), ("2", "b", What::Finished), ("3", "c", What::Finished)]);
+        let mut layout = Layout { notifications: true, ..Layout::default() };
+        layout.notices.phone_off.push("finished".into());
+        assert_eq!((d.unseen(&layout, Place::Mac), d.unseen(&layout, Place::Phone)), ((1, 2), (1, 0)));
+        d.seen("b");
+        assert_eq!(d.unseen(&layout, Place::Mac), (1, 1), "read already");
+    }
+
+    #[test]
     fn opening_ends_what_has_finished_and_keeps_what_waits_for_an_answer() {
         let mut d = with(&[("1", "a", What::Approval), ("2", "b", What::Finished), ("3", "c", What::Mockup), ("4", "d", What::Failed)]);
         assert_eq!((d.waiting(), d.finished()), (3, 1));
@@ -772,6 +799,19 @@ mod tests {
         assert_eq!((d.waiting(), d.finished()), (1, 0));
         assert!(d.entries.iter().all(|e| !e.up));
         assert!(d.entries[1].fresh, "the dot of what waits stays");
+    }
+
+    #[test]
+    fn a_session_stands_still_for_a_question_or_a_failure_and_not_when_it_has_finished() {
+        let since = |entries: &[(&str, &str, What)], from| with(entries).stuck_since(from);
+        for what in [What::Approval, What::Question, What::Failed] {
+            assert_eq!(since(&[("1", "a", what)], 100), Some(100), "{what:?}");
+            assert_eq!(since(&[("1", "a", what)], 101), None, "from before the silence");
+        }
+        assert_eq!(since(&[("1", "a", What::Finished), ("2", "b", What::Mockup), ("3", "bot:x", What::Failed)], 0), None);
+        let mut d = with(&[("1", "a", What::Question)]);
+        d.settle("ok", |e| e.id == "1");
+        assert_eq!(d.stuck_since(0), None, "answered");
     }
 
     #[test]

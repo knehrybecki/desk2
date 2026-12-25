@@ -45,6 +45,12 @@ pub struct DeskHost {
 }
 
 impl DeskHost {
+    fn show(&self, title: &str, body: &str) {
+        if self.layout().notifications {
+            crate::owner_events::show(&self.app, "flow:", title, body);
+        }
+    }
+
     fn seen(&self) -> std::sync::MutexGuard<'_, HashMap<String, Seen>> {
         self.seen.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -150,7 +156,7 @@ impl Host for DeskHost {
     }
 
     fn keep_awake(&self, on: bool) {
-        self.app.state::<crate::AppCoffee>().0.hold(on);
+        self.app.state::<crate::AppCoffee>().0.hold(crate::coffee::Holder::Flow, on);
     }
 
     fn battery(&self) -> Option<u8> {
@@ -273,10 +279,10 @@ impl Host for DeskHost {
         }
     }
 
+    /// The runner tells only what a workflow stands still for.
     fn notify(&self, title: &str, body: &str) {
-        if self.layout().notifications {
-            crate::owner_events::show(&self.app, "flow:", title, body);
-        }
+        crate::evening::stopped(&self.app);
+        self.show(title, body);
     }
 
     fn changed(&self, run: &Run) {
@@ -292,7 +298,7 @@ impl Host for DeskHost {
         let _ = self.app.emit_to("main", DRAFT_EVENT, json!({ "project": card.project, "id": card.id, "name": name, "author": card.author }));
         // The app says it inside its window; the owner may be looking at another one.
         if crate::main_window(&self.app).is_none_or(|w| !w.is_focused().unwrap_or(true)) {
-            self.notify(name, tr!("Ten workflow czeka na Twoje sprawdzenie.", "This workflow is waiting for you to check it."));
+            self.show(name, tr!("Ten workflow czeka na Twoje sprawdzenie.", "This workflow is waiting for you to check it."));
         }
     }
 }

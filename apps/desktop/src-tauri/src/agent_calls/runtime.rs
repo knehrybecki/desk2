@@ -235,7 +235,7 @@ pub fn agent_calls_test(app: AppHandle, slug: String) -> Result<(), String> {
     }
     let ring = e
         .observe(&session, Event::Test, crate::remote::now(), minute())
-        .ok_or("Trwa inne połączenie lub obowiązuje cisza nocna.")?;
+        .ok_or("Trwa inne połączenie albo cisza.")?;
     calls.store.save(&e)?;
     drop(e);
     dispatch(&app, &ring)
@@ -473,7 +473,7 @@ pub(super) fn call_back(app: &AppHandle, session: &Session, words: &str) {
         if !app.state::<crate::lock::Lock>().is_locked() {
             let calls = app.state::<Calls>();
             let mut e = calls.store.engine.lock().unwrap();
-            if e.rules.quiet_at(minute()) {
+            if e.is_quiet(crate::remote::now(), minute()) {
                 return;
             }
             let event = Event::Done { words: words.into() };
@@ -704,8 +704,10 @@ pub fn hook_event(app: &AppHandle, path: &std::path::Path) {
     }
 }
 pub fn setup(app: &AppHandle, support: &std::path::Path) {
+    let store = Store::new(support.join("agent-calls.json"));
+    store.engine.lock().unwrap().silence = crate::evening::silence(app);
     app.manage(Calls {
-        store: Store::new(support.join("agent-calls.json")),
+        store,
         active: Mutex::new(BTreeMap::new()),
     });
     let handle = app.clone();

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-evening-end"
+description = "Enables the evening_end command without any pre-configured scope."
+commands.allow = ["evening_end"]
+
+[[permission]]
+identifier = "deny-evening-end"
+description = "Denies the evening_end command without any pre-configured scope."
+commands.deny = ["evening_end"]

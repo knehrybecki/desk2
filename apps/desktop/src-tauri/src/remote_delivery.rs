@@ -4,6 +4,7 @@
 //! An Android phone asks for them itself over its connection with Desk and confirms each one
 //! (`PushStore::notices`). A phone with neither can use an ntfy server that the owner set.
 use crate::apns::{Alert, AlertError};
+use crate::evening::Silence;
 use crate::owner_events::What;
 use chrono::{Local, Timelike};
 use serde::{Deserialize, Serialize};
@@ -149,6 +150,40 @@ struct Channel {
     /// Kept so older files that stored a Telegram chat id still load.
     target: String,
 }
+/// What "Done for today" (`evening.rs`) tells by itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Note {
+    /// The silence is over: how much has come meanwhile.
+    Morning,
+    /// All work has stopped.
+    Halted,
+    /// The computer is about to fall asleep.
+    Battery,
+}
+impl Note {
+    /// Said also while it is silent, whatever the owner has chosen to hear of.
+    pub fn is_alarm(self) -> bool {
+        self != Self::Morning
+    }
+    /// None: there is nothing to say.
+    pub fn words(self, english: bool, open: Open) -> Option<String> {
+        Some(match (self, english) {
+            (Self::Halted, false) => "Cała praca w Desku stanęła. Otwórz Desk i sprawdź, co czeka.".into(),
+            (Self::Halted, true) => "All work in Desk has stopped. Open Desk and see what waits.".into(),
+            (Self::Battery, false) => "Mac zaraz zaśnie: bateria ma najwyżej 20%. Podłącz zasilanie, bo praca stanie.".into(),
+            (Self::Battery, true) => "The Mac is about to fall asleep: the battery is at 20% or less. Plug it in, or the work will stop.".into(),
+            (Self::Morning, _) => {
+                let (waiting, finished) = if english { ("Things waiting for you", "Finished work") } else { ("Sprawy, które czekają na Ciebie", "Skończone prace") };
+                let counts: Vec<_> = [(waiting, open.waiting), (finished, open.finished)].into_iter().filter(|(_, n)| *n > 0).map(|(what, n)| format!("{what}: {n}.")).collect();
+                if counts.is_empty() {
+                    return None;
+                }
+                format!("{} {}", counts.join(" "), if english { "Open Desk." } else { "Otwórz Desk." })
+            }
+        })
+    }
+}
 #[derive(Clone, Serialize, Deserialize)]
 struct Pending {
     id: String,
@@ -159,6 +194,8 @@ struct Pending {
     /// More exact than `kind`. An older or a newer Desk that does not know it goes by `kind` alone.
     #[serde(default, deserialize_with = "known_what")]
     what: Option<What>,
+    #[serde(default, deserialize_with = "known_note", skip_serializing_if = "Option::is_none")]
+    note: Option<Note>,
     /// The conversation, for a phone that comes for its notices: it may have it open.
     #[serde(default)]
     chat: String,
@@ -171,9 +208,30 @@ impl Pending {
     fn what(&self) -> What {
         self.what.unwrap_or(self.kind.into())
     }
+    fn is_alarm(&self) -> bool {
+        self.note.is_some_and(Note::is_alarm)
+    }
+    /// A note has only counts, or nothing of any session.
+    fn may(&self, may: May) -> bool {
+        self.note.is_some() || may.hear(self.what())
+    }
+    /// An alarm must not be taken away with the notices of its group, nor replaced by them.
+    fn group(&self) -> &'static str {
+        if self.is_alarm() { "desk-alarm" } else { self.what().group() }
+    }
+    fn words(&self, english: bool, open: Open) -> Option<String> {
+        self.note.map_or_else(|| Some(words(self.what(), english, open)), |n| n.words(english, open))
+    }
+    /// Neither the choice of the owner nor an hour of the night is against it now.
+    fn is_allowed(&self, preferences: &Preferences, silent: bool, minute: u16) -> bool {
+        self.is_alarm() || (!silent && preferences.allows(self.kind, minute))
+    }
 }
 /// One unknown word must not cost the whole file, with the phones in it.
 fn known_what<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<What>, D::Error> {
+    Ok(serde_json::from_value(serde_json::Value::deserialize(from)?).ok())
+}
+fn known_note<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<Note>, D::Error> {
     Ok(serde_json::from_value(serde_json::Value::deserialize(from)?).ok())
 }
 #[derive(Clone, Serialize, Deserialize)]
@@ -358,6 +416,8 @@ pub struct PushStore {
     bell: Condvar,
     /// How much waits for the owner and how much has finished that they have seen nowhere yet.
     open: Mutex<Open>,
+    /// "Done for today": only its alarms go out.
+    silence: Silence,
 }
 /// Of the list in `inbox.rs`. A phone takes away the notice of a group with nothing in it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -420,11 +480,11 @@ fn words(what: What, english: bool, open: Open) -> String {
     }
 }
 /// `event` is None for the test notice.
-fn to_phone(device: &mut Device, server: &str, token: &str, event: Option<What>, open: Open, now: u64, sender: &dyn Sender) -> Sent {
-    let kind = event.map_or(EventKind::Finished, What::category);
+fn to_phone(device: &mut Device, server: &str, token: &str, event: Option<&Pending>, open: Open, now: u64, sender: &dyn Sender) -> Sent {
+    let kind = event.map_or(EventKind::Finished, |e| e.kind);
     if let Some(apple) = &mut device.apple {
         let text = match (event, apple.english) {
-            (Some(e), english) => words(e, english, open),
+            (Some(e), english) => e.words(english, open).unwrap_or_else(|| e.what().message().into()),
             (None, false) => "Próbne powiadomienie z Deska.".into(),
             (None, true) => "A test notification from Desk.".into(),
         };
@@ -433,10 +493,10 @@ fn to_phone(device: &mut Device, server: &str, token: &str, event: Option<What>,
             sandbox: apple.sandbox,
             text,
             // The shared server knows only these and writes the text of the category itself.
-            kind: event.map_or("test", |e| e.category().name()),
+            kind: event.map_or("test", |e| e.kind.name()),
             english: apple.english,
             key: apple.key.clone(),
-            group: event.map_or("desk-test", What::group),
+            group: event.map_or("desk-test", Pending::group),
             expires_at: now + kind.lives(),
         };
         return match sender.apple(&alert) {
@@ -520,7 +580,11 @@ impl PushStore {
             comers: Mutex::new(HashMap::new()),
             bell: Condvar::new(),
             open: Mutex::default(),
+            silence: Silence::default(),
         }
+    }
+    pub fn heeding(self, silence: Silence) -> Self {
+        Self { silence, ..self }
     }
     fn edit<T>(&self, f: impl FnOnce(&mut Storage) -> Result<T, String>) -> Result<T, String> {
         let mut d = self.data.lock().unwrap();
@@ -788,15 +852,15 @@ impl PushStore {
         d.pending
             .iter()
             .filter(|p| p.targets.iter().any(|t| t == ask.node))
-            .filter(|p| ask.may.hear(p.what()))
-            .filter(|p| now.saturating_sub(p.created) <= p.kind.lives() && d.preferences.allows(p.kind, minute))
-            .take(NOTICE_BATCH)
-            .map(|p| Notice {
+            .filter(|p| p.may(ask.may))
+            .filter(|p| now.saturating_sub(p.created) <= p.kind.lives() && p.is_allowed(&d.preferences, self.silence.is_on(now), minute))
+            .filter_map(|p| Some(Notice {
                 id: p.notice.clone(),
-                kind: p.what().group(),
-                text: words(p.what(), ask.english, open),
+                kind: p.group(),
+                text: p.words(ask.english, open)?,
                 chat: p.chat.clone(),
-            })
+            }))
+            .take(NOTICE_BATCH)
             .collect()
     }
     pub fn send(&self, id: &str, what: impl Into<What>, now: u64) -> Result<bool, String> {
@@ -833,10 +897,45 @@ impl PushStore {
             Ok(())
         });
     }
-    /// Queues an event that `told` has written down.
+    /// A silence begins: what is still on its way is in the list of the owner.
+    pub fn quiet_begins(&self) {
+        let _ = self.edit(|d| {
+            d.pending.clear();
+            Ok(())
+        });
+    }
+    /// It is over, and so are its alarms that have not arrived.
+    pub fn quiet_ends(&self) {
+        let _ = self.edit(|d| {
+            d.pending.retain(|p| p.note.is_none());
+            Ok(())
+        });
+    }
+    /// An alarm goes out always; the counts in the morning only when the owner wants to hear of one of them.
+    pub fn note(&self, id: &str, note: Note, now: u64) -> Result<(), String> {
+        let (open, events) = (self.counts(), self.data.lock().unwrap().preferences.events.clone());
+        let what = if note.is_alarm() {
+            What::Approval
+        } else {
+            let kinds = [(What::Question, open.waiting), (What::Finished, open.finished), (What::BotReply, open.finished)];
+            match kinds.into_iter().find(|(what, n)| *n > 0 && events.contains(&what.category())) {
+                Some((what, _)) => what,
+                None => return Ok(()),
+            }
+        };
+        self.add(id, what, Some(note), "", now)
+    }
+    /// Queues an event that `told` has written down. During "Done for today" it only stays in the list of the owner.
     pub fn ring(&self, id: &str, what: What, chat: &str, now: u64) -> Result<(), String> {
+        self.add(id, what, None, chat, now)
+    }
+    fn add(&self, id: &str, what: What, note: Option<Note>, chat: &str, now: u64) -> Result<(), String> {
         let kind = what.category();
         self.edit(|d| {
+            let alarm = note.is_some_and(Note::is_alarm);
+            if self.silence.is_on(now) && !alarm {
+                return Ok(());
+            }
             let mut targets: Vec<_> = d
                 .devices
                 .iter()
@@ -851,7 +950,7 @@ impl PushStore {
                         .map(|c| format!("channel:{}", c.kind)),
                 );
             }
-            if !targets.is_empty() && d.preferences.events.contains(&kind) {
+            if !targets.is_empty() && (alarm || d.preferences.events.contains(&kind)) {
                 if d.pending.len() >= 512 {
                     d.pending.remove(0);
                 }
@@ -860,6 +959,7 @@ impl PushStore {
                     notice: new_notice(),
                     kind,
                     what: Some(what),
+                    note,
                     chat: chat.into(),
                     created: now,
                     targets,
@@ -902,12 +1002,13 @@ impl PushStore {
                 continue;
             }
             if now.saturating_sub(pending.created) > pending.kind.lives()
-                || !next.preferences.events.contains(&pending.kind)
+                || !(pending.is_alarm() || next.preferences.events.contains(&pending.kind))
+                || pending.words(false, open).is_none()
             {
                 pending.targets.clear();
                 continue;
             }
-            if !next.preferences.allows(pending.kind, minute) {
+            if !pending.is_allowed(&next.preferences, self.silence.is_on(now), minute) {
                 continue;
             }
             let mut remain = vec![];
@@ -923,14 +1024,14 @@ impl PushStore {
                     let request = Outbound {
                         url: c.endpoint.clone(),
                         token: c.token.clone(),
-                        body: serde_json::json!({"text": pending.what().message()}),
+                        body: serde_json::json!({"text": pending.note.and_then(|n| n.words(false, open)).unwrap_or_else(|| pending.what().message().into())}),
                     };
                     match sender.send(&request) {
                         Ok(()) => Sent::Accepted,
                         Err(code) => Sent::Later(code),
                     }
                 } else {
-                    let allowed = paired.iter().any(|(node, _, may)| node == target && may.hear(pending.what()));
+                    let allowed = paired.iter().any(|(node, _, may)| node == target && pending.may(*may));
                     let Some(device) = next.devices.get_mut(target).filter(|v| allowed && v.enabled && v.reachable(&next.server)) else {
                         continue;
                     };
@@ -938,7 +1039,7 @@ impl PushStore {
                         remain.push(target.clone());
                         continue;
                     }
-                    let sent = to_phone(device, &next.server, &next.token, Some(pending.what.unwrap_or(pending.kind.into())), open, now, sender);
+                    let sent = to_phone(device, &next.server, &next.token, Some(pending), open, now, sender);
                     told.extend(device.apple.clone());
                     sent
                 };
@@ -1400,6 +1501,93 @@ mod tests {
         assert!(p.allows(EventKind::Approval, 420));
         assert!(p.allows(EventKind::Call, 0));
         assert!(!p.allows(EventKind::Finished, 600));
+    }
+    /// An iPhone, an Android phone that comes for its notices, and one with ntfy.
+    fn three_phones(silence: &Silence) -> (PushStore, [(String, u64, May); 3]) {
+        let s = store().heeding(silence.clone());
+        s.device("n", 1, true).unwrap();
+        s.apple_token("i", 1, Some(&"ab".repeat(32)), false, None).unwrap();
+        take(&s, &ask(true, &[]), 1);
+        (s, [("n".to_string(), 1, NONE), ("a".to_string(), 1, NONE), ("i".to_string(), 1, NONE)])
+    }
+    const EVERY: [What; 9] = [
+        What::Approval, What::Question, What::Mockup, What::Finished, What::Failed, What::BotReply, What::Summary, What::Short, What::Call,
+    ];
+    #[test]
+    fn done_for_today_no_phone_hears_of_anything_and_the_morning_brings_one_notice() {
+        let silence = Silence::default();
+        let (s, paired) = three_phones(&silence);
+        s.ring("before", What::Finished, "x", 5).unwrap();
+        silence.until(100);
+        s.quiet_begins();
+        for what in EVERY {
+            assert_eq!(s.tell(&format!("{what:?}"), what, "x", 10), Ok(true));
+        }
+        s.open(2, 5);
+        let sender = Fake::default();
+        assert_eq!(s.dispatch(&paired, 11, 600, &sender).unwrap().accepted, 0);
+        assert!(take(&s, &ask(true, &[]), 11).is_empty());
+        // The end of the silence, by the clock or by the owner.
+        s.quiet_ends();
+        s.note("morning", Note::Morning, 100).unwrap();
+        assert_eq!(s.dispatch(&paired, 100, 600, &sender).unwrap().accepted, 2);
+        let text = "Sprawy, które czekają na Ciebie: 2. Skończone prace: 5. Otwórz Desk.";
+        let alerts = sender.alerts.borrow().clone();
+        assert_eq!(alerts.iter().map(|a| (a.text.as_str(), a.kind, a.group)).collect::<Vec<_>>(), [(text, "approval", "desk-approval")]);
+        assert_eq!(sender.messages.borrow().len(), 1);
+        let got = take(&s, &ask(true, &[]), 101);
+        assert_eq!(got.iter().map(|n| n.text.as_str()).collect::<Vec<_>>(), [text]);
+        assert_eq!(s.tell("Approval", What::Approval, "x", 102), Ok(false), "told once, although silently");
+        s.tell("new", What::Finished, "x", 103).unwrap();
+        assert_eq!(s.dispatch(&paired, 103, 600, &sender).unwrap().accepted, 2, "from now on as always");
+    }
+    #[test]
+    fn done_for_today_an_alarm_reaches_every_phone_whatever_is_chosen() {
+        let silence = Silence::default();
+        let (s, paired) = three_phones(&silence);
+        let nothing = Preferences { events: vec![], quiet: true, quiet_start: 0, quiet_end: 0 };
+        s.settings(SettingsInput { server: s.view().server, token: None, preferences: nothing }).unwrap();
+        silence.until(100);
+        s.note("halted", Note::Halted, 10).unwrap();
+        s.open(0, 0);
+        let sender = Fake::default();
+        assert_eq!(s.dispatch(&paired, 11, 180, &sender).unwrap().accepted, 2);
+        assert_eq!(sender.alerts.borrow()[0].text, "Cała praca w Desku stanęła. Otwórz Desk i sprawdź, co czeka.");
+        let got = take(&s, &Ask { may: NONE, english: true, ..ask(true, &[]) }, 11);
+        assert_eq!((got[0].kind, got[0].text.as_str()), ("desk-alarm", "All work in Desk has stopped. Open Desk and see what waits."));
+        // One that has not arrived by the morning is old news.
+        s.quiet_ends();
+        assert!(take(&s, &ask(true, &[]), 101).is_empty());
+        s.note("morning", Note::Morning, 101).unwrap();
+        assert!(s.data.lock().unwrap().pending.is_empty(), "nothing has come, or the owner wants to hear of none of it");
+    }
+    #[test]
+    fn the_morning_says_only_what_there_is_and_keeps_the_quiet_hours_of_the_phones() {
+        let open = |waiting, finished| Open { waiting, finished };
+        assert_eq!(Note::Morning.words(false, open(0, 3)).unwrap(), "Skończone prace: 3. Otwórz Desk.");
+        assert_eq!(Note::Morning.words(true, open(1, 0)).unwrap(), "Things waiting for you: 1. Open Desk.");
+        assert_eq!(Note::Morning.words(true, open(0, 0)), None);
+        let (s, paired) = three_phones(&Silence::default());
+        let night = Preferences { events: vec![EventKind::Finished], quiet: true, quiet_start: 1320, quiet_end: 480 };
+        s.settings(SettingsInput { server: s.view().server, token: None, preferences: night }).unwrap();
+        s.open(2, 1);
+        s.note("morning", Note::Morning, 10).unwrap();
+        let sender = Fake::default();
+        assert_eq!(s.dispatch(&paired, 11, 420, &sender).unwrap().accepted, 0, "the phones are quiet until 8:00");
+        assert_eq!(s.dispatch(&paired, 12, 480, &sender).unwrap().accepted, 2);
+        assert_eq!(sender.alerts.borrow()[0].group, "desk-finished");
+    }
+    #[test]
+    fn an_alarm_survives_a_restart_and_an_unknown_note_costs_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("push.json");
+        let s = PushStore::new(path.clone());
+        take(&s, &ask(true, &[]), 1);
+        s.note("battery", Note::Battery, 2).unwrap();
+        assert_eq!(take(&PushStore::new(path.clone()), &ask(true, &[]), 3)[0].kind, "desk-alarm");
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, text.replace(r#""note":"battery""#, r#""note":"fromTheFuture""#)).unwrap();
+        assert_eq!(take(&PushStore::new(path), &ask(true, &[]), 3)[0].text, EventKind::Approval.message());
     }
     #[test]
     fn retry_dedup_and_generic_payload() {

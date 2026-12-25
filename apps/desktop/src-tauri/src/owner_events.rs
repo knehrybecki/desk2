@@ -4,11 +4,11 @@
 //! to the system notifications of this computer (`mac_notices.rs`).
 
 use crate::hooks::{Asks, SessionState, State as Hook};
-use crate::remote_delivery::EventKind;
+use crate::remote_delivery::{EventKind, Note, Open};
 use crate::inbox::{self, Entry, Via};
 use crate::layout::Place;
 use crate::mac_notices::{Banner, Press};
-use crate::{App, lock, mac_notices, remote, tiles};
+use crate::{App, evening, lock, mac_notices, remote, tiles};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -269,7 +269,8 @@ fn spread<R: Runtime>(app: &AppHandle<R>, mut entry: Entry, to: Everywhere) -> b
     let (id, at) = (entry.id.clone(), entry.at);
     // Before the phones: they say how many things wait.
     inbox::add(app, entry.clone(), to.looks);
-    if !to.desk {
+    // After "Done for today" no pile of cards waits either: the list on Start has it all.
+    if !to.desk || evening::is_silent(app) {
         inbox::card_down(app, &id);
     }
     if phone && let Some(r) = app.try_state::<remote::RemoteState>() {
@@ -394,7 +395,28 @@ pub fn show<R: Runtime>(app: &AppHandle<R>, chat: &str, title: &str, body: &str)
     banner(app, Banner { chat: chat.into(), title: title.into(), body: body.into(), hidden: "Desk".into(), ..Banner::default() });
 }
 
+/// A word of "Done for today" itself, to the phones and to this computer. It says nothing of any session, so also
+/// while Desk is locked.
+pub fn say<R: Runtime>(app: &AppHandle<R>, note: Note, id: &str) {
+    let here = at_window(app);
+    if let Some(r) = app.try_state::<remote::RemoteState>()
+        && (note.is_alarm() || phone_rings(here, false, inbox::layout_now(app).notices.phone_while_here))
+        && let Err(e) = r.push().note(id, note, remote::now())
+    {
+        eprintln!("evening: {e}");
+    }
+    let (waiting, finished) = inbox::unseen(app, Place::Mac);
+    let open = Open { waiting, finished };
+    // In the window Start shows the same counts.
+    if (note.is_alarm() || !here) && let Some(body) = note.words(crate::i18n::english(), open) {
+        mac_notices::show(app, Banner { chat: "evening:".into(), title: "Desk".into(), body: body.clone(), hidden: body, ..Banner::default() });
+    }
+}
+
 fn banner<R: Runtime>(app: &AppHandle<R>, new: Banner) {
+    if evening::is_silent(app) {
+        return;
+    }
     // The owner may be at the window and still not see this conversation.
     if at_window(app) && seen(|s| s.chats.contains(&new.chat)) {
         return;

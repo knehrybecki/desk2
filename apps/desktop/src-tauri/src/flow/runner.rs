@@ -433,6 +433,11 @@ impl Flows {
         }
     }
 
+    /// Does a workflow go on by itself now?
+    pub fn works(&self) -> bool {
+        lock(&self.slots).iter().any(|s| s.run.works())
+    }
+
     /// Is there work that sleep would break off, or a start it would miss?
     pub fn needs_mac(&self) -> bool {
         let work = lock(&self.slots).iter().any(|s| s.run.works() || !s.run.pending.is_empty());

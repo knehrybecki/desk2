@@ -92,7 +92,7 @@ pub fn on_request(name: &str, reason: &str, message: &str) -> String {
 
 /// Rings immediately on demand (e.g. when the owner asks the bot to call them).
 /// Unlike scheduled `call`, this does not silently drop during quiet hours and reports immediately
-/// if Desk is locked, another call is active, or an explicit phone target is not paired.
+/// if the owner is done for today, Desk is locked, another call is active, or an explicit phone target is not paired.
 pub fn call_now<R: Runtime>(
     app: &AppHandle<R>,
     caller: Caller,
@@ -101,6 +101,9 @@ pub fn call_now<R: Runtime>(
 ) -> Result<(String, Destination), String> {
     if app.try_state::<crate::lock::Lock>().is_some_and(|l| l.is_locked()) {
         return Err("Desk jest zablokowany.".into());
+    }
+    if crate::evening::is_silent(app) {
+        return Err(tr!("Trwa cisza do rana i nikt teraz nie dzwoni. Zostaw wynik w rozmowie.", "It is silent until the morning and nobody calls now. Leave the result in the conversation.").into());
     }
     let (busy, configured) = app
         .try_state::<Calls>()
@@ -143,7 +146,7 @@ pub fn call<R: Runtime>(app: AppHandle<R>, caller: Caller, greeting: String) {
             let (quiet, busy, destination) = {
                 let e = calls.store.engine.lock().unwrap();
                 let busy = e.history.iter().any(|r| r.status == "ringing" || r.status == "answered");
-                (e.rules.quiet_at(minute()), busy, e.rules.destination)
+                (e.is_quiet(remote::now(), minute()), busy, e.rules.destination)
             };
             if quiet {
                 return;
@@ -348,6 +351,12 @@ mod tests {
         assert!(call_now(app.handle(), caller.clone(), "Siema".into(), Some(Destination::Mac)).is_err());
         app.state::<crate::lock::Lock>().set_locked_for_test(false);
         assert!(call_now(app.handle(), caller.clone(), "Siema".into(), Some(Destination::Phone)).is_err(), "unpaired phone refused");
+        let tmp = tempfile::tempdir().unwrap();
+        app.manage(crate::evening::Evening::new(tmp.path()));
+        crate::evening::silence(app.handle()).until(remote::now() + 60);
+        assert!(call_now(app.handle(), caller.clone(), "Siema".into(), Some(Destination::Mac)).is_err(), "done for today");
+        assert!(line().ringing.is_empty());
+        crate::evening::silence(app.handle()).until(0);
         let (id, dest) = call_now(app.handle(), caller.clone(), "Siema".into(), Some(Destination::Mac)).unwrap();
         assert_eq!(dest, Destination::Mac);
         assert!(call_now(app.handle(), caller, "Siema".into(), Some(Destination::Mac)).is_err(), "line busy");

@@ -15,6 +15,7 @@
 //! Only paired devices (by their authenticated node id) may call anything but
 //! `pair`. Nothing is exposed until the user starts remote access.
 
+use crate::evening::Silence;
 use base64::Engine;
 use iroh::endpoint::Connection;
 use iroh::protocol::{AcceptError, ProtocolHandler, Router};
@@ -769,6 +770,10 @@ pub trait Bridge: Send + Sync {
     fn idle(&self) -> bool {
         false
     }
+    /// "Done for today" of this Desk, asked for once.
+    fn silence(&self) -> Silence {
+        Silence::default()
+    }
 }
 
 // ----------------------------------------------------------- device store ----
@@ -1152,6 +1157,8 @@ pub struct Core {
     stopped: AtomicBool,
     /// When a phone that came for its notices last found something going on here.
     busy: AtomicU64,
+    /// "Done for today".
+    silence: Silence,
 }
 
 impl Core {
@@ -1164,7 +1171,8 @@ impl Core {
         let bot_replies = load_bot_replies(&replies_path, store.list(), now());
         let push_path = if store.path.as_os_str().is_empty() { PathBuf::new() } else { store.path.with_file_name("remote-push.json") };
         Arc::new(Self {
-            push: crate::remote_delivery::PushStore::new(push_path),
+            push: crate::remote_delivery::PushStore::new(push_path).heeding(bridge.silence()),
+            silence: bridge.silence(),
             store: Mutex::new(store),
             tokens: Mutex::new(PairingTokens::default()),
             bridge,
@@ -1567,9 +1575,10 @@ impl Core {
                     queue.drain(..=i);
                 }
                 queue.retain(|r| now.saturating_sub(r.ts) < BOT_REPLY_TTL_SECS);
-                let out = queue.clone();
+                // The phone tells of each one that it gets, so during "Done for today" they wait here.
+                let out = if self.silence.is_on(now) { vec![] } else { queue.clone() };
                 if queue.len() != before_len {
-                    if out.is_empty() {
+                    if queue.is_empty() {
                         queues.remove(peer);
                     }
                     if let Err(e) = save_bot_replies(&self.replies_path, &queues) {
@@ -2356,6 +2365,11 @@ impl RemoteState {
 
     pub fn push(&self) -> &crate::remote_delivery::PushStore { &self.core.push }
 
+    /// Is there a phone that is told of things?
+    pub fn phones_hear(&self) -> bool {
+        self.wanted() && self.core.push.view().devices.values().any(|on| *on)
+    }
+
     pub fn set_push_device(&self, node_id: &str, enabled: bool) -> Result<(), String> {
         let store = self.core.store.lock().unwrap();
         let d = store.list().iter().find(|d| d.node_id == node_id).ok_or("Urządzenie nie jest sparowane.")?;
@@ -2437,9 +2451,13 @@ mod tests {
         /// What `call_say` answers instead of echoing, once set.
         say_error: Mutex<Option<String>>,
         idle: AtomicBool,
+        silence: Silence,
     }
 
     impl Bridge for Fake {
+        fn silence(&self) -> Silence {
+            self.silence.clone()
+        }
         fn idle(&self) -> bool {
             self.idle.load(Ordering::SeqCst)
         }
@@ -3548,6 +3566,20 @@ mod tests {
         assert_eq!(core.handle("phone", poll(), 110), empty);
         assert_eq!(core.handle("other", poll(), 111), expected);
         assert_eq!(core.handle("other", poll(), 86503), empty);
+    }
+
+    #[test]
+    fn done_for_today_the_replies_of_bots_wait_for_the_phone() {
+        let dir = tempfile::tempdir().unwrap();
+        let (core, fake) = core_in(dir.path());
+        paired_phone(&core, false);
+        let reply = |id: &str| BotReply { id: id.into(), name: "Desk".into(), summary: "ok".into(), failed: false, ts: 102 };
+        core.queue_bot_reply(reply("1"));
+        core.queue_bot_reply(reply("2"));
+        fake.silence.until(200);
+        let poll = |ack: Option<&str>, now| core.handle("phone", Request::BotReplies { ack: ack.map(Into::into) }, now);
+        assert_eq!(poll(Some("1"), 150), Response::BotReplies { replies: vec![] }, "what the phone has is still taken off");
+        assert_eq!(poll(None, 200), Response::BotReplies { replies: vec![reply("2")] });
     }
 
     #[test]

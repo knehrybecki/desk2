@@ -118,6 +118,7 @@ mod owner;
 pub mod owner_events;
 pub mod inbox;
 mod mac_notices;
+pub mod evening;
 pub mod workflow;
 
 use std::path::{Path, PathBuf};
@@ -597,12 +598,11 @@ impl remote::Bridge for AppBridge {
 
     /// Only `Working` counts: a question left without an answer has been told, and may stand all night.
     fn idle(&self) -> bool {
-        let bots = &self.app.state::<automations::AppAutomations>().0;
-        inbox::left_for(OWNER_LEFT_SECS)
-            && !self.app.state::<App>().states().iter().any(|s| s.state == hooks::State::Working)
-            && self.app.state::<chat::Chats>().running().is_empty()
-            && !self.app.state::<AppCoffee>().0.held()
-            && !bots.list().iter().any(|b| bots.runs(&b.id).iter().any(|r| r.status == automations::RunStatus::Running))
+        inbox::left_for(OWNER_LEFT_SECS) && !self.app.state::<AppCoffee>().0.held() && !somebody_works(&self.app)
+    }
+
+    fn silence(&self) -> evening::Silence {
+        evening::silence(&self.app)
     }
 
     fn decline_pending_call(&self, id: &str) -> bool {
@@ -613,6 +613,23 @@ impl remote::Bridge for AppBridge {
         }
         taken
     }
+}
+
+/// Does an agent, a bot or a workflow of this computer work now? A session whose terminal is gone does not, whatever
+/// it said last.
+pub(crate) fn somebody_works(app: &AppHandle) -> bool {
+    let (desk, chats) = (app.state::<App>(), app.state::<chat::Chats>());
+    let working: Vec<String> = desk.states().into_iter().filter(|s| s.state == hooks::State::Working).map(|s| s.slug).collect();
+    if !chats.running().is_empty() || (!working.is_empty() && desk.tiles(&chats).iter().any(|t| working.contains(&t.info.slug))) {
+        return true;
+    }
+    app.try_state::<flow::host::AppFlows>().is_some_and(|f| f.0.works())
+        || app.try_state::<automations::AppAutomations>().is_some_and(|a| a.0.list().iter().any(|b| a.0.runs(&b.id).iter().any(|r| r.status == automations::RunStatus::Running)))
+}
+
+/// Does a session in the cloud work now?
+pub(crate) fn cloud_works(app: &AppHandle) -> bool {
+    app.try_state::<AppCloud>().is_some_and(|c| c.0.runs().iter().any(|r| r.state.is_active()))
 }
 
 /// The desk answered, declined or ignored a ring: the phone must stop ringing too.
@@ -3904,6 +3921,8 @@ pub fn run() {
                 }
             }
             app.manage(AppCoffee(coffee::Coffee::new(&support)));
+            // Before the phones and the calls: they ask it.
+            app.manage(evening::Evening::new(&support));
             let cloud = Arc::new(cloud::Runtime::load(support.clone()));
             cloud.register_provider(Arc::new(cloud::claude::ClaudeCloud::new(support.clone(), env::home())));
             app.manage(AppCloud(cloud));
@@ -4046,6 +4065,8 @@ pub fn run() {
             app.manage(mcp::AppMcp(mcp_engine));
             // After the sessions and the tools they get.
             flow::host::setup(app.handle(), &support);
+            // Asks all of them whether anybody works.
+            evening::watch(app.handle());
             artifacts::host::setup(app.handle(), &support);
             let mut disabled_guardian = saved.guardian.clone();
             disabled_guardian.enabled = false;
@@ -4086,6 +4107,9 @@ pub fn run() {
             onboarding_import_legacy,
             full_disk_access,
             phone_window::phone_answer,
+            evening::evening_view,
+            evening::evening_start,
+            evening::evening_end,
             owner_events::owner_event,
             owner_events::owner_looks,
             owner_events::owner_settled,

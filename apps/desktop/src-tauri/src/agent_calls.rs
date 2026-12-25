@@ -1,4 +1,5 @@
 //! Opt-in calls from live sessions. A ring never authorizes or approves an action.
+use crate::evening::Silence;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -213,8 +214,14 @@ pub struct Engine {
     pub rules: Rules,
     pub history: Vec<Ring>,
     seen: BTreeMap<String, Seen>,
+    /// "Done for today" (`evening.rs`), beside the quiet hours of the rules.
+    pub silence: Silence,
 }
 impl Engine {
+    /// Nobody may ring now.
+    pub fn is_quiet(&self, now: u64, minute: u16) -> bool {
+        self.silence.is_on(now) || self.rules.quiet_at(minute)
+    }
     pub fn observe(
         &mut self,
         session: &Session,
@@ -284,7 +291,7 @@ impl Engine {
         };
         // A test and a job are what the person asked for, whatever agents may call by themselves.
         let asked_for = matches!(reason, Reason::Test | Reason::Done);
-        if self.rules.quiet_at(minute)
+        if self.is_quiet(now, minute)
             || (!asked_for && !self.rules.agents.contains(&session.agent))
         {
             return None;
@@ -339,6 +346,14 @@ impl Engine {
                 r.target = None;
                 r.reminder = false;
             }
+        }
+        if self.silence.is_on(now) {
+            // "Later" meant this evening, not the first minute of the morning.
+            for r in self.history.iter_mut().filter(|r| r.status == "later" && r.later_at.is_some_and(|t| t <= now)) {
+                r.status = "missed".into();
+                (r.later_at, r.target) = (None, None);
+            }
+            return vec![];
         }
         if self.rules.quiet_at(minute)
             || self
@@ -416,6 +431,7 @@ impl Store {
                 rules,
                 history,
                 seen: s.seen,
+                silence: Silence::default(),
             }),
             path,
         }
@@ -728,6 +744,27 @@ mod tests {
             .is_none()
         );
         assert!(e.observe(&session(), Event::Test, 201, 600).is_some());
+    }
+    #[test]
+    fn done_for_today_no_agent_calls_and_none_makes_up_for_it_in_the_morning() {
+        let mut e = engine();
+        let ring = e.observe(&session(), Event::Test, 100, 600).unwrap();
+        e.finish(&ring.id, "later", 110);
+        e.silence.until(1000);
+        assert!(!e.rules.quiet_at(600) && e.is_quiet(999, 600) && !e.is_quiet(1000, 600));
+        for event in [
+            Event::Test,
+            Event::Done { words: "x".into() },
+            Event::Approval { since: 10 },
+            Event::Deployment { id: "d1".into(), ok: true },
+            Event::Limit { used: 95.0, reset: 9000 },
+        ] {
+            assert!(e.observe(&session(), event, 500, 600).is_none());
+        }
+        assert!(e.tick(410, 600).is_empty(), "nor one that was put off");
+        assert!(e.tick(1000, 600).is_empty());
+        assert!(e.observe(&session(), Event::Approval { since: 10 }, 1001, 600).is_none(), "the same request");
+        assert!(e.observe(&session(), Event::Approval { since: 1100 }, 1300, 600).is_some(), "a new one");
     }
     #[test]
     fn later_missed_and_persistence() {

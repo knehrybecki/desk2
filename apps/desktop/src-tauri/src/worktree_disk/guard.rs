@@ -267,6 +267,7 @@ fn report(app: &AppHandle, k: &Known, list: &[Paused], lost: bool) {
     }
     if lost {
         let n = list.len();
+        crate::evening::stopped(app);
         notify(app, "disk:", &tr!(format!("Dysk „{}” jest odłączony", k.name), format!("The disk \"{}\" is not plugged in", k.name)),
             &tr!(format!("Wstrzymane sesje: {n}. Ruszą same, gdy go podłączysz."), format!("Paused sessions: {n}. They go on by themselves once you plug it in.")));
     }
