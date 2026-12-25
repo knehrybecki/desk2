@@ -15,6 +15,8 @@ pub struct Place {
     pub home: PathBuf,
     /// Repository owners as `host/owner` that Desk noted from the projects of the person, before an agent could change them.
     pub owners: Vec<String>,
+    /// The hosts of the repository of this project, by the same notes.
+    pub hosts: Vec<String>,
     /// The files of the brake itself: no agent writes there.
     pub guarded: Vec<PathBuf>,
     /// Folders for temporary files.
@@ -69,6 +71,22 @@ pub enum Folder {
 
 /// Folders that a build or an installation makes again.
 const MADE: [&str; 13] = ["node_modules", "target", "dist", "build", ".cache", "Caches", "DerivedData", "__pycache__", ".venv", "venv", ".next", ".turbo", ".pnpm-store"];
+
+/// Whether a pattern of the shell matches this name.
+fn glob(pattern: &str, name: &str) -> bool {
+    let mut chars = pattern.chars();
+    let Some(first) = chars.next() else { return name.is_empty() };
+    let rest = chars.as_str();
+    let next = name.chars().next();
+    let after = &name[next.map_or(0, char::len_utf8)..];
+    match first {
+        '*' => glob(rest, name) || (next.is_some() && glob(pattern, after)),
+        '?' => next.is_some() && glob(rest, after),
+        // Which characters stand in the brackets is not looked at: it may match.
+        '[' => next.is_some() && rest.char_indices().skip(1).find(|(_, c)| *c == ']').is_none_or(|(end, _)| glob(&rest[end + 1..], after)),
+        c => next == Some(c) && glob(rest, after),
+    }
+}
 
 /// `path` without `.` and `..`, without asking the disk.
 pub fn plain(path: &Path) -> PathBuf {
@@ -144,9 +162,14 @@ impl Place {
         }
         // Up to the first part with a pattern: what it matches lies in that folder.
         let mut all = false;
+        // Behind a pattern `..` leads anywhere: `src/*/../..`.
+        if word.find(['*', '?', '[']).is_some_and(|at| word[at..].contains("..")) {
+            return Folder::Unknown;
+        }
         let word = match word.split_inclusive('/').scan(0, |end, part| { *end += part.len(); Some((*end - part.len(), part)) }).find(|(_, part)| part.contains(['*', '?', '['])) {
             Some((at, part)) => {
-                all = part.trim_end_matches('/') == "*";
+                let part = part.trim_end_matches('/');
+                all = part.chars().all(|c| matches!(c, '*' | '?')) || (part.starts_with('.') && glob(part, ".git"));
                 format!("{}x", &word[..at])
             }
             None => word.to_string(),
@@ -189,9 +212,15 @@ impl Place {
         self.guarded.iter().any(|dir| path.starts_with(real(dir)))
     }
 
-    /// A host of this computer, of its network, or one the person's repositories are on.
+    /// Whether this is a folder above the files of the brake.
+    pub fn holds_guarded(&self, path: &Path) -> bool {
+        let path = real(path);
+        self.guarded.iter().any(|dir| real(dir).starts_with(&path))
+    }
+
+    /// A host of this computer, of its network, or the one the repository of the project is on.
     pub fn own_host(&self, host: &str) -> bool {
-        local(host) || self.owners.iter().any(|o| o.split('/').next() == Some(host))
+        local(host) || self.hosts.iter().any(|h| h == host)
     }
 
     /// Whether Desk noted the owner of this repository address; addresses on this computer and its network need no note.
@@ -212,6 +241,10 @@ pub fn temporary() -> Vec<PathBuf> {
 
 /// This computer or a network only it and its neighbours reach.
 pub fn local(host: &str) -> bool {
+    // Nobody knows what the shell will put there, so it is not known to be near.
+    if host.contains(UNKNOWN) {
+        return false;
+    }
     let host = host.trim_matches(['[', ']']).trim_end_matches('.').to_ascii_lowercase();
     match host.parse::<IpAddr>() {
         Ok(IpAddr::V4(ip)) => {
@@ -235,6 +268,11 @@ pub fn host(address: &str) -> Option<String> {
     let full = if address.contains("://") { address.to_string() } else { format!("http://{address}") };
     // `http`, whatever stood there: only then odd ways to write a number are read as the address they are.
     let full = full.split_once("://").map(|(_, rest)| format!("http://{rest}"))?;
+    // Programs do not agree which host `a.com\@b.com` means.
+    let authority = full["http://".len()..].split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.contains(|c: char| c == '\\' || c.is_whitespace() || c.is_control()) {
+        return None;
+    }
     Some(url::Url::parse(&full).ok()?.host_str()?.to_ascii_lowercase())
 }
 
@@ -401,7 +439,7 @@ mod tests {
         std::fs::write(root.join(".git/worktrees/one/commondir"), "../..\n").unwrap();
         std::fs::write(tree.join(".git"), format!("gitdir: {}/.git/worktrees/one\n", root.display())).unwrap();
         let home_scratch = home.join("scratch");
-        let place = Place { cwd: root.clone(), root, home, owners: vec!["github.com/me".into()], guarded: vec![], temporary: vec![home_scratch], trash: Some(Trash::Mac) };
+        let place = Place { cwd: root.clone(), root, home, owners: vec!["github.com/me".into()], hosts: vec!["github.com".into()], guarded: vec![], temporary: vec![home_scratch], trash: Some(Trash::Mac) };
         (dir, place)
     }
 
@@ -409,13 +447,13 @@ mod tests {
     fn what_belongs_to_the_project() {
         let (_dir, place) = place();
         let of = |word: &str| place.folder(word, Some(&place.cwd));
-        for word in ["src", "./src/a*", "../app/src", "~/scratch/x", "~/scratch/x/*", "~/else/app-worktrees/one/a", "~/else/app-worktrees/gone", "~/other/node_modules", "~/Library/Caches/x", "src/\0", "\0/node_modules"] {
+        for word in ["src", "./src/a*", "*.log", ".env*", "src/*", "../app/src", "~/scratch/x", "~/scratch/x/*", "~/else/app-worktrees/one/a", "~/else/app-worktrees/gone", "~/other/node_modules", "~/Library/Caches/x", "src/\0", "\0/node_modules"] {
             assert_eq!(of(word), Folder::Own, "{word}");
         }
-        for word in ["~", "/", ".", "..", "~/work", "../app", "*", ".git", "~/Documents/photos", "~/Documents/*", "src/../../../Documents", "~/Documents/\0", "/etc/hosts", "~/scratch"] {
+        for word in ["~", "/", ".", "..", "~/work", "../app", "*", ".git", ".*", ".g*", ".[!.]*", "?*", "~/Documents/photos", "~/Documents/*", "src/../../../Documents", "~/Documents/\0", "/etc/hosts", "~/scratch"] {
             assert_eq!(of(word), Folder::Foreign, "{word}");
         }
-        for word in ["\0", "\0/x", "src/\0/../..", "/\0"] {
+        for word in ["\0", "\0/x", "src/\0/../..", "/\0", "src/*/../../..", "?/.."] {
             assert_eq!(of(word), Folder::Unknown, "{word}");
         }
         assert_eq!(of("~/.Trash/x"), Folder::Trash);
@@ -458,6 +496,7 @@ mod tests {
         assert_eq!(host("https://a.com/\0").as_deref(), Some("a.com"));
         assert_eq!(host("https://a.com\0/x"), None);
         assert_eq!(host("\0/x"), None);
+        assert_eq!(host("http://evil.example\\@127.0.0.1/x"), None);
     }
 
     #[test]

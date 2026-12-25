@@ -163,10 +163,18 @@ fn tile_of(session: &ActiveSession) -> Option<String> {
 
 /// The id of the conversation in the lists of the phone.
 fn conversation_of(session: &ActiveSession) -> String {
-    tile_of(session).unwrap_or_else(|| {
-        let id = session.chat.as_ref().map_or("", |chat| chat.id.as_str());
-        if ["bot:", "team:", "dot:", "voice-live-"].iter().any(|kind| id.starts_with(kind)) { id.into() } else { format!("talk:{id}") }
-    })
+    tile_of(session).unwrap_or_else(|| conversation_key(session.chat.as_ref().map_or("", |chat| chat.id.as_str())))
+}
+
+/// The same for the id of a chat. A tile goes by its slug.
+pub(crate) fn conversation_key(id: &str) -> String {
+    if let Some(slug) = ["seschat:", "tile:"].iter().find_map(|kind| id.strip_prefix(kind)) {
+        slug.into()
+    } else if ["bot:", "team:", "dot:", "voice-live-"].iter().any(|kind| id.starts_with(kind)) {
+        id.into()
+    } else {
+        format!("talk:{id}")
+    }
 }
 
 thread_local! {

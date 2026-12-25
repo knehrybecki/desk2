@@ -1228,6 +1228,7 @@ fn cli_attempt(req: &RunRequest, remaining: Option<u64>, progress: &dyn Fn(u64),
             cmd.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).current_dir(&folder);
             cmd.envs(account.iter().map(|(key, value)| (key, value)));
             if s.agent == "agy" { cmd.env("AGY_CLI_DISABLE_AUTO_UPDATE", "true"); }
+            if of_bot { cmd.env(crate::brake::hook::CHAT_ENV, format!("bot:{}", req.bot.id)); }
             Ok(cmd)
         };
         let clean = |text: &str| match computer {

@@ -18,6 +18,7 @@ pub(crate) mod short;
 #[cfg(all(test, unix))]
 mod fake_tests;
 
+use crate::brake::hook::{self, Mode};
 use parse::Turn;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -1009,6 +1010,8 @@ struct DeskMcpLaunch {
 }
 
 struct Chat {
+    /// Its place in the list of the owner; empty when nobody can open it.
+    key: String,
     config: Config,
     desk_mcp: Option<DeskMcpLaunch>,
     emit: Box<dyn Fn(ChatEvent) + Send>,
@@ -1051,6 +1054,14 @@ fn settled(mut events: Vec<ChatEvent>, interrupting: bool) -> Vec<ChatEvent> {
         }
     }
     events
+}
+
+/// For the list of the owner (brake/desk.rs).
+fn left_undone(key: &str, turn: &Turn, config: &Config, hits: Vec<crate::brake::Hit>) {
+    if !hits.is_empty() {
+        let stopped = hook::Stopped { hits, chat: key.into(), conversation: turn.session_id.clone().unwrap_or_default(), cwd: config.cwd.display().to_string() };
+        hook::note(&crate::env::runtime_dir(&crate::env::support_dir()), &stopped);
+    }
 }
 
 impl Chat {
@@ -1188,7 +1199,9 @@ impl Chat {
             rpc.receive(line, &self.config, &process.images, turn, &mut events)?
         } else {
             (*turn, events) = parse::line(self.config.agent, std::mem::take(turn), line);
-            if let Some(refusal) = turn.brake(&mut events, &self.config.cwd) {
+            let nobody = if self.headless { Some(Mode::Alone) } else { crate::brake::desk::is_quiet().then_some(Mode::Chat) };
+            if let Some((refusal, undone)) = turn.brake(&mut events, &self.config.cwd, nobody) {
+                left_undone(&self.key, turn, &self.config, undone);
                 Some(refusal)
             } else if self.config.permission == Permission::Yolo {
                 turn.allow_yolo(&mut events)
@@ -1638,6 +1651,7 @@ impl Chats {
         {
             return Err("Invalid session id".into());
         }
+        let key = crate::mcp::conversation_key(&id);
         let mut chats = self.0.lock().unwrap();
         if chats.contains_key(&id) {
             return Err("Chat already open".into());
@@ -1645,6 +1659,7 @@ impl Chats {
         chats.insert(
             id,
             Arc::new(Mutex::new(Chat {
+                key,
                 config,
                 desk_mcp,
                 emit: Box::new(emit),
@@ -1711,7 +1726,9 @@ impl Chats {
         emit: impl Fn(ChatEvent) + Send + 'static,
     ) -> Result<(), String> {
         self.start(id.clone(), config, None, emit)?;
-        self.get(&id)?.lock().unwrap().headless = true;
+        let shared = self.get(&id)?;
+        let mut chat = shared.lock().unwrap();
+        (chat.headless, chat.key) = (true, String::new());
         Ok(())
     }
 
@@ -1736,6 +1753,28 @@ impl Chats {
 
     pub(crate) fn answer(&self, id: &str, request: &str, allow: bool) -> Result<(), String> {
         Chat::answer(&self.get(id)?, request, allow, false)
+    }
+
+    /// The owner is done for today: what still waits with the safety brake is refused, and the agents go on.
+    pub(crate) fn refuse_braked(&self) {
+        let chats: Vec<Shared> = self.0.lock().unwrap().values().cloned().collect();
+        for shared in chats {
+            let (input, generation, lines) = {
+                let mut chat = shared.lock().unwrap();
+                let Chat { key, config, turn: Some(turn), emit, process: Some(process), interrupting: false, .. } = &mut *chat else { continue };
+                let Some(input) = process.input.clone() else { continue };
+                let mut lines = Vec::new();
+                for (id, line, undone) in turn.refuse_braked() {
+                    left_undone(key, turn, config, undone);
+                    emit(ChatEvent::PermissionCancelled { id });
+                    lines.push(line);
+                }
+                (input, chat.generation, lines)
+            };
+            if !lines.is_empty() {
+                let _ = write_line(&shared, input, generation, lines.join("\n"), false);
+            }
+        }
     }
 
     pub(crate) fn interrupt(&self, id: &str) -> Result<(), String> {

@@ -13,7 +13,7 @@ const SUB_BASE: u32 = 0xE000;
 /// Stands in an expanded word for the part that nobody can know from the text.
 pub const UNKNOWN: char = '\u{0}';
 /// One word can become many (`for d in a b c`); more than this says nothing new.
-const MOST: usize = 48;
+const MOST: usize = 4096;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Dialect {
@@ -446,6 +446,11 @@ impl Vars {
         self.0.insert(name.to_string(), values);
     }
 
+    /// The value, when there is just one.
+    pub fn one(&self, name: &str) -> Option<&str> {
+        self.0.get(name).filter(|v| v.len() == 1).map(|v| v[0].as_str())
+    }
+
     /// Every value `word` can have; the parts nobody knows are `UNKNOWN`. `sub` tells what a substitution prints.
     pub fn expand(&self, word: &str, sub: &dyn Fn(usize) -> Option<String>) -> Vec<String> {
         let chars: Vec<char> = word.chars().collect();
@@ -469,7 +474,11 @@ impl Vars {
                     text.push_str(one);
                 }
             } else {
+                let all = done.len() * values.len();
                 done = done.iter().flat_map(|text| values.iter().map(move |v| format!("{text}{v}"))).take(MOST).collect();
+                if all > MOST {
+                    done.push(UNKNOWN.into());
+                }
             }
         }
         done

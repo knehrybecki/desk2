@@ -785,13 +785,15 @@ pub fn install(support_dir: &Path) -> std::io::Result<HookFiles> {
     let settings = runtime.join("claude-hooks.json");
     let exe = crate::agent_browser::desk_exe().ok_or(std::io::ErrorKind::NotFound)?;
     let brake = |mode| crate::brake::hook::entry(&exe, &runtime, mode);
-    let only = |entries: serde_json::Value| serde_json::json!({ "hooks": { "PreToolUse": entries } }).to_string();
+    // Settings of a project could switch all hooks off; what is given on the command line wins over them.
+    let only = |entries: serde_json::Value| serde_json::json!({ "disableAllHooks": false, "hooks": { "PreToolUse": entries } }).to_string();
     use crate::brake::hook::Mode;
     std::fs::write(alone_settings(support_dir), only(serde_json::json!([brake(Mode::Alone)])))?;
     if cfg!(windows) {
         // No sh: hooks run desk.exe itself (exec form, no shell involved).
         let mut all = settings_json_exe(&exe, git_bash());
         all["hooks"]["PreToolUse"] = serde_json::json!([brake(Mode::Terminal)]);
+        all["disableAllHooks"] = false.into();
         std::fs::write(&settings, all.to_string())?;
         std::fs::write(queue_settings(support_dir), only(serde_json::json!([brake(Mode::Chat)])))?;
         return Ok(HookFiles {
@@ -821,6 +823,7 @@ pub fn install(support_dir: &Path) -> std::io::Result<HookFiles> {
         entries
     };
     all["hooks"]["PreToolUse"] = with_queue(Mode::Terminal);
+    all["disableAllHooks"] = false.into();
     std::fs::write(&settings, all.to_string())?;
     std::fs::write(queue_settings(support_dir), only(with_queue(Mode::Chat)))?;
     Ok(HookFiles {

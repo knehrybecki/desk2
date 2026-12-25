@@ -3,6 +3,8 @@
 
 use super::short::{self, clip};
 use super::{Agent, ChatEvent, CompactionState, changes};
+use crate::brake::hook::{self, Mode};
+use crate::brake::{Hit, Stop};
 use ChatEvent::*;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -138,8 +140,8 @@ pub(super) struct Request {
     input: Value,
     tool: String,
     suggestions: Vec<Value>,
-    /// Stopped by the safety brake: only the person lets it go on, and only this once.
-    braked: bool,
+    /// What the safety brake stopped in it: only the person lets it go on, and only this once.
+    braked: Vec<Hit>,
 }
 
 fn is_question_tool(tool: &str) -> bool {
@@ -161,31 +163,51 @@ impl Turn {
     }
 
     /// The safety brake looks at every question once more here: hooks can be switched off in the settings of Claude.
-    /// Gives the refusal for what an agent has to do another way.
-    pub fn brake(&mut self, events: &mut Vec<ChatEvent>, folder: &std::path::Path) -> Option<String> {
+    /// `nobody`: why no person can answer now. Gives the refusal for what an agent has to do another way or leave undone,
+    /// and what stays undone.
+    pub fn brake(&mut self, events: &mut Vec<ChatEvent>, folder: &std::path::Path, nobody: Option<Mode>) -> Option<(String, Vec<Hit>)> {
         for at in 0..events.len() {
             let PermissionRequest { id, tool, summary, always_rule, brake, .. } = &mut events[at] else { continue };
-            if !brake.is_empty() || is_question_tool(tool) {
+            if is_question_tool(tool) {
                 continue;
             }
-            let place = crate::brake::hook::place(&crate::env::runtime_dir(&crate::env::support_dir()), folder, folder);
-            match crate::brake::check(tool, &serde_json::from_str(summary).unwrap_or_default(), &place) {
-                None => {}
-                Some(crate::brake::Stop::Ask(hits)) => {
-                    *brake = hits;
-                    *always_rule = None;
+            let stop = if brake.is_empty() {
+                let place = hook::place(&crate::env::runtime_dir(&crate::env::support_dir()), folder, folder);
+                crate::brake::check(tool, &serde_json::from_str(summary).unwrap_or_default(), &place)
+            } else {
+                Some(Stop::Ask(std::mem::take(brake)))
+            };
+            let (why, hits) = match (stop, nobody) {
+                (None, _) => continue,
+                (Some(Stop::Refuse(why)), _) => (why, Vec::new()),
+                (Some(Stop::Ask(hits)), Some(mode)) => (hook::refused(&hits, mode, true), hits),
+                (Some(Stop::Ask(hits)), None) => {
                     if let Some(request) = self.pending.get_mut(id) {
-                        request.braked = true;
+                        request.braked = hits.clone();
                     }
+                    (*brake, *always_rule) = (hits, None);
+                    continue;
                 }
-                Some(crate::brake::Stop::Refuse(why)) => {
-                    let refusal = self.pending.remove(id)?.refused(id, &why);
-                    events.remove(at);
-                    return Some(refusal);
-                }
-            }
+            };
+            let refusal = self.pending.remove(id)?.refused(id, &why);
+            events.remove(at);
+            return Some((refusal, hits));
         }
         None
+    }
+
+    /// Refuses what still waits with the safety brake: the requests, the lines for the agent, and what stays undone.
+    pub fn refuse_braked(&mut self) -> Vec<(String, String, Vec<Hit>)> {
+        let waiting: Vec<String> = self.pending.iter().filter(|(_, r)| !r.braked.is_empty()).map(|(id, _)| id.clone()).collect();
+        waiting
+            .into_iter()
+            .filter_map(|id| {
+                let mut request = self.pending.remove(&id)?;
+                let hits = std::mem::take(&mut request.braked);
+                let line = request.refused(&id, &hook::refused(&hits, Mode::Chat, true));
+                Some((id, line, hits))
+            })
+            .collect()
     }
 
     /// In YOLO mode, any Claude tool permission prompt is approved without interrupting, except questions to the person and
@@ -254,7 +276,7 @@ impl Request {
         } else {
             json!({"behavior":"deny", "message":"Denied by the user"})
         };
-        if always && allow && !self.braked {
+        if always && allow && self.braked.is_empty() {
             // Keep the CLI's suggested rule scope, never write user/project settings.
             // Without a scoped rule "always" is a plain allow: never a tool-wide rule.
             let rules = scoped_rules(&self.suggestions, &self.tool);
@@ -419,7 +441,7 @@ fn claude_permission(turn: &mut Turn, v: &Value, out: &mut Vec<ChatEvent>) {
             input: req["input"].clone(),
             tool: tool.into(),
             suggestions,
-            braked: !brake.is_empty(),
+            braked: brake.clone(),
         },
     );
     out.push(PermissionRequest {
@@ -1273,7 +1295,7 @@ mod tests {
         // What the hook says counts, and a command that came without the hook is looked at here.
         for (reason, command) in [(hits, "./x"), ("", "gh release create v1")] {
             let (mut turn, mut events) = line(Agent::Claude, Turn::default(), &ask(reason, command));
-            assert_eq!(turn.brake(&mut events, std::path::Path::new("/nowhere")), None);
+            assert_eq!(turn.brake(&mut events, std::path::Path::new("/nowhere"), None), None);
             assert_eq!(turn.allow_yolo(&mut events), None, "{command}");
             let [PermissionRequest { brake, always_rule: None, .. }] = events.as_slice() else { panic!("{events:?}") };
             assert!(brake[0].target.contains("v1"));
@@ -1283,13 +1305,32 @@ mod tests {
         }
         // Another way exists: the agent is told, and the person hears nothing.
         let (mut turn, mut events) = line(Agent::Claude, Turn::default(), &ask("", "rm -rf /nowhere/else"));
-        let refusal = turn.brake(&mut events, std::path::Path::new("/nowhere/app"));
+        let refusal = turn.brake(&mut events, std::path::Path::new("/nowhere/app"), None);
         if crate::brake::target::Trash::here().is_some() {
-            assert!(refusal.unwrap().contains("safety brake") && events.is_empty() && turn.pending.is_empty());
+            let (line, undone) = refusal.unwrap();
+            assert!(line.contains("safety brake") && undone.is_empty() && events.is_empty() && turn.pending.is_empty());
         }
         let (mut turn, mut events) = line(Agent::Claude, Turn::default(), &ask("", "ls"));
-        assert_eq!(turn.brake(&mut events, std::path::Path::new("/nowhere")), None);
+        assert_eq!(turn.brake(&mut events, std::path::Path::new("/nowhere"), None), None);
         assert!(turn.allow_yolo(&mut events).is_some());
+    }
+
+    #[test]
+    fn in_the_quiet_of_the_evening_the_safety_brake_refuses_at_once() {
+        let ask = json!({"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"gh release create v1"}}}).to_string();
+        let folder = std::path::Path::new("/nowhere");
+        let (mut turn, mut events) = line(Agent::Claude, Turn::default(), &ask);
+        let (reply, undone) = turn.brake(&mut events, folder, Some(Mode::Chat)).unwrap();
+        assert!(reply.contains("deny") && reply.contains("until the morning") && undone[0].target.contains("v1"));
+        assert!(events.is_empty() && turn.pending.is_empty(), "no card");
+        // A card that hung before gets the same answer, and one of somebody else stays.
+        let (mut turn, mut events) = line(Agent::Claude, Turn::default(), &ask);
+        assert_eq!(turn.brake(&mut events, folder, None), None);
+        let other = ask.replace("r1", "r2").replace("gh release create v1", "ls");
+        let (mut turn, _) = line(Agent::Claude, turn, &other);
+        let refused = turn.refuse_braked();
+        assert!(refused.len() == 1 && refused[0].0 == "r1" && refused[0].1.contains("until the morning") && refused[0].2 == undone);
+        assert!(turn.pending.contains_key("r2") && turn.refuse_braked().is_empty());
     }
 
     #[test]
@@ -1298,7 +1339,7 @@ mod tests {
             input: json!({"questions":[{"question":"Which db?","options":[{"label":"pg"},{"label":"sqlite"}]}]}),
             tool: "AskUserQuestion".into(),
             suggestions: vec![],
-            braked: false,
+            braked: vec![],
         };
         let mut answers = serde_json::Map::new();
         answers.insert("Which db?".into(), json!("sqlite"));

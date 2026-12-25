@@ -21,6 +21,8 @@ const TIMEOUT: u64 = 30;
 const FRESH: u64 = 60;
 /// Before the hits in what the hook tells the chat, where Desk reads them.
 const MARK: &str = "desk-brake:";
+/// Tells the hook of a bot which one it is.
+pub const CHAT_ENV: &str = "DESK_BRAKE_CHAT";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Mode {
@@ -57,8 +59,8 @@ pub struct On {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Stopped {
     pub hits: Vec<Hit>,
-    /// The session of Desk, empty for a bot.
-    pub slug: String,
+    /// Its place in the list of the owner: a slug, `talk:<id>` or `bot:<id>`. Empty for a step nobody can open.
+    pub chat: String,
     pub conversation: String,
     pub cwd: String,
 }
@@ -129,7 +131,7 @@ fn alive(pid: u32) -> bool {
 /// remote elsewhere changes nothing.
 pub fn remember(runtime: &Path, folders: &[PathBuf]) {
     let path = dir(runtime).join("owners.json");
-    let mut all: Owners = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let mut all = owners(runtime);
     let home = crate::env::home();
     let before = all.projects.len();
     for folder in folders {
@@ -158,17 +160,25 @@ fn is_alone(runtime: &Path, slug: &str) -> bool {
     dir(runtime).join(format!("{slug}.alone")).exists()
 }
 
-fn owners(runtime: &Path) -> Vec<String> {
-    let all: Owners = std::fs::read_to_string(dir(runtime).join("owners.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-    all.projects.into_values().flatten().collect()
+fn owners(runtime: &Path) -> Owners {
+    std::fs::read_to_string(dir(runtime).join("owners.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+/// Whether Desk has noted repositories before.
+pub fn has_owners(runtime: &Path) -> bool {
+    dir(runtime).join("owners.json").exists()
 }
 
 pub fn place(runtime: &Path, root: &Path, cwd: &Path) -> Place {
+    let (home, noted) = (crate::env::home(), owners(runtime).projects);
+    let of_project = Repo::find(root, &home).and_then(|repo| noted.get(&repo.key()));
+    let hosts = of_project.into_iter().flatten().filter_map(|o| o.split('/').next().map(String::from)).collect();
     Place {
         cwd: cwd.into(),
         root: root.into(),
-        home: crate::env::home(),
-        owners: owners(runtime),
+        home,
+        hosts,
+        owners: noted.into_values().flatten().collect(),
         guarded: vec![runtime.into()],
         temporary: target::temporary(),
         trash: Trash::here(),
@@ -211,7 +221,8 @@ fn answer(mode: Mode, runtime: &Path, root: Option<PathBuf>, payload: &Value) ->
         (Mode::Chat, _) => reply("ask", format!("{MARK}{}", json!(hits))),
         (Mode::Terminal, Some(on)) if !on.quiet => reply("ask", asked(&hits)),
         (_, desk) => {
-            let stopped = Stopped { hits, slug: std::env::var("DESK_SLUG").unwrap_or_default(), conversation: text("session_id").into(), cwd: text("cwd").into() };
+            let chat = [CHAT_ENV, "DESK_SLUG"].iter().find_map(|name| std::env::var(name).ok()).unwrap_or_default();
+            let stopped = Stopped { hits, chat, conversation: text("session_id").into(), cwd: text("cwd").into() };
             note(runtime, &stopped);
             reply("deny", refused(&stopped.hits, mode, desk.is_some()))
         }
@@ -242,7 +253,7 @@ pub fn hits_of(reason: &str) -> Option<Vec<Hit>> {
     Some(hits.filter(|h| !h.is_empty()).unwrap_or_else(|| vec![Hit { kind: super::Kind::Send, what: tr!("Czynność zatrzymana przez hamulec", "Something the safety brake stopped").into(), target: String::new() }]))
 }
 
-fn note(runtime: &Path, stopped: &Stopped) {
+pub fn note(runtime: &Path, stopped: &Stopped) {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     let _ = write(&dir(runtime).join(format!("{now}-{}.stopped", std::process::id())), &json!(stopped).to_string());
 }

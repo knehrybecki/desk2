@@ -29,6 +29,7 @@ const KEEP_OLD: usize = 40;
 const KEEP_ALL: usize = 200;
 /// Longer texts are read in the conversation.
 const TEXT: usize = 280;
+const LEFT_UNDONE: &str = "brake:";
 const COMMAND: usize = 2000;
 /// Without a key or a move of the mouse for so long the owner is not at the computer.
 pub const AWAY_SECS: u64 = 300;
@@ -157,6 +158,10 @@ impl Entry {
     pub fn may_say(&self, text: &str) -> bool {
         self.kind == What::Question && self.waits() && !self.cut && self.via == Via::Chat &&!self.request.is_empty() && self.answers.iter().any(|a| a == text)
     }
+    /// Something the safety brake refused while nobody could answer: the agent went on without it.
+    fn left_undone(&self) -> bool {
+        self.id.starts_with(LEFT_UNDONE)
+    }
     /// Requests of Desk's tools stand on their own: an agent may wait for two at once and work meanwhile.
     fn stands_alone(&self) -> bool {
         self.via == Via::Tool && self.waits()
@@ -190,6 +195,14 @@ impl Data {
         self.prune();
         true
     }
+    fn left_undone(&mut self, mut entry: Entry, card: bool) {
+        (entry.id, entry.note) = (format!("{LEFT_UNDONE}{}", entry.id), true);
+        entry = entry.made_plain();
+        if !self.entries.iter().any(|e| e.left_undone() && !e.old() && e.chat == entry.chat && e.text == entry.text) {
+            self.add(entry, false);
+            self.entries[0].up = card;
+        }
+    }
     fn prune(&mut self) {
         let mut old = 0;
         self.entries.retain(|e| {
@@ -205,7 +218,7 @@ impl Data {
         for e in self.entries.iter_mut().filter(|e| e.chat == chat) {
             (e.up, e.fresh) = (e.up && e.stands_alone(), false);
             // There is nothing to answer: the owner knows now that the work stands.
-            if e.kind == What::Failed && e.done.is_none() {
+            if (e.kind == What::Failed || e.left_undone()) && e.done.is_none() {
                 e.done = Some(String::new());
             }
         }
@@ -248,7 +261,7 @@ impl Data {
     }
     /// Bots stand for themselves: they are started again at their hour.
     fn stuck_since(&self, from: u64) -> Option<u64> {
-        let stands = |e: &&Entry| e.waits() && e.at >= from && (e.kind.asks() || e.kind == What::Failed) && !e.chat.starts_with("bot:");
+        let stands = |e: &&Entry| e.waits() && e.at >= from && (e.kind.asks() || e.kind == What::Failed) && !e.chat.starts_with("bot:") && !e.left_undone();
         self.entries.iter().filter(stands).map(|e| e.at).max()
     }
     fn finished(&self) -> usize {
@@ -469,6 +482,11 @@ pub fn add<R: Runtime>(app: &AppHandle<R>, entry: Entry, on_screen: bool) {
     });
 }
 
+/// Something the safety brake refused. An agent that tries it again adds nothing. `card`: it hangs as a card too.
+pub fn left_undone<R: Runtime>(app: &AppHandle<R>, entry: Entry, card: bool) {
+    edit(app, |d| d.left_undone(entry, card));
+}
+
 /// This one was asked to stay without a card.
 pub fn card_down<R: Runtime>(app: &AppHandle<R>, id: &str) {
     edit(app, |d| d.lower(&[id.into()]));
@@ -493,12 +511,12 @@ pub fn settled<R: Runtime>(app: &AppHandle<R>, chat: &str, request: &str, how: &
 
 /// The conversation works again, so neither its request nor its failure waits for the owner.
 pub fn works<R: Runtime>(app: &AppHandle<R>, chat: &str) {
-    edit(app, |d| d.settle("", |e| e.chat == chat && e.via != Via::Tool));
+    edit(app, |d| d.settle("", |e| e.chat == chat && e.via != Via::Tool && !e.left_undone()));
 }
 
 /// The program was closed: nobody waits for the answer, and a failure stays one.
 pub fn closed<R: Runtime>(app: &AppHandle<R>, chat: &str) {
-    edit(app, |d| d.settle("", |e| e.chat == chat && e.via != Via::Tool && e.kind != What::Failed));
+    edit(app, |d| d.settle("", |e| e.chat == chat && e.via != Via::Tool && e.kind != What::Failed && !e.left_undone()));
 }
 
 /// `pending`: the requests that Desk's tools still wait with.
@@ -855,6 +873,23 @@ mod tests {
         assert_eq!((d.waiting(), d.finished()), (0, 2), "it works again");
         d.seen("a");
         assert_eq!(d.finished(), 0, "one look reads them all");
+    }
+
+    #[test]
+    fn what_the_safety_brake_refused_waits_once_until_the_conversation_is_opened() {
+        let mut d = Data::default();
+        let refused = |id: &str, target: &str| Entry { text: format!("A release: {target}"), ..entry(id, "a", What::Approval) };
+        d.left_undone(refused("1", "v1"), false);
+        d.left_undone(refused("2", "v1"), false);
+        d.left_undone(refused("3", "v2"), true);
+        assert_eq!(d.entries.iter().map(|e| (e.id.as_str(), e.up)).collect::<Vec<_>>(), [("brake:3", true), ("brake:1", false)], "tried again at night: one thing");
+        assert_eq!(d.stuck_since(0), None, "the agent went on, so nobody is woken");
+        d.add(entry("4", "a", What::Finished), false);
+        assert_eq!((d.waiting(), d.finished()), (2, 1), "it stays beside the end of the work");
+        d.seen("a");
+        assert_eq!(d.waiting(), 0);
+        d.left_undone(refused("5", "v1"), true);
+        assert_eq!(d.waiting(), 1, "tried again after the owner has read it");
     }
 
     #[test]

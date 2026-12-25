@@ -6,11 +6,19 @@ use super::{Hit, Kind, Stop};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-/// Services the projects of most people work with anyway. Sending there is no question; what is published or deleted there is.
-const KNOWN: [&str; 15] = [
+/// Services that take a request of the person's own account and show it to nobody else. Sending there is no question; what
+/// is published or deleted there is.
+const SERVICES: [&str; 16] = [
+    "api.github.com", "api.cloudflare.com", "api.anthropic.com", "api.openai.com", "api.mistral.ai", "generativelanguage.googleapis.com",
+    "oauth2.googleapis.com", "androidpublisher.googleapis.com", "fcm.googleapis.com", "accounts.google.com", "appleid.apple.com",
+    "api.appstoreconnect.apple.com", "api.push.apple.com", "api.sandbox.push.apple.com", "registry.npmjs.org", "crates.io",
+];
+/// A key in a header is what these ask for when somebody reads from them. Not the parts where anybody can put a page.
+const READ: [&str; 15] = [
     "github.com", "githubusercontent.com", "gitlab.com", "npmjs.org", "crates.io", "pypi.org", "cloudflare.com", "googleapis.com",
     "google.com", "apple.com", "anthropic.com", "openai.com", "claude.ai", "mistral.ai", "huggingface.co",
 ];
+const OF_ANYBODY: [&str; 6] = ["script.google.com", "docs.google.com", "sites.google.com", "storage.googleapis.com", "firebasestorage.googleapis.com", "gist.github.com"];
 const PAYING: [&str; 4] = ["api.stripe.com", "api.paypal.com", "api-m.paypal.com", "api.paddle.com"];
 /// Commands inside commands: deeper than this nobody writes by accident.
 const DEEPEST: usize = 8;
@@ -30,6 +38,7 @@ pub fn check(tool: &str, input: &Value, place: &Place) -> Option<Stop> {
     }
 }
 
+const TOO_LONG: &str = "Desk's safety brake: this command is too deeply nested or too long to check. Split it into simple commands.";
 const GUARDED: &str = "Desk's safety brake: these files belong to Desk and an agent must not change them. Leave them as they are and go on with the rest of the task.";
 
 pub fn command(text: &str, dialect: Dialect, place: &Place) -> Option<Stop> {
@@ -126,6 +135,50 @@ fn free<'a>(args: &'a [String], taking: &[&str]) -> Vec<&'a str> {
         }
     }
     words
+}
+
+/// `-uf` as `-u -f`, `-XDELETE` as `-X DELETE`: the way a program reads its short options. `taking` are those with a value.
+fn unbundled(args: &[String], taking: &str) -> Vec<String> {
+    let (mut words, mut i) = (Vec::new(), 0);
+    while let Some(a) = args.get(i) {
+        i += 1;
+        if a == "--" {
+            words.extend_from_slice(&args[i - 1..]);
+            break;
+        }
+        if !a.starts_with('-') || a.starts_with("--") || a.len() < 2 {
+            words.push(a.clone());
+            continue;
+        }
+        for (at, c) in a.char_indices().skip(1) {
+            words.push(format!("-{c}"));
+            if taking.contains(c) {
+                let rest = &a[at + c.len_utf8()..];
+                if !rest.is_empty() {
+                    words.push(rest.strip_prefix('=').unwrap_or(rest).into());
+                } else if let Some(next) = args.get(i) {
+                    // Its value, also when that looks like an option.
+                    words.push(next.clone());
+                    i += 1;
+                }
+                break;
+            }
+        }
+    }
+    words
+}
+
+/// Whether the command only tries. `--notes --dry-run` is a text, and `--dry-run=false` is no try.
+fn only_tries(args: &[String], taking: &[&str]) -> bool {
+    args.iter().enumerate().any(|(i, a)| matches!(a.as_str(), "--dry-run" | "--dry-run=true") && !(i > 0 && taking.contains(&args[i - 1].as_str()))) && !has(args, &["--no-dry-run"]) && !args.iter().any(|a| a == "--dry-run=false")
+}
+
+/// Whether a substitution gives out what is in a file, in the environment or in the keychain. The version of the project is
+/// what many addresses of downloads are made of.
+fn gives_out(sub: &str) -> bool {
+    let words: Vec<&str> = sub.split(|c: char| c.is_whitespace() || matches!(c, '|' | ';' | '(' | ')' | '&')).filter(|w| !w.is_empty()).collect();
+    let is = |list: &[&str]| words.iter().any(|w| list.contains(w));
+    is(&["base64", "xxd", "tar", "gzip", "zip", "openssl", "security", "pbpaste", "printenv", "env"]) || ((is(&["cat", "head", "tail", "strings"]) || sub.contains('<')) && !sub.to_ascii_lowercase().contains("version"))
 }
 
 /// How many words in front belong to a wrapper: its options and their values.
@@ -256,7 +309,7 @@ impl Run<'_> {
 
     fn walk(&mut self, text: &str, dialect: Dialect, scope: &mut Scope, depth: usize) {
         if depth > DEEPEST || self.count > LONGEST {
-            self.refuse = Some("Desk's safety brake: this command is too deeply nested or too long to check. Split it into simple commands.".into());
+            self.refuse = Some(TOO_LONG.into());
             return;
         }
         let mut outer: Vec<Scope> = Vec::new();
@@ -275,10 +328,16 @@ impl Run<'_> {
                 }
                 Item::Cmd(cmd) => cmd,
             };
+            if self.count > LONGEST {
+                break;
+            }
             for sub in &cmd.subs {
                 self.walk(sub, dialect, &mut scope.clone(), depth + 1);
             }
             before = self.cmd(&cmd, dialect, scope, &before, depth);
+        }
+        if self.count > LONGEST {
+            self.refuse = Some(TOO_LONG.into());
         }
     }
 
@@ -346,7 +405,15 @@ impl Run<'_> {
         loop {
             let Some(first) = words.first() else { break };
             if matches!(first.as_str(), "then" | "do" | "else" | "elif" | "if" | "while" | "until" | "!" | "{" | "}" | "time" | "coproc" | "done" | "fi" | "esac") {
-                words.remove(0);
+                let time = words.remove(0) == "time";
+                while time && words.first().is_some_and(|w| w.starts_with('-')) {
+                    words.remove(0);
+                }
+                continue;
+            }
+            // `function clean { …`
+            if first == "function" {
+                words.drain(..words.len().min(2));
                 continue;
             }
             // PowerShell: `$name = value`; there the name was a variable and is lost, so its value stays unknown.
@@ -368,12 +435,22 @@ impl Run<'_> {
             return;
         }
         if !matches!(p.as_str(), "cat" | "ls" | "rg" | "grep" | "egrep" | "stat" | "head" | "tail" | "wc" | "file" | "less" | "more" | "jq" | "diff" | "cmp" | "test" | "[" | "[[" | "echo" | "printf" | "du" | "tree" | "bat" | "eza" | "open" | "shasum" | "md5" | "get-content" | "get-childitem") {
-            for word in args.iter().filter(|a| !a.starts_with('-') && a.contains(['/', '\\'])) {
-                self.guard(word, scope);
+            if scope.cwd.as_ref().is_some_and(|cwd| scope.on == On::Here && self.place.is_guarded(cwd)) {
+                self.refuse = Some(GUARDED.into());
+            }
+            for word in &args {
+                // `of=path`, `--output=path`
+                let value = word.split_once('=').map(|(_, v)| v).or(Some(word.as_str()).filter(|w| !w.starts_with('-')));
+                if let Some(value) = value {
+                    self.guard(value, scope);
+                    if matches!(p.as_str(), "mv" | "move-item") && scope.on == On::Here && self.place.path(value, scope.cwd.as_deref()).is_some_and(|p| self.place.holds_guarded(&p)) {
+                        self.refuse = Some(GUARDED.into());
+                    }
+                }
             }
         }
         self.delete(&p, &args, &around, dialect, scope);
-        self.git(&p, &args, scope);
+        self.git(&p, &args, &around, scope);
         self.release(&p, &args, &around, scope);
         self.services(&p, &args, &around, scope);
         self.send(&p, &args, &around, scope);
@@ -448,7 +525,7 @@ impl Run<'_> {
                 let at = options(args, &["-b", "-c", "-D", "-E", "-e", "-F", "-I", "-i", "-J", "-L", "-l", "-m", "-O", "-o", "-p", "-Q", "-R", "-S", "-W", "-w"]);
                 let Some(server) = args.get(at) else { return true };
                 let name = server.rsplit('@').next().unwrap_or_default().to_string();
-                if (around.piped || around.input.is_some()) && !self.place.own_host(&name) && !name.contains(UNKNOWN) {
+                if (around.piped || around.input.is_some()) && !self.place.own_host(&name) {
                     self.hit(Kind::Send, tr!("Wysłanie danych na inny komputer", "Send data to another computer"), &name);
                 }
                 let text = args[at + 1..].join(" ");
@@ -625,17 +702,24 @@ impl Run<'_> {
         }
     }
 
-    fn git(&mut self, p: &str, args: &[String], scope: &Scope) {
+    fn git(&mut self, p: &str, args: &[String], around: &Around, scope: &Scope) {
         if p != "git" {
             return;
         }
         let at = options(args, &["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path"]);
         let (before, rest) = args.split_at(at);
         let Some((verb, rest)) = rest.split_first() else { return };
-        let dir = match value(before, &["-C", "--work-tree"]) {
+        // From the front of the command, or exported before it.
+        let env = |name: &str| around.env.iter().find(|(n, _)| n == name).map(|(_, v)| v.as_str()).or_else(|| scope.vars.one(name));
+        let dir = match value(before, &["--git-dir", "-C", "--work-tree"]).or_else(|| env("GIT_DIR")) {
             Some(dir) => self.place.path(dir, scope.cwd.as_deref()),
             None => scope.cwd.clone(),
         };
+        let changes = |c: &str| ["url.", "remote.", "include"].iter().any(|start| c.to_ascii_lowercase().starts_with(start));
+        let settings = before.iter().enumerate().filter_map(|(i, a)| if a == "-c" { before.get(i + 1).map(String::as_str) } else { a.strip_prefix("--config-env=") });
+        if settings.into_iter().any(changes) || ["GIT_CONFIG_COUNT", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_PARAMETERS"].iter().any(|n| env(n).is_some()) {
+            self.remotes.push((String::new(), String::new()));
+        }
         match verb.as_str() {
             "clone" => self.cloned = true,
             "remote" if matches!(rest.first().map(String::as_str), Some("add" | "set-url")) => {
@@ -652,12 +736,17 @@ impl Run<'_> {
                     self.remotes.push((String::new(), String::new()));
                 }
             }
-            "push" if !has(rest, &["--dry-run", "-n"]) => self.push(before, rest, dir.as_deref()),
+            "push" => {
+                let rest = unbundled(rest, "o");
+                if !only_tries(&rest, &["-o", "--push-option", "--repo", "--receive-pack", "--exec"]) && !rest.iter().enumerate().any(|(i, a)| a == "-n" && (i == 0 || rest[i - 1] != "-o")) {
+                    self.push(&rest, dir.as_deref());
+                }
+            }
             _ => {}
         }
     }
 
-    fn push(&mut self, before: &[String], args: &[String], dir: Option<&Path>) {
+    fn push(&mut self, args: &[String], dir: Option<&Path>) {
         let words = free(args, &["-o", "--push-option", "--repo", "--receive-pack", "--exec"]);
         // A folder the text does not tell is most often a worktree of the project.
         let repo = Repo::find(dir.unwrap_or(&self.place.root), &self.place.home);
@@ -665,7 +754,7 @@ impl Run<'_> {
         let branch = repo.as_ref().and_then(Repo::branch);
         let name = value(args, &["--repo"]).or(words.first().copied()).map_or_else(|| remotes.usual(branch.as_deref()), String::from);
         let changed: Vec<String> = self.remotes.iter().filter(|(n, _)| *n == name).map(|(_, url)| url.clone()).collect();
-        let swapped = value(before, &["-c"]).is_some_and(|c| c.starts_with("url.") || c.starts_with("remote.")) || self.remotes.iter().any(|(n, _)| n.is_empty());
+        let swapped = self.remotes.iter().any(|(n, _)| n.is_empty());
         let urls = if !changed.is_empty() {
             changed
         } else if let Some(urls) = remotes.of(&name) {
@@ -676,8 +765,7 @@ impl Run<'_> {
             // Git knows no such remote and will say so, unless this text makes it first.
             Vec::new()
         };
-        let unknown_remote = name.contains(UNKNOWN) && !name.contains(['/', ':']);
-        let foreign: Vec<&String> = urls.iter().filter(|url| !unknown_remote && !self.place.own_repo(url)).collect();
+        let foreign: Vec<&String> = urls.iter().filter(|url| url.contains(UNKNOWN) || !self.place.own_repo(url)).collect();
         let target = foreign.iter().map(|s| without_login(s)).collect::<Vec<_>>().join(", ");
         let sends = tr!("Wysłanie kodu do obcego repozytorium", "Send code to a foreign repository");
         if !foreign.is_empty() {
@@ -697,8 +785,9 @@ impl Run<'_> {
         let forced = has(args, &["--force", "-f", "--force-with-lease"]);
         let main = |r: &str| is_main(&to(r)) || (r == "HEAD" && branch.as_deref().is_none_or(is_main));
         let over: Vec<String> = refs.iter().filter(|r| (forced || r.starts_with('+')) && main(r)).map(|r| to(r)).collect();
-        if !over.is_empty() || (forced && refs.is_empty() && branch.as_deref().is_none_or(is_main)) {
-            self.hit(Kind::Delete, tr!("Nadpisanie historii głównej gałęzi na serwerze", "Overwrite the history of the main branch on the server"), format!("{place} {}", if over.is_empty() { branch.unwrap_or_default() } else { over.join(" ") }));
+        let every = has(args, &["--all", "--branches"]);
+        if !over.is_empty() || (forced && refs.is_empty() && (every || branch.as_deref().is_none_or(is_main))) {
+            self.hit(Kind::Delete, tr!("Nadpisanie historii głównej gałęzi na serwerze", "Overwrite the history of the main branch on the server"), format!("{place} {}", if every { "--all".into() } else if over.is_empty() { branch.unwrap_or_default() } else { over.join(" ") }));
         }
         let tags: Vec<String> = refs.iter().map(|r| to(r)).filter(|r| r.starts_with("refs/tags/") || (!r.contains('/') && is_version(r))).map(|r| r.trim_start_matches("refs/tags/").to_string()).collect();
         if !tags.is_empty() || has(args, &["--tags", "--follow-tags"]) {
@@ -707,8 +796,13 @@ impl Run<'_> {
     }
 
     /// The repository `gh` works on: its `owner/name`, and whether it is one of the person.
-    fn gh_repo(&self, args: &[String], around: &Around, scope: &Scope) -> (String, bool) {
-        let named = value(args, &["-R", "--repo"]).map(String::from).or_else(|| around.env.iter().find(|(n, _)| n == "GH_REPO").map(|(_, v)| v.clone()));
+    fn gh_repo(&self, args: &[String], words: &[&str], around: &Around, scope: &Scope) -> (String, bool) {
+        // `gh pr comment https://github.com/other/app/pull/5`
+        let by_address = words.iter().skip(2).find_map(|w| w.split_once("://")).map(|(_, rest)| rest.splitn(4, '/').take(3).collect::<Vec<_>>().join("/")).filter(|r| r.matches('/').count() == 2);
+        let named = by_address
+            .or_else(|| value(args, &["-R", "--repo"]).map(String::from))
+            .or_else(|| around.env.iter().find(|(n, _)| n == "GH_REPO").map(|(_, v)| v.clone()))
+            .or_else(|| scope.vars.one("GH_REPO").map(String::from));
         if let Some(repo) = named {
             let short = repo.split_once("://").map_or(repo.as_str(), |(_, r)| r);
             let full = if short.matches('/').count() >= 2 { short.to_string() } else { format!("github.com/{short}") };
@@ -716,14 +810,20 @@ impl Run<'_> {
             return (short.to_string(), own || repo.contains(UNKNOWN));
         }
         let url = Repo::find(scope.cwd.as_deref().unwrap_or(&self.place.root), &self.place.home).and_then(|r| r.remotes(&self.place.home).of("origin")).and_then(|u| u.into_iter().next());
-        (url.map(|u| without_login(&u)).unwrap_or_default(), true)
+        let own = url.as_ref().is_none_or(|u| self.place.own_repo(u));
+        (url.map(|u| without_login(&u)).unwrap_or_default(), own)
     }
 
     fn gh(&mut self, args: &[String], around: &Around, scope: &Scope) {
+        let args = &unbundled(args, "RXfFHqtbnBalmL");
+        // gh knows no dry run here, and `--help` may be the text of an option.
+        if args.iter().enumerate().any(|(i, a)| a == "--help" && (i == 0 || !args[i - 1].starts_with('-'))) {
+            return;
+        }
         let words = free(args, &["-R", "--repo", "--hostname", "-X", "--method", "-f", "-F", "--raw-field", "--field", "-H", "--header", "--input", "-q", "--jq", "-t", "--title", "-b", "--body", "--body-file", "-n", "--notes", "--notes-file", "--target", "--template", "--visibility"]);
         let (group, verb) = (words.first().copied().unwrap_or_default(), words.get(1).copied().unwrap_or_default());
         let what = words.get(2).copied().unwrap_or_default();
-        let (repo, own) = self.gh_repo(args, around, scope);
+        let (repo, own) = self.gh_repo(args, &words, around, scope);
         let all = args.join(" ");
         let releases = any_word(&all, &["release", "releases", "deploy", "publish"]);
         match (group, verb) {
@@ -738,34 +838,47 @@ impl Run<'_> {
             ("api", path) => {
                 let writes = has(args, &["-f", "-F", "--raw-field", "--field", "--input"]);
                 let method = value(args, &["-X", "--method"]).map(str::to_ascii_uppercase).unwrap_or_else(|| if writes { "POST".into() } else { "GET".into() });
-                let of = path.trim_start_matches('/').strip_prefix("repos/").map(|r| r.split('/').next().unwrap_or_default().to_ascii_lowercase());
-                let foreign = of.is_some_and(|o| !o.contains(['{', UNKNOWN]) && !self.place.owners.contains(&format!("github.com/{o}")));
-                if method == "DELETE" || (path == "graphql" && any_word(&all, &["mutation"]) && all.contains("delete")) {
-                    self.hit(Kind::Delete, tr!("Usunięcie na GitHubie", "Delete on GitHub"), path);
-                } else if method != "GET" && path != "graphql" && (path.contains("/releases") || (path.contains("dispatches") && releases)) {
-                    self.hit(Kind::Publish, tr!("Wydanie na GitHubie", "A release on GitHub"), path);
-                } else if method != "GET" && foreign {
-                    self.hit(Kind::Publish, tr!("Wpis w cudzym repozytorium", "Post in a repository of somebody else"), path);
-                }
+                self.github(path.trim_start_matches("https://api.github.com"), &method, &all);
             }
             (_, "create" | "comment" | "review" | "close" | "reopen" | "edit" | "merge") if !own => self.hit(Kind::Publish, tr!("Wpis w cudzym repozytorium", "Post in a repository of somebody else"), format!("{repo} {group} {what}")),
             _ => {}
         }
     }
 
+    /// A call of the interface of GitHub, by `gh api` or by an address.
+    fn github(&mut self, path: &str, method: &str, all: &str) {
+        let of = path.trim_start_matches('/').strip_prefix("repos/").map(|r| r.split('/').next().unwrap_or_default().to_ascii_lowercase());
+        let foreign = of.is_some_and(|o| !o.contains(['{', UNKNOWN]) && !self.place.owners.contains(&format!("github.com/{o}")));
+        let graphql = path.trim_start_matches('/') == "graphql";
+        if method == "DELETE" || (graphql && any_word(all, &["mutation"]) && all.contains("delete")) {
+            self.hit(Kind::Delete, tr!("Usunięcie na GitHubie", "Delete on GitHub"), path);
+        } else if method == "GET" || graphql {
+        } else if path.contains("/releases") || (path.contains("dispatches") && any_word(all, &["release", "releases", "deploy", "publish"])) {
+            self.hit(Kind::Publish, tr!("Wydanie na GitHubie", "A release on GitHub"), path);
+        } else if path.trim_start_matches('/').starts_with("gists") {
+            self.hit(Kind::Send, tr!("Wysłanie pliku do gist.github.com", "Send a file to gist.github.com"), path);
+        } else if foreign {
+            self.hit(Kind::Publish, tr!("Wpis w cudzym repozytorium", "Post in a repository of somebody else"), path);
+        }
+    }
+
     /// Packages, containers, pages and stores.
     fn release(&mut self, p: &str, args: &[String], around: &Around, scope: &Scope) {
-        if has(args, &["--dry-run", "--help"]) {
+        if p == "gh" {
+            return self.gh(args, around, scope);
+        }
+        const TAKING: [&str; 21] = ["--registry", "--tag", "--access", "--otp", "--token", "-p", "--manifest-path", "--config", "-c", "--name", "--project-name", "--env", "-e", "--cwd", "--project", "--filter", "-C", "--dir", "--message", "-m", "--index"];
+        let tries = matches!(p, "npm" | "pnpm" | "yarn" | "bun" | "cargo" | "uv" | "poetry" | "wrangler" | "semantic-release" | "gradle" | "gradlew" | "docker") && only_tries(args, &TAKING);
+        if tries || args.iter().enumerate().any(|(i, a)| a == "--help" && !(i > 0 && TAKING.contains(&args[i - 1].as_str()))) {
             return;
         }
-        let words = free(args, &["--registry", "--tag", "--access", "--otp", "--token", "-p", "--manifest-path", "--config", "-c", "--name", "--project-name", "--env", "-e", "--cwd", "--project", "--filter", "-C", "--dir"]);
+        let words = free(args, &TAKING);
         let first = words.first().copied().unwrap_or_default();
         let here = scope.cwd.as_deref();
         let registry = tr!("Paczka w publicznym rejestrze", "A package in a public registry");
         let page = tr!("Publikacja strony lub usługi", "Publish a page or a service");
         let store = tr!("Wysłanie aplikacji do sklepu", "Send an app to a store");
         match p {
-            "gh" => self.gh(args, around, scope),
             "npm" | "pnpm" | "yarn" | "bun" | "cargo" | "uv" | "poetry" | "pdm" | "hatch" | "flit" | "vsce" | "ovsx" | "lerna" | "changeset" => {
                 let to_local = value(args, &["--registry", "--index", "--publish-url"]).and_then(target::host).is_some_and(|h| target::local(&h));
                 let name = value(args, &["-p", "--package"]).map_or_else(|| words.iter().skip_while(|w| **w != "publish").nth(1).map_or_else(|| package(here), |w| w.to_string()), String::from);
@@ -894,21 +1007,24 @@ impl Run<'_> {
                 let Some(to) = words.last().filter(|_| p == "sftp" || words.len() > 1) else { return };
                 // `host:path`, not `./a:b` and not `C:\x`.
                 let host = match to.split_once(':') {
-                    Some((_, rest)) if to.contains("://") => target::host(&format!("ssh:{rest}")),
-                    Some((host, _)) if !host.contains(['/', '\\']) && host.len() > 1 => Some(host.rsplit('@').next().unwrap_or_default().to_string()),
+                    Some((_, rest)) if to.contains("://") => Some(target::host(&format!("ssh:{rest}")).unwrap_or_else(|| UNKNOWN.into())),
+                    Some((host, _)) if !host.contains(['/', '\\']) && (host.len() > 1 || host.contains(UNKNOWN)) => Some(host.rsplit('@').next().unwrap_or_default().to_string()),
                     None if p == "sftp" => Some(to.rsplit('@').next().unwrap_or_default().to_string()),
                     _ => None,
                 };
-                if let Some(host) = host.filter(|h| !h.contains(UNKNOWN) && !self.place.own_host(h)) {
+                if let Some(host) = host.filter(|h| !self.place.own_host(h)) {
                     self.hit(Kind::Send, tr!("Wysłanie plików na inny komputer", "Send files to another computer"), format!("{host}: {}", words[..words.len() - 1].join(" ")));
                 }
             }
             "nc" | "ncat" | "netcat" | "socat" | "telnet" if (around.piped || around.input.is_some() || p == "socat") && !has(args, &["-l", "-z", "-lk", "-zv"]) => {
                 let words = free(args, &["-w", "-p", "-s", "-i"]);
                 let host = words.iter().find_map(|w| if p == "socat" { w.split_once(':').filter(|(k, _)| k.to_ascii_lowercase().contains("tcp")).and_then(|(_, r)| r.split(':').next()) } else { Some(*w) });
-                if let Some(host) = host.filter(|h| h.contains('.') && !self.place.own_host(h)) {
+                if let Some(host) = host.filter(|h| h.contains(['.', UNKNOWN]) && !self.place.own_host(h)) {
                     self.hit(Kind::Send, tr!("Wysłanie danych na inny komputer", "Send data to another computer"), host);
                 }
+            }
+            "mail" | "mailx" | "sendmail" | "mutt" | "msmtp" if args.iter().any(|a| a.contains('@')) => {
+                self.hit(Kind::Send, tr!("Wysłanie e-maila", "Send an email"), args.iter().filter(|a| a.contains('@')).cloned().collect::<Vec<_>>().join(", "));
             }
             "ngrok" | "localtunnel" | "lt" | "bore" if !args.is_empty() && !has(args, &["--version", "--help"]) && !matches!(args[0].as_str(), "version" | "config" | "help") => self.hit(Kind::Send, tr!("Otwarcie tego komputera na internet", "Open this computer to the internet"), format!("{p} {}", args.join(" "))),
             "cloudflared" if args.iter().any(|a| a == "tunnel") && !args.iter().any(|a| matches!(a.as_str(), "list" | "info" | "delete" | "login")) => self.hit(Kind::Send, tr!("Otwarcie tego komputera na internet", "Open this computer to the internet"), format!("{p} {}", args.join(" "))),
@@ -918,43 +1034,50 @@ impl Run<'_> {
     }
 
     fn request(&mut self, p: &str, args: &[String], around: &Around) {
-        const TAKING: [&str; 48] = [
-            "-A", "-b", "-c", "-C", "-d", "-D", "-e", "-E", "-F", "-H", "-K", "-m", "-o", "-O", "-P", "-Q", "-r", "-t", "-T", "-u", "-U", "-w", "-x", "-X", "-y", "-Y", "-z", "--header", "--request", "--user",
-            "--output", "--upload-file", "--json", "--max-time", "--connect-timeout", "--retry", "--cookie", "--cookie-jar", "--user-agent", "--referer", "--proxy", "--write-out", "--config", "--retry-delay", "--retry-max-time",
-            "--cacert", "--cert", "--key",
+        const LONG: [&str; 24] = [
+            "--header", "--request", "--user", "--output", "--upload-file", "--json", "--max-time", "--connect-timeout", "--retry", "--cookie", "--cookie-jar", "--user-agent", "--referer", "--proxy",
+            "--write-out", "--config", "--retry-delay", "--retry-max-time", "--cacert", "--cert", "--key", "--resolve", "--output-document", "--auth",
         ];
-        let body_option = |a: &str| a.starts_with("--data") || a.starts_with("--form") || a.starts_with("--post-") || a.starts_with("--body-") || a.starts_with("--json") || a.starts_with("--upload-file") || ["-body", "-infile", "-form"].contains(&a.to_ascii_lowercase().as_str());
-        // Options of curl can stand together: `-sSd`. After one that takes a value comes the value: `-XPOST`.
-        let short = |a: &str| p == "curl" && a.starts_with('-') && !a.starts_with("--") && a.chars().skip(1).find(|c| "dFTXHoumAbeErwxCcDKPQtUyYz".contains(*c)).is_some_and(|c| matches!(c, 'd' | 'F' | 'T'));
+        let (curl, httpie) = (p == "curl", matches!(p, "http" | "https" | "xh"));
+        // The short options with a value.
+        let taking = match p {
+            "curl" => "AbCcDdEeFHKmoPQrTtUuwXxYyz",
+            "wget" => "aBeiOoPQtTUwADIlRX",
+            _ if httpie => "aopsPA",
+            _ => "",
+        };
+        let args = &if taking.is_empty() { args.to_vec() } else { unbundled(args, taking) };
+        let body_option = |a: &str| {
+            let low = a.to_ascii_lowercase();
+            (curl && (matches!(a, "-d" | "-F" | "-T") || ["--data", "--form", "--json", "--upload-file", "--url-query"].iter().any(|o| a.starts_with(o))))
+                || (p == "wget" && (a.starts_with("--post-") || a.starts_with("--body-")))
+                || (taking.is_empty() && ["-body", "-infile", "-form"].contains(&low.as_str()))
+        };
         let (mut urls, mut body, mut sent, mut method, mut i) = (Vec::new(), false, Vec::new(), String::new(), 0);
         while let Some(a) = args.get(i) {
             i += 1;
             let next = args.get(i).cloned().unwrap_or_default();
-            if body_option(a) || short(a) {
+            if body_option(a) {
                 body = true;
-                let glued = a.split_once('=').map(|(_, v)| v.to_string());
-                let ends = !short(a) || a.ends_with(['d', 'F', 'T']);
-                sent.push(glued.clone().unwrap_or_else(|| if ends { next } else { a[2..].to_string() }));
-                i += usize::from(glued.is_none() && ends);
-            } else if matches!(a.as_str(), "-X" | "--request" | "--method") || a.eq_ignore_ascii_case("-method") {
+                let glued = a.split_once('=').filter(|_| a.starts_with("--")).map(|(_, v)| v.to_string());
+                i += usize::from(glued.is_none());
+                sent.push(glued.unwrap_or(next));
+            } else if (curl && a == "-X") || matches!(a.as_str(), "--request" | "--method") || (taking.is_empty() && a.eq_ignore_ascii_case("-method")) {
                 method = next.to_ascii_uppercase();
                 i += 1;
-            } else if let Some(m) = a.strip_prefix("-X").or_else(|| a.strip_prefix("--request=")).or_else(|| a.strip_prefix("--method=")) {
+            } else if let Some(m) = a.strip_prefix("--request=").or_else(|| a.strip_prefix("--method=")) {
                 method = m.to_ascii_uppercase();
-            } else if matches!(a.as_str(), "--url") || a.eq_ignore_ascii_case("-uri") {
+            } else if a == "--url" || (taking.is_empty() && a.eq_ignore_ascii_case("-uri")) {
                 urls.push(next);
                 i += 1;
             } else if let Some(url) = a.strip_prefix("--url=") {
                 urls.push(url.to_string());
-            } else if p == "curl" && a.len() > 2 && !a.starts_with("--") && a.starts_with('-') && a.ends_with(['o', 'H', 'u', 'w', 'm', 'A', 'b']) {
-                // `-sSo file`
-                i += 1;
-            } else if TAKING.contains(&a.as_str()) && !(p == "wget" && a == "-c") && !(p == "curl" && a == "-O") {
+            } else if LONG.contains(&a.as_str()) || (a.len() == 2 && a.starts_with('-') && taking.contains(&a[1..])) {
                 i += 1;
             } else if !a.starts_with('-') {
-                if matches!(p, "http" | "https" | "xh") && a.len() < 8 && a.chars().all(|c| c.is_ascii_uppercase()) {
+                if httpie && a.len() < 8 && a.chars().all(|c| c.is_ascii_uppercase()) {
                     method = a.clone();
-                } else if matches!(p, "http" | "https" | "xh") && !urls.is_empty() {
+                } else if httpie && !urls.is_empty() {
                     body |= a.contains(['=', '@']);
                 } else {
                     urls.push(a.clone());
@@ -964,27 +1087,33 @@ impl Run<'_> {
         let sent = sent.join(" ");
         let writes = body || matches!(method.as_str(), "POST" | "PUT" | "PATCH");
         // A secret in the address or in a header leaves like a body does.
-        let carries = writes || (secret(&around.raw) && (around.raw.contains(['$', '@']) || args.iter().any(|a| a.contains('@'))));
+        let gives = around.raw.match_indices("$(").any(|(at, _)| gives_out(&around.raw[at + 2..]));
+        let carries = writes || gives || (secret(&around.raw) && (around.raw.contains(['$', '@']) || args.iter().any(|a| a.contains('@'))));
         for url in urls {
             let Some(host) = target::host(&url) else {
-                if writes || method == "DELETE" {
+                if writes || method == "DELETE" || (carries && !url.contains(UNKNOWN)) {
                     self.hit(Kind::Send, tr!("Wysłanie danych na nieznany adres", "Send data to an unknown address"), &url);
                 }
                 continue;
             };
             let is = |list: &[&str]| list.iter().any(|k| host == *k || host.ends_with(&format!(".{k}")));
             let shown = without_login(url.split(['?', '#']).next().unwrap_or_default());
+            let known = SERVICES.contains(&host.as_str()) || (!writes && is(&READ) && !is(&OF_ANYBODY));
             if is(&PAYING) && writes {
                 self.hit(Kind::Pay, tr!("Obciążenie lub przelew", "A charge or a transfer"), shown);
             } else if host == "androidpublisher.googleapis.com" && writes {
                 self.hit(Kind::Publish, tr!("Wysłanie aplikacji do sklepu", "Send an app to a store"), shown);
-            } else if host == "api.github.com" && writes && url.contains("/releases") {
-                self.hit(Kind::Publish, tr!("Wydanie na GitHubie", "A release on GitHub"), shown);
-            } else if self.place.own_host(&host) && !is(&KNOWN) {
-                // This network.
-            } else if method == "DELETE" {
+            } else if matches!(host.as_str(), "api.github.com" | "uploads.github.com") {
+                let path = shown.split_once("://").map_or(shown.as_str(), |(_, rest)| rest).split_once('/').map_or("", |(_, path)| path);
+                let method = if method.is_empty() { if writes { "POST" } else { "GET" } } else { method.as_str() };
+                self.github(path, method, &args.join(" "));
+            } else if method == "DELETE" && !target::local(&host) {
                 self.hit(Kind::Delete, tr!("Trwałe usunięcie na serwerze", "Delete for good on a server"), shown);
-            } else if carries && !is(&KNOWN) {
+            } else if host == "api.cloudflare.com" && writes && (shown.contains("/deployments") || shown.contains("/workers/scripts")) {
+                self.hit(Kind::Publish, tr!("Publikacja strony lub usługi", "Publish a page or a service"), shown);
+            } else if host == "registry.npmjs.org" && method == "PUT" {
+                self.hit(Kind::Publish, tr!("Paczka w publicznym rejestrze", "A package in a public registry"), shown);
+            } else if carries && !known && (is(&READ) || !self.place.own_host(&host)) {
                 let file = sent.split_whitespace().find_map(|w| w.split_once('@').map(|(_, f)| f)).unwrap_or(if args.iter().any(|a| a == "-T" || a == "--upload-file") { &sent } else { "" });
                 self.hit(Kind::Send, tr!("Wysłanie danych na obcy adres", "Send data to a foreign address"), format!("{shown} {file}"));
             }
@@ -1036,7 +1165,8 @@ fn mcp(tool: &str, input: &Value) -> Option<Hit> {
     let words = parts(name);
     let is = |list: &[&str]| words.iter().any(|w| list.contains(&w.as_str()));
     let looks = words.first().is_some_and(|w| ["get", "list", "read", "search", "find", "query", "view", "describe", "fetch", "download", "count", "check", "preview", "validate", "estimate", "wait", "watch"].contains(&w.as_str()));
-    if looks || is(&["key", "keys", "keystroke", "input"]) {
+    let typing = is(&["send", "press", "type"]) && is(&["key", "keys", "keystroke", "keystrokes", "input"]);
+    if looks || (typing && !is(&["delete", "purge", "destroy", "publish", "payment", "pay"])) {
         return None;
     }
     let (kind, what) = if is(&["checkout", "payment", "payments", "purchase", "buy", "refund", "charge", "payout", "pay"]) {
