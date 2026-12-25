@@ -1341,10 +1341,15 @@ mod tests {
         let ask = |reason: &str, command: &str| {
             json!({"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":command},"decision_reason":reason}}).to_string()
         };
-        let told = |target: &str| format!(r#"desk-brake:[{{"kind":"publish","what":"A release","target":"{target}"}}]"#);
+        let release_of = |target: &str| {
+            use crate::brake::Word;
+            let (repo, version) = target.split_once(' ').unwrap();
+            vec![Hit { kind: crate::brake::Kind::Publish, what: "A release".into(), target: target.into(), named: vec![Word::Repo(repo.into()), Word::Version(version.into())] }]
+        };
+        let told = |target: &str| format!("desk-brake:{}", json!(release_of(target)));
         let goes_on = |line_of: String, nobody: Option<Mode>| {
             let mut consents = Consents::default();
-            consents.allowed(&[Hit { kind: crate::brake::Kind::Publish, what: String::new(), target: "me/app v1.2".into() }], Instant::now());
+            consents.allowed(&release_of("me/app v1.2"), Instant::now());
             let (mut turn, mut events) = line(Agent::Claude, Turn::default(), &line_of);
             turn.brake(&mut events, std::path::Path::new("/nowhere"), nobody, &mut consents).is_none() && turn.allow_yolo(&mut events).is_some()
         };

@@ -85,7 +85,7 @@ mod tests {
 
     #[test]
     fn a_refused_thing_names_its_target_and_the_conversation_to_open() {
-        let hit = Hit { kind: Kind::Publish, what: "A release".into(), target: "me/app v1".into() };
+        let hit = Hit { kind: Kind::Publish, what: "A release".into(), target: "me/app v1".into(), named: vec![] };
         let of = |chat: &str| entry(&Stopped { hits: vec![], chat: chat.into(), conversation: String::new(), cwd: "/app".into() }, &hit);
         let waits = of("app-1");
         assert!(waits.waits() && waits.text.ends_with("A release: me/app v1") && waits.chat == "app-1" && waits.project == "/app");

@@ -34,6 +34,22 @@ pub struct Hit {
     pub what: String,
     /// Taken from the command, never from what the agent says about it.
     pub target: String,
+    /// Everything the command touches, and only from the few rules that know all of it: a release of a version, a deleted
+    /// branch or tag, files to an address, a branch to a foreign repository. A hit without this is covered by no consent in
+    /// words, so deleting a repository, making one public, paying or deleting data always shows the card.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub named: Vec<Word>,
+}
+
+/// One thing a command touches. Each kind has its own way to be the same thing as a word of a question.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Word {
+    Repo(String),
+    Version(String),
+    Address(String),
+    /// A file, a branch or a package: letter for letter.
+    Exact(String),
 }
 
 impl Hit {

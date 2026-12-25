@@ -250,7 +250,7 @@ pub fn hits_of(reason: &str) -> Option<Vec<Hit>> {
     let text = reason.split_once(MARK)?.1;
     // Whatever stands after the list does not matter; a list that cannot be read is still a hit.
     let hits = serde_json::Deserializer::from_str(text).into_iter::<Vec<Hit>>().next().and_then(Result::ok);
-    Some(hits.filter(|h| !h.is_empty()).unwrap_or_else(|| vec![Hit { kind: super::Kind::Send, what: tr!("Czynność zatrzymana przez hamulec", "Something the safety brake stopped").into(), target: String::new() }]))
+    Some(hits.filter(|h| !h.is_empty()).unwrap_or_else(|| vec![Hit { kind: super::Kind::Send, what: tr!("Czynność zatrzymana przez hamulec", "Something the safety brake stopped").into(), target: String::new(), named: Vec::new() }]))
 }
 
 pub fn note(runtime: &Path, stopped: &Stopped) {
@@ -352,7 +352,7 @@ mod tests {
         config("other");
         remember(&runtime, std::slice::from_ref(&repo));
         let hits = answer(Mode::Chat, &runtime, None, &push);
-        assert_eq!(hits_of(reason(&hits)).unwrap()[0].target, "https://github.com/other/app");
+        assert_eq!(hits_of(reason(&hits)).unwrap()[0].target, "https://github.com/other/app feature");
     }
 
     #[test]

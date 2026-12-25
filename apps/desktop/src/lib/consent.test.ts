@@ -71,12 +71,20 @@ describe("which questions ask for a consent", () => {
     const of = (question: string, option: string, detail = "", header = "Zgoda") => passesOf({ ...ask(question, [option, "Nie teraz"], [detail, ""], header), multi: false }, option);
 
     it("takes the kind from the answer and the targets from the text", () => {
-      expect(of("Wydać v2.0.13 w https://github.com/Me/app.git?", "Opublikuj 2.0.13")).toEqual({ kind: "publish", targets: ["2.0.13", "me/app"] });
-      expect(of("Wypchnąć tag „v1.4.0” do me/app?", "Wypchnij tag", "")).toEqual({ kind: "publish", targets: ["1.4.0", "me/app"] });
+      expect(of("Wydać v2.0.13 w https://github.com/Me/app.git?", "Opublikuj 2.0.13")).toEqual({ kind: "publish", targets: ["v2.0.13", "https://github.com/Me/app.git"] });
+      expect(of("Wypchnąć tag „v1.4.0” do me/app?", "Wypchnij tag", "")).toEqual({ kind: "publish", targets: ["v1.4.0", "me/app"] });
       expect(of("Delete the branch old-api in me/app?", "Delete old-api", "", "Consent")).toEqual({ kind: "delete", targets: ["old-api", "me/app"] });
       expect(of("Send report.csv to files.example.com?", "Send it", "", "consent")).toEqual({ kind: "send", targets: ["report.csv", "files.example.com"] });
-      expect(of("Usunąć tabelę `orders`?", "Usuń tabelę")).toEqual({ kind: "delete", targets: ["orders"] });
-      expect(of("Zapłacić 120 zł w shop.example.com?", "Zapłać")?.kind).toBe("pay");
+      expect(of("Usunąć gałąź `old` w me/app?", "Usuń gałąź")).toEqual({ kind: "delete", targets: ["old", "me/app"] });
+      // Files and branches stay letter for letter: `./A.csv` is another file than `/a.csv`.
+      expect(of("Wysłać ./A.csv i a.csv do files.example.com/In?", "Wyślij")?.targets).toEqual(["./A.csv", "a.csv", "files.example.com/In"]);
+    });
+
+    it("leaves to the card what no words can settle", () => {
+      expect(of("Usunąć tabelę `orders`?", "Usuń tabelę")).toBeNull();
+      expect(of("Usunąć repozytorium me/app?", "Usuń me/app")).toBeNull();
+      expect(of("Zapłacić 120 zł w shop.example.com?", "Zapłać")).toBeNull();
+      expect(of("Opublikować stronę moja-strona?", "Opublikuj")).toBeNull();
     });
 
     it("is nothing for a doubtful question", () => {
@@ -94,7 +102,8 @@ describe("which questions ask for a consent", () => {
       const q = (options: string[], header = "Zgoda") => ({ question: "Wydać 2.0.13 w me/app?", header, options, details: options.map(() => ""), multi: false });
       const tr = (text: string) => text;
       expect(passText(q(["Opublikuj 2.0.13", "Nie teraz"]), tr)).toBe("Desk przepuści: publikacja (2.0.13, me/app), przez 12 godzin.");
-      expect(passText(q(["Usuń me/app", "Nie teraz"]), tr)).toContain("jeden raz");
+      expect(passText(q(["Usuń tag 2.0.13", "Nie teraz"]), tr)).toContain("jeden raz");
+      expect(passText(q(["Usuń me/app", "Nie teraz"]), tr)).toBe("Hamulec bezpieczeństwa i tak zapyta przed wykonaniem.");
       expect(passText(q(["Tak", "Nie"]), tr)).toBe("Hamulec bezpieczeństwa i tak zapyta przed wykonaniem.");
       expect(passText(q(["Opublikuj 2.0.13"], "Wydanie"), tr)).toBe("");
       expect(letsThrough(q(["Nie teraz"]), "Nie teraz")).toBeNull();

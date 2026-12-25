@@ -2,7 +2,7 @@
 
 use super::shell::{self, Cmd, Dialect, Item, UNKNOWN, Vars};
 use super::target::{self, Folder, Place, Remotes, Repo};
-use super::{Hit, Kind, Stop};
+use super::{Hit, Kind, Stop, Word};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -42,7 +42,7 @@ const TOO_LONG: &str = "Desk's safety brake: this command is too deeply nested o
 const GUARDED: &str = "Desk's safety brake: these files belong to Desk and an agent must not change them. Leave them as they are and go on with the rest of the task.";
 
 pub fn command(text: &str, dialect: Dialect, place: &Place) -> Option<Stop> {
-    let mut run = Run { place, hits: Vec::new(), outside: Vec::new(), unknown: false, refuse: None, remotes: Vec::new(), cloned: false, count: 0 };
+    let mut run = Run { place, hits: Vec::new(), outside: Vec::new(), unknown: false, refuse: None, remotes: Vec::new(), cloned: false, changed: false, count: 0 };
     let mut vars = Vars::default();
     for (name, value) in [("HOME", &place.home), ("USERPROFILE", &place.home), ("PWD", &place.cwd), ("CLAUDE_PROJECT_DIR", &place.root)] {
         vars.set(name, vec![value.display().to_string()]);
@@ -81,6 +81,8 @@ struct Run<'a> {
     /// Remotes this same text adds or changes before it pushes.
     remotes: Vec<(String, String)>,
     cloned: bool,
+    /// This text exports variables: programs after it may read them.
+    changed: bool,
     count: usize,
 }
 
@@ -171,19 +173,21 @@ fn unbundled(args: &[String], taking: &str) -> Vec<String> {
 /// Whether the command only tries: `tries` are its options for that. `--notes --dry-run` is a text, and `--dry-run false`
 /// is no try. One word against it anywhere counts, because programs do not agree which of two wins.
 fn only_tries(args: &[String], tries: &[&str], taking: &[&str]) -> bool {
-    let mut tried = false;
+    let mut tried = 0;
     let mut value = false;
     for (i, a) in args.iter().enumerate() {
         let next = args.get(i + 1).map(|n| n.to_ascii_lowercase()).unwrap_or_default();
-        // Git and npm take shortened names.
-        let against = a.starts_with("--no-d") || (a.starts_with("--dry-run=") && a != "--dry-run=true") || (a == "--dry-run" && matches!(next.as_str(), "false" | "0" | "no" | "off" | "null" | "undefined"));
+        // Git and npm take shortened names: `--dry=false`.
+        let name = a.split('=').next().unwrap_or_default();
+        let short = name.len() > 2 && name != "--dry-run" && "--dry-run".starts_with(name);
+        let against = short || a.starts_with("--no-d") || (a.starts_with("--dry-run=") && a != "--dry-run=true") || (a == "--dry-run" && matches!(next.as_str(), "false" | "0" | "no" | "off" | "null" | "undefined"));
         if against {
             return false;
         }
-        tried |= !value && (tries.contains(&a.as_str()) || a == "--dry-run=true");
+        tried += usize::from(!value && (tries.contains(&a.as_str()) || a == "--dry-run=true"));
         value = !value && taking.contains(&a.as_str());
     }
-    tried
+    tried == 1
 }
 
 /// Whether a substitution gives out what is in a file, in the environment or in the keychain. The version of the project is
@@ -285,9 +289,14 @@ fn package(dir: Option<&Path>) -> String {
 
 impl Run<'_> {
     fn hit(&mut self, kind: Kind, what: &str, target: impl AsRef<str>) {
+        self.hit_named(kind, what, target, None);
+    }
+
+    /// `named` is everything the command touches, when the rule knows all of it (`Hit::named`).
+    fn hit_named(&mut self, kind: Kind, what: &str, target: impl AsRef<str>, named: Option<Vec<Word>>) {
         let target: String = target.as_ref().replace(UNKNOWN, "…").split_whitespace().collect::<Vec<_>>().join(" ");
         let target = if target.chars().count() > 200 { target.chars().take(200).chain("…".chars()).collect() } else { target };
-        let hit = Hit { kind, what: what.into(), target };
+        let hit = Hit { kind, what: what.into(), target, named: named.unwrap_or_default() };
         if !self.hits.contains(&hit) {
             self.hits.push(hit);
         }
@@ -313,7 +322,22 @@ impl Run<'_> {
         for path in std::mem::take(&mut self.outside) {
             self.hit(Kind::Delete, tr!("Trwałe usunięcie z tego komputera", "Delete for good from this computer"), path);
         }
+        // The same text changes where git or a program sends things: the words of the command no longer say it all.
+        if self.changed || self.cloned || !self.remotes.is_empty() {
+            self.hits.iter_mut().for_each(|hit| hit.named.clear());
+        }
         (!self.hits.is_empty()).then_some(Stop::Ask(self.hits))
+    }
+
+    /// Whether the words of this command are all there is to it: nothing from a pipe, a substitution, a variable nobody
+    /// knows or its environment, no password, and not on another computer.
+    fn plain(&self, args: &[String], around: &Around, scope: &Scope) -> bool {
+        scope.on == On::Here && scope.cwd.is_some() && around.env.is_empty() && !around.piped && around.input.is_none() && !around.raw.contains("$(") && !secret(&around.raw) && !args.iter().any(|a| a.contains(UNKNOWN) || secret(a))
+    }
+
+    /// Files a command takes along: written out one by one, and none with a password in its name.
+    fn files(words: &[&str]) -> bool {
+        !words.is_empty() && words.iter().all(|w| !w.is_empty() && *w != "-" && !w.contains(['*', '?', '[', '{', ':', '@', ';', ',']) && !w.ends_with('/') && !secret(w))
     }
 
     fn scratch(&self) -> String {
@@ -494,6 +518,7 @@ impl Run<'_> {
                 return true;
             }
             "export" | "local" | "declare" | "typeset" | "readonly" => {
+                self.changed = true;
                 for (name, value) in args.iter().filter_map(|a| a.split_once('=')).filter(|(n, _)| is_name(n)) {
                     scope.vars.set(name, vec![value.into()]);
                 }
@@ -590,7 +615,11 @@ impl Run<'_> {
         let mut rest = args[at.min(args.len())..].to_vec();
         if p == "xargs" {
             let given = given(around.before);
-            if let Some(mark) = value(args, &["-I", "-J"]) {
+            // `-I {}` and `-I{}`; GNU also knows `-i`, `--replace` and `--replace=R`.
+            let own = &args[..at.min(args.len())];
+            let glued = own.iter().find_map(|a| ["-I", "-J", "--replace=", "-i"].iter().find_map(|o| a.strip_prefix(o)).filter(|m| !m.is_empty()));
+            let usual = own.iter().any(|a| a == "-i" || a == "--replace").then_some("{}");
+            if let Some(mark) = value(own, &["-I", "-J"]).or(glued).or(usual) {
                 for one in given {
                     let words = rest.iter().map(|w| w.replace(mark, &one)).collect();
                     self.start(words, around, dialect, scope);
@@ -761,14 +790,16 @@ impl Run<'_> {
             "push" => {
                 let rest = unbundled(rest, "o");
                 if !only_tries(&rest, &["--dry-run", "-n"], &["-o", "--push-option", "--repo", "--receive-pack", "--exec"]) {
-                    self.push(&rest, dir.as_deref());
+                    // `-C folder` is the only thing in front that changes nothing else.
+                    let plain = self.plain(args, around, scope) && before.chunks(2).all(|c| c[0] == "-C");
+                    self.push(&rest, dir.as_deref(), plain);
                 }
             }
             _ => {}
         }
     }
 
-    fn push(&mut self, args: &[String], dir: Option<&Path>) {
+    fn push(&mut self, args: &[String], dir: Option<&Path>, plain: bool) {
         let words = free(args, &["-o", "--push-option", "--repo", "--receive-pack", "--exec"]);
         // A folder the text does not tell is most often a worktree of the project.
         let repo = Repo::find(dir.unwrap_or(&self.place.root), &self.place.home);
@@ -790,8 +821,16 @@ impl Run<'_> {
         let foreign: Vec<&String> = urls.iter().filter(|url| url.contains(UNKNOWN) || !self.place.own_repo(url)).collect();
         let target = foreign.iter().map(|s| without_login(s)).collect::<Vec<_>>().join(", ");
         let sends = tr!("Wysłanie kodu do obcego repozytorium", "Send code to a foreign repository");
+        // One address, and refs whose names here and there are the same: `here:there` would send something else than it says.
+        let known = ["--delete", "-d", "-u", "--set-upstream", "-q", "--quiet", "-v", "--verbose", "--progress", "--porcelain", "--atomic"];
+        let plain = plain && urls.len() == 1 && args.iter().all(|a| !a.starts_with('-') || known.contains(&a.as_str()));
+        let named = |refs: &[String]| {
+            let whole = plain && !refs.is_empty() && refs.iter().all(|r| !r.is_empty() && !r.contains([':', '+', '*', '^', '@']));
+            whole.then(|| std::iter::once(Word::Repo(urls[0].clone())).chain(refs.iter().cloned().map(Word::Exact)).collect::<Vec<_>>())
+        };
         if !foreign.is_empty() {
-            self.hit(Kind::Send, sends, target);
+            let refs: Vec<String> = if words.len() < 2 { branch.iter().cloned().collect() } else { words[1..].iter().map(|r| if *r == "HEAD" { branch.clone().unwrap_or_default() } else { r.to_string() }).collect() };
+            self.hit_named(Kind::Send, sends, format!("{target} {}", refs.join(" ")), named(&refs));
         } else if swapped || (urls.is_empty() && self.cloned) {
             self.hit(Kind::Send, sends, &name);
         }
@@ -801,7 +840,9 @@ impl Run<'_> {
         let to = |r: &str| r.trim_start_matches('+').rsplit(':').next().unwrap_or_default().to_string();
         let gone: Vec<String> = refs.iter().filter(|r| r.starts_with(':') || has(args, &["--delete", "-d"])).map(|r| to(r)).collect();
         if !gone.is_empty() || has(args, &["--mirror", "--prune"]) {
-            self.hit(Kind::Delete, tr!("Usunięcie gałęzi lub tagu na serwerze", "Delete a branch or tag on the server"), format!("{place} {}", gone.join(" ")));
+            // The main branch is no ordinary one, and refs beside the deleted ones are sent.
+            let named = named(&gone).filter(|_| gone.len() == refs.len() && !gone.iter().any(|r| is_main(r)));
+            self.hit_named(Kind::Delete, tr!("Usunięcie gałęzi lub tagu na serwerze", "Delete a branch or tag on the server"), format!("{place} {}", gone.join(" ")), named);
             return;
         }
         let forced = has(args, &["--force", "-f", "--force-with-lease"]);
@@ -813,7 +854,8 @@ impl Run<'_> {
         }
         let tags: Vec<String> = refs.iter().map(|r| to(r)).filter(|r| r.starts_with("refs/tags/") || (!r.contains('/') && is_version(r))).map(|r| r.trim_start_matches("refs/tags/").to_string()).collect();
         if !tags.is_empty() || has(args, &["--tags", "--follow-tags"]) {
-            self.hit(Kind::Publish, tr!("Wypchnięcie tagu wydania", "Push a release tag"), format!("{place} {}", if tags.is_empty() { "--tags".into() } else { tags.join(" ") }));
+            let named = named(&tags).filter(|_| refs.iter().all(|r| !r.contains([':', '+']))).map(|_| std::iter::once(Word::Repo(place.clone())).chain(tags.iter().cloned().map(Word::Version)).collect());
+            self.hit_named(Kind::Publish, tr!("Wypchnięcie tagu wydania", "Push a release tag"), format!("{place} {}", if tags.is_empty() { "--tags".into() } else { tags.join(" ") }), named);
         }
     }
 
@@ -849,7 +891,15 @@ impl Run<'_> {
         let all = args.join(" ");
         let releases = any_word(&all, &["release", "releases", "deploy", "publish"]);
         match (group, verb) {
-            ("release", "create" | "upload" | "edit") => self.hit(Kind::Publish, tr!("Wydanie na GitHubie", "A release on GitHub"), format!("{repo} {what}")),
+            ("release", "create" | "upload" | "edit") => {
+                // Its files are a part of the release, so they stand on the card; a consent covers them when they are of the project.
+                let files = &words[3.min(words.len())..];
+                let own_files = |list: &[&str]| list.is_empty() || (Self::files(list) && list.iter().all(|f| self.place.folder(f, scope.cwd.as_deref()) == Folder::Own));
+                let notes: Vec<&str> = value(args, &["-F", "--notes-file", "--body-file"]).into_iter().collect();
+                let known = ["-R", "--repo", "-t", "--title", "-n", "--notes", "-F", "--notes-file", "--generate-notes", "--verify-tag", "--draft", "-d", "--latest", "--prerelease", "-p", "--clobber"];
+                let plain = verb != "edit" && self.plain(args, around, scope) && own_files(files) && own_files(&notes) && args.iter().all(|a| !a.starts_with('-') || known.contains(&a.split('=').next().unwrap_or_default()));
+                self.hit_named(Kind::Publish, tr!("Wydanie na GitHubie", "A release on GitHub"), format!("{repo} {what} {}", files.join(" ")), plain.then(|| vec![Word::Repo(repo.clone()), Word::Version(what.into())]));
+            }
             ("cache" | "run" | "alias" | "extension" | "label", _) => {}
             ("repo", "delete") => self.hit(Kind::Delete, tr!("Usunięcie repozytorium", "Delete a repository"), if what.is_empty() { &repo } else { what }),
             (_, v) if v.starts_with("delete") => self.hit(Kind::Delete, tr!("Usunięcie na GitHubie", "Delete on GitHub"), format!("{repo} {group} {what}")),
@@ -905,7 +955,10 @@ impl Run<'_> {
                 let to_local = value(args, &["--registry", "--index", "--publish-url"]).and_then(target::host).is_some_and(|h| target::local(&h));
                 let name = value(args, &["-p", "--package"]).map_or_else(|| words.iter().skip_while(|w| **w != "publish").nth(1).map_or_else(|| package(here), |w| w.to_string()), String::from);
                 if words.iter().take(3).any(|w| *w == "publish") && !to_local {
-                    self.hit(Kind::Publish, registry, name);
+                    let known = ["--access", "--tag", "--provenance", "--no-git-checks", "--locked"];
+                    let plain = words == ["publish"] && self.plain(args, around, scope) && args.iter().all(|a| !a.starts_with('-') || known.contains(&a.split('=').next().unwrap_or_default()));
+                    let named = name.split_once(' ').filter(|_| plain).map(|(name, version)| vec![Word::Exact(name.into()), Word::Version(version.into())]);
+                    self.hit_named(Kind::Publish, registry, name, named);
                 } else if first == "unpublish" {
                     self.hit(Kind::Delete, tr!("Usunięcie paczki z rejestru", "Delete a package from a registry"), words.get(1).unwrap_or(&""));
                 } else if p == "cargo" && first == "release" && has(args, &["--execute", "-x"]) {
@@ -1023,7 +1076,7 @@ impl Run<'_> {
     /// Data that leaves this computer.
     fn send(&mut self, p: &str, args: &[String], around: &Around, scope: &Scope) {
         match p {
-            "curl" | "wget" | "http" | "https" | "xh" | "invoke-webrequest" | "invoke-restmethod" | "iwr" | "irm" => self.request(p, args, around),
+            "curl" | "wget" | "http" | "https" | "xh" | "invoke-webrequest" | "invoke-restmethod" | "iwr" | "irm" => self.request(p, args, around, scope),
             "scp" | "rsync" | "sftp" => {
                 let words = free(args, &["-e", "-i", "-P", "-p", "-o", "-F", "-l", "-c", "-J", "--rsh", "--exclude", "--include", "--filter", "--port", "-b"]);
                 let Some(to) = words.last().filter(|_| p == "sftp" || words.len() > 1) else { return };
@@ -1035,7 +1088,11 @@ impl Run<'_> {
                     _ => None,
                 };
                 if let Some(host) = host.filter(|h| !self.place.own_host(h)) {
-                    self.hit(Kind::Send, tr!("Wysłanie plików na inny komputer", "Send files to another computer"), format!("{host}: {}", words[..words.len() - 1].join(" ")));
+                    let files = &words[..words.len() - 1];
+                    // Without `-r` these are files, not folders with something in them.
+                    let plain = p == "scp" && self.plain(args, around, scope) && Self::files(files) && args.iter().all(|a| !a.starts_with('-') || matches!(a.as_str(), "-q" | "-C" | "-p" | "-B"));
+                    let named = plain.then(|| std::iter::once(Word::Address(host.clone())).chain(files.iter().map(|f| Word::Exact(f.to_string()))).collect());
+                    self.hit_named(Kind::Send, tr!("Wysłanie plików na inny komputer", "Send files to another computer"), format!("{host}: {}", files.join(" ")), named);
                 }
             }
             "nc" | "ncat" | "netcat" | "socat" | "telnet" if (around.piped || around.input.is_some() || p == "socat") && !has(args, &["-l", "-z", "-lk", "-zv"]) => {
@@ -1052,10 +1109,9 @@ impl Run<'_> {
             "cloudflared" if args.iter().any(|a| a == "tunnel") && !args.iter().any(|a| matches!(a.as_str(), "list" | "info" | "delete" | "login")) => self.hit(Kind::Send, tr!("Otwarcie tego komputera na internet", "Open this computer to the internet"), format!("{p} {}", args.join(" "))),
             _ => {}
         }
-        let _ = scope;
     }
 
-    fn request(&mut self, p: &str, args: &[String], around: &Around) {
+    fn request(&mut self, p: &str, args: &[String], around: &Around, scope: &Scope) {
         const LONG: [&str; 24] = [
             "--header", "--request", "--user", "--output", "--upload-file", "--json", "--max-time", "--connect-timeout", "--retry", "--cookie", "--cookie-jar", "--user-agent", "--referer", "--proxy",
             "--write-out", "--config", "--retry-delay", "--retry-max-time", "--cacert", "--cert", "--key", "--resolve", "--output-document", "--auth",
@@ -1119,6 +1175,15 @@ impl Run<'_> {
             let uploads = curl && args.iter().any(|a| a == "-T" || a.starts_with("--upload-file"));
             method = if uploads { "PUT" } else { "POST" }.into();
         }
+        // Every part of the body is a whole file: `-T file`, `-d @file`, `-F name=@file`. No header, no text beside them.
+        let known = ["-T", "-d", "-F", "--upload-file", "--data", "--data-binary", "--form", "-X", "--request", "-s", "-S", "-f", "-v", "--silent", "--show-error", "--fail", "--fail-with-body"];
+        let whole = |(part, option): (&String, &String)| match option.split('=').next().unwrap_or_default() {
+            "-T" | "--upload-file" => Some(part.clone()),
+            "-F" | "--form" => part.split_once("=@").map(|(_, f)| f.to_string()),
+            _ => part.strip_prefix('@').map(String::from),
+        };
+        let files: Option<Vec<String>> = sent.iter().zip(args.iter().filter(|a| body_option(a))).map(whole).collect();
+        let files = files.filter(|f| curl && urls.len() == 1 && self.plain(args, around, scope) && Self::files(&f.iter().map(String::as_str).collect::<Vec<_>>()) && args.iter().all(|a| !a.starts_with('-') || known.contains(&a.split('=').next().unwrap_or_default())));
         let sent = sent.join(" ");
         let writes = body || matches!(method.as_str(), "POST" | "PUT" | "PATCH");
         // A secret in the address or in a header leaves like a body does.
@@ -1150,7 +1215,10 @@ impl Run<'_> {
                 self.hit(Kind::Publish, tr!("Paczka w publicznym rejestrze", "A package in a public registry"), shown);
             } else if carries && !known && (is(&READ) || !self.place.own_host(&host)) {
                 let file = sent.split_whitespace().find_map(|w| w.split_once('@').map(|(_, f)| f)).unwrap_or(if args.iter().any(|a| a == "-T" || a == "--upload-file") { &sent } else { "" });
-                self.hit(Kind::Send, tr!("Wysłanie danych na obcy adres", "Send data to a foreign address"), format!("{shown} {file}"));
+                // A question behind the address, or a name in it, does not stand on the card.
+                let named = files.as_ref().filter(|_| shown == url && !shown.contains(['*', '[', '{'])).map(|files| std::iter::once(Word::Address(shown.clone())).chain(files.iter().cloned().map(Word::Exact)).collect());
+                let file = files.as_ref().map_or_else(|| file.to_string(), |files| files.join(" "));
+                self.hit_named(Kind::Send, tr!("Wysłanie danych na obcy adres", "Send data to a foreign address"), format!("{shown} {file}"), named);
             }
         }
     }
@@ -1222,7 +1290,7 @@ fn mcp(tool: &str, input: &Value) -> Option<Hit> {
         _ => None,
     });
     let target: String = [Some(format!("{} {name}", server.replace('_', " "))), to].into_iter().flatten().collect::<Vec<_>>().join(", ").chars().take(200).collect();
-    Some(Hit { kind, what: what.into(), target })
+    Some(Hit { kind, what: what.into(), target, named: Vec::new() })
 }
 
 #[cfg(all(test, unix))]

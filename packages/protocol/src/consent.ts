@@ -126,17 +126,24 @@ const HIDDEN = /[^\S\n ]|(?!\n)\p{Cc}|\p{Cf}|\p{Default_Ignorable_Code_Point}|\u
 const READABLE = 600;
 const VERSION = /^\d[\da-z]*(?:[.+-][\da-z]+)*\.[\da-z]+(?:[.+-][\da-z]+)*$/;
 
-/** One name for one thing, as `plain` in brake/consent.rs makes it: `https://github.com/me/app.git` is `me/app`, `v1.2` is `1.2`. */
-const target = (word: string): string => {
-  const name = word.replace(/^[,;:.!?()"'`„”“]+|[,;:.!?()"'`„”“]+$/g, "").toLowerCase().replace(/^https?:\/\//, "").replace(/^github\.com\//, "").replace(/\/+$/, "").replace(/\.git$/, "");
-  return /^v/.test(name) && VERSION.test(name.slice(1)) ? name.slice(1) : name;
+/** The word without the marks around it, as `bare` in brake/consent.rs makes it; dots in front belong to a name. */
+const bare = (word: string): string => {
+  const name = word.replace(/^[,;:!?()"'`„”“]+/, "");
+  const end = /[,;:.!?()"'`„”“]*$/.exec(name)?.[0] ?? "";
+  return end.includes("..") ? name : name.slice(0, name.length - end.length);
 };
+const isVersion = (word: string) => VERSION.test(word.toLowerCase().replace(/^v/, ""));
+/** The version or the repository that several spellings name. Everything else is compared letter for letter. */
+const same = (word: string): string =>
+  isVersion(word) ? word.toLowerCase().replace(/^v/, "") : /^https?:\/\/github\.com\//i.test(word) ? word.replace(/^https?:\/\/github\.com\//i, "").replace(/\/+$/, "").replace(/\.git$/, "").toLowerCase() : word;
 
 /** Words that name one thing: a version, an address, a repository, a file, a branch, or anything in quotes. */
 const targets = (text: string): string[] => {
-  const named = text.split(/\s+/).filter((w) => /\d|[^\s,;:.!?()"'`„”“][./@_-][^\s,;:.!?()"'`„”“]/.test(w) || /^[("'`„“]*["'`„“][^\s]+["'`”“]/.test(w)).map(target);
-  return [...new Set(named.filter((w) => [...w].length > 1))];
+  const named = text.split(/\s+/).filter((w) => /\d|[^\s,;:.!?()"'`„”“][./@_-][^\s,;:.!?()"'`„”“]/.test(w) || /^[("'`„“]*["'`„“][^\s]+["'`”“]/.test(w)).map(bare);
+  return named.filter((w, at) => [...w].length > 1 && named.findIndex((other) => same(other) === same(w)) === at);
 };
+/** Only a branch or a tag can be deleted after a yes in words (`of_branches` in brake/consent.rs). */
+const BRANCHES = /(?<![\p{L}\p{N}])(?:gałąź|gałęz|galaz|galez|branch|(?:tag|tagu|tagi|tagów|tags)(?![\p{L}\p{N}]))/iu;
 
 /**
  * What the safety brake lets through once `option` of this question is chosen; null when it asks by itself all the same.
@@ -149,12 +156,16 @@ export function passesOf({ question, header, options, details = [], multi }: Ask
   const named = targets(seen);
   const said = fold(option);
   const kinds = KINDS.filter(([, words]) => said.some((s) => words.test(s))).map(([kind]) => kind);
-  if (!kinds.length && said.some((s) => PUSH.test(s))) kinds.push(named.some((t) => VERSION.test(t)) ? "publish" : "send");
-  return kinds.length === 1 && named.length ? { kind: kinds[0], targets: named } : null;
+  if (!kinds.length && said.some((s) => PUSH.test(s))) kinds.push(named.some(isVersion) ? "publish" : "send");
+  if (kinds.length !== 1 || !named.length) return null;
+  const [kind] = kinds;
+  // Without its version a release is not told from the next one, and no command says what it will cost.
+  const clear = { send: true, publish: named.some(isVersion), delete: BRANCHES.test(seen), pay: false }[kind];
+  return clear ? { kind, targets: named } : null;
 }
 
 /** A release goes on for a while; everything else is let through once (`RELEASE` and `HOUR` in brake/consent.rs). */
-export const passesLong = ({ kind, targets }: Passes): boolean => kind === "publish" && targets.some((t) => VERSION.test(t));
+export const passesLong = ({ kind }: Passes): boolean => kind === "publish";
 
 /** A yes to this has to be deliberate. */
 export const isConsent = ({ question, header, options, details = [] }: Asked): boolean =>

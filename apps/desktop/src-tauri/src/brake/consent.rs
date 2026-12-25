@@ -6,7 +6,7 @@
 //! command, never with what the agent says about it. Everything stays in memory, for one conversation and one start of its
 //! agent, and no tool of an agent leads here.
 
-use super::{Hit, Kind};
+use super::{Hit, Kind, Word};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -65,8 +65,8 @@ impl Consents {
     /// The person allowed what the brake showed: the same version may go on to its other commands.
     pub fn allowed(&mut self, hits: &[Hit], now: Instant) {
         for hit in hits.iter().filter(|h| h.kind == Kind::Publish) {
-            if let Some(targets) = needs(hit).filter(|t| t.iter().any(|t| is_version(t))) {
-                self.given.push(Consent { kind: hit.kind, targets, until: now + RELEASE, once: false });
+            if let Some(needs) = needs(hit) {
+                self.given.push(Consent { kind: hit.kind, targets: needs.iter().map(|w| w.text().to_string()).collect(), until: now + RELEASE, once: false });
             }
         }
     }
@@ -77,7 +77,7 @@ impl Consents {
         let mut used = Vec::new();
         for hit in hits {
             let Some(needs) = needs(hit) else { return false };
-            let found = self.given.iter().enumerate().find(|(at, c)| c.kind == hit.kind && !(c.once && used.contains(at)) && needs.iter().all(|n| c.targets.contains(n)));
+            let found = self.given.iter().enumerate().find(|(at, c)| c.kind == hit.kind && !(c.once && used.contains(at)) && c.fits(needs));
             let Some((at, _)) = found else { return false };
             used.push(at);
         }
@@ -90,25 +90,77 @@ impl Consents {
     }
 }
 
-/// The words of a hit that a consent has to name; `None` when no consent in words can cover it.
-fn needs(hit: &Hit) -> Option<Vec<String>> {
-    // A part nobody knows, a shortened one, or a file with a password: the person looks at the command itself.
-    if hit.target.contains('…') || super::rules::secret(&hit.target) || hit.target.to_ascii_lowercase().contains(".env") {
-        return None;
+impl Consent {
+    /// A release goes to several places with several commands, so each of them needs only a part of what was named. Anything
+    /// else has to be the whole of it: a question about two files is not one about the first.
+    fn fits(&self, needs: &[Word]) -> bool {
+        needs.iter().all(|need| self.targets.iter().any(|t| need.is(t))) && (self.kind == Kind::Publish || self.targets.iter().all(|t| needs.iter().any(|need| need.is(t))))
     }
-    let words: Vec<String> = hit.target.split_whitespace().map(plain).filter(|w| !w.is_empty()).collect();
-    (!words.is_empty()).then_some(words)
 }
 
-/// One name for one thing: `https://github.com/me/app.git` is `me/app`, `v1.2` is `1.2`. The window does the same
-/// (`target` in packages/protocol/src/consent.ts).
-fn plain(word: &str) -> String {
-    let word = word.trim_matches(|c: char| ",;:.!?()\"'`„”“".contains(c)).to_lowercase();
-    let word = word.strip_prefix("https://").or_else(|| word.strip_prefix("http://")).unwrap_or(&word);
-    let word = word.strip_prefix("github.com/").unwrap_or(word);
-    let word = word.trim_end_matches('/');
-    let word = word.strip_suffix(".git").unwrap_or(word);
-    word.strip_prefix('v').filter(|rest| is_version(rest)).unwrap_or(word).into()
+/// What a consent has to name; `None` when no consent in words can cover the hit.
+fn needs(hit: &Hit) -> Option<&[Word]> {
+    let known = |word: &Word| !word.text().is_empty() && !word.text().contains(['…', super::shell::UNKNOWN]) && !super::rules::secret(word.text());
+    let version = |word: &Word| matches!(word, Word::Version(v) if is_version(version(v)));
+    // Without its version nobody can tell one release from the next.
+    let fits = !hit.named.is_empty() && hit.named.iter().all(known) && (hit.kind != Kind::Publish || hit.named.iter().any(version));
+    (fits && hit.kind != Kind::Pay).then_some(&hit.named)
+}
+
+impl Word {
+    fn text(&self) -> &str {
+        match self {
+            Self::Repo(t) | Self::Version(t) | Self::Address(t) | Self::Exact(t) => t,
+        }
+    }
+
+    /// Whether a word of a question names this.
+    fn is(&self, word: &str) -> bool {
+        let (this, said) = match self {
+            Self::Repo(text) => (repo(text), repo(word)),
+            Self::Version(text) => (version(text).into(), version(word).into()),
+            Self::Address(text) => (address(text), address(word)),
+            Self::Exact(text) => (text.clone(), word.to_string()),
+        };
+        // Nothing is left of `https://github.com/`, and nothing is not a name.
+        !this.is_empty() && this == said
+    }
+}
+
+/// A word of a text without the marks around it. Dots in front belong to a name (`.gitignore`, `./a`), and so does what
+/// ends in two of them. The window does the same (`bare` in packages/protocol/src/consent.ts).
+fn bare(word: &str) -> &str {
+    let word = word.trim_start_matches(|c: char| ",;:!?()\"'`„”“".contains(c));
+    let end = word.trim_end_matches(|c: char| ",;:.!?()\"'`„”“".contains(c));
+    if word[end.len()..].contains("..") { word } else { end }
+}
+
+/// `https://github.com/Me/app.git` and `git@github.com:Me/app` are `me/app`.
+fn repo(text: &str) -> String {
+    let low = text.to_lowercase();
+    let full = match low.split_once("://") {
+        Some((_, rest)) => rest.to_string(),
+        None => match low.split_once(':') {
+            Some((host, path)) if !host.contains('/') => format!("{host}/{path}"),
+            _ => low,
+        },
+    };
+    let full = full.split_once('@').filter(|(login, _)| !login.contains('/')).map_or(full.as_str(), |(_, rest)| rest);
+    let full = full.strip_prefix("github.com/").unwrap_or(full).trim_end_matches('/');
+    full.strip_suffix(".git").unwrap_or(full).into()
+}
+
+fn version(text: &str) -> &str {
+    text.strip_prefix(['v', 'V']).filter(|rest| is_version(rest)).unwrap_or(text)
+}
+
+/// The host in small letters and the path as it is. Only `https` goes without saying.
+fn address(text: &str) -> String {
+    let text = text.strip_prefix("https://").unwrap_or(text);
+    let text = text.strip_suffix('/').unwrap_or(text);
+    let end = text.find("://").map_or(0, |at| at + 3);
+    let end = text[end..].find('/').map_or(text.len(), |at| end + at);
+    text[..end].to_lowercase() + &text[end..]
 }
 
 fn is_version(word: &str) -> bool {
@@ -138,13 +190,26 @@ fn consent(input: &Value, question: &str, option: &str, passes: &Passes, now: In
     if seen.chars().count() > READABLE || seen.contains(hidden) {
         return None;
     }
-    let said: Vec<String> = seen.split_whitespace().map(plain).collect();
-    let targets: Vec<String> = passes.targets.iter().map(|t| plain(t)).collect();
-    if targets.is_empty() || !targets.iter().all(|t| t.chars().count() > 1 && said.contains(t)) {
+    let said: Vec<&str> = seen.split_whitespace().map(bare).collect();
+    let targets = passes.targets.clone();
+    if targets.is_empty() || !targets.iter().all(|t| t.chars().count() > 1 && said.contains(&t.as_str())) {
         return None;
     }
-    let release = passes.kind == Kind::Publish && targets.iter().any(|t| is_version(t));
-    Some(Consent { kind: passes.kind, targets, until: now + if release { RELEASE } else { HOUR }, once: !release })
+    let clear = match passes.kind {
+        Kind::Send => true,
+        Kind::Publish => targets.iter().any(|t| is_version(version(t))),
+        // "Delete old in me/app?" may mean a folder there.
+        Kind::Delete => of_branches(&seen),
+        // The words of a command do not tell what it will cost.
+        Kind::Pay => false,
+    };
+    let release = passes.kind == Kind::Publish;
+    clear.then_some(Consent { kind: passes.kind, targets, until: now + if release { RELEASE } else { HOUR }, once: !release })
+}
+
+/// `BRANCHES` in packages/protocol/src/consent.ts.
+fn of_branches(text: &str) -> bool {
+    text.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| ["gałąź", "gałęz", "galaz", "galez", "branch"].iter().any(|b| w.starts_with(b)) || matches!(w, "tag" | "tagu" | "tagi" | "tagów" | "tags"))
 }
 
 /// An answer that came from a paired phone, on its way through the window.
@@ -218,8 +283,21 @@ mod tests {
         json!({ "questions": [{ "question": question, "header": header, "options": [{ "label": label, "description": description }, { "label": "Not now" }] }] })
     }
 
-    fn hit(kind: Kind, target: &str) -> Vec<Hit> {
-        vec![Hit { kind, what: "x".into(), target: target.into() }]
+    fn hit(kind: Kind, named: &[Word]) -> Vec<Hit> {
+        vec![Hit { kind, what: "x".into(), target: "x".into(), named: named.to_vec() }]
+    }
+
+    fn repo(text: &str) -> Word {
+        Word::Repo(text.into())
+    }
+    fn version(text: &str) -> Word {
+        Word::Version(text.into())
+    }
+    fn exact(text: &str) -> Word {
+        Word::Exact(text.into())
+    }
+    fn address(text: &str) -> Word {
+        Word::Address(text.into())
     }
 
     /// Consents after `option` of the only question was held down and sent.
@@ -238,13 +316,46 @@ mod tests {
         let now = Instant::now();
         let input = ask("Zgoda", "Wydać 2.0.13 w me/app?", "Opublikuj 2.0.13", "Tag i wydanie w me/app.");
         let mut consents = given(&input, "Opublikuj 2.0.13", Kind::Publish, &["2.0.13", "me/app"], now);
-        for target in ["me/app v2.0.13", "https://github.com/me/app.git v2.0.13", "me/app 2.0.13"] {
-            assert!(consents.cover(&hit(Kind::Publish, target), now), "{target}");
+        for place in ["me/app", "https://github.com/me/app.git", "git@github.com:Me/app.git", "ssh://git@github.com/me/app"] {
+            assert!(consents.cover(&hit(Kind::Publish, &[repo(place), version("v2.0.13")]), now), "{place}");
         }
-        for (kind, target) in [(Kind::Publish, "me/app v2.0.14"), (Kind::Publish, "other/app v2.0.13"), (Kind::Delete, "me/app v2.0.13"), (Kind::Publish, "me/app …"), (Kind::Publish, "me/app v2.0.13 --all"), (Kind::Publish, "")] {
-            assert!(!consents.cover(&hit(kind, target), now), "{target}");
+        for (kind, named) in [
+            (Kind::Publish, vec![repo("me/app"), version("v2.0.14")]),
+            (Kind::Publish, vec![repo("other/app"), version("v2.0.13")]),
+            (Kind::Publish, vec![repo("https://evil.example/me/app"), version("v2.0.13")]),
+            (Kind::Delete, vec![repo("me/app"), exact("2.0.13")]),
+            (Kind::Publish, vec![repo("me/app"), version("…")]),
+            (Kind::Publish, vec![repo("me/app"), version("v2.0.13"), exact("x")]),
+            // Without a version it is another thing: a repository made public.
+            (Kind::Publish, vec![repo("me/app")]),
+            (Kind::Publish, vec![repo("https://github.com/"), version("2.0.13")]),
+            (Kind::Publish, vec![]),
+        ] {
+            assert!(!consents.cover(&hit(kind, &named), now), "{named:?}");
         }
-        assert!(!consents.cover(&hit(Kind::Publish, "me/app v2.0.13"), now + RELEASE));
+        assert!(!consents.cover(&hit(Kind::Publish, &[repo("me/app"), version("v2.0.13")]), now + RELEASE));
+    }
+
+    #[test]
+    fn a_consent_to_delete_is_about_branches_and_tags() {
+        let now = Instant::now();
+        let command = hit(Kind::Delete, &[repo("me/app"), exact("old-api")]);
+        let both = ["old-api", "me/app"];
+        let works = |question: &str, targets: &[&str]| given(&ask("Consent", question, "Delete it", ""), "Delete it", Kind::Delete, targets, now).cover(&command, now);
+        assert!(works("Delete the branch old-api in me/app?", &both));
+        assert!(!works("Delete old-api in me/app?", &both), "a folder as well as a branch");
+        assert!(!works("Delete the branches old-api and new-api in me/app?", &["old-api", "new-api", "me/app"]), "a part of what was named");
+        assert!(!works("Delete the branch Old-api in me/app?", &["Old-api", "me/app"]), "another branch");
+    }
+
+    #[test]
+    fn a_word_of_a_question_loses_only_the_marks_around_it() {
+        for (word, bare) in [("„v1.4.0”", "v1.4.0"), ("(me/app)?", "me/app"), ("`./a.csv`,", "./a.csv"), (".gitignore.", ".gitignore"), ("dir/..", "dir/.."), ("?!", "")] {
+            assert_eq!(super::bare(word), bare, "{word}");
+        }
+        assert!(address("https://Files.example.com/In/").is("files.example.com/In") && !address("files.example.com/In").is("files.example.com/in"));
+        assert!(!address("http://files.example.com").is("files.example.com"), "sent open for everybody to read");
+        assert!(!exact("./a.csv").is("/a.csv") && !exact("a.csv").is("A.csv"));
     }
 
     #[test]
@@ -252,14 +363,14 @@ mod tests {
         let now = Instant::now();
         let input = ask("Consent", "Delete the branch old-api in me/app?", "Delete old-api", "The branch disappears from GitHub.");
         let fresh = || given(&input, "Delete old-api", Kind::Delete, &["old-api", "me/app"], now);
-        let command = hit(Kind::Delete, "https://github.com/me/app.git old-api");
+        let command = hit(Kind::Delete, &[repo("https://github.com/me/app.git"), exact("old-api")]);
         let mut consents = fresh();
         assert!(consents.cover(&command, now));
         assert!(!consents.cover(&command, now), "it was used");
         assert!(!fresh().cover(&command, now + HOUR));
         let two = [command.clone(), command.clone()].concat();
         assert!(!fresh().cover(&two, now), "one consent is not two");
-        let more = [command.clone(), hit(Kind::Delete, "me/app main")].concat();
+        let more = [command.clone(), hit(Kind::Delete, &[repo("me/app"), exact("new-api")])].concat();
         let mut consents = fresh();
         assert!(!consents.cover(&more, now));
         assert!(consents.cover(&command, now), "a refused try uses nothing up");
@@ -270,7 +381,7 @@ mod tests {
         let now = Instant::now();
         let label = "Send report.csv";
         let good = ask("Consent", "Send report.csv to files.example.com?", label, "");
-        let works = |input: &Value, option: &str, targets: &[&str]| given(input, option, Kind::Send, targets, now).cover(&hit(Kind::Send, "https://files.example.com report.csv"), now);
+        let works = |input: &Value, option: &str, targets: &[&str]| given(input, option, Kind::Send, targets, now).cover(&hit(Kind::Send, &[address("https://files.example.com"), exact("report.csv")]), now);
         let both = ["files.example.com", "report.csv"];
         assert!(works(&good, label, &both));
         assert!(!works(&ask("Files", "Send report.csv to files.example.com?", label, ""), label, &both), "another header");
@@ -286,7 +397,10 @@ mod tests {
         assert!(!works(&many, label, &both));
         // A file with a password always shows the card.
         let env = ask("Consent", "Send .env.local to files.example.com?", "Send .env.local", "");
-        assert!(!given(&env, "Send .env.local", Kind::Send, &["env.local", ".env.local", "files.example.com"], now).cover(&hit(Kind::Send, "https://files.example.com .env.local"), now));
+        assert!(!given(&env, "Send .env.local", Kind::Send, &[".env.local", "files.example.com"], now).cover(&hit(Kind::Send, &[address("https://files.example.com"), exact(".env.local")]), now));
+        // Nobody reads out of a command what it will cost.
+        let pay = ask("Consent", "Pay 120 in shop.example.com?", "Pay 120", "");
+        assert!(!given(&pay, "Pay 120", Kind::Pay, &["120", "shop.example.com"], now).cover(&hit(Kind::Pay, &[address("shop.example.com"), exact("120")]), now));
     }
 
     #[test]
@@ -296,7 +410,7 @@ mod tests {
         let input = ask("Consent", question, option, "");
         let answers = json!({ question: option });
         let passes = BTreeMap::from([(question.to_string(), Passes { kind: Kind::Send, targets: vec!["report.csv".into(), "files.example.com".into()] })]);
-        let command = hit(Kind::Send, "files.example.com report.csv");
+        let command = hit(Kind::Send, &[address("files.example.com"), exact("report.csv")]);
         let after = |request: &str, before: &dyn Fn(&mut Consents)| {
             let mut consents = Consents::default();
             before(&mut consents);
@@ -331,11 +445,13 @@ mod tests {
     fn an_allowed_card_lets_only_the_same_version_go_on() {
         let now = Instant::now();
         let mut consents = Consents::default();
-        consents.allowed(&hit(Kind::Publish, "me/app v1.2"), now);
-        consents.allowed(&hit(Kind::Delete, "me/app old"), now);
-        consents.allowed(&hit(Kind::Publish, "my-package"), now);
-        assert!(consents.cover(&hit(Kind::Publish, "https://github.com/me/app v1.2"), now));
-        assert!(!consents.cover(&hit(Kind::Delete, "me/app old"), now));
-        assert!(!consents.cover(&hit(Kind::Publish, "my-package"), now));
+        let release = hit(Kind::Publish, &[repo("me/app"), version("v1.2")]);
+        let (branch, package) = (hit(Kind::Delete, &[repo("me/app"), exact("old")]), hit(Kind::Publish, &[exact("my-package")]));
+        for hits in [&release, &branch, &package] {
+            consents.allowed(hits, now);
+        }
+        assert!(consents.cover(&hit(Kind::Publish, &[repo("https://github.com/me/app"), version("v1.2")]), now));
+        assert!(!consents.cover(&branch, now));
+        assert!(!consents.cover(&package, now));
     }
 }
