@@ -9,6 +9,8 @@ import { onboardingProgress } from "@/lib/onboarding";
 import { useProgramStatuses } from "@/lib/programStatus";
 import { isTauriRuntime } from "@/lib/runtime";
 import { sessionOverrides } from "@/lib/sessionOverrides";
+import { morningFixtureActs } from "@/lib/morningFixture";
+import { threadOf } from "@/lib/notices";
 import { workSince } from "@/lib/workSince";
 import { useWorktreeDisk } from "@/lib/worktreeDisk";
 import { useTr } from "@/dc/useTr";
@@ -25,8 +27,10 @@ import { SCREEN_ROUTE } from "@/lib/nav";
 import { useFlows } from "./flow/flowData";
 import { flowSessions } from "./flow/flowModel";
 import { buildSesModel } from "./sessionsModel";
+import type { MorningActs } from "./startMorning";
 import type { StartFeatureToggle } from "./startFunctions";
 import { buildStartSnapshot, workAccounts, workRows } from "./startModel";
+import { fill } from "./startText";
 import { NativeStartContent } from "./startView";
 
 /** Conversations to go back to: the last one large, the rest below it. */
@@ -41,7 +45,7 @@ export function NativeStartView() {
   const tr = useTr();
   const qc = useQueryClient();
   const navigate = useNavigate();
-  const { threads } = useChats();
+  const { threads, store, queue, nights } = useChats();
   const { parts } = useNotices();
   const resume = useResumeSession();
   const bots = useQuery({ queryKey: ["automations"], queryFn: api.automationsList, refetchInterval: 30_000 });
@@ -84,6 +88,19 @@ export function NativeStartView() {
     const paidBy = workAccounts([...sessions, ...hiddenSessions], threads);
     return workRows(model, workSince(states, threads), now).map((r) => ({ ...r, account: paidBy.get(r.slug) }));
   }, [layout, projects, sessions, hiddenSessions, states, branches, now, accounts, programs, threads, agents, flowRuns, chatDir, disks, tr]);
+
+  const morningActs = useMemo<MorningActs>(() => (isTauriRuntime() ? {
+    // The page asks before the store of the chats has heard of the same change.
+    spent: async (slug) => { await Promise.resolve(); return nights.spentAt(slug); },
+    finish: (slug, account) => nights.finish(slug, account),
+    undo: ({ chat, question, answer }) => {
+      const thread = threadOf(chat);
+      if (!thread || !store.get(thread)) return false;
+      queue.add(thread, fill(tr("Cofam odpowiedź „{answer}” na pytanie „{question}”. Przerwij to, co z niej wynika, i napisz, co już zrobiłeś. Potem zadaj to pytanie jeszcze raz i poczekaj na odpowiedź."), { answer, question }), []);
+      return true;
+    },
+    // Asked again when the sessions change: at the start they are not known yet.
+  } : morningFixtureActs), [nights, store, queue, tr, sessions, hiddenSessions, states]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const quiet = !parts.waiting.length && !work.length;
   const history = useQuery({ queryKey: ["session-history"], queryFn: () => api.sessionHistory(false), enabled: quiet });
@@ -187,6 +204,7 @@ export function NativeStartView() {
       onEnableAllFeatures={enableAllFeatures}
       bar={bar}
       evening={evening}
+      morningActs={morningActs}
       onError={toast}
       onNewProject={() => desk.setNewProjectOpen(true)}
       snapshot={snapshot}

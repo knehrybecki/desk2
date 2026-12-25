@@ -191,6 +191,10 @@ impl Host for Desk {
         phone_host::tell_decision(&self.app, slug, text, key)
     }
 
+    fn returned(&self, slug: &str, place: &Place, attempt: u32, tests: &[String]) {
+        evening::tests_returned(&self.app, slug, &place.project, &place.branch, attempt, tests);
+    }
+
     fn tell(&self, matter: &Matter) {
         tell(&self.app, matter);
     }

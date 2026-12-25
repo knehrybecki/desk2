@@ -874,6 +874,10 @@ impl PushStore {
     pub fn told(&self, id: &str) -> Result<bool, String> {
         self.edit(|d| Ok(d.remember(id)))
     }
+    /// Was it told before, in this run of Desk or an earlier one?
+    pub fn knows(&self, id: &str) -> bool {
+        self.data.lock().unwrap().seen.iter().any(|s| s == id)
+    }
     fn queue(&self, id: &str, what: What, chat: &str, now: u64) -> Result<bool, String> {
         if !self.told(id)? {
             return Ok(false);
@@ -1712,7 +1716,9 @@ mod tests {
         assert_eq!(PushStore::new(path.clone()).tell("Stop:s:9", What::Finished, "s", 9), Ok(true));
         assert_eq!(PushStore::new(path.clone()).tell("Stop:s:9", What::Finished, "s", 10), Ok(false));
         // Claude's repeat of a request has a name of its own.
+        assert!(!PushStore::new(path.clone()).knows("Notification:s:15"), "to ask is not to tell");
         PushStore::new(path.clone()).told("Notification:s:15").unwrap();
+        assert!(PushStore::new(path.clone()).knows("Notification:s:15"));
         assert_eq!(PushStore::new(path).tell("Notification:s:15", What::Approval, "s", 16), Ok(false));
     }
     #[test]

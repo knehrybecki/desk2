@@ -87,6 +87,8 @@ pub(super) trait Host: Send + Sync {
     fn room(&self, session: &Session) -> bool;
     /// The error says whether it may have got there after all.
     fn send(&self, slug: &str, text: &str, key: &str) -> Result<(), bool>;
+    /// The agent has these failures now.
+    fn returned(&self, slug: &str, place: &Place, attempt: u32, tests: &[String]);
     fn tell(&self, matter: &Matter);
     /// The matter of this key waits for nobody any more.
     fn settle(&self, chat: &str, key: &str);
@@ -528,6 +530,8 @@ impl<H: Host> Watch<H> {
         if self.host.send(&session.slug, &text, &once) == Err(false) {
             // It surely has not got there. One that perhaps has is not repeated. The pause spares GitHub.
             self.put(key, Some(&case), &Case { errors: 1, ask_at: now + RUNNING, ..ready });
+        } else {
+            self.host.returned(&session.slug, place, attempt, &names(new));
         }
     }
 

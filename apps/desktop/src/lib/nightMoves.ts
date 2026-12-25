@@ -26,8 +26,8 @@ interface Backend {
   move(session: SessionInfo, account: string, task?: string): Promise<string>;
   sessions(): Promise<SessionInfo[]>;
   place(slug: string, parent: Pick<SessionInfo, "slug" | "born"> | null, depth: number): Promise<void>;
-  /** The session of this slug stands no more. */
-  moved(slug: string): Promise<void>;
+  /** The session of this slug stands no more: it goes on as `next`, at the account `to`. */
+  moved(slug: string, next: string, from: string, to: string): Promise<void>;
 }
 
 /** Where a session has stopped. `key` changes with each stop. */
@@ -40,7 +40,7 @@ const asksStill = (turn: AgentTurn) => turn.blocks.some((b) => b.kind === "permi
 
 /**
  * In the silence of "Done for today": a Claude session that the limit of its account has stopped goes on at the
- * account that was agreed to for this night, or that Desk may take by itself. By day it does nothing.
+ * account that was agreed to for this night, or that Desk may take by itself. By day it does nothing by itself.
  */
 export class NightMoves {
   private sessions: SessionInfo[] = [];
@@ -52,6 +52,7 @@ export class NightMoves {
   private tried = new Set<string>();
   private timer: ReturnType<typeof setTimeout> | undefined;
   private moving: string | null = null;
+  private last: Promise<unknown> = Promise.resolve();
   /** Called when a session that was held stays where it is. */
   settled: () => void = () => {};
 
@@ -80,6 +81,33 @@ export class NightMoves {
   /** It is being moved, or may be in a moment: how it ended is no news yet. */
   holds = (slug: string): boolean => this.moving === slug || this.sessions.some((s) => s.slug === slug && this.waits(s));
 
+  /** The account whose limit this session stands at now, also by day. Null: something else has stopped it, or nothing. */
+  async spentAt(slug: string): Promise<string | null> {
+    const session = this.sessions.find((s) => s.slug === slug);
+    const stop = session && !this.locked ? this.stopSince(session, 0) : null;
+    return stop && (!stop.terminal || (await this.backend.limit(slug))) ? accountOf(session!) : null;
+  }
+
+  /** The owner chose the account. False: it does not stand at a limit any more. One after another. */
+  finish(slug: string, account: string): Promise<boolean> {
+    const run = this.last.then(async () => {
+      if (this.moving || !(await this.spentAt(slug))) return false;
+      const session = this.sessions.find((s) => s.slug === slug);
+      const stop = session && this.stopSince(session, 0);
+      if (!stop) return false;
+      this.moving = slug;
+      try {
+        await this.carry(session, account, stop);
+      } finally {
+        this.moving = null;
+        this.settled();
+      }
+      return true;
+    });
+    this.last = run.catch(() => {});
+    return run;
+  }
+
   private scan = () => {
     if (!this.night || this.locked || this.timer || this.moving) return;
     if (this.sessions.some((s) => this.waits(s))) this.timer = setTimeout(() => void this.run(), LOOK_AGAIN_MS);
@@ -93,13 +121,17 @@ export class NightMoves {
 
   private stop(s: SessionInfo): Stop | null {
     const { night } = this;
-    if (!night || s.agent !== "claude" || s.orphan || isCloudSlug(s.slug)) return null;
-    if (!this.auto && !night.moves.some((m) => m.from === accountOf(s))) return null;
-    const thread = this.store.get(tileChatId(s.slug));
-    return thread && !thread.meta.mirror ? this.chatStop(s, thread, night) : s.view === "chat" ? null : this.terminalStop(s, night);
+    if (!night || (!this.auto && !night.moves.some((m) => m.from === accountOf(s)))) return null;
+    return this.stopSince(s, night.since);
   }
 
-  private chatStop(s: SessionInfo, thread: Thread, night: Night): Stop | null {
+  private stopSince(s: SessionInfo, since: number): Stop | null {
+    if (s.agent !== "claude" || s.orphan || isCloudSlug(s.slug)) return null;
+    const thread = this.store.get(tileChatId(s.slug));
+    return thread && !thread.meta.mirror ? this.chatStop(s, thread, since) : s.view === "chat" ? null : this.terminalStop(s, since);
+  }
+
+  private chatStop(s: SessionInfo, thread: Thread, since: number): Stop | null {
     const { meta, chat } = thread;
     // Auto and the persistent mode go on by themselves, and so does a chat that a paid key answers for.
     if (meta.autoModel || meta.apiFallback || meta.mcpChanging || !chat.sessionId || chat.persistent?.status === "active") return null;
@@ -107,14 +139,14 @@ export class NightMoves {
     const now = chatNow(thread, taskWaits(this.queue, meta.id));
     if (now.kind !== "failed" || !isSpent(now.text ?? "")) return null;
     const turn = chat.turns.findLast((t): t is AgentTurn => t.role === "agent");
-    if (!turn || asksStill(turn) || (turn.endedAt ?? turn.at) < night.since * 1000) return null;
+    if (!turn || asksStill(turn) || (turn.endedAt ?? turn.at) < since * 1000) return null;
     return { key: `${s.slug} ${turn.id}`, conversation: chat.sessionId, terminal: false };
   }
 
-  private terminalStop(s: SessionInfo, night: Night): Stop | null {
+  private terminalStop(s: SessionInfo, since: number): Stop | null {
     const state = this.states.get(s.slug);
     const conversation = state?.sessionId || s.sessionId;
-    if (state?.state !== "idle" || !state.event.startsWith("Stop") || state.ts < night.since || !conversation) return null;
+    if (state?.state !== "idle" || !state.event.startsWith("Stop") || state.ts < since || !conversation) return null;
     return { key: `${s.slug} ${state.ts}`, conversation, terminal: true };
   }
 
@@ -149,12 +181,18 @@ export class NightMoves {
     const account = await this.backend.account([stop.conversation, from, ...earlierSlugs(from)], accountOf(session));
     // Somebody wrote to it meanwhile, or the night is over.
     if (!account || this.stop(session)?.key !== stop.key) return;
+    await this.carry(session, account, stop);
+  }
+
+  /** The same conversation goes on at another account, with what waited for it. */
+  private async carry(session: SessionInfo, account: string, stop: Stop) {
+    const from = session.slug;
     const waiting = this.queue.list(tileChatId(from));
     const children = this.sessions.filter((s) => s.parent === from);
     const above = this.sessions.find((s) => s.slug === session.parent);
     const to = await this.backend.move(session, account, stop.terminal ? accountNote : undefined);
     if (!stop.terminal) this.queue.bringBack(tileChatId(to), waiting, accountNote);
-    await this.backend.moved(from).catch(console.warn);
+    await this.backend.moved(from, to, accountOf(session), account).catch(console.warn);
     if (above || children.length) await this.keepTree(to, session, above, children).catch(console.warn);
   }
 
