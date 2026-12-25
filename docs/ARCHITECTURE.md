@@ -339,7 +339,7 @@ Zasady:
 - Najwyżej trzy próby na gałąź, potem jeden wpis na Starcie z tytułami zmian, które nie pomogły. Licznik zerują udane testy i słowo człowieka w tej sesji.
 - Test, który pada też na gałęzi docelowej, nie idzie do agenta. Przebieg anulowany albo bez maszyny GitHuba rusza jeszcze raz bez zużycia próby, a potem czeka na człowieka.
 - Gdy agent odpoczywa 30 minut bez nowej zmiany na GitHubie, sprawa trafia do człowieka.
-- Do agenta wracają tylko zmiany zrobione na tym komputerze: ma je zapisane reflog gałęzi, a adres commita zgadza się z ustawionym w folderze. Cudzą zmianę dostaje człowiek (na gałęzi głównej nikt), a jej log nie trafia do agenta i jej przebieg nie jest ponawiany.
+- Do agenta wracają tylko zmiany zrobione na tym komputerze: reflog gałęzi mówi, że commit tu powstał, reflog zdalnej gałęzi, że trafił na GitHuba wypchnięciem stąd, a adres commita zgadza się z ustawionym w folderze. Cudzą zmianę dostaje człowiek (na gałęzi głównej nikt), a jej log nie trafia do agenta i jej przebieg nie jest ponawiany.
 - Desk niczego nie scala, nie wypycha i nie zmienia uprawnień sesji.
 Stan leży w `ci-return.json` w folderze danych i jest zapisany przed wysłaniem, więc po restarcie nic nie idzie drugi raz. Bez włączonego projektu GitHub nie jest pytany; w toku testów co 2 minuty, po błędzie coraz rzadziej, najwyżej co godzinę.
 W ciszy „Kończę na dziś” naprawa działa dalej, a wpis dla człowieka czeka na liście bez powiadomienia.

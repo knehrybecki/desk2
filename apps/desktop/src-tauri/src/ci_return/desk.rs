@@ -55,22 +55,28 @@ fn place(folder: &Path, project: String, branch: String) -> Option<Place> {
     let refs = git(folder, &["for-each-ref", "--format=%(refname) %(objectname)", &format!("refs/remotes/*/{branch}")])?;
     let settings = git(folder, &["config", "--get-regexp", r"^(remote\..*\.url|user\.email)$"])?;
     let setting = |name: &str| settings.lines().filter_map(|l| l.split_once(' ')).filter(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.to_string()).next_back();
-    let pushed: Vec<(String, String)> = refs.lines().filter_map(|l| {
+    let pushed: Vec<(String, String, &str)> = refs.lines().filter_map(|l| {
         let (name, sha) = l.split_once(' ')?;
         let remote = name.strip_prefix("refs/remotes/")?.strip_suffix(&format!("/{branch}"))?;
-        Some((on_github(&setting(&format!("remote.{remote}.url"))?)?, sha.to_string()))
+        Some((on_github(&setting(&format!("remote.{remote}.url"))?)?, sha.to_string(), name))
     }).collect();
-    let (repo, pushed) = pushed.iter().find(|(_, sha)| *sha == head).or(pushed.first())?.clone();
-    let made_here = head == pushed && git(folder, &["log", "-g", "-n", "200", "--format=%H %gs", &format!("refs/heads/{branch}"), "--"]).is_some_and(|log| made_here(&log, &head));
+    let (repo, pushed, there) = pushed.iter().find(|(_, sha, _)| *sha == head).or(pushed.first())?.clone();
+    let log = |name: &str| git(folder, &["log", "-g", "-n", "200", "--format=%H %gs", name, "--"]).unwrap_or_default();
+    let made_here = head == pushed && made_here(&log(&format!("refs/heads/{branch}")), &log(there), &head);
     Some(Place { project, branch, folder: folder.into(), repo, head, pushed, me: setting("user.email").unwrap_or_default(), made_here, sessions: vec![] })
 }
 
-/// Whether git wrote down here that it made this change, and did not only fetch, check out or fast-forward to it.
-fn made_here(log: &str, sha: &str) -> bool {
-    log.lines().filter_map(|l| l.split_once(' ')).filter(|(at, _)| *at == sha).any(|(_, how)| {
-        let does = |word: &str| how.starts_with(word);
-        does("commit") || does("cherry-pick") || does("revert") || does("rebase") || ((does("merge") || does("pull")) && how.contains("Merge made by"))
-    })
+/// Whether git wrote down that this change was made on the branch here and got to GitHub from here.
+/// Only the first word on it counts: a change that was taken over can come up again later in other ways.
+fn made_here(branch: &str, there: &str, sha: &str) -> bool {
+    let first = |log: &str| log.lines().filter_map(|l| l.split_once(' ')).filter(|(at, _)| *at == sha).last().map(|(_, how)| how.to_string());
+    let Some(how) = first(branch) else { return false };
+    let does = |word: &str| how.starts_with(word);
+    // A rebase without own changes, and a pick that needs no new commit, only move the branch to the change of somebody else.
+    let rebased = how.split_once("(finish): ").and_then(|(_, to)| to.rsplit_once(" onto ")).is_some_and(|(_, base)| base != sha);
+    let made = does("commit") || does("revert") || (does("cherry-pick") && how != "cherry-pick: fast-forward")
+        || (does("rebase") && rebased) || ((does("merge") || does("pull")) && (rebased || how.contains("Merge made by")));
+    made && first(there).is_some_and(|how| how == "update by push")
 }
 
 fn state(name: Option<&str>) -> Option<State> {
@@ -242,7 +248,7 @@ mod tests {
         run(&["update-ref", "refs/remotes/origin/main", &first]);
         run(&["update-ref", "refs/remotes/other/feat/x", &first]);
         assert_eq!(look(), None, "another branch, and another service");
-        run(&["update-ref", "refs/remotes/origin/feat/x", &first]);
+        run(&["update-ref", "-m", "update by push", "refs/remotes/origin/feat/x", &first]);
         let found = look().unwrap();
         assert_eq!((found.repo.as_str(), found.me.as_str(), found.head == first, found.pushed == first), ("o/r", "a@example.com", true, true));
         assert!(found.made_here);
@@ -252,19 +258,50 @@ mod tests {
         // Somebody else pushed a change, also with this address, and it was only taken over here.
         let tree = run(&["rev-parse", "HEAD^{tree}"]);
         let theirs = run(&["commit-tree", &tree, "-p", &second, "-m", "theirs"]);
-        run(&["update-ref", "refs/remotes/origin/feat/x", &theirs]);
-        run(&["merge", "-q", "--ff-only", "refs/remotes/origin/feat/x"]);
-        let found = look().unwrap();
-        assert_eq!((found.head == theirs, found.pushed == theirs, found.made_here), (true, true, false));
+        run(&["update-ref", "-m", "fetch origin: fast-forward", "refs/remotes/origin/feat/x", &theirs]);
+        for take in [&["merge", "-q", "--ff-only", "refs/remotes/origin/feat/x"][..], &["rebase", "-q", "refs/remotes/origin/feat/x"], &["cherry-pick", "--ff", "refs/remotes/origin/feat/x"]] {
+            run(&["reset", "-q", "--hard", &second]);
+            run(take);
+            let found = look().unwrap();
+            assert_eq!((found.head == theirs, found.pushed == theirs, found.made_here), (true, true, false), "{take:?}");
+        }
+    }
+
+    #[test]
+    fn an_own_change_put_on_top_of_a_foreign_one_is_made_here() {
+        let dir = tempfile::tempdir().unwrap();
+        let run = |args: &[&str]| git(dir.path(), args).unwrap_or_else(|| panic!("{args:?}")).trim().to_string();
+        run(&["init", "-q", "-b", "x"]);
+        for (key, value) in [("user.email", "a@example.com"), ("user.name", "A"), ("commit.gpgsign", "false"), ("remote.origin.url", "git@github.com:o/r.git")] {
+            run(&["config", key, value]);
+        }
+        let commit = |text: &str| { run(&["commit", "-q", "--allow-empty", "-m", text]); run(&["rev-parse", "HEAD"]) };
+        let base = commit("base");
+        let tree = run(&["rev-parse", "HEAD^{tree}"]);
+        let theirs = run(&["commit-tree", &tree, "-p", &base, "-m", "theirs"]);
+        run(&["update-ref", "-m", "fetch origin: fast-forward", "refs/remotes/origin/x", &theirs]);
+        commit("mine");
+        run(&["rebase", "-q", "refs/remotes/origin/x"]);
+        let mine = run(&["rev-parse", "HEAD"]);
+        assert_ne!(mine, theirs);
+        run(&["update-ref", "-m", "update by push", "refs/remotes/origin/x", &mine]);
+        assert!(place(dir.path(), "/p".into(), "x".into()).unwrap().made_here);
     }
 
     #[test]
     fn a_change_counts_as_made_here_only_when_git_made_it() {
-        for how in ["commit: x", "commit (amend): x", "commit (merge): x", "rebase (finish): refs/heads/x onto b", "cherry-pick: x", "merge main: Merge made by the 'ort' strategy."] {
-            assert!(made_here(&format!("b pull: Fast-forward\na {how}"), "a"), "{how}");
+        let pushed = "a update by push";
+        for how in ["commit: x", "commit: fast-forward", "commit (amend): x", "commit (merge): x", "rebase (finish): refs/heads/x onto b", "pull --rebase origin x (finish): refs/heads/x onto b", "cherry-pick: x", "merge main: Merge made by the 'ort' strategy."] {
+            assert!(made_here(&format!("b pull: Fast-forward\na {how}"), pushed, "a"), "{how}");
         }
-        for how in ["branch: Created from origin/x", "pull: Fast-forward", "merge origin/x: Fast-forward", "reset: moving to origin/x", "pull --rebase (finish): refs/heads/x onto a", "fetch"] {
-            assert!(!made_here(&format!("a {how}\nb commit: x"), "a"), "{how}");
+        for how in ["branch: Created from origin/x", "pull: Fast-forward", "merge origin/x: Fast-forward", "reset: moving to origin/x", "rebase (finish): refs/heads/x onto a", "pull --rebase (finish): refs/heads/x onto a", "cherry-pick: fast-forward", "fetch"] {
+            assert!(!made_here(&format!("a {how}\nb commit: x"), pushed, "a"), "{how}");
+        }
+        // Taken over first, and only then the end of a rebase that dropped the own change.
+        assert!(!made_here("a rebase (finish): refs/heads/x onto b\na pull: Fast-forward", pushed, "a"));
+        // It came from GitHub, whatever the branch says, also when it was pushed once more later.
+        for there in ["a fetch origin: fast-forward", "a pull --rebase origin x: fast-forward", "a update by push\na fetch: forced-update", "b update by push", ""] {
+            assert!(!made_here("a rebase (finish): refs/heads/x onto b", there, "a"), "{there}");
         }
     }
 
