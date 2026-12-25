@@ -305,7 +305,7 @@ describe('what the demo is made of', () => {
       expect(code, file).not.toMatch(/\b(require|import)\(/);
     };
     walk(resolve(src, 'demo/DemoShell.tsx'));
-    return { files: [...files].map((f) => relative(src, f)), packages: [...packages] };
+    return { files: [...files].map((f) => relative(src, f).replaceAll('\\', '/')), packages: [...packages] };
   };
 
   it('has no way to a pairing, the store, the server or the notifications', () => {

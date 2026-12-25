@@ -195,7 +195,7 @@ describe('what may be sent', () => {
   it('sends the archive to Apple with the upload options and remembers the number', async () => {
     const { send, ran, env } = mac();
     await send('testflight');
-    expect(ran.at(-1)).toMatch(/^xcodebuild -exportArchive .*native\/upload-store-ios\.plist -allowProvisioningUpdates$/);
+    expect(ran.at(-1)?.replaceAll('\\', '/')).toMatch(/^xcodebuild -exportArchive .*native\/upload-store-ios\.plist -allowProvisioningUpdates$/);
     expect(ran.find((line) => line.startsWith('codesign'))).toContain('certificate leaf[subject.OU] = "ABCDE12345"');
     expect(lastSent('testflight', env)).toBe(400);
     expect(lastSent('play', env)).toBe(364);
