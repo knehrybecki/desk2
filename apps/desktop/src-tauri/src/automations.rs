@@ -25,6 +25,7 @@ pub mod channels;
 pub mod smtp;
 mod grok_review;
 mod remote_report;
+mod vibe;
 mod webhook;
 pub use webhook::WebhookInfo;
 
@@ -525,6 +526,7 @@ pub(crate) fn denied_names(tools: &[String]) -> String {
             "mcp" => tr!("dodatkowe narzędzia (MCP)", "extra tools (MCP)"),
             "bash" | "command" | "unsandboxed" =>tr!("polecenia w terminalu", "terminal commands"),
             "edit" | "write" | "multiedit" | "notebookedit" | "write_file" | "search_replace" => tr!("zmiana plików", "changing files"),
+            "read" | "read_file" => tr!("czytanie plików", "reading files"),
             _ => short,
         };
         if !names.contains(&name) {
@@ -1129,7 +1131,6 @@ fn run_routed(req: &RunRequest, progress: &dyn Fn(&str), session_for: SessionFor
     })
 }
 
-#[cfg(test)]
 fn tail_clip(s: &str, max_chars: usize) -> String {
     let t = s.trim();
     let count = t.chars().count();
@@ -1183,11 +1184,17 @@ fn summarize_command_output(
 
 /// Meter while the child runs; only this child/process group can be stopped.
 fn run_cli_attempt(req: &RunRequest, remaining: Option<u64>, progress: &dyn Fn(u64), computer: Option<&crate::mcp::ComputerSession>) -> crate::routing_runtime::Attempt {
-    run_cli_attempt_cancel(req, remaining, progress, computer, &std::sync::atomic::AtomicBool::new(false))
+    cli_attempt(req, remaining, progress, computer, &std::sync::atomic::AtomicBool::new(false), true)
 }
 
-/// Like [`run_cli_attempt`]; setting `cancel` kills the agent's process tree.
+/// One step of a workflow; setting `cancel` kills the agent's process tree.
 pub(crate) fn run_cli_attempt_cancel(req: &RunRequest, remaining: Option<u64>, progress: &dyn Fn(u64), computer: Option<&crate::mcp::ComputerSession>, cancel: &std::sync::atomic::AtomicBool) -> crate::routing_runtime::Attempt {
+    cli_attempt(req, remaining, progress, computer, cancel, false)
+}
+
+/// `of_bot`: a run of a bot that is cut short may be asked for what it has. A step of a workflow may not: half of
+/// its work would pass for the whole.
+fn cli_attempt(req: &RunRequest, remaining: Option<u64>, progress: &dyn Fn(u64), computer: Option<&crate::mcp::ComputerSession>, cancel: &std::sync::atomic::AtomicBool, of_bot: bool) -> crate::routing_runtime::Attempt {
     use crate::routing_runtime::Attempt;
     let execute = || -> Result<Attempt, String> {
         let s = &req.bot.spec;
@@ -1202,77 +1209,132 @@ pub(crate) fn run_cli_attempt_cancel(req: &RunRequest, remaining: Option<u64>, p
             let at = args.iter().position(|arg| arg == "-").unwrap_or(args.len());
             args.splice(at..at, computer.arguments());
         }
-        let (exe, args) = resolve_npm_shim(&resolve_executable(&program), &args, crate::agents::which);
-        let mut cmd = Command::new(exe);
-        if let Some(computer) = computer { computer.apply_env(&mut cmd); }
-        cmd.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        if !s.project_path.is_empty() {
-            cmd.current_dir(&s.project_path);
+        let folder = if s.project_path.is_empty() {
+            fallback_workspace_dir(&env::support_dir(), &req.bot.id)?
         } else {
-            let fallback_workspace = fallback_workspace_dir(&env::support_dir(), &req.bot.id)?;
-            cmd.current_dir(&fallback_workspace);
-        }
-        cmd.envs(crate::accounts::env_for(&env::support_dir(), &env::home(), &s.agent, (!s.account_id.is_empty()).then_some(s.account_id.as_str()))?);
-        if s.agent == "agy" { cmd.env("AGY_CLI_DISABLE_AUTO_UPDATE", "true"); }
+            PathBuf::from(&s.project_path)
+        };
+        let account = crate::accounts::env_for(&env::support_dir(), &env::home(), &s.agent, (!s.account_id.is_empty()).then_some(s.account_id.as_str()))?;
+        let command = |args: &[String]| -> Result<Command, String> {
+            let (exe, args) = resolve_npm_shim(&resolve_executable(&program), args, crate::agents::which);
+            let mut cmd = Command::new(exe);
+            if let Some(computer) = computer { computer.apply_env(&mut cmd); }
+            cmd.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).current_dir(&folder);
+            cmd.envs(account.iter().map(|(key, value)| (key, value)));
+            if s.agent == "agy" { cmd.env("AGY_CLI_DISABLE_AUTO_UPDATE", "true"); }
+            Ok(cmd)
+        };
         let clean = |text: &str| match computer {
             Some(session) => session.redact_output(text),
             None => redact(text),
         };
-        metered_command(cmd, prompt, remaining, RUN_TIMEOUT, progress, &clean, cancel)
+        if of_bot && s.agent == "mistral-vibe" {
+            return vibe::attempt(&command, &args, prompt, remaining, RUN_TIMEOUT, vibe::WRAP_UP, progress, &clean);
+        }
+        metered_command(command(&args)?, prompt, remaining, RUN_TIMEOUT, progress, &clean, cancel)
     };
     execute().unwrap_or_else(|e| Attempt { error: Some(e), ..Default::default() })
 }
 
+/// How an agent process ended; what it said is in the meter.
+enum Ended {
+    Exited { code: Option<i32>, success: bool, stderr: String },
+    TimedOut,
+    /// Desk stopped it (the budget, a limit of the provider, a cancel, too large an answer): `meter.error` says which.
+    Stopped,
+}
+
 fn metered_command(cmd: Command, prompt: String, remaining: Option<u64>, timeout: Duration, progress: &dyn Fn(u64), clean: &dyn Fn(&str) -> String, cancel: &std::sync::atomic::AtomicBool) -> Result<crate::routing_runtime::Attempt, String> {
-        use std::io::{BufRead, BufReader};
-        let mut proc = ManagedProcess::spawn(cmd).map_err(|e| format!("Nie można uruchomić agenta: {e}"))?;
-        let mut stdin = proc.child.stdin.take().ok_or("no stdin")?;
-        let input_size = crate::router::estimate_tokens(&prompt);
-        std::thread::spawn(move || { let _ = stdin.write_all(prompt.as_bytes()); });
-        let stdout = proc.child.stdout.take().ok_or("no stdout")?;
-        let stderr = proc.child.stderr.take().ok_or("no stderr")?;
-        let (tx, rx) = mpsc::sync_channel(32);
-        std::thread::spawn(move || {
-            let mut reader = BufReader::new(stdout);
-            loop {
-                let mut line = Vec::new();
-                // Bound each NDJSON record; a corrupt CLI cannot allocate an unbounded line.
-                let read = reader.by_ref().take(512 * 1024 + 1).read_until(b"\n"[0], &mut line);
-                match read { Ok(0) | Err(_) => break, _ => {} }
-                if line.len() > 512 * 1024 { let _ = tx.send(Err("Odpowiedź CLI jest za duża".to_string())); break; }
-                if tx.send(Ok(String::from_utf8_lossy(&line).into_owned())).is_err() { break; }
-            }
-        });
-        let (err_tx, err_rx) = mpsc::channel();
-        std::thread::spawn(move || { let _ = err_tx.send(drain_bounded(stderr, OUTPUT_MAX_BYTES).0); });
-        let mut meter = crate::run_meter::Meter::default();
-        let deadline = Instant::now() + timeout;
-        let mut ended = None;
-        let mut closed = false;
+    let input_size = crate::router::estimate_tokens(&prompt);
+    let mut meter = crate::run_meter::Meter::default();
+    let ended = run_metered(cmd, prompt, Instant::now() + timeout, remaining, input_size, &mut meter, progress, cancel)?;
+    Ok(attempt_of(ended, meter, input_size, timeout, clean))
+}
+
+/// Runs the agent until it ends or `deadline`, reading what it says into `meter`.
+#[allow(clippy::too_many_arguments)]
+fn run_metered(cmd: Command, prompt: String, deadline: Instant, remaining: Option<u64>, input_size: u64, meter: &mut crate::run_meter::Meter, progress: &dyn Fn(u64), cancel: &std::sync::atomic::AtomicBool) -> Result<Ended, String> {
+    use std::io::{BufRead, BufReader};
+    let mut proc = ManagedProcess::spawn(cmd).map_err(|e| format!("Nie można uruchomić agenta: {e}"))?;
+    let mut stdin = proc.child.stdin.take().ok_or("no stdin")?;
+    std::thread::spawn(move || { let _ = stdin.write_all(prompt.as_bytes()); });
+    let stdout = proc.child.stdout.take().ok_or("no stdout")?;
+    let stderr = proc.child.stderr.take().ok_or("no stderr")?;
+    let (tx, rx) = mpsc::sync_channel(32);
+    std::thread::spawn(move || {
+        let mut reader = BufReader::new(stdout);
         loop {
-            match rx.recv_timeout(Duration::from_millis(25)) {
-                Ok(Ok(line)) => meter.line(&line),
-                Ok(Err(e)) => { meter.error = Some(e); proc.kill_tree(); break; }
-                Err(mpsc::RecvTimeoutError::Disconnected) => closed = true,
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
-            }
-            let used = meter.accounted(input_size);
-            progress(used);
-            if remaining.is_some_and(|r| used >= r) { meter.error = Some("Osiągnięto budżet tokenów. Zatrzymano agenta.".into()); proc.kill_tree(); break; }
-            // A provider limit ends the attempt the moment the agent reports it, so the
-            // caller can move the work to another agent instead of waiting for the exit.
-            if meter.error.as_deref().is_some_and(crate::router::is_limit_error) { proc.kill_tree(); break; }
-            if cancel.load(std::sync::atomic::Ordering::Relaxed) { meter.error = Some("Przerwano".into()); proc.kill_tree(); break; }
-            if Instant::now() >= deadline { meter.error = Some("Przekroczono czas uruchomienia (30 min)".into()); proc.kill_tree(); break; }
-            if ended.is_none() { ended = proc.try_wait()?; }
-            if ended.is_some() && closed { break; }
+            let mut line = Vec::new();
+            // Bound each NDJSON record; a corrupt CLI cannot allocate an unbounded line.
+            let read = reader.by_ref().take(512 * 1024 + 1).read_until(b"\n"[0], &mut line);
+            match read { Ok(0) | Err(_) => break, _ => {} }
+            if line.len() > 512 * 1024 { let _ = tx.send(Err("Odpowiedź CLI jest za duża".to_string())); break; }
+            if tx.send(Ok(String::from_utf8_lossy(&line).into_owned())).is_err() { break; }
         }
-        if ended.is_some_and(|st| !st.success()) && meter.error.is_none() {
-            let error = err_rx.recv_timeout(Duration::from_secs(1)).unwrap_or_default();
-            meter.error = Some(if error.trim().is_empty() { meter.text.clone() } else { error });
+    });
+    let (err_tx, err_rx) = mpsc::channel();
+    std::thread::spawn(move || { let _ = err_tx.send(drain_bounded(stderr, OUTPUT_MAX_BYTES).0); });
+    let mut ended = None;
+    let mut closed = false;
+    loop {
+        match rx.recv_timeout(Duration::from_millis(25)) {
+            Ok(Ok(line)) => meter.line(&line),
+            Ok(Err(e)) => { meter.error = Some(e); proc.kill_tree(); return Ok(Ended::Stopped); }
+            Err(mpsc::RecvTimeoutError::Disconnected) => closed = true,
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
-        let tokens = meter.accounted(input_size);
-        Ok(crate::routing_runtime::Attempt { text: clean(&meter.text), error: meter.error.map(|e| clean(&e)), tokens, estimated: !meter.reported, denied: meter.denied })
+        let used = meter.accounted(input_size);
+        progress(used);
+        if remaining.is_some_and(|r| used >= r) { meter.error = Some("Osiągnięto budżet tokenów. Zatrzymano agenta.".into()); proc.kill_tree(); return Ok(Ended::Stopped); }
+        // A provider limit ends the attempt the moment the agent reports it, so the
+        // caller can move the work to another agent instead of waiting for the exit.
+        if meter.error.as_deref().is_some_and(crate::router::is_limit_error) { proc.kill_tree(); return Ok(Ended::Stopped); }
+        if cancel.load(std::sync::atomic::Ordering::Relaxed) { meter.error = Some("Przerwano".into()); proc.kill_tree(); return Ok(Ended::Stopped); }
+        if Instant::now() >= deadline { proc.kill_tree(); return Ok(Ended::TimedOut); }
+        if ended.is_none() { ended = proc.try_wait()?; }
+        if closed && let Some(status) = ended {
+            let stderr = if status.success() { String::new() } else { err_rx.recv_timeout(Duration::from_secs(1)).unwrap_or_default() };
+            return Ok(Ended::Exited { code: status.code(), success: status.success(), stderr });
+        }
+    }
+}
+
+/// The attempt as the router reads it.
+fn attempt_of(ended: Ended, mut meter: crate::run_meter::Meter, input_size: u64, limit: Duration, clean: &dyn Fn(&str) -> String) -> crate::routing_runtime::Attempt {
+    let mut partial = String::new();
+    match ended {
+        Ended::Exited { success: false, stderr, .. } if meter.error.is_none() => {
+            meter.error = Some(if stderr.trim().is_empty() { meter.text.clone() } else { stderr });
+        }
+        Ended::TimedOut => {
+            meter.error = Some(timed_out(limit));
+            partial = unfinished(meter.steps, &meter.used, &meter.text, clean);
+        }
+        _ => {}
+    }
+    let tokens = meter.accounted(input_size);
+    crate::routing_runtime::Attempt { text: clean(&meter.text), error: meter.error.map(|e| clean(&e)), tokens, estimated: !meter.reported, denied: meter.denied, partial: clean(&partial), ..Default::default() }
+}
+
+/// `humanError` in packages/protocol knows these words.
+fn timed_out(limit: Duration) -> String {
+    let minutes = limit.as_secs() / 60;
+    tr!(format!("Przekroczono czas uruchomienia ({minutes} min)"), format!("Timed out after {minutes} minutes"))
+}
+
+/// What an agent that ran out of time had done, for the card of its run.
+fn unfinished(steps: u32, used: &[String], words: &str, clean: &dyn Fn(&str) -> String) -> String {
+    let mut said = vec![];
+    if steps > 0 {
+        said.push(format!("{}: {steps} ({}).", tr!("Wykonane kroki", "Steps done"), denied_names(used)));
+    }
+    // Secrets go first: a cut through one would leave a part that no longer looks like a secret.
+    let words = clean(words.trim());
+    if !words.is_empty() {
+        // A blank line: the card shows this as Markdown.
+        said.push(format!("{}\n\n{}", tr!("Ostatnio bot napisał:", "The last thing the bot wrote:"), tail_clip(&words, 2000)));
+    }
+    said.join("\n\n")
 }
 
 // ── Engine ──────────────────────────────────────────────────────────────────

@@ -192,6 +192,12 @@ pub struct Attempt {
     pub error: Option<String>,
     /// Tools that the agent wanted and nobody was there to allow.
     pub denied: Vec<String>,
+    /// Said on the line of the error, for the owner only: where an attempt that ran out of time stopped.
+    pub detail: String,
+    /// What an attempt that ran out of time had done. Like `detail` not a part of `error`, which decides about retries.
+    pub partial: String,
+    /// What the owner should know before reading the answer, such as that the agent was cut short.
+    pub note: Option<String>,
 }
 
 /// Bounded, auditable fallback. Caller always passes the original permissions to each attempt.
@@ -389,6 +395,8 @@ pub fn execute_with_progress(support: &Path, req: &crate::automations::RunReques
         let after = router::budget_status(support, &who, budget)?;
         let warning = if after.state != BudgetState::Ok { "\nUwaga: wykorzystano co najmniej 80% budżetu tokenów." } else { "" };
         let accounting = if out.estimated { " (szacunek tekstu, CLI nie podał tokenów)" } else { "" };
+        let detail = if out.detail.is_empty() { String::new() } else { format!(" {}", out.detail) };
+        let partial = if out.partial.is_empty() { String::new() } else { format!("\n{}", out.partial) };
         if let Some(error) = out.error {
             if router::is_limit_error(&error) {
                 if s.agent == router::AUTO {
@@ -404,14 +412,18 @@ pub fn execute_with_progress(support: &Path, req: &crate::automations::RunReques
                     }
                 }
             }
-            return Err(format!("{}\n{error}{warning}", reasons.join("\n")));
+            return Err(format!("{}\n{error}{detail}{partial}{warning}", reasons.join("\n")));
         }
         let head = format!("{}\nTokeny: {}{accounting}{warning}", reasons.join("\n"), out.tokens);
+        let text = match &out.note {
+            Some(note) => format!("{note}\n\n{}", out.text),
+            None => out.text,
+        };
         // The agent ends such a run well, with a report of what it could not do.
         if !out.denied.is_empty() {
-            return Err(format!("{head}\n{}{}\n{}", crate::automations::DENIED, crate::automations::denied_names(&out.denied), out.text));
+            return Err(format!("{head}\n{}{}\n{text}", crate::automations::DENIED, crate::automations::denied_names(&out.denied)));
         }
-        return Ok(format!("{head}\n{}", out.text));
+        return Ok(format!("{head}\n{text}"));
     }
     Err("Auto: wyczerpano listę dostępnych kont. Nie rozpoczęto kolejnej próby.".into())
 }
@@ -501,6 +513,25 @@ mod tests {
             Attempt { tokens: 81, text: "done".into(), ..Default::default() }
         }).unwrap();
         assert!(messages.borrow()[0].contains("claude"));
+    }
+
+    #[test]
+    fn a_run_cut_short_keeps_what_was_done_and_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut spec = crate::automations::BotSpec::default();
+        spec.agent = "claude".into();
+        let req = crate::automations::RunRequest { bot: crate::automations::Bot { id: "cut".into(), created_ms: 0, spec }, memory: String::new(), trigger: "manual".into(), event_data: None };
+        let run = |attempt: fn() -> Attempt| execute_with(dir.path(), &req, &Availability::default(), |_, _| attempt());
+
+        // Cut off without an answer: an error, followed by what was done.
+        let failed = run(|| Attempt { error: Some("Przekroczono czas uruchomienia (30 min).".into()), detail: "Model pisał.".into(), partial: "Ostatnio bot napisał: found two".into(), ..Default::default() }).unwrap_err();
+        assert!(failed.ends_with("Przekroczono czas uruchomienia (30 min). Model pisał.\nOstatnio bot napisał: found two"), "{failed}");
+
+        // Cut short and asked for the answer: the note comes before it.
+        let ok = run(|| Attempt { text: "the report".into(), note: Some("cut short".into()), ..Default::default() }).unwrap();
+        assert!(ok.ends_with("\ncut short\n\nthe report"), "{ok}");
+        let refused = run(|| Attempt { text: "the report".into(), note: Some("cut short".into()), denied: vec!["WebSearch".into()], ..Default::default() }).unwrap_err();
+        assert!(refused.contains(crate::automations::DENIED) && refused.ends_with("\ncut short\n\nthe report"), "{refused}");
     }
 
     #[test]

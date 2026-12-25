@@ -6,6 +6,9 @@ pub struct Meter {
     pub text: String, pub tokens: u64, pub reported: bool, pub error: Option<String>,
     /// Tools that were refused because nobody was there to allow them.
     pub denied: Vec<String>,
+    /// Tool calls Mistral Vibe reported, and which tools they were: what a run cut short had done.
+    pub steps: u32,
+    pub used: Vec<String>,
     messages: std::collections::BTreeMap<String, u64>,
     chars: u64,
 }
@@ -56,6 +59,12 @@ impl Meter {
         let refused = v.get("permission_denials").and_then(Value::as_array).into_iter().flatten().filter_map(|d| d.get("tool_name"))
             .chain(v.get("title").filter(|_| kind == "effect" && v.pointer("/state/error/code").and_then(Value::as_str) == Some("tool_denied")));
         for tool in refused.filter_map(Value::as_str) { self.refused(tool); }
+        if kind == "effect" {
+            self.steps = self.steps.saturating_add(1);
+            if let Some(tool) = v.get("title").and_then(Value::as_str).filter(|t| self.used.len() < 8 && !self.used.iter().any(|u| u == t)) {
+                self.used.push(tool.chars().take(80).collect());
+            }
+        }
         if kind == "assistant" {
             if let Some(content) = v.pointer("/message/content").and_then(Value::as_array) {
                 for block in content { if let Some(t) = block.get("text").and_then(Value::as_str) { self.append(t); } }

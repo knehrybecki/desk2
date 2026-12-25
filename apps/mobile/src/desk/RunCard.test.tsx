@@ -79,6 +79,15 @@ describe('the card of a run', () => {
     expect(on.onRun).toHaveBeenCalled();
   });
 
+  it('shows what a run out of time had done', () => {
+    const summary = 'claude / opus / high: auto\nTimed out after 30 minutes. The model was writing when it was stopped.\nSteps done: 4 (running commands).\n\nThe last thing the bot wrote:\n\nTwo sources checked.';
+    const { said } = card(run({ status: 'failed', summary, title: 'No report', what: 'Desk stops a run after 30 minutes. The model was writing when it was stopped.', advice: 'run it again.' }));
+    expect(said()).toContain('The model was writing when it was stopped.');
+    expect(said()).toContain(w.runs.partial);
+    expect(said()).toContain('Two sources checked.');
+    expect(said()).not.toContain('claude / opus');
+  });
+
   it('keeps a title with stars or two lines free of Markdown signs', () => {
     const { texts } = card(run({ summary: '## Pilne\n- **Error in src/*.ts\nsecond line.** Look.' }));
     expect(texts().join('\n')).not.toContain('**');

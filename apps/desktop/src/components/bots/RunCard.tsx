@@ -142,6 +142,16 @@ export function RunCard({ run, now, onRun, busy, fullAccess, onEdit, onRead, onD
   const runAgain = (label: string, primary: boolean) => (
     <button type="button" className={primary ? "br-btn br-primary" : "br-btn"} disabled={busy} onClick={onRun}>{tr(label)}</button>
   );
+  // What a run that did not end well had done: cut off by the time, or without a permission.
+  const done = state === "denied" ? text.answer : view.outOfTime?.done;
+  const partial = done ? (
+    <section className="br-partial">
+      <h4>{tr("Co bot zdążył zrobić")}</h4>
+      {full
+        ? <div className="br-body"><RichMarkdown text={done} short /></div>
+        : <Document view={view} lead={done} sections={[]} onRead={onRead} />}
+    </section>
+  ) : null;
 
   return (
     <article className="br" data-run={run.id} data-state={state} aria-label={`${tr("Uruchomienie bota")}: ${title}`}>
@@ -197,6 +207,7 @@ export function RunCard({ run, now, onRun, busy, fullAccess, onEdit, onRead, onD
             {runAgain("Uruchom ponownie", true)}
             {view.error!.kind !== "closed" && <button type="button" className="br-btn" onClick={onEdit}>{tr("Zmień model")}</button>}
           </div>
+          {partial}
           {text.answer && (
             <details className="br-tech">
               <summary>{tr("Szczegóły techniczne")}<ChevronDown size={14} className="br-chevron" aria-hidden="true" /></summary>
@@ -216,14 +227,7 @@ export function RunCard({ run, now, onRun, busy, fullAccess, onEdit, onRead, onD
             {!fullAccess && <button type="button" className="br-btn br-primary" onClick={onEdit}>{tr("Zmień uprawnienia")}</button>}
             {runAgain("Uruchom ponownie", fullAccess)}
           </div>
-          {text.answer && (
-            <section className="br-partial">
-              <h4>{tr("Co bot zdążył zrobić")}</h4>
-              {full
-                ? <div className="br-body"><RichMarkdown text={text.answer} short /></div>
-                : <Document view={view} lead={text.answer} sections={[]} onRead={onRead} />}
-            </section>
-          )}
+          {partial}
         </>
       )}
     </article>
