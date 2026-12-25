@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 - The top of the list in Rozmowy matches the rest of the app. "Nowa rozmowa" is as high as the tabs beside it and on one line with them, "Tymczasowa" and the search have the same height and spacing, and "Zapisane" stands as close as the other groups. They stay in place while the list alone scrolls.
+- The tabs at the top of Rozmowy are the conversations you opened and have not closed. A conversation started on the phone, one that works in the background, one resumed after an update or the live screen no longer gets a tab by itself; the list shows its state. After a restart only the conversation you looked at last comes back, and the pile of tabs from an earlier version is gone on its own. Closing a tab takes only the tab away: the work goes on and the queued messages and unsent text stay. A temporary conversation still ends with its tab. Tabs keep a readable title and scroll when they do not fit.
 
 ## [2.0.11] - 2026-12-24
 

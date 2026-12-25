@@ -13,6 +13,7 @@ import { isPasswordInput, isPasswordRefusal } from "@/lib/passwords";
 import { LiveBlocked, LiveSession, type LiveDeps, type LiveOptions, type LiveState, type StopReason } from "@/lib/liveSession";
 import { liveFixtureAsk } from "@/lib/liveFixture";
 import { addHistory, fnThreadOptions, isInDisplay, liveThreadOptions, LIVE_PERMISSION, loadHistory, newAgentReply, toScreenPoint, type LiveAction, type LiveHistoryEntry } from "@/lib/screenLive";
+import { showLoose } from "@/lib/keptChats";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import { useDeskLocked } from "@/components/lockContext";
 import { useToast } from "@/components/ui/toast";
@@ -368,6 +369,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
         if (!alive || !fnOnRef.current || session.active || lockedRef.current) return;
         const id = chats.create(fnThreadOptions(chatDir.current, text));
         void chats.send(id, text, shot ? [shot.path] : []);
+        showLoose(id);
         void navigate({ to: SCREEN_ROUTE.rozmowa });
       },
     });

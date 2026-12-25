@@ -19,6 +19,7 @@ const api = vi.hoisted(() => {
   return {
     chatDir: async () => "/tmp/chat",
     voiceShortcut: async () => ({ active: "off" }),
+    voiceSetShortcut: vi.fn(async (_shortcut: string) => ({ active: "Fn" })),
     onLiveStop: listen("stop"),
     onGlobalDictateToggle: listen("dictate"),
     onVoiceState: listen("state"),
@@ -85,7 +86,9 @@ vi.mock("./chats", () => ({ useChats: () => ({ store: chats }) }));
 const agents = vi.hoisted(() => [{ id: "claude", installed: false }, { id: "codex", installed: true }]);
 vi.mock("./deskContext", () => ({ useDesk: () => ({ layout, agents }) }));
 
-import { getDefaultVoiceAgent, setClickApprovalMode, setClickGrounderMode, setDictationProvider } from "@/lib/voiceDefaults";
+import { FN_GRACE_MS } from "@/lib/fnQuestion";
+import { takeLoose } from "@/lib/keptChats";
+import { getDefaultVoiceAgent, setClickApprovalMode, setClickGrounderMode, setDictationProvider, setGlobalDictationEnabled } from "@/lib/voiceDefaults";
 import { LiveProvider, useScreenLive, type ScreenLiveValue } from "./live";
 
 let root: Root;
@@ -338,5 +341,21 @@ describe("a Live session on the Mac", () => {
     await task("co tu widać?");
     act(() => live.stop());
     expect(toast).toHaveBeenCalledOnce();
+  });
+
+  it("asks Rozmowy for the card of a question asked with the held key", async () => {
+    setGlobalDictationEnabled(false);
+    takeLoose();
+    api.voiceSetShortcut.mockResolvedValue({ active: "Fn" });
+    await act(async () => live.setFnOn(true));
+    await wait();
+    act(() => on.state({ listening: true, held: true, holdId: 1 }));
+    await wait();
+    act(() => on.state({ listening: false, held: true, holdId: 1 }));
+    act(() => on.final({ text: "co to jest?", owner: "hold", holdId: 1 }));
+    // More of the sentence may still come.
+    await wait(FN_GRACE_MS + 50);
+    expect(chats.create).toHaveBeenCalledOnce();
+    expect(takeLoose()).toBe(chats.create.mock.results[0].value);
   });
 });

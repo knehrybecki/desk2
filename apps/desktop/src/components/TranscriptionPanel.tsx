@@ -12,6 +12,7 @@ import type {
   TranscriptionTaskStatus,
 } from "@desk2/protocol";
 import { api } from "@/lib/api";
+import { showLoose } from "@/lib/keptChats";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import {
   buildTaskSessionPrompt,
@@ -343,6 +344,7 @@ export function TranscriptionPanel() {
         await chatStore.send(chatId, prompt);
         await setTaskStatus(task.id, "session");
         toast("Wysłano zadanie do nowej rozmowy.");
+        showLoose(chatId);
         void navigate({ to: SCREEN_ROUTE.rozmowa });
       }
     } catch (e) {

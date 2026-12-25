@@ -17,7 +17,7 @@ import { usePrefs } from "@/state/prefs";
 import { useToast } from "@/components/ui/toast";
 import { useChangesPane, useChatView } from "@/lib/chatView";
 import { copyText } from "@/lib/clipboard";
-import { isLoose } from "@/lib/keptChats";
+import { isLoose, showLoose, startAfresh } from "@/lib/keptChats";
 import { chatPeers, isAcp, threadModel } from "@/lib/tileChat";
 import { openHistory } from "@/lib/sessionHistory";
 import { watchVisibleChat } from "@/lib/visibleChats";
@@ -259,8 +259,7 @@ export function ChatPane({
             // The chat of a tile or a bot has one place; a conversation of Rozmowy stays on the list and a new one opens.
             if (!isLoose(thread) || meta.temporary || !chat.turns.length) return store.clear(id);
             if (!store.accepts(id)) return false;
-            store.create({ ...meta, id: undefined, title: "" });
-            void store.close(id);
+            startAfresh(store, thread);
             return true;
           },
           rename: meta.tile
@@ -422,7 +421,10 @@ export function ChatPane({
         improve: (text) => invoke<string>("chat_rewrite", { text }),
         copy: copyText,
         fork: (turnId) => {
-          if (store.fork(id, turnId)) void navigate({ to: SCREEN_ROUTE.rozmowa });
+          const fork = store.fork(id, turnId);
+          if (!fork) return;
+          showLoose(fork);
+          void navigate({ to: SCREEN_ROUTE.rozmowa });
         },
       },
       tr: (text: string, vars?: Record<string, string | number>) => {

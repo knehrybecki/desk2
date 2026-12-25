@@ -52,10 +52,12 @@
 <section class="sheet grow" aria-label="Aktywna rozmowa" style="--chat-zoom: {{chatZoom}}; --chat-w: {{chatW}}">
   <header class="pane-bar row">
     <button class="icon-btn list-open" data-hidden="{{listHidden}}" onClick="{{openList}}" aria-label="Pokaż listę" title="Pokaż listę"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM9 3v18"/></svg></button>
-    <div class="ptabs row grow">
-      <sc-for list="{{tabs}}" as="tb" hint-placeholder-count="2">
-        <div class="ptab" data-on="{{tb.on}}"><button class="ptab-main" onClick="{{tb.pick}}" title="{{tb.title}}"><desk-avatar id="{{tb.av}}" size="xs" state="{{tb.state}}"></desk-avatar><span class="clip">{{tb.title}}</span></button><sc-if value="{{tb.canClose}}" hint-placeholder-val="{{true}}"><button class="ptab-x" onClick="{{tb.close}}" aria-label="Zamknij kartę {{tb.title}}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></sc-if></div>
-      </sc-for>
+    <div class="ptab-strip row grow">
+      <div class="ptabs row">
+        <sc-for list="{{tabs}}" as="tb" hint-placeholder-count="2">
+          <div class="ptab" data-on="{{tb.on}}"><button class="ptab-main" onClick="{{tb.pick}}" title="{{tb.title}}"><desk-avatar id="{{tb.av}}" size="xs" state="{{tb.state}}"></desk-avatar><span class="clip">{{tb.title}}</span></button><sc-if value="{{tb.canClose}}" hint-placeholder-val="{{true}}"><button class="ptab-x" onClick="{{tb.close}}" aria-label="Zamknij kartę {{tb.title}}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></sc-if></div>
+        </sc-for>
+      </div>
       <button class="icon-btn" onClick="{{newChat}}" aria-label="Nowa rozmowa ⌘R" title="Nowa rozmowa ⌘R"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
     </div>
     <sc-if value="{{hasActive}}"><button class="icon-btn" onClick="{{toggleChanges}}" aria-pressed="{{changesOpen}}" aria-label="Zmiany obok" title="Zmiany obok ⌘⇧D"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v14M5 10h14M5 21h14"/></svg></button></sc-if>
