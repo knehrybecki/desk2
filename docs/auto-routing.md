@@ -41,7 +41,9 @@ Przykładowa reguła:
 - `minSize`, `maxSize`: `small`, `medium`, `large`.
 - Pominięte warunki pasują do dowolnego zadania. Profil jest wyznaczany
   lokalną heurystyką z polecenia. API pozwala przekazać jawny `profile`.
-- `agent`: `claude`, `codex`, `gemini`, `agy`. Nieinstalowane CLI są pomijane.
+- `agent`: `claude`, `codex`, `gemini`, `agy`, `mistral-vibe`, `opencode`. Nieinstalowane CLI są pomijane. Mistral Vibe obsługuje narzędzia (`uses_tools`), ale nie obrazy (`sees_images`) ani trybu tylko do odczytu (`Read` w botach).
+- Domyślne reguły (`rulesVersion: 3`) zawierają Mistral Vibe w zadaniach `quick`, `code` (`small`–`medium`), `review`, `writing` oraz w globalnym fallbacku (bez `vision` i bez czołówki `code` `large`). Konta z `customRules: false` aktualizują się automatycznie, a własne reguły (`customRules: true`) zostają nietknięte.
+- Zwykły tryb Auto poza Kierownikiem (boty, workflow, `routing_resolve`) nadal bierze pierwszą pasującą i dostępną regułę z listy.
 - `accountId`: identyfikator konta Desk. Pusty wybiera pierwsze dostępne
   konto dostawcy, z domyślnym na początku. Nieistniejące konto nie jest
   zastępowane ukradkiem innym.
@@ -68,6 +70,20 @@ zastępuje nowej decyzji człowieka ani aktualnego stanu projektu.
 
 `open_session` z zadaniem i bez modelu bierze agenta, model i effort z tych
 samych reguł (`delegation.rs`). Wskazany agent, konto, model i effort wygrywają.
+
+- Rozdział między agentów w trybie Kierownika: przy regułach domyślnych
+  (`customRules: false`) i bez wskazanego agenta/konta Desk równoważy podobnie
+  dobrych kandydatów według wolnego miejsca w limitach i historii ostatnich
+  przydziałów (ostatnie 8 decyzji z `router.json` plus bieżące równoległe
+  otwarcia w locie). Najtrudniejsze zadania w kodzie (`code`, `large`) nadal
+  zaczynają od najmocniejszych modeli (`claude/opus`, `codex`, `agy`). Własne
+  reguły (`customRules: true`) zachowują dokładnie kolejność ustawioną przez
+  właściciela. Powód `why` mówi, czemu wybrano tego agenta zamiast innego oraz
+  kogo i dlaczego pominięto (np. wyczerpany limit).
+- Mistral Vibe wchodzi do automatycznego rozdziału w Kierowniku, gdy właściciel
+  włączy dla niego „Praca agenta Mistral Vibe jest za darmo” (`freeAgents`);
+  bez tego jest pomijany z powodem kosztu w `why`, a wskazany ręcznie nadal
+  wymaga zgody (`why_ask`). Płatny klucz API nigdy nie rusza bez pytania.
 
 - Konto: to samo co prowadzącego, a bez niego konto projektu, także gdy reguła
   Auto wskazuje inne i gdy limit konta nie jest znany. Inne konto tego samego
