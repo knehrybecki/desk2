@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ci-return-view"
+description = "Enables the ci_return_view command without any pre-configured scope."
+commands.allow = ["ci_return_view"]
+
+[[permission]]
+identifier = "deny-ci-return-view"
+description = "Denies the ci_return_view command without any pre-configured scope."
+commands.deny = ["ci_return_view"]

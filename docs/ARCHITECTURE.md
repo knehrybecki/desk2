@@ -330,6 +330,20 @@ Historia i PR z `gh`.
 Funkcje: `status`, `diff`, `stage_path`, `unstage_path`, `stage_hunk`, `discard_path`, `commit`, `list_commits`, `list_prs`, `create_pr`, `pr_checks`.
 Komendy Tauri: `review_status`, `review_diff`, `review_stage_path`, `review_unstage_path`, `review_stage_hunk`, `review_discard_path`, `review_commit`, `review_list_commits`, `review_list_prs`, `review_create_pr`, `review_pr_checks`, `review_pr_diff`.
 
+**`ci_return/`** — Nieudane testy z GitHuba wracają same do agenta, który pisał kod.
+Wyłączone, dopóki człowiek nie włączy tego dla projektu w „Przegląd i git” (sekcja „Checki”). Agenci nie mają do tego narzędzia.
+Podział: `watch.rs` decyduje (czysta logika za cechą `Host`), `report.rs` czyta jedną odpowiedź GraphQL o gałęzi, `message.rs` pisze wiadomość i skraca log, `desk.rs` łączy to z sesjami, gitem, `gh` i Startem.
+Zasady:
+- Liczy się tylko gałąź z otwartą sesją, której HEAD jest już wypchnięty na github.com pod tą samą nazwą. Starsza zmiana i niewypchnięta poprawka nie dają wiadomości. Sesje prowadzone przez workflow są pomijane.
+- Wiadomość idzie dopiero po końcu wszystkich testów zmiany, do sesji, która nie pracuje i nie czeka na odpowiedź, gdy Desk jest odblokowany, a konto ma wolne miejsce. Nazwy testów, linki i log stoją w bloku `<dane-…>` jako dane, po usunięciu sekretów (`automations::redact`).
+- Najwyżej trzy próby na gałąź, potem jeden wpis na Starcie z tytułami zmian, które nie pomogły. Licznik zerują udane testy i słowo człowieka w tej sesji.
+- Test, który pada też na gałęzi docelowej, nie idzie do agenta. Przebieg anulowany albo bez maszyny GitHuba rusza jeszcze raz bez zużycia próby, a potem czeka na człowieka.
+- Gdy agent odpoczywa 30 minut bez nowej zmiany na GitHubie, sprawa trafia do człowieka. Na gałęzi głównej do agenta wracają tylko zmiany z adresem commita ustawionym w tym folderze.
+- Desk niczego nie scala, nie wypycha i nie zmienia uprawnień sesji.
+Stan leży w `ci-return.json` w folderze danych i jest zapisany przed wysłaniem, więc po restarcie nic nie idzie drugi raz. Bez włączonego projektu GitHub nie jest pytany; w toku testów co 2 minuty, po błędzie coraz rzadziej, najwyżej co godzinę.
+W ciszy „Kończę na dziś” naprawa działa dalej, a wpis dla człowieka czeka na liście bez powiadomienia.
+Komendy Tauri: `ci_return_view`, `ci_return_set`, `ci_return_stop`.
+
 ### 3.6 Docker i serwery
 
 **`docker.rs`** — Backend ekranu Docker.

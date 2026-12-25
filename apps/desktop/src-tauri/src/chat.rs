@@ -2129,6 +2129,7 @@ fn send_message<R: tauri::Runtime>(
 ) -> Result<(), String> {
     unlocked(lock)?;
     let shared = chats.get(chat_id)?;
+    crate::ci_return::wrote(handle, chat_id, &text);
     // The first message after the owner started persistent mode is round one.
     let text = crate::persistent_tools::first_round(handle, chat_id, text);
     Chat::send(&shared, text, attachments)
@@ -2136,6 +2137,7 @@ fn send_message<R: tauri::Runtime>(
 
 #[tauri::command(async)]
 pub fn chat_steer(
+    handle: AppHandle,
     chats: State<Chats>,
     lock: State<crate::lock::Lock>,
     chat_id: String,
@@ -2144,7 +2146,9 @@ pub fn chat_steer(
     attachments: Vec<Attachment>,
 ) -> Result<(), String> {
     unlocked(&lock)?;
-    Chat::steer(&chats.get(&chat_id)?, id, text, attachments)
+    let shared = chats.get(&chat_id)?;
+    crate::ci_return::wrote(&handle, &chat_id, &text);
+    Chat::steer(&shared, id, text, attachments)
 }
 
 #[tauri::command(async)]

@@ -108,6 +108,33 @@ describe("the result of a cloud session", () => {
   });
 });
 
+describe("failed tests that go back to the agent", () => {
+  const view = { on: true, branch: "feat/x", state: "none", attempt: 0, of: 3, tests: [], goal: "" };
+  const at = (ciReturn: object | null, actions = {}): Record<string, any> => new Component({ projectPath: "/project", actions, ciReturn }).renderVals();
+
+  it("says how it goes and lets the person stop it or begin again", () => {
+    expect(at(null).hasCiReturn).toBe(false);
+    expect(at({ ...view, on: false }).ciReturnOn).toBe(false);
+    const sent = at({ ...view, state: "sent", attempt: 2, tests: ["CI / test", "CI / lint"] });
+    expect([sent.ciText, sent.ciTests]).toEqual(["Agent poprawia nieudane testy, próba 2 z 3.", "Nieudane: CI / test, CI / lint"]);
+    expect([sent.ciCanStop, sent.ciCanBegin]).toEqual([true, false]);
+    for (const state of ["tried", "goal", "cut", "noChange", "notPushed", "stopped"]) {
+      const v = at({ ...view, state, goal: "main" });
+      expect([state, v.ciCanStop, v.ciCanBegin]).toEqual([state, false, true]);
+      expect(v.ciText).not.toMatch(/\{|Desk sprawdza/);
+    }
+  });
+
+  it("switches and stops through the backend", async () => {
+    const actions = { ciReturnSet: vi.fn().mockResolvedValue(undefined), ciReturnStop: vi.fn().mockResolvedValue(undefined) };
+    at({ ...view, on: false }, actions).toggleCiReturn();
+    at({ ...view, state: "sent" }, actions).ciStop();
+    at({ ...view, state: "stopped" }, actions).ciBegin();
+    await vi.waitFor(() => expect(actions.ciReturnStop.mock.calls).toEqual([[true], [false]]));
+    expect(actions.ciReturnSet).toHaveBeenCalledWith(true);
+  });
+});
+
 describe("GitHub Actions runs", () => {
   it("shows how long ago a run started", () => {
     const createdAt = new Date(Date.now() - 5 * 60_000).toISOString();

@@ -33,6 +33,7 @@ pub fn watch(app: AppHandle, state_dir: &Path) -> notify::Result<notify::Recomme
                 }
                 if matches!(state.event.as_str(), "Stop" | "StopFailure" | "Notification") { crate::note_terminal_limit(&app, &state.slug); }
                 crate::owner_events::terminal(&app, state.clone());
+                crate::ci_return::terminal(&app, &path, &state);
                 let _ = app.emit("session-state", state);
             }
         }

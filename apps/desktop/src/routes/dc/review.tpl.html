@@ -108,6 +108,26 @@
               <span class="overline">Checki</span>
               <span class="caption mono muted">{{checksSummary}}</span>
             </div>
+            <sc-if value="{{hasCiReturn}}" hint-placeholder-val="{{false}}">
+              <div class="stack" style="gap:6px">
+                <div class="between" style="gap:12px">
+                  <span title="{{ciReturnHint}}">Nieudane testy odsyłaj agentowi</span>
+                  <button class="switch" type="button" role="switch" aria-label="Nieudane testy odsyłaj agentowi" title="{{ciReturnHint}}" aria-checked="{{ciReturnOn}}" disabled="{{busy}}" onClick="{{toggleCiReturn}}"></button>
+                </div>
+                <sc-if value="{{ciReturnOn}}" hint-placeholder-val="{{false}}">
+                  <span class="caption {{ciTone}}" role="status">{{ciText}}</span>
+                  <sc-if value="{{ciTests}}" hint-placeholder-val="{{false}}">
+                    <span class="caption muted">{{ciTests}}</span>
+                  </sc-if>
+                  <sc-if value="{{ciCanStop}}" hint-placeholder-val="{{false}}">
+                    <button type="button" class="rv-link" style="align-self:flex-start" disabled="{{busy}}" onClick="{{ciStop}}">Zatrzymaj na tej gałęzi</button>
+                  </sc-if>
+                  <sc-if value="{{ciCanBegin}}" hint-placeholder-val="{{false}}">
+                    <button type="button" class="rv-link" style="align-self:flex-start" disabled="{{busy}}" onClick="{{ciBegin}}">Zacznij od nowa</button>
+                  </sc-if>
+                </sc-if>
+              </div>
+            </sc-if>
             <sc-if value="{{checksError}}" hint-placeholder-val="{{false}}">
               <div class="rv-err-box">{{checksError}}</div>
             </sc-if>

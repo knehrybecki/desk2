@@ -2357,6 +2357,16 @@ export const api = {
     if (isTauriRuntime()) await invoke<void>("review_rerun_workflow", { path, runId, failedOnly });
   },
 
+  // --- failed tests go back to the agent (ci_return) ---
+  ciReturnView: async (path: string): Promise<CiReturnView | null> =>
+    isTauriRuntime() ? invoke<CiReturnView>("ci_return_view", { path }) : null,
+  ciReturnSet: async (path: string, on: boolean): Promise<void> => {
+    if (isTauriRuntime()) await invoke<void>("ci_return_set", { path, on });
+  },
+  ciReturnStop: async (path: string, stop: boolean): Promise<void> => {
+    if (isTauriRuntime()) await invoke<void>("ci_return_stop", { path, stop });
+  },
+
   // --- servers (servers.rs) ---
   serversLoad: async (): Promise<ServerInventory> =>
     isTauriRuntime() ? invoke<ServerInventory>("servers_load") : cloneServerInventory(FALLBACK_SERVERS),
@@ -2857,6 +2867,17 @@ export const api = {
       ? listen<TranscriptionLiveStatus>(TRANSCRIPTION_UPDATE_EVENT, (ev) => cb(ev.payload))
       : trFixtureListen(cb),
 };
+
+/** Failed tests of GitHub on their way back to the agent, for the branch of one folder (`View` in ci_return/watch.rs). */
+export interface CiReturnView {
+  on: boolean;
+  branch: string;
+  state: "none" | "watching" | "ready" | "sent" | "passed" | "tried" | "goal" | "cut" | "noChange" | "notPushed" | "stopped";
+  attempt: number;
+  of: number;
+  tests: string[];
+  goal: string;
+}
 
 export interface PersistentStartRequest {
   objective: string;
