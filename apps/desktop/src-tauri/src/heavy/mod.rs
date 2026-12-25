@@ -799,7 +799,8 @@ mod tests {
         let ask = |command: &str| {
             let mut child = Command::new(&script).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
             let payload = serde_json::json!({ "tool_input": { "command": command } }).to_string();
-            child.stdin.take().unwrap().write_all(payload.as_bytes()).unwrap();
+            // After Desk has quit the hook ends at once and may not read the question.
+            let _ = child.stdin.take().unwrap().write_all(payload.as_bytes());
             child
         };
         let mut heavy = ask("cargo build");
