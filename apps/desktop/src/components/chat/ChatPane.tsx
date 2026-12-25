@@ -1,6 +1,7 @@
 import { isNaming } from "@/lib/naming";
 import { rememberChoice } from "@/lib/lastChoice";
 import { invoke } from "@tauri-apps/api/core";
+import { configureChat } from "@/lib/botThread";
 import type { PickedAttachment } from "@/lib/chatStore";
 import { attachFiles, preparePicked } from "@/lib/attachments";
 import { createElement, useEffect, useMemo, useRef, useState } from "react";
@@ -11,13 +12,13 @@ import { api, isTauriRuntime } from "@/lib/api";
 import { DcView } from "@/dc/logic";
 import { useTr } from "@/dc/useTr";
 import { useDesk } from "@/state/deskContext";
-import { useChats } from "@/state/chats";
+import { useChatsCore, useChatThread } from "@/state/chats";
 import { useOptionalCall } from "@/state/call";
 import { usePrefs } from "@/state/prefs";
 import { useToast } from "@/components/ui/toast";
 import { useChangesPane, useChatView } from "@/lib/chatView";
 import { copyText } from "@/lib/clipboard";
-import { isLoose } from "@/lib/keptChats";
+import { isLoose, showLoose, startAfresh } from "@/lib/keptChats";
 import { chatPeers, isAcp, threadModel } from "@/lib/tileChat";
 import { openHistory } from "@/lib/sessionHistory";
 import { watchVisibleChat } from "@/lib/visibleChats";
@@ -66,7 +67,8 @@ export function ChatPane({
   toastRef.current = toast;
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const { store, threads, queue } = useChats();
+  const { store, queue } = useChatsCore();
+  const thread = useChatThread(threadId);
   const { projects, layout, updateLayout, ownerFirstName, agents, accounts, dirtyCounts, setAccountSwitchSlug } = useDesk();
   const callCtx = useOptionalCall();
   const view = useChatView();
@@ -138,7 +140,6 @@ export function ChatPane({
       setLocalCallId(null);
     }
   }, [callCtx?.state.phase, localCallId]);
-  const thread = threads.find((t) => t.meta.id === threadId);
   const cwd = thread?.meta.cwd ?? "";
   const extra = layout?.extraFolders ?? [];
   const { data: files = [] } = useQuery({ queryKey: ["project-files", cwd], queryFn: () => api.projectFiles(cwd), enabled: !!cwd, staleTime: 60_000 });
@@ -166,6 +167,8 @@ export function ChatPane({
     () => createElement(PersistentBar, { threadId, open: persistentOpen, onOpenChange: setPersistentOpen }),
     [threadId, persistentOpen],
   );
+  const branch = info[0]?.branch ?? null;
+  const dirtyCount = dirtyCounts.get(cwd) ?? info[0]?.dirtyCount ?? null;
 
   const props = useMemo<ChatPaneProps | null>(() => {
     if (!thread) return null;
@@ -181,7 +184,6 @@ export function ChatPane({
         void deliver();
       });
     };
-    const dirtyCount = dirtyCounts.get(cwd) ?? info[0]?.dirtyCount ?? null;
     return {
       thread,
       ownerFirstName,
@@ -194,7 +196,7 @@ export function ChatPane({
           .map((m) => ({ id: m.id, name: m.name })),
       projects: roots,
       cleanDir,
-      branch: info[0]?.branch ?? null,
+      branch,
       dirtyCount,
       agyInstalled,
       availableAgents,
@@ -220,7 +222,7 @@ export function ChatPane({
         answer: (rid, allow, always) => void store.answer(id, rid, allow, always),
         answerQuestion: (rid, answers) => store.answerQuestion(id, rid, answers),
         configure: async (patch) => {
-          const done = await store.configure(id, patch);
+          const done = await configureChat(store, qc, id, patch).catch(() => false);
           const meta = store.get(id)?.meta;
           if (done && meta?.tile && !meta.mirror && !meta.tileAgent) rememberChoice(meta, patch);
           return done;
@@ -260,8 +262,7 @@ export function ChatPane({
             // The chat of a tile or a bot has one place; a conversation of Rozmowy stays on the list and a new one opens.
             if (!isLoose(thread) || meta.temporary || !chat.turns.length) return store.clear(id);
             if (!store.accepts(id)) return false;
-            store.create({ ...meta, id: undefined, title: "" });
-            void store.close(id);
+            startAfresh(store, thread);
             return true;
           },
           rename: meta.tile
@@ -423,7 +424,10 @@ export function ChatPane({
         improve: (text) => invoke<string>("chat_rewrite", { text }),
         copy: copyText,
         fork: (turnId) => {
-          if (store.fork(id, turnId)) void navigate({ to: SCREEN_ROUTE.rozmowa });
+          const fork = store.fork(id, turnId);
+          if (!fork) return;
+          showLoose(fork);
+          void navigate({ to: SCREEN_ROUTE.rozmowa });
         },
       },
       tr: (text: string, vars?: Record<string, string | number>) => {
@@ -434,7 +438,7 @@ export function ChatPane({
       toast: (t: string) => toast(t),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [thread, layout, updateLayout, ownerFirstName, files, discover, usesSharedMcp, sharedMcp, roots, cleanDir, info, dirtyCounts, agyInstalled, availableAgents, claudeAccounts, persistentOpen, persistentBar, artifacts, events, view, changesOpen, tile, botAvatar, botName, onUserMessage, callCtx, nativeLive, localCallId, store, queue, tr, lang, cwd, qc]);
+  }, [thread, layout, updateLayout, ownerFirstName, files, discover, usesSharedMcp, sharedMcp, roots, cleanDir, branch, dirtyCount, setAccountSwitchSlug, agyInstalled, availableAgents, claudeAccounts, persistentOpen, persistentBar, artifacts, events, view, changesOpen, tile, botAvatar, botName, onUserMessage, callCtx, nativeLive, localCallId, store, queue, tr, lang, cwd, qc]);
 
   const paneRef = useRef<HTMLDivElement>(null);
   const ready = !!props;

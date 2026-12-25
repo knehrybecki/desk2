@@ -29,6 +29,8 @@ describe("questions of an agent", () => {
   ] });
   it("tells a question from a permission", () => {
     expect(isQuestionTool("AskUserQuestion")).toBe(true);
+    // Antigravity and Mistral Vibe.
+    expect(isQuestionTool("ask_question")).toBe(true);
     expect(isQuestionTool("Bash")).toBe(false);
   });
   it("lists the questions with their options from the tool input", () => {

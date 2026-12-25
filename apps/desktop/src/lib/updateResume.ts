@@ -28,13 +28,13 @@ export interface ResumeItem {
 /** `crashed`: Desk ended again while it was going through the plan (the core writes this one). */
 type Why = "limit" | "stopped" | "temporary" | "closed" | "unknown" | "crashed";
 export interface Left { chatId: string; title: string; why: Why }
-export interface ResumePlan { version: string; items: ResumeItem[]; left: Left[]; leads: string[] }
+export interface ResumePlan { version: string; reason?: "update" | "restart"; items: ResumeItem[]; left: Left[]; leads: string[] }
 
 export interface ResumeBackend {
   plan(): Promise<ResumePlan | null>;
   /** Takes the conversation out of the plan. Null: it had its turn. */
   claim(chatId: string): Promise<ResumeItem | null>;
-  done(version: string, text: string): Promise<void>;
+  done(version: string, text: string, reason?: "update" | "restart"): Promise<void>;
   /** The slugs of the open sessions. */
   sessions(): Promise<string[]>;
   persist(chatId: string): Promise<unknown>;
@@ -145,6 +145,8 @@ export class UpdateResume {
     locked: () => boolean;
     /** The session that opened this one. */
     parent: (slug: string) => string | null | undefined;
+    /** The settings to go on with, when something else decides about some of them. */
+    settings?: (meta: ThreadMeta) => Promise<ThreadMeta>;
     sleep?: (ms: number) => Promise<void>;
   }) {}
 
@@ -186,7 +188,7 @@ export class UpdateResume {
     }
   }
 
-  private async go({ version, items, left, leads }: ResumePlan) {
+  private async go({ version, reason, items, left, leads }: ResumePlan) {
     const { store, backend } = this.desk;
     for (const lead of leads) store.note(lead, `[Desk: ${NEW_ADDRESSES}]`);
     const told: Told[] = left.map((l) => ({ ...l, why: REASON[l.why] }));
@@ -194,15 +196,17 @@ export class UpdateResume {
     const line = [...items].sort((a, b) => Number(!!a.meta?.managerMode) - Number(!!b.meta?.managerMode));
     for (const [i, { chatId, meta }] of line.entries()) {
       if (i) await this.sleep(GAP_MS);
-      const why = await this.resume(version, chatId, told).catch((e) => String(e));
+      const why = await this.resume(version, reason, chatId, told).catch((e) => String(e));
       if (why === null) continue;
       told.push({ chatId, title: named(store.get(chatId)?.meta ?? meta ?? { id: chatId, title: "", tile: slugOf(chatId) ?? null }), why });
     }
-    await backend.done(version, reportOf(told.filter((t) => !t.why).map((t) => t.title), told.filter((t) => t.why)));
+    const report = reportOf(told.filter((t) => !t.why).map((t) => t.title), told.filter((t) => t.why));
+    if (reason) await backend.done(version, report, reason);
+    else await backend.done(version, report);
   }
 
   /** Empty: it goes on. Null: nothing to tell. Else why it does not. */
-  private async resume(version: string, chatId: string, told: Told[]): Promise<string | null> {
+  private async resume(version: string, reason: "update" | "restart" | undefined, chatId: string, told: Told[]): Promise<string | null> {
     const { store, queue, kept, team, backend, parent } = this.desk;
     const slug = slugOf(chatId);
     // The list of sessions comes a moment after the start.
@@ -210,16 +214,17 @@ export class UpdateResume {
     if (slug && !(await this.until(isOpen))) return (await this.unlockedDo(() => backend.claim(chatId))) && REASON.closed;
     const item = await this.unlockedDo(() => backend.claim(chatId));
     if (!item) return null;
+    const meta = item.meta && (await this.desk.settings?.({ ...item.meta, id: chatId }) ?? item.meta);
     // The owner was quicker: the conversation goes on with their message.
     const now = store.get(chatId);
     if (now?.meta.started || now?.chat.busy) return null;
-    if (item.meta) {
-      store.seed({ ...item.meta, id: chatId, started: false, mirror: false, mcpChanging: false }, { ...reopened(chatId, item.turns ?? []), usage: item.usage ?? null, sessionId: item.sessionId });
+    if (meta) {
+      store.seed({ ...meta, id: chatId, started: false, mirror: false, mcpChanging: false }, { ...reopened(chatId, item.turns ?? []), usage: item.usage ?? null, sessionId: item.sessionId });
     } else if (!kept.open(chatId)) return REASON.unknown;
     if (item.reply) team.goOn(chatId, item.reply);
     const children = told.filter((t) => slug && parent(slugOf(t.chatId) ?? "") === slug)
       .map((t) => `${slugOf(t.chatId)} (${t.title}): ${t.why ? `stoi, ${t.why}` : "pracuje dalej"}`);
-    const note = item.worked ? updateNote({ version, asked: item.asked, unread: unreadOf(store.get(chatId)!.chat.turns), children }) : undefined;
+    const note = item.worked ? updateNote({ version, reason, asked: item.asked, unread: unreadOf(store.get(chatId)!.chat.turns), children }) : undefined;
     queue.bringBack(chatId, item.queue ?? [], note);
     // Its disk is away: the message waits, and goes out when the disk is back.
     if (store.isSuspended(chatId)) return "";

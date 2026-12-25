@@ -1,3 +1,4 @@
+import { Suspense, lazy, type ComponentProps, type ComponentType } from "react";
 import {
   createHashHistory,
   createRootRoute,
@@ -11,23 +12,36 @@ import { AppShell } from "@/components/Shell";
 import { StartView } from "@/routes/start";
 import { ConversationsView } from "@/routes/rozmowa";
 import { SessionsView } from "@/routes/sessions";
-import { MockupsView } from "@/routes/artifacts/MockupsView";
-import { FlowScreen } from "@/routes/flow/FlowScreen";
-import { SkillsHubView } from "@/routes/skills";
-import { AutomationsView } from "@/routes/automations";
-import { BotsView } from "@/routes/bots";
-import { AccountsView } from "@/routes/accounts";
-import { DockerView } from "@/routes/docker";
-import { FilesView } from "@/routes/files";
-import { BrowserView } from "@/routes/browser";
-import { GlosView } from "@/routes/glos";
-import { ReviewView } from "@/routes/review";
-import { RemoteView } from "@/routes/remote";
-import { ServersView } from "@/routes/servers";
-import { SettingsView } from "@/routes/settings";
-import { OnboardingView } from "@/routes/onboarding";
 import { ONBOARDING_ROUTE } from "@/lib/onboarding";
 import { SCREEN_ROUTE } from "@/lib/nav";
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function lazyScreen<T extends ComponentType<any>>(loader: () => Promise<{ default: T }>) {
+  const Lazy = lazy(loader);
+  return function LazyRoute(props: ComponentProps<T>) {
+    return (
+      <Suspense fallback={null}>
+        <Lazy {...props} />
+      </Suspense>
+    );
+  };
+}
+
+const MockupsView = lazyScreen(() => import("@/routes/artifacts/MockupsView").then((m) => ({ default: m.MockupsView })));
+const FlowScreen = lazyScreen(() => import("@/routes/flow/FlowScreen").then((m) => ({ default: m.FlowScreen })));
+const SkillsHubView = lazyScreen(() => import("@/routes/skills").then((m) => ({ default: m.SkillsHubView })));
+const AutomationsView = lazyScreen(() => import("@/routes/automations").then((m) => ({ default: m.AutomationsView })));
+const BotsView = lazyScreen(() => import("@/routes/bots").then((m) => ({ default: m.BotsView })));
+const AccountsView = lazyScreen(() => import("@/routes/accounts").then((m) => ({ default: m.AccountsView })));
+const DockerView = lazyScreen(() => import("@/routes/docker").then((m) => ({ default: m.DockerView })));
+const FilesView = lazyScreen(() => import("@/routes/files").then((m) => ({ default: m.FilesView })));
+const BrowserView = lazyScreen(() => import("@/routes/browser").then((m) => ({ default: m.BrowserView })));
+const GlosView = lazyScreen(() => import("@/routes/glos").then((m) => ({ default: m.GlosView })));
+const ReviewView = lazyScreen(() => import("@/routes/review").then((m) => ({ default: m.ReviewView })));
+const RemoteView = lazyScreen(() => import("@/routes/remote").then((m) => ({ default: m.RemoteView })));
+const ServersView = lazyScreen(() => import("@/routes/servers").then((m) => ({ default: m.ServersView })));
+const SettingsView = lazyScreen(() => import("@/routes/settings").then((m) => ({ default: m.SettingsView })));
+const OnboardingView = lazyScreen(() => import("@/routes/onboarding").then((m) => ({ default: m.OnboardingView })));
 
 const rootRoute = createRootRoute({
   component: () => (
@@ -172,9 +186,36 @@ const routeTree = rootRoute.addChildren([
   onboardingRoute,
 ]);
 
+const LAST_ROUTE_KEY = "desk2.last-route";
+const RESTORABLE_ROUTES = new Set<string>(Object.values(SCREEN_ROUTE));
+
+if (typeof window !== "undefined") {
+  try {
+    const hash = window.location.hash;
+    if (!hash || hash === "#" || hash === "#/") {
+      const saved = localStorage.getItem(LAST_ROUTE_KEY);
+      if (saved && saved !== SCREEN_ROUTE.start && RESTORABLE_ROUTES.has(saved)) {
+        window.location.hash = `#${saved}`;
+      }
+    }
+  } catch {
+    /* ignore storage errors */
+  }
+}
+
 export const router = createRouter({
   routeTree,
   history: createHashHistory(),
+});
+
+router.subscribe("onResolved", ({ toLocation }) => {
+  try {
+    if (RESTORABLE_ROUTES.has(toLocation.pathname)) {
+      localStorage.setItem(LAST_ROUTE_KEY, toLocation.pathname);
+    }
+  } catch {
+    /* ignore storage errors */
+  }
 });
 
 declare module "@tanstack/react-router" {

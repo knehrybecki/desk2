@@ -12,6 +12,7 @@
         <div class="row wrap" style="justify-content:center"><button class="sbtn" onClick="{{suggestPlan}}">Ułóż plan pracy</button><button class="sbtn" onClick="{{suggestTest}}">Zaproponuj testy</button></div>
       </div>
     </sc-if>
+    <sc-if value="{{hasOlderTurns}}"><button type="button" class="sbtn older-turns-btn" onClick="{{showOlderTurns}}">{{olderTurnsLabel}}</button></sc-if>
     <sc-for list="{{turns}}" as="t">
       <sc-if value="{{t.event}}"><sc-slot value="{{t.card}}"></sc-slot></sc-if>
       <sc-if value="{{t.user}}">

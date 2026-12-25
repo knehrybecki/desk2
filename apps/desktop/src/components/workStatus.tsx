@@ -1,3 +1,4 @@
+import { useContext } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useToast } from "@/components/ui/toast";
@@ -5,6 +6,7 @@ import { useTr } from "@/dc/useTr";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import { WORK_KEY, fill, kindName, openWorkPanel, reasonText, timeText, workApi, type WorkStatus } from "@/lib/work";
 import { useChats } from "@/state/chats";
+import { ChatsCoreContext } from "@/state/chatsCoreContext";
 
 /** `fresh`: also what runs right now, for the open panel. */
 export function useWork(enabled = true, fresh = false) {
@@ -55,11 +57,16 @@ export interface QueuedRow { text: string; reason: string; time: string; tip: st
 
 export function useQueued(enabled: boolean): Record<string, QueuedRow> {
   const tr = useTr();
-  const { threads } = useChats();
+  // In production ChatProvider provides ChatsCoreContext (zero re-renders on background chat streaming);
+  // in tests that partially mock `@/state/chats` with only `useChats`, fall back cleanly.
+  const core = useContext(ChatsCoreContext);
+  const fallbackThreads = core ? null : useChats().threads;
   const openSettings = useWorkSettings();
   const { data } = useWork(enabled);
   const rows: Record<string, QueuedRow> = {};
-  for (const w of data?.waiting ?? []) {
+  const waiting = data?.waiting ?? [];
+  const threads = waiting.length > 0 ? (core ? core.store.getSnapshot() : fallbackThreads ?? []) : [];
+  for (const w of waiting) {
     const slug = threads.find(({ meta }) => meta.id === w.owner)?.meta.tile ?? w.owner.replace(/^tile:/, "");
     // The one that waits longest comes first.
     if (rows[slug]) continue;

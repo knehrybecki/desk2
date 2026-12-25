@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactN
 import { ArrowRight, ArrowUp, Loader2, Sparkles, Trash2, Users } from "lucide-react";
 import { AgentAvatar } from "@/components/AgentAvatar";
 import { RichMarkdown } from "@/components/chat/RichMarkdown";
-import { useChats } from "@/state/chats";
+import { useChatsCore } from "@/state/chats";
 import { useTr } from "@/dc/useTr";
 import type { BotWorld } from "@/lib/botThread";
 import { teamTargets } from "@/lib/teamChannel";
@@ -28,7 +28,7 @@ export function TeamChannelPane({
 }: TeamChannelPaneProps) {
   const tr = useTr();
   const { bots } = world;
-  const { team } = useChats();
+  const { team } = useChatsCore();
   const messages = useSyncExternalStore(team.subscribe, team.list);
   const busy = useSyncExternalStore(team.subscribe, team.busy);
   const [draft, setDraft] = useState("");

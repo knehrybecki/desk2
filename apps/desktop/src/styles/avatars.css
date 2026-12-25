@@ -407,8 +407,21 @@
   }
 }
 
-/* Live audio must not keep transforming a hidden document. */
+/* Idle small/medium avatars skip continuous clipped-SVG shimmer & breathing to keep WebKit.GPU quiet. */
+.desk-av[data-state="idle"]:not(.desk-av--lg):not(.desk-av--xl) .desk-av__body,
+.desk-av[data-state="idle"]:not(.desk-av--lg):not(.desk-av--xl) .desk-av__sheen,
+.desk-av[data-state="idle"]:not(.desk-av--lg):not(.desk-av--xl) .desk-av__sheen--alt,
+.desk-av[data-state="idle"]:not(.desk-av--lg):not(.desk-av--xl) .desk-av__eyes {
+  animation: none;
+}
+
+/* Live audio and SVG animations must not keep transforming a hidden document. */
 .desk-av[data-paused="true"] .desk-av__body,
-.desk-av[data-paused="true"] .desk-av__ring {
+.desk-av[data-paused="true"] .desk-av__ring,
+.desk-av[data-paused="true"] .desk-av__sheen,
+.desk-av[data-paused="true"] .desk-av__sheen--alt,
+.desk-av[data-paused="true"] .desk-av__eyes,
+.desk-av[data-paused="true"] .desk-av__eye {
+  animation-play-state: paused !important;
   transform: none;
 }

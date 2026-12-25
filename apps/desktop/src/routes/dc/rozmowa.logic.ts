@@ -13,7 +13,7 @@ export type RzConversation = LooseRow & ConversationState & { time: string; grou
 export interface RzSaved { id: string; name: string; description: string }
 
 export interface RozmowaProps {
-  /** Open chat threads (tabs), newest first; tile chats are not listed. */
+  /** The cards: conversations the owner opened and has not closed, in their order. */
   threads: Thread[];
   activeId: string;
   /** Every conversation of Rozmowy, open or not, newest first. */

@@ -144,6 +144,7 @@ fn is_question_tool(tool: &str) -> bool {
     tool.eq_ignore_ascii_case("AskUserQuestion")
         || tool.eq_ignore_ascii_case("ask_user")
         || tool.eq_ignore_ascii_case("request_user_input")
+        || tool.eq_ignore_ascii_case("ask_question")
 }
 
 impl Turn {
@@ -1258,5 +1259,67 @@ mod tests {
         assert!(turn.allow_yolo(&mut events).is_none());
         assert_eq!(events.len(), 1);
         assert!(turn.pending.contains_key("r2"));
+    }
+
+    #[test]
+    fn perf_chat_jsonl_decode_vs_pty_raw_passthrough() {
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        // Build 10,000 realistic Claude stream-json lines (text deltas + tool_use + tool_result).
+        const ROUNDS: usize = 500;
+        let rows: Vec<&str> = CLAUDE.lines().filter(|l| !l.is_empty()).collect();
+        let mut total_jsonl_bytes = 0usize;
+        let mut total_events = 0usize;
+        let mut serialized_ipc_bytes = 0usize;
+
+        let t_chat = Instant::now();
+        for _ in 0..ROUNDS {
+            let mut turn = Turn::default();
+            for row in &rows {
+                total_jsonl_bytes += row.len() + 1;
+                let (next, emitted) = line(Agent::Claude, turn, row);
+                turn = next;
+                for event in emitted {
+                    let payload = Payload {
+                        chat_id: "perf-chat",
+                        event,
+                    };
+                    let encoded = serde_json::to_vec(&payload).unwrap();
+                    serialized_ipc_bytes += encoded.len();
+                    black_box(encoded);
+                    total_events += 1;
+                }
+            }
+        }
+        let chat_ms = t_chat.elapsed().as_secs_f64() * 1000.0;
+
+        // Compare against PTY raw 64 KB chunk forwarding (exact hot loop in pty.rs) for the same byte volume.
+        let pty_stream = vec![b'x'; total_jsonl_bytes];
+        let mut forwarded_bytes = 0usize;
+        let mut pty_chunks = 0usize;
+        let t_pty = Instant::now();
+        for chunk in pty_stream.chunks(64 * 1024) {
+            let frame = chunk.to_vec();
+            forwarded_bytes += frame.len();
+            black_box(frame);
+            pty_chunks += 1;
+        }
+        let pty_ms = t_pty.elapsed().as_secs_f64() * 1000.0;
+
+        assert_eq!(forwarded_bytes, total_jsonl_bytes);
+        assert!(total_events > 0);
+        println!(
+            "RUST_PERF_JSON={{\"rounds\":{},\"lines\":{},\"inputBytes\":{},\"events\":{},\"ipcJsonBytes\":{},\"ptyChunks\":{},\"chatMs\":{:.3},\"ptyMs\":{:.3},\"ratio\":{:.1}}}",
+            ROUNDS,
+            ROUNDS * rows.len(),
+            total_jsonl_bytes,
+            total_events,
+            serialized_ipc_bytes,
+            pty_chunks,
+            chat_ms,
+            pty_ms,
+            if pty_ms > 0.0 { chat_ms / pty_ms } else { 0.0 }
+        );
     }
 }

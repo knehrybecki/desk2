@@ -170,6 +170,7 @@
     "allow-update-check",
     "allow-update-install",
     "allow-update-resume-save",
+    "allow-update-resume-checkpoint",
     "allow-update-resume-plan",
     "allow-update-resume-claim",
     "allow-update-resume-done",

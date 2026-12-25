@@ -3,18 +3,26 @@
 //! comes from the window, which has the models of the agents and their benchmarks.
 
 use crate::layout::Layout;
-use crate::router::{self, Availability, Decision, Profile, Rule, Size};
+use crate::router::{self, Availability, Decision, Kind, Profile, Rule, Size};
 use crate::accounts::{AccountUsage, Whose};
 use crate::usage::{self, Window};
 use crate::{accounts, phone_host, routing_runtime, spent};
 use serde::Deserialize;
+use std::collections::BTreeSet;
 use std::path::Path;
+use std::sync::{Mutex, OnceLock};
 use tauri::AppHandle;
 
 /// Above this share of the window a further task gets a fresh session.
 const FULL_PERCENT: u64 = 80;
 /// From here on a model that has to read the whole conversation again is worth a word.
 const LONG_TOKENS: u64 = 20_000;
+/// How many recent routed decisions Manager balancing considers.
+const RECENT_WINDOW: usize = 8;
+/// How far back in `router.json` log Manager balancing looks (2 hours).
+const RECENT_HORIZON_MS: i64 = 2 * 60 * 60 * 1000;
+/// How long an in-flight suggestion counts before `remember` persists it (30 seconds).
+const IN_FLIGHT_TTL_MS: i64 = 30_000;
 
 /// What Desk takes for a task when nobody named a model.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,13 +111,54 @@ struct Money<'a> {
     free: &'a dyn Fn(&str) -> bool,
 }
 
+/// Context for balancing similarly good agents in Manager mode (built-in rules only).
+struct Balance<'a> {
+    /// Active for built-in rules (`!custom_rules`) when neither agent nor account was explicitly named.
+    enabled: bool,
+    /// Current limit readings for known accounts (Claude, Codex, Antigravity).
+    readings: &'a [AccountUsage],
+    /// Recent routed agent ids (oldest to newest) from history and in-flight opens.
+    recent: &'a [String],
+    /// Agents the owner explicitly marked as free (`layout.free_agents`).
+    free_agents: &'a [String],
+}
+
+impl Balance<'_> {
+    fn off() -> Self {
+        Balance { enabled: false, readings: &[], recent: &[], free_agents: &[] }
+    }
+}
+
+struct ExpandedRules {
+    rules: Vec<Rule>,
+    /// Index where fallback accounts with unknown limits begin.
+    unknown_from: usize,
+    /// Installed agents skipped because Desk does not know who pays for them.
+    cost_skipped: Vec<String>,
+}
+
 /// The rules for this work, one for each account that may do it, the best first. A rule of Auto says which agent and
 /// model; its account counts only after the one of the lead or the project. Another account of the same agent comes in
 /// when the limit of that one is known to be used up, and one whose limit nobody knows comes after everything else.
-fn rules_for(rules: &[Rule], agent: Option<&str>, av: &Availability, money: &Money) -> Vec<Rule> {
-    let (mut first, mut unknown) = (vec![], vec![]);
-    // OpenCode has no provider of its own: where the work would go is not known, so Desk does not send it there.
-    for r in rules.iter().filter(|r| agent.is_none_or(|a| a == r.agent)).filter(|r| r.agent != "opencode" || agent.is_some()) {
+fn rules_for(rules: &[Rule], p: &Profile, agent: Option<&str>, av: &Availability, money: &Money, free_agents: &[String]) -> ExpandedRules {
+    let (mut first, mut unknown, mut cost_skipped) = (vec![], vec![], vec![]);
+    let mut cost_seen = BTreeSet::new();
+    for r in rules.iter().filter(|r| agent.is_none_or(|a| a == r.agent)) {
+        // OpenCode has no provider of its own: where the work would go is not known, so Desk does not send it there.
+        if r.agent == "opencode" && agent.is_none() {
+            continue;
+        }
+        // Agents without Desk-known subscriptions (e.g. Mistral Vibe) are never picked automatically unless the owner
+        // explicitly marked them as free (`freeAgents`); otherwise Desk keeps the cost rule and records why it skipped.
+        if !matches!(r.agent.as_str(), "claude" | "codex" | "gemini" | "agy")
+            && agent.is_none()
+            && !free_agents.iter().any(|id| id == &r.agent)
+        {
+            if r.matches(p) && av.installed.contains(&r.agent) && cost_seen.insert(r.agent.clone()) {
+                cost_skipped.push(format!("{}: koszt nieznany (nie oznaczony jako darmowy)", r.agent));
+            }
+            continue;
+        }
         let on = |id: &str| Rule { account_id: id.into(), ..r.clone() };
         if let Some(id) = money.named {
             first.push(on(id));
@@ -148,8 +197,9 @@ fn rules_for(rules: &[Rule], agent: Option<&str>, av: &Availability, money: &Mon
             unknown.extend(dark.into_iter().filter(|id| !main(id)).map(on));
         }
     }
+    let unknown_from = first.len();
     first.extend(unknown);
-    first
+    ExpandedRules { rules: first, unknown_from, cost_skipped }
 }
 
 /// An account that the lead named is not questioned: what is known of its limit does not stop it.
@@ -217,8 +267,15 @@ struct Named {
     effort: bool,
 }
 
+#[derive(Clone, Copy)]
+enum CostKind {
+    Subscription,
+    Api,
+    Free,
+}
+
 /// Why this agent, model and effort, with what they cost. What is not known is called so.
-fn explain(d: &Decision, picked: bool, effort: &str, named: Named, rate: Option<&Rate>, api: bool, windows: Option<&[Window]>) -> String {
+fn explain(d: &Decision, picked: bool, effort: &str, named: Named, rate: Option<&Rate>, cost: CostKind, windows: Option<&[Window]>) -> String {
     let mut parts = vec![d.reason.clone()];
     if named.agent { parts.push(format!("agent {} (wskazany)", d.agent)); }
     let source = |r: &Rate| {
@@ -232,11 +289,13 @@ fn explain(d: &Decision, picked: bool, effort: &str, named: Named, rate: Option<
     }
     let level = rate.map_or(Some(effort), |r| r.effort.as_deref()).filter(|e| !e.is_empty());
     parts.push(if named.effort { format!("wysiłek {effort} (wskazany)") } else { level.map_or("wysiłek: bez wyboru".into(), |e| format!("wysiłek {e}")) });
-    parts.push(if !api { format!("koszt: abonament, {}", limits(windows)) } else {
-        match rate.and_then(|r| Some((r, r.price_in?, r.price_out?))) {
+    parts.push(match cost {
+        CostKind::Free => "koszt: oznaczony jako darmowy".into(),
+        CostKind::Subscription => format!("koszt: abonament, {}", limits(windows)),
+        CostKind::Api => match rate.and_then(|r| Some((r, r.price_in?, r.price_out?))) {
             Some((r, input, output)) => format!("koszt: ${input} / ${output} za 1 mln tokenów wejścia / wyjścia ({})", source(r)),
             None => "koszt: konto API, cena nieznana".into(),
-        }
+        },
     });
     parts.push(rate.and_then(|r| r.window).map_or("okno modelu nieznane".into(), |w| format!("okno {}", thousands(w))));
     parts.join("; ")
@@ -355,6 +414,331 @@ pub struct Payer {
     pub why: String,
 }
 
+/// Tracks suggestions made by `suggest` that have not yet been persisted by `remember`,
+/// so parallel `open_session` calls in the same Manager turn distribute across agents.
+static IN_FLIGHT: OnceLock<Mutex<Vec<(i64, String)>>> = OnceLock::new();
+
+fn in_flight_list() -> &'static Mutex<Vec<(i64, String)>> {
+    IN_FLIGHT.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn note_in_flight(agent: &str, now_ms: i64) {
+    let mut list = in_flight_list().lock().unwrap_or_else(|e| e.into_inner());
+    list.retain(|(at, _)| now_ms.saturating_sub(*at) < IN_FLIGHT_TTL_MS);
+    list.push((now_ms, routed(agent).to_string()));
+}
+
+fn clear_in_flight(agent: &str) {
+    let target = routed(agent);
+    let mut list = in_flight_list().lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(pos) = list.iter().position(|(_, a)| a == target) {
+        list.remove(pos);
+    }
+}
+
+fn recent_agents(log: &[router::LogEntry], now_ms: i64) -> Vec<String> {
+    let mut out: Vec<String> = log
+        .iter()
+        .filter(|e| now_ms.saturating_sub(e.at_ms) <= RECENT_HORIZON_MS)
+        .map(|e| routed(&e.decision.agent).to_string())
+        .collect();
+    {
+        let mut list = in_flight_list().lock().unwrap_or_else(|e| e.into_inner());
+        list.retain(|(at, _)| now_ms.saturating_sub(*at) < IN_FLIGHT_TTL_MS);
+        out.extend(list.iter().map(|(_, a)| a.clone()));
+    }
+    let cut = out.len().saturating_sub(RECENT_WINDOW);
+    out.drain(..cut);
+    out
+}
+
+fn rule_label(agent: &str, model: &str) -> String {
+    if model.is_empty() { agent.to_string() } else { format!("{agent}/{model}") }
+}
+
+fn kind_name(k: Kind) -> &'static str {
+    match k { Kind::Code => "kod", Kind::Review => "przegląd", Kind::Research => "badanie", Kind::Writing => "pisanie", Kind::Quick => "krótka odpowiedź" }
+}
+
+fn size_name(s: Size) -> &'static str {
+    match s { Size::Small => "małe", Size::Medium => "średnie", Size::Large => "duże" }
+}
+
+/// Highest used percent among the deciding limit windows of this candidate.
+fn candidate_used_percent(readings: &[AccountUsage], agent: &str, account_id: &str, model: &str) -> Option<f64> {
+    let u = readings.iter().find(|u| {
+        u.agent == agent && (account_id.is_empty() || u.account_id == account_id)
+    })?;
+    if u.windows.is_empty() {
+        return None;
+    }
+    let mut peak = usage::deciding(&u.windows)
+        .into_iter()
+        .map(|w| w.used_percent)
+        .fold(0.0_f64, f64::max);
+    if !model.is_empty() {
+        let low = model.to_ascii_lowercase();
+        let group_peak = u.windows.iter()
+            .filter(|w| w.group.as_deref().is_some_and(|g| {
+                let g = g.to_ascii_lowercase();
+                low.contains(&g) || g.contains(&low)
+            }))
+            .map(|w| w.used_percent)
+            .fold(None, |acc: Option<f64>, v| Some(acc.map_or(v, |a| a.max(v))));
+        if let Some(gp) = group_peak {
+            peak = if agent == "agy" { gp } else { peak.max(gp) };
+        }
+    }
+    Some(peak.clamp(0.0, 100.0))
+}
+
+fn candidate_tier(p: &Profile, r: &Rule, unknown_fallback: bool) -> u8 {
+    if unknown_fallback {
+        return 3;
+    }
+    let specific = r.kind.is_some() || (p.needs_vision && r.needs_vision == Some(true));
+    if !specific {
+        return 2;
+    }
+    if p.kind == Kind::Code && p.size == Size::Large {
+        let frontier = match r.agent.as_str() {
+            "claude" => r.model.is_empty() || r.model.to_ascii_lowercase().contains("opus"),
+            "codex" | "agy" => true,
+            _ => false,
+        };
+        if !frontier {
+            return 1;
+        }
+    }
+    0
+}
+
+struct Candidate {
+    rule: Rule,
+    account_id: String,
+    rule_idx: usize,
+    tier: u8,
+    used_percent: Option<f64>,
+    is_free_agent: bool,
+    recent_count: usize,
+    was_last: bool,
+    account_skipped: Vec<String>,
+}
+
+fn describe_candidate(c: &Candidate) -> String {
+    let mut bits = Vec::new();
+    if c.is_free_agent {
+        bits.push("darmowy".to_string());
+    } else if let Some(pct) = c.used_percent {
+        bits.push(format!("limit {:.0}%", pct));
+    }
+    if c.recent_count > 0 || !bits.is_empty() {
+        bits.push(format!("ostatnie: {}", c.recent_count));
+    }
+    if bits.is_empty() {
+        "brak odczytu limitu".to_string()
+    } else {
+        bits.join(", ")
+    }
+}
+
+/// Evaluates all matching rules, collects skipped reasons, and picks the best candidate in the highest
+/// available quality tier using free limit room, recent assignments, and rule priority.
+fn route_balanced(p: &Profile, expanded: &ExpandedRules, av: &Availability, balance: &Balance) -> Result<Decision, String> {
+    let recent_slice = if balance.recent.len() > RECENT_WINDOW {
+        &balance.recent[balance.recent.len() - RECENT_WINDOW..]
+    } else {
+        balance.recent
+    };
+    let last_agent = recent_slice.last().map(String::as_str);
+
+    let mut seen_rule = BTreeSet::new();
+    let mut seen_agent = BTreeSet::new();
+    let mut candidates: Vec<Candidate> = vec![];
+    // (rule_idx, installed, reason_text)
+    let mut skipped_entries: Vec<(usize, bool, String)> = vec![];
+
+    for (idx, r) in expanded.rules.iter().enumerate() {
+        if !r.matches(p) {
+            continue;
+        }
+        let base_label = rule_label(&r.agent, &r.model);
+        let id = format!("{base_label}:{}", r.account_id);
+        let display_id = if r.account_id.is_empty() { base_label.clone() } else { id.clone() };
+        if !seen_rule.insert(id.clone()) {
+            continue;
+        }
+        let acc_candidates = if r.account_id.is_empty() {
+            av.accounts.get(&r.agent).cloned().unwrap_or_else(|| vec![String::new()])
+        } else {
+            vec![r.account_id.clone()]
+        };
+        let account = acc_candidates.iter().find(|cid| av.account_spent(cid, &r.model).is_none());
+        let account_id = account.cloned().unwrap_or_default();
+        let installed = av.installed.contains(&r.agent);
+        let why = if !r.account_id.is_empty() && !av.accounts.get(&r.agent).is_some_and(|ids| ids.contains(&r.account_id)) {
+            Some("konto nie istnieje dla tego dostawcy".to_string())
+        } else if !installed {
+            Some("agent nie jest zainstalowany".to_string())
+        } else if let Some(w) = av.spent_reason(&r.agent, &r.model) {
+            Some(format!("wykorzystany limit ({w})"))
+        } else if account.is_none() {
+            if let Some(w) = acc_candidates.iter().find_map(|cid| av.account_spent(cid, &r.model)) {
+                Some(format!("wykorzystany limit konta ({w})"))
+            } else {
+                Some("limit konta został wykorzystany".to_string())
+            }
+        } else if p.needs_vision && !router::sees_images(&r.agent) {
+            Some("nie obsługuje obrazów".to_string())
+        } else if p.needs_tools && !router::uses_tools(&r.agent) {
+            Some("nie obsługuje narzędzi".to_string())
+        } else {
+            None
+        };
+        if let Some(why) = why {
+            skipped_entries.push((idx, installed, format!("{display_id}: {why}")));
+            continue;
+        }
+        if !seen_agent.insert(r.agent.clone()) {
+            continue;
+        }
+        let mut account_skipped = vec![];
+        if r.account_id.is_empty() && !account_id.is_empty() {
+            for cid in &acc_candidates {
+                if cid == &account_id {
+                    break;
+                }
+                if let Some(w) = av.account_spent(cid, &r.model) {
+                    account_skipped.push(format!("konto {cid}: wykorzystany limit ({w})"));
+                }
+            }
+        }
+        let tier = candidate_tier(p, r, idx >= expanded.unknown_from);
+        let is_free_agent = balance.free_agents.iter().any(|a| a == &r.agent);
+        let used_percent = candidate_used_percent(balance.readings, &r.agent, &account_id, &r.model);
+        let recent_count = recent_slice.iter().filter(|a| routed(a) == r.agent).count();
+        let was_last = last_agent.is_some_and(|a| routed(a) == r.agent);
+        candidates.push(Candidate {
+            rule: r.clone(),
+            account_id,
+            rule_idx: idx,
+            tier,
+            used_percent,
+            is_free_agent,
+            recent_count,
+            was_last,
+            account_skipped,
+        });
+    }
+
+    let Some(best_tier) = candidates.iter().map(|c| c.tier).min() else {
+        // Delegate to `router::route` for the exact standard error message.
+        return router::route(p, &expanded.rules, av, &[]);
+    };
+
+    let pool: Vec<&Candidate> = candidates.iter().filter(|c| c.tier == best_tier).collect();
+    let any_known_usage = pool.iter().any(|c| c.used_percent.is_some());
+    let hard_code = p.kind == Kind::Code && p.size == Size::Large;
+    let score = |pool_pos: usize, c: &Candidate| -> f64 {
+        let used = if c.is_free_agent {
+            0.0
+        } else if let Some(pct) = c.used_percent {
+            pct
+        } else if any_known_usage {
+            50.0
+        } else {
+            0.0
+        };
+        let recent_penalty = (c.recent_count as f64) * 25.0 + if c.was_last { 15.0 } else { 0.0 };
+        let rank_bias = (pool_pos as f64) * if hard_code { 15.0 } else { 3.0 };
+        used + recent_penalty + rank_bias
+    };
+
+    let (win_pos, winner) = pool
+        .iter()
+        .enumerate()
+        .min_by(|(i, a), (j, b)| score(*i, a).total_cmp(&score(*j, b)).then(i.cmp(j)))
+        .expect("non-empty pool");
+
+    let mut skipped: Vec<String> = skipped_entries
+        .into_iter()
+        .filter(|(idx, installed, _)| *installed || *idx < winner.rule_idx)
+        .map(|(_, _, msg)| msg)
+        .collect();
+    skipped.extend(winner.account_skipped.iter().cloned());
+    for msg in &expanded.cost_skipped {
+        if !skipped.contains(msg) {
+            skipped.push(msg.clone());
+        }
+    }
+
+    let base_label = rule_label(&winner.rule.agent, &winner.rule.model);
+    let chosen = if !winner.rule.account_id.is_empty() {
+        format!("{base_label}:{}", winner.rule.account_id)
+    } else if !winner.account_id.is_empty() {
+        format!("{base_label} (konto {})", winner.account_id)
+    } else {
+        base_label.clone()
+    };
+
+    let rival = if win_pos > 0 { pool.first().copied() } else { pool.get(1).copied() };
+    let mut reason = if let Some(other) = rival {
+        let other_label = rule_label(&other.rule.agent, &other.rule.model);
+        let win_desc = describe_candidate(winner);
+        let other_desc = describe_candidate(other);
+        if win_pos > 0 {
+            let why_over = if winner.is_free_agent && !other.is_free_agent {
+                "oznaczony jako darmowy"
+            } else if (winner.recent_count < other.recent_count || (!winner.was_last && other.was_last))
+                && winner.used_percent.zip(other.used_percent).is_some_and(|(w, o)| w + 5.0 < o)
+            {
+                "więcej wolnego limitu i mniej ostatnich zadań"
+            } else if winner.recent_count < other.recent_count || (!winner.was_last && other.was_last) {
+                "mniej ostatnich zadań"
+            } else {
+                "więcej wolnego limitu"
+            };
+            format!(
+                "{}, {} zadanie: wybrano {chosen} zamiast {other_label} — {why_over} ({}: {win_desc}; {}: {other_desc})",
+                kind_name(p.kind),
+                size_name(p.size),
+                winner.rule.agent,
+                other.rule.agent,
+            )
+        } else if hard_code {
+            format!(
+                "{}, {} zadanie: reguła {chosen} (najmocniejszy model do dużego zadania; {}: {win_desc}; kolejny: {other_label}, {other_desc})",
+                kind_name(p.kind),
+                size_name(p.size),
+                winner.rule.agent,
+            )
+        } else {
+            let more: Vec<String> = pool.iter().skip(1).map(|c| format!("{} ({})", rule_label(&c.rule.agent, &c.rule.model), describe_candidate(c))).collect();
+            format!(
+                "{}, {} zadanie: reguła {chosen} ({win_desc}; przed {})",
+                kind_name(p.kind),
+                size_name(p.size),
+                more.join(", "),
+            )
+        }
+    } else {
+        format!("{}, {} zadanie: reguła {chosen}", kind_name(p.kind), size_name(p.size))
+    };
+
+    if !skipped.is_empty() {
+        reason.push_str(&format!("; pominięto {}", skipped.join(", ")));
+    }
+
+    Ok(Decision {
+        agent: winner.rule.agent.clone(),
+        account_id: winner.account_id.clone(),
+        model: winner.rule.model.clone(),
+        effort: winner.rule.effort.clone(),
+        reason,
+        skipped,
+    })
+}
+
 /// The account for a task whose agent and model the lead named, but not the account. `Ok(None)`: this agent has none.
 pub(crate) fn payer(layout: &Layout, agent: &str, model: &str, own: Own) -> Result<Option<Payer>, String> {
     let Some((mine, _)) = own(agent) else { return Ok(None) };
@@ -364,19 +748,26 @@ pub(crate) fn payer(layout: &Layout, agent: &str, model: &str, own: Own) -> Resu
     let (paid, free) = (|id: &str| is_api(&support, Some(id)), |id: &str| has_room(&read, id));
     let money = Money { named: None, own, switch: layout.auto_switch_accounts, paid: &paid, free: &free };
     let rule = Rule { agent: agent.into(), model: model.into(), ..Rule::default() };
-    let d = decide(&[rule], &Profile::default(), None, &av, &money).map_err(|why| refused(&why, Some(agent)))?;
+    let d = decide(&[rule], &Profile::default(), None, &av, &money, &Balance::off()).map_err(|why| refused(&why, Some(agent)))?;
     Ok(d.map(|d| Payer { why: account_why(&d, "", &av, &money), account: d.account_id }))
 }
 
-/// The choice by the rules of Auto, with the reason for the account. `Ok(None)`: no rule is about this agent.
-fn decide(all: &[Rule], p: &Profile, agent: Option<&str>, av: &Availability, money: &Money) -> Result<Option<Decision>, String> {
-    let mut rules = rules_for(all, agent, av, money);
+/// The choice by the rules of Auto, with balancing among similarly good agents when enabled,
+/// and the reason for the account. `Ok(None)`: no rule is about this agent.
+fn decide(all: &[Rule], p: &Profile, agent: Option<&str>, av: &Availability, money: &Money, balance: &Balance) -> Result<Option<Decision>, String> {
+    let mut expanded = rules_for(all, p, agent, av, money, balance.free_agents);
     if let Some(id) = money.named {
         // An account named without an agent leaves only the agent it belongs to.
-        rules.retain(|r| av.accounts.get(&r.agent).is_some_and(|ids| ids.iter().any(|i| i == id)));
+        expanded.rules.retain(|r| av.accounts.get(&r.agent).is_some_and(|ids| ids.iter().any(|i| i == id)));
+        expanded.unknown_from = expanded.unknown_from.min(expanded.rules.len());
     }
-    if rules.is_empty() { return Ok(None); }
-    let mut d = router::route(p, &rules, &whatever_its_limit(av, money.named), &[])?;
+    if expanded.rules.is_empty() { return Ok(None); }
+    let effective_av = whatever_its_limit(av, money.named);
+    let mut d = if balance.enabled && agent.is_none() && money.named.is_none() {
+        route_balanced(p, &expanded, &effective_av, balance)?
+    } else {
+        router::route(p, &expanded.rules, &effective_av, &[])?
+    };
     if !d.account_id.is_empty() {
         let rule = all.iter().find(|r| r.matches(p) && (&r.agent, &r.model) == (&d.agent, &d.model)).map_or("", |r| &r.account_id);
         d.reason = format!("{}; {}", d.reason, account_why(&d, rule, av, money));
@@ -392,15 +783,28 @@ pub(crate) fn suggest(
     let support = crate::env::support_dir();
     // Without the older command "gemini" is Antigravity.
     let wanted = agent.map(|a| if a == "gemini" && crate::agents::which("gemini").is_none() { "agy" } else { routed(a) });
-    if wanted.is_some_and(|a| !matches!(a, "claude" | "codex" | "gemini" | "agy" | "opencode")) { return Ok(None); }
-    let av = routing_runtime::current_availability(&wanted.map_or(vec!["claude", "codex", "gemini", "agy"], |a| vec![a]));
+    if wanted.is_some_and(|a| !matches!(a, "claude" | "codex" | "gemini" | "agy" | "opencode" | "mistral-vibe")) { return Ok(None); }
+    let av = routing_runtime::current_availability(&wanted.map_or(vec!["claude", "codex", "gemini", "agy", "mistral-vibe"], |a| vec![a]));
     let read = readings(&support);
     let (paid, free) = (|id: &str| is_api(&support, Some(id)), |id: &str| has_room(&read, id));
     let money = Money { named: account, own, switch: layout.auto_switch_accounts, paid: &paid, free: &free };
     let p = router::profile_from_prompt(task);
-    let Some(d) = decide(&router::load(&support)?.rules, &p, wanted, &av, &money).map_err(|why| refused(&why, agent))? else { return Ok(None) };
+    let store = router::load(&support)?;
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let recent = recent_agents(&store.log, now_ms);
+    let balance = Balance {
+        enabled: !store.custom_rules && wanted.is_none() && account.is_none(),
+        readings: &read,
+        recent: &recent,
+        free_agents: &layout.free_agents,
+    };
+    let Some(d) = decide(&store.rules, &p, wanted, &av, &money, &balance).map_err(|why| refused(&why, agent))? else { return Ok(None) };
+    if balance.enabled {
+        note_in_flight(&d.agent, now_ms);
+    }
     let account = Some(d.account_id.clone()).filter(|id| !id.is_empty());
     let api = is_api(&support, account.as_deref());
+    let is_free_agent = layout.free_agents.iter().any(|id| id == &d.agent);
     let effort = named_effort.map_or_else(|| effort_for(&layout.delegated_effort, p.size, &d.effort), String::from);
     // An API account has its own model, which the rules for subscriptions do not know.
     let rate = if api { None } else { phone_host::rate(app, &d.agent, &d.model, &effort, p.size) };
@@ -411,9 +815,10 @@ pub(crate) fn suggest(
         None => Some(d.model.clone()),
     }.filter(|m| !m.is_empty());
     let windows = windows_of(&support, &d.agent, account.as_deref());
+    let cost = if api { CostKind::Api } else if is_free_agent { CostKind::Free } else { CostKind::Subscription };
     Ok(Some(Suggestion {
         agent: agent.map(String::from).unwrap_or_else(|| if d.agent == "agy" { "antigravity".into() } else { d.agent.clone() }),
-        reason: explain(&d, picked && !api, &effort, Named { agent: agent.is_some(), effort: named_effort.is_some() }, rate.as_ref(), api, windows.as_deref()),
+        reason: explain(&d, picked && !api, &effort, Named { agent: agent.is_some(), effort: named_effort.is_some() }, rate.as_ref(), cost, windows.as_deref()),
         // Antigravity signs in by itself and takes no account.
         account: account.filter(|_| d.agent != "agy"),
         model,
@@ -423,6 +828,7 @@ pub(crate) fn suggest(
 
 /// `suggest`, once it has been used, for the history of Auto.
 pub(crate) fn remember(slug: &str, s: &Suggestion) {
+    clear_in_flight(&s.agent);
     let d = Decision {
         agent: s.agent.clone(), account_id: s.account.clone().unwrap_or_default(), model: s.model.clone().unwrap_or_default(),
         effort: s.effort.clone().unwrap_or_default(), reason: s.reason.clone(), skipped: vec![],
@@ -491,7 +897,7 @@ mod tests {
         fn choose(&self, task: &str) -> Result<Decision, String> {
             let own = |a: &str| match a { "claude" => Some((self.own.0.to_string(), self.own.1)), "codex" => Some(("codex-default".into(), Whose::Default)), _ => None };
             let money = Money { named: self.named, own: &own, switch: self.switch, paid: &|id| id == "klucz", free: &|id| self.free.contains(&id) };
-            decide(&self.rules, &router::profile_from_prompt(task), self.agent, &availability(self.spent), &money).map(Option::unwrap)
+            decide(&self.rules, &router::profile_from_prompt(task), self.agent, &availability(self.spent), &money, &Balance::off()).map(Option::unwrap)
         }
 
         fn account(&self) -> String {
@@ -543,7 +949,7 @@ mod tests {
             let pick = |own: (&str, Whose), rules: &[Rule], spent: &[(&str, &str)], free: &[&str]| {
                 let of = |a: &str| (a == "claude").then(|| (own.0.to_string(), own.1)).or_else(|| (a == "codex").then(|| ("codex-default".into(), Whose::Default)));
                 let money = Money { named: None, own: &of, switch: true, paid: &|_| false, free: &|id| free.contains(&id) };
-                decide(rules, &router::profile_from_prompt(BIG), None, &av(spent), &money).unwrap().unwrap().account_id
+                decide(rules, &router::profile_from_prompt(BIG), None, &av(spent), &money, &Balance::off()).unwrap().unwrap().account_id
             };
             let (own, spent) = (("claude-default", Whose::Lead), [("account:claude-default", "7d")]);
             assert_eq!(pick(own, &router::default_rules(), &spent, &["firma3"]), "firma3");
@@ -565,7 +971,7 @@ mod tests {
             let rules = [Rule { agent: "opencode".into(), account_id: account.into(), ..Rule::default() }];
             let mut av = availability(&[]);
             av.accounts.insert("opencode".into(), vec!["klucz".into()]);
-            let choose = |av: &Availability, named| decide(&rules, &Profile::default(), Some("opencode"), av, &money(named)).unwrap().map(|d| d.account_id);
+            let choose = |av: &Availability, named| decide(&rules, &Profile::default(), Some("opencode"), av, &money(named), &Balance::off()).unwrap().map(|d| d.account_id);
             assert_eq!(choose(&av, None), None);
             assert_eq!(choose(&av, Some("klucz")).as_deref(), Some("klucz"), "a named one is");
             av.accounts.insert("opencode".into(), vec!["klucz".into(), "darmowe".into()]);
@@ -663,17 +1069,19 @@ mod tests {
         let d = choose(SMALL, None, "claude-default", false, &[]).unwrap();
         let rate = Rate { model: "sonnet".into(), name: "Sonnet 5.6".into(), effort: Some("low".into()), window: Some(1_000_000), price_in: Some(3.0), price_out: Some(15.0), source: "Artificial Analysis".into(), at: Some(1_797_979_741_274) };
         let week = [Window { label: "7d".into(), used_percent: 61.4, resets_at: 0, group: None }];
-        let text = explain(&d, false, "low", Named::default(), Some(&rate), false, Some(&week));
+        let text = explain(&d, false, "low", Named::default(), Some(&rate), CostKind::Subscription, Some(&week));
         assert!(text.contains("kod, małe zadanie") && text.contains("wysiłek low") && text.contains("7d 61%") && text.contains("okno 1000 tys. tokenów") && !text.contains('$'), "{text}");
-        let text = explain(&d, false, "low", Named::default(), Some(&rate), true, None);
+        let text = explain(&d, false, "low", Named::default(), Some(&rate), CostKind::Api, None);
         assert!(text.contains("$3 / $15 za 1 mln") && text.contains("Artificial Analysis, 2026-12-22"), "{text}");
-        let text = explain(&d, false, "low", Named::default(), None, false, None);
+        let text = explain(&d, false, "low", Named::default(), None, CostKind::Subscription, None);
         assert!(text.contains("limitu konta nieznane") && text.contains("okno modelu nieznane"), "{text}");
-        assert!(explain(&d, false, "low", Named::default(), None, true, None).contains("cena nieznana"));
+        assert!(explain(&d, false, "low", Named::default(), None, CostKind::Api, None).contains("cena nieznana"));
         // The lead named another effort than the one a model was looked for with.
         assert!(!text.contains("wskazany"), "{text}");
-        let text = explain(&d, false, "high", Named { agent: true, effort: true }, Some(&rate), false, None);
+        let text = explain(&d, false, "high", Named { agent: true, effort: true }, Some(&rate), CostKind::Subscription, None);
         assert!(text.contains("agent claude (wskazany)") && text.contains("wysiłek high (wskazany)") && !text.contains("wysiłek low"), "{text}");
+        let free_text = explain(&d, false, "low", Named::default(), None, CostKind::Free, None);
+        assert!(free_text.contains("koszt: oznaczony jako darmowy"), "{free_text}");
     }
 
     #[test]
@@ -701,5 +1109,175 @@ mod tests {
 
         assert_eq!(advice(&Talk { agent: "opencode".into(), ..talk.clone() }, "Popraw układ według zrzut.png", None).advice, Advice::Fresh);
         assert!(advice(&Talk { context_used: None, window: None, ..talk }, SMALL, None).why.contains("nieznana"));
+    }
+
+    fn usage_row(account_id: &str, agent: &str, used_5h: f64, used_7d: f64) -> AccountUsage {
+        AccountUsage {
+            account_id: account_id.into(),
+            agent: agent.into(),
+            windows: vec![
+                Window { label: "5h".into(), used_percent: used_5h, resets_at: 999, group: None },
+                Window { label: "7d".into(), used_percent: used_7d, resets_at: 999, group: None },
+            ],
+        }
+    }
+
+    fn mix_availability(spent: &[(&str, &str)]) -> Availability {
+        Availability {
+            installed: ["claude", "codex", "agy", "mistral-vibe"].map(String::from).into(),
+            accounts: BTreeMap::from([
+                ("claude".into(), vec!["claude-default".into()]),
+                ("codex".into(), vec!["codex-default".into()]),
+                ("agy".into(), vec!["agy-default".into()]),
+            ]),
+            spent: spent.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+        }
+    }
+
+    const TEN_TASKS: [&str; 10] = [
+        "Przebuduj cały projekt: architektura modułu płatności od zera, wszystkie pliki, z testami",
+        "Dodaj obsługę filtrowania zadań w src/tasks.rs i dopisz testy jednostkowe oraz wpis w changelog",
+        "Napraw literówkę w nagłówku w src/header.tsx",
+        "Przejrzyj zmiany na gałęzi feat/demo, sprawdź testy i src/chat.rs",
+        "Napisz dokumentację modułu powiadomień w docs/notices.md",
+        "Ile to jest 17 * 24?",
+        "Zbadaj i porównaj dwa podejścia do kolejkowania zadań w src/queue.rs",
+        "Dodaj walidację formularza w src/form.ts i testy w src/form.test.ts",
+        "Popraw układ przycisków w src/panel.css według screenshot.png",
+        "Przebuduj cały system migracji danych od zera, wszystkie pliki i testy end-to-end",
+    ];
+
+    #[test]
+    fn ten_tasks_with_free_limits_spread_across_at_least_three_agents_and_keep_hard_code_on_top_models() {
+        let av = mix_availability(&[]);
+        let readings = vec![
+            usage_row("claude-default", "claude", 10.0, 13.0),
+            usage_row("codex-default", "codex", 8.0, 18.0),
+            AccountUsage {
+                account_id: "agy-default".into(),
+                agent: "agy".into(),
+                windows: vec![
+                    Window { label: "5h".into(), used_percent: 2.0, resets_at: 999, group: Some("Gemini".into()) },
+                    Window { label: "7d".into(), used_percent: 4.0, resets_at: 999, group: Some("Gemini".into()) },
+                ],
+            },
+        ];
+        let own = |a: &str| match a {
+            "claude" => Some(("claude-default".into(), Whose::Lead)),
+            "codex" => Some(("codex-default".into(), Whose::Default)),
+            "agy" => Some(("agy-default".into(), Whose::Default)),
+            _ => None,
+        };
+        let free = |id: &str| has_room(&readings, id);
+        let money = Money { named: None, own: &own, switch: false, paid: &|_| false, free: &free };
+        let rules = router::default_rules();
+
+        // 1. With Mistral Vibe marked free: all 4 agents share work.
+        let free_agents = vec!["mistral-vibe".to_string()];
+        let mut recent: Vec<String> = vec![];
+        let mut picks: Vec<Decision> = vec![];
+        for task in TEN_TASKS {
+            let p = router::profile_from_prompt(task);
+            let balance = Balance { enabled: true, readings: &readings, recent: &recent, free_agents: &free_agents };
+            let d = decide(&rules, &p, None, &av, &money, &balance).unwrap().unwrap();
+            if p.needs_vision {
+                assert_ne!(d.agent, "mistral-vibe", "Vibe must not get vision tasks");
+            }
+            if p.kind == Kind::Code && p.size == Size::Large {
+                assert!(matches!(d.agent.as_str(), "claude" | "codex" | "agy"), "hard code stayed on frontier: {}", d.agent);
+                if d.agent == "claude" {
+                    assert_eq!(d.model, "opus");
+                }
+            }
+            recent.push(d.agent.clone());
+            picks.push(d);
+        }
+        assert_eq!((picks[0].agent.as_str(), picks[0].model.as_str()), ("claude", "opus"), "first hard code task starts on strongest model");
+        let unique_4: BTreeSet<&str> = picks.iter().map(|d| d.agent.as_str()).collect();
+        assert_eq!(unique_4.len(), 4, "expected all 4 agents to receive work, got: {:?}", picks.iter().map(|d| &d.agent).collect::<Vec<_>>());
+        assert!(picks.iter().any(|d| d.reason.contains("zamiast")), "why explains choosing this agent over another");
+
+        // 2. With empty freeAgents: cost rule holds (no Vibe unasked), still spreads across all 3 subscription agents.
+        let mut recent_no_free: Vec<String> = vec![];
+        let mut picks_no_free: Vec<Decision> = vec![];
+        for task in TEN_TASKS {
+            let p = router::profile_from_prompt(task);
+            let balance = Balance { enabled: true, readings: &readings, recent: &recent_no_free, free_agents: &[] };
+            let d = decide(&rules, &p, None, &av, &money, &balance).unwrap().unwrap();
+            assert_ne!(d.agent, "mistral-vibe", "Vibe must not be picked automatically when freeAgents is empty");
+            recent_no_free.push(d.agent.clone());
+            picks_no_free.push(d);
+        }
+        let unique_3: BTreeSet<&str> = picks_no_free.iter().map(|d| d.agent.as_str()).collect();
+        assert_eq!(unique_3.len(), 3, "expected claude, codex, agy without freeAgents, got: {:?}", unique_3);
+        assert!(picks_no_free.iter().any(|d| d.reason.contains("mistral-vibe: koszt nieznany")), "why mentions skipped Vibe");
+    }
+
+    #[test]
+    fn codex_at_100_percent_is_skipped_and_explained_in_why() {
+        let av = mix_availability(&[("account:codex-default", "wykorzystany limit konta (7d)")]);
+        let readings = vec![
+            usage_row("claude-default", "claude", 5.0, 13.0),
+            usage_row("codex-default", "codex", 10.0, 100.0),
+            usage_row("agy-default", "agy", 1.0, 5.0),
+        ];
+        let own = |a: &str| match a {
+            "claude" => Some(("claude-default".into(), Whose::Lead)),
+            "codex" => Some(("codex-default".into(), Whose::Default)),
+            "agy" => Some(("agy-default".into(), Whose::Default)),
+            _ => None,
+        };
+        let free = |id: &str| has_room(&readings, id);
+        let money = Money { named: None, own: &own, switch: false, paid: &|_| false, free: &free };
+        let rules = router::default_rules();
+        let mut recent: Vec<String> = vec![];
+        let mut agents_used = BTreeSet::new();
+        for task in TEN_TASKS {
+            let p = router::profile_from_prompt(task);
+            let balance = Balance { enabled: true, readings: &readings, recent: &recent, free_agents: &[] };
+            let d = decide(&rules, &p, None, &av, &money, &balance).unwrap().unwrap();
+            assert_ne!(d.agent, "codex", "Codex at 100% must never be picked");
+            assert!(d.reason.contains("pominięto") && d.reason.contains("codex") && d.reason.contains("wykorzystany limit"), "{}", d.reason);
+            agents_used.insert(d.agent.clone());
+            recent.push(d.agent);
+        }
+        assert!(agents_used.contains("claude") && agents_used.contains("agy"), "both Claude and Antigravity should work: {agents_used:?}");
+    }
+
+    #[test]
+    fn custom_rules_stay_in_owner_priority_order_without_rebalancing() {
+        let av = mix_availability(&[]);
+        let readings = vec![
+            usage_row("claude-default", "claude", 80.0, 80.0),
+            usage_row("codex-default", "codex", 1.0, 1.0),
+        ];
+        let custom = vec![
+            Rule { agent: "claude".into(), model: "sonnet".into(), ..Rule::default() },
+            Rule { agent: "codex".into(), ..Rule::default() },
+        ];
+        let own = |a: &str| match a {
+            "claude" => Some(("claude-default".into(), Whose::Lead)),
+            "codex" => Some(("codex-default".into(), Whose::Default)),
+            _ => None,
+        };
+        let money = Money { named: None, own: &own, switch: false, paid: &|_| false, free: &|id| has_room(&readings, id) };
+        let recent = vec!["claude".to_string(), "claude".to_string(), "claude".to_string()];
+        // `suggest` sets `balance.enabled = !store.custom_rules`, keeping custom order untouched.
+        let balance = Balance { enabled: false, readings: &readings, recent: &recent, free_agents: &[] };
+        for task in &TEN_TASKS[..4] {
+            let d = decide(&custom, &router::profile_from_prompt(task), None, &av, &money, &balance).unwrap().unwrap();
+            assert_eq!(d.agent, "claude", "custom rule priority must remain intact");
+        }
+    }
+
+    #[test]
+    fn paid_vibe_account_is_never_picked_even_when_marked_free() {
+        let mut av = mix_availability(&[]);
+        av.accounts.insert("mistral-vibe".into(), vec!["vibe-api-key".into()]);
+        let own = |_: &str| None;
+        let money = Money { named: None, own: &own, switch: true, paid: &|id| id == "vibe-api-key", free: &|_| false };
+        let balance = Balance { enabled: true, readings: &[], recent: &[], free_agents: &["mistral-vibe".into()] };
+        let rules = vec![Rule { agent: "mistral-vibe".into(), ..Rule::default() }];
+        assert!(decide(&rules, &Profile::default(), None, &av, &money, &balance).unwrap().is_none());
     }
 }

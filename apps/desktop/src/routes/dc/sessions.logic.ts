@@ -211,7 +211,11 @@ export class Component extends DCLogic {
     this.props.bindShortcutRef?.((id) => this.runShortcutAction(id));
     this.props.bindKeysRef?.((e) => this.handleKeyDown(e));
     if (isReducedMotion()) return;
-    this.timers.push(setInterval(() => this.setState((s) => ({ tick: s.tick + 1 })), 1000));
+    this.timers.push(setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      if (!this.state.sessions.some((x) => statusMeta(x.status).working)) return;
+      this.setState((s) => ({ tick: s.tick + 1 }));
+    }, 1000));
   }
 
   componentDidUpdate(prevProps) {

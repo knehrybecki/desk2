@@ -11,7 +11,11 @@ const fake = vi.hoisted(() => ({ invoke: vi.fn(), navigate: vi.fn(), toast: vi.f
 vi.mock("@tauri-apps/api/core", () => ({ invoke: fake.invoke }));
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => fake.navigate }));
 vi.mock("@/components/ui/toast", () => ({ useToast: () => fake.toast }));
-vi.mock("@/state/chats", () => ({ useChats: () => ({ threads: [{ meta: { id: "c1", title: "Koszyk", tile: "s1" } }] }) }));
+const mockThreads = [{ meta: { id: "c1", title: "Koszyk", tile: "s1" } }];
+vi.mock("@/state/chats", () => ({
+  useChats: () => ({ threads: mockThreads }),
+  useChatsCore: () => ({ store: { getSnapshot: () => mockThreads } }),
+}));
 const sessions = [{ slug: "s1", path: "/work/shop", agent: "claude", instance: 0 }, { slug: "s2", path: "/work/shop", agent: "codex", instance: 0 }];
 vi.mock("@/state/deskContext", () => ({
   useDesk: () => ({ sessions, hiddenSessions: [], projects: [{ path: "/work/shop", name: "shop" }], layout: { titles: {}, ...fake.layout }, setActiveSlug: vi.fn(), updateLayout: fake.updateLayout }),

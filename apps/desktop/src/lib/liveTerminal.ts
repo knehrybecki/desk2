@@ -68,10 +68,10 @@ const lives = new Map<string, LiveTerminal>();
 const frames = new FrameQueue();
 
 /**
- * WebKit and Chromium keep about 16 WebGL contexts in a page and take the oldest ones away above that, which
- * the terminals would then ask back for, in turns. The terminals above this number use the DOM renderer.
+ * WebKit and Chromium keep about 16 WebGL contexts in a page and each holds a GPU glyph atlas in VRAM.
+ * Cap active WebGL terminals at 4 so WebKit.GPU stays lean; extra visible tiles fall back to the DOM renderer.
  */
-const MAX_WEBGL = 8;
+const MAX_WEBGL = 4;
 
 function parkingLot(): HTMLElement {
   let el = document.getElementById("desk-terminal-park");
@@ -196,6 +196,7 @@ function finishLens(live: LiveTerminal): void {
 }
 
 function lensOutput(live: LiveTerminal, bytes: Uint8Array): void {
+  if (!live.lens.on || !live.surface.isVisible) return;
   live.lens.tracker.output(live.lens.decoder.decode(bytes, { stream: true }));
   if (live.lens.tracker.running) armLensIdle(live);
 }

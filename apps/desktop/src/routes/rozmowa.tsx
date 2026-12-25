@@ -1,11 +1,13 @@
 import { FilePanelLayout } from "@/components/file-panel/FilePanel";
 import { useSideList } from "@/components/SideListToggle";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { api } from "@/lib/api";
 import { sessionTileViews } from "@/lib/chatUi";
+import type { Thread } from "@/lib/chatStore";
+import { readDraft } from "@/lib/composerDrafts";
 import { toggleChanges, useChangesPane } from "@/lib/chatView";
 import { SCREEN_ROUTE, type Screen } from "@/lib/nav";
 import { DcView } from "@/dc/logic";
@@ -35,37 +37,35 @@ export function ConversationsView() {
   const today = useToday();
   const { accounts, layout, updateLayout, home, openProjectSession } = useDesk();
   const list = useSideList();
-  const [activeId, setActiveId] = useState("");
+  const cards = useSyncExternalStore(kept.tabs.subscribe, kept.tabs.get);
+  const activeId = cards.active;
   const changesOpen = useChangesPane(activeId).open;
   const [host, setHost] = useState<HTMLElement | null>(null);
   const [handoff, setHandoff] = useState<{ projectName: string; slug: string } | null>(null);
   const threads = useMemo(() => all.filter(isLoose), [all]);
+  const tabs = useMemo(() => cards.ids.flatMap((id) => threads.find((t) => t.meta.id === id) ?? []), [cards.ids, threads]);
   // Chats that go on by themselves with a queued task, as one string: the queue has its own changes.
   const queued = useSyncExternalStore(queue.subscribe, () => threads.filter((t) => taskWaits(queue, t.meta.id)).map((t) => t.meta.id).join("\n"));
   const records = useSyncExternalStore(kept.subscribe, kept.loose);
   const { data: cleanDir = "" } = useQuery({ queryKey: ["chat-dir"], queryFn: () => api.chatDir(), staleTime: Infinity });
   const { data: history } = useQuery({ queryKey: ["session-history"], queryFn: () => api.sessionHistory(false) });
 
-  useEffect(() => {
-    if (!threads.some((t) => t.meta.id === activeId)) setActiveId(threads[0]?.meta.id ?? "");
-  }, [threads, activeId]);
-  // A thread started elsewhere (a held-Fn question) comes in at the front: show it.
-  const newest = threads[0]?.meta.id;
-  const seenNewest = useRef(newest);
-  useEffect(() => {
-    if (newest && newest !== seenNewest.current) setActiveId(newest);
-    seenNewest.current = newest;
-  }, [newest]);
-  // One chosen elsewhere, in the history of sessions.
+  // One the owner asked for elsewhere: in the history of sessions, by a notification, with the held Fn key.
   useEffect(() => {
     const show = () => {
       const id = takeLoose();
-      if (id) setActiveId(id);
+      // A session from the history may be one of a bot: that one has no card here.
+      const thread = id && kept.open(id) ? store.get(id) : undefined;
+      if (thread && isLoose(thread)) kept.tabs.show(thread.meta.id);
     };
     show();
     window.addEventListener(SHOW_LOOSE, show);
     return () => window.removeEventListener(SHOW_LOOSE, show);
-  }, []);
+  }, [kept, store]);
+  // The card shown is brought into a strip that has more than it can hold.
+  useEffect(() => {
+    document.querySelector('.dc-talk .ptab[data-on="true"]')?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [activeId, tabs.length]);
 
   // Saved names are kept per folder. Rozmowy shows those of its own folder and of the conversations it holds.
   const savedNames = useMemo(() => {
@@ -85,14 +85,18 @@ export function ConversationsView() {
   const defaultPerm = layout?.permDefault === "yolo" ? "yolo" : "ask";
   const newChat = () => {
     const id = store.create({ cwd: cleanDir || home || "/", projectPath: null, projectName: "", perm: defaultPerm });
-    setActiveId(id);
+    kept.tabs.show(id, true);
   };
   const newTempChat = () => {
     const id = `chat-${Date.now().toString(36)}-t`;
     void api.tempChatCreate(id).then((created) => {
       store.create({ id: created.id, cwd: created.cwd, projectPath: null, projectName: "", temporary: true, title: tr("Rozmowa tymczasowa") });
-      setActiveId(created.id);
+      kept.tabs.show(created.id, true);
     }).catch((e) => toast(String(e)));
+  };
+  const untouched = ({ meta, chat }: Thread) => {
+    const draft = readDraft(meta.id);
+    return !chat.turns.length && !chat.sessionId && !chat.busy && !draft.text && !draft.attachments.length && !queue.list(meta.id).length;
   };
   useEffect(() => {
     let off: (() => void) | undefined;
@@ -112,7 +116,7 @@ export function ConversationsView() {
     await store.close(id);
     const slug = await openProjectSession(project, agent, { view: "term", account, resume: sessionId }).catch((e) => toast(String(e)));
     if (!slug) {
-      if (kept.open(id)) setActiveId(id);
+      if (kept.open(id)) kept.tabs.show(id);
       return;
     }
     sessionTileViews.set(slug, "term");
@@ -143,7 +147,7 @@ export function ConversationsView() {
 
   /** The conversation from the list, in its tab. One known only from its transcript goes on in a new chat. */
   const open = (id: string) => {
-    if (kept.open(id)) return setActiveId(id);
+    if (kept.open(id)) return kept.tabs.show(id);
     const session = transcripts.find((s) => TRANSCRIPT_ROW + s.id === id);
     if (!session) return toast(tr("Nie ma już zapisu tej rozmowy."));
     void resume(session, "chat").catch((e) => toast(String(e)));
@@ -176,12 +180,18 @@ export function ConversationsView() {
       void navigate({ to: SCREEN_ROUTE.sesje });
       window.location.hash = `#${SCREEN_ROUTE.sesje}?view=chat`;
     },
-    pick: (id: string) => setActiveId(id),
+    pick: (id: string) => kept.tabs.show(id),
+    // Only the card goes: the conversation works on, with its queue and what was being written. Two have nothing to
+    // keep: a temporary one, as its button promises, and one in which nothing was written.
     closeTab: (id: string) => {
-      const temp = threads.find((t) => t.meta.id === id)?.meta.temporary;
-      void store.close(id).then(() => {
-        if (temp) void api.tempChatClose(id).catch(() => {});
-      });
+      const thread = store.get(id);
+      kept.tabs.close(id);
+      const temp = !!thread?.meta.temporary;
+      if (thread && (temp || untouched(thread))) {
+        void store.close(id).then(() => {
+          if (temp) void api.tempChatClose(id).catch(() => {});
+        });
+      }
     },
     open: (id: string) => { list.picked(); open(id); },
     remove: (id: string) => {
@@ -225,7 +235,7 @@ export function ConversationsView() {
       <DcView
         template={template}
         logic={Component}
-        props={{ threads, activeId, ...rz, list, keys: layout?.keys, actions, tr, toast: (t: string) => toast(t), handoff, changesOpen, toggleChanges: () => toggleChanges(activeId) }}
+        props={{ threads: tabs, activeId, ...rz, list, keys: layout?.keys, actions, tr, toast: (t: string) => toast(t), handoff, changesOpen, toggleChanges: () => toggleChanges(activeId) }}
         tr={tr}
       />
       {host && active && createPortal(<ChatPane threadId={active.meta.id} go={(to) => go(to === "pliki" ? "pliki" : "workflow")} />, host)}

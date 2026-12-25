@@ -1686,4 +1686,5 @@ export const screensEn: Record<string, string> = {
   "Model nie odpowiedział w {n} min. Wyślij wiadomość jeszcze raz albo wybierz inny model.": "The model did not answer within {n} min. Send the message again or choose another model.",
   "Konto wyczerpało limit. Poczekaj na odnowienie albo wybierz inne konto lub model.": "The account is at its limit. Wait for it to reset or choose another account or model.",
   "Konto nie jest zalogowane. Zaloguj je w Ustawieniach i wyślij wiadomość jeszcze raz.": "The account is not signed in. Sign it in under Settings and send the message again.",
+  "Pokaż wcześniejsze wiadomości ({n})": "Show earlier messages ({n})",
 };

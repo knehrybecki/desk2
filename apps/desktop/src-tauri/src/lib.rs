@@ -1499,10 +1499,14 @@ fn save_restore_snapshots(handle: &AppHandle, prune: bool) {
         return;
     };
     let live = accounts::session_accounts(&env::support_dir(), app.sessions.list());
-    saver.tick(
+    // Single tmux query for pane activity so idle sessions skip per-pane capture-pane & SSD writes.
+    let activities: std::collections::HashMap<String, i64> =
+        tmux.shown().into_iter().map(|p| (p.slug, p.active)).collect();
+    saver.tick_with_activity(
         &live,
         restore::now(),
         prune,
+        |s| activities.get(&s.slug).copied(),
         |s| tmux.capture(&s.slug, restore::SCREEN_LINES).ok(),
         |s| match s.agent.as_str() {
             "claude" => hooks::last_conversation(&app.hooks.state_dir, &s.slug),
@@ -3973,7 +3977,7 @@ pub fn run() {
                 }
             });
             agent_calls::setup(app.handle(), &support);
-            app.manage(automations::AppAutomations(automations::start(app.handle(), &support)));
+            app.manage(automations::AppAutomations(automations::start(app.handle(), &support, &saved)));
             let mcp_engine = mcp::McpEngine::new(
                 support.clone(),
                 Arc::new(DesktopMcpHost::new(app.handle().clone())),
@@ -4299,6 +4303,7 @@ pub fn run() {
             update_check,
             update_install,
             after_update::update_resume_save,
+            after_update::update_resume_checkpoint,
             after_update::update_resume_plan,
             after_update::update_resume_claim,
             after_update::update_resume_done,
@@ -4596,6 +4601,8 @@ pub fn run() {
                 // Before the chats end: nothing may stay frozen, slowed or with loud fans.
                 let sessions: Vec<u32> = handle.state::<App>().sessions.pids().into_iter().map(|(_, pid)| pid).collect();
                 handle.state::<thermal::Guard>().shutdown(&sessions);
+                // Fallback checkpoint for any still-running chats before shutting them down.
+                after_update::record_running_on_exit(handle);
                 handle.state::<chat::Chats>().shutdown();
                 // One last snapshot while tmux still answers, then detach every
                 // tile; tmux sessions keep running, native ones end.

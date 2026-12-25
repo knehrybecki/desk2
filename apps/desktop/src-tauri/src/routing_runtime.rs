@@ -93,7 +93,7 @@ fn record_excluded_cooldown(exclude: &[String]) {
     for item in exclude.iter().filter(|item| !known.contains(item)) {
         if let Some(account_id) = item.strip_prefix("account:").filter(|s| !s.trim().is_empty()) {
             mark_runtime_spent("", account_id, "limit konta (cooldown)", DEFAULT_RUNTIME_COOLDOWN_SECS);
-        } else if matches!(item.as_str(), "claude" | "codex" | "gemini" | "agy" | "opencode") {
+        } else if matches!(item.as_str(), "claude" | "codex" | "gemini" | "agy" | "opencode" | "mistral-vibe") {
             mark_runtime_spent(item, "", "limit dostawcy (cooldown)", DEFAULT_RUNTIME_COOLDOWN_SECS);
         }
     }

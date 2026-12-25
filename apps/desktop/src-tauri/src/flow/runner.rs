@@ -13,6 +13,9 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 pub const TICK: Duration = Duration::from_secs(2);
+/// Idle cadence when no workflow runs are active and no scheduled start is imminent.
+/// Any `start()`, `event()`, or `plan()` still wakes the watcher immediately via `wake`.
+const IDLE_TICK: Duration = Duration::from_secs(30);
 /// How often the limits of the accounts are read.
 const LIMITS_MS: i64 = 60_000;
 
@@ -149,6 +152,27 @@ impl Flows {
         })
     }
 
+    /// How long `watch()` may sleep before the next tick: 2 s while any run is active or
+    /// has pending work, otherwise up to 30 s bounded by the nearest scheduled plan.
+    fn next_wait(&self) -> Duration {
+        let active = lock(&self.slots)
+            .iter()
+            .any(|s| s.run.active() || !s.run.pending.is_empty());
+        if active {
+            return TICK;
+        }
+        let now = self.host.now_ms();
+        let soonest = lock(&self.plans)
+            .iter()
+            .filter_map(|p| p.next_ms)
+            .min();
+        match soonest {
+            Some(at) if at <= now => TICK,
+            Some(at) => Duration::from_millis((at - now) as u64).clamp(TICK, IDLE_TICK),
+            None => IDLE_TICK,
+        }
+    }
+
     /// The thread that keeps every run going.
     pub fn watch(self: &Arc<Self>) {
         let flows = self.clone();
@@ -159,7 +183,8 @@ impl Flows {
                 if std::panic::catch_unwind(one).is_err() {
                     eprintln!("workflow: a step panicked");
                 }
-                let until = Instant::now() + TICK;
+                let wait = flows.next_wait();
+                let until = Instant::now() + wait;
                 loop {
                     let left = until.saturating_duration_since(Instant::now());
                     let (mut news, _) = flows.wake.wait_timeout_while(lock(&flows.news), left, |n| !*n).unwrap_or_else(|e| e.into_inner());
@@ -169,6 +194,10 @@ impl Flows {
                     drop(news);
                     let one = std::panic::AssertUnwindSafe(|| flows.do_queued());
                     let _ = std::panic::catch_unwind(one);
+                    // When waking from the long idle wait, recompute next_wait() immediately.
+                    if wait > TICK {
+                        break;
+                    }
                 }
             }
         };
@@ -351,6 +380,8 @@ impl Flows {
         self.store.save_plans(&new)?;
         *plans = new;
         drop(plans);
+        *lock(&self.news) = true;
+        self.wake.notify_all();
         self.host.planned();
         Ok(())
     }
@@ -1461,5 +1492,17 @@ mod tests {
         d.flows.start(&d.project, "nocne-bledy", &hash).unwrap();
         d.ticks(1);
         assert_eq!(d.host.count(&format!("drop {id} wspolna")), 1);
+    }
+
+    #[test]
+    fn idle_wait_backs_off_when_no_runs_and_tightens_for_active_runs_or_due_plans() {
+        let d = Desk::new();
+        assert_eq!(d.flows.next_wait(), IDLE_TICK);
+        let hash = d.draft(&sample());
+        let id = d.flows.start(&d.project, "nocne-bledy", &hash).unwrap();
+        assert_eq!(d.flows.next_wait(), TICK);
+        d.flows.event(&id, Event::Stop).unwrap();
+        d.ticks(2);
+        assert_eq!(d.flows.next_wait(), IDLE_TICK);
     }
 }

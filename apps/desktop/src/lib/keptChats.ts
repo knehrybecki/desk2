@@ -2,6 +2,7 @@ import type { FileChange, HistorySession } from "@desk2/protocol";
 import { chatReducer, emptyChat, ended, type Block, type ChatState, type ChatUsage, type Turn } from "./chatModel";
 import type { ChatStore, Thread, ThreadMeta } from "./chatStore";
 import { keepRoom } from "./keepRoom";
+import { TalkTabs } from "./talkTabs";
 import { threadModel, tileChatId } from "./tileChat";
 
 /** A conversation Desk keeps, on the screen or not. */
@@ -94,6 +95,12 @@ export function takeLoose(): string | null {
   return id;
 }
 
+/** "/clear" of a conversation of Rozmowy: it stays on the list and an empty one with its settings takes the screen. */
+export function startAfresh(store: Pick<ChatStore, "create" | "close">, { meta }: Thread) {
+  showLoose(store.create({ ...meta, id: undefined, title: "" }));
+  void store.close(meta.id);
+}
+
 /** A new session has the slug of an earlier one, or the tile was closed: its chat starts empty. */
 export function forgetTileChat(slug: string) {
   try { localStorage.removeItem(PREFIX + tileChatId(slug)); } catch { /* no storage: nothing is kept */ }
@@ -121,22 +128,34 @@ export class KeptChats {
   private listeners = new Set<() => void>();
   private snap: KeptRecord[] = [];
   private restored = false;
+  /** The cards of Rozmowy: not the same as the conversations in memory. */
+  readonly tabs: TalkTabs;
 
-  constructor(private store: ChatStore, private storage: KeptStorage | null) {}
+  constructor(private store: ChatStore, private storage: KeptStorage | null) {
+    this.tabs = new TalkTabs(store, storage);
+  }
 
-  /** Restores the open tabs of Rozmowy and starts following the store. Returns the way to stop. */
+  /**
+   * Restores the conversations that were in memory (what waits or reports in one finds it there) and starts following
+   * the store. Returns the way to stop.
+   */
   connect(): () => void {
     if (!this.restored) {
       this.restored = true;
       this.load();
       for (const id of this.openIds()) this.open(id);
+      // The one looked at last may no longer be among them.
+      const { active } = this.tabs.get();
+      if (active && !this.open(active)) this.tabs.close(active);
     }
     this.onStore();
     movers.add(this.move);
-    const unsubscribe = this.store.subscribe(this.onStore);
+    const off = this.store.subscribe(this.onStore);
+    const offTabs = this.tabs.connect(this.latest);
     return () => {
       movers.delete(this.move);
-      unsubscribe();
+      off();
+      offTabs();
     };
   }
 
@@ -147,6 +166,9 @@ export class KeptChats {
     const stored = JSON.parse(raw) as Stored;
     this.seed(tileChatId(to), { ...stored, meta: { ...stored.meta, tile: to, account } });
   };
+
+  /** The conversation of Rozmowy with the latest message, of those in memory. */
+  private latest = () => this.loose().find((r) => this.store.get(r.id))?.id ?? "";
 
   subscribe = (l: () => void) => {
     this.listeners.add(l);

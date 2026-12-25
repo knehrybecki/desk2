@@ -6,6 +6,7 @@ pub(crate) mod catalog;
 pub(crate) mod changes;
 pub(crate) mod control;
 pub mod title;
+mod ask;
 mod generic;
 pub(crate) mod connectors;
 mod parse;
@@ -1406,15 +1407,19 @@ impl Chat {
         write_line(shared, input, generation, line, false)
     }
 
-    /// Answers a Claude AskUserQuestion request with the chosen options or typed text.
+    /// Answers the questions of the agent with the chosen options or typed text.
     fn answer_question(shared: &Shared, id: &str, answers: &serde_json::Map<String, serde_json::Value>) -> Result<(), String> {
         let (input, generation, response) = {
             let mut chat = shared.lock().unwrap();
             if chat.turn.is_none() || chat.interrupting {
                 return Err("Unknown or expired permission request".into());
             }
-            let response = chat.turn.as_mut().and_then(|turn| turn.pending.remove(id))
-                .ok_or("Unknown or expired permission request")?.answered(id, answers);
+            let response = if let Some(rpc) = chat.process.as_mut().and_then(|p| p.rpc.as_mut()) {
+                rpc.answer_question(id, answers)?
+            } else {
+                chat.turn.as_mut().and_then(|turn| turn.pending.remove(id))
+                    .ok_or("Unknown or expired permission request")?.answered(id, answers)
+            };
             let input = chat.process.as_ref().and_then(|p| p.input.clone()).ok_or("Chat closed")?;
             (input, chat.generation, response)
         };

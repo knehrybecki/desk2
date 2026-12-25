@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-update-resume-checkpoint"
+description = "Enables the update_resume_checkpoint command without any pre-configured scope."
+commands.allow = ["update_resume_checkpoint"]
+
+[[permission]]
+identifier = "deny-update-resume-checkpoint"
+description = "Denies the update_resume_checkpoint command without any pre-configured scope."
+commands.deny = ["update_resume_checkpoint"]

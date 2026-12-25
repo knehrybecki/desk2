@@ -13,6 +13,13 @@ applyPrefs();
 startBotEyes();
 startAutocorrect();
 
+// Mirror document.hidden onto <html data-page-hidden> so CSS pauses all infinite GPU animations when hidden.
+const syncPageHidden = () => {
+  document.documentElement.dataset.pageHidden = document.hidden ? "true" : "false";
+};
+syncPageHidden();
+document.addEventListener("visibilitychange", syncPageHidden);
+
 // A file dropped where nothing takes it would open in place of the whole app.
 for (const type of ["dragover", "drop"] as const) {
   window.addEventListener(type, (e) => {

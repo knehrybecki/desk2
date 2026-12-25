@@ -10,7 +10,7 @@ import { EMPTY_VIEW, partsOf, SHORT_MS, threadOf, withKind, withMute, type Parts
 import { openChat } from "@/phone/useOwnerEvents";
 import { useToast } from "@/components/ui/toast";
 import { useTr } from "@/dc/useTr";
-import { useChats } from "./chats";
+import { useChatsCore } from "./chats";
 import { useDesk } from "./deskContext";
 
 export interface Notices {
@@ -69,7 +69,7 @@ function useView(locked: boolean): [NoticeView, (act: NoticeAct) => Promise<void
 export function NoticesProvider({ children }: { children: ReactNode }) {
   const toast = useToast();
   const tr = useTr();
-  const { store } = useChats();
+  const { store } = useChatsCore();
   const { locked, updateLayout, setActiveSlug, restoreSessionTiles } = useDesk();
   const [view, send] = useView(locked);
   const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());

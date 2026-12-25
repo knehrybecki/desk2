@@ -79,6 +79,9 @@ fn hook_timeout(event: &str) -> u64 {
 const PENDING_DIR: &str = "pending";
 const ALIVE_FILE: &str = "desk.alive";
 const ALIVE_FRESH_SECS: u64 = 15;
+/// Refresh interval while `phone_can_answer` stays true (3× fresher than `ALIVE_FRESH_SECS`,
+/// while avoiding redundant temp-file create+rename writes every 2 s).
+const ALIVE_REFRESH: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Hook output for a decision word written by desk (`allow` or `deny`).
 pub fn decision_output(word: &str) -> Option<String> {
@@ -148,11 +151,45 @@ pub fn heartbeat_tick(state_dir: &Path, phone_can_answer: bool) {
     }
 }
 
+/// Tracks heartbeat disk writes so disconnected/locked states perform 0 filesystem syscalls
+/// and connected states refresh every `ALIVE_REFRESH` (5 s) instead of every 2 s.
+#[derive(Default)]
+struct HeartbeatState {
+    alive: bool,
+    last_write: Option<std::time::Instant>,
+}
+
+impl HeartbeatState {
+    fn step(&mut self, state_dir: &Path, phone_can_answer: bool, now: std::time::Instant) -> bool {
+        if phone_can_answer {
+            let needs_write = !self.alive
+                || self.last_write.is_none_or(|t| now.saturating_duration_since(t) >= ALIVE_REFRESH);
+            if needs_write {
+                write_alive(state_dir);
+                self.alive = true;
+                self.last_write = Some(now);
+                return true;
+            }
+            return false;
+        }
+        if self.alive {
+            clear_alive(state_dir);
+            self.alive = false;
+            self.last_write = None;
+            return true;
+        }
+        false
+    }
+}
+
 pub fn start_heartbeat(state_dir: PathBuf, phone_can_answer: impl Fn() -> bool + Send + 'static) {
-    heartbeat_tick(&state_dir, false);
-    std::thread::spawn(move || loop {
-        heartbeat_tick(&state_dir, phone_can_answer());
-        std::thread::sleep(std::time::Duration::from_secs(2));
+    clear_alive(&state_dir);
+    std::thread::spawn(move || {
+        let mut state = HeartbeatState::default();
+        loop {
+            state.step(&state_dir, phone_can_answer(), std::time::Instant::now());
+            std::thread::sleep(std::time::Duration::from_secs(2));
+        }
     });
 }
 
@@ -1571,5 +1608,26 @@ mod tests {
         let text = describe_tool_input(&spoof).unwrap();
         assert_eq!(text.lines().count(), 1, "{text}");
         assert!(text.starts_with("command: \"rm -rf ~\\n"), "{text}");
+    }
+
+    #[test]
+    fn heartbeat_state_avoids_redundant_disk_io() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let mut hb = HeartbeatState::default();
+        let t0 = std::time::Instant::now();
+        // Disconnected at start -> no disk I/O needed.
+        assert!(!hb.step(dir, false, t0));
+        assert!(!dir.join(ALIVE_FILE).exists());
+        // Phone connects -> writes once immediately, then skips until ALIVE_REFRESH elapses.
+        assert!(hb.step(dir, true, t0));
+        assert!(dir.join(ALIVE_FILE).exists());
+        assert!(!hb.step(dir, true, t0 + std::time::Duration::from_secs(2)));
+        assert!(!hb.step(dir, true, t0 + std::time::Duration::from_secs(4)));
+        assert!(hb.step(dir, true, t0 + ALIVE_REFRESH));
+        // Disconnects -> clears once immediately, then stays silent.
+        assert!(hb.step(dir, false, t0 + std::time::Duration::from_secs(6)));
+        assert!(!dir.join(ALIVE_FILE).exists());
+        assert!(!hb.step(dir, false, t0 + std::time::Duration::from_secs(8)));
     }
 }

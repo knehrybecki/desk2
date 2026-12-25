@@ -1,6 +1,6 @@
 //! Line-delimited stdio. One outstanding client request during startup, then
 //! one prompt at a time. Server request ids are a separate namespace.
-use super::{Agent, ChatEvent, CompactionState, Config, ModelInfo, Permission, changes, parse::Turn, policy::AskPolicy, short, valid_session};
+use super::{Agent, ChatEvent, CompactionState, Config, ModelInfo, Permission, ask, changes, parse::Turn, policy::AskPolicy, short, valid_session};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -175,6 +175,8 @@ enum Approval {
     Mcp { session: bool },
     Legacy,
     Acp { options: Vec<Value> },
+    /// An ACP agent asks the person: a form that only the person fills in.
+    Question(ask::Form),
 }
 
 impl Approval {
@@ -197,6 +199,16 @@ impl Approval {
                     None => json!({"outcome":{"outcome":"cancelled"}}),
                 }
             }
+            // A yes without the answers is none: `answer` refuses it before it comes here.
+            Self::Question(_) => json!({"action":"decline"}),
+        }
+    }
+
+    /// What an ACP agent is told about a request that a stop leaves without an answer.
+    fn cancelled(&self) -> Value {
+        match self {
+            Self::Question(_) => json!({"action":"cancel"}),
+            _ => json!({"outcome":{"outcome":"cancelled"}}),
         }
     }
 
@@ -369,8 +381,11 @@ impl Client {
         let mut params = json!({"clientInfo":{"name":"desk","version":env!("CARGO_PKG_VERSION")}});
         if self.acp {
             params["protocolVersion"] = json!(1);
+            // Without `elicitation` Antigravity writes its questions as text and ends the answer,
+            // and Mistral Vibe does not ask at all.
             params["clientCapabilities"] = json!({
-                "fs":{"readTextFile":false,"writeTextFile":false},"terminal":false
+                "fs":{"readTextFile":false,"writeTextFile":false},"terminal":false,
+                "elicitation":{"form":{}}
             });
         }
         Ok(self.request(Stage::Init, "initialize", params))
@@ -527,7 +542,20 @@ impl Client {
         ))
     }
 
+    /// The answers of the person to the agent's questions, by the text of each question.
+    pub fn answer_question(&mut self, id: &str, answers: &serde_json::Map<String, Value>) -> Result<String, String> {
+        let Some((wire, Approval::Question(form))) = self.pending.get(id) else {
+            return Err("Unknown or expired permission request".into());
+        };
+        let line = self.encode(json!({"id":wire,"result":{"action":"accept","content":form.content(answers)}}));
+        self.pending.remove(id);
+        Ok(line)
+    }
+
     pub fn answer(&mut self, id: &str, allow: bool, always: bool) -> Result<String, String> {
+        if allow && matches!(self.pending.get(id), Some((_, Approval::Question(_)))) {
+            return Err("A question of the agent needs an answer".into());
+        }
         let (wire, req) = self
             .pending
             .remove(id)
@@ -544,11 +572,8 @@ impl Client {
             let mut lines = vec![
                 self.encode(json!({"method":"session/cancel","params":{"sessionId":session}})),
             ];
-            for (_, (id, _)) in self.pending.drain() {
-                lines.push(
-                    json!({"jsonrpc":"2.0","id":id,"result":{"outcome":{"outcome":"cancelled"}}})
-                        .to_string(),
-                );
+            for (_, (id, request)) in self.pending.drain() {
+                lines.push(json!({"jsonrpc":"2.0","id":id,"result":request.cancelled()}).to_string());
             }
             return Some(lines.join("\n"));
         }
@@ -765,6 +790,18 @@ impl Client {
         if self.acp && method == "session/request_permission" {
             // For some agents this is the first word about the step, and the only one about what it changes.
             self.step(&p["toolCall"], out);
+        }
+        // A question is not a permission: no mode answers it for the person, YOLO neither.
+        if self.acp && method == "elicitation/create"
+            && let Some(form) = ask::Form::parse(p)
+        {
+            let id = format!("{}:{}", self.seq, json!(wire));
+            if !self.pending.contains_key(&id) {
+                let summary = form.questions().to_string();
+                self.pending.insert(id.clone(), (wire, Approval::Question(form)));
+                out.push(ChatEvent::PermissionRequest { id, tool: "ask_question".into(), summary, cwd: None, always_rule: None });
+            }
+            return None;
         }
         let meta = &p["_meta"];
         let mcp_tool = format!(

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChatEvent, FileChange } from "@desk2/protocol";
 import type { AgentTurn, Block, ToolBlock, Turn } from "./chatModel";
 import { ChatStore, type ChatBackend } from "./chatStore";
-import { forgetTileChat, keptTurns, KeptChats, looseRows, moveTileChat, reopened } from "./keptChats";
+import { forgetTileChat, keptTurns, KeptChats, looseRows, moveTileChat, reopened, startAfresh, takeLoose } from "./keptChats";
 
 const memory = (limit = Infinity) => {
   const data = new Map<string, string>();
@@ -316,6 +316,22 @@ describe("KeptChats", () => {
     expect(store.get("c3")!.chat.turns).toHaveLength(2);
     kept.open("c1");
     expect(store.get("c1")!.chat).toMatchObject({ turns: [], sessionId: "s-c1" });
+  });
+});
+
+describe("\"/clear\" in Rozmowy", () => {
+  it("keeps the conversation on the list and asks for the card of the new, empty one", async () => {
+    vi.stubGlobal("window", new EventTarget());
+    const { store, kept, create, talk } = mk();
+    create("c1", { title: "" });
+    await talk("c1", "Plan", "ok", "s1", 2000);
+    takeLoose();
+    startAfresh(store, store.get("c1")!);
+    expect(store.get("c1")).toBeUndefined();
+    const [next] = store.getSnapshot();
+    expect(next.chat.turns).toEqual([]);
+    expect(takeLoose()).toBe(next.meta.id);
+    expect(kept.loose().map((r) => r.title)).toEqual(["Plan"]);
   });
 });
 

@@ -5,9 +5,10 @@ import { remoteNative } from "./remoteNativeApi";
 import { api, isTauriRuntime } from "@/lib/api";
 import { serverActivity, mergeServerActivity, type ServerActivity } from "@/lib/serverActivity";
 import { CHAT_MODELS } from "@/lib/chatCatalog";
+import { showLoose } from "@/lib/keptChats";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import { DcView } from "@/dc/logic";
-import { useChats } from "@/state/chats";
+import { useChatsCore } from "@/state/chats";
 import { useDesk } from "@/state/deskContext";
 import { usePrefs } from "@/state/prefs";
 import { useToast } from "@/components/ui/toast";
@@ -28,7 +29,7 @@ export function ServersView() {
   const qc = useQueryClient();
   const toast = useToast();
   const navigate = useNavigate();
-  const { store } = useChats();
+  const { store } = useChatsCore();
   const desk = useDesk();
   const { lang } = usePrefs();
 
@@ -108,6 +109,7 @@ export function ServersView() {
           );
           const threadId = store.create(opts);
           void store.send(threadId, prompt.prompt);
+          showLoose(threadId);
           void navigate({ to: SCREEN_ROUTE.rozmowa });
         } catch (e) {
           toast(tr("Błąd: {e}").replace("{e}", String(e)));

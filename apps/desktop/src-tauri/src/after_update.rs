@@ -1,6 +1,6 @@
-//! An update restarts Desk, and the agents of its chats end with it, in the middle of their answers. Just before that
-//! the page writes down which conversations worked (`updateResume.ts`), and the new version goes on with each of them
-//! once. An ordinary quit writes nothing, so after it every conversation waits for the owner, as always.
+//! An update or restart ends Desk, and the agents of its headless chats end with it, in the middle of their answers.
+//! The page continuously checkpoints working/queued conversations and also writes a final snapshot on quit/update
+//! (`updateResume.ts`), so the next launch resumes every interrupted agent once while leaving idle chats alone.
 
 use crate::chat::{Chats, unlocked};
 use crate::inbox::{self, Entry};
@@ -17,12 +17,17 @@ use tauri::{AppHandle, Emitter, Manager, State};
 const LEAVING: &str = "update://leaving";
 /// A page that hangs does not hold the update up.
 const WAIT: Duration = Duration::from_secs(5);
+/// Shorter grace window for an ordinary quit so closing Desk stays snappy.
+const QUIT_WAIT: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Plan {
-    /// The version that was being installed.
+    /// The version that was being installed (or the running version on an ordinary restart).
     version: String,
+    /// `"update"` or `"restart"` (absent in older files -> treated as `"update"`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<String>,
     /// The process that wrote it: the plan is for the next one.
     pid: u32,
     /// The page's own records, each with a `chatId`.
@@ -59,7 +64,9 @@ impl Store {
     /// What an earlier update left undone (Desk stayed locked) is not lost.
     fn save(&self, mut plan: Plan) -> Result<(), String> {
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(old) = self.read() {
+        if let Some(old) = self.read()
+            && old.pid != plan.pid
+        {
             for item in old.items {
                 if !plan.items.iter().any(|i| id_of(i) == id_of(&item)) {
                     plan.items.push(item);
@@ -67,7 +74,62 @@ impl Store {
             }
         }
         if plan.items.is_empty() && plan.left.is_empty() && plan.leads.is_empty() {
+            if self.read().is_some_and(|old| old.pid == plan.pid) {
+                let _ = std::fs::remove_file(&self.path);
+            }
             return Ok(());
+        }
+        self.write(&plan)
+    }
+
+    /// Live crash-safe checkpoint for the current process. Never clobbers an unconsumed
+    /// plan written by an earlier process, and clears its own file once nothing is active.
+    fn checkpoint(&self, mut plan: Plan) -> Result<(), String> {
+        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(old) = self.read()
+            && old.pid != plan.pid
+        {
+            // Previous launch's plan has not been consumed yet; never overwrite it.
+            return Ok(());
+        }
+        if plan.items.is_empty() && plan.left.is_empty() && plan.leads.is_empty() {
+            let _ = std::fs::remove_file(&self.path);
+            return Ok(());
+        }
+        if plan.reason.is_none() {
+            plan.reason = Some("restart".into());
+        }
+        self.write(&plan)
+    }
+
+    /// Final fallback on `RunEvent::Exit` before `Chats::shutdown()`: ensures any still-running
+    /// headless chat processes are recorded even if the window was already closed or killed.
+    fn record_running_on_exit(&self, running: &[(String, Option<String>)], version: &str, pid: u32) -> Result<(), String> {
+        if running.is_empty() {
+            return Ok(());
+        }
+        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        let existing = self.read();
+        if existing.as_ref().is_some_and(|old| old.pid != pid) {
+            return Ok(());
+        }
+        let mut plan = existing.unwrap_or_else(|| Plan {
+            version: version.into(),
+            reason: Some("restart".into()),
+            pid,
+            ..Plan::default()
+        });
+        plan.version = version.into();
+        plan.pid = pid;
+        if plan.reason.is_none() {
+            plan.reason = Some("restart".into());
+        }
+        for (chat, session) in running {
+            match plan.items.iter_mut().find(|i| id_of(i) == chat) {
+                Some(item) if item["sessionId"].is_null() => item["sessionId"] = json!(session),
+                Some(_) => {}
+                None => plan.items.push(json!({ "chatId": chat, "sessionId": session, "worked": true })),
+            }
         }
         self.write(&plan)
     }
@@ -137,9 +199,35 @@ pub fn prepare(app: &AppHandle, version: &str) {
         .wait_timeout_while(state.said.lock().unwrap_or_else(|e| e.into_inner()), WAIT, |said| said.is_none())
         .map(|(mut said, _)| said.take())
         .unwrap_or_default();
-    let plan = completed(said, &app.state::<Chats>().running(), version, std::process::id());
+    let mut plan = completed(said, &app.state::<Chats>().running(), version, std::process::id());
+    plan.reason = Some("update".into());
     if let Err(e) = state.store.save(plan) {
         eprintln!("update: the working conversations were not written down: {e}");
+    }
+}
+
+/// Called on an ordinary Desk quit so every working or queued chat resumes on next launch.
+pub fn prepare_restart(app: &AppHandle) {
+    let state = app.state::<AfterUpdate>();
+    *state.said.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    let _ = app.emit_to("main", LEAVING, ());
+    let said = state.came
+        .wait_timeout_while(state.said.lock().unwrap_or_else(|e| e.into_inner()), QUIT_WAIT, |said| said.is_none())
+        .map(|(mut said, _)| said.take())
+        .unwrap_or_default();
+    let mut plan = completed(said, &app.state::<Chats>().running(), env!("CARGO_PKG_VERSION"), std::process::id());
+    plan.reason = Some("restart".into());
+    if let Err(e) = state.store.save(plan) {
+        eprintln!("restart: the working conversations were not written down: {e}");
+    }
+}
+
+/// Fallback invoked right before `Chats::shutdown()` in `RunEvent::Exit`.
+pub fn record_running_on_exit(app: &AppHandle) {
+    let Some(state) = app.try_state::<AfterUpdate>() else { return };
+    let Some(chats) = app.try_state::<Chats>() else { return };
+    if let Err(e) = state.store.record_running_on_exit(&chats.running(), env!("CARGO_PKG_VERSION"), std::process::id()) {
+        eprintln!("restart: exit fallback failed: {e}");
     }
 }
 
@@ -150,7 +238,23 @@ pub fn update_resume_save(state: State<AfterUpdate>, items: Vec<Value>, left: Ve
     state.came.notify_all();
 }
 
-/// The conversations that the update interrupted; null after an ordinary start.
+/// Periodic / state-change checkpoint while Desk runs so crashes and unexpected restarts
+/// resume every agent that was actively working or queued.
+#[tauri::command(async)]
+pub fn update_resume_checkpoint(
+    state: State<AfterUpdate>,
+    chats: State<Chats>,
+    items: Vec<Value>,
+    left: Vec<Value>,
+    leads: Vec<String>,
+) -> Result<(), String> {
+    let said = Some(Plan { items, left, leads, ..Plan::default() });
+    let mut plan = completed(said, &chats.running(), env!("CARGO_PKG_VERSION"), std::process::id());
+    plan.reason = Some("restart".into());
+    state.store.checkpoint(plan)
+}
+
+/// The conversations that the update or restart interrupted; null when nothing was interrupted.
 #[tauri::command(async)]
 pub fn update_resume_plan(lock: State<lock::Lock>, state: State<AfterUpdate>) -> Result<Option<Plan>, String> {
     unlocked(&lock)?;
@@ -165,14 +269,20 @@ pub fn update_resume_claim(lock: State<lock::Lock>, state: State<AfterUpdate>, c
 
 /// All of them had their turn. `text`: what went on, what did not and why, for the list of notices.
 #[tauri::command(async)]
-pub fn update_resume_done(app: AppHandle, state: State<AfterUpdate>, version: String, text: String) {
+pub fn update_resume_done(app: AppHandle, state: State<AfterUpdate>, version: String, text: String, reason: Option<String>) {
     state.store.done(std::process::id());
     if text.trim().is_empty() {
         return;
     }
     let at = remote::now();
-    let mut entry = Entry::new(format!("update:{version}:{at}"), format!("update:{version}"), What::Finished, at);
-    entry.name = tr!(format!("Po aktualizacji do {version}"), format!("After the update to {version}"));
+    let is_restart = reason.as_deref() == Some("restart");
+    let group = if is_restart { format!("restart:{at}") } else { format!("update:{version}") };
+    let mut entry = Entry::new(format!("{group}:{at}"), group, What::Finished, at);
+    entry.name = if is_restart {
+        tr!("Po restarcie Deska", "After Desk restarted").into()
+    } else {
+        tr!(format!("Po aktualizacji do {version}"), format!("After the update to {version}"))
+    };
     entry.text = text;
     inbox::add(&app, entry, false);
 }
@@ -259,5 +369,49 @@ mod tests {
         let alone = completed(None, &running, "2.0.9", 7);
         assert_eq!(alone.items[0], json!({ "chatId": "a", "sessionId": "s-a", "worked": true }));
         assert_eq!(alone.items.len(), 2);
+    }
+
+    #[test]
+    fn checkpoint_preserves_running_work_clears_when_idle_and_never_clobbers_previous_pid() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path());
+        // Live checkpoint from pid 10 writes active chat with reason = restart.
+        store.checkpoint(plan(10, &["seschat:a"])).unwrap();
+        let read = store.plan(11).unwrap();
+        assert_eq!(chats(Some(read.clone())), ["seschat:a"]);
+        assert_eq!(read.reason.as_deref(), Some("restart"));
+
+        // While pid 10's unconsumed plan waits, pid 11's empty checkpoint must NOT wipe it.
+        store.checkpoint(plan(11, &[])).unwrap();
+        assert_eq!(chats(store.plan(11)), ["seschat:a"]);
+
+        // Same pid going idle clears its own checkpoint file cleanly.
+        store.checkpoint(plan(10, &[])).unwrap();
+        assert!(!store.path.exists());
+        assert_eq!(store.plan(11), None);
+    }
+
+    #[test]
+    fn record_running_on_exit_merges_live_chats_without_dropping_checkpoint_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path());
+        store.checkpoint(Plan {
+            version: "2.0.11".into(),
+            reason: Some("restart".into()),
+            pid: 42,
+            items: vec![json!({ "chatId": "seschat:a", "sessionId": null, "worked": true, "meta": { "title": "Praca A" } })],
+            ..Plan::default()
+        }).unwrap();
+        store.record_running_on_exit(
+            &[("seschat:a".into(), Some("sess-a".into())), ("chat-b".into(), Some("sess-b".into()))],
+            "2.0.11",
+            42,
+        ).unwrap();
+        let next = store.plan(43).unwrap();
+        assert_eq!(next.reason.as_deref(), Some("restart"));
+        assert_eq!(chats(Some(next.clone())), ["seschat:a", "chat-b"]);
+        assert_eq!(next.items[0]["sessionId"], "sess-a");
+        assert_eq!(next.items[0]["meta"]["title"], "Praca A");
+        assert_eq!(next.items[1]["sessionId"], "sess-b");
     }
 }

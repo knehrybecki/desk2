@@ -12,6 +12,7 @@ import type {
   TranscriptionTaskStatus,
 } from "@desk2/protocol";
 import { api } from "@/lib/api";
+import { showLoose } from "@/lib/keptChats";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import {
   buildTaskSessionPrompt,
@@ -25,7 +26,7 @@ import {
   SUMMARY_AGENTS,
   taskStatusLabel,
 } from "@/lib/transcriptionModel";
-import { useChats } from "@/state/chats";
+import { useChatsCore } from "@/state/chats";
 import { useDesk } from "@/state/deskContext";
 import { useToast } from "./ui/toast";
 
@@ -52,7 +53,7 @@ export function TranscriptionPanel() {
   const navigate = useNavigate();
   const toast = useToast();
   const desk = useDesk();
-  const { store: chatStore } = useChats();
+  const { store: chatStore } = useChatsCore();
 
   const [live, setLive] = useState<TranscriptionLiveStatus | null>(null);
   const [titleInput, setTitleInput] = useState("");
@@ -343,6 +344,7 @@ export function TranscriptionPanel() {
         await chatStore.send(chatId, prompt);
         await setTaskStatus(task.id, "session");
         toast("Wysłano zadanie do nowej rozmowy.");
+        showLoose(chatId);
         void navigate({ to: SCREEN_ROUTE.rozmowa });
       }
     } catch (e) {

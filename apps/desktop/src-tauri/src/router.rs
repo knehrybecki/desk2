@@ -94,7 +94,7 @@ fn vision_rule(agent: &str, model: &str, effort: &str) -> Rule {
 }
 
 /// Built-in Auto ruleset revision. Non-custom stores upgrade automatically.
-pub const BUILTIN_RULES_VERSION: u32 = 2;
+pub const BUILTIN_RULES_VERSION: u32 = 3;
 
 pub fn default_rules() -> Vec<Rule> {
     use Kind::*;
@@ -109,6 +109,7 @@ pub fn default_rules() -> Vec<Rule> {
         rule(Some(Quick), None, None, "claude", "haiku", ""),
         rule(Some(Quick), None, None, "gemini", "", ""),
         rule(Some(Quick), None, None, "agy", "", ""),
+        rule(Some(Quick), None, None, "mistral-vibe", "", ""),
         rule(Some(Quick), None, None, "codex", "", "low"),
         // Large engineering / architecture / multi-file refactors: frontier models with high effort.
         rule(Some(Code), Some(Large), None, "claude", "opus", "high"),
@@ -120,11 +121,13 @@ pub fn default_rules() -> Vec<Rule> {
         rule(Some(Code), None, Some(Medium), "claude", "sonnet", ""),
         rule(Some(Code), None, Some(Medium), "codex", "", "medium"),
         rule(Some(Code), None, Some(Medium), "agy", "", ""),
+        rule(Some(Code), None, Some(Medium), "mistral-vibe", "", ""),
         rule(Some(Code), None, Some(Medium), "gemini", "", ""),
         // Code review & audits: thorough reasoning first.
         rule(Some(Review), None, None, "claude", "sonnet", "high"),
         rule(Some(Review), None, None, "codex", "", "high"),
         rule(Some(Review), None, None, "agy", "", ""),
+        rule(Some(Review), None, None, "mistral-vibe", "", ""),
         rule(Some(Review), None, None, "gemini", "", ""),
         // Web & deep research: Gemini / Sonnet / Antigravity / Codex.
         rule(Some(Research), None, None, "gemini", "", ""),
@@ -134,12 +137,14 @@ pub fn default_rules() -> Vec<Rule> {
         // Writing, documentation, copy, translations.
         rule(Some(Writing), None, None, "claude", "sonnet", ""),
         rule(Some(Writing), None, None, "agy", "", ""),
+        rule(Some(Writing), None, None, "mistral-vibe", "", ""),
         rule(Some(Writing), None, None, "codex", "", ""),
         rule(Some(Writing), None, None, "gemini", "", ""),
         // Global fallback chain across every installed provider.
         rule(None, None, None, "claude", "sonnet", ""),
         rule(None, None, None, "codex", "", ""),
         rule(None, None, None, "agy", "", ""),
+        rule(None, None, None, "mistral-vibe", "", ""),
         rule(None, None, None, "gemini", "", ""),
         rule(None, None, None, "opencode", "", ""),
     ]
@@ -181,8 +186,8 @@ pub(crate) fn sees_images(agent: &str) -> bool {
 }
 
 /// Providers that can run tools (edit files, run commands) headless.
-fn uses_tools(agent: &str) -> bool {
-    matches!(agent, "claude" | "codex" | "gemini" | "agy" | "opencode")
+pub(crate) fn uses_tools(agent: &str) -> bool {
+    matches!(agent, "claude" | "codex" | "gemini" | "agy" | "opencode" | "mistral-vibe")
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -992,10 +997,12 @@ mod tests {
     }
 
     #[test]
-    fn legacy_non_custom_store_upgrades_to_builtin_rules_v2() {
+    fn legacy_non_custom_store_upgrades_to_builtin_rules_v3() {
         let dir = tempfile::tempdir().unwrap();
         let legacy = serde_json::json!({
             "rules": [{ "kind": "quick", "agent": "claude", "model": "haiku" }],
+            "rulesVersion": 2,
+            "customRules": false,
             "log": [],
             "savings": { "tokens": 500, "saved": 400 },
             "ledger": {}
@@ -1004,6 +1011,53 @@ mod tests {
         let upgraded = load(dir.path()).unwrap();
         assert_eq!(upgraded.rules_version, BUILTIN_RULES_VERSION);
         assert_eq!(upgraded.rules, default_rules());
+        assert!(upgraded.rules.iter().any(|r| r.agent == "mistral-vibe"));
         assert_eq!(upgraded.savings.saved, 400);
+    }
+
+    #[test]
+    fn custom_rules_are_never_overwritten_on_version_upgrade() {
+        let dir = tempfile::tempdir().unwrap();
+        let custom_rule = rule(Some(Kind::Code), None, None, "codex", "", "high");
+        let saved = serde_json::json!({
+            "rules": [custom_rule],
+            "rulesVersion": 2,
+            "customRules": true,
+            "log": [],
+            "savings": { "tokens": 0, "saved": 0 },
+            "ledger": {}
+        });
+        std::fs::write(store_path(dir.path()), saved.to_string()).unwrap();
+        let loaded = load(dir.path()).unwrap();
+        assert!(loaded.custom_rules);
+        assert_eq!(loaded.rules_version, 2);
+        assert_eq!(loaded.rules.len(), 1);
+        assert_eq!(loaded.rules[0].agent, "codex");
+    }
+
+    #[test]
+    fn mistral_vibe_supports_tools_not_vision_and_fits_appropriate_default_rules() {
+        assert!(uses_tools("mistral-vibe"));
+        assert!(!sees_images("mistral-vibe"));
+        let rules = default_rules();
+        let only_vibe = av(&["mistral-vibe"], &[]);
+        // Code small/medium, review, writing, quick -> Mistral Vibe can take them (with tools).
+        for p in [
+            Profile { kind: Kind::Code, size: Size::Small, needs_tools: true, needs_vision: false },
+            Profile { kind: Kind::Code, size: Size::Medium, needs_tools: true, needs_vision: false },
+            Profile { kind: Kind::Review, size: Size::Medium, needs_tools: true, needs_vision: false },
+            Profile { kind: Kind::Writing, size: Size::Medium, needs_tools: false, needs_vision: false },
+            Profile { kind: Kind::Quick, size: Size::Small, needs_tools: false, needs_vision: false },
+        ] {
+            assert_eq!(route(&p, &rules, &only_vibe, &[]).unwrap().agent, "mistral-vibe", "{p:?}");
+        }
+        // Vision task skips Mistral Vibe.
+        let vision = Profile { kind: Kind::Code, size: Size::Small, needs_tools: true, needs_vision: true };
+        let err = route(&vision, &rules, &only_vibe, &[]).unwrap_err();
+        assert!(err.contains("nie obsługuje obrazów"), "{err}");
+        // Plain Auto outside Manager keeps deterministic order: Claude first when available.
+        let all = av(&["claude", "codex", "agy", "mistral-vibe"], &[]);
+        let d = route(&Profile { kind: Kind::Code, size: Size::Medium, needs_tools: true, needs_vision: false }, &rules, &all, &[]).unwrap();
+        assert_eq!((d.agent.as_str(), d.model.as_str()), ("claude", "sonnet"));
     }
 }

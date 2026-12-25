@@ -51,6 +51,16 @@
 .chat-diagram svg { max-width: 100%; height: auto; }
 .reply-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
 .chat-file-link { font: inherit; color: var(--accent); text-decoration: underline; border: 0; background: none; cursor: pointer; }
+/* Skip offscreen layout & paint in long conversations without changing visible appearance. */
+.turns > .user-turn,
+.turns > .agent-turn {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 180px;
+}
+.older-turns-btn {
+  align-self: center;
+  margin: 4px 0 8px;
+}
 
 /* ---- ModelPicker (compact popover + provider icon rail + tactile effort slider) ---- */
 .se .menu.model-menu-pop,

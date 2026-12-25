@@ -16,7 +16,9 @@ export function Age({ at }: { at: number }) {
   const tr = useTr();
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    const id = window.setInterval(() => setNow(Date.now()), 20_000);
+    const id = window.setInterval(() => {
+      if (!document.hidden) setNow(Date.now());
+    }, 20_000);
     return () => window.clearInterval(id);
   }, []);
   return <span className="mono muted nz-age">{ageText(Math.max(now, Date.now()) - at * 1000, tr)}</span>;

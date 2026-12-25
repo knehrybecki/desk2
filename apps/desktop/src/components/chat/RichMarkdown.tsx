@@ -81,8 +81,124 @@ function CodeBlock({ children }: {children?: ReactNode}) {
     </div>
   );
 }
-const REMARK = [remarkGfm, remarkMath];
-const REHYPE = [rehypeKatex, rehypeHighlight];
+const REMARK_BASE = [remarkGfm];
+const REMARK_MATH = [remarkGfm, remarkMath];
+const REHYPE_NONE: typeof REMARK_BASE = [];
+const REHYPE_HL = [rehypeHighlight];
+const REHYPE_KATEX = [rehypeKatex];
+const REHYPE_BOTH = [rehypeKatex, rehypeHighlight];
+
+const REF_DEF_RE = /^[ \t]{0,3}\[[^\]\n]+\]:[ \t]+\S/m;
+const FENCE_OPEN_RE = /^[ \t]{0,3}(`{3,}|~{3,})/;
+const LIST_OR_QUOTE_START_RE = /^[ \t]*(?:[-*+]|\d+[.)]|>)(?:[ \t]|$)/;
+const CLOSED_FENCE_RE = /(?:^|\n)[ \t]{0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?\n[ \t]{0,3}\1[ \t]*(?:\n|$)/;
+
+/**
+ * Splits Markdown into independent top-level blocks so completed blocks stay
+ * memoized during streaming instead of re-parsing the entire response O(N²).
+ * Falls back to a single block when reference link definitions are present.
+ */
+export function splitMarkdownBlocks(text: string): string[] {
+  if (!text) return [];
+  if (REF_DEF_RE.test(text)) return [text];
+
+  const lines = text.split("\n");
+  const blocks: string[] = [];
+  let start = 0;
+  let fenceChar = "";
+  let fenceLen = 0;
+  let inMath = false;
+
+  const flush = (endExclusive: number) => {
+    while (start < endExclusive && lines[start]!.trim() === "") start += 1;
+    let end = endExclusive;
+    while (end > start && lines[end - 1]!.trim() === "") end -= 1;
+    if (end > start) blocks.push(lines.slice(start, end).join("\n"));
+    start = endExclusive;
+  };
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    const trimmed = line.trim();
+
+    if (fenceChar) {
+      const closeRe = new RegExp(`^[ \\t]{0,3}${fenceChar}{${fenceLen},}[ \\t]*$`);
+      if (closeRe.test(line)) {
+        fenceChar = "";
+        fenceLen = 0;
+      }
+      continue;
+    }
+
+    if (inMath) {
+      if (trimmed.endsWith("$$")) inMath = false;
+      continue;
+    }
+
+    const fenceMatch = FENCE_OPEN_RE.exec(line);
+    if (fenceMatch) {
+      const marker = fenceMatch[1]!;
+      // Backtick info strings cannot contain backticks (CommonMark §4.5).
+      if (marker[0] !== "`" || !line.slice(fenceMatch.index + marker.length).includes("`")) {
+        fenceChar = marker[0]!;
+        fenceLen = marker.length;
+        continue;
+      }
+    }
+
+    if (trimmed.startsWith("$$")) {
+      if (!(trimmed.length > 2 && trimmed.endsWith("$$"))) inMath = true;
+      continue;
+    }
+
+    if (trimmed === "") {
+      // Keep loose lists / multi-paragraph list items and contiguous blockquotes together.
+      let next = i + 1;
+      while (next < lines.length && lines[next]!.trim() === "") next += 1;
+      if (next < lines.length) {
+        const nextLine = lines[next]!;
+        const prevStart = lines[start] ?? "";
+        const continuesList =
+          LIST_OR_QUOTE_START_RE.test(prevStart) &&
+          (LIST_OR_QUOTE_START_RE.test(nextLine) || /^(?: {2,}|\t)/.test(nextLine));
+        if (continuesList) continue;
+      }
+      flush(i);
+      start = next;
+      i = next - 1;
+    }
+  }
+
+  flush(lines.length);
+  return blocks;
+}
+
+const MarkdownBlock = memo(function MarkdownBlock({
+  block,
+  components,
+}: {
+  block: string;
+  components: Components;
+}) {
+  const hasMath = block.includes("$");
+  const hasCode = block.includes("```") || block.includes("~~~");
+  const highlight = hasCode && CLOSED_FENCE_RE.test(block);
+  const remarkPlugins = hasMath ? REMARK_MATH : REMARK_BASE;
+  const rehypePlugins = hasMath
+    ? highlight
+      ? REHYPE_BOTH
+      : REHYPE_KATEX
+    : highlight
+      ? REHYPE_HL
+      : REHYPE_NONE;
+
+  return (
+    <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components}>
+      {block}
+    </ReactMarkdown>
+  );
+});
+
 /** A bare address as its site and path: the protocol and the query say nothing to a reader. */
 function shortAddress(href: string): string {
   try {
@@ -94,6 +210,7 @@ function shortAddress(href: string): string {
 }
 export const RichMarkdown = memo(function RichMarkdown({ text, root = "", short = false }: {text: string; root?: string; short?: boolean}) {
   const content = useMemo(() => text.slice(0, 1_000_000), [text]);
+  const blocks = useMemo(() => splitMarkdownBlocks(content), [content]);
   const components = useMemo<Components>(() => ({
     code: Code, img: ChatImage, pre: CodeBlock,
     a: ({href = "", children}) => {
@@ -103,5 +220,11 @@ export const RichMarkdown = memo(function RichMarkdown({ text, root = "", short 
       return <a href={/^https?:|^mailto:/.test(href) ? href : undefined} title={short ? href : undefined} target="_blank" rel="noopener noreferrer" onClick={(e) => openLink(e.nativeEvent, href)}>{bare ? shortAddress(href) : children}</a>;
     },
   }), [root, short]);
-  return <div className="rich-markdown"><ReactMarkdown remarkPlugins={REMARK} rehypePlugins={REHYPE} components={components}>{content}</ReactMarkdown></div>;
+  return (
+    <div className="rich-markdown">
+      {blocks.map((block, i) => (
+        <MarkdownBlock key={i} block={block} components={components} />
+      ))}
+    </div>
+  );
 });

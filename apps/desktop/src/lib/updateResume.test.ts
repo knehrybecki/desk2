@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ChatEvent } from "@desk2/protocol";
-import { ChatStore, type ChatBackend } from "./chatStore";
+import { ChatStore, type ChatBackend, type ThreadMeta } from "./chatStore";
 import { KeptChats } from "./keptChats";
 import { MessageQueue } from "./messageQueue";
 import type { TeamChannel } from "./teamChannel";
@@ -40,7 +40,7 @@ type Desk = ReturnType<typeof desk>;
 const planned = (d: Desk, more: object = {}): ResumePlan => JSON.parse(JSON.stringify({ version: "2.0.9", ...planOf({ store: d.store, queue: d.queue, ...more }) }));
 
 /** The next start of Desk with this plan, as the core keeps it. */
-function next(plan: ResumePlan | null, { locked = () => false, sessions, parents = {}, resolveAuto }: { locked?: () => boolean; sessions?: () => string[]; parents?: Record<string, string>; resolveAuto?: ChatBackend["resolveAuto"] } = {}) {
+function next(plan: ResumePlan | null, { locked = () => false, sessions, parents = {}, resolveAuto, settings }: { locked?: () => boolean; sessions?: () => string[]; parents?: Record<string, string>; resolveAuto?: ChatBackend["resolveAuto"]; settings?: (meta: ThreadMeta) => Promise<ThreadMeta> } = {}) {
   const d = desk(resolveAuto);
   const items = [...plan?.items ?? []];
   const slugs = items.map((i) => i.chatId.replace("seschat:", ""));
@@ -59,7 +59,7 @@ function next(plan: ResumePlan | null, { locked = () => false, sessions, parents
   const order: string[] = [];
   d.b.start.mockImplementation(async (id: string) => void order.push(id));
   const resume = new UpdateResume({
-    store: d.store, queue: d.queue, kept: d.kept, team, backend, locked, parent: (slug) => parents[slug],
+    store: d.store, queue: d.queue, kept: d.kept, team, backend, locked, settings, parent: (slug) => parents[slug],
     sleep: async (ms) => { waits.push(ms); order.push(`wait ${ms}`); await flush(); },
   });
   return { ...d, resume, backend, team, waits, order };
@@ -94,6 +94,15 @@ describe("an update of Desk", () => {
     await flush();
     expect(sent(d).at(-1)).toBe("Potem to");
     expect(d.queue.list("seschat:a").map((m) => m.text)).toEqual(["Kiedyś"]);
+  });
+
+  it("starts a bot with what it may do now, not with what it had before the update", async () => {
+    const old = desk();
+    old.store.create({ id: "bot:b1", title: "Bot", cwd: "/bot", projectPath: null, projectName: "", perm: "ask" });
+    await old.works("bot:b1");
+    const d = next(planned(old), { settings: async (meta) => ({ ...meta, perm: "yolo" }) });
+    await d.resume.run();
+    expect(d.b.start.mock.calls.map((c) => c[5])).toEqual(["yolo"]);
   });
 
   it("keeps the model that Auto chose", async () => {
@@ -266,6 +275,26 @@ describe("an update of Desk", () => {
     expect(d.waits.reduce((a, b) => a + b, 0)).toBe(PATIENCE_MS);
     expect(d.b.start).not.toHaveBeenCalled();
     expect(await d.backend.claim("seschat:a")).toBeNull();
+  });
+
+  it("resumes interrupted working chats after an ordinary restart or crash with restart wording", async () => {
+    const old = desk();
+    old.tile("work");
+    old.tile("idle");
+    await old.works("seschat:work", "Zrób migrację");
+    await old.works("seschat:idle", "Już skończone");
+    old.ends("seschat:idle");
+
+    const plan: ResumePlan = { ...planned(old), reason: "restart" };
+    expect(plan.items.map((i) => i.chatId)).toEqual(["seschat:work"]);
+    const d = next(plan);
+    await d.resume.run();
+    expect(d.b.start).toHaveBeenCalledTimes(1);
+    expect(d.b.start.mock.calls[0][0]).toBe("seschat:work");
+    expect(d.b.start.mock.calls[0][6]).toBe("s-seschat:work");
+    expect(sent(d)[0]).toContain("Restart Deska przerwał Twoją odpowiedź");
+    expect(isUpdateNote(sent(d)[0])).toBe(true);
+    expect(d.backend.done).toHaveBeenCalledWith("2.0.9", "Wznowione: Praca work.", "restart");
   });
 });
 
