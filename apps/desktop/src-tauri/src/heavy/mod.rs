@@ -794,9 +794,16 @@ mod tests {
         assert!(view.power.is_some_and(|left| left > 3_500));
         assert!(heavy.try_wait().unwrap().is_none());
         work.need_power(false);
-        work.step(false, false, &Signs::default(), roots);
-        assert!(heavy.wait().unwrap().success());
+        // Asked again and again, as Desk does: what other tests run under this process may fill the limit for a moment.
+        for _ in 0..600 {
+            work.step(false, false, &Signs::default(), roots);
+            if !work.somebody_waits() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
         assert!(!work.somebody_waits());
+        assert!(heavy.wait().unwrap().success());
         // Quitting: the next one does not wait at all.
         work.end();
         assert!(ask("cargo build").wait().unwrap().success());
