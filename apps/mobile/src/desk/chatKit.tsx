@@ -142,12 +142,13 @@ export const Plus = ({ n, size = 'sm' }: { n: number; size?: 'sm' | 'md' }) => <
 export const Minus = ({ n, size = 'sm' }: { n: number; size?: 'sm' | 'md' }) => <Txt size={size} color={C.minusText} style={NUMBERS}>{`−${n}`}</Txt>;
 
 /** The page fades away under the top and above the field, instead of a line. */
-export function Fade({ up, height, style }: { up?: boolean; height: number; style?: StyleProp<ViewStyle> }) {
+export function Fade({ up, height, color, style }: { up?: boolean; height: number; color?: string; style?: StyleProp<ViewStyle> }) {
   const id = up ? 'fadeUp' : 'fadeDown';
+  const fill = color ?? C.p0;
   return (
     <View pointerEvents="none" style={[{ position: 'absolute', left: 0, right: 0, height, zIndex: 1 }, style]}>
       <Svg width="100%" height={height}>
-        <Defs><LinearGradient id={id} x1="0" y1="0" x2="0" y2="1"><Stop offset="0" stopColor={C.p0} stopOpacity={up ? 0 : 1} /><Stop offset="1" stopColor={C.p0} stopOpacity={up ? 1 : 0} /></LinearGradient></Defs>
+        <Defs><LinearGradient id={id} x1="0" y1="0" x2="0" y2="1"><Stop offset="0" stopColor={fill} stopOpacity={up ? 0 : 1} /><Stop offset="1" stopColor={fill} stopOpacity={up ? 1 : 0} /></LinearGradient></Defs>
         <Rect width="100%" height={height} fill={`url(#${id})`} />
       </Svg>
     </View>

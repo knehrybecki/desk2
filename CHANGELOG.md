@@ -5,6 +5,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+- Phone: "Talk to Desk" has a calmer full-screen look in both dark and light themes — Desk's geometric mark and a light greeting (with the owner's first name when available) on start that gives way to the transcript after the first words, one floating bottom pill holding typing, microphone and end with a luminous bottom glow reactive to voice, an explicit status word above the pill (with "Stop" while speaking), and the same calm style for incoming calls from agents and bots. Glow animations run only on the native driver and stop in the background, when muted or typing, and with reduced motion.
+
 ### Added
 - Questions in the window "Done for today" on the computer: at most three, only those a session stands still for. Consents come first, then what waits longest; one sentence says how many more wait until the morning. Nothing is chosen in advance, a choice can be changed or taken back, and the plan and the line at the bottom show its effect at once. The answers go out only with "Done for today"; "Cancel", the cross and Esc send nothing. When an answer cannot be sent, the window stays open and the card says why. A question answered elsewhere meanwhile leaves the window.
   - "Take the recommended" chooses the recommended answers of the ordinary questions. It leaves consents, commands, questions without a recommendation and the change of an account alone.
