@@ -185,6 +185,7 @@ const COMMANDS: &[&str] = &[
     "update_check",
     "update_install",
     "update_resume_save",
+    "update_resume_checkpoint",
     "update_resume_plan",
     "update_resume_claim",
     "update_resume_done",
