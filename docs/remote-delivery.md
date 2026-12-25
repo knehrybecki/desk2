@@ -134,6 +134,16 @@ Skąd przychodzą:
 - To, czy powiadomienie wisi do zamknięcia, wybiera właściciel: Ustawienia systemowe → Powiadomienia → Desk 2 → styl „Trwałe”. Aplikacja nie ma na to API.
 - Opcje → „Powiadomienia” ma osiem rodzajów osobno dla Deska, Maca i telefonu, czas pracy, po którym karta wisi (domyślnie 2 minuty), dzwonienie telefonu podczas pracy w Desku i prośby wyciszonych sesji. Te same przełączniki telefonu są w Ustawieniach aplikacji i dotyczą wszystkich telefonów.
 
+### „Kończę na dziś”
+
+Jedna cisza do wybranej godziny (5:00–9:00). Trzyma ją `evening.rs`, w `evening.json` w katalogu danych, więc przeżywa restart. Każdy, kto chce wiedzieć, czy trwa, pyta `evening::is_silent(app)`; kolejka telefonu, zdalny dostęp i połączenia agentów mają kopię tej samej `Silence`.
+
+- W ciszy zdarzenia trafiają tylko na listę właściciela. Nie ma kart, powiadomień Maca, wpisów w kolejce telefonu ani połączeń, także tych, które omijają zwykłą ciszę nocną. `ring` niczego nie kolejkuje, a `waiting_for` i `dispatch` sprawdzają ciszę jeszcze raz przed wysyłką. Odpowiedzi botów telefon dostaje po ciszy.
+- Są dwa wyjątki (`Note::Halted`, `Note::Battery`): od minuty nic nie pracuje, a jakaś praca stoi; bateria spadła do 20% podczas pracy. Każdy mówi raz i nie patrzy na wybrane rodzaje ani na ciszę nocną telefonu. Praca, która się po prostu skończyła, nie jest wyjątkiem.
+- Na końcu i po „Wracam” idzie jedno powiadomienie z liczbami (`Note::Morning`). Gdy nic się nie zebrało, nie ma go wcale. Szanuje wybrane rodzaje i zwykłą ciszę nocną telefonu.
+- Apka na telefonie nie wymaga zmian: powiadomienia mają znane jej rodzaje. Wspólny serwer iPhone'a i ntfy pokazują przy nich stały tekst rodzaju, bez liczb. Uśpiony telefon z Androidem może dostać wyjątek do około 10 minut później.
+- Podczas ciszy Desk nie daje komputerowi zasnąć, dopóki trwa praca. Strażnik baterii i temperatury z `coffee.rs` działa jak zawsze.
+
 ## Dostarczanie i wspólny interfejs Rust
 
 `remote_delivery::PushStore::tell(id, what, chat, now)` zapisuje do kolejki, nie wykonuje HTTP. Oddaje `false`, gdy o tym zdarzeniu już mówiono. Rodzaje na telefonie (`EventKind`) są cztery: pytanie, zgoda i makieta to `Approval`, koniec, błąd i podsumowanie to `Finished`, dalej `BotReply` i `Call`. To grupy dawnych przełączników; osiem rodzajów wyłącza się osobno w `layout::Notices`.

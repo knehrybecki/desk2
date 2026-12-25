@@ -5,6 +5,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- "Done for today" on Start: one silence until an hour of the morning, 7:00 unless you choose another one between 5:00 and 9:00. The window shows which sessions work, which wait for you, and the limits of the accounts. Until that hour the phones, the notifications and sounds of the computer and the calls of agents and bots are silent, and everything that comes is collected on Start.
+  - Only two things are said at once: all work has stopped and something waits, or the battery is down to 20% while work goes on. Work that has simply finished waits for the morning.
+  - At the end, or when you press "I'm back", one notification says how many things wait and how many have finished. Nothing is made up for one by one.
+  - The computer does not fall asleep while work goes on, and may sleep afterwards. On battery the window also has a switch for working with the lid closed; it is off until you turn it on.
+  - The silence survives a restart of Desk. The quiet hours of the phones and of the calls stay as they are beside it. The phone app does not need an update.
+
 ### Fixed
 - A new working copy of a Rust project starts again with the finished build of the project instead of compiling everything from the beginning. Since Rust 1.100 Cargo keeps its files in other folders, so Desk did not recognise the build. It also looked for Cargo's lock in the wrong folder and could copy a build that was still running.
 
