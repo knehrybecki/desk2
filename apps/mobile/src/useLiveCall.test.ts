@@ -521,4 +521,142 @@ describe('the call the user starts', () => {
     view().close();
     expect(view().state.phase).toBe('idle');
   });
+
+  it('Etap 2: speaks and shows live activity, then starts reading on the first sentence without repeating', async () => {
+    const turn = deferred<string>();
+    const spoken: string[] = [];
+    const doneQueue: (() => void)[] = [];
+    let stopped = 0;
+    const voice = {
+      ...fakeVoice(),
+      speak(chunks: string[], onDone: () => void) {
+        spoken.push(...chunks);
+        doneQueue.push(onDone);
+      },
+      stopSpeaking() {
+        stopped += 1;
+      },
+    };
+    const steps = [
+      { activity: 'Czytam cart.ts', text: null },
+      { activity: null, text: 'Przechodzi 41 z 44. Nie przechodzą' },
+      { activity: null, text: 'Przechodzi 41 z 44. Nie przechodzą dwa rabaty. Mam' },
+    ];
+    let pollIdx = 0;
+    const { view } = mount(
+      client({
+        callStart: async () => ({ callId: 'c-prog', project: null, greeting: null, can: ['progress'] }),
+        callSay: () => turn.promise,
+        callProgress: async () => steps[Math.min(pollIdx++, steps.length - 1)],
+      }),
+      voice
+    );
+    view().open();
+    await connecting(view);
+    expect(view().state.can).toEqual(['progress']);
+    view().submitText('Sprawdź testy');
+    view();
+
+    // First poll: shows and speaks what the computer is doing.
+    await vi.advanceTimersByTimeAsync(600);
+    view();
+    expect(view().state.phase).toBe('thinking');
+    expect(view().state.activity).toBe('Czytam cart.ts');
+    expect(spoken).toEqual(['Czytam cart.ts']);
+
+    // Second poll: first complete sentence arrives while callSay is STILL pending!
+    await vi.advanceTimersByTimeAsync(600);
+    view();
+    expect(view().state.phase).toBe('speaking');
+    expect(stopped).toBeGreaterThanOrEqual(1); // activity speech stopped immediately
+    expect(spoken).toEqual(['Czytam cart.ts', 'Przechodzi 41 z 44.']);
+    expect(view().state.lines.at(-1)?.text).toBe('Przechodzi 41 z 44. Nie przechodzą');
+
+    // Finish speaking first sentence, third poll brings second sentence.
+    doneQueue.pop()!();
+    await vi.advanceTimersByTimeAsync(600);
+    view();
+    expect(spoken).toEqual(['Czytam cart.ts', 'Przechodzi 41 z 44.', 'Nie przechodzą dwa rabaty.']);
+
+    // Final callSay resolves with the third sentence: speaks ONLY the remaining tail!
+    turn.resolve('Przechodzi 41 z 44. Nie przechodzą dwa rabaty. Mam je poprawić?');
+    await flush();
+    view();
+    doneQueue.pop()!();
+    await flush();
+    view();
+    expect(spoken).toEqual(['Czytam cart.ts', 'Przechodzi 41 z 44.', 'Nie przechodzą dwa rabaty.', 'Mam je poprawić?']);
+    doneQueue.pop()!();
+    view();
+    expect(view().state.phase).toBe('listening');
+    expect(view().state.lines.at(-1)?.text).toBe('Przechodzi 41 z 44. Nie przechodzą dwa rabaty. Mam je poprawić?');
+  });
+
+  it('Etap 2 compat: new app against an older Desk (no `can`) never polls callProgress and reads the full reply', async () => {
+    const turn = deferred<string>();
+    const progressCalls = vi.fn(async () => ({ activity: 'x', text: null }));
+    const spoken: string[] = [];
+    const voice = {
+      ...fakeVoice(),
+      speak(chunks: string[], onDone: () => void) {
+        spoken.push(...chunks);
+        onDone();
+      },
+    };
+    const { view } = mount(
+      client({
+        callStart: async () => ({ callId: 'c-old', project: null, greeting: null }),
+        callSay: () => turn.promise,
+        callProgress: progressCalls,
+      }),
+      voice
+    );
+    view().open();
+    await connecting(view);
+    view().submitText('Hej');
+    await vi.advanceTimersByTimeAsync(2000);
+    view();
+    expect(progressCalls).not.toHaveBeenCalled();
+    expect(view().state.activity).toBeNull();
+    turn.resolve('Gotowe. Wszystko działa.');
+    await flush();
+    view();
+    expect(spoken).toEqual(['Gotowe.', 'Wszystko działa.']);
+    expect(view().state.phase).toBe('listening');
+  });
+
+  it('Etap 2: barge-in during streaming stops speech and keeps the full final answer without restarting TTS', async () => {
+    const turn = deferred<string>();
+    const spoken: string[] = [];
+    const voice = {
+      ...fakeVoice(),
+      speak(chunks: string[]) {
+        spoken.push(...chunks);
+      },
+    };
+    const { view } = mount(
+      client({
+        callStart: async () => ({ callId: 'c-cut', project: null, greeting: null, can: ['progress'] }),
+        callSay: () => turn.promise,
+        callProgress: async () => ({ activity: null, text: 'Pierwsze zdanie. Drugie zdanie' }),
+      }),
+      voice
+    );
+    view().open();
+    await connecting(view);
+    view().submitText('Opowiedz');
+    await vi.advanceTimersByTimeAsync(600);
+    view();
+    expect(view().state.phase).toBe('speaking');
+    expect(spoken).toEqual(['Pierwsze zdanie.']);
+    view().bargeIn();
+    view();
+    expect(view().state).toMatchObject({ phase: 'listening', cut: true });
+    turn.resolve('Pierwsze zdanie. Drugie zdanie. Trzecie zdanie.');
+    await flush();
+    view();
+    expect(spoken).toEqual(['Pierwsze zdanie.']); // never restarted TTS
+    expect(view().state.phase).toBe('listening');
+    expect(view().state.lines.at(-1)?.text).toBe('Pierwsze zdanie. Drugie zdanie. Trzecie zdanie.');
+  });
 });

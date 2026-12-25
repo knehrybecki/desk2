@@ -244,9 +244,13 @@ function Ended({ w, call, computer, onCopy, onClose, onSettings }: Props) {
 function Now({ w, call, silent }: Pick<Props, 'w' | 'call' | 'silent'>) {
   const { t } = useI18n();
   const tight = useTight();
-  const { phase, muted, heard, cut, working, sec, since } = call.state;
+  const { phase, muted, heard, cut, working, activity, sec, since } = call.state;
+  const elapsed = lasted((sec - since) * 1000, w);
+  const thinkingHint = activity
+    ? `${activity}, ${elapsed}. ${t.callAfter}`
+    : `${formatString(t.callBusy, { time: elapsed })} ${t.callAfter}`;
   const [title, hint] = phase === 'speaking' ? [t.callSpeaking, muted ? '' : t.callSpeakingHint]
-    : phase === 'thinking' ? (working ? [t.callWorkingTitle, t.callWorkingHint] : [t.callThinking, `${formatString(t.callBusy, { time: lasted((sec - since) * 1000, w) })} ${t.callAfter}`])
+    : phase === 'thinking' ? (working ? [t.callWorkingTitle, t.callWorkingHint] : [t.callThinking, thinkingHint])
       : muted ? [t.callMutedTitle, t.callMutedHint]
         : heard ? [t.callHearing, t.callHearingHint]
           : [t.callListening, cut ? t.callStoppedHint : silent ? w.evening.sayBack : t.callListenHint];
@@ -302,7 +306,13 @@ export function CallScreen(props: Props) {
         <View style={s.dock}>
           {typing ? (
             <>
-              <Txt size="sm" muted accessibilityLiveRegion="polite" style={{ paddingHorizontal: 8 }}>{busy && !connecting ? formatString(t.callBusy, { time: lasted((state.sec - state.since) * 1000, w) }) : t.callTypingHint}</Txt>
+              <Txt size="sm" muted accessibilityLiveRegion="polite" style={{ paddingHorizontal: 8 }}>
+                {busy && !connecting
+                  ? (state.activity
+                      ? `${state.activity}, ${lasted((state.sec - state.since) * 1000, w)}.`
+                      : formatString(t.callBusy, { time: lasted((state.sec - state.since) * 1000, w) }))
+                  : t.callTypingHint}
+              </Txt>
               <View style={s.write}>
                 <Tap d={ICON.mic} label={t.callTalk} onPress={() => call.setTyping(false)} />
                 <TextInput accessibilityLabel={t.callField} placeholder={t.callField} placeholderTextColor={C.muted} autoFocus autoCorrect multiline value={draft} onChangeText={setDraft} style={s.field} />

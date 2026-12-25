@@ -20,12 +20,14 @@ internal fun settledGroups(waiting: Int, finished: Int, arrived: List<Notice>): 
 
 /** What Desk has said during "Done for today" is old news once that is over. */
 internal const val ALARM = "desk-alarm"
+/** An incoming call notification; dismissed as soon as the desktop stops ringing. */
+internal const val CALL = "desk-call"
 
 /** `QUIET`: nothing works on the computer, so the phone has hung up and looks again later. */
 internal enum class LinkState { ON, OFF, OLD_DESK, AWAY, QUIET }
 
-/** What Desk says to one question. `rest`: seconds in which nothing is to be expected, 0 from an older Desk. `silent`: "Done for today" is on, or an older Desk does not say. */
-internal class Answer(val on: Boolean, val notices: List<Notice>, val waiting: Int?, val finished: Int?, val rest: Int = 0, val call: Boolean = false, val silent: Boolean = true) {
+/** What Desk says to one question. `rest`: seconds in which nothing is to be expected, 0 from an older Desk. `silent`: "Done for today" is on, or an older Desk does not say. `ringing`: a call is still ringing on Desk, or an older Desk does not say. */
+internal class Answer(val on: Boolean, val notices: List<Notice>, val waiting: Int?, val finished: Int?, val rest: Int = 0, val call: Boolean = false, val silent: Boolean = true, val ringing: Boolean = true) {
   companion object {
     fun from(data: JSONObject): Answer {
       val list = data.getJSONArray("notices")
@@ -34,7 +36,7 @@ internal class Answer(val on: Boolean, val notices: List<Notice>, val waiting: I
       return Answer(
         data.optBoolean("on", true), List(list.length()) { i -> Notice.from(list.getJSONObject(i)) },
         open?.getInt("waiting"), open?.getInt("finished"), data.optInt("rest"), data.optBoolean("call"),
-        data.optBoolean("silent", true)
+        data.optBoolean("silent", true), data.optBoolean("ringing", true)
       )
     }
   }
@@ -206,6 +208,7 @@ internal class NoticeLoop(val settings: LinkSettings, private val host: Host, pr
           host.state(this, if (!allowed || !data.on) LinkState.OFF else if (quiet) LinkState.QUIET else LinkState.ON)
           if (data.waiting != null && data.finished != null) settledGroups(data.waiting, data.finished, data.notices).forEach(host::hide)
           if (!data.silent) host.hide(ALARM)
+          if (!data.ringing && data.notices.none { it.kind == CALL }) host.hide(CALL)
           ack = data.notices.filter { showOnce(it, host) }.map { it.id }
           if (quiet) {
             rest(data.rest.coerceIn(60, 1_800) * 1_000L, false)

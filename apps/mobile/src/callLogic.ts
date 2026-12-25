@@ -54,16 +54,25 @@ export interface CallState {
   seq: number;
   /** The agent said only that it is working: its answer is still to come. */
   working?: boolean;
+  /** Capabilities announced by the desktop (e.g. `['progress']`). Empty on older Desks. */
+  can: string[];
+  /** What the computer is doing right now during `thinking`, null when unknown or on older Desks. */
+  activity: string | null;
+  /** The agent's reply is currently being spoken while the turn is still streaming. */
+  streaming: boolean;
+  /** Id of the in-progress agent line being updated by streaming `progress` updates. */
+  streamLineId: string | null;
 }
 
 export type CallEvent =
   | { type: 'ring'; ring: PendingRing | null }
   | { type: 'ring_gone'; id: string }
   | { type: 'answer' }
-  | { type: 'connected'; callId: string; greeting: string | null }
+  | { type: 'connected'; callId: string; greeting: string | null; can?: string[] }
   | { type: 'heard'; text: string; typed?: boolean }
   | { type: 'interim'; text: string }
   | { type: 'typing'; on: boolean }
+  | { type: 'progress'; activity?: string | null; text?: string | null; speaking?: boolean }
   | { type: 'reply'; text: string }
   /** A longer job: say so once, then wait on. */
   | { type: 'working'; text: string }
@@ -82,13 +91,31 @@ export type CallEvent =
   | { type: 'reset' };
 
 export function initialCallState(): CallState {
-  return { phase: 'idle', ring: null, callId: null, lines: [], muted: false, sec: 0, error: null, again: null, failure: null, typing: false, heard: '', cut: false, since: 0, seq: 0 };
+  return {
+    phase: 'idle', ring: null, callId: null, lines: [], muted: false, sec: 0, error: null, again: null,
+    failure: null, typing: false, heard: '', cut: false, since: 0, seq: 0,
+    can: [], activity: null, streaming: false, streamLineId: null,
+  };
 }
 
 const LIVE: ReadonlySet<CallPhase> = new Set(['listening', 'thinking', 'speaking']);
 
 function withLine(s: CallState, who: 'a' | 'u', text: string): CallState {
   return { ...s, seq: s.seq + 1, lines: [...s.lines, { id: `cl-${s.seq + 1}`, who, text }] };
+}
+
+function upsertStreamLine(s: CallState, text: string): CallState {
+  if (s.streamLineId) {
+    const idx = s.lines.findIndex((l) => l.id === s.streamLineId);
+    if (idx >= 0) {
+      if (s.lines[idx].text === text) return s;
+      const lines = s.lines.slice();
+      lines[idx] = { ...lines[idx], text };
+      return { ...s, lines };
+    }
+  }
+  const id = `cl-${s.seq + 1}`;
+  return { ...s, seq: s.seq + 1, streamLineId: id, lines: [...s.lines, { id, who: 'a', text }] };
 }
 
 export function callReducer(s: CallState, e: CallEvent): CallState {
@@ -102,7 +129,7 @@ export function callReducer(s: CallState, e: CallEvent): CallState {
     case 'connected': {
       if (s.phase !== 'connecting') return s;
       const greeting = e.greeting?.trim() ?? '';
-      const next = { ...s, callId: e.callId, error: null };
+      const next: CallState = { ...s, callId: e.callId, error: null, can: e.can ?? [], activity: null, streaming: false, streamLineId: null };
       return greeting
         ? { ...withLine(next, 'a', greeting), phase: 'speaking' }
         : { ...next, phase: 'listening' };
@@ -111,37 +138,76 @@ export function callReducer(s: CallState, e: CallEvent): CallState {
       const text = e.text.trim();
       // Written words are sent whatever the microphone does.
       if (s.phase !== 'listening' || !text || (!e.typed && (s.muted || s.typing))) return s;
-      return { ...withLine(s, 'u', text), phase: 'thinking', since: s.sec, error: null, again: null, heard: '', cut: false };
+      return {
+        ...withLine(s, 'u', text),
+        phase: 'thinking', since: s.sec, error: null, again: null, heard: '', cut: false,
+        activity: null, streaming: false, streamLineId: null,
+      };
     }
     case 'interim':
       return s.phase === 'listening' && !s.muted && !s.typing ? { ...s, heard: e.text.trim() } : s;
     case 'typing': {
       const next = { ...s, typing: e.on, heard: '' };
       // Whoever writes does not want to be read to.
-      return e.on && s.phase === 'speaking' ? { ...next, phase: s.working ? 'thinking' : 'listening' } : next;
+      if (e.on && s.phase === 'speaking') {
+        return { ...next, phase: s.working || s.streaming ? 'thinking' : 'listening', streaming: false };
+      }
+      return next;
+    }
+    case 'progress': {
+      if (!LIVE.has(s.phase)) return s;
+      if (s.phase !== 'thinking' && !s.streaming && !s.working && !s.streamLineId) return s;
+      const activity = e.activity !== undefined ? (e.activity?.trim() || null) : s.activity;
+      const partial = e.text?.trim() ?? '';
+      let next: CallState = activity === s.activity ? s : { ...s, activity };
+      if (partial) next = upsertStreamLine(next, partial);
+      if (e.speaking && !next.typing && !next.cut) {
+        return { ...next, phase: 'speaking', streaming: true, working: false };
+      }
+      return next;
     }
     case 'reply': {
-      if (s.phase !== 'thinking' && !s.working) return s;
+      const inTurn = s.phase === 'thinking' || !!s.working || s.streaming || s.streamLineId !== null;
+      if (!inTurn) return s;
       const text = e.text.trim();
-      const next = { ...s, working: false };
-      return text ? { ...withLine(next, 'a', text), phase: 'speaking' } : { ...next, phase: 'listening' };
+      const base: CallState = { ...s, working: false, activity: null, streaming: false };
+      // User already interrupted streaming speech: keep the full final answer on screen and stay listening.
+      if (s.phase === 'listening' && s.cut && s.streamLineId) {
+        const updated = text ? upsertStreamLine(base, text) : base;
+        return { ...updated, streamLineId: null, phase: 'listening' };
+      }
+      if (!text) return { ...base, streamLineId: null, phase: 'listening' };
+      if (s.streamLineId) {
+        return { ...upsertStreamLine(base, text), streamLineId: null, phase: 'speaking' };
+      }
+      return { ...withLine(base, 'a', text), streamLineId: null, phase: 'speaking' };
     }
     case 'working':
       return s.phase === 'thinking' ? { ...withLine(s, 'a', e.text), phase: 'speaking', working: true } : s;
     case 'spoken':
-    case 'barge_in':
-      return s.phase === 'speaking' ? { ...s, phase: s.working ? 'thinking' : 'listening', cut: e.type === 'barge_in' } : s;
+    case 'barge_in': {
+      if (s.phase !== 'speaking') return s;
+      const cut = e.type === 'barge_in';
+      return {
+        ...s,
+        phase: s.working ? 'thinking' : 'listening',
+        streaming: false,
+        cut,
+      };
+    }
     case 'fail': {
       if (s.working) return callReducer({ ...s, phase: 'thinking', working: false }, e);
-      const why = { error: e.message, again: e.again ?? null, failure: e.failure ?? null, heard: '' };
+      const why = { error: e.message, again: e.again ?? null, failure: e.failure ?? null, heard: '', activity: null, streaming: false, streamLineId: null };
       if (s.phase === 'connecting' || (e.fatal && LIVE.has(s.phase))) return { ...s, ...why, phase: 'ended' };
       if (!LIVE.has(s.phase)) return s;
-      return { ...s, ...why, phase: s.phase === 'thinking' ? 'listening' : s.phase };
+      return { ...s, ...why, phase: s.phase === 'thinking' || s.streaming ? 'listening' : s.phase };
     }
     case 'note':
       return LIVE.has(s.phase) ? { ...s, error: e.message, again: null } : s;
     case 'retry':
-      return s.phase === 'listening' && s.again ? { ...s, phase: 'thinking', since: s.sec, error: null, again: null } : s;
+      return s.phase === 'listening' && s.again
+        ? { ...s, phase: 'thinking', since: s.sec, error: null, again: null, activity: null, streaming: false, streamLineId: null }
+        : s;
     case 'dismiss':
       return { ...s, error: null, again: null };
     case 'toggle_mute':
@@ -151,7 +217,7 @@ export function callReducer(s: CallState, e: CallEvent): CallState {
     case 'decline':
       return s.phase === 'ringing' ? { ...s, phase: 'ended' } : s;
     case 'end':
-      return s.phase === 'idle' || s.phase === 'ended' ? s : { ...s, phase: 'ended' };
+      return s.phase === 'idle' || s.phase === 'ended' ? s : { ...s, phase: 'ended', activity: null, streaming: false, streamLineId: null };
     case 'reset':
       return initialCallState();
   }
@@ -217,6 +283,41 @@ export function splitSentences(text: string): string[] {
   }
   if (start < clean.length) sentences.push(clean.slice(start).trim());
   return sentences.filter(Boolean).flatMap(cutLong);
+}
+
+/**
+ * Extracts chunks ready to be spoken aloud. When `final` is false (streaming), only sentences
+ * whose boundary is already confirmed by following whitespace (and outside unclosed code blocks)
+ * are returned so words like `app.tsx`, `1.2`, or `np.` are never split prematurely.
+ */
+export function extractSpokenChunks(text: string, final: boolean): string[] {
+  if (final) return splitSentences(text);
+  // Drop any unclosed fenced code block at the tail.
+  let safe = text;
+  const fences = [...text.matchAll(/```/g)];
+  if (fences.length % 2 === 1) safe = text.slice(0, fences.at(-1)!.index);
+  // Mask closed code blocks with spaces of equal length so punctuation inside them is ignored.
+  const masked = safe.replace(/```[\s\S]*?```/g, (m) => ' '.repeat(m.length));
+  let cut = 0;
+  const end = /[.!?…]+(?=\s)/g;
+  let m: RegExpExecArray | null;
+  while ((m = end.exec(masked))) {
+    const stop = m.index + m[0].length;
+    const before = masked.slice(0, stop);
+    const token = before.split(/\s+/).pop()!.toLowerCase();
+    if (m[0] === '.' && ABBREVIATIONS.has(token)) continue;
+    // Skip numbered list markers like `1. ` at the start of a line.
+    if (m[0] === '.' && /(?:^|\n)[ \t]*\d+\.$/.test(before)) continue;
+    cut = stop;
+  }
+  // A completed markdown heading or list line ending in newline is also a stable spoken sentence.
+  const lineEnd = /(?:^|\n)[ \t]*(?:#{1,6}[ \t]+|[-*+][ \t]+|\d+[.)][ \t]+|>[ \t]*)[^\n]+\n/g;
+  while ((m = lineEnd.exec(masked))) {
+    const stop = m.index + m[0].length;
+    if (stop > cut) cut = stop;
+  }
+  if (cut <= 0) return [];
+  return splitSentences(safe.slice(0, cut));
 }
 
 export const POLL_BASE_MS = 3000;

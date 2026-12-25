@@ -1,6 +1,6 @@
 const pl = {
   otherDays: 'Pozostałe dni',
-  callDelivery: 'iPhone: lokalne powiadomienie pilne, bez PushKit/CallKit. Android: pełny ekran zależy od zgody systemu. Zamknięta aplikacja wymaga usługi push; samo iroh jej nie obudzi.',
+  callDelivery: 'iPhone: przy zamkniętej aplikacji przychodzi zwykłe powiadomienie APNs (ważne 60 s, gdy w Desku włączono „Agent dzwoni”); PushKit/CallKit nie są podłączone. Android: usługa w tle nad iroh dzwoni także przy zamkniętej aplikacji (pełny ekran zależy od zgody systemu), ale w uśpieniu bez pracy na komputerze niezaplanowane połączenie 60 s może wygasnąć przed kolejnym sprawdzeniem.',
   dictate: 'Dyktuj',
   stopDictation: 'Zatrzymaj dyktowanie',
   voiceUnavailable: 'Dyktowanie wymaga natywnej aplikacji z rozpoznawaniem mowy.',
@@ -42,7 +42,7 @@ const pl = {
 };
 const en: typeof pl = {
   otherDays: 'Other days',
-  callDelivery: 'iPhone: time-sensitive local notification, no PushKit/CallKit. Android: full-screen alerts require system permission. A closed app needs a push service; iroh alone cannot wake it.',
+  callDelivery: 'iPhone: a closed app receives a regular time-sensitive APNs alert (valid 60 s when “Agent calls” is on in Desk); PushKit/CallKit are not wired up. Android: the iroh background service rings even when the app is closed (full-screen depends on system permission), though during idle sleep an unscheduled 60 s call may expire before the next check.',
   dictate: 'Dictate',
   stopDictation: 'Stop dictation',
   voiceUnavailable: 'Dictation requires a native app with speech recognition.',

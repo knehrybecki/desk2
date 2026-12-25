@@ -173,9 +173,13 @@ impl PhonePush for IrohPhonePush<'_> {
                 initial_prompt: None,
                 ts: r.at,
             });
-        // At integration the same function also queues:
-        // RemoteState::push().send(&r.id, EventKind::Call, r.at).
-        // The adapter must keep pairing + explicit device opt-in; its payload is generic.
+        // Wake push delivery immediately (on a background thread, since `dispatch` holds the engine lock).
+        let app = self.0.clone();
+        std::thread::spawn(move || {
+            if let Some(remote) = app.try_state::<crate::remote::RemoteState>() {
+                let _ = remote.poll_push(&crate::remote_delivery::HttpSender);
+            }
+        });
         Ok(())
     }
 }
@@ -257,6 +261,9 @@ pub fn finish(app: &AppHandle, id: &str, status: &str) -> Result<(), String> {
     calls.store.save(&e)?;
     app.state::<crate::remote::PendingCalls>()
         .take(id, crate::remote::now());
+    if let Some(remote) = app.try_state::<crate::remote::RemoteState>() {
+        remote.push().wake();
+    }
     let _ = app.emit("call://remote-handled", id);
     Ok(())
 }
@@ -351,6 +358,51 @@ pub async fn agent_call_say(app: AppHandle, id: String, text: String) -> Result<
         .await
         .map_err(|e| e.to_string())?
 }
+pub fn progress(app: &AppHandle, id: &str) -> Result<crate::remote::CallProgress, String> {
+    let waiter = app
+        .state::<Calls>()
+        .active
+        .lock()
+        .unwrap()
+        .get(id)
+        .map(|a| a.waiter.clone())
+        .ok_or("Połączenie zakończone.")?;
+    Ok(waiter.progress())
+}
+
+/// Seconds until the earliest expected agent call (a snoozed ring or a session waiting for approval).
+pub fn next_wake_secs(app: &AppHandle, now: u64) -> Option<u32> {
+    let calls = app.try_state::<Calls>()?;
+    let (mut soonest, approval_on, delay_secs, agents, phone_dest) = {
+        let e = calls.store.engine.lock().unwrap();
+        let phone_dest = matches!(e.rules.destination, Destination::Phone | Destination::Both);
+        (
+            e.next_wake_secs(now),
+            e.rules.approval,
+            u64::from(e.rules.approval_minutes) * 60,
+            e.rules.agents.clone(),
+            phone_dest,
+        )
+    };
+    if !phone_dest {
+        return None;
+    }
+    if approval_on {
+        let dir = app.state::<crate::App>().hooks.state_dir.clone();
+        for s in sessions(app) {
+            if !agents.contains(&s.agent) {
+                continue;
+            }
+            if let Some(st) = crate::mirror::read_hook_state(&dir, &s.slug).filter(|st| st.is_permission()) {
+                let due = st.ts.saturating_add(delay_secs);
+                let left = u32::try_from(due.saturating_sub(now)).unwrap_or(u32::MAX);
+                soonest = Some(soonest.map_or(left, |cur| cur.min(left)));
+            }
+        }
+    }
+    soonest
+}
+
 pub fn say(app: &AppHandle, id: &str, text: &str) -> Result<String, String> {
     crate::unlocked(&app.state::<crate::lock::Lock>())?;
     let a = app
@@ -539,6 +591,7 @@ fn follow_terminal_reply(
         }
         if a.target.agent.check_input(&frame, None).is_err() {
             idle_since = Instant::now();
+            a.waiter.set_activity(Some(crate::remote::working_session_activity()));
         }
         previous = reply;
         pause(started);
@@ -612,7 +665,17 @@ fn follow_claude_reply(
                                 a.waiter.push(&text);
                                 result.push_str(&text);
                             }
-                            crate::chat::ChatEvent::ToolCall { .. } => result.clear(),
+                            crate::chat::ChatEvent::ThinkingDelta { .. } => {
+                                a.waiter.set_activity(Some(crate::remote::thinking_activity()));
+                            }
+                            crate::chat::ChatEvent::ToolCall { name, input, .. } => {
+                                result.clear();
+                                a.waiter.separate_text();
+                                a.waiter.set_activity(Some(crate::remote::describe_tool_activity(&name, &input)));
+                            }
+                            crate::chat::ChatEvent::ToolResult { .. } => {
+                                a.waiter.set_activity(Some(crate::remote::thinking_activity()));
+                            }
                             crate::chat::ChatEvent::TurnEnd { interrupted, .. } => {
                                 if !a.is_left(turn) {
                                     a.waiter.finish(interrupted);

@@ -24,7 +24,7 @@ class NoticeLoopTest {
   private val phone = object : NoticeLoop.Host {
     override fun canShow() = true
     override fun show(notice: Notice) = true.also { log += "show ${notice.id}" }
-    override fun hide(group: String) { if (group == ALARM) log += "hide alarm" }
+    override fun hide(group: String) { if (group == ALARM || group == CALL) log += "hide $group" }
     override fun state(loop: NoticeLoop, state: LinkState) { if (states.lastOrNull() != state) states += state }
     override fun told(shows: Boolean) {}
     override fun done(loop: NoticeLoop) {}
@@ -99,10 +99,20 @@ class NoticeLoopTest {
     val alarm = { Answer(true, listOf(Notice("loop-alarm", ALARM, "text")), 0, 0, silent = true) }
     run(alarm, answer())
     assertTrue("show loop-alarm" in log)
-    assertFalse("it is still on, or an older Desk does not say", "hide alarm" in log)
+    assertFalse("it is still on, or an older Desk does not say", "hide $ALARM" in log)
     log.clear()
     run(alarm, { Answer(true, emptyList(), 0, 0, silent = false) })
-    assertTrue("hide alarm" in log)
+    assertTrue("hide $ALARM" in log)
+  }
+
+  @Test fun aCallRingLeavesAsSoonAsTheDesktopStopsRinging() {
+    val ring = { Answer(true, listOf(Notice("loop-call", CALL, "text")), 0, 0, ringing = true) }
+    run(ring, answer())
+    assertTrue("show loop-call" in log)
+    assertFalse("still ringing or older Desk", "hide $CALL" in log)
+    log.clear()
+    run(ring, { Answer(true, emptyList(), 0, 0, ringing = false) })
+    assertTrue("hide $CALL" in log)
   }
 
   @Test fun anOpenCallKeepsThePhoneAwake() {

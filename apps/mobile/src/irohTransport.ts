@@ -10,7 +10,7 @@ import type {
   RemoteSession,
 } from '@desk2/protocol';
 import { parsePairingCode } from './pairingPayload';
-import type { DeskInfoResult, DeskTransport, PairResult, StartedCall } from './transport';
+import type { CallProgress, DeskInfoResult, DeskTransport, PairResult, StartedCall } from './transport';
 
 export const DESK_IROH_ALPN = 'desk/1';
 
@@ -252,13 +252,20 @@ export class IrohTransport implements DeskTransport {
       incomingId: opts.incomingId ?? null,
     });
     return res.type === 'callStarted'
-      ? { callId: res.callId, project: res.project, greeting: res.greeting }
+      ? { callId: res.callId, project: res.project, greeting: res.greeting, ...(res.can?.length ? { can: res.can } : {}) }
       : this.unexpected(res);
   }
 
   async callSay(callId: string, text: string): Promise<string> {
     const res = await this.send({ type: 'callSay', callId, text });
     return res.type === 'callReply' ? res.text : this.unexpected(res);
+  }
+
+  async callProgress(callId: string): Promise<CallProgress> {
+    const res = await this.send({ type: 'callProgress', callId });
+    return res.type === 'callProgress'
+      ? { activity: res.activity ?? null, text: res.text ?? null }
+      : this.unexpected(res);
   }
 
   async callEnd(callId: string): Promise<void> {

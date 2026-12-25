@@ -2327,6 +2327,23 @@ impl Automations {
             .unwrap_or_default()
     }
 
+    /// Seconds until the earliest scheduled bot that calls (`Reply::Call`), if any.
+    pub fn next_call_secs(&self, now: NaiveDateTime) -> Option<u32> {
+        self.list()
+            .iter()
+            .filter(|b| !b.spec.paused && b.spec.replies.contains(&Reply::Call))
+            .flat_map(|b| b.spec.triggers.iter())
+            .filter_map(|t| match t {
+                Trigger::Schedule { cron } => Cron::parse(cron).ok()?.next_after(now),
+                _ => None,
+            })
+            .filter_map(|fire| {
+                let secs = (fire - now).num_seconds();
+                (secs > 0).then(|| u32::try_from(secs).unwrap_or(u32::MAX))
+            })
+            .min()
+    }
+
     pub fn runs(&self, bot_id: &str) -> Vec<Run> {
         let state = self.store.lock().unwrap_or_else(|e| e.into_inner());
         let mut runs = state.data.runs.get(bot_id).cloned().unwrap_or_default();
@@ -4651,5 +4668,39 @@ mod tests {
             e.begin(&bot.id, "manual", true, now_ms() + 1, None).unwrap().0.status,
             RunStatus::Running
         );
+    }
+
+    #[test]
+    fn next_call_secs_finds_soonest_calling_bot_and_skips_paused_or_silent() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (e, _) = engine(tmp.path(), false);
+        let now = chrono::NaiveDate::from_ymd_opt(2026, 5, 1)
+            .unwrap()
+            .and_hms_opt(10, 0, 0)
+            .unwrap();
+        // Non-calling bot due in 5 min: ignored.
+        e.create(BotSpec {
+            triggers: vec![Trigger::Schedule { cron: "5 10 * * *".into() }],
+            replies: vec![Reply::PhonePush],
+            ..spec("SilentBot")
+        })
+        .unwrap();
+        // Paused calling bot due in 2 min: ignored.
+        e.create(BotSpec {
+            triggers: vec![Trigger::Schedule { cron: "2 10 * * *".into() }],
+            replies: vec![Reply::Call],
+            paused: true,
+            ..spec("PausedCallBot")
+        })
+        .unwrap();
+        assert_eq!(e.next_call_secs(now), None);
+        // Active calling bot due in 10 min: reported as 600 s.
+        e.create(BotSpec {
+            triggers: vec![Trigger::Schedule { cron: "10 10 * * *".into() }],
+            replies: vec![Reply::Call],
+            ..spec("ActiveCallBot")
+        })
+        .unwrap();
+        assert_eq!(e.next_call_secs(now), Some(600));
     }
 }

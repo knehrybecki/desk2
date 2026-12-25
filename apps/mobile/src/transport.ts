@@ -14,6 +14,13 @@ export interface StartedCall {
   project: string | null;
   /** What the agent says first (the reason it called), if anything. */
   greeting: string | null;
+  /** Capabilities announced by the desktop (e.g. `['progress']`). Absent on older Desks. */
+  can?: string[];
+}
+
+export interface CallProgress {
+  activity: string | null;
+  text: string | null;
 }
 
 export interface PairResult {
@@ -42,6 +49,8 @@ export interface DeskTransport {
   callStart(opts?: { project?: string | null; incomingId?: string | null }): Promise<StartedCall>;
   /** The agent's reply; empty `text` goes on waiting for a turn that timed out. */
   callSay(callId: string, text: string): Promise<string>;
+  /** Live progress (current activity and partial reply text) during an active turn. */
+  callProgress?(callId: string): Promise<CallProgress>;
   /** Hangs up, or declines a ring when given its id. */
   callEnd(callId: string): Promise<void>;
   pendingCalls(): Promise<RemotePendingCall[]>;

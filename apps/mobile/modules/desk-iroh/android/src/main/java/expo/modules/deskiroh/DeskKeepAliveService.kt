@@ -13,6 +13,8 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
+import android.media.AudioAttributes
+import android.media.RingtoneManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.os.Build
@@ -42,6 +44,8 @@ class DeskKeepAliveService : Service() {
     private const val GOODBYE_MS = 15_000L
     /** The same channel as `APPROVAL_NOTIFICATION_CHANNEL` in the app, so there is one switch for all of them. */
     const val NOTICE_CHANNEL_ID = "approval_requests"
+    /** Dedicated ringing channel, matching `DeskCallsModule.kt`, so calls ring with ringtone + full-screen intent. */
+    const val CALL_CHANNEL_ID = "desk-incoming-call-v1"
     const val NOTICE_ID = 4202
     @Volatile private var running: DeskKeepAliveService? = null
     /** The conversation open in the app, as Desk names it. */
@@ -69,6 +73,12 @@ class DeskKeepAliveService : Service() {
       val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
       return manager.areNotificationsEnabled() && (Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
         manager.getNotificationChannel(NOTICE_CHANNEL_ID)?.importance != NotificationManager.IMPORTANCE_NONE)
+    }
+
+    private fun canShowCall(context: Context): Boolean {
+      val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+      return manager.areNotificationsEnabled() && (Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+        manager.getNotificationChannel(CALL_CHANNEL_ID)?.importance != NotificationManager.IMPORTANCE_NONE)
     }
 
     /** The user has decided in the app what happens after a stop; the app then calls `start`. */
@@ -278,8 +288,12 @@ class DeskKeepAliveService : Service() {
       .setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + delay, alarm)
   }
 
-  private fun isInFront(): Boolean = ActivityManager.RunningAppProcessInfo().also { ActivityManager.getMyMemoryState(it) }
-    .importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+  private fun isInFront(): Boolean {
+    val power = getSystemService(Context.POWER_SERVICE) as PowerManager
+    if (!power.isInteractive) return false
+    return ActivityManager.RunningAppProcessInfo().also { ActivityManager.getMyMemoryState(it) }
+      .importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+  }
 
   private val manager get() = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
@@ -292,13 +306,36 @@ class DeskKeepAliveService : Service() {
     override fun done(loop: NoticeLoop) { main.post { leave(loop) } }
 
     override fun show(notice: Notice): Boolean {
-      if (notice.isOnScreen(isInFront(), openChat)) return true
+      val inFront = isInFront()
+      if (notice.kind == CALL) {
+        // When the app is awake on screen, `useLiveCall` shows the incoming call screen and plays the ringtone itself.
+        if (inFront) return true
+        if (!canShowCall(this@DeskKeepAliveService)) return false
+        val open = packageManager.getLaunchIntentForPackage(packageName)
+        val tap = open?.let { pending(it, 2) }
+        val builder = builder(CALL_CHANNEL_ID)
+          .setContentTitle("Desk")
+          .setContentText(notice.text)
+          .setStyle(Notification.BigTextStyle().bigText(notice.text))
+          .setAutoCancel(true)
+          .setCategory(Notification.CATEGORY_CALL)
+          .setVisibility(Notification.VISIBILITY_PUBLIC)
+          .setTimeoutAfter(60_000)
+        if (tap != null) {
+          builder.setContentIntent(tap)
+          if (Build.VERSION.SDK_INT < 34 || manager.canUseFullScreenIntent()) {
+            builder.setFullScreenIntent(tap, true)
+          }
+        }
+        val notification = builder.build()
+        notification.flags = notification.flags or Notification.FLAG_INSISTENT
+        manager.notify(notice.kind, NOTICE_ID, notification)
+        return true
+      }
+      if (notice.isOnScreen(inFront, openChat)) return true
       // Switched off while the question waited: Android would drop it without a word.
       if (!canShow()) return false
-      // A call rings in the app itself; everything else is on the list.
-      val inbox = notice.kind != "desk-call"
-      val open = if (inbox) Intent(Intent.ACTION_VIEW, Uri.parse("desk://notifications")).setPackage(packageName)
-        else packageManager.getLaunchIntentForPackage(packageName)
+      val open = Intent(Intent.ACTION_VIEW, Uri.parse("desk://notifications")).setPackage(packageName)
       val builder = builder(NOTICE_CHANNEL_ID)
         .setContentTitle("Desk")
         .setContentText(notice.text)
@@ -307,7 +344,7 @@ class DeskKeepAliveService : Service() {
         .setCategory(Notification.CATEGORY_MESSAGE)
         // The text names nothing, so it may stand on a locked screen.
         .setVisibility(Notification.VISIBILITY_PUBLIC)
-      open?.let { builder.setContentIntent(pending(it, if (inbox) 1 else 2)) }
+      builder.setContentIntent(pending(open, 1))
       // A newer one of the same kind takes the place of the older, as on the iPhone, and sounds again.
       // Android drops everything above 50 notifications of one app.
       manager.notify(notice.kind, NOTICE_ID, builder.build())
@@ -354,6 +391,17 @@ class DeskKeepAliveService : Service() {
       manager.createNotificationChannel(NotificationChannel(
         NOTICE_CHANNEL_ID, inAppLanguage("Zgody, boty i koniec pracy", "Approvals, bots and finished work"), NotificationManager.IMPORTANCE_HIGH
       ))
+    }
+    if (manager.getNotificationChannel(CALL_CHANNEL_ID) == null) {
+      val audio = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).build()
+      manager.createNotificationChannel(NotificationChannel(
+        CALL_CHANNEL_ID, inAppLanguage("Połączenia od agenta", "Calls from the agent"), NotificationManager.IMPORTANCE_HIGH
+      ).apply {
+        lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+        enableVibration(true)
+        vibrationPattern = longArrayOf(0, 400, 200, 400)
+        setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE), audio)
+      })
     }
     if (manager.getNotificationChannel(CHANNEL_ID) != null) return
     val channel = NotificationChannel(

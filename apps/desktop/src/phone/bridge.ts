@@ -6,6 +6,7 @@ import { botThreadId, botThreadSettings, configureChat, manageByMessage, readyBo
 import { effortLabel, type Catalog, type SelectedModel } from "@/lib/chatChoices";
 import { effortArg } from "@/lib/chatCatalog";
 import type { ChatStore, PickedAttachment, Thread } from "@/lib/chatStore";
+import { describeTool, type Block } from "@/lib/chatModel";
 import { preparePicked } from "@/lib/attachments";
 import { initialTileView, sessionTileViews } from "@/lib/chatUi";
 import { awaitsDot, dotHistoryKey, dotOutgoingKey, readDotPage, sendToDot, withNewest, type DotOutgoing, type DotPage } from "@/lib/dotChat";
@@ -206,12 +207,21 @@ export class PhoneBridge {
     if (greeting) this.noteCall(thread, greeting);
     const before = store.get(thread)?.chat.turns.length ?? 0;
     const sent = store.send(thread, text).then(() => true);
+    let lastActivity: string | null = null;
+    let lastSaid = "";
+    const tr = this.p.desk().tr;
     for (let idle = 0; ; await later(250, null)) {
       store.flush();
       const chat = store.get(thread)?.chat;
-      if (!chat) throw new Error(this.p.desk().tr("Tego bota już nie ma."));
+      if (!chat) throw new Error(tr("Tego bota już nie ma."));
       const turn = chat.turns.slice(before).findLast((t) => t.role === "agent");
       const said = turn?.role === "agent" ? turn.blocks.map((b) => (b.kind === "text" ? b.text : "")).join("") : "";
+      const activity = turn?.role === "agent" && chat.busy ? botTurnActivity(turn.blocks, tr) : null;
+      if (chat.busy && (activity !== lastActivity || said !== lastSaid)) {
+        lastActivity = activity;
+        lastSaid = said;
+        void Promise.resolve(invoke("bot_call_progress", { id: call, activity, text: said || null })).catch(() => {});
+      }
       const error = (turn?.role === "agent" && turn.error) || chat.error;
       if (chat.busy) idle = 0;
       else if (said) return said;
@@ -863,4 +873,28 @@ export class PhoneBridge {
     const status = await this.dotStatus();
     return dotChat(page, qc.getQueryData<DotOutgoing[]>(dotOutgoingKey(id)) ?? [], awaitsDot(page), status?.dotName || "Dot", after);
   }
+}
+
+/** Short, safe description of what a bot is doing right now during a voice call. */
+function botTurnActivity(blocks: Block[], tr: (text: string) => string): string | null {
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    const b = blocks[i];
+    if (b.kind === "tool" && b.status === "running") {
+      const info = describeTool(b.name, b.input, tr);
+      const target = info.target.replace(/\s+/g, " ").trim().slice(0, 60);
+      switch (info.kind) {
+        case "read": return target ? `${tr("Czytam")} ${target}` : tr("Czytam plik");
+        case "edit": return target ? `${tr("Zmieniam")} ${target}` : tr("Zmieniam plik");
+        case "search": return tr("Szukam w plikach");
+        case "list": return tr("Przeglądam pliki");
+        case "web":
+        case "browser": return tr("Szukam w sieci");
+        case "shell": return /\btest\b/i.test(target) ? tr("Uruchamiam testy") : /\bgit\b/i.test(target) ? tr("Sprawdzam git") : tr("Uruchamiam polecenie");
+        case "task": return tr("Pytam pomocnika");
+        default: return tr("Korzystam z narzędzia");
+      }
+    }
+    if (b.kind === "thinking" && b.to === undefined) return tr("Analizuję");
+  }
+  return null;
 }

@@ -510,6 +510,15 @@ impl remote::Bridge for AppBridge {
             },
             move |event| match event {
                 ChatEvent::TextDelta { text } => sink.push(&text),
+                ChatEvent::ThinkingDelta { .. } => sink.set_activity(Some(remote::thinking_activity())),
+                ChatEvent::ToolCall { name, input, .. } => {
+                    sink.separate_text();
+                    sink.set_activity(Some(remote::describe_tool_activity(&name, &input)));
+                }
+                ChatEvent::ToolResult { .. } => sink.set_activity(Some(remote::thinking_activity())),
+                ChatEvent::Compaction { state: chat::CompactionState::Running, .. } => {
+                    sink.set_activity(Some(remote::compacting_activity()));
+                }
                 ChatEvent::Error { message } => sink.fail(message),
                 ChatEvent::TurnEnd { interrupted, .. } => sink.finish(interrupted),
                 ChatEvent::PermissionRequest { id, .. } => {
@@ -581,6 +590,23 @@ impl remote::Bridge for AppBridge {
         waiter.wait_turn(turn, remote::CALL_TURN_TIMEOUT)
     }
 
+    fn call_capabilities(&self) -> Vec<String> {
+        vec!["progress".into()]
+    }
+
+    fn call_progress(&self, call_id: &str) -> Result<remote::CallProgress, String> {
+        if self.app.state::<lock::Lock>().is_locked() {
+            return Err("desk is locked".into());
+        }
+        if agent_calls::is_call(&self.app, call_id) {
+            return agent_calls::progress(&self.app, call_id);
+        }
+        if bot_calls::is_call(call_id) {
+            return bot_calls::progress(call_id);
+        }
+        Ok(self.call_waiter(call_id)?.progress())
+    }
+
     fn call_end(&self, call_id: &str) {
         if agent_calls::is_call(&self.app, call_id) { agent_calls::end(&self.app, call_id); return; }
         if bot_calls::is_call(call_id) { bot_calls::end(call_id); return; }
@@ -598,7 +624,24 @@ impl remote::Bridge for AppBridge {
 
     /// Only `Working` counts: a question left without an answer has been told, and may stand all night.
     fn idle(&self) -> bool {
-        inbox::left_for(OWNER_LEFT_SECS) && !self.app.state::<AppCoffee>().0.held() && !somebody_works(&self.app)
+        inbox::left_for(OWNER_LEFT_SECS)
+            && !self.app.state::<AppCoffee>().0.held()
+            && !somebody_works(&self.app)
+            && !heavy_works(&self.app)
+            && self.app.state::<remote::PendingCalls>().list(remote::now()).is_empty()
+    }
+
+    fn next_wake_secs(&self) -> Option<u32> {
+        let now = remote::now();
+        let agent = agent_calls::next_wake_secs(&self.app, now);
+        let bot = self
+            .app
+            .try_state::<automations::AppAutomations>()
+            .and_then(|a| a.0.next_call_secs(chrono::Local::now().naive_local()));
+        match (agent, bot) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
     }
 
     fn silence(&self) -> evening::Silence {
@@ -643,7 +686,11 @@ pub(crate) fn cloud_works(app: &AppHandle) -> bool {
 #[tauri::command]
 fn call_pending_dismiss(app: AppHandle, id: String) -> bool {
     if bot_calls::is_call(&id) { return bot_calls::claim(&app, &id); }
-    app.state::<remote::PendingCalls>().take(&id, remote::now()).is_some()
+    let taken = app.state::<remote::PendingCalls>().take(&id, remote::now()).is_some();
+    if taken && let Some(remote) = app.try_state::<remote::RemoteState>() {
+        remote.push().wake();
+    }
+    taken
 }
 
 #[tauri::command]
@@ -4137,6 +4184,7 @@ pub fn run() {
             mac_notices::open_notification_settings,
             autocorrect::autocorrect,
             bot_calls::bot_call_live,
+            bot_calls::bot_call_progress,
             onboarding_open_permission,
             #[cfg(feature = "voice")]
             voice::model::voice_model_status,

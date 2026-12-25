@@ -890,6 +890,10 @@ impl PushStore {
             self.bell.notify_all();
         }
     }
+    /// Wakes waiting Android `notices` long-polls (for example, when a ringing call ends).
+    pub fn wake(&self) {
+        self.bell.notify_all();
+    }
     /// The owner has seen these conversations somewhere: no phone needs to hear of them any more.
     pub fn withdraw(&self, chats: &[String]) {
         let _ = self.edit(|d| {

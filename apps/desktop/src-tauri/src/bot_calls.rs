@@ -213,6 +213,9 @@ fn take<R: Runtime>(app: &AppHandle<R>, id: &str) -> Option<Ring> {
     if let Some(pending) = app.try_state::<PendingCalls>() {
         pending.take(id, remote::now());
     }
+    if let Some(remote) = app.try_state::<remote::RemoteState>() {
+        remote.push().wake();
+    }
     Some(ring)
 }
 
@@ -260,6 +263,30 @@ pub fn bot_call_live(app: AppHandle, id: String) -> bool {
     !app.state::<crate::lock::Lock>().is_locked() && is_live(&id)
 }
 
+/// The window reports what the bot is doing and what it has written so far during the active turn.
+#[tauri::command]
+pub fn bot_call_progress(id: String, activity: Option<String>, text: Option<String>) {
+    let waiter = {
+        let line = line();
+        line.active.get(&id).map(|a| a.waiter.clone())
+    };
+    if let Some(waiter) = waiter {
+        waiter.set_activity(activity);
+        if let Some(text) = text {
+            waiter.set_text(text);
+        }
+    }
+}
+
+pub fn progress(id: &str) -> Result<remote::CallProgress, String> {
+    let waiter = line()
+        .active
+        .get(id)
+        .map(|a| a.waiter.clone())
+        .ok_or("Połączenie zakończone.")?;
+    Ok(waiter.progress())
+}
+
 fn is_live(id: &str) -> bool {
     line().active.contains_key(id)
 }
@@ -277,7 +304,7 @@ fn work(app: &AppHandle, id: &str, active: &Active, ask: &serde_json::Value) {
         return call(app.clone(), active.caller.clone(), introduce(&active.caller.name, why, words));
     }
     match reply {
-        Ok(said) => active.waiter.push(said["text"].as_str().unwrap_or_default()),
+        Ok(said) => active.waiter.set_text(said["text"].as_str().unwrap_or_default().to_string()),
         Err(error) => active.waiter.fail(error),
     }
     active.waiter.finish(false);
@@ -361,5 +388,35 @@ mod tests {
         assert_eq!(dest, Destination::Mac);
         assert!(call_now(app.handle(), caller, "Siema".into(), Some(Destination::Mac)).is_err(), "line busy");
         assert!(claim(app.handle(), &id));
+    }
+
+    #[test]
+    fn bot_call_progress_tracks_live_activity_and_text_without_duplicating_final_reply() {
+        let _guard = TEST_LINE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let id = "bot-call-progress-test";
+        let waiter = Arc::new(TurnWaiter::default());
+        line().active.insert(
+            id.into(),
+            Active {
+                caller: Caller { id: "b3".into(), name: "Bot".into(), agent: "claude".into(), project: String::new() },
+                greeting: None,
+                waiter: waiter.clone(),
+            },
+        );
+        let turn = waiter.begin().unwrap();
+        bot_call_progress(id.into(), Some("Czytam plik".into()), Some("Pierwsze zdanie. ".into()));
+        assert_eq!(
+            progress(id).unwrap(),
+            remote::CallProgress {
+                activity: Some("Czytam plik".into()),
+                text: Some("Pierwsze zdanie. ".into()),
+            }
+        );
+        // Final snapshot replaces partial text rather than duplicating it.
+        waiter.set_text("Pierwsze zdanie. Drugie zdanie.".into());
+        waiter.finish(false);
+        assert_eq!(waiter.wait_turn(turn, Duration::ZERO).unwrap(), "Pierwsze zdanie. Drugie zdanie.");
+        end(id);
+        assert!(progress(id).is_err(), "closed bot call refuses progress");
     }
 }

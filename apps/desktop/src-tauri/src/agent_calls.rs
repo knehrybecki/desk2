@@ -222,6 +222,15 @@ impl Engine {
     pub fn is_quiet(&self, now: u64, minute: u16) -> bool {
         self.silence.is_on(now) || self.rules.quiet_at(minute)
     }
+    /// Seconds until the earliest snoozed call ("later"), if any.
+    pub fn next_wake_secs(&self, now: u64) -> Option<u32> {
+        self.history
+            .iter()
+            .filter(|r| r.status == "later")
+            .filter_map(|r| r.later_at)
+            .map(|at| u32::try_from(at.saturating_sub(now)).unwrap_or(u32::MAX))
+            .min()
+    }
     pub fn observe(
         &mut self,
         session: &Session,
