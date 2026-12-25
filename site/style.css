@@ -171,3 +171,4 @@ dialog li:is([data-system=android],[data-system=ios]){flex-wrap:wrap;row-gap:8px
 /* The name gives way, so the button stays on the right as in the other rows. */
 dialog li:is([data-system=android],[data-system=ios])>div:first-child{flex:1}
 dialog li>.note{width:100%;text-align:right}
+dialog li>.note a{display:inline;min-height:0;padding:0;border-radius:0;background:none;font-weight:inherit;text-decoration:underline;white-space:normal}

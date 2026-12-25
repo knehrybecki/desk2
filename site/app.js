@@ -48,7 +48,7 @@ if (phone) {
   if (link) [get.target, get.rel] = [link.target, link.rel];
 }
 if (mine === "ios") $("#note").textContent = text.iosNote;
-// The page has the sentence only when it was built with the form.
+// The page has the sentence only when it was built with the test.
 if (mine === "android") $("#test")?.removeAttribute("hidden");
 
 $("#all").addEventListener("click", (e) => {
