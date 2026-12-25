@@ -68,8 +68,12 @@ function WaitCard({ w, wait, busy, onAllow, onReject, onOpen }: { w: Words; wait
   );
 }
 
-export function HomeScreen({ w, locale, now, greeting, note, online, loading, message, banner, stopped, bell, listed, onList, waits, busy, onAllow, onReject, onWait, places, talks, usage, usageLost, toReview, onNew, onTalks, onTalk, onVoice, onOpen, onSessions, onAccounts, onMockups, onSearch }: {
+export function HomeScreen({ w, locale, now, greeting, note, online, loading, message, banner, evening, silent, stopped, bell, listed, onList, waits, busy, onAllow, onReject, onWait, places, talks, usage, usageLost, toReview, onNew, onTalks, onTalk, onVoice, onOpen, onSessions, onAccounts, onMockups, onSearch }: {
   w: Words; locale: string; now: number; greeting: string; note: string; online: boolean; loading: boolean; message: string | null; banner: ReactNode;
+  /** "Done for today", or the silence. */
+  evening?: ReactNode;
+  /** While it is silent the first screen asks for nothing: what waits is only counted. */
+  silent?: boolean;
   /** The card about stopped notifications. */
   stopped?: ReactNode;
   /** The way to the inbox, next to the search. */
@@ -85,27 +89,28 @@ export function HomeScreen({ w, locale, now, greeting, note, online, loading, me
 }) {
   const live = liveProjects(places);
   const limits = usage.some((a) => a.windows.length);
-  const empty = !waits.length && !listed && !live.length && !talks.length && !limits && !toReview;
+  const empty = !silent && !waits.length && !listed && !live.length && !talks.length && !limits && !toReview;
   return (
     <Page>
       <Scroll middle={empty}>
         {banner}
         <Top title={greeting} note={empty && !message && !loading ? w.startNote : note}>{bell}<IconButton d={ICON.search} label={w.search} onPress={onSearch} /></Top>
         {stopped ? <View style={{ marginTop: -4, marginBottom: 14 }}>{stopped}</View> : null}
+        {evening}
         <View style={s.actions}>
           <Button kind="main" d={ICON.plus} label={w.newSession} disabled={!online} onPress={onNew} style={s.action} />
           <Button d={ICON.chat} label={w.talk1} onPress={onTalks} style={s.action} />
           <Button d={ICON.wave} label={w.speak} disabled={!online} onPress={onVoice} style={s.action} />
         </View>
-        {waits.length ? (
+        {waits.length && !silent ? (
           <Group plain name={w.isWaiting} right={<Count n={waits.length} waiting />}>
             <View style={{ gap: 10 }}>
               {waits.map((wait) => <WaitCard key={`${wait.id}:${wait.request ?? ''}`} w={w} wait={wait} busy={busy} onAllow={() => onAllow(wait)} onReject={() => onReject(wait)} onOpen={() => onWait(wait)} />)}
             </View>
           </Group>
         ) : null}
-        {listed ? <Group><Row d={ICON.bell} title={w.isWaiting} label={`${w.isWaiting}: ${listed}`} right={<Count n={listed} waiting />} onPress={onList} /></Group> : null}
-        {toReview ? <Group><Row d={ICON.mockups} title={w.tabMockups} note={w.toReview(toReview)} onPress={onMockups} /></Group> : null}
+        {listed && !silent ? <Group><Row d={ICON.bell} title={w.isWaiting} label={`${w.isWaiting}: ${listed}`} right={<Count n={listed} waiting />} onPress={onList} /></Group> : null}
+        {toReview && !silent ? <Group><Row d={ICON.mockups} title={w.tabMockups} note={w.toReview(toReview)} onPress={onMockups} /></Group> : null}
         {live.length ? (
           <Group name={w.liveProjects} right={<Link label={w.allSessions} onPress={onSessions} />}>
             {live.map(({ place, branch, row }) => {

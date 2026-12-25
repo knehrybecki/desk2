@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createRuntime, deferred, flush, type Runtime } from './testing/hookRuntime';
 
-const alerts=vi.hoisted(()=>({start:vi.fn(),stop:vi.fn()}));
+const alerts=vi.hoisted(()=>({start:vi.fn(),stop:vi.fn(),shown:vi.fn()}));
 vi.mock('./callAlerts',()=>({startCallAlert:()=>{alerts.start();return alerts.stop;}}));
 vi.mock('react', async () => (await import('./testing/hookRuntime')).reactMock);
 vi.mock('react-native', () => ({ Platform: { OS: 'ios' }, Settings: { get: () => undefined } }));
 vi.mock('./callNotifications', () => ({
   dismissIncomingCallNotification: async () => {},
-  presentIncomingCallNotification: async () => {},
+  presentIncomingCallNotification: async (n: { id: string }) => { alerts.shown(n.id); },
 }));
 const voiceRef: { current: unknown } = { current: null };
 vi.mock('./callVoice', () => ({ CALL_LANG: 'pl-PL', loadCallVoice: () => voiceRef.current }));
@@ -67,6 +67,44 @@ beforeEach(() => vi.useFakeTimers());
 afterEach(() => {
   rt?.unmount();
   vi.useRealTimers();
+});
+
+describe('live call: "Done for today"', () => {
+  const said = (view: () => ReturnType<typeof useLiveCall>) => view().state.lines.map((l) => l.text);
+
+  it('answers what is for Desk itself, and gives the agent everything else', async () => {
+    const heard: string[] = [];
+    const { view, opts, connect } = mount(client({ callSay: async (_: string, text: string) => { heard.push(text); return 'reply'; } }));
+    opts.evening = (text: string) => (text === 'plain' ? null : Promise.resolve(text === 'Done for today' ? 'Silence until 7:00.' : null));
+    await connect();
+    for (const text of ['Done for today', 'plain', "I'm back"]) { view().submitText(text); await flush(); await flush(); view(); }
+    expect(heard).toEqual(['plain', "I'm back"]);
+    expect(said(view)).toEqual(['Done for today', 'Silence until 7:00.', 'plain', 'reply', "I'm back", 'reply']);
+  });
+
+  it('leaves every word to the session in a call that is about it', async () => {
+    const { view, opts, connect } = mount(client({ callStart: async () => ({ callId: 'agent-call-1', greeting: null }) }));
+    opts.evening = vi.fn();
+    await connect();
+    view().submitText('Done for today');
+    await flush();
+    expect(opts.evening).not.toHaveBeenCalled();
+    expect(said(view)).toEqual(['Done for today', 'reply']);
+  });
+
+  it('shows no notification of a call during the silence', async () => {
+    const ring = { id: 'r', title: 'Desk', reason: 'test', ts: 1, project: null, initialPrompt: null };
+    for (const silent of [true, false]) {
+      alerts.shown.mockClear();
+      const { view, opts } = mount(client({ pendingCalls: async () => [ring] }));
+      Object.assign(opts, { appActive: false, notificationsEnabled: true, quiet: async () => silent, texts: { ringTitle: () => 'Desk', ringBody: () => '' } });
+      view();
+      await vi.advanceTimersByTimeAsync(4000);
+      await flush();
+      expect(alerts.shown.mock.calls.length).toBe(silent ? 0 : 1);
+      rt.unmount();
+    }
+  });
 });
 
 describe('live call: ownership of attempts, peers and turns', () => {

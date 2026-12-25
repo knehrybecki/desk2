@@ -52,6 +52,7 @@ export function demoData(locale: string, start: number, decision: Decision, deci
 
   const computer: PhoneComputer = {
     name: L('Komputer pokazowy', 'Demo computer'), os: 'macos', locked: false, screenLocked: false, battery: { percent: 82, charging: false }, celsius: null, awake: true, seesScreen: true, controls: true, network: [], rights: ALL_RIGHTS,
+    evening: { night: null, lid: false, lidAsks: false },
   };
 
   const asked = turn(

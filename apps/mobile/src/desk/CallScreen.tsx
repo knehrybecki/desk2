@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from '
 import { Platform, Pressable, ScrollView, StyleSheet, TextInput, View, useWindowDimensions, type StyleProp, type ViewStyle } from 'react-native';
 import { formatString, useI18n } from '../i18n';
 import { FONTS } from '../theme';
+import { callsBack } from '../callLogic';
 import type { LiveCall } from '../useLiveCall';
 import { CallBars } from './CallBars';
 import { Act, CopyAct, Fade, Kard, NARROW, NUMBERS, Pair, Tap, TOUCH, Txt } from './chatKit';
@@ -19,6 +20,8 @@ type Call = Pick<LiveCall, 'state' | 'open' | 'answer' | 'decline' | 'end' | 'to
 
 interface Props {
   w: Words; call: Call; computer: string;
+  /** "Done for today" goes on, and a word ends it. */
+  silent?: boolean;
   /** What is known about a computer that does not answer, and whether it can be woken. */
   note: string | null; canWake: boolean; waking: boolean; onWake: () => void;
   /** iPhone only: where the reply is heard. */
@@ -238,7 +241,7 @@ function Ended({ w, call, computer, onCopy, onClose, onSettings }: Props) {
 }
 
 /** What happens now, big, right above the thumb. */
-function Now({ w, call }: Pick<Props, 'w' | 'call'>) {
+function Now({ w, call, silent }: Pick<Props, 'w' | 'call' | 'silent'>) {
   const { t } = useI18n();
   const tight = useTight();
   const { phase, muted, heard, cut, working, sec, since } = call.state;
@@ -246,7 +249,7 @@ function Now({ w, call }: Pick<Props, 'w' | 'call'>) {
     : phase === 'thinking' ? (working ? [t.callWorkingTitle, t.callWorkingHint] : [t.callThinking, `${formatString(t.callBusy, { time: lasted((sec - since) * 1000, w) })} ${t.callAfter}`])
       : muted ? [t.callMutedTitle, t.callMutedHint]
         : heard ? [t.callHearing, t.callHearingHint]
-          : [t.callListening, cut ? t.callStoppedHint : t.callListenHint];
+          : [t.callListening, cut ? t.callStoppedHint : silent ? w.evening.sayBack : t.callListenHint];
   return (
     <View style={s.now}>
       {tight ? null : phase === 'thinking' ? <View style={s.nowSign}><Spinner size={28} color={C.accent} /></View>
@@ -310,7 +313,7 @@ export function CallScreen(props: Props) {
             </>
           ) : (
             <>
-              {connecting ? null : <Now w={w} call={call} />}
+              {connecting ? null : <Now w={w} call={call} silent={props.silent && !callsBack(state.callId ?? '')} />}
               <View style={s.row}>
                 <Pressable accessibilityRole="button" accessibilityLabel={t.callType} onPress={() => call.setTyping(true)} style={s.side}><Icon d={ICON.keyboard} size={24} /></Pressable>
                 <Pressable

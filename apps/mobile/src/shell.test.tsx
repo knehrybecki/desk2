@@ -15,6 +15,7 @@ const env = vi.hoisted(() => ({
   store: new Map<string, string>(),
   failSubstr: null as string | null,
   botNotifs: [] as Array<[string, string]>,
+  approvalNotifs: [] as string[],
   onDecision: null as null | ((d: any, m: any) => void),
   back: null as null | (() => boolean),
   alerts: [] as any[],
@@ -62,7 +63,7 @@ vi.mock('./approvalNotificationService', () => ({
   dismissAllApprovalNotifications: async () => {},
   generateApprovalNotificationNonce: () => 'nonce',
   readApplePushToken: async () => null,
-  presentApprovalNotification: async () => {},
+  presentApprovalNotification: async (p: { id: string }) => { env.approvalNotifs.push(p.id); },
   presentBotReplyNotification: async (id: string, title: string) => { env.botNotifs.push([id, title]); },
   notificationPermission: async () => env.permission,
   requestApprovalNotificationPermission: async () => env.permission !== 'blocked',
@@ -86,6 +87,7 @@ vi.mock('./desk/pickFile', () => ({
 vi.mock('./desk/sharePicture', () => ({ sharePicture: async () => {} }));
 vi.mock('./desk/CallScreen',() => names('CallScreen'));
 vi.mock('./desk/ComputerScreens', () => ({ ...names('ComputerScreen', 'AsleepScreen', 'RemoteScreen'), computerState: () => 'state' }));
+vi.mock('./desk/Evening', () => names('EveningCard', 'EveningRow', 'EveningSheet'));
 vi.mock('./desk/FileScreens', () => names('FilesScreen', 'ChangesScreen', 'ReviewScreen'));
 vi.mock('./desk/Inbox', () => names('Bell', 'InboxScreen', 'NoticeSwitches'));
 vi.mock('./desk/Home',() => names('HomeScreen', 'Offline', 'SearchScreen', 'StoppedCard'));
@@ -200,6 +202,7 @@ beforeEach(() => {
   env.store.clear();
   env.failSubstr = null;
   env.botNotifs.length = 0;
+  env.approvalNotifs.length = 0;
   env.alerts.length = 0;
   env.looks.length = 0;
   env.wakes.length = 0;
@@ -1638,6 +1641,107 @@ describe('first start', () => {
     get('AccessScreen').onChange({ ...rights, files: false });
     get('AccessScreen').onConfirm();
     expect(all.onPair).toHaveBeenCalledWith('desk://pair/x', { ...rights, files: false });
+  });
+});
+
+describe('"Done for today"', () => {
+  const computerWith = (evening: unknown, more: object = {}) => ({ name: 'Mac', os: 'macos', locked: false, battery: null, celsius: null, awake: false, seesScreen: true, controls: true, network: [], rights, ...more, ...(evening !== null && { evening }) });
+  const open = { night: null, lid: false, lidAsks: false };
+  const nightTo = (hour: number) => ({ night: { since: nowSec(), until: nowSec() + 9 * 3600, hour }, lid: false, lidAsks: false });
+  /** A computer that keeps its silence like the real one. */
+  async function evening(state: unknown = open, change: Partial<World> = {}, more: object = {}) {
+    const app = await shell({ computer: computerWith(state, more), ...change });
+    app.world.on.evening ??= ({ act }: any) => {
+      const next = act.act === 'end' ? open : { ...nightTo(act.hour), lid: !!act.lid };
+      app.world.computer = { ...app.world.computer, evening: next };
+      return { type: 'done', data: next };
+    };
+    return { ...app, card: () => app.get('HomeScreen').evening, said: () => app.actions('evening').map((a) => a.act) };
+  }
+
+  it('stands under the greeting only with a Desk that has it, with the right and a connection', async () => {
+    expect((await evening()).card().type).toBe('EveningRow');
+    rt.unmount(); rt = createRuntime();
+    expect((await evening(null)).card(), 'an older Desk').toBeUndefined();
+    rt.unmount(); rt = createRuntime();
+    expect((await evening(open, {}, { rights: { ...rights, power: false } })).card(), 'no right').toBeUndefined();
+    rt.unmount(); rt = createRuntime();
+    expect((await evening(open, { down: true })).card(), 'no connection').toBeUndefined();
+  });
+
+  it('starts from the sheet, shows the silence at once and ends it', async () => {
+    const { get, card, said, settle } = await evening();
+    card().props.onPress();
+    await settle();
+    expect(await get('EveningSheet').onStart(8, true)).toBe('');
+    get('EveningSheet').onClose();
+    await settle();
+    expect(said()).toEqual([{ act: 'start', hour: 8, lid: true }]);
+    expect(get('HomeScreen')).toMatchObject({ silent: true, greeting: 'Silence until 8:00' });
+    expect(card()).toMatchObject({ type: 'EveningCard', props: { gathered: { finished: 0, decide: 0, stopped: 0 } } });
+    card().props.onBack();
+    await settle();
+    expect(said().at(-1)).toEqual({ act: 'end' });
+    expect(get('HomeScreen').silent).toBe(false);
+    expect(card().type).toBe('EveningRow');
+  });
+
+  it('keeps the sheet with the reason when the computer refuses', async () => {
+    const { get, card, settle } = await evening(open, { on: { evening: () => refuse('locked') } });
+    card().props.onPress();
+    await settle();
+    expect(await get('EveningSheet').onStart(7)).toBeTruthy();
+    expect(get('HomeScreen').silent).toBe(false);
+  });
+
+  it('follows what was changed on the computer', async () => {
+    const { get, world, pass } = await evening();
+    world.computer = { ...world.computer, evening: nightTo(6) };
+    await pass(10_000);
+    expect(get('HomeScreen')).toMatchObject({ silent: true, greeting: 'Silence until 6:00' });
+    world.computer = { ...world.computer, evening: open };
+    await pass(10_000);
+    expect(get('HomeScreen').silent).toBe(false);
+  });
+
+  it('shows the silence without buttons to a phone that may not end it', async () => {
+    const { card } = await evening(nightTo(7), {}, { rights: { ...rights, power: false } });
+    expect(card()).toMatchObject({ type: 'EveningCard', props: { onBack: undefined, onHour: undefined } });
+  });
+
+  it('raises no notification by itself, right after leaving the app too, and does again after the silence', async () => {
+    const queue: any[] = [];
+    const { world, pass } = await evening(open, { replies: (ack) => queue.slice(queue.findIndex((r) => r.id === ack) + 1) });
+    env.app.go('background');
+    // It began on the computer, and this app has not heard of it yet.
+    world.computer = { ...world.computer, evening: nightTo(7) };
+    queue.push({ id: 'run-1', name: 'One', failed: false, summary: 'First', ts: nowSec() });
+    world.asks = [ask()];
+    await pass(6000);
+    expect(env.botNotifs).toEqual([]);
+    expect(env.approvalNotifs).toEqual([]);
+    world.computer = { ...world.computer, evening: open };
+    queue.push({ id: 'run-2', name: 'Two', failed: false, summary: 'Second', ts: nowSec() });
+    world.asks = [ask(), ask({ id: 'unit:tool:request-2' })];
+    await pass(6000);
+    expect(env.botNotifs.map(([id]) => id)).toEqual(['run-2']);
+    expect(env.approvalNotifs).toEqual(['unit:tool:request-2']);
+  });
+
+  it('is said in a call: Desk answers it, and the agent never hears it', async () => {
+    const { get, requests, more, settle, said } = await evening(open, { sessions: [session(slug, { state: 'working' })] });
+    await more('voice');
+    const say = async (text: string) => { get('CallScreen').call.submitText(text); await settle(); await settle(); };
+    const heard = () => requests.filter((r) => r.type === 'callSay').map((r) => r.text).filter(Boolean);
+    await say("I'm back");
+    expect(heard(), 'no silence: an ordinary sentence').toEqual(["I'm back"]);
+    await say('Done for today');
+    expect(get('CallScreen').silent).toBe(true);
+    expect(get('CallScreen').call.state.lines.at(-1).text).toBe('Silence until 7:00, 1 session is working.');
+    await say("I'm back");
+    expect(get('CallScreen').call.state.lines.at(-1).text).toBe('The silence is over.');
+    expect(heard()).toHaveLength(1);
+    expect(said()).toEqual([{ act: 'start', hour: 7 }, { act: 'end' }]);
   });
 });
 

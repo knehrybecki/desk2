@@ -146,6 +146,22 @@ const pl = {
   lastKnown: (when: string) => `Ostatni znany stan, ${when}`, talk1: 'Rozmowa', openIt: 'Otwórz', asksApproval: 'Prosi o zgodę', asksQuestion: 'Zadaje pytanie',
   badges: { ready: 'gotowe', working: 'pracuje', waiting: 'czeka' }, liveProjects: 'Projekty na żywo', allSessions: 'Wszystkie sesje', limits: 'Limity kont', manageAccounts: 'Zarządzaj kontami', recentTalks: 'Ostatnie rozmowy', recent: 'Ostatnie',
   nothingWaitsTitle: 'Nic na Ciebie nie czeka', nothingWaitsText: 'Gdy agent poprosi o zgodę albo o coś zapyta, zobaczysz to tutaj.',
+  /** "Done for today": the silence until the morning. The same words as on the computer. */
+  evening: {
+    finish: 'Kończę na dziś', until: (hour: number) => `Cisza do ${hour}:00`, pick: 'Cisza do', morning: 'Do rana', bot: 'bot',
+    states: { works: 'pracuje', answer: 'czeka na odpowiedź', approval: 'czeka na zgodę' } as Record<'works' | 'answer' | 'approval', string>,
+    nothing: 'Nic nie jest w toku. Żaden agent teraz nie pracuje.', calls: 'Telefon i Mac odezwą się tylko wtedy, gdy stanie cała praca albo Mac będzie zaraz zasypiał.',
+    battery: (n: number) => `Mac działa na baterii: ${n}%`, batteryNote: 'Podłącz zasilanie. Przy 15% Mac zaśnie, a praca stanie.',
+    lid: 'Pracuj też z zamkniętą klapą', lidOn: 'Po zamknięciu klapy praca trwa dalej.', lidOff: 'Teraz zamknięcie klapy usypia Maca.', lidAsks: 'Pierwszy raz włącz to na Macu, bo zapyta o hasło.',
+    stay: (n: number) => `Bez odpowiedzi ${sessionsOf(n)} ${few(n) ? 'poczekają' : 'poczeka'} do rana.`,
+    silent: (works: number) => `${works ? sessionsWork(works) : 'Nikt nie pracuje'}. Telefon i Mac milczą.`,
+    gathered: (n: number) => `Zebrane na rano: ${n === 0 ? 'nic' : `${n} ${n === 1 ? 'gotowa praca' : few(n) ? 'gotowe prace' : 'gotowych prac'}`}`,
+    counts: (decide: number, stopped: number) => [`Do decyzji: ${decide}.`, stopped ? `Stanęło: ${stopped}.` : ''].filter(Boolean).join(' '),
+    gathers: 'Wyniki i nowe pytania zbierają się tutaj.', gathersThere: 'Wyniki i nowe pytania zbierają się na komputerze.', back: 'Wracam', change: 'Zmień godzinę',
+    /** Said out loud. `works` null: unknown. */
+    said: (hour: number, works: number | null) => `Cisza do ${hour}:00${works === null ? '' : `, ${works ? sessionsWork(works) : 'żadna sesja nie pracuje'}`}.`,
+    over: 'Cisza skończona.', refused: 'Cisza może trwać do pełnej godziny od 5:00 do 9:00.', sayBack: 'Powiedz „Wracam”, aby skończyć ciszę.',
+  },
   toReview: (n: number) => `${n} ${n === 1 ? 'czeka' : few(n) ? 'czekają' : 'czeka'} na Twoją ocenę`,
   searchAll: 'Projekty, sesje, rozmowy i akcje', searchTalks: 'Szukaj rozmowy…', actions: 'Akcje', moreFor: (name: string) => `Więcej działań: ${name}`,
   isConnected: 'połączony', notAnswering: 'nie odpowiada', lastSessionsNote: 'Ostatnie sesje. Otworzysz je, a pisać możesz, gdy komputer wróci.', mainBranch: 'główny', newCopyLong: 'Nowy worktree', hideTree: 'Ukryj drzewo pracy', showTree: 'Pokaż drzewo sesji', openSessions: 'Otwarte sesje', openSessionsNote: 'Drzewo z projektami i gałęziami',
@@ -216,6 +232,12 @@ const pl = {
 
 function plural(n: number): string {
   return few(n) ? 'pliki' : 'plików';
+}
+function sessionsOf(n: number): string {
+  return `${n} ${n === 1 ? 'sesja' : few(n) ? 'sesje' : 'sesji'}`;
+}
+function sessionsWork(n: number): string {
+  return `${sessionsOf(n)} ${few(n) ? 'pracują' : 'pracuje'}`;
 }
 
 export type Words = typeof pl;
@@ -366,6 +388,20 @@ const en: Words = {
   lastKnown: (when) => `Last known state, ${when}`, talk1: 'Chat', openIt: 'Open', asksApproval: 'Asks for approval', asksQuestion: 'Asks a question',
   badges: { ready: 'done', working: 'working', waiting: 'waiting' }, liveProjects: 'Live projects', allSessions: 'All sessions', limits: 'Account limits', manageAccounts: 'Manage accounts', recentTalks: 'Recent chats', recent: 'Recent',
   nothingWaitsTitle: 'Nothing waits for you', nothingWaitsText: 'When an agent asks for approval or has a question, you will see it here.',
+  evening: {
+    finish: 'Done for today', until: (hour) => `Silence until ${hour}:00`, pick: 'Silence until', morning: 'Until the morning', bot: 'bot',
+    states: { works: 'working', answer: 'waits for an answer', approval: 'waits for approval' },
+    nothing: 'Nothing is going on. No agent is working now.', calls: 'The phone and the Mac speak up only when all work stops or the Mac is about to fall asleep.',
+    battery: (n) => `The Mac runs on battery: ${n}%`, batteryNote: 'Plug it in. At 15% the Mac falls asleep and the work stops.',
+    lid: 'Work with the lid closed too', lidOn: 'With the lid closed the work goes on.', lidOff: 'Now closing the lid puts the Mac to sleep.', lidAsks: 'Switch this on on the Mac the first time: it asks for a password.',
+    stay: (n) => `Without an answer ${n} ${n === 1 ? 'session waits' : 'sessions wait'} until the morning.`,
+    silent: (works) => `${works ? `${works} ${works === 1 ? 'session is' : 'sessions are'} working` : 'Nobody is working'}. The phone and the Mac are silent.`,
+    gathered: (n) => `Collected for the morning: ${n === 0 ? 'nothing' : `${n} finished ${n === 1 ? 'task' : 'tasks'}`}`,
+    counts: (decide, stopped) => [`To decide: ${decide}.`, stopped ? `Stopped: ${stopped}.` : ''].filter(Boolean).join(' '),
+    gathers: 'Results and new questions gather here.', gathersThere: 'Results and new questions gather on the computer.', back: "I'm back", change: 'Change the hour',
+    said: (hour, works) => `Silence until ${hour}:00${works === null ? '' : `, ${works ? `${works} ${works === 1 ? 'session is' : 'sessions are'} working` : 'no session is working'}`}.`,
+    over: 'The silence is over.', refused: 'The silence can last until a full hour from 5:00 to 9:00.', sayBack: 'Say “I\'m back” to end the silence.',
+  },
   toReview: (n) => `${n} ${n === 1 ? 'waits' : 'wait'} for your review`,
   searchAll: 'Projects, sessions, chats and actions', searchTalks: 'Search chats…', actions: 'Actions', moreFor: (name) => `More actions: ${name}`,
   isConnected: 'connected', notAnswering: 'not answering', lastSessionsNote: 'The last sessions. You can open them, and write once the computer is back.', mainBranch: 'main', newCopyLong: 'New worktree', hideTree: 'Hide the work tree', showTree: 'Show the session tree', openSessions: 'Open sessions', openSessionsNote: 'The tree of projects and branches',

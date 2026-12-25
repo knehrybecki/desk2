@@ -1,9 +1,11 @@
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, Linking, View } from 'react-native';
-import type { PhoneTurn } from '@desk2/protocol';
+import type { PhoneEvening, PhoneTurn } from '@desk2/protocol';
 import { Toast } from '../components/Toast';
 import { ComputerScreen, computerState, RemoteScreen } from '../desk/ComputerScreens';
+import { EveningCard, EveningRow, EveningSheet } from '../desk/Evening';
+import { nightOf, planOf } from '../desk/eveningPlan';
 import { HomeScreen } from '../desk/Home';
 import { BotsScreen, Tabs, UsageScreen, type Tab } from '../desk/ListScreens';
 import { agentName, greeting, places, sessionRows, talkRows, waits, type Wait } from '../desk/logic';
@@ -72,6 +74,19 @@ export function DemoShell({ onExit }: { onExit: () => void }) {
   const placed = places(rows);
   const waiting = waits(rows, NONE, () => false, w);
   const talks = talkRows(data.talks, w);
+  const [evening, setEvening] = useState<PhoneEvening | null>(null);
+  const [asking, setAsking] = useState(false);
+  const computer = { ...data.computer, evening: evening ?? data.computer.evening };
+  const night = nightOf(computer, now);
+  const working = rows.filter((r) => r.group === 'working').length;
+  /** The next time when a clock shows that hour. */
+  const silence = async (hour: number, lid?: boolean) => {
+    const until = new Date();
+    until.setHours(hour, 0, 0, 0);
+    if (until.getTime() <= Date.now()) until.setDate(until.getDate() + 1);
+    setEvening({ night: { since: Math.floor(Date.now() / 1000), until: until.getTime() / 1000, hour }, lid: lid ?? evening?.lid ?? false, lidAsks: false });
+    return '';
+  };
 
   const say = useCallback((text: string) => {
     setToast(text);
@@ -95,6 +110,7 @@ export function DemoShell({ onExit }: { onExit: () => void }) {
   const goBack = useRef((): boolean => false);
   goBack.current = () => {
     if (report) { setReport(null); return true; }
+    if (asking) { setAsking(false); return true; }
     if (adding) { setAdding(false); return true; }
     if (themes) { setThemes(false); return true; }
     if (top) { back(); return true; }
@@ -192,7 +208,13 @@ export function DemoShell({ onExit }: { onExit: () => void }) {
       case 'more': return <MoreScreen w={w} computer={data.computer.name} state={computerState(data.computer, w)} bots={data.bots.bots.length} unread={0} look={look} awake onAwake={notHere} onOpen={go} />;
       default: return (
         <HomeScreen
-          w={w} locale={locale} now={now} greeting={greeting(new Date(now), '', w)} note={w.nowRuns(rows.filter((r) => r.group === 'working').length, waiting.length)} online loading={false} message={null} banner={null}
+          w={w} locale={locale} now={now} greeting={night ? w.evening.until(night.hour) : greeting(new Date(now), '', w)} note={night ? w.evening.silent(working) : w.nowRuns(working, waiting.length)} silent={!!night} online loading={false} message={null} banner={null}
+          evening={night ? (
+            <EveningCard
+              w={w} busy={false} gathered={{ finished: rows.filter((r) => r.group === 'ready').length, decide: waiting.length, stopped: 0 }}
+              onBack={() => setEvening((e) => e && { ...e, night: null })} onHour={() => setAsking(true)}
+            />
+          ) : <EveningRow w={w} onPress={() => setAsking(true)} />}
           bell={<IconButton d={ICON.bell} label={w.notifications} onPress={notHere} />} listed={0} onList={notHere} waits={waiting} busy={false} onAllow={() => decide(true)} onReject={() => decide(false)} onWait={(x: Wait) => openChat(x.id)}
           places={placed} talks={NONE} usage={data.usage} toReview={0} onNew={notHere} onTalks={() => toTab('talks')} onTalk={openChat} onVoice={notHere} onOpen={openChat} onSessions={() => toTab('sessions')} onAccounts={() => open({ k: 'usage' })}
           onMockups={() => toTab('mockups')} onSearch={notHere}
@@ -214,6 +236,7 @@ export function DemoShell({ onExit }: { onExit: () => void }) {
             items={([['obsidian', ICON.moon], ['light', ICON.sun]] as const).map(([id, d]) => ({ d, name: w.looks[id][0], note: w.looks[id][1], on: look === id, run: () => { setLook(id); setThemes(false); } }))}
           />
         ) : null}
+        {asking ? <EveningSheet w={w} computer={computer} night={night} plan={planOf(rows, waiting, data.bots.bots, w)} onStart={silence} onClose={() => setAsking(false)} /> : null}
         {adding && top?.k === 'chat' ? options(top.id) : null}
         {report ? <ReportSheet w={w} answer={report.answer} onSent={() => setReported((all) => new Set([...all, report.id]))} onClose={() => setReport(null)} /> : null}
         <Toast message={toast} bottom={top?.k === 'chat' ? 100 : whole ? 20 : 76} closeLabel={w.close} onDismiss={() => setToast('')} />

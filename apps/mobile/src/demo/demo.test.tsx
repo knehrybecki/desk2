@@ -27,7 +27,8 @@ vi.mock('./DrawnScreen', () => ({ ...env.names('DrawnScreen'), DRAWN: { w: 1440,
 vi.mock('../components/Toast', () => env.names('Toast'));
 vi.mock('../desk/ui', () => ({ C: {}, ICON: {}, IconButton: 'IconButton' }));
 vi.mock('../desk/ComputerScreens', () => ({ ...env.names('ComputerScreen', 'RemoteScreen'), computerState: () => 'state' }));
-vi.mock('../desk/Home', () => env.names('HomeScreen'));
+vi.mock('../desk/Evening', () => env.names('EveningCard', 'EveningRow', 'EveningSheet'));
+vi.mock('../desk/Home',() => env.names('HomeScreen'));
 vi.mock('../desk/ListScreens', () => env.names('BotsScreen', 'UsageScreen', 'Tabs'));
 vi.mock('../desk/Mockups', () => env.names('MockupsScreen'));
 vi.mock('../desk/MoreScreens', () => env.names('MoreScreen', 'SettingsScreen'));
@@ -230,6 +231,32 @@ describe('the demo', () => {
     expect(!!get('HomeScreen')).toBe(true);
     expect(env.back!()).toBe(false);
     expect(onExit).not.toHaveBeenCalled();
+  });
+
+  it('has "Done for today": the sheet, the silence, another hour and the return', async () => {
+    const { get } = demo();
+    const card = () => get('HomeScreen').evening;
+    expect(card().type).toBe('EveningRow');
+    card().props.onPress();
+    expect(get('EveningSheet')).toMatchObject({ night: null, computer: { battery: { percent: 82, charging: false }, evening: { lid: false } } });
+    expect(get('EveningSheet').plan.map((r: any) => [r.title, r.state])).toEqual(expect.arrayContaining([['Bouquet filters', 'works'], ['Cart on the phone', 'approval']]));
+    expect(env.back!()).toBe(true);
+    expect(!!get('EveningSheet')).toBe(false);
+    expect(card().type).toBe('EveningRow');
+
+    card().props.onPress();
+    expect(await get('EveningSheet').onStart(7, true)).toBe('');
+    get('EveningSheet').onClose();
+    expect(get('HomeScreen')).toMatchObject({ silent: true, greeting: 'Silence until 7:00', note: '1 session is working. The phone and the Mac are silent.' });
+    expect(card()).toMatchObject({ type: 'EveningCard', props: { gathered: { decide: 1 } } });
+    card().props.onHour();
+    expect(get('EveningSheet')).toMatchObject({ night: { hour: 7, until: new Date(2026, 11, 25, 7).getTime() / 1000 }, computer: { evening: { lid: true } } });
+    await get('EveningSheet').onStart(9);
+    get('EveningSheet').onClose();
+    expect(get('HomeScreen').greeting).toBe('Silence until 9:00');
+    card().props.onBack();
+    expect(get('HomeScreen')).toMatchObject({ silent: false, greeting: 'Good morning' });
+    expect(env.touched).toEqual([]);
   });
 
   it('starts anew every time', () => {

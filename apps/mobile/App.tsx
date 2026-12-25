@@ -1,4 +1,4 @@
-import type { ChangeApplies, Notice as InboxNotice, NoticeAct, PhoneAccount, PhoneBot, PhoneBotChoices, PhoneBotForm, PhoneBotRun, PhoneBotRunAnswer, PhoneBots, PhoneChat, PhoneChoices, PhoneComputer, PhoneInbox, PhoneMockup, PhoneModels, PhoneOutput, PhoneOverview, PhonePermission, PhoneQueued, PhoneQueueMode, PhoneRights, PhoneSession, PhoneTalk, PhoneTurn, PhoneUsage, RemotePermissionRequest } from '@desk2/protocol';
+import type { ChangeApplies, Notice as InboxNotice, NoticeAct, PhoneAccount, PhoneBot, PhoneBotChoices, PhoneBotForm, PhoneBotRun, PhoneBotRunAnswer, PhoneBots, PhoneChat, PhoneChoices, PhoneComputer, PhoneEvening, PhoneEveningAct, PhoneInbox, PhoneMockup, PhoneModels, PhoneOutput, PhoneOverview, PhonePermission, PhoneQueued, PhoneQueueMode, PhoneRights, PhoneSession, PhoneTalk, PhoneTurn, PhoneUsage, RemotePermissionRequest } from '@desk2/protocol';
 import * as Clipboard from 'expo-clipboard';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -14,6 +14,8 @@ import { joined, limitOf, quoteOf, withQuote, type Trace } from './src/desk/chat
 import { ChatScreen } from './src/desk/ChatScreen';
 import { OptionsSheet, WhenSheet } from './src/desk/ChatSheets';
 import { Composer, QueueRow } from './src/desk/Composer';
+import { EveningCard, EveningRow, EveningSheet } from './src/desk/Evening';
+import { gathered, nightOf, planOf, sayEvening } from './src/desk/eveningPlan';
 import { HomeScreen, Offline, SearchScreen, StoppedCard } from './src/desk/Home';
 import { Bell, InboxScreen, NoticeSwitches, type Say } from './src/desk/Inbox';
 import { afterAct, bellOf, muteActs, newsIn, newsOf, noConversation, partsOf } from './src/desk/inboxLogic';
@@ -77,7 +79,7 @@ type Sheet =
   | { k: 'confirm'; title: string; text: string; yes: string; bad: boolean; run: () => void }
   | { k: 'report'; id: string; answer: Answer; send: (text: string) => Promise<void> }
   | { k: 'menu' | 'rename' | 'move' | 'routines' | 'memory' | 'account'; slug: string }
-  | { k: 'model' | 'permission' | 'clipboard' | 'options' | 'when' | 'unlock' | 'theme' };
+  | { k: 'model' | 'permission' | 'clipboard' | 'options' | 'when' | 'unlock' | 'theme' | 'evening' };
 interface Attached { id: string; name: string; path: string | null; image?: string }
 interface Written { text: string; seen: number; at: number }
 
@@ -91,6 +93,8 @@ const NO_INBOX: PhoneInbox = { locked: false, rows: [], dots: [], muted: [], off
 const WAKE_MS = 45_000;
 /** Longer than the rarest question to the computer (10 s) and a slow answer to it. */
 const SILENT_MS = 20_000;
+/** A notification does not wait longer for the computer to say whether it is silent. */
+const QUIET_MS = 3000;
 const hexId = () => Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join('');
 const has = (turns: PhoneTurn[], text: string) => turns.filter((t) => t.user.includes(text)).length;
 const unreachable = (e: unknown) => e instanceof DeskRemoteError && (e.code === 'unreachable' || e.code === 'timeout');
@@ -253,8 +257,25 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     }
   }, [act, explain]);
 
+  const computerRef = useRef(computer);
+  const readComputer = useCallback(async () => {
+    const next = await act<PhoneComputer>({ kind: 'computer' });
+    computerRef.current = next;
+    setComputer(next);
+    return next;
+  }, [act]);
+  /** "Done for today" goes on: this app raises nothing by itself. It may have begun on the computer a moment ago, so the computer is asked. */
+  const quiet = useCallback(async (): Promise<boolean> => {
+    // An older Desk has no silence.
+    if (computerRef.current && !computerRef.current.evening) return false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([readComputer().catch(() => {}), new Promise<void>((done) => { timer = setTimeout(done, QUIET_MS); })]);
+    clearTimeout(timer);
+    return !!nightOf(computerRef.current, Date.now());
+  }, [readComputer]);
+
   const approvals = useApprovals({
-    transport, off: inbox?.off ?? NONE, t, w, locale, notify,
+    transport, off: inbox?.off ?? NONE, quiet, t, w, locale, notify,
     onOpen: (id) => {
       const request = approvals.requests.find((r) => r.id === id);
       if (request && inSession(sessions ?? NONE, approvals.requests, request)) openSession(request.slug);
@@ -303,8 +324,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   lastRef.current = last;
   const askComputer = usePoll(async () => {
     try {
-      const next = await act<PhoneComputer>({ kind: 'computer' });
-      setComputer(next);
+      const next = await readComputer();
       setOnline(true);
       setWaking(0);
       setWakeFailed(false);
@@ -378,7 +398,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     } catch (e) {
       setBotError(explain(e));
     }
-  }, 10_000, active && (at === 'more' || at === 'bots' || (kind !== null && kind !== 'session' && kind !== 'talk')));
+  }, 10_000, active && (at === 'more' || at === 'bots' || sheet?.k === 'evening' || (kind !== null && kind !== 'session' && kind !== 'talk')));
 
   // The whole last run of the bot whose chat is open. An older Desk has none to give, and then there is no card.
   const botOpen = kind === 'bot' && slug ? slug.slice(4) : '';
@@ -523,6 +543,16 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     const on = !computer.awake;
     setComputer({ ...computer, awake: on });
     void attempt(() => act({ kind: 'keepAwake', on })).then(askComputer);
+  };
+  /** Starts or ends the silence, and shows at once what the computer answers. */
+  const setEvening = useCallback(async (what: PhoneEveningAct) => {
+    const evening = await act<PhoneEvening>({ kind: 'evening', act: what });
+    if (computerRef.current) setComputer((computerRef.current = { ...computerRef.current, evening }));
+  }, [act]);
+  const [ending, setEnding] = useState(false);
+  const comeBack = () => {
+    setEnding(true);
+    void attempt(() => setEvening({ act: 'end' })).then(() => { setEnding(false); askComputer(); });
   };
 
   const unlock = async (password: string): Promise<string> => {
@@ -816,7 +846,12 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     noPermission: t.callNoPermission, unreachable: t.callUnreachable, timeout: t.callTimeout, working: t.callWorking,
   }), [t.callNoPermission, t.callRingChannel, t.callTimeout, t.callUnreachable, t.callWorking]);
   const openCall = useRef(() => {});
-  const live = useLiveCall({ transport, appActive: approvals.active, speaker, lang: speechLang(locale), notificationsEnabled: approvals.enabled, texts: callTexts, onDevOpen: () => openCall.current() });
+  /** "Done for today" and "I'm back", said or written in a call. */
+  const evening = useCallback((text: string) => sayEvening(text, {
+    w, computer: readComputer, act: setEvening, explain,
+    works: async () => (await act<PhoneOverview>({ kind: 'overview' })).sessions.filter((s) => s.state === 'working').length,
+  }), [act, explain, readComputer, setEvening, w]);
+  const live = useLiveCall({ evening, quiet, transport, appActive: approvals.active, speaker, lang: speechLang(locale), notificationsEnabled: approvals.enabled, texts: callTexts, onDevOpen: () => openCall.current() });
   const showCall = useCallback(() => {
     setSheet(null);
     setTree(false);
@@ -919,6 +954,13 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     }
   };
   const myRights = computer?.rights ?? null;
+  const night = on ? nightOf(computer, now) : null;
+  const working = rows.filter((r) => r.group === 'working').length;
+  /** The same right as for "Keep awake". */
+  const mayEnd = !!myRights?.power;
+  const atEvening = !on || !computer?.evening ? undefined
+    : night ? <EveningCard w={w} gathered={gathered(inbox)} busy={ending} onBack={mayEnd ? comeBack : undefined} onHour={mayEnd ? () => setSheet({ k: 'evening' }) : undefined} />
+      : mayEnd ? <EveningRow w={w} onPress={() => setSheet({ k: 'evening' })} /> : undefined;
   const agentOf = (id: string) => sessions?.find((s) => s.slug === id)?.agent;
   const canWake = !!last?.network.length;
   const wakeText = waking ? w.wakingText : wakeFailed ? w.wakeFailed : null;
@@ -1139,7 +1181,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
       );
       case 'call': return (
         <CallScreen
-          w={w} call={live} computer={name}
+          w={w} call={live} computer={name} silent={!!night}
           note={wakeText ?? (last?.seen ? w.seen(when(last.seen)) : null)} canWake={canWake} waking={waking > 0} onWake={wake}
           speaker={speaker} onSpeaker={() => setSpeaker((v) => !v)} onCopy={copy} onClose={back}
           onSettings={() => { Linking.openSettings().catch(() => {}); }}
@@ -1165,8 +1207,8 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
           stopped={noticesStopped && !approvals.blocked ? <StoppedCard w={w} onResume={resumeNotices} onLeave={leaveNoticesOff} /> : undefined}
           bell={noInbox ? undefined : <Bell i={i} inbox={inbox ?? NO_INBOX} onPress={() => go('notifications')} />}
           listed={on && !waiting.length ? asking : 0} onList={() => go('notifications')}
-          w={w} locale={locale} now={now} greeting={greeting(new Date(now), overview?.owner ?? '', w)} online={on} loading={sessions === null} message={homeError ?? silent} banner={banner}
-          note={online === false ? (last?.seen ? w.lastKnown(when(last.seen)) : '') : sessions ? w.nowRuns(rows.filter((r) => r.group === 'working').length, asking) : ''}
+          w={w} locale={locale} now={now} evening={atEvening} silent={!!night} greeting={night ? w.evening.until(night.hour) : greeting(new Date(now), overview?.owner ?? '', w)} online={on} loading={sessions === null} message={homeError ?? silent} banner={banner}
+          note={online === false ? (last?.seen ? w.lastKnown(when(last.seen)) : '') : !sessions ? '' : night ? w.evening.silent(working) : w.nowRuns(working, asking)}
           waits={on ? waiting : NONE} busy={approvals.answering || deciding} onAllow={(x) => onWaitAnswer(x, true)} onReject={(x) => onWaitAnswer(x, false)} onWait={onWait} places={placed} talks={talked} usage={usage ?? NONE} usageLost={usageError} toReview={toReview}
           onNew={() => setSheet({ k: 'new' })} onTalks={() => toTab('talks')} onTalk={(id) => openSession(id)} onVoice={() => openCall.current()} onOpen={(id) => openSession(id, agentOf(id))} onSessions={() => toTab('sessions')} onAccounts={() => open({ k: 'usage' })} onMockups={() => toTab('mockups')} onSearch={() => go('search')}
         />
@@ -1315,6 +1357,18 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
           />
         );
       }
+      case 'evening': return computer?.evening && (
+        <EveningSheet
+          w={w} computer={computer} night={night} plan={planOf(rows, waiting, bots?.bots ?? NONE, w)} onClose={close}
+          onStart={async (hour, lid) => {
+            try {
+              await setEvening({ act: 'start', hour, ...(lid !== undefined && { lid }) });
+            } catch (e) { return explain(e); }
+            askComputer();
+            return '';
+          }}
+        />
+      );
       case 'theme': return (
         <ListSheet
           w={w} title={w.theme} note={w.themeNote} onClose={close}

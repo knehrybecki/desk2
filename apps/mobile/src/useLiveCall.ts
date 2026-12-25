@@ -45,6 +45,10 @@ export interface UseLiveCallOptions {
   /** Local notifications are allowed (the same switch as approvals). */
   notificationsEnabled: boolean;
   texts: LiveCallTexts;
+  /** Words for Desk itself ("Done for today") and what to say to them; null: they are for the agent. */
+  evening?: (text: string) => Promise<string | null> | null;
+  /** The silence of "Done for today" goes on: no notification then. */
+  quiet?: () => Promise<boolean>;
   /** Dev builds: the simulator cannot hear, so a shell command can open the call screen. */
   onDevOpen?: () => void;
 }
@@ -95,7 +99,7 @@ function describe(e: unknown, texts: LiveCallTexts): string {
  * polls `pendingCalls` for calls the desktop starts. The state machine is `callLogic`.
  */
 export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
-  const { transport, appActive, speaker, notificationsEnabled, texts, onDevOpen } = opts;
+  const { transport, appActive, speaker, notificationsEnabled, texts, evening, quiet, onDevOpen } = opts;
   const real = transport.kind === 'iroh';
   const voice = useMemo(() => (real ? loadCallVoice() : null), [real]);
 
@@ -112,8 +116,8 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
 
   // Latest values for callbacks that outlive a render.
   const lang = opts.lang ?? CALL_LANG;
-  const live = useRef({ transport, appActive, notificationsEnabled, texts, speaker, lang, onDevOpen });
-  live.current = { transport, appActive, notificationsEnabled, texts, speaker, lang, onDevOpen };
+  const live = useRef({ transport, appActive, notificationsEnabled, texts, speaker, lang, evening, quiet, onDevOpen });
+  live.current = { transport, appActive, notificationsEnabled, texts, speaker, lang, evening, quiet, onDevOpen };
   const levels = useRef(new Set<(level: number) => void>());
   const turnGen = useRef(0);
   /** Bumped by every new call attempt and every hang-up: a continuation of an older one is void. */
@@ -127,6 +131,16 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
       const peer = callTransport.current;
       const current = () => turnGen.current === gen && stateRef.current.callId === callId && callTransport.current === peer;
       if (!peer) return;
+      // The call of a session is about that session: there every word is for it.
+      const own = callsBack(callId) ? null : live.current.evening?.(text);
+      if (own) {
+        const said = await own.catch(() => null);
+        if (!current()) return;
+        if (said) {
+          send({ type: 'reply', text: said });
+          return;
+        }
+      }
       let say = text;
       try {
         let reply = '';
@@ -333,7 +347,7 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
             if (cur.phase === 'ended') send({ type: 'reset' });
             send({ type: 'ring', ring });
             const l = live.current;
-            if (!l.appActive && l.notificationsEnabled) {
+            if (!l.appActive && l.notificationsEnabled && !(await l.quiet?.())) {
               presentIncomingCallNotification({
                 id: ring.id,
                 title: l.texts.ringTitle(ring),

@@ -36,10 +36,12 @@ function askForNotices(w: Words, blocked: boolean): Promise<boolean> {
 }
 
 /** What waits for the user: questions of the agents and replies of the bots, with their notifications. */
-export function useApprovals({ transport, off, t, w, locale, notify, onOpen }: {
+export function useApprovals({ transport, off, quiet, t, w, locale, notify, onOpen }: {
   transport: IrohTransport; t: Messages; w: Words; locale: string;
   /** Kinds that no phone is told about. */
   off: readonly string[];
+  /** The silence of "Done for today" goes on: nothing is shown, and all of it waits in the list. */
+  quiet: () => Promise<boolean>;
   notify: (text: string) => void;
   /** A notification was tapped: show this request, or the list. */
   onOpen: (requestId?: string) => void;
@@ -116,6 +118,7 @@ export function useApprovals({ transport, off, t, w, locale, notify, onOpen }: {
           setReplies(result.stored);
         }
         if (result.lastAck !== null) lastReply.current = result.lastAck;
+        if (!result.newlyStored.length || await quiet()) return;
         for (const reply of result.newlyStored) {
           const now = live.current;
           const title = `${reply.name}: ${reply.failed ? now.t.botRunFailed : now.t.botRunDone}`;
@@ -136,7 +139,7 @@ export function useApprovals({ transport, off, t, w, locale, notify, onOpen }: {
     });
     const timer = setInterval(poll, POLL_MS);
     return () => { active = false; sub.remove(); clearInterval(timer); };
-  }, [node, take, transport]);
+  }, [node, quiet, take, transport]);
 
   const asksOff = off.includes('approval');
   useEffect(() => {
@@ -147,8 +150,12 @@ export function useApprovals({ transport, off, t, w, locale, notify, onOpen }: {
     });
     shown.current = plan.nextState;
     for (const id of plan.dismiss) dismissApprovalNotification(id).catch(() => {});
-    for (const payload of plan.notify) presentApprovalNotification(payload).catch(() => {});
-  }, [appState, asksOff, enabled, nowSec, requests, t.notifApprovalRedactedBody]);
+    if (!plan.notify.length) return;
+    void quiet().then((silent) => {
+      // Answered in the meantime, it is no longer among the shown ones.
+      if (!silent) for (const payload of plan.notify) if (shown.current.presentedIds.has(payload.id)) presentApprovalNotification(payload).catch(() => {});
+    });
+  }, [appState, asksOff, enabled, nowSec, quiet, requests, t.notifApprovalRedactedBody]);
 
   const settle = useCallback(async (id: string) => {
     dismissApprovalNotification(id).catch(() => {});
