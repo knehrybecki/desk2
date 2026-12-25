@@ -1,0 +1,291 @@
+// @vitest-environment happy-dom
+// The cards at the top of Rozmowy: only conversations the owner opened and has not closed.
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ChatEvent } from "@desk2/protocol";
+import { api } from "@/lib/api";
+import { ChatStore, type ChatBackend } from "@/lib/chatStore";
+import { keepDraft, readDraft } from "@/lib/composerDrafts";
+import { KeptChats, showLoose, takeLoose } from "@/lib/keptChats";
+import { MessageQueue } from "@/lib/messageQueue";
+import { setPrefs } from "@/state/prefs";
+
+const fake = vi.hoisted(() => ({
+  chats: {} as Record<string, any>,
+  desk: { accounts: [], layout: { saved: {} }, updateLayout: () => {}, home: "/home/u", openProjectSession: () => {} },
+  notices: { view: { rows: [], dots: [] } },
+  toast: () => {},
+  go: () => {},
+}));
+vi.mock("@/state/chats", async () => {
+  const react = await import("react");
+  return { useChats: () => ({ ...fake.chats, threads: react.useSyncExternalStore(fake.chats.store.subscribe, fake.chats.store.getSnapshot) }) };
+});
+vi.mock("@/state/deskContext", () => ({ useDesk: () => fake.desk }));
+vi.mock("@/state/notices", () => ({ useNotices: () => fake.notices }));
+vi.mock("@/state/resume", () => ({ useResumeSession: () => fake.go }));
+vi.mock("@tanstack/react-router", () => ({ useNavigate: () => fake.go }));
+vi.mock("@/components/ui/toast", () => ({ useToast: () => fake.toast }));
+vi.mock("@/components/file-panel/FilePanel", () => ({ FilePanelLayout: ({ children }: { children: React.ReactNode }) => children }));
+vi.mock("@/components/chat/ChatPane", () => ({ ChatPane: ({ threadId }: { threadId: string }) => <div data-thread={threadId} /> }));
+
+import { ConversationsView } from "./rozmowa";
+
+const backend = () => ({
+  start: vi.fn(async () => {}), send: vi.fn(async () => {}), interrupt: vi.fn(async () => {}), answer: vi.fn(async () => {}), close: vi.fn(async () => {}),
+}) satisfies ChatBackend;
+
+let root: Root;
+let host: HTMLDivElement;
+let agents: ReturnType<typeof backend>;
+let stops: (() => void)[] = [];
+let now = 1000;
+
+/** New stores over the same storage are a restart of Desk. */
+const startDesk = () => {
+  stops.forEach((stop) => stop());
+  agents = backend();
+  const store = new ChatStore(agents, () => now);
+  const kept = new KeptChats(store, localStorage);
+  const queue = new MessageQueue(store, agents, localStorage);
+  stops = [kept.connect(), queue.connect()];
+  fake.chats = { store, kept, queue };
+};
+const settle = () => act(async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); });
+const draw = async () => {
+  await act(async () => root.render(<QueryClientProvider client={new QueryClient()}><ConversationsView /></QueryClientProvider>));
+  await settle();
+};
+const leave = () => act(async () => root.render(<div />));
+const restart = async () => {
+  await leave();
+  takeLoose();
+  startDesk();
+  await draw();
+};
+
+const create = (id: string) => fake.chats.store.create({ id, cwd: "/chat", projectPath: null, projectName: "" });
+const emit = (id: string, type: string, more = {}) => {
+  fake.chats.store.handleEvent({ chatId: id, type, ...more } as ChatEvent);
+  fake.chats.store.flush();
+};
+/** A conversation with one question and answer; its title is the question. */
+const talk = (id: string, question: string) => act(async () => {
+  now += 1000;
+  create(id);
+  await fake.chats.store.send(id, question);
+  emit(id, "turn_start");
+  emit(id, "text_delta", { text: "ok" });
+  emit(id, "turn_end", { sessionId: `s-${id}`, interrupted: false });
+});
+/** One whose agent is still writing. */
+const working = (id: string, question: string) => act(async () => {
+  now += 1000;
+  create(id);
+  await fake.chats.store.send(id, question);
+  emit(id, "turn_start");
+});
+
+const click = async (el: Element | null | undefined) => {
+  expect(el).toBeTruthy();
+  await act(async () => (el as HTMLElement).click());
+  await settle();
+};
+const cards = () => [...host.querySelectorAll<HTMLButtonElement>(".ptab-main")].map((b) => b.title);
+const listed = () => [...host.querySelectorAll<HTMLButtonElement>(".conv-main")].map((b) => b.title);
+const open = (title: string) => click([...host.querySelectorAll<HTMLButtonElement>(".conv-main")].find((b) => b.title === title));
+const card = (title: string) => click([...host.querySelectorAll<HTMLButtonElement>(".ptab-main")].find((b) => b.title === title));
+const close = (title: string) => click(host.querySelector(`.ptab-x[aria-label="Zamknij kartę ${title}"]`));
+const newChat = () => click(host.querySelector(".new-chat"));
+const shown = () => host.querySelector("[data-thread]")?.getAttribute("data-thread") ?? "";
+
+beforeEach(async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  setPrefs({ lang: "pl" });
+  localStorage.clear();
+  takeLoose();
+  vi.spyOn(api, "chatDir").mockResolvedValue("/chat");
+  vi.spyOn(api, "sessionHistory").mockResolvedValue([]);
+  vi.spyOn(api, "onHandoff").mockResolvedValue(() => {});
+  vi.spyOn(api, "tempChatCreate").mockImplementation(async (id) => ({ id, cwd: `/tmp/${id}` }) as never);
+  vi.spyOn(api, "tempChatClose").mockResolvedValue(undefined as never);
+  startDesk();
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  await draw();
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  stops.forEach((stop) => stop());
+  stops = [];
+  host.remove();
+  vi.restoreAllMocks();
+});
+
+describe("Rozmowy: cards only for what the owner opened", () => {
+  it("gives no card to a conversation that only exists, however it came to be", async () => {
+    await talk("c1", "Z telefonu");
+    await working("c2", "Praca w tle");
+    expect(cards()).toEqual([]);
+    expect(shown()).toBe("");
+    expect(listed()).toEqual(["Praca w tle", "Z telefonu"]);
+    expect(host.querySelector('.conv[data-status="working"] .conv-main')?.getAttribute("title")).toBe("Praca w tle");
+  });
+
+  it("opens the card from the list, and goes to it the next time", async () => {
+    await talk("c1", "Pierwsza");
+    await talk("c2", "Druga");
+    await open("Pierwsza");
+    await open("Druga");
+    await open("Pierwsza");
+    expect(cards()).toEqual(["Pierwsza", "Druga"]);
+    expect(shown()).toBe("c1");
+    await card("Druga");
+    expect(shown()).toBe("c2");
+  });
+
+  it("puts a new conversation in front and keeps the cards over a visit to another screen", async () => {
+    await talk("c1", "Pierwsza");
+    await open("Pierwsza");
+    await newChat();
+    await leave();
+    await draw();
+    expect(cards()).toEqual(["Nowa rozmowa", "Pierwsza"]);
+    expect(shown()).not.toBe("c1");
+  });
+
+  it("goes to the card beside the closed one", async () => {
+    for (const [id, title] of [["c1", "Pierwsza"], ["c2", "Druga"], ["c3", "Trzecia"]]) {
+      await talk(id, title);
+      await open(title);
+    }
+    await card("Druga");
+    await close("Druga");
+    expect(shown()).toBe("c3");
+    await close("Trzecia");
+    expect([cards(), shown()]).toEqual([["Pierwsza"], "c1"]);
+  });
+
+  it("takes only the card away: the work, the queue, the written text and the list stay", async () => {
+    await working("c1", "Długie zadanie");
+    keepDraft("c1", { text: "niewysłane", attachments: [] });
+    await act(async () => void fake.chats.queue.add("c1", "Potem podsumuj", [], "after"));
+    await open("Długie zadanie");
+    await close("Długie zadanie");
+    expect([cards(), shown()]).toEqual([[], ""]);
+    expect(fake.chats.store.get("c1").chat.busy).toBe(true);
+    expect(agents.interrupt).not.toHaveBeenCalled();
+    expect(agents.close).not.toHaveBeenCalled();
+    expect(fake.chats.queue.list("c1").map((m: { text: string }) => m.text)).toEqual(["Potem podsumuj"]);
+    expect(readDraft("c1").text).toBe("niewysłane");
+    expect(listed()).toEqual(["Długie zadanie"]);
+  });
+
+  it("drops a new conversation in which nothing was written, and keeps one with a draft", async () => {
+    await newChat();
+    await close("Nowa rozmowa");
+    expect(listed()).toEqual([]);
+    await newChat();
+    keepDraft(shown(), { text: "szkic", attachments: [] });
+    await close("Nowa rozmowa");
+    expect([cards(), listed()]).toEqual([[], ["Nowa rozmowa"]]);
+  });
+
+  it("ends a temporary conversation with its card, as its button promises", async () => {
+    await click(host.querySelector(".temp-chat"));
+    const id = shown();
+    await close("Rozmowa tymczasowa · tymczasowa");
+    expect(fake.chats.store.get(id)).toBeUndefined();
+    expect(api.tempChatClose).toHaveBeenCalledWith(id);
+  });
+
+  it("brings back after a restart only the conversation last looked at", async () => {
+    for (const [id, title] of [["c1", "Pierwsza"], ["c2", "Druga"], ["c3", "Trzecia"]]) {
+      await talk(id, title);
+      await open(title);
+    }
+    await card("Druga");
+    await restart();
+    expect([cards(), shown()]).toEqual([["Druga"], "c2"]);
+    expect(listed()).toEqual(["Trzecia", "Druga", "Pierwsza"]);
+    // The others are loaded as before: a queued message of one still finds it.
+    expect(fake.chats.store.get("c1")).toBeTruthy();
+  });
+
+  it("does not let a temporary or a still empty conversation replace the one that comes back", async () => {
+    await talk("c1", "Pierwsza");
+    await open("Pierwsza");
+    await newChat();
+    await click(host.querySelector(".temp-chat"));
+    await restart();
+    expect([cards(), shown()]).toEqual([["Pierwsza"], "c1"]);
+  });
+
+  it("brings back nothing when the owner closed every card", async () => {
+    await talk("c1", "Pierwsza");
+    await open("Pierwsza");
+    await close("Pierwsza");
+    await restart();
+    expect([cards(), shown()]).toEqual([[], ""]);
+    expect(listed()).toEqual(["Pierwsza"]);
+  });
+
+  it("starts with one card after an update, not with the pile of the old version", async () => {
+    await talk("c1", "Stara");
+    await talk("c2", "Najnowsza");
+    await talk("c3", "Średnia");
+    now += 1000;
+    await act(async () => {
+      await fake.chats.store.send("c2", "jeszcze jedno");
+      emit("c2", "turn_start");
+      emit("c2", "turn_end", { sessionId: "s-c2", interrupted: false });
+    });
+    // What the old version left: the conversations, and nothing about cards.
+    localStorage.removeItem("desk2.talk-last");
+    await restart();
+    expect([cards(), shown()]).toEqual([["Najnowsza"], "c2"]);
+    expect(listed()).toHaveLength(3);
+  });
+
+  it("takes the card along when its conversation is removed or ended elsewhere", async () => {
+    await talk("c1", "Pierwsza");
+    await talk("c2", "Druga");
+    await open("Pierwsza");
+    await open("Druga");
+    await act(async () => void fake.chats.kept.remove("c2"));
+    await settle();
+    expect([cards(), shown()]).toEqual([["Pierwsza"], "c1"]);
+  });
+
+  it("opens the one the owner asked for elsewhere: history, a notification, the held Fn key", async () => {
+    await talk("c1", "Pierwsza");
+    await act(async () => showLoose("c1"));
+    await settle();
+    expect([cards(), shown()]).toEqual([["Pierwsza"], "c1"]);
+  });
+
+  it("loads the one asked for when it is no longer in memory, as after its card was closed before a restart", async () => {
+    await talk("c1", "Pierwsza");
+    await act(() => fake.chats.store.close("c1"));
+    await act(async () => showLoose("c1"));
+    await settle();
+    expect([cards(), shown()]).toEqual([["Pierwsza"], "c1"]);
+  });
+
+  it("stays where it is when asked for a conversation of a bot", async () => {
+    await talk("c1", "Pierwsza");
+    await open("Pierwsza");
+    await talk("bot:x", "Rozmowa bota");
+    await act(async () => showLoose("bot:x"));
+    await settle();
+    expect([cards(), shown()]).toEqual([["Pierwsza"], "c1"]);
+  });
+
+  it("keeps the + button out of the strip that scrolls", () => {
+    expect(host.querySelector('.pane-bar [aria-label="Nowa rozmowa ⌘R"]')).toBeTruthy();
+    expect(host.querySelector('.ptabs [aria-label="Nowa rozmowa ⌘R"]')).toBeNull();
+  });
+});

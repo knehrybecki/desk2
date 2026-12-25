@@ -2,16 +2,24 @@
 .dc-talk { container: conversations / inline-size; flex:1; min-height:0; height:auto }
 .dc-talk * { scrollbar-width:thin; scrollbar-color:var(--hairline-strong) transparent }
 .dc-talk .threads { flex:0 0 clamp(232px,23%,272px); padding:var(--space-3); overflow:auto; display:flex; flex-direction:column; border-right:1px solid var(--hairline) }
-.dc-talk .new-chat-actions { display:flex; flex-direction:column; gap:6px }
 .dc-talk .new-chat,.dc-talk .send,.dc-talk .rz-empty-cta { background:var(--cta-bg); color:var(--cta-fg); font-weight:600 }
-.dc-talk .new-chat-row { display:flex; align-items:center; gap:4px }
-.dc-talk .new-chat { flex:1; min-width:0; justify-content:flex-start; padding:var(--space-2); gap:8px; font-size:var(--text-body); border-radius:10px }
+/* The bar over the conversation and the top of the list of Rozmowy share these, so they form one line. */
+.dc-talk { --bar-h:46px; --bar-control:30px }
+/* Only Rozmowy: Boty have `.threads` too. The head and the search stay, the list alone scrolls, as in Sesje. */
+.dc-talk .threads.talk-side { padding:0; overflow:hidden }
+.dc-talk .list-head { flex:none; height:var(--bar-h); gap:var(--space-1); padding:0 var(--space-3) }
+.dc-talk .list-tools { flex:none; display:flex; flex-direction:column; gap:var(--space-2); padding:0 var(--space-3) var(--space-2) }
+.dc-talk .list-scroll { flex:1; min-height:0; overflow-y:auto; display:flex; flex-direction:column; padding:0 var(--space-3) var(--space-3) }
+/* With the space under the search, the first group stands as far from it as the groups from each other (20 px). */
+.dc-talk .list-scroll > .thread-group:first-child { margin-top:var(--space-3) }
+.dc-talk .talk-side :is(.new-chat,.temp-chat,.find input,.list-head .icon-btn) { flex-shrink:0; height:var(--bar-control) }
+.dc-talk .list-head .icon-btn { width:var(--bar-control) }
+.dc-talk .new-chat { flex:1; min-width:0; justify-content:flex-start; gap:var(--space-2); padding:0 var(--space-2) }
 .dc-talk .new-chat .mono { margin-left:auto; opacity:.65; font-size:11px }
-.dc-talk .temp-chat { width:100%; justify-content:center; padding:6px 10px; font-size:12px; color:var(--fg-muted); border:1px solid var(--hairline-strong); border-radius:9px; background:transparent }
-.dc-talk .temp-chat:hover { color:var(--fg); background:var(--elevated-2) }
-.dc-talk .find { display:flex; align-items:center; position:relative; margin:var(--space-2) 0 var(--space-3) }
-.dc-talk .find svg { position:absolute; left:10px; pointer-events:none }
-.dc-talk .find input { padding-left:32px; font-size:var(--text-body); height:34px }
+.dc-talk .temp-chat { padding:0 var(--space-3); border-color:var(--hairline-strong) }
+.dc-talk .find { display:flex; align-items:center; position:relative }
+.dc-talk .find svg { position:absolute; left:var(--space-2); pointer-events:none }
+.dc-talk .find input { padding:0 var(--space-3) 0 var(--space-8) }
 .dc-talk .rz-strip { display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:var(--space-1\.5) var(--space-4); border-bottom:1px solid var(--hairline); font-size:var(--text-caption); background:color-mix(in oklab, var(--rail) 45%, transparent) }
 .dc-talk .rz-empty { align-items:center; text-align:center; gap:var(--space-3) }
 .dc-talk .rz-empty-cta { padding:var(--space-2) var(--space-4); border-radius:11px; font-size:13px }
@@ -220,15 +228,17 @@
 .dc-talk .bs-chip[aria-pressed="true"] { background:var(--elevated-2); color:var(--fg); border-color:var(--fg-subtle) }
 .dc-talk .bs-perm .seg { width:100% }
 .dc-talk .bs-perm .seg button { flex:1; font-size:12px }
-.dc-talk .pane-bar { flex:none; height:46px; padding:0 var(--space-2); gap:4px; border-bottom:1px solid var(--hairline); background:var(--rail); position:relative; z-index:6 }
+.dc-talk .pane-bar { flex:none; height:var(--bar-h); padding:0 var(--space-2); gap:4px; border-bottom:1px solid var(--hairline); background:var(--rail); position:relative; z-index:6 }
+.dc-talk .ptab-strip { gap:4px }
+/* A card keeps room for its title and ×: more cards than fit scroll, as the sessions in Sesje do. */
 .dc-talk .ptabs { gap:4px; min-width:0; overflow-x:auto; scrollbar-width:none; align-items:center }
-.dc-talk .ptab { display:flex; align-items:center; height:32px; border-radius:9px; border:1px solid transparent; max-width:220px; flex:0 1 auto; min-width:0 }
+.dc-talk .ptab { display:flex; align-items:center; height:32px; border-radius:9px; border:1px solid transparent; min-width:132px; max-width:220px; flex:0 0 auto }
 .dc-talk .ptab[data-on="true"] { background:var(--elevated-2); border-color:var(--hairline-strong) }
-.dc-talk .ptab-main { display:flex; align-items:center; gap:8px; padding:0 6px 0 8px; height:100%; min-width:0; font-size:13px; color:var(--fg) }
+.dc-talk .ptab-main { display:flex; flex:1; align-items:center; gap:8px; padding:0 6px 0 8px; height:100%; min-width:0; font-size:13px; color:var(--fg) }
 .dc-talk .ptab[data-on="false"] .ptab-main { color:var(--fg-muted) }
 .dc-talk .ptab-x { width:22px; height:22px; border-radius:6px; display:grid; place-items:center; color:var(--fg-subtle); margin-right:4px; flex:none }
 .dc-talk .ptab-x:hover { background:var(--elevated); color:var(--fg) }
-.dc-talk .pane-bar .icon-btn { width:30px; height:30px; flex:none }
+.dc-talk .pane-bar .icon-btn { width:var(--bar-control); height:var(--bar-control); flex:none }
 .dc-talk .pane-bar .icon-btn[aria-pressed="true"] { background:var(--elevated-2); color:var(--fg) }
 .dc-talk .gear-pop, .dc-talk .p2-models { background:var(--elevated); border:1px solid var(--hairline-strong); box-shadow:0 16px 40px rgba(0,0,0,.4); backdrop-filter:none }
 .dc-talk .gear-pop { position:absolute; right:0; top:36px; width:270px; z-index:40; padding:6px }

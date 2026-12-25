@@ -13,13 +13,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The result comes back by itself, without GitHub, as a new branch `chmura/…`. Desk does not touch your current branch or unsaved files and never merges on its own. "Show changes" opens the branch in Review and git before you merge or discard it.
 - The bar of a cloud session says whether it is starting, works, waits for your answer, has finished, ended without changes or failed, and why. A lost connection, a used up limit or a result that cannot be applied does not lose the work: Desk tries again or leads to the session in Claude.
 
-### Changed
-- Consents for the cloud given in 2.0.11 have to be given again, because the question now says exactly what is sent and what Desk answers for you.
-
 ### Fixed
 - Changing the account keeps the conversation and its context in more places: the "Profile" choice in a conversation of Rozmowy and of a bot no longer starts the agent with no memory of it, in a session it now opens the account switch instead of doing nothing, a session switched to another account no longer shows an empty chat, and switching back brings what was said on the other account.
 - Phone: "Accounts and limits" shows every account of that screen on the computer, with every limit: the 5-hour and weekly window, the limit of one model and both groups of models of Antigravity. An account without a reading says why, old numbers say from when they are, and a lost connection no longer looks like having no limits. Before, the computer left out accounts without a reading, and since 2.0.11 also the limits of single models and one group of Antigravity. Needs the new phone app and the new Desk; an older one of either still works and shows what it showed before.
 - A file can be dropped from Finder on a page in the built-in browser and in the page preview, for example to upload it. Before, Desk took the file and the page never got it. A file that misses the upload field does not open in place of the page.
+
+### Changed
+- Consents for the cloud given in 2.0.11 have to be given again, because the question now says exactly what is sent and what Desk answers for you.
+- The top of the list in Rozmowy matches the rest of the app. "Nowa rozmowa" is as high as the tabs beside it and on one line with them, "Tymczasowa" and the search have the same height and spacing, and "Zapisane" stands as close as the other groups. They stay in place while the list alone scrolls.
+- The tabs at the top of Rozmowy are the conversations you opened and have not closed. A conversation started on the phone, one that works in the background, one resumed after an update or the live screen no longer gets a tab by itself; the list shows its state. After a restart only the conversation you looked at last comes back, and the pile of tabs from an earlier version is gone on its own. Closing a tab takes only the tab away: the work goes on and the queued messages and unsent text stay. A temporary conversation still ends with its tab. Tabs keep a readable title and scroll when they do not fit.
 
 ## [2.0.11] - 2026-12-24
 
