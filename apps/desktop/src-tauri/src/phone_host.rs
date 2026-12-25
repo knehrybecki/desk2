@@ -37,6 +37,9 @@ pub(crate) fn run(app: &AppHandle, node: &str, action: Action) -> Result<Value, 
         phone::only_new(&mut read, have.as_ref());
         return Ok(read);
     }
+    if let Action::Answer { request, allow: true, answers, .. } = &action {
+        crate::brake::consent::from_phone(request, answers);
+    }
     if action.in_window() {
         return Ok(phone_window::ask(app, &with_pictures(&action)?, WRITE)?);
     }

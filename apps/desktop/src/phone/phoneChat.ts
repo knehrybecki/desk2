@@ -1,6 +1,6 @@
 import type { PhoneAsk, PhoneChat, PhoneOutput, PhoneTurn, RemoteSession } from "@desk2/protocol";
 import type { TeamMessage } from "@/lib/botTeam";
-import { isConsent, isQuestionTool, parseQuestions } from "@/lib/attention";
+import { isConsent, isQuestionTool, parseQuestions, passText, takesConsents, type Question } from "@/lib/attention";
 import { alwaysText, approvalText, contextPercent, describeTool, sentMessage, subagentCards, type AgentTurn, type ChatState, type PermissionDetails, type Turn } from "@/lib/chatModel";
 import { isLimitErrorMessage, type Thread } from "@/lib/chatStore";
 import type { DotOutgoing, DotPage } from "@/lib/dotChat";
@@ -150,8 +150,10 @@ export function wholeRequest(text: string, input: string): string {
   return [text, ...rest].filter(Boolean).join("\n");
 }
 
-export function phoneAsk(pending: PermissionDetails | null, tr: Tr): PhoneAsk | null {
+/** `agent`: of the conversation, to tell what the safety brake lets through after a consent. */
+export function phoneAsk(pending: PermissionDetails | null, tr: Tr, agent = ""): PhoneAsk | null {
   if (!pending) return null;
+  const brake = (q: Question) => (takesConsents(agent) ? passText(q, tr) : "");
   const questions = isQuestionTool(pending.tool) ? parseQuestions(pending.summary) : [];
   const short = questions.length ? null : approvalText(pending.tool, pending.summary, tr, pending.brake);
   const title = short ? short.title : questions[0].question;
@@ -159,7 +161,7 @@ export function phoneAsk(pending: PermissionDetails | null, tr: Tr): PhoneAsk | 
   const cut = text.length > MAX_ASK;
   const always = short && !cut && pending.alwaysRule ? alwaysText(pending.alwaysRule, tr) : "";
   // A rule too long to read on a phone is not offered there.
-  return { id: pending.id, title, text: text.slice(0, MAX_ASK), cut, ...(always && always.length <= MAX_LINE && { always }), questions: questions.map(({ details, ...q }) => ({ ...q, ...(isConsent({ ...q, details }) && { consent: true as const }), ...(details.some(Boolean) && { details: details.map((d) => head(d, MAX_LINE)) }) })) };
+  return { id: pending.id, title, text: text.slice(0, MAX_ASK), cut, ...(always && always.length <= MAX_LINE && { always }), questions: questions.map(({ details, ...q }) => ({ ...q, ...(isConsent({ ...q, details }) && { consent: true as const }), ...(brake({ ...q, details }) && { brake: brake({ ...q, details }) }), ...(details.some(Boolean) && { details: details.map((d) => head(d, MAX_LINE)) }) })) };
 }
 
 /** Short and the same for the same content: tells the phone whether anything changed. */
@@ -198,7 +200,7 @@ export function threadChat(thread: Thread, title: string, queued: readonly Queue
     effort: threadEffort(meta),
     turns: phoneTurns(chat.turns, tr),
     window: true,
-    pending: phoneAsk(chat.pending, tr),
+    pending: phoneAsk(chat.pending, tr, model.agent),
     queued: queued.filter((m) => m.mode !== "now").map((m) => m.text),
     queue: queued.map((m) => ({
       id: m.id, text: m.text || m.attachments.map((a) => baseName(a.path)).join(", "), mode: m.mode,

@@ -1026,6 +1026,23 @@ describe("ChatStore answerQuestion", () => {
     s.flush();
     expect(s.getSnapshot()[0].chat.pending).toBeNull();
   });
+  it("tells the safety brake what a consent covers, and nothing for a refusal", async () => {
+    const { s, id, b } = mk();
+    const answerQuestion = vi.fn(async () => {});
+    (b as { answerQuestion?: unknown }).answerQuestion = answerQuestion;
+    await s.send(id, "go");
+    const question = "Wydać 2.0.13 w me/app?";
+    const summary = JSON.stringify({ questions: [{ question, header: "Zgoda", options: [{ label: "Opublikuj" }, { label: "Nie teraz" }] }] });
+    for (const [request, option] of [["q1", "Opublikuj"], ["q2", "Nie teraz"]]) {
+      s.handleEvent(ev(id, { type: "permission_request", id: request, tool: "AskUserQuestion", summary }));
+      s.flush();
+      expect(await s.answerQuestion(id, request, { [question]: option })).toBe(true);
+    }
+    expect(answerQuestion.mock.calls).toEqual([
+      [id, "q1", { [question]: "Opublikuj" }, { [question]: { kind: "publish", targets: ["2.0.13", "me/app"] } }],
+      [id, "q2", { [question]: "Nie teraz" }],
+    ]);
+  });
   it("a bare yes does not close a question, a no does", async () => {
     const { s, id } = mk();
     await s.send(id, "go");

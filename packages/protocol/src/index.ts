@@ -1629,9 +1629,10 @@ export interface PhoneAsk {
   /**
    * Questions with ready answers; empty for a yes or no. `details`: what the agent says about each option, in the same
    * order; empty where it says nothing. `consent`: a yes goes outside or cannot be taken back, so nothing is chosen for
-   * the owner; an older Desk does not say it.
+   * the owner; an older Desk does not say it. `brake`: what the safety brake of the computer lets through after a yes, or
+   * that it asks once more, in words to show.
    */
-  questions: { question: string; header: string; options: string[]; details?: string[]; multi: boolean; consent?: true }[];
+  questions: { question: string; header: string; options: string[]; details?: string[]; multi: boolean; consent?: true; brake?: string }[];
 }
 
 export interface PhoneModel {

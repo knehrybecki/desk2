@@ -168,9 +168,22 @@ fn unbundled(args: &[String], taking: &str) -> Vec<String> {
     words
 }
 
-/// Whether the command only tries. `--notes --dry-run` is a text, and `--dry-run=false` is no try.
-fn only_tries(args: &[String], taking: &[&str]) -> bool {
-    args.iter().enumerate().any(|(i, a)| matches!(a.as_str(), "--dry-run" | "--dry-run=true") && !(i > 0 && taking.contains(&args[i - 1].as_str()))) && !has(args, &["--no-dry-run"]) && !args.iter().any(|a| a == "--dry-run=false")
+/// Whether the command only tries: `tries` are its options for that. `--notes --dry-run` is a text, and `--dry-run false`
+/// is no try. One word against it anywhere counts, because programs do not agree which of two wins.
+fn only_tries(args: &[String], tries: &[&str], taking: &[&str]) -> bool {
+    let mut tried = false;
+    let mut value = false;
+    for (i, a) in args.iter().enumerate() {
+        let next = args.get(i + 1).map(|n| n.to_ascii_lowercase()).unwrap_or_default();
+        // Git and npm take shortened names.
+        let against = a.starts_with("--no-d") || (a.starts_with("--dry-run=") && a != "--dry-run=true") || (a == "--dry-run" && matches!(next.as_str(), "false" | "0" | "no" | "off" | "null" | "undefined"));
+        if against {
+            return false;
+        }
+        tried |= !value && (tries.contains(&a.as_str()) || a == "--dry-run=true");
+        value = !value && taking.contains(&a.as_str());
+    }
+    tried
 }
 
 /// Whether a substitution gives out what is in a file, in the environment or in the keychain. The version of the project is
@@ -228,7 +241,7 @@ fn is_main(branch: &str) -> bool {
     matches!(branch, "main" | "master" | "trunk") || branch.starts_with("release/")
 }
 
-fn secret(text: &str) -> bool {
+pub(super) fn secret(text: &str) -> bool {
     let low = text.to_ascii_lowercase();
     ["token", "secret", "passw", "api_key", "apikey", "credential", "private_key", "id_rsa", "id_ed25519", ".pem", ".p8", ".p12", "auth.json", ".npmrc", "hosts.yml", ".netrc"].iter().any(|s| low.contains(s))
         || low.match_indices(".env").any(|(i, _)| !low[i + 4..].starts_with(|c: char| c.is_alphanumeric()))
@@ -706,17 +719,26 @@ impl Run<'_> {
         if p != "git" {
             return;
         }
-        let at = options(args, &["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path"]);
+        let at = options(args, &["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env"]);
         let (before, rest) = args.split_at(at);
         let Some((verb, rest)) = rest.split_first() else { return };
         // From the front of the command, or exported before it.
         let env = |name: &str| around.env.iter().find(|(n, _)| n == name).map(|(_, v)| v.as_str()).or_else(|| scope.vars.one(name));
-        let dir = match value(before, &["--git-dir", "-C", "--work-tree"]).or_else(|| env("GIT_DIR")) {
-            Some(dir) => self.place.path(dir, scope.cwd.as_deref()),
-            None => scope.cwd.clone(),
+        // As git does: every `-C` from where the one before led, and the repository from there. A work tree says nothing about it.
+        let mut dir = scope.cwd.clone();
+        for to in before.iter().zip(before.iter().skip(1)).filter(|(a, _)| *a == "-C").map(|(_, to)| to) {
+            dir = self.place.path(to, dir.as_deref());
+        }
+        if let Some(repo) = value(before, &["--git-dir"]).or_else(|| env("GIT_DIR")) {
+            dir = self.place.path(repo, dir.as_deref());
+        }
+        // Settings that lead a push, or its connection, somewhere else.
+        let changes = |c: &str| {
+            let c = c.to_ascii_lowercase();
+            let key = c.split('=').next().unwrap_or_default();
+            ["url.", "remote.", "branch.", "include", "core.sshcommand", "core.gitproxy"].iter().any(|start| key.starts_with(start)) || (key.starts_with("http.") && key.ends_with("proxy"))
         };
-        let changes = |c: &str| ["url.", "remote.", "include"].iter().any(|start| c.to_ascii_lowercase().starts_with(start));
-        let settings = before.iter().enumerate().filter_map(|(i, a)| if a == "-c" { before.get(i + 1).map(String::as_str) } else { a.strip_prefix("--config-env=") });
+        let settings = before.iter().enumerate().filter_map(|(i, a)| if matches!(a.as_str(), "-c" | "--config-env") { before.get(i + 1).map(String::as_str) } else { a.strip_prefix("--config-env=") });
         if settings.into_iter().any(changes) || ["GIT_CONFIG_COUNT", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_PARAMETERS"].iter().any(|n| env(n).is_some()) {
             self.remotes.push((String::new(), String::new()));
         }
@@ -732,13 +754,13 @@ impl Run<'_> {
                 if let Some((key, url)) = words.iter().zip(words.iter().skip(1)).find(|(k, _)| k.starts_with("remote.") && k.to_ascii_lowercase().ends_with("url")) {
                     let name = key.split('.').nth(1).unwrap_or_default();
                     self.remotes.push((name.to_string(), url.to_string()));
-                } else if words.iter().any(|w| w.starts_with("url.")) {
+                } else if words.len() > 1 && words.iter().any(|w| changes(w)) {
                     self.remotes.push((String::new(), String::new()));
                 }
             }
             "push" => {
                 let rest = unbundled(rest, "o");
-                if !only_tries(&rest, &["-o", "--push-option", "--repo", "--receive-pack", "--exec"]) && !rest.iter().enumerate().any(|(i, a)| a == "-n" && (i == 0 || rest[i - 1] != "-o")) {
+                if !only_tries(&rest, &["--dry-run", "-n"], &["-o", "--push-option", "--repo", "--receive-pack", "--exec"]) {
                     self.push(&rest, dir.as_deref());
                 }
             }
@@ -868,7 +890,7 @@ impl Run<'_> {
             return self.gh(args, around, scope);
         }
         const TAKING: [&str; 21] = ["--registry", "--tag", "--access", "--otp", "--token", "-p", "--manifest-path", "--config", "-c", "--name", "--project-name", "--env", "-e", "--cwd", "--project", "--filter", "-C", "--dir", "--message", "-m", "--index"];
-        let tries = matches!(p, "npm" | "pnpm" | "yarn" | "bun" | "cargo" | "uv" | "poetry" | "wrangler" | "semantic-release" | "gradle" | "gradlew" | "docker") && only_tries(args, &TAKING);
+        let tries = matches!(p, "npm" | "pnpm" | "yarn" | "bun" | "cargo" | "uv" | "poetry" | "wrangler" | "semantic-release" | "gradle" | "gradlew" | "docker") && only_tries(args, &["--dry-run"], &TAKING);
         if tries || args.iter().enumerate().any(|(i, a)| a == "--help" && !(i > 0 && TAKING.contains(&args[i - 1].as_str()))) {
             return;
         }
@@ -1038,7 +1060,13 @@ impl Run<'_> {
             "--header", "--request", "--user", "--output", "--upload-file", "--json", "--max-time", "--connect-timeout", "--retry", "--cookie", "--cookie-jar", "--user-agent", "--referer", "--proxy",
             "--write-out", "--config", "--retry-delay", "--retry-max-time", "--cacert", "--cert", "--key", "--resolve", "--output-document", "--auth",
         ];
+        // Here `--json` and `--form` are flags: the word after them is the address.
+        const HTTPIE: [&str; 20] = [
+            "--output", "--print", "--style", "--pretty", "--format-options", "--session", "--session-read-only", "--auth", "--auth-type", "--bearer", "--proxy", "--max-redirects", "--timeout", "--verify", "--ssl", "--cert",
+            "--cert-key", "--boundary", "--response-charset", "--response-mime",
+        ];
         let (curl, httpie) = (p == "curl", matches!(p, "http" | "https" | "xh"));
+        let long: &[&str] = if httpie { &HTTPIE } else { &LONG };
         // The short options with a value.
         let taking = match p {
             "curl" => "AbCcDdEeFHKmoPQrTtUuwXxYyz",
@@ -1051,6 +1079,7 @@ impl Run<'_> {
             let low = a.to_ascii_lowercase();
             (curl && (matches!(a, "-d" | "-F" | "-T") || ["--data", "--form", "--json", "--upload-file", "--url-query"].iter().any(|o| a.starts_with(o))))
                 || (p == "wget" && (a.starts_with("--post-") || a.starts_with("--body-")))
+                || (httpie && (a == "--raw" || a.starts_with("--raw=")))
                 || (taking.is_empty() && ["-body", "-infile", "-form"].contains(&low.as_str()))
         };
         let (mut urls, mut body, mut sent, mut method, mut i) = (Vec::new(), false, Vec::new(), String::new(), 0);
@@ -1072,7 +1101,7 @@ impl Run<'_> {
                 i += 1;
             } else if let Some(url) = a.strip_prefix("--url=") {
                 urls.push(url.to_string());
-            } else if LONG.contains(&a.as_str()) || (a.len() == 2 && a.starts_with('-') && taking.contains(&a[1..])) {
+            } else if long.contains(&a.as_str()) || (a.len() == 2 && a.starts_with('-') && taking.contains(&a[1..])) {
                 i += 1;
             } else if !a.starts_with('-') {
                 if httpie && a.len() < 8 && a.chars().all(|c| c.is_ascii_uppercase()) {
@@ -1083,6 +1112,12 @@ impl Run<'_> {
                     urls.push(a.clone());
                 }
             }
+        }
+        // HTTPie sends what the pipe gives it.
+        body |= httpie && (around.piped || around.input.is_some()) && !has(args, &["--ignore-stdin", "-I"]);
+        if method.is_empty() && body {
+            let uploads = curl && args.iter().any(|a| a == "-T" || a.starts_with("--upload-file"));
+            method = if uploads { "PUT" } else { "POST" }.into();
         }
         let sent = sent.join(" ");
         let writes = body || matches!(method.as_str(), "POST" | "PUT" | "PATCH");
@@ -1111,7 +1146,7 @@ impl Run<'_> {
                 self.hit(Kind::Delete, tr!("Trwałe usunięcie na serwerze", "Delete for good on a server"), shown);
             } else if host == "api.cloudflare.com" && writes && (shown.contains("/deployments") || shown.contains("/workers/scripts")) {
                 self.hit(Kind::Publish, tr!("Publikacja strony lub usługi", "Publish a page or a service"), shown);
-            } else if host == "registry.npmjs.org" && method == "PUT" {
+            } else if matches!(host.as_str(), "registry.npmjs.org" | "crates.io" | "upload.pypi.org" | "rubygems.org") && writes && !shown.contains("/-/npm/v1/security/") {
                 self.hit(Kind::Publish, tr!("Paczka w publicznym rejestrze", "A package in a public registry"), shown);
             } else if carries && !known && (is(&READ) || !self.place.own_host(&host)) {
                 let file = sent.split_whitespace().find_map(|w| w.split_once('@').map(|(_, f)| f)).unwrap_or(if args.iter().any(|a| a == "-T" || a == "--upload-file") { &sent } else { "" });

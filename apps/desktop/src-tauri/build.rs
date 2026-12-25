@@ -263,6 +263,7 @@ const COMMANDS: &[&str] = &[
     "chat_title",
     "chat_answer_permission",
     "chat_answer_question",
+    "chat_hold_option",
     "chat_close",
     "persistent_get",
     "persistent_start",

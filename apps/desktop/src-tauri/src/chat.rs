@@ -18,11 +18,12 @@ pub(crate) mod short;
 #[cfg(all(test, unix))]
 mod fake_tests;
 
+use crate::brake::consent::{self, Consents, Passes};
 use crate::brake::hook::{self, Mode};
 use parse::Turn;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -507,7 +508,7 @@ pub(crate) const CLAUDE_READ_TOOLS: &[&str] = &[
 
 /// Without this Claude tends to end an answer with a list of questions in text, which the owner has to retype.
 /// The panel above the message field shows the questions of the tool only; `lib/attention.ts` reads this shape.
-const ASK_WITH_THE_TOOL: &str = "When you wait for a decision of the user, ask with the AskUserQuestion tool instead of listing questions in your reply. This does not mean asking more often than you otherwise would. Put the option you recommend first, end its label with (Recommended) or (Zalecane) in the language of the conversation, and say why in one sentence in its description. Ask for consent to publish, send, pay, delete or declare anything as its own question with the header Zgoda or Consent: label the consenting option with the action itself, say in its description what will happen, and label the refusal Nie teraz or Not now.";
+const ASK_WITH_THE_TOOL: &str = "When you wait for a decision of the user, ask with the AskUserQuestion tool instead of listing questions in your reply. This does not mean asking more often than you otherwise would. Put the option you recommend first, end its label with (Recommended) or (Zalecane) in the language of the conversation, and say why in one sentence in its description. Ask for consent to publish, send, pay, delete or declare anything as its own question with the header Zgoda or Consent: label the consenting option with the action itself, name in the question everything it touches exactly as the commands will (repository as owner/name, version, branch, address, file, package), say in its description what will happen, and label the refusal Nie teraz or Not now. Desk's safety brake compares the consent with the commands and asks once more when something was not named.";
 
 pub(crate) const CLAUDE_NO_TOOLS: &[&str] = &[
     "--restricted", "--tools", "", "--permission-mode", "dontAsk", "--permission-prompts", "none",
@@ -1038,6 +1039,8 @@ struct Chat {
     asked: HashMap<String, mpsc::SyncSender<serde_json::Value>>,
     /// Messages given to the working agent that it has not read yet, by the id Claude repeats when it reads one.
     given: HashMap<String, (String, Vec<PathBuf>)>,
+    /// What the person has already allowed; gone with the process of the agent.
+    consents: Consents,
     /// Dropped with the chat, after its process.
     _isolated_dir: Option<tempfile::TempDir>,
 }
@@ -1164,6 +1167,7 @@ impl Chat {
             })?;
 
         self.generation += 1;
+        self.consents = Consents::default();
         let generation = self.generation;
         let weak = Arc::downgrade(shared);
         std::thread::Builder::new()
@@ -1200,7 +1204,7 @@ impl Chat {
         } else {
             (*turn, events) = parse::line(self.config.agent, std::mem::take(turn), line);
             let nobody = if self.headless { Some(Mode::Alone) } else { crate::brake::desk::is_quiet().then_some(Mode::Chat) };
-            if let Some((refusal, undone)) = turn.brake(&mut events, &self.config.cwd, nobody) {
+            if let Some((refusal, undone)) = turn.brake(&mut events, &self.config.cwd, nobody, &mut self.consents) {
                 left_undone(&self.key, turn, &self.config, undone);
                 Some(refusal)
             } else if self.config.permission == Permission::Yolo {
@@ -1436,8 +1440,9 @@ impl Chat {
         write_line(shared, input, generation, line, false)
     }
 
-    /// Answers the questions of the agent with the chosen options or typed text.
-    fn answer_question(shared: &Shared, id: &str, answers: &serde_json::Map<String, serde_json::Value>) -> Result<(), String> {
+    /// Answers the questions of the agent with the chosen options or typed text. `passes`: what the safety brake then lets
+    /// through, by question.
+    fn answer_question(shared: &Shared, id: &str, answers: &serde_json::Map<String, serde_json::Value>, passes: &BTreeMap<String, Passes>) -> Result<(), String> {
         let (input, generation, response) = {
             let mut chat = shared.lock().unwrap();
             if chat.turn.is_none() || chat.interrupting {
@@ -1446,8 +1451,9 @@ impl Chat {
             let response = if let Some(rpc) = chat.process.as_mut().and_then(|p| p.rpc.as_mut()) {
                 rpc.answer_question(id, answers)?
             } else {
-                chat.turn.as_mut().and_then(|turn| turn.pending.remove(id))
-                    .ok_or("Unknown or expired permission request")?.answered(id, answers)
+                let request = chat.turn.as_mut().and_then(|turn| turn.pending.remove(id)).ok_or("Unknown or expired permission request")?;
+                chat.consents.answered(id, request.asked(), answers, passes, Instant::now());
+                request.answered(id, answers)
             };
             let input = chat.process.as_ref().and_then(|p| p.input.clone()).ok_or("Chat closed")?;
             (input, chat.generation, response)
@@ -1467,8 +1473,11 @@ impl Chat {
             let response = if let Some(rpc) = chat.process.as_mut().and_then(|p| p.rpc.as_mut()) {
                 rpc.answer(id, allow, always)?
             } else {
-                chat.turn.as_mut().and_then(|turn| turn.pending.remove(id))
-                    .ok_or("Unknown or expired permission request")?.response(id, allow, always)
+                let request = chat.turn.as_mut().and_then(|turn| turn.pending.remove(id)).ok_or("Unknown or expired permission request")?;
+                if allow && !request.braked().is_empty() && consent::take_click(Instant::now()) {
+                    chat.consents.allowed(request.braked(), Instant::now());
+                }
+                request.response(id, allow, always)
             };
             let input = chat
                 .process
@@ -1680,6 +1689,7 @@ impl Chats {
                 closed: false,
                 asked: HashMap::new(),
                 given: HashMap::new(),
+                consents: Consents::default(),
                 _isolated_dir: isolated_dir,
             })),
         );
@@ -2226,9 +2236,23 @@ pub fn chat_answer_question(
     chat_id: String,
     request_id: String,
     answers: serde_json::Map<String, serde_json::Value>,
+    passes: Option<BTreeMap<String, Passes>>,
 ) -> Result<(), String> {
     unlocked(&lock)?;
-    Chat::answer_question(&chats.get(&chat_id)?, &request_id, &answers)
+    Chat::answer_question(&chats.get(&chat_id)?, &request_id, &answers, &passes.unwrap_or_default())
+}
+
+/// The person holds an option of a question down. False when no press of the mouse or the keyboard is seen: then the answer
+/// goes to the agent like any other, and the safety brake asks by itself.
+#[tauri::command(async)]
+pub fn chat_hold_option(webview: tauri::Webview, chats: State<Chats>, lock: State<crate::lock::Lock>, chat_id: String, request_id: String, question: String, option: String) -> Result<bool, String> {
+    unlocked(&lock)?;
+    let window = webview.window();
+    if webview.label() != "main" || window.label() != "main" || !window.is_focused().unwrap_or(false) || !consent::take_held(Instant::now()) {
+        return Ok(false);
+    }
+    chats.get(&chat_id)?.lock().unwrap().consents.hold(&request_id, &question, &option);
+    Ok(true)
 }
 
 #[tauri::command(async)]

@@ -3,11 +3,13 @@
 
 use super::short::{self, clip};
 use super::{Agent, ChatEvent, CompactionState, changes};
+use crate::brake::consent::Consents;
 use crate::brake::hook::{self, Mode};
 use crate::brake::{Hit, Stop};
 use ChatEvent::*;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
+use std::time::Instant;
 
 #[derive(Default)]
 pub(super) struct Turn {
@@ -165,21 +167,30 @@ impl Turn {
     /// The safety brake looks at every question once more here: hooks can be switched off in the settings of Claude.
     /// `nobody`: why no person can answer now. Gives the refusal for what an agent has to do another way or leave undone,
     /// and what stays undone.
-    pub fn brake(&mut self, events: &mut Vec<ChatEvent>, folder: &std::path::Path, nobody: Option<Mode>) -> Option<(String, Vec<Hit>)> {
+    /// What the person has already allowed goes on like an ordinary command.
+    pub fn brake(&mut self, events: &mut Vec<ChatEvent>, folder: &std::path::Path, nobody: Option<Mode>, consents: &mut Consents) -> Option<(String, Vec<Hit>)> {
         for at in 0..events.len() {
             let PermissionRequest { id, tool, summary, always_rule, brake, .. } = &mut events[at] else { continue };
             if is_question_tool(tool) {
                 continue;
             }
-            let stop = if brake.is_empty() {
-                let place = hook::place(&crate::env::runtime_dir(&crate::env::support_dir()), folder, folder);
-                crate::brake::check(tool, &serde_json::from_str(summary).unwrap_or_default(), &place)
-            } else {
-                Some(Stop::Ask(std::mem::take(brake)))
+            let place = hook::place(&crate::env::runtime_dir(&crate::env::support_dir()), folder, folder);
+            let (told, own) = (std::mem::take(brake), crate::brake::check(tool, &serde_json::from_str(summary).unwrap_or_default(), &place));
+            // The hook knows the folder the agent works in now, but a hook of the project can write the same words. So a
+            // consent has to cover what both of them see.
+            let both = !told.is_empty() && matches!(own, Some(Stop::Ask(_)));
+            let stop = match own {
+                Some(Stop::Ask(mut hits)) => {
+                    hits.extend(told.into_iter().filter(|hit| !hits.contains(hit)).collect::<Vec<_>>());
+                    Some(Stop::Ask(hits))
+                }
+                None if !told.is_empty() => Some(Stop::Ask(told)),
+                own => own,
             };
             let (why, hits) = match (stop, nobody) {
                 (None, _) => continue,
                 (Some(Stop::Refuse(why)), _) => (why, Vec::new()),
+                (Some(Stop::Ask(hits)), _) if both && consents.cover(&hits, Instant::now()) => continue,
                 (Some(Stop::Ask(hits)), Some(mode)) => (hook::refused(&hits, mode, true), hits),
                 (Some(Stop::Ask(hits)), None) => {
                     if let Some(request) = self.pending.get_mut(id) {
@@ -249,6 +260,16 @@ fn rule_label(rules: &[Value]) -> Option<String> {
 }
 
 impl Request {
+    /// What the agent sent.
+    pub fn asked(&self) -> &Value {
+        &self.input
+    }
+
+    /// What the safety brake stopped in it.
+    pub fn braked(&self) -> &[Hit] {
+        &self.braked
+    }
+
     /// Answer of an AskUserQuestion request: allow it with `answers` (question text -> chosen
     /// label or typed text) added to the tool input, which is how the CLI takes the reply.
     pub fn answered(self, id: &str, answers: &serde_json::Map<String, Value>) -> String {
@@ -1295,7 +1316,7 @@ mod tests {
         // What the hook says counts, and a command that came without the hook is looked at here.
         for (reason, command) in [(hits, "./x"), ("", "gh release create v1")] {
             let (mut turn, mut events) = line(Agent::Claude, Turn::default(), &ask(reason, command));
-            assert_eq!(turn.brake(&mut events, std::path::Path::new("/nowhere"), None), None);
+            assert_eq!(turn.brake(&mut events, std::path::Path::new("/nowhere"), None, &mut Consents::default()), None);
             assert_eq!(turn.allow_yolo(&mut events), None, "{command}");
             let [PermissionRequest { brake, always_rule: None, .. }] = events.as_slice() else { panic!("{events:?}") };
             assert!(brake[0].target.contains("v1"));
@@ -1305,14 +1326,36 @@ mod tests {
         }
         // Another way exists: the agent is told, and the person hears nothing.
         let (mut turn, mut events) = line(Agent::Claude, Turn::default(), &ask("", "rm -rf /nowhere/else"));
-        let refusal = turn.brake(&mut events, std::path::Path::new("/nowhere/app"), None);
+        let refusal = turn.brake(&mut events, std::path::Path::new("/nowhere/app"), None, &mut Consents::default());
         if crate::brake::target::Trash::here().is_some() {
             let (line, undone) = refusal.unwrap();
             assert!(line.contains("safety brake") && undone.is_empty() && events.is_empty() && turn.pending.is_empty());
         }
         let (mut turn, mut events) = line(Agent::Claude, Turn::default(), &ask("", "ls"));
-        assert_eq!(turn.brake(&mut events, std::path::Path::new("/nowhere"), None), None);
+        assert_eq!(turn.brake(&mut events, std::path::Path::new("/nowhere"), None, &mut Consents::default()), None);
         assert!(turn.allow_yolo(&mut events).is_some());
+    }
+
+    #[test]
+    fn what_the_person_already_allowed_goes_on_also_in_the_quiet() {
+        let ask = |reason: &str, command: &str| {
+            json!({"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":command},"decision_reason":reason}}).to_string()
+        };
+        let told = |target: &str| format!(r#"desk-brake:[{{"kind":"publish","what":"A release","target":"{target}"}}]"#);
+        let goes_on = |line_of: String, nobody: Option<Mode>| {
+            let mut consents = Consents::default();
+            consents.allowed(&[Hit { kind: crate::brake::Kind::Publish, what: String::new(), target: "me/app v1.2".into() }], Instant::now());
+            let (mut turn, mut events) = line(Agent::Claude, Turn::default(), &line_of);
+            turn.brake(&mut events, std::path::Path::new("/nowhere"), nobody, &mut consents).is_none() && turn.allow_yolo(&mut events).is_some()
+        };
+        let release = "gh release create v1.2 -R me/app";
+        assert!(goes_on(ask(&told("me/app v1.2"), release), None));
+        assert!(goes_on(ask(&told("me/app v1.2"), release), Some(Mode::Chat)));
+        // Another folder than Desk knows, a hook of somebody else that names the allowed target, and no word of the hook.
+        assert!(!goes_on(ask(&told("other/app v1.2"), release), None));
+        assert!(!goes_on(ask(&told("me/app v1.2"), "gh release create v1.3 -R me/app"), None));
+        assert!(!goes_on(ask(&told("me/app v1.2"), "./publish-something"), None));
+        assert!(!goes_on(ask("", release), None));
     }
 
     #[test]
@@ -1320,12 +1363,12 @@ mod tests {
         let ask = json!({"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"gh release create v1"}}}).to_string();
         let folder = std::path::Path::new("/nowhere");
         let (mut turn, mut events) = line(Agent::Claude, Turn::default(), &ask);
-        let (reply, undone) = turn.brake(&mut events, folder, Some(Mode::Chat)).unwrap();
+        let (reply, undone) = turn.brake(&mut events, folder, Some(Mode::Chat), &mut Consents::default()).unwrap();
         assert!(reply.contains("deny") && reply.contains("until the morning") && undone[0].target.contains("v1"));
         assert!(events.is_empty() && turn.pending.is_empty(), "no card");
         // A card that hung before gets the same answer, and one of somebody else stays.
         let (mut turn, mut events) = line(Agent::Claude, Turn::default(), &ask);
-        assert_eq!(turn.brake(&mut events, folder, None), None);
+        assert_eq!(turn.brake(&mut events, folder, None, &mut Consents::default()), None);
         let other = ask.replace("r1", "r2").replace("gh release create v1", "ls");
         let (mut turn, _) = line(Agent::Claude, turn, &other);
         let refused = turn.refuse_braked();

@@ -141,6 +141,26 @@ describe("the questions above the message field", () => {
     expect(onAnswer).not.toHaveBeenCalled();
   });
 
+  it("says what the safety brake lets through, and that it asks when Desk saw no press", async () => {
+    const pending = (id: string) => request(id, [{ question: "Wydać 2.0.13 w me/app?", header: "Zgoda", options: [{ label: "Opublikuj 2.0.13" }, { label: "Nie teraz" }] }]);
+    const onHold = vi.fn(async (_id: string, _question: string, _option: string) => true);
+    const bar = (id: string, hold?: typeof onHold) => act(async () => root.render(<QuestionBar threadId={`brake-${id}`} pending={pending(id)} mirror={false} onAnswer={onAnswer} onReject={onReject} onHold={hold} />));
+    await bar("b1", onHold);
+    expect(host.textContent).toContain("Desk przepuści: publikacja (2.0.13, me/app), przez 12 godzin.");
+    await press(button("Opublikuj"), "pointerdown");
+    await wait(800);
+    expect(onHold).toHaveBeenCalledWith("b1", "Wydać 2.0.13 w me/app?", "Opublikuj 2.0.13");
+    expect(host.textContent).toContain("Desk przepuści");
+    onHold.mockResolvedValue(false);
+    await bar("b2", onHold);
+    await press(button("Opublikuj"), "pointerdown");
+    await wait(800);
+    expect(host.textContent).toContain("Hamulec bezpieczeństwa i tak zapyta przed wykonaniem.");
+    // An agent or a computer without it hears nothing about the brake.
+    await bar("b3");
+    expect(host.textContent).not.toMatch(/przepuści|Hamulec/);
+  });
+
   it("lets a screen reader confirm with a second click", async () => {
     await show(consent("reader"));
     await act(async () => button("Opublikuj").click());

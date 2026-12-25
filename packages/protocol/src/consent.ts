@@ -109,6 +109,53 @@ export function goesOut(text: string): boolean {
 /** The question itself, its short name, the answers and what is said about them: a consent may be named in any of these. */
 export interface Asked { question: string; header: string; options: readonly string[]; details?: readonly string[] }
 
+/** The four things the safety brake of Desk holds (`Kind` in brake/mod.rs). */
+export type ConsentKind = "send" | "pay" | "publish" | "delete";
+/** What the brake lets through after a yes: only this kind, and only what is named. */
+export interface Passes { kind: ConsentKind; targets: string[] }
+
+const KINDS: [ConsentKind, RegExp][] = [
+  ["publish", /\b(?:opublik|publik(?:uj|ow|ac)|wyda(?:c|j|m|my|je|nie)\b|wypusc|wdroz|wdraz|publish|releas|(?:re)?deploy|launch|ship\b)/],
+  ["send", /\b(?:wysl|wysyl|przesl|przesyl|rozesl|wgra(?!d)|wgryw|send|sent\b|upload|e-?mail|submit)/],
+  ["pay", /\b(?:zaplac|oplac|doplac|przelej|przelac|kup(?:i|uj)?\b|zamow(?!ien)|pay\b|buy\b|purchas|order\b|transfer)/],
+  ["delete", /\b(?:usun|usuw|skasuj|kasuj|wykasuj|wymaz|wyczysc|nadpis|delet|remov|drop\b|eras|wipe\b|overwrit|purge\b|destroy|force[ -]push)/],
+];
+const PUSH = /\b(?:wypchn|wypych|push)/;
+const HIDDEN = /[^\S\n ]|(?!\n)\p{Cc}|\p{Cf}|\p{Default_Ignorable_Code_Point}|\u2800/u;
+/** Longer questions nobody reads whole before pressing (`READABLE` in brake/consent.rs). */
+const READABLE = 600;
+const VERSION = /^\d[\da-z]*(?:[.+-][\da-z]+)*\.[\da-z]+(?:[.+-][\da-z]+)*$/;
+
+/** One name for one thing, as `plain` in brake/consent.rs makes it: `https://github.com/me/app.git` is `me/app`, `v1.2` is `1.2`. */
+const target = (word: string): string => {
+  const name = word.replace(/^[,;:.!?()"'`„”“]+|[,;:.!?()"'`„”“]+$/g, "").toLowerCase().replace(/^https?:\/\//, "").replace(/^github\.com\//, "").replace(/\/+$/, "").replace(/\.git$/, "");
+  return /^v/.test(name) && VERSION.test(name.slice(1)) ? name.slice(1) : name;
+};
+
+/** Words that name one thing: a version, an address, a repository, a file, a branch, or anything in quotes. */
+const targets = (text: string): string[] => {
+  const named = text.split(/\s+/).filter((w) => /\d|[^\s,;:.!?()"'`„”“][./@_-][^\s,;:.!?()"'`„”“]/.test(w) || /^[("'`„“]*["'`„“][^\s]+["'`”“]/.test(w)).map(target);
+  return [...new Set(named.filter((w) => [...w].length > 1))];
+};
+
+/**
+ * What the safety brake lets through once `option` of this question is chosen; null when it asks by itself all the same.
+ * The caller leaves out refusals. Desk checks every part again against the question the agent sent.
+ */
+export function passesOf({ question, header, options, details = [], multi }: Asked & { multi?: boolean }, option: string): Passes | null {
+  const at = options.indexOf(option);
+  const seen = [question, option, details[at] ?? ""].join("\n");
+  if (at < 0 || multi || !/^\s*(?:zgoda|consent)\s*$/i.test(header) || seen.length > READABLE || HIDDEN.test(seen)) return null;
+  const named = targets(seen);
+  const said = fold(option);
+  const kinds = KINDS.filter(([, words]) => said.some((s) => words.test(s))).map(([kind]) => kind);
+  if (!kinds.length && said.some((s) => PUSH.test(s))) kinds.push(named.some((t) => VERSION.test(t)) ? "publish" : "send");
+  return kinds.length === 1 && named.length ? { kind: kinds[0], targets: named } : null;
+}
+
+/** A release goes on for a while; everything else is let through once (`RELEASE` and `HOUR` in brake/consent.rs). */
+export const passesLong = ({ kind, targets }: Passes): boolean => kind === "publish" && targets.some((t) => VERSION.test(t));
+
 /** A yes to this has to be deliberate. */
 export const isConsent = ({ question, header, options, details = [] }: Asked): boolean =>
   fold(header).some((h) => /^\W*(?:zgoda|consent)\b/.test(h)) || [header, question, ...options, ...details].some(goesOut);

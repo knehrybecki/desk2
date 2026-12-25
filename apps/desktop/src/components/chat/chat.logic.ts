@@ -78,6 +78,8 @@ export interface ChatPaneProps {
     answer: (id: string, allow: boolean, always: boolean) => void;
     /** Answers to the agent's questions, by the question. False when they did not get there. */
     answerQuestion?: (id: string, answers: Record<string, string>) => Promise<boolean>;
+    /** Only where the safety brake takes a consent from a question: see `onHold` in QuestionBar.tsx. */
+    holdOption?: (id: string, question: string, option: string) => Promise<boolean>;
     configure: (patch: Partial<Pick<ThreadMeta, "modelIdx" | "acpModel" | "effort" | "perm" | "selectedModel" | "autoModel" | "managerMode" | "availableAgents" | "account" | "fastMode" | "ultracode" | "disabledMcp">>) => boolean | Promise<boolean>;
     /** Asks which account the session of this tile goes on with. */
     switchSessionAccount?: () => void;
@@ -1109,7 +1111,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       questionBar: actions.answerQuestion
         ? createElement(QuestionBar, {
             key: meta.id, threadId: meta.id, pending: chat.pending, mirror: !!meta.mirror,
-            onAnswer: actions.answerQuestion, onReject: (rid) => actions.answer(rid, false, false),
+            onAnswer: actions.answerQuestion, onReject: (rid) => actions.answer(rid, false, false), onHold: actions.holdOption,
           })
         : null,
       queueBar: actions.queue
