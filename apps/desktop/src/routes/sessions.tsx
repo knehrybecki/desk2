@@ -41,6 +41,8 @@ import { ChatPane } from "@/components/chat/ChatPane";
 import { newWorktreesOnDisk, useWorktreeDisk } from "@/lib/worktreeDisk";
 import { HelperDialog } from "@/components/chat/HelperDialog";
 import { sessionTileViews } from "@/lib/chatUi";
+import { readNewSessionView, storeNewSessionView } from "@/lib/newSessionView";
+import { NewSessionMenu } from "@/components/NewSessionMenu";
 import { useChats } from "@/state/chats";
 import { useNotices } from "@/state/notices";
 import "@/components/notices/notices.css";
@@ -54,7 +56,7 @@ import { approvalLine } from "@/lib/chatModel";
 import { renamedProject, renamedSession } from "@/state/sessionParity";
 import { toggleChanges, useChangesPane } from "@/lib/chatView";
 import { openHistory, useHistory } from "@/lib/sessionHistory";
-import { tileChatId, tileChatOptions, tileQuestion } from "@/lib/tileChat";
+import { tileChatId, tileChatOptions, tileQuestion, type TileView } from "@/lib/tileChat";
 import { useShownArtifact } from "./artifacts/artifactData";
 import { joinProjectPath } from "./filesModel";
 import { useFlowRuns } from "./flow/flowData";
@@ -101,6 +103,8 @@ export function SessionsView() {
   const closed = useClosedRecords();
   const [now,setNow] = useState(() => Date.now());
   const [menu, setMenu] = useState<SessionMenuState | null>(null);
+  /** "+" of a project that waits for the answer: a chat or a terminal. */
+  const [newSession, setNewSession] = useState<{ path: string; agent: string; button: HTMLElement } | null>(null);
   const [helper, setHelper] = useState<{ slug: string; id: string } | null>(null);
   const [dialog, setDialog] = useState<"edit" | "group" | null>(null);
   const [dialogTarget, setDialogTarget] = useState<ContextTarget | null>(null);
@@ -385,13 +389,14 @@ export function SessionsView() {
     if (configured && configured !== "auto" && installedChatAgents.some((a) => a.id === configured)) return configured;
     return installedChatAgents[0]?.id ?? "claude";
   };
-  const openUnifiedSession = async (path: string, preferredAgent?: string) => {
+  const openUnifiedSession = async (path: string, preferredAgent?: string, view: TileView = "chat") => {
     const startAgent = pickUnifiedStartAgent(preferredAgent);
     // One click asks nothing: it takes what the person picked last, else the project's or the default account.
     const start = startChoice(readLastChoice(), startAgent, path, layout, accounts, agents);
-    const slug = await openProjectSession(path, startAgent, { view: "chat", account: start.account });
+    const slug = await openProjectSession(path, startAgent, { view, account: start.account });
     if (!slug) return;
-    sessionTileViews.set(slug, "chat");
+    sessionTileViews.set(slug, view);
+    if (view === "term") return;
     // The new tile may have made its chat already, without knowing about Auto.
     if (!store.get(tileChatId(slug))?.chat.turns.length) {
       store.create({ ...tileChatOptions({ slug, path, agent: startAgent, account: start.account }, layout, agents), ...start.chat });
@@ -401,6 +406,12 @@ export function SessionsView() {
     // Unified session launch: 1 click opens a ready chat session where any installed model/Auto/Kierownik can be picked.
     launch: (path: string, agent: string) => {
       void openUnifiedSession(path, agent).catch((e) => toast(String(e)));
+    },
+    // "+" of a project: asks for a chat or a terminal, unless the answer is remembered. Shift asks again.
+    launchFrom: (path: string, agent: string, button: HTMLElement, ask: boolean) => {
+      const view = layout.chatUi === false ? "chat" : readNewSessionView();
+      if (view && (!ask || layout.chatUi === false)) void openUnifiedSession(path, agent, view).catch((e) => toast(String(e)));
+      else setNewSession({ path, agent, button });
     },
     open: (path: string, agent: string, opts?: { place?: CloudWish; task?: string; branch?: string }) =>
       opts ? openProjectSession(path, agent, opts) : openProjectSession(path, agent),
@@ -709,6 +720,18 @@ export function SessionsView() {
           root={pathOf(helper.slug) ?? ""}
           helperId={helper.id}
           onClose={() => setHelper(null)}
+        />
+      )}
+      {newSession && (
+        <NewSessionMenu
+          button={newSession.button}
+          saved={readNewSessionView()}
+          onClose={() => setNewSession(null)}
+          onPick={(view, remember) => {
+            storeNewSessionView(remember ? view : null);
+            setNewSession(null);
+            void openUnifiedSession(newSession.path, newSession.agent, view).catch((e) => toast(String(e)));
+          }}
         />
       )}
       <SessionContextMenu

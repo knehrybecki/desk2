@@ -226,3 +226,51 @@ describe("the menu of a row", () => {
     expect(document.querySelector(".se-ctx-head-name")!.textContent).toBe(item("lead").dataset.ctxName);
   });
 });
+
+describe("+ of a project", () => {
+  const plus = (shiftKey = false) => act(async () => void $('.se-proj [aria-label="Nowa sesja w one"]').dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, shiftKey })));
+  const ask = () => document.querySelector<HTMLElement>('[role="dialog"][aria-label="Nowa sesja"]');
+  const pick = (view: string) => act(async () => ask()!.querySelector<HTMLElement>(`[data-view="${view}"]`)!.click());
+  const keep = () => act(async () => ask()!.querySelector<HTMLElement>("input")!.click());
+  const opened = () => desk.openProjectSession.mock.calls.map((c: any[]) => [c[0], c[2].view]);
+
+  it("asks for a chat or a terminal every time, until the answer is remembered; Shift asks again", async () => {
+    await plus();
+    expect(opened()).toEqual([]);
+    expect((document.activeElement as HTMLElement).dataset.view).toBe("chat");
+    await pick("term");
+    expect(ask()).toBeNull();
+    await plus();
+    await keep();
+    await pick("term");
+    await plus();
+    expect(ask()).toBeNull();
+    expect(opened()).toEqual([["/p/one", "term"], ["/p/one", "term"], ["/p/one", "term"]]);
+
+    await plus(true);
+    expect((document.activeElement as HTMLElement).dataset.view).toBe("term");
+    await keep();
+    await pick("chat");
+    expect(opened().at(-1)).toEqual(["/p/one", "chat"]);
+    await plus();
+    expect(ask()).toBeTruthy();
+  });
+
+  it("closes with Esc or a click beside it, and opens nothing", async () => {
+    await plus();
+    await act(async () => void document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+    expect(ask()).toBeNull();
+    await plus();
+    await act(async () => void document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })));
+    expect(ask()).toBeNull();
+    expect(opened()).toEqual([]);
+  });
+
+  it("asks nothing when chats are turned off", async () => {
+    desk.layout = { ...desk.layout, chatUi: false };
+    await render();
+    await plus(true);
+    expect(ask()).toBeNull();
+    expect(opened()).toHaveLength(1);
+  });
+});
