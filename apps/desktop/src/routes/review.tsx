@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, isTauriRuntime } from "@/lib/api";
 import { DcView } from "@/dc/logic";
+import { useCloudRuns } from "@/components/cloudStatus";
 import { useChats } from "@/state/chats";
 import { useDesk } from "@/state/deskContext";
 import { usePrefs } from "@/state/prefs";
@@ -19,18 +20,20 @@ for (const [k, v] of Object.entries(pl) as [MessageKey, string][]) {
 }
 
 /** Przegląd zmian i git (Przeglad.dc.html) backed by review.rs and git_* Tauri commands. */
-export function ReviewView({ tile, thread }: { tile?: string; thread?: string }) {
+export function ReviewView({ tile, thread, cloud }: { tile?: string; thread?: string; cloud?: string }) {
   const qc = useQueryClient();
   const toast = useToast();
   const { lang } = usePrefs();
   const { projects, sessions, hiddenSessions, agents, layout, activeSlug, locked, paletteOpen, runOpen, newProjectOpen } = useDesk();
   const { store, threads } = useChats();
-  const explicit = Boolean(tile || thread);
-  const targetSession = [...sessions, ...hiddenSessions].find((s) => s.slug === (tile ?? activeSlug));
+  const cloudRun = useCloudRuns(Boolean(cloud) && !locked).data?.find((run) => run.id === cloud);
+  const resultBranch = cloudRun?.state.kind === "readyToMerge" ? cloudRun.state.branch : "";
+  const explicit = Boolean(tile || thread || cloud);
+  const targetSession = cloud ? undefined : [...sessions, ...hiddenSessions].find((s) => s.slug === (tile ?? activeSlug));
   const targetThread = threads.find((t) => thread
     ? t.meta.id === thread && !t.meta.tile
     : t.meta.tile === targetSession?.slug && Boolean(targetSession));
-  const targetPath = thread ? targetThread?.meta.cwd : targetSession?.path;
+  const targetPath = cloud ? cloudRun?.workDir : thread ? targetThread?.meta.cwd : targetSession?.path;
 
   const tr = useCallback(
     (text: string): string => {
@@ -142,6 +145,14 @@ export function ReviewView({ tile, thread }: { tile?: string; thread?: string })
     queryFn: () => api.reviewPrDiff(projectPath, activePrNumber!),
     enabled: enabled && activePrNumber !== null,
     refetchInterval: 60_000,
+    retry: false,
+  });
+
+  const resultQuery = useQuery({
+    queryKey: ["review-diff", projectPath, "branch", resultBranch],
+    queryFn: () => api.reviewBranchDiff(projectPath, resultBranch),
+    enabled: enabled && Boolean(resultBranch),
+    refetchInterval: 5_000,
     retry: false,
   });
 
@@ -302,7 +313,7 @@ export function ReviewView({ tile, thread }: { tile?: string; thread?: string })
 
   return (
     <DcView
-      key={JSON.stringify([projectPath, thread ?? targetSession?.slug])}
+      key={JSON.stringify([projectPath, cloud ?? thread ?? targetSession?.slug])}
       template={template}
       logic={Component}
       props={{
@@ -322,6 +333,10 @@ export function ReviewView({ tile, thread }: { tile?: string; thread?: string })
         checks: checksQuery.data ?? [],
         checksError,
         prDiffs: prDiffQuery.data ?? [],
+        resultBranch,
+        resultDiffs: resultQuery.data ?? [],
+        resultError: resultQuery.isError ? String(resultQuery.error) : "",
+        resultLoading: resultQuery.isFetching && !resultQuery.data,
         prDiffError,
         prDiffLoading: prDiffQuery.isFetching && !prDiffQuery.data,
         workflows: workflowsQuery.data ?? [],

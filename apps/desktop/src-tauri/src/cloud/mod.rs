@@ -8,8 +8,10 @@
 //! per project and per service and off until then. Consent is changed by the
 //! owner's click alone: never expose `Consents::set` to agents (mcp.rs).
 
+pub mod claude;
 pub mod measure;
 pub mod runner;
+pub mod runs;
 
 use crate::accounts::AccountUsage;
 use crate::heavy;
@@ -73,7 +75,9 @@ pub struct Consents {
     pub auto: bool,
     pub reserve: u8,
     pub at_once: u8,
-    /// The folder of a project and the services that may get its code.
+    /// The folder of a project and the services that may get its code. Another name than in Desk 2.0.11: a yes
+    /// given there did not say yet that Desk will answer the questions of Claude Code, so it does not count.
+    #[serde(rename = "consents")]
     projects: BTreeMap<PathBuf, BTreeSet<Service>>,
 }
 
@@ -99,7 +103,7 @@ pub struct View {
     pub auto: bool,
     pub reserve: u8,
     pub at_once: u8,
-    /// Providers verified and registered for live cloud execution. Empty keeps cloud launch UI hidden.
+    /// Providers that work on this computer now. Empty keeps everything about the cloud hidden.
     pub available: BTreeSet<Service>,
     pub projects: Vec<BTreeSet<Service>>,
 }
@@ -131,19 +135,9 @@ impl Consents {
         (self.auto, self.reserve, self.at_once) = (auto, reserve.clamp(10, 50), at_once.clamp(1, 8));
     }
 
-    pub fn view(&self, projects: &[PathBuf]) -> View {
-        self.view_with_available(projects, BTreeSet::new())
-    }
-
-    pub fn view_with_available(&self, projects: &[PathBuf], available: BTreeSet<Service>) -> View {
+    pub fn view(&self, projects: &[PathBuf], available: BTreeSet<Service>) -> View {
         let of = |p: &PathBuf| key(p).and_then(|k| self.projects.get(&k)).cloned().unwrap_or_default();
-        View {
-            auto: self.auto,
-            reserve: self.reserve,
-            at_once: self.at_once,
-            available,
-            projects: projects.iter().map(of).collect(),
-        }
+        View { auto: self.auto, reserve: self.reserve, at_once: self.at_once, available, projects: projects.iter().map(of).collect() }
     }
 
     pub fn save(&self, file: &Path) -> Result<(), String> {
@@ -158,7 +152,7 @@ impl Consents {
 
     /// The owner's click. An empty list takes the consent back.
     pub fn set(&mut self, project: &Path, services: BTreeSet<Service>) -> Result<(), String> {
-        let k = key(project).ok_or("Nie ma folderu tego projektu.")?;
+        let k = key(project).ok_or_else(|| tr!("Nie ma folderu tego projektu", "The folder of this project does not exist"))?;
         if services.is_empty() {
             self.projects.remove(&k);
         } else {
@@ -349,491 +343,93 @@ pub fn assess(
             resets_at: w.resets_at,
         })
         .collect();
-    let budgets: Vec<Budget> = estimates
-        .iter()
-        .map(|e| Budget { used: e.used, here: e.here, cloud: e.cloud })
-        .collect();
+    let budgets = estimates.iter().map(|e| Budget { used: e.used, here: e.here, cloud: e.cloud }).collect();
 
-    if !available {
-        return match wish {
-            Wish::Here => Assessment {
-                project,
-                service,
-                wish,
-                busy,
-                allowed,
-                available,
-                place: Some(if busy { Place::Queue } else { Place::Here }),
-                why: Why::Chosen,
-                refused: false,
-                budgets: estimates,
-            },
-            Wish::Cloud => Assessment {
-                project,
-                service,
-                wish,
-                busy,
-                allowed,
-                available,
-                place: None,
-                why: Why::Unavailable,
-                refused: true,
-                budgets: estimates,
-            },
-            Wish::Auto => Assessment {
-                project,
-                service,
-                wish,
-                busy,
-                allowed,
-                available,
-                place: Some(if busy { Place::Queue } else { Place::Here }),
-                why: Why::Unavailable,
-                refused: false,
-                budgets: estimates,
-            },
-        };
-    }
-
-    let task = Task { service, busy, needs_computer, budgets, in_cloud };
-    match decide(wish, &project, &task, rules) {
-        Ok(d) => Assessment {
-            project,
-            service,
-            wish,
-            busy,
-            allowed,
-            available,
-            place: Some(d.place),
-            why: d.why,
-            refused: false,
-            budgets: estimates,
-        },
-        Err(why) => Assessment {
-            project,
-            service,
-            wish,
-            busy,
-            allowed,
-            available,
-            place: None,
-            why,
-            refused: true,
-            budgets: estimates,
-        },
-    }
+    let verdict = if available {
+        decide(wish, &project, &Task { service, busy, needs_computer, budgets, in_cloud }, rules)
+    } else {
+        let here = |why| Decision { place: if busy { Place::Queue } else { Place::Here }, why };
+        match wish {
+            Wish::Here => Ok(here(Why::Chosen)),
+            Wish::Auto => Ok(here(Why::Unavailable)),
+            Wish::Cloud => Err(Why::Unavailable),
+        }
+    };
+    let (place, why) = match verdict {
+        Ok(d) => (Some(d.place), d.why),
+        Err(why) => (None, why),
+    };
+    Assessment { project, service, wish, busy, allowed, available, place, why, refused: place.is_none(), budgets: estimates }
 }
 
-/// Application state for cloud consents, cost measurement, providers, and active runs.
+/// Application state for cloud consents, cost measurement, providers, and runs. What happens to a run is in `runs`.
 pub struct Runtime {
     pub consents: Mutex<Consents>,
     pub meter: Mutex<measure::Meter>,
     pub store: Mutex<runner::Store>,
     providers: RwLock<BTreeMap<Service, Arc<dyn runner::Provider>>>,
+    /// The providers that said they would work now.
+    ready: RwLock<BTreeSet<Service>>,
     support: PathBuf,
 }
 
 impl Runtime {
-    /// Production starts with zero registered cloud providers until live tests pass.
+    /// Without providers: nothing can leave the computer until one is registered and says it is ready.
     pub fn load(support: PathBuf) -> Self {
         Self {
             consents: Mutex::new(Consents::load(&file(&support))),
             meter: Mutex::new(measure::Meter::load(&measure::file(&support))),
-            store: Mutex::new(runner::Store::default()),
-            providers: RwLock::new(BTreeMap::new()),
+            store: Mutex::new(runner::Store::load(support.join("cloud-runs.json"))),
+            providers: RwLock::default(),
+            ready: RwLock::default(),
             support,
         }
     }
 
-    /// Registers a provider implementation (stubs in tests, or verified live providers later).
     pub fn register_provider(&self, provider: Arc<dyn runner::Provider>) {
-        self.providers
-            .write()
-            .unwrap()
-            .insert(provider.service(), provider);
+        self.providers.write().unwrap().insert(provider.service(), provider);
     }
 
     pub fn available(&self) -> BTreeSet<Service> {
-        self.providers.read().unwrap().keys().copied().collect()
+        self.ready.read().unwrap().clone()
     }
 
     pub fn view(&self, projects: &[PathBuf]) -> View {
-        let available = self.available();
-        self.consents
-            .lock()
-            .unwrap()
-            .view_with_available(projects, available)
+        self.consents.lock().unwrap().view(projects, self.available())
     }
 
     pub fn runs(&self) -> Vec<runner::RunView> {
         self.store.lock().unwrap().views()
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub fn assess_for(
-        &self,
-        wish: Wish,
-        folder: &Path,
-        service: Service,
-        needs_computer: bool,
-        work: &heavy::View,
-        windows: &[Window],
-    ) -> Assessment {
+    pub fn assess_for(&self, wish: Wish, folder: &Path, service: Service, needs_computer: bool, work: &heavy::View, windows: &[Window]) -> Assessment {
         let available = self.available();
         let rules = self.consents.lock().unwrap().clone();
         let meter = self.meter.lock().unwrap().clone();
         let in_cloud = self.store.lock().unwrap().active_count();
-        assess(
-            wish,
-            folder,
-            service,
-            needs_computer,
-            work,
-            windows,
-            &meter,
-            in_cloud,
-            &rules,
-            &available,
-        )
-    }
-
-    /// Starts a cloud run only when `assess` resolves to `Place::Cloud` and a provider is registered.
-    #[allow(clippy::too_many_arguments)]
-    pub fn start_run(
-        &self,
-        wish: Wish,
-        folder: &Path,
-        service: Service,
-        needs_computer: bool,
-        work: &heavy::View,
-        windows: &[Window],
-        task: String,
-        model: Option<String>,
-        account: Option<String>,
-        branch_hint: Option<&str>,
-    ) -> Result<runner::RunView, String> {
-        let verdict = self.assess_for(wish, folder, service, needs_computer, work, windows);
-        if verdict.place != Some(Place::Cloud) {
-            return Err(refusal_message(verdict.why));
-        }
-        let provider = self
-            .providers
-            .read()
-            .unwrap()
-            .get(&service)
-            .cloned()
-            .ok_or_else(|| refusal_message(Why::Unavailable))?;
-
-        let base_branch = crate::git::branch(&verdict.project)
-            .ok_or("Ten projekt nie ma jeszcze zatwierdzonej gałęzi git.")?;
-        let target_branch = runner::cloud_branch_name(branch_hint.unwrap_or(&task));
-        let spec = runner::LaunchSpec {
-            project_root: verdict.project.clone(),
-            work_dir: folder.to_path_buf(),
-            base_branch,
-            target_branch,
-            service,
-            model,
-            account,
-            task,
-        };
-        let mut store = self.store.lock().unwrap();
-        let id = store.next_id();
-        let slug = format!("cloud:{id}");
-        let now = runner::unix_now();
-        let (handle, state, logs) = match provider.start(&spec) {
-            Ok(h) => (
-                Some(h),
-                runner::RunState::Running,
-                vec![format!("Desk: wysłano do chmury ({}).", service.agent_id())],
-            ),
-            Err(runner::ProviderError::LimitExhausted { resets_at, message }) => (
-                None,
-                runner::RunState::LimitExhausted {
-                    resets_at,
-                    message: message.clone(),
-                    waiting_resume: false,
-                },
-                vec![format!("Desk: brak limitu ({message}).")],
-            ),
-            Err(err) => {
-                let retryable = matches!(err, runner::ProviderError::Transient(_));
-                (
-                    None,
-                    runner::RunState::Failed {
-                        message: err.to_string(),
-                        used_percent: None,
-                        attempts: 1,
-                        can_retry: retryable,
-                    },
-                    vec![format!("Desk: błąd uruchamiania w chmurze ({err}).")],
-                )
-            }
-        };
-        let rec = runner::RunRecord {
-            id: id.clone(),
-            slug,
-            spec,
-            handle,
-            why: verdict.why,
-            started_at: now,
-            attempts: 1,
-            used_percent: None,
-            before_usage: windows.to_vec(),
-            state,
-            logs,
-        };
-        let view = rec.view(now);
-        store.insert(rec);
-        Ok(view)
-    }
-
-    /// Polls a running cloud task, importing its branch on completion or handling retries and limits.
-    pub fn poll_run(&self, id: &str, current_usage: &[Window]) -> Result<runner::RunView, String> {
-        let (service, handle, spec, before_usage, attempts) = {
-            let store = self.store.lock().unwrap();
-            let rec = store.get(id).ok_or("Nie ma takiego zadania w chmurze.")?;
-            if !rec.is_running() {
-                return Ok(rec.view(runner::unix_now()));
-            }
-            let Some(handle) = rec.handle.clone() else {
-                return Ok(rec.view(runner::unix_now()));
-            };
-            (rec.spec.service, handle, rec.spec.clone(), rec.before_usage.clone(), rec.attempts)
-        };
-        let provider = self
-            .providers
-            .read()
-            .unwrap()
-            .get(&service)
-            .cloned()
-            .ok_or_else(|| refusal_message(Why::Unavailable))?;
-
-        let update = provider.poll(&handle);
-        match update {
-            runner::ProviderUpdate::Running { used_percent, log_line } => {
-                let mut store = self.store.lock().unwrap();
-                let rec = store.get_mut(id).ok_or("Nie ma takiego zadania w chmurze.")?;
-                if used_percent.is_some() {
-                    rec.used_percent = used_percent;
-                }
-                if let Some(line) = log_line {
-                    rec.logs.push(line);
-                }
-                Ok(rec.view(runner::unix_now()))
-            }
-            runner::ProviderUpdate::Completed { artifact, summary, used_percent } => {
-                let stats = runner::receive_branch(
-                    &spec.project_root,
-                    &spec.base_branch,
-                    &spec.target_branch,
-                    &artifact,
-                )?;
-                let measured = {
-                    let mut meter = self.meter.lock().unwrap();
-                    let delta = meter.record_delta(service, true, &before_usage, current_usage);
-                    let _ = meter.save(&measure::file(&self.support));
-                    delta
-                };
-                let mut store = self.store.lock().unwrap();
-                let rec = store.get_mut(id).ok_or("Nie ma takiego zadania w chmurze.")?;
-                rec.used_percent = measured.or(used_percent).or(rec.used_percent);
-                rec.handle = None;
-                rec.logs.push(format!(
-                    "Desk: wynik pobrany jako gałąź {}. Maszyna w chmurze zamknięta.",
-                    stats.branch
-                ));
-                rec.state = runner::RunState::ReadyToMerge {
-                    branch: stats.branch,
-                    files: stats.files,
-                    insertions: stats.insertions,
-                    deletions: stats.deletions,
-                    summary,
-                };
-                Ok(rec.view(runner::unix_now()))
-            }
-            runner::ProviderUpdate::Failed { message, used_percent, retryable } => {
-                // Retry automatically at most once when the error is transient.
-                if retryable && attempts < runner::MAX_AUTO_ATTEMPTS {
-                    let next_attempt = attempts + 1;
-                    match provider.start(&spec) {
-                        Ok(next_handle) => {
-                            let mut store = self.store.lock().unwrap();
-                            let rec = store.get_mut(id).ok_or("Nie ma takiego zadania w chmurze.")?;
-                            rec.attempts = next_attempt;
-                            rec.handle = Some(next_handle);
-                            if used_percent.is_some() {
-                                rec.used_percent = used_percent;
-                            }
-                            rec.logs.push(format!(
-                                "Desk: błąd ({message}), ponawiam raz automatycznie (próba {next_attempt})."
-                            ));
-                            return Ok(rec.view(runner::unix_now()));
-                        }
-                        Err(err) => {
-                            let mut store = self.store.lock().unwrap();
-                            let rec = store.get_mut(id).ok_or("Nie ma takiego zadania w chmurze.")?;
-                            rec.attempts = next_attempt;
-                            rec.handle = None;
-                            rec.used_percent = used_percent.or(rec.used_percent);
-                            rec.logs.push(format!(
-                                "Desk: druga próba też się nie udała ({err}). Kończę, żeby nie zużywać limitu."
-                            ));
-                            rec.state = runner::RunState::Failed {
-                                message: err.to_string(),
-                                used_percent: rec.used_percent,
-                                attempts: next_attempt,
-                                can_retry: true,
-                            };
-                            return Ok(rec.view(runner::unix_now()));
-                        }
-                    }
-                }
-                let mut store = self.store.lock().unwrap();
-                let rec = store.get_mut(id).ok_or("Nie ma takiego zadania w chmurze.")?;
-                rec.handle = None;
-                rec.used_percent = used_percent.or(rec.used_percent);
-                rec.logs.push(if attempts >= runner::MAX_AUTO_ATTEMPTS {
-                    format!("Desk: druga próba też się nie udała ({message}). Kończę, żeby nie zużywać limitu.")
-                } else {
-                    format!("Desk: zadanie w chmurze się nie udało ({message}).")
-                });
-                rec.state = runner::RunState::Failed {
-                    message,
-                    used_percent: rec.used_percent,
-                    attempts,
-                    can_retry: true,
-                };
-                Ok(rec.view(runner::unix_now()))
-            }
-            runner::ProviderUpdate::LimitExhausted { resets_at, message } => {
-                let mut store = self.store.lock().unwrap();
-                let rec = store.get_mut(id).ok_or("Nie ma takiego zadania w chmurze.")?;
-                rec.handle = None;
-                rec.logs.push(format!("Desk: brak limitu ({message}). Zadanie stoi."));
-                rec.state = runner::RunState::LimitExhausted {
-                    resets_at,
-                    message,
-                    waiting_resume: false,
-                };
-                Ok(rec.view(runner::unix_now()))
-            }
-        }
-    }
-
-    /// Owner actions on a cloud run: merge, discard, retry, move to this Mac, wait for reset, or close.
-    pub fn act(
-        &self,
-        id: &str,
-        action: runner::Action,
-        current_usage: &[Window],
-    ) -> Result<runner::RunView, String> {
-        let (spec, handle, state) = {
-            let store = self.store.lock().unwrap();
-            let rec = store.get(id).ok_or("Nie ma takiego zadania w chmurze.")?;
-            (rec.spec.clone(), rec.handle.clone(), rec.state.clone())
-        };
-        let provider = self.providers.read().unwrap().get(&spec.service).cloned();
-
-        match action {
-            runner::Action::Merge => {
-                let branch = match &state {
-                    runner::RunState::ReadyToMerge { branch, .. } => branch.clone(),
-                    _ => return Err("Wynik nie czeka na scalenie.".into()),
-                };
-                runner::merge_branch(&spec.project_root, &branch, &spec.base_branch)?;
-                let mut store = self.store.lock().unwrap();
-                let rec = store.get_mut(id).ok_or("Nie ma takiego zadania w chmurze.")?;
-                rec.logs.push(format!("✓ Scalone do {}.", spec.base_branch));
-                rec.state = runner::RunState::Merged { branch };
-                Ok(rec.view(runner::unix_now()))
-            }
-            runner::Action::Discard => {
-                let branch = match &state {
-                    runner::RunState::ReadyToMerge { branch, .. } => branch.clone(),
-                    _ => return Err("Brak gałęzi wyniku do odrzucenia.".into()),
-                };
-                runner::discard_branch(&spec.project_root, &branch)?;
-                let mut store = self.store.lock().unwrap();
-                let rec = store.get_mut(id).ok_or("Nie ma takiego zadania w chmurze.")?;
-                rec.logs.push("Desk: wynik odrzucony. Gałąź główna bez zmian.".into());
-                rec.state = runner::RunState::Discarded { branch };
-                Ok(rec.view(runner::unix_now()))
-            }
-            runner::Action::Retry => {
-                let provider = provider.ok_or_else(|| refusal_message(Why::Unavailable))?;
-                let rules = self.consents.lock().unwrap().clone();
-                if !rules.allows(&spec.project_root, spec.service) {
-                    return Err(refusal_message(Why::NoConsent));
-                }
-                let next_handle = provider.start(&spec).map_err(|e| e.to_string())?;
-                let mut store = self.store.lock().unwrap();
-                let rec = store.get_mut(id).ok_or("Nie ma takiego zadania w chmurze.")?;
-                rec.attempts = rec.attempts.saturating_add(1);
-                rec.handle = Some(next_handle);
-                rec.before_usage = current_usage.to_vec();
-                rec.state = runner::RunState::Running;
-                rec.logs.push("Desk: ponawiam zadanie w chmurze.".into());
-                Ok(rec.view(runner::unix_now()))
-            }
-            runner::Action::MoveLocal => {
-                if let (Some(p), Some(h)) = (provider.as_ref(), handle.as_ref()) {
-                    let _ = p.cancel(h);
-                }
-                let mut store = self.store.lock().unwrap();
-                let rec = store.get_mut(id).ok_or("Nie ma takiego zadania w chmurze.")?;
-                rec.handle = None;
-                rec.state = runner::RunState::MovedLocal { branch: spec.base_branch.clone() };
-                rec.logs.push("Desk: sesja przeniesiona na tego Maca. Agent w chmurze zatrzymany.".into());
-                Ok(rec.view(runner::unix_now()))
-            }
-            runner::Action::WaitResume => {
-                let mut store = self.store.lock().unwrap();
-                let rec = store.get_mut(id).ok_or("Nie ma takiego zadania w chmurze.")?;
-                match &mut rec.state {
-                    runner::RunState::LimitExhausted { waiting_resume, .. } => {
-                        *waiting_resume = true;
-                        rec.logs.push("Desk: zadanie poczeka na odnowienie limitu.".into());
-                    }
-                    _ => return Err("Zadanie nie czeka na odnowienie limitu.".into()),
-                }
-                Ok(rec.view(runner::unix_now()))
-            }
-            runner::Action::Close => {
-                if let (Some(p), Some(h)) = (provider.as_ref(), handle.as_ref()) {
-                    let _ = p.cancel(h);
-                }
-                let mut store = self.store.lock().unwrap();
-                let rec = store.get_mut(id).ok_or("Nie ma takiego zadania w chmurze.")?;
-                rec.handle = None;
-                rec.state = runner::RunState::Cancelled;
-                rec.logs.push("Desk: zadanie zamknięte.".into());
-                Ok(rec.view(runner::unix_now()))
-            }
-        }
+        assess(wish, folder, service, needs_computer, work, windows, &meter, in_cloud, &rules, &available)
     }
 }
 
 pub fn refusal_message(why: Why) -> String {
     match why {
-        Why::NoConsent => "Ten projekt nie ma zgody na chmurę, więc kod nie wychodzi z tego Maca.".into(),
-        Why::NeedsComputer => "Tego zadania nie da się zrobić w chmurze — wymaga tego Maca.".into(),
-        Why::Unavailable => "Żaden dostawca w chmurze nie jest jeszcze gotowy.".into(),
-        Why::AutoOff => "Wysyłanie do chmury jest wyłączone w Opcjach.".into(),
-        Why::CloudFull => "Osiągnięto limit jednoczesnych zadań w chmurze.".into(),
-        Why::NotMeasured => "Nie zmierzono jeszcze zużycia limitu dla tego dostawcy.".into(),
-        Why::CostsMore => "Chmura zużywa wyraźnie więcej limitu niż ten Mac.".into(),
-        Why::LittleLeft => "Zostało za mało zapasu limitu konta.".into(),
-        Why::Free => "Mac ma wolne miejsce, więc chmura nie jest potrzebna.".into(),
-        Why::Chosen | Why::Relief => "Zadanie może ruszyć w chmurze.".into(),
+        Why::NoConsent => tr!("Ten projekt nie ma zgody na chmurę, więc kod nie wychodzi z tego komputera", "This project has no consent for the cloud, so its code stays on this computer"),
+        Why::NeedsComputer => tr!("Tego zadania nie da się zrobić w chmurze, bo wymaga tego komputera", "This task cannot be done in the cloud: it needs this computer"),
+        Why::Unavailable => tr!("Chmura nie działa teraz na tym komputerze. Sprawdź, czy Claude Code jest zalogowany kontem claude.ai", "The cloud does not work on this computer now. Check that Claude Code is signed in with a claude.ai account"),
+        Why::AutoOff => tr!("Wysyłanie do chmury jest wyłączone w Opcjach", "Sending to the cloud is off in Options"),
+        Why::CloudFull => tr!("Osiągnięto limit jednoczesnych zadań w chmurze", "The most cloud tasks at once are running"),
+        Why::NotMeasured => tr!("Nie zmierzono jeszcze zużycia limitu dla tego dostawcy", "How much of the limit this provider uses is not measured yet"),
+        Why::CostsMore => tr!("Chmura zużywa wyraźnie więcej limitu niż ten komputer", "The cloud uses clearly more of the limit than this computer"),
+        Why::LittleLeft => tr!("Zostało za mało zapasu limitu konta", "Too little of the account's limit is left"),
+        Why::Free => tr!("Komputer ma wolne miejsce, więc chmura nie jest potrzebna", "This computer has room, so the cloud is not needed"),
+        Why::Chosen | Why::Relief => tr!("Zadanie może ruszyć w chmurze", "The task can start in the cloud"),
     }
+    .into()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use runner::stub::StubProvider;
-    use runner::{Action, BranchArtifact, ProviderError, ProviderUpdate, RunState};
 
     fn task() -> Task {
         Task {
@@ -856,7 +452,7 @@ mod tests {
         (d.place, d.why)
     }
 
-    fn work_view(full: Vec<heavy::Kind>) -> heavy::View {
+    pub(super) fn work_view(full: Vec<heavy::Kind>) -> heavy::View {
         heavy::View {
             on: true,
             queue: true,
@@ -875,32 +471,19 @@ mod tests {
         }
     }
 
-    fn init_repo(dir: &Path) {
-        let run = |args: &[&str]| {
-            let out = std::process::Command::new("git")
-                .arg("-C")
-                .arg(dir)
-                .args(args)
-                .output()
-                .unwrap();
-            assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
-        };
-        run(&["init", "-q", "-b", "main"]);
-        std::fs::write(dir.join("cart.txt"), "discount = 2x\n").unwrap();
-        run(&["add", "."]);
-        run(&["-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-qm", "init"]);
+    pub(super) fn run_git(dir: &Path, args: &[&str]) -> String {
+        let who = ["-c", "user.name=test", "-c", "user.email=test@example.com"];
+        let out = std::process::Command::new("git").arg("-C").arg(dir).args(who).args(args).output().unwrap();
+        assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
     }
 
-    fn sample_patch() -> String {
-        concat!(
-            "diff --git a/cart.txt b/cart.txt\n",
-            "--- a/cart.txt\n",
-            "+++ b/cart.txt\n",
-            "@@ -1 +1 @@\n",
-            "-discount = 2x\n",
-            "+discount = 1x\n",
-        )
-        .into()
+    pub(super) fn init_repo(dir: &Path) {
+        std::fs::create_dir_all(dir).unwrap();
+        run_git(dir, &["init", "-q", "-b", "main"]);
+        std::fs::write(dir.join("cart.txt"), "discount = 2x\n").unwrap();
+        run_git(dir, &["add", "."]);
+        run_git(dir, &["commit", "-qm", "init"]);
     }
 
     #[test]
@@ -968,304 +551,52 @@ mod tests {
         assert!(change(&kept, &dir.path().join("plain/cloud.json"), yes).is_err());
         assert!(!kept.lock().unwrap().allows(dir.path(), Service::Codex));
         change(&kept, &file(dir.path()), yes).unwrap();
-        let view = kept.lock().unwrap().view(&[dir.path().join("gone"), dir.path().to_path_buf()]);
+        let view = kept.lock().unwrap().view(&[dir.path().join("gone"), dir.path().to_path_buf()], BTreeSet::new());
         assert_eq!(view.projects, [BTreeSet::new(), BTreeSet::from([Service::Codex])]);
         assert_eq!(Consents::load(&file(dir.path())), *kept.lock().unwrap());
     }
 
     #[test]
-    fn a_missing_or_broken_file_allows_nothing() {
+    fn a_missing_broken_or_older_file_allows_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("cloud.json");
         assert_eq!(Consents::load(&file), Consents::default());
         std::fs::write(&file, "{ broken").unwrap();
         assert_eq!(Consents::load(&file), Consents::default());
-        std::fs::write(&file, r#"{"reserve":0,"atOnce":99}"#).unwrap();
+        // The rules stay, but a yes from 2.0.11 was for less than what happens now.
+        let old = serde_json::json!({"reserve": 0, "atOnce": 99, "projects": {dir.path().to_str().unwrap(): ["claude"]}});
+        std::fs::write(&file, old.to_string()).unwrap();
         let c = Consents::load(&file);
         assert_eq!((c.reserve, c.at_once), (10, 8));
+        assert!(!c.allows(dir.path(), Service::Claude));
     }
 
     #[test]
     fn assess_resolves_worktree_to_main_project_and_uses_heavy_view_and_meter() {
         let tmp = tempfile::tempdir().unwrap();
-        let main = tmp.path().join("shop");
-        let wt = tmp.path().join("shop-wt");
-        std::fs::create_dir_all(&main).unwrap();
+        let (main, wt) = (tmp.path().join("shop"), tmp.path().join("shop-wt"));
         init_repo(&main);
-        let status = std::process::Command::new("git")
-            .arg("-C")
-            .arg(&main)
-            .args(["worktree", "add", "-b", "feat/cart", wt.to_str().unwrap()])
-            .output()
-            .unwrap();
-        assert!(status.status.success());
+        run_git(&main, &["worktree", "add", "-q", "-b", "feat/cart", wt.to_str().unwrap()]);
 
         let rules = allowed(&main);
         let mut meter = measure::Meter::default();
         meter.record_sample(Service::Claude, "5h", false, 10.0);
         meter.record_sample(Service::Claude, "5h", true, 11.0);
-        let windows = vec![Window { label: "5h".into(), used_percent: 42.0, resets_at: 5000, group: None }];
-        let avail = BTreeSet::from([Service::Claude]);
+        let windows = [Window { label: "5h".into(), used_percent: 42.0, resets_at: 5000, group: None }];
+        let ready = BTreeSet::from([Service::Claude]);
+        let of = |wish, full, ready: &BTreeSet<Service>| assess(wish, &wt, Service::Claude, false, &work_view(full), &windows, &meter, 0, &rules, ready);
 
         // Worktree gets main project's consent; busy comes from heavy::View.full.
-        let busy_eval = assess(
-            Wish::Auto,
-            &wt,
-            Service::Claude,
-            false,
-            &work_view(vec![heavy::Kind::Test]),
-            &windows,
-            &meter,
-            0,
-            &rules,
-            &avail,
-        );
-        assert_eq!(busy_eval.project, main.canonicalize().unwrap());
-        assert_eq!(busy_eval.place, Some(Place::Cloud));
-        assert_eq!(busy_eval.why, Why::Relief);
+        let busy = of(Wish::Auto, vec![heavy::Kind::Test], &ready);
+        assert_eq!(busy.project, main.canonicalize().unwrap());
+        assert_eq!((busy.place, busy.why), (Some(Place::Cloud), Why::Relief));
+        let calm = of(Wish::Auto, vec![], &ready);
+        assert_eq!((calm.place, calm.why), (Some(Place::Here), Why::Free));
 
-        let calm_eval = assess(
-            Wish::Auto,
-            &wt,
-            Service::Claude,
-            false,
-            &work_view(vec![]),
-            &windows,
-            &meter,
-            0,
-            &rules,
-            &avail,
-        );
-        assert_eq!(calm_eval.place, Some(Place::Here));
-        assert_eq!(calm_eval.why, Why::Free);
-
-        // Without any registered provider, cloud launch stays disabled/refused safely.
-        let unavail = assess(
-            Wish::Cloud,
-            &wt,
-            Service::Claude,
-            false,
-            &work_view(vec![heavy::Kind::Test]),
-            &windows,
-            &meter,
-            0,
-            &rules,
-            &BTreeSet::new(),
-        );
-        assert!(unavail.refused);
-        assert_eq!(unavail.why, Why::Unavailable);
-    }
-
-    #[test]
-    fn stub_provider_full_lifecycle_branch_merge_and_discard() {
-        let tmp = tempfile::tempdir().unwrap();
-        let repo = tmp.path().join("shop");
-        let support = tmp.path().join("support");
-        std::fs::create_dir_all(&repo).unwrap();
-        std::fs::create_dir_all(&support).unwrap();
-        init_repo(&repo);
-
-        let rt = Runtime::load(support.clone());
-        assert!(rt.available().is_empty());
-
-        let stub = Arc::new(StubProvider::new(Service::Claude));
-        rt.register_provider(stub.clone());
-        change(&rt.consents, &file(&support), |c| {
-            c.set(&repo, BTreeSet::from([Service::Claude]))
-        })
-        .unwrap();
-
-        let before = vec![Window { label: "5h".into(), used_percent: 30.0, resets_at: 8000, group: None }];
-        let after = vec![Window { label: "5h".into(), used_percent: 41.0, resets_at: 8000, group: None }];
-        let busy = work_view(vec![heavy::Kind::Test]);
-
-        // Unmeasured cost keeps Auto local, but explicit Wish::Cloud works with consent.
-        let started = rt
-            .start_run(
-                Wish::Cloud,
-                &repo,
-                Service::Claude,
-                false,
-                &busy,
-                &before,
-                "Testy koszyka".into(),
-                Some("sonnet".into()),
-                None,
-                Some("testy-koszyka"),
-            )
-            .unwrap();
-        assert_eq!(started.state, RunState::Running);
-        assert_eq!(started.target_branch, "chmura/testy-koszyka");
-        assert_eq!(rt.store.lock().unwrap().active_count(), 1);
-
-        stub.push_update(ProviderUpdate::Completed {
-            artifact: BranchArtifact::Patch {
-                diff: sample_patch(),
-                commit_message: "fix cart discount".into(),
-            },
-            summary: "Rabat liczył się dwa razy. 63 testy przechodzą.".into(),
-            used_percent: Some(11.0),
-        });
-        let ready = rt.poll_run(&started.id, &after).unwrap();
-        assert_eq!(
-            ready.state,
-            RunState::ReadyToMerge {
-                branch: "chmura/testy-koszyka".into(),
-                files: 1,
-                insertions: 1,
-                deletions: 1,
-                summary: "Rabat liczył się dwa razy. 63 testy przechodzą.".into(),
-            }
-        );
-        // Main branch is still untouched until owner merges!
-        assert_eq!(std::fs::read_to_string(repo.join("cart.txt")).unwrap(), "discount = 2x\n");
-        // Usage cost delta was measured and saved for future `decide` calls.
-        assert_eq!(rt.meter.lock().unwrap().estimate(Service::Claude, "5h", true), Some(11.0));
-
-        // Merge into main.
-        let merged = rt.act(&started.id, Action::Merge, &after).unwrap();
-        assert_eq!(merged.state, RunState::Merged { branch: "chmura/testy-koszyka".into() });
-        assert_eq!(std::fs::read_to_string(repo.join("cart.txt")).unwrap(), "discount = 1x\n");
-
-        // Second run: discard keeps main clean and deletes temporary cloud branch.
-        let second = rt
-            .start_run(
-                Wish::Cloud,
-                &repo,
-                Service::Claude,
-                false,
-                &busy,
-                &after,
-                "Druga próba".into(),
-                None,
-                None,
-                Some("druga-proba"),
-            )
-            .unwrap();
-        stub.push_update(ProviderUpdate::Completed {
-            artifact: BranchArtifact::Patch { diff: String::new(), commit_message: "noop".into() },
-            summary: "Nic nie zmieniono.".into(),
-            used_percent: Some(1.0),
-        });
-        rt.poll_run(&second.id, &after).unwrap();
-        let discarded = rt.act(&second.id, Action::Discard, &after).unwrap();
-        assert_eq!(discarded.state, RunState::Discarded { branch: "chmura/druga-proba".into() });
-        assert!(!crate::git::branches(&repo).unwrap().contains(&"chmura/druga-proba".to_string()));
-    }
-
-    #[test]
-    fn stub_provider_retries_at_most_once_and_handles_limit_and_move_local() {
-        let tmp = tempfile::tempdir().unwrap();
-        let repo = tmp.path().join("shop");
-        let support = tmp.path().join("support");
-        std::fs::create_dir_all(&repo).unwrap();
-        std::fs::create_dir_all(&support).unwrap();
-        init_repo(&repo);
-
-        let rt = Runtime::load(support.clone());
-        let stub = Arc::new(StubProvider::new(Service::Claude));
-        rt.register_provider(stub.clone());
-        change(&rt.consents, &file(&support), |c| {
-            c.set(&repo, BTreeSet::from([Service::Claude]))
-        })
-        .unwrap();
-
-        let busy = work_view(vec![heavy::Kind::Build]);
-        let run = rt
-            .start_run(Wish::Cloud, &repo, Service::Claude, false, &busy, &[], "Testy".into(), None, None, None)
-            .unwrap();
-
-        // First transient failure → automatic single retry.
-        stub.push_update(ProviderUpdate::Failed {
-            message: "brak odpowiedzi serwera".into(),
-            used_percent: Some(2.0),
-            retryable: true,
-        });
-        let retried = rt.poll_run(&run.id, &[]).unwrap();
-        assert_eq!(retried.state, RunState::Running);
-        assert_eq!(retried.attempts, 2);
-
-        // Second failure → stops cleanly into Failed without a 3rd attempt.
-        stub.push_update(ProviderUpdate::Failed {
-            message: "brak odpowiedzi serwera".into(),
-            used_percent: Some(2.0),
-            retryable: true,
-        });
-        let failed = rt.poll_run(&run.id, &[]).unwrap();
-        assert!(matches!(failed.state, RunState::Failed { attempts: 2, can_retry: true, .. }));
-        assert_eq!(stub.started_specs.lock().unwrap().len(), 2);
-
-        // Limit exhausted → stops without retrying, supports WaitResume.
-        let run2 = rt
-            .start_run(Wish::Cloud, &repo, Service::Claude, false, &busy, &[], "Przegląd".into(), None, None, None)
-            .unwrap();
-        stub.push_update(ProviderUpdate::LimitExhausted {
-            resets_at: Some(1_900_000_000),
-            message: "limit 5h wyczerpany".into(),
-        });
-        let limited = rt.poll_run(&run2.id, &[]).unwrap();
-        assert_eq!(
-            limited.state,
-            RunState::LimitExhausted {
-                resets_at: Some(1_900_000_000),
-                message: "limit 5h wyczerpany".into(),
-                waiting_resume: false,
-            }
-        );
-        let waiting = rt.act(&run2.id, Action::WaitResume, &[]).unwrap();
-        assert_eq!(
-            waiting.state,
-            RunState::LimitExhausted {
-                resets_at: Some(1_900_000_000),
-                message: "limit 5h wyczerpany".into(),
-                waiting_resume: true,
-            }
-        );
-
-        // MoveLocal cancels remote handle.
-        let run3 = rt
-            .start_run(Wish::Cloud, &repo, Service::Claude, false, &busy, &[], "Kasa".into(), None, None, None)
-            .unwrap();
-        let moved = rt.act(&run3.id, Action::MoveLocal, &[]).unwrap();
-        assert_eq!(moved.state, RunState::MovedLocal { branch: "main".into() });
-        assert_eq!(stub.cancelled.lock().unwrap().len(), 1);
-    }
-
-    #[test]
-    fn start_error_variants_are_captured_cleanly() {
-        let tmp = tempfile::tempdir().unwrap();
-        let repo = tmp.path().join("shop");
-        let support = tmp.path().join("support");
-        std::fs::create_dir_all(&repo).unwrap();
-        std::fs::create_dir_all(&support).unwrap();
-        init_repo(&repo);
-
-        let rt = Runtime::load(support.clone());
-        let stub = Arc::new(StubProvider::new(Service::Codex));
-        stub.push_start(Err(ProviderError::LimitExhausted {
-            resets_at: Some(1_900_000_500),
-            message: "limit tygodnia wyczerpany".into(),
-        }));
-        rt.register_provider(stub);
-        change(&rt.consents, &file(&support), |c| {
-            c.set(&repo, BTreeSet::from([Service::Codex]))
-        })
-        .unwrap();
-
-        let run = rt
-            .start_run(
-                Wish::Cloud,
-                &repo,
-                Service::Codex,
-                false,
-                &work_view(vec![heavy::Kind::Test]),
-                &[],
-                "Przegląd płatności".into(),
-                None,
-                None,
-                None,
-            )
-            .unwrap();
-        assert!(matches!(run.state, RunState::LimitExhausted { resets_at: Some(1_900_000_500), .. }));
+        // Without a ready provider the cloud is refused, and nothing picks it.
+        let none = of(Wish::Cloud, vec![heavy::Kind::Test], &BTreeSet::new());
+        assert!(none.refused);
+        assert_eq!(none.why, Why::Unavailable);
+        assert_eq!(of(Wish::Auto, vec![heavy::Kind::Test], &BTreeSet::new()).place, Some(Place::Queue));
     }
 }

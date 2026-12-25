@@ -8,7 +8,7 @@ import { fmtKey, hasDeskModifier } from "@/lib/platform";
 import { readFolds, storeFolds, withFolds } from "@/lib/treeFolds";
 import { classifyFile, isNativePreviewKind, normalizePreviewUrl, parseDelimitedRows } from "../filesModel";
 import { answerFrameApproval, branchRows, foldedUnder, frameApproval, gridColumns, MAX_COLUMNS, nestSessions, orderedSessions, pickPreviewFile, resolveProjectRoleAccess, worktreeBranchInput, worktreePathPreview } from "../sessionsModel";
-import { cloudBanner, cloudNote, cloudTreeHint, isCloudAvailable, serviceForAgent } from "@/lib/cloud";
+import { cloudBanner, cloudNote, cloudTreeHint, isCloudActive, isCloudAvailable, serviceForAgent, withoutTask } from "@/lib/cloud";
 
 const IC_CLOUD = 'M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z';
 const IC_SHIELD = 'M12 2c3 2 5 3 8 3v6q0 7-8 11-8-4-8-11V5q3 0 8-3zM12 8v4m0 4h.01';
@@ -177,6 +177,7 @@ export class Component extends DCLogic {
       wtHost: 'local',
       wtSource: 'branch',
       wtQuery: '',
+      wtTask: '',
       wtAgent: 'claude',
       wtAdv: false,
       wtBase: '',
@@ -394,13 +395,29 @@ export class Component extends DCLogic {
     const proj = s.projects.find((p) => p.id === projId);
     if (!proj) return;
     this.setState({ branchMenuId: null, moreMenuId: null });
+    const cloud = s.sessions.filter((x) => x.projId === projId && x.cloud);
+    if (cloud.length && cloud.length === s.sessions.filter((x) => x.projId === projId).length) {
+      cloud.forEach((x) => this.closeSession(x));
+      return;
+    }
     this.props.actions.closeProject(proj.path, proj.name);
   }
 
   /** Close and terminate one session, whether from the shortcut or the tab's ×. */
   closeSession(sess) {
     this.setState({ branchMenuId: null, moreMenuId: null });
-    this.props.actions.closeSession(sess.slug);
+    const run = sess.cloud;
+    if (!run) {
+      this.props.actions.closeSession(sess.slug);
+      return;
+    }
+    if (isCloudActive(run)) {
+      // One click must not throw away what the agent is doing.
+      this.setState((prev) => ({ cloudWhyById: { ...prev.cloudWhyById, [run.id]: true } }));
+      this.notify(this.tr('Agent w chmurze jeszcze pracuje. Zatrzymaj go na pasku pod kafelkiem.'));
+      return;
+    }
+    void this.runCloudAction(run, 'close');
   }
 
   closeFocused() {
@@ -662,12 +679,14 @@ export class Component extends DCLogic {
       return;
     }
     const proj = this.state.projects.find((p) => p.id === projId) || this.state.projects[0];
-    if (!proj || !serviceForAgent(agent)) {
-      this.setState({ wtAssessment: null });
-      return;
-    }
     const wish = host === 'cloud' || host === 'here' ? host : 'auto';
     const seq = ++this.wtAssessSeq;
+    if (!proj || !serviceForAgent(agent)) {
+      const label = (WT_AGENTS.find((a) => a.id === agent) || {}).label || agent;
+      const none = { project: proj ? proj.path : '', service: label, wish, busy: false, allowed: false, available: false, place: null, why: 'unavailable', refused: true, budgets: [] };
+      this.setState({ wtAssessment: wish === 'cloud' ? none : null });
+      return;
+    }
     void this.props.actions.cloudDecide(proj.path, agent, wish, false)
       .then((res) => {
         if (this.alive && seq === this.wtAssessSeq) this.setState({ wtAssessment: res });
@@ -683,27 +702,32 @@ export class Component extends DCLogic {
       return;
     }
     if (actionId === 'review') {
-      this.goTo('przeglad', 'Przegląd diffu dostępny w zakładce Przegląd i git.');
+      this.props.actions.reviewCloud(run.id);
       return;
     }
     if (actionId === 'handoff') {
       const other = run.service === 'claude' ? 'codex' : 'claude';
       try {
-        await this.props.actions.open(run.projectRoot, other, 'here', run.task);
+        await this.props.actions.open(run.workDir, other, { place: 'here', task: run.task });
         this.notify(this.tr('Przekazano zadanie do {other}.', { other: other === 'codex' ? 'Codex' : 'Claude' }));
       } catch (e) {
         this.notify(String(e));
       }
       return;
     }
+    if (actionId === 'open') {
+      if (run.url) await this.props.actions.openCloudSession(run.url).catch((e) => this.notify(String(e)));
+      return;
+    }
     if (!this.props.actions?.cloudAct) return;
     try {
       await this.props.actions.cloudAct(run.id, actionId);
+      if (actionId === 'close' && run.state.kind === 'readyToMerge') this.notify(this.tr('Zadanie w chmurze zamknięte. Gałąź {branch} zostaje.', { branch: run.state.branch }));
       if (actionId === 'merge') this.notify(this.tr('Wynik scalony do {base}.', { base: run.baseBranch }));
       else if (actionId === 'discard') this.notify(this.tr('Wynik odrzucony. Gałąź główna bez zmian.'));
       else if (actionId === 'moveLocal') {
         this.setState((prev) => ({ cloudWhyById: { ...prev.cloudWhyById, [run.id]: false } }));
-        await this.props.actions.open(run.workDir, run.service === 'colab' ? 'claude' : run.service, 'here');
+        await this.props.actions.open(run.workDir, run.service === 'colab' ? 'claude' : run.service, { place: 'here', task: run.task });
         this.notify(this.tr('Sesja przeniesiona na tego Maca.'));
       } else if (actionId === 'retry') {
         this.notify(this.tr('Zadanie wysłane do chmury.'));
@@ -724,23 +748,30 @@ export class Component extends DCLogic {
       this.notify(this.tr('Tworzenie worktree na zdalnym hoście nie jest jeszcze obsługiwane.'));
       return;
     }
-    if (cloudOn && s.wtAssessment?.refused && wish === 'cloud') {
+    if (cloudOn && wish === 'cloud' && (!s.wtAssessment || s.wtAssessment.refused)) {
       return;
     }
+    const task = cloudOn && wish !== 'here' && s.wtAgent !== 'shell' ? s.wtTask.trim() : '';
+    if (wish === 'cloud' && !task) {
+      this.notify(this.tr('Napisz, co agent ma zrobić w chmurze.'));
+      return;
+    }
+    const goesCloud = cloudOn && (wish === 'cloud' || (wish === 'auto' && !!task && s.wtAssessment?.place === 'cloud'));
     const branchInput = worktreeBranchInput(s.wtQuery, s.wtSource);
-    if (!branchInput) {
+    // The branch of a cloud result can take its name from the task.
+    if (!branchInput && !goesCloud) {
       this.notify(this.tr('Podaj nazwę gałęzi dla nowego worktree.'));
       return;
     }
-    const goesCloud = cloudOn && (wish === 'cloud' || (wish === 'auto' && s.wtAssessment?.place === 'cloud'));
     const base = s.wtBase.trim() || undefined;
     this.setState({ wtBusy: true });
     try {
       if (goesCloud) {
-        await this.props.actions.open(proj.path, s.wtAgent === 'shell' ? 'claude' : s.wtAgent, wish, branchInput);
+        // The note said the cloud, so it is the cloud also when the computer has just calmed down.
+        const slug = await this.props.actions.open(proj.path, s.wtAgent, { place: 'cloud', task, branch: branchInput || undefined });
         if (!this.alive) return;
-        this.setState((prev) => ({ wtBusy: false, wtModal: prev.wtAnother, wtQuery: '' }));
-        this.notify(this.tr('Zadanie wysłane do chmury.'));
+        // Without a slug the person closed the question about the account.
+        this.setState((prev) => slug ? { wtBusy: false, wtModal: prev.wtAnother, wtQuery: '', wtTask: '' } : { wtBusy: false });
         return;
       }
       const created = await this.props.actions.createWorktree(proj.path, branchInput, base, s.wtAgent);
@@ -750,9 +781,9 @@ export class Component extends DCLogic {
         this.notify(this.tr('Czeka na dysk „{disk}”. Sesja na gałęzi {branch} otworzy się sama, gdy go podłączysz.', { disk: created.waiting, branch: created.branch }));
         return;
       }
-      await this.props.actions.open(created.path, s.wtAgent === 'shell' ? 'shell' : s.wtAgent, wish);
+      await this.props.actions.open(created.path, s.wtAgent, task ? { place: 'here', task } : undefined);
       if (!this.alive) return;
-      this.setState((prev) => ({ wtBusy: false, wtModal: prev.wtAnother, wtQuery: '' }));
+      this.setState((prev) => ({ wtBusy: false, wtModal: prev.wtAnother, wtQuery: '', wtTask: '' }));
       this.notify(this.tr('Utworzono worktree {branch} i uruchomiono sesję w {name}.', { branch: created.branch, name: proj.name }));
     } catch (e) {
       if (!this.alive) return;
@@ -1072,7 +1103,7 @@ export class Component extends DCLogic {
       terminal: !isChat && !sess.cloud,
       isCloud: !!sess.cloud,
       cloudLogs: sess.cloud ? (sess.cloud.logs || []).map((text) => ({
-        ink: text.startsWith('✓') ? 'good' : text.startsWith('✗') ? 'warn' : text.startsWith('Desk:') ? 'note' : '',
+        ink: text.startsWith('✓') ? 'good' : text.startsWith('✗') ? 'warn' : text.startsWith('Desk:') ? 'note' : text.startsWith('$ ') ? 'cmd' : '',
         text
       })) : [],
       asChat: () => this.setSessionView(sess.id, 'chat'),
@@ -1298,6 +1329,8 @@ export class Component extends DCLogic {
     const cloudRun = cloudSess ? cloudSess.cloud : null;
     const cloudWhyOpen = !!(cloudRun && s.cloudWhyById[cloudRun.id]);
     const bar = cloudRun ? cloudBanner(cloudRun, cloudWhyOpen, (t) => this.tr(t)) : null;
+    // A taken name got a number, so the real one is known with the result.
+    const cloudBranch = cloudRun ? cloudRun.state.branch || cloudRun.targetBranch : '';
     const barIcon = bar ? (bar.tone === 'ok' ? IC_BACK : bar.tone === 'zle' ? IC_ERR : bar.tone === 'info' ? IC_CLOUD : IC_CLOCK) : IC_CLOUD;
 
     return {
@@ -1322,10 +1355,10 @@ export class Component extends DCLogic {
         this.focusSession(first.id);
       },
       rename: () => this.setState({ renamingId: proj.id, rename: proj.name, moreMenuId: null }),
-      branch: cloudRun ? cloudRun.targetBranch : proj.branch,
-      hasBranch: !!(cloudRun ? cloudRun.targetBranch : proj.branch),
+      branch: cloudBranch || proj.branch,
+      hasBranch: !!(cloudBranch || proj.branch),
       // In Chat mode the interactive branch switcher lives in the bottom composer meta bar.
-      showHeadBranch: !!(cloudRun ? cloudRun.targetBranch : proj.branch) && !(panes.length === 1 && !!panes[0].chat),
+      showHeadBranch: !!(cloudBranch || proj.branch) && !(panes.length === 1 && !!panes[0].chat),
       isCloud: !!cloudRun,
       cloudWhyOpen,
       toggleCloudWhy: () => cloudRun && this.setState((prev) => ({ cloudWhyById: { ...prev.cloudWhyById, [cloudRun.id]: !prev.cloudWhyById[cloudRun.id] } })),
@@ -1802,7 +1835,10 @@ export class Component extends DCLogic {
           { id: 'cloud', label: this.tr('Chmura'), hostId: 'local' },
         ]
       : WT_HOST_OPTS;
-    const wtCloudNote = cloudOn && s.wtAssessment ? cloudNote(s.wtAssessment, wtSelProj ? wtSelProj.name : '', (t) => this.tr(t)) : null;
+    const wtHasTask = !!s.wtTask.trim();
+    const wtVerdict = cloudOn && s.wtAssessment ? (wtHasTask ? s.wtAssessment : withoutTask(s.wtAssessment)) : null;
+    const wtCloudNote = wtVerdict ? cloudNote(wtVerdict, wtSelProj ? wtSelProj.name : '', (t) => this.tr(t), wtSelProj ? wtSelProj.branch : '') : null;
+    const wtToCloud = cloudOn && (s.wtHost === 'cloud' || (wtVerdict ? wtVerdict.place === 'cloud' : false));
     const wtCloudIcon = wtCloudNote ? (wtCloudNote.icon === 'cloud' ? IC_CLOUD : wtCloudNote.icon === 'shield' ? IC_SHIELD : IC_LAPTOP) : IC_LAPTOP;
 
     return {
@@ -2099,7 +2135,14 @@ export class Component extends DCLogic {
         if (this.props.actions?.openCloudConsent) this.props.actions.openCloudConsent();
         else this.goTo('opcje');
       },
-      wtSubmitDisabled: !!(s.wtBusy || (wtCloudNote && wtCloudNote.blocked)),
+      wtSubmitDisabled: !!(s.wtBusy || (wtCloudNote && wtCloudNote.blocked) || (cloudOn && s.wtHost === 'cloud' && (!wtVerdict || !wtHasTask))),
+      wtSubmitLabel: wtToCloud ? this.tr('Wyślij do chmury') : this.tr('Utwórz worktree'),
+      wtAsksTask: cloudOn && s.wtHost !== 'here' && s.wtAgent !== 'shell',
+      wtTask: s.wtTask,
+      wtTaskLabel: s.wtHost === 'cloud' ? this.tr('Zadanie dla agenta') : this.tr('Zadanie dla agenta (opcjonalnie)'),
+      typeWtTask: (e) => this.setState({ wtTask: e.target.value }),
+      // The cloud starts from the last commit of the project's branch and makes no worktree here.
+      wtHere: !wtToCloud,
       wtSources,
       wtQuery: s.wtQuery,
       wtPlaceholder: wtPhMap[s.wtSource] || wtPhMap.branch,

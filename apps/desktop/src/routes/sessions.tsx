@@ -64,7 +64,7 @@ import { useProgramStatuses } from "@/lib/programStatus";
 import { Component } from "./dc/sessions.logic";
 import { useQueued } from "@/components/workStatus";
 import { useCloudRuns, useCloudStatus } from "@/components/cloudStatus";
-import { CLOUD_RUNS_KEY, cloudApi, type CloudRunAction, type CloudWish } from "@/lib/cloud";
+import { CLOUD_RUNS_KEY, cloudApi, isCloudSlug, type CloudRunAction, type CloudWish } from "@/lib/cloud";
 import "@/components/cloud.css";
 import template from "./dc/sessions.tpl.html?raw";
 
@@ -400,21 +400,19 @@ export function SessionsView() {
     launch: (path: string, agent: string) => {
       void openUnifiedSession(path, agent).catch((e) => toast(String(e)));
     },
-    open: async (path: string, agent: string, place?: CloudWish, command?: string) => {
-      const slug = place !== undefined || command !== undefined
-        ? await openProjectSession(path, agent, { place, command })
-        : await openProjectSession(path, agent);
-      if (slug?.startsWith("cloud:")) await qc.invalidateQueries({ queryKey: CLOUD_RUNS_KEY });
-      return slug;
-    },
+    open: (path: string, agent: string, opts?: { place?: CloudWish; task?: string; branch?: string }) =>
+      opts ? openProjectSession(path, agent, opts) : openProjectSession(path, agent),
     cloudDecide: (path: string, agent: string, wish: CloudWish, needsComputer = false) =>
       cloudApi.decide(path, agent, wish, needsComputer),
     cloudAct: async (id: string, action: CloudRunAction) => {
       const updated = await cloudApi.act(id, action);
       await qc.invalidateQueries({ queryKey: CLOUD_RUNS_KEY });
+      if ((action === "close" || action === "moveLocal") && activeSlug === `cloud:${id}`) setActiveSlug(null);
       if (action === "merge" || action === "discard") await qc.invalidateQueries({ queryKey: ["branches"] });
       return updated;
     },
+    reviewCloud: (id: string) => void navigate({ to: SCREEN_ROUTE.przeglad, search: { cloud: id } as never }),
+    openCloudSession: (url: string) => api.openExternal(url),
     openCloudConsent: () => void navigate({ to: SCREEN_ROUTE.opcje, search: { tab: "smooth" } as never }),
     reopen: async (path: string) => {
       await openUnifiedSession(path);
@@ -610,7 +608,7 @@ export function SessionsView() {
     <FilePanelLayout sessionKey={activeSlug ?? ""} root={pathOf(activeSlug ?? "") ?? ""}
       tile={headless ? undefined : activeSlug ?? undefined} base={headless ? activeThread.meta.fileBase : undefined}
       conversation={activeThread?.chat.sessionId ?? sessions.find(s => s.slug === activeSlug)?.sessionId}
-      review={activeSlug ? { tile: activeSlug } : undefined}
+      review={activeSlug && !isCloudSlug(activeSlug) ? { tile: activeSlug } : undefined}
       turns={headless || activeThread?.meta.mirror ? activeThread?.chat.turns : undefined}>
     <>
       {fromChat && (

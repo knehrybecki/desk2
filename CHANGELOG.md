@@ -7,6 +7,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 - Phone: the Claude account of a conversation can be changed, and chosen for a new one. It is in the menu of a session, a conversation and a bot, beside the model, and in "New session". The list has the accounts of the computer with their limits, marks the one in use, and marks an account that is signed out or has used up its limit. A session starts again on the new account after a yes and its conversation stays; while the agent works or waits for an answer it is not restarted and the phone says why. A conversation without a session lets a running answer finish first. A change shows on the computer at once, and an open session on the phone follows a change made on the computer. Needs the new phone app and the new Desk; an older one of either works as before, without the choice.
+- Claude in the cloud: a new session can run on Anthropic's machines instead of this computer. Write the task, choose "Cloud" and Desk sends it there. The options are visible only when Claude Code on this computer can do it, and only for projects you gave consent for in Options → Smooth work → Cloud. An agent cannot give that consent.
+- Only the last commit leaves the computer, as one snapshot without history. Unsaved changes, files git ignores and files with secrets, such as `.env`, stay here, also when somebody committed them.
+- Claude Code asks two questions before it sends a project: whether you trust the folder and whether the repository may be uploaded. The consent window shows both in plain words, and Desk answers them only for a project with your consent. Any other question stops the start and is shown to you.
+- The result comes back by itself, without GitHub, as a new branch `chmura/…`. Desk does not touch your current branch or unsaved files and never merges on its own. "Show changes" opens the branch in Review and git before you merge or discard it.
+- The bar of a cloud session says whether it is starting, works, waits for your answer, has finished, ended without changes or failed, and why. A lost connection, a used up limit or a result that cannot be applied does not lose the work: Desk tries again or leads to the session in Claude.
+
+### Changed
+- Consents for the cloud given in 2.0.11 have to be given again, because the question now says exactly what is sent and what Desk answers for you.
 
 ### Fixed
 - Changing the account keeps the conversation and its context in more places: the "Profile" choice in a conversation of Rozmowy and of a bot no longer starts the agent with no memory of it, in a session it now opens the account switch instead of doing nothing, a session switched to another account no longer shows an empty chat, and switching back brings what was said on the other account.

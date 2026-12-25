@@ -76,9 +76,10 @@ const browserRoute = createRoute({
 const przegladRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: SCREEN_ROUTE.przeglad,
-  validateSearch: (search: Record<string, unknown>): { tile?: string; thread?: string } => ({
+  validateSearch: (search: Record<string, unknown>): { tile?: string; thread?: string; cloud?: string } => ({
     tile: typeof search.tile === "string" ? search.tile : undefined,
     thread: typeof search.thread === "string" ? search.thread : undefined,
+    cloud: typeof search.cloud === "string" ? search.cloud : undefined,
   }),
   component: () => <ReviewView {...przegladRoute.useSearch()} />,
 });

@@ -16,7 +16,9 @@ export type CloudWhy =
   | "littleLeft"
   | "cloudFull"
   | "unavailable"
-  | "relief";
+  | "relief"
+  /** Only in the window: see `withoutTask`. */
+  | "noTask";
 
 export interface CloudRules {
   /** Desk may pick the cloud by itself. */
@@ -55,16 +57,22 @@ export interface CloudAssessment {
 }
 
 export type CloudRunState =
+  /** The code is on its way. */
+  | { kind: "starting" }
   | { kind: "running" }
+  /** The agent asked something; only its page can answer it. */
+  | { kind: "waiting"; question: string }
+  /** The agent ended and changed nothing. */
+  | { kind: "empty"; summary: string }
   | { kind: "readyToMerge"; branch: string; files: number; insertions: number; deletions: number; summary: string }
   | { kind: "merged"; branch: string }
   | { kind: "discarded"; branch: string }
-  | { kind: "failed"; message: string; usedPercent: number | null; attempts: number; canRetry: boolean }
+  | { kind: "failed"; message: string; usedPercent: number | null; attempts: number; canRetry: boolean; canFetch: boolean }
   | { kind: "limitExhausted"; resetsAt: number | null; message: string; waitingResume: boolean }
   | { kind: "movedLocal"; branch: string }
   | { kind: "cancelled" };
 
-export type CloudRunAction = "merge" | "discard" | "retry" | "moveLocal" | "waitResume" | "close";
+export type CloudRunAction = "merge" | "discard" | "retry" | "fetch" | "moveLocal" | "waitResume" | "close";
 
 export interface CloudRun {
   id: string;
@@ -83,8 +91,23 @@ export interface CloudRun {
   attempts: number;
   usedPercent: number | null;
   state: CloudRunState;
+  /** The session on the page of the service. */
+  url: string | null;
+  /** Why the state may be old: no connection, signed out. */
+  trouble: string | null;
   logs: string[];
 }
+
+/** A session in the cloud is not among the sessions of this computer. */
+export const isCloudSlug = (slug: string | null | undefined): boolean => !!slug?.startsWith("cloud:");
+
+/** The selected session, or the first one when the selected has closed. One in the cloud stays: only its closing ends it. */
+export function stillActive(active: string | null, sessions: { slug: string }[]): string | null {
+  return isCloudSlug(active) || sessions.some((s) => s.slug === active) ? active : sessions[0]?.slug ?? null;
+}
+
+/** An agent works in the cloud or is about to. */
+export const isCloudActive = (run: CloudRun): boolean => ["starting", "running", "waiting"].includes(run.state.kind);
 
 export const CLOUD_KEY = ["cloud-status"];
 export const CLOUD_RUNS_KEY = ["cloud-runs"];
@@ -156,8 +179,13 @@ export interface CloudNoteView {
   cloudText: string;
 }
 
+/** Desk sends by itself only a session that has a task: in the cloud nobody is there to say what to do. */
+export function withoutTask(a: CloudAssessment): CloudAssessment {
+  return a.wish === "auto" && a.place === "cloud" ? { ...a, place: a.busy ? "queue" : "here", why: "noTask" } : a;
+}
+
 /** Explanation box in the New Worktree / New Session modal, matching the accepted mockup. */
-export function cloudNote(a: CloudAssessment, projectName: string, tr: Tr): CloudNoteView {
+export function cloudNote(a: CloudAssessment, projectName: string, tr: Tr, branch = ""): CloudNoteView {
   const { name: svc, company } = serviceInfo(a.service);
   const first = a.budgets[0];
   const pct = (v: number | null | undefined) => (v === null || v === undefined ? tr("brak pomiaru") : fill(tr("ok. {n}%"), { n: Math.round(v) }));
@@ -184,25 +212,26 @@ export function cloudNote(a: CloudAssessment, projectName: string, tr: Tr): Clou
     }
     return {
       tone: "stop", icon: "shield", blocked: true, canOpenConsent: false,
-      title: tr("Chmura jest teraz niedostępna"),
-      detail: tr("Żaden dostawca w chmurze nie jest jeszcze gotowy."),
+      title: fill(tr("{service} nie działa teraz w chmurze"), { service: svc }),
+      detail: tr("Wybierz innego agenta albo tego Maca."),
       estimateLabel: "", hereText, cloudText,
     };
   }
 
   if (a.place === "cloud") {
     const low = a.wish === "cloud" && a.budgets.some((b) => b.used >= 80);
+    const sent = branch ? ` ${fill(tr("Idzie ostatni commit gałęzi {branch}, bez niezatwierdzonych zmian."), { branch })}` : "";
     return {
       tone: low ? "warn" : "ok",
       icon: "cloud",
       blocked: false,
       canOpenConsent: false,
       title: a.wish === "cloud" ? tr("Twój wybór: chmura") : tr("Desk wybrał: chmura"),
-      detail: a.wish === "cloud"
+      detail: (a.wish === "cloud"
         ? (low && first
-            ? fill(tr("{service} ma mało limitu: zużyte {used}%. Zadanie może stanąć w połowie."), { service: svc, used: Math.round(first.used) })
+            ? fill(tr("{service} ma mało limitu: zużyte {used}%. Zadanie może stanąć w połowie."), { service: svc, used: Math.round(Math.max(...a.budgets.map((b) => b.used))) })
             : fill(tr("Kod trafi do {service} ({company}). Wynik wróci jako gałąź do scalenia."), { service: svc, company }))
-        : fill(tr("Mac jest zajęty, zadanie nadaje się do chmury, a {service} ma zapas limitu."), { service: svc }),
+        : fill(tr("Mac jest zajęty, zadanie nadaje się do chmury, a {service} ma zapas limitu."), { service: svc })) + sent,
       estimateLabel, hereText, cloudText,
     };
   }
@@ -221,8 +250,9 @@ export function cloudNote(a: CloudAssessment, projectName: string, tr: Tr): Clou
     costsMore: `${fill(tr("{service} w chmurze zużywa wyraźnie więcej limitu niż na Macu."), { service: svc })}${queueTail}`,
     littleLeft: `${fill(tr("{service} ma mało limitu: zużyte {used}%."), { service: svc, used: Math.round(first?.used ?? 0) })}${queueTail}`,
     cloudFull: `${tr("Osiągnięto limit jednoczesnych zadań w chmurze.")}${queueTail}`,
-    unavailable: `${tr("Żaden dostawca w chmurze nie jest jeszcze gotowy.")}${queueTail}`,
+    unavailable: `${fill(tr("{service} nie działa teraz w chmurze"), { service: svc })}.${queueTail}`,
     relief: tr("Kod nie wychodzi z Maca."),
+    noTask: `${tr("Do chmury Desk sam wysyła tylko sesje z zadaniem.")}${queueTail}`,
   };
 
   return {
@@ -238,12 +268,15 @@ export function cloudNote(a: CloudAssessment, projectName: string, tr: Tr): Clou
 
 export function cloudRunStatus(run: CloudRun): "working" | "finished" | "error" | "waiting" | "idle" {
   switch (run.state.kind) {
+    case "starting":
     case "running":
       return "working";
+    case "empty":
     case "readyToMerge":
       return "finished";
     case "failed":
       return "error";
+    case "waiting":
     case "limitExhausted":
       return "waiting";
     default:
@@ -253,6 +286,14 @@ export function cloudRunStatus(run: CloudRun): "working" | "finished" | "error" 
 
 export function cloudTreeHint(run: CloudRun, tr: Tr): string {
   switch (run.state.kind) {
+    case "starting":
+      return tr("Wysyłam kod do chmury");
+    case "running":
+      return run.trouble ? tr("Brak łączności z chmurą") : "";
+    case "waiting":
+      return tr("Agent pyta i czeka");
+    case "empty":
+      return tr("Skończył bez zmian");
     case "readyToMerge":
       return tr("Wynik czeka na scalenie");
     case "failed":
@@ -270,11 +311,54 @@ export interface CloudBannerView {
   tone: "ok" | "zle" | "info" | "czeka";
   title: string;
   detail: string;
-  actions: { id: CloudRunAction | "keep" | "review" | "handoff"; label: string; primary?: boolean }[];
+  actions: { id: CloudRunAction | "keep" | "review" | "handoff" | "open"; label: string; primary?: boolean }[];
 }
+
+const cut = (text: string, most = 300) => (text.length > most ? `${text.slice(0, most).trimEnd()}…` : text);
 
 export function cloudBanner(run: CloudRun, showWhy: boolean, tr: Tr): CloudBannerView | null {
   const { name: svc } = serviceInfo(run.service);
+  const open = (label: string, primary = false) => (run.url ? [{ id: "open" as const, label, primary }] : []);
+  const openSession = fill(tr("Otwórz w {service}"), { service: svc });
+  const stop = { id: "close" as const, label: tr("Zatrzymaj i zamknij") };
+  const here = tr("Przeniesienie zatrzyma agenta w chmurze i zacznie zadanie od nowa na Macu.");
+  if (run.state.kind === "waiting") {
+    return {
+      tone: "czeka",
+      title: fill(tr("{service} pyta i czeka na odpowiedź"), { service: svc }),
+      detail: `${cut(run.state.question)} ${fill(tr("Odpowiedzieć można tylko na stronie {service}."), { service: svc })}`,
+      actions: [...open(fill(tr("Odpowiedz w {service}"), { service: svc }), true), { id: "moveLocal", label: tr("Zrób na tym Macu") }, stop],
+    };
+  }
+  if (run.state.kind === "empty") {
+    return {
+      tone: "info",
+      title: tr("Agent skończył i nic nie zmienił"),
+      detail: cut(run.state.summary) || tr("Nie zostawił żadnego opisu."),
+      actions: [
+        { id: "close", label: tr("Zamknij zadanie"), primary: true },
+        ...open(openSession),
+        { id: "fetch", label: tr("Sprawdź ponownie") },
+      ],
+    };
+  }
+  if (run.state.kind === "running" && run.trouble && !showWhy) {
+    return {
+      tone: "czeka",
+      title: tr("Nie widać teraz, co robi agent w chmurze"),
+      detail: `${run.trouble}. ${tr("Agent pracuje dalej, a Desk sam próbuje połączyć się ponownie.")}`,
+      actions: [{ id: "fetch", label: tr("Sprawdź teraz"), primary: true }, ...open(openSession)],
+    };
+  }
+  if (run.state.kind === "starting") {
+    if (!showWhy) return null;
+    return {
+      tone: "info",
+      title: tr("Wysyłam kod do chmury"),
+      detail: tr("Desk przygotowuje kopię ostatniego commita i odpowiada na pytania Claude’a w ramach Twojej zgody."),
+      actions: [{ id: "keep", label: tr("Zostaw w chmurze"), primary: true }, stop],
+    };
+  }
   if (run.state.kind === "running") {
     if (!showWhy) return null;
     const spent = run.usedPercent !== null
@@ -286,10 +370,12 @@ export function cloudBanner(run: CloudRun, showWhy: boolean, tr: Tr): CloudBanne
     return {
       tone: "info",
       title: tr("Dlaczego w chmurze?"),
-      detail: `${reason} ${spent}${tr("Przeniesienie na tego Maca zatrzyma agenta w chmurze.")}`,
+      detail: `${reason} ${spent}${here}`,
       actions: [
         { id: "keep", label: tr("Zostaw w chmurze"), primary: true },
         { id: "moveLocal", label: tr("Przenieś na tego Maca") },
+        ...open(openSession),
+        stop,
       ],
     };
   }
@@ -306,6 +392,9 @@ export function cloudBanner(run: CloudRun, showWhy: boolean, tr: Tr): CloudBanne
         { id: "merge", label: fill(tr("Scal do {base}"), { base: run.baseBranch }), primary: true },
         { id: "review", label: tr("Pokaż zmiany") },
         { id: "discard", label: tr("Odrzuć") },
+        ...open(openSession),
+        // Worth it after the person went on with the agent on its page.
+        ...(run.url ? [{ id: "fetch" as const, label: tr("Pobierz ponownie") }] : []),
       ],
     };
   }
@@ -313,13 +402,17 @@ export function cloudBanner(run: CloudRun, showWhy: boolean, tr: Tr): CloudBanne
     const spent = run.state.usedPercent !== null
       ? ` ${fill(tr("Zużyło to ok. {n}% limitu, kolejna próba doliczy podobnie."), { n: Math.round(run.state.usedPercent) })}`
       : "";
+    const { canRetry, canFetch } = run.state;
+    const kept = canFetch && run.url ? ` ${fill(tr("Praca agenta jest nadal w jego sesji na stronie {service}."), { service: svc })}` : "";
     return {
       tone: "zle",
       title: tr("Zadanie w chmurze się nie udało"),
-      detail: `${run.state.message}.${spent}`,
+      detail: `${run.state.message}.${spent}${kept}`,
       actions: [
-        ...(run.state.canRetry ? [{ id: "retry" as const, label: tr("Spróbuj ponownie"), primary: true }] : []),
-        { id: "moveLocal", label: tr("Zrób na tym Macu"), primary: !run.state.canRetry },
+        ...(canRetry ? [{ id: "retry" as const, label: tr("Spróbuj ponownie"), primary: true }] : []),
+        ...(canFetch ? [{ id: "fetch" as const, label: tr("Pobierz ponownie"), primary: !canRetry }] : []),
+        ...open(openSession),
+        { id: "moveLocal", label: tr("Zrób na tym Macu"), primary: !canRetry && !canFetch },
         { id: "close", label: tr("Zamknij zadanie") },
       ],
     };
@@ -330,8 +423,9 @@ export function cloudBanner(run: CloudRun, showWhy: boolean, tr: Tr): CloudBanne
     return {
       tone: "czeka",
       title: fill(tr("{service} nie ma już limitu"), { service: svc }),
-      detail: (clock ? `${fill(tr("Odnowi się o {time}."), { time: clock })} ` : "")
-        + tr("Mac i chmura mają wspólny limit, więc przeniesienie na Maca nie pomoże."),
+      detail: (clock ? `${fill(tr("Odnowi się o {time}."), { time: clock })} ` : `${run.state.message}. `)
+        + tr("Mac i chmura mają wspólny limit, więc przeniesienie na Maca nie pomoże.")
+        + (run.trouble ? ` ${run.trouble}.` : ""),
       actions: [
         { id: "waitResume", label: run.state.waitingResume ? tr("Czeka na wznowienie") : tr("Poczekaj i wznów"), primary: true },
         { id: "handoff", label: fill(tr("Przekaż {other}"), { other }) },

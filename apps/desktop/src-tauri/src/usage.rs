@@ -15,7 +15,7 @@ pub mod history;
 
 pub use claude::Answer;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -88,7 +88,7 @@ pub fn git_bash_exe() -> Option<PathBuf> {
         .or_else(|| crate::agents::which("bash"))
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Window {
     /// "5h" or "7d".

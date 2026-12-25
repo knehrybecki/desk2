@@ -893,7 +893,13 @@ pub(crate) fn task_text(task: &str) -> String {
 
 /// How each agent takes its first message in a terminal and stays open afterwards.
 pub(crate) fn task_args(agent: &str, task: &str) -> Result<Vec<String>, String> {
-    let text = task_text(task);
+    prompt_args(agent, task_text(task))
+}
+
+/// The same for the person's own words.
+pub(crate) fn prompt_args(agent: &str, text: String) -> Result<Vec<String>, String> {
+    // It must not be taken for an option.
+    let text = if text.starts_with('-') { format!(" {text}") } else { text };
     Ok(match agent {
         "claude" | "codex" | "mistral-vibe" => vec![text],
         "gemini" | "antigravity" => vec!["-i".into(), text],

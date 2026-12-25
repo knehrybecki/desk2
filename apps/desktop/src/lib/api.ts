@@ -1148,6 +1148,8 @@ export const api = {
     view: TileView = launchView(agent),
     model?:string, effort?:string,
     place?: "auto" | "here" | "cloud",
+    /** The first message of the agent, and the name of the branch a cloud result comes back as. */
+    task?: string, branch?: string,
   ): Promise<string> => {
     if (!isTauriRuntime()) return `${agent}-${instance}`;
     return invoke<string>("open_session", {
@@ -1160,6 +1162,8 @@ export const api = {
       account: account ?? null,
       view, model:model??null,effort:effort??null,
       place: place ?? null,
+      task: task ?? null,
+      branch: branch ?? null,
     });
   },
   setTileView: async (slug: string, view: TileView): Promise<void> => {
@@ -2218,6 +2222,9 @@ export const api = {
     const list = staged ? FALLBACK_DIFFS_STAGED : FALLBACK_DIFFS_UNSTAGED;
     return file ? list.filter((d) => d.path === file) : list;
   },
+  /** What a branch made in the cloud changes, read without switching to it. */
+  reviewBranchDiff: async (path: string, branch: string): Promise<DiffFile[]> =>
+    isTauriRuntime() ? invoke<DiffFile[]>("review_diff", { path, staged: false, file: null, branch }) : FALLBACK_DIFFS_UNSTAGED,
   reviewStagePath: async (path: string, file: string): Promise<void> => {
     if (isTauriRuntime()) {
       await invoke("review_stage_path", { path, file });
