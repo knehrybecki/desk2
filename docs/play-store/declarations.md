@@ -6,16 +6,16 @@ Stan: wersja 2.0.10, zasady Google sprawdzone 24.12.2026. Nazwy pól w formularz
 
 ### Usługa w tle: FOREGROUND_SERVICE_REMOTE_MESSAGING
 
-- **Po co:** trzyma połączenie ze sparowanym komputerem i pokazuje powiadomienia od agentów. Bez niej Android zatrzyma aplikację w tle i prośba o zgodę nie dojdzie.
+- **Po co:** odbiera ze sparowanego komputera powiadomienia od agentów i je pokazuje. Bez niej Android zatrzyma aplikację w tle i prośba o zgodę nie dojdzie.
 - **Formularz:** tak, razem z linkiem do filmu.
-- **Ryzyko odrzucenia: duże.** Google opisuje ten typ jako przekazywanie wiadomości tekstowych między urządzeniami. Desk robi to częściowo, ale usługa służy głównie powiadomieniom. Działa bez przerwy i startuje z telefonem.
+- **Ryzyko odrzucenia: duże.** Google opisuje ten typ jako przekazywanie wiadomości tekstowych między urządzeniami. Desk robi to częściowo, ale usługa służy głównie powiadomieniom. Startuje z telefonem i działa przez cały czas, choć gdy na komputerze nic się nie dzieje, łączy się tylko co 10 minut.
 - **Co już zmniejsza ryzyko (od następnego pliku, w 364 tego nie ma):** stałe powiadomienie ma „Zatrzymaj”, a przy wyłączonych powiadomieniach usługa nie działa wcale. Pewniejsza droga to powiadomienia przez Firebase, ale wymaga serwera.
 
 Wybierz przypadek użycia: **Relay text communication to another device**. Odpowiedzi do wklejenia:
 
 ```text
 What the feature does:
-Desk is a companion app for the Desk program on the user's own computer. The user pairs the phone with the computer by scanning a one-time QR code. The app then relays text conversations between the phone and the computer: the user reads and writes messages in sessions that run on the computer. The foreground service keeps this device-to-device connection open so that new messages, questions and approval requests from the computer reach the phone. An ongoing notification shows the state of the connection. The user stops the service at any time with the "Stop" button in that notification, or with the "Notifications from Desk" switch in Options. It then stays stopped, also after a restart of the phone, until the user resumes it. The service does not run when notifications are turned off.
+Desk is a companion app for the Desk program on the user's own computer. The user pairs the phone with the computer by scanning a one-time QR code. The app then relays text conversations between the phone and the computer: the user reads and writes messages in sessions that run on the computer. While agents work on the computer, the foreground service keeps this device-to-device connection open so that new messages, questions and approval requests from the computer reach the phone. When nothing happens there, it disconnects to save battery and checks again every few minutes. An ongoing notification shows the state of the connection. The user stops the service at any time with the "Stop" button in that notification, or with the "Notifications from Desk" switch in Options. It then stays stopped, also after a restart of the phone, until the user resumes it. The service does not run when notifications are turned off.
 
 Impact if the task is deferred:
 Messages from the computer arrive late. An approval request can expire before the user sees it, and the work on the computer stops.
@@ -66,7 +66,7 @@ This permission comes from the framework template. The app never requests it and
 | READ/WRITE_EXTERNAL_STORAGE | wybór plików, tylko do Androida 12L | nie | małe |
 | USE_BIOMETRIC, USE_FINGERPRINT | potwierdzenie, że to właściciel telefonu | nie | małe |
 
-**Bateria.** Przy włączonych powiadomieniach i działającym połączeniu usługa nie pozwala procesorowi zasnąć (`NoticeLoop.kt:82`). Google uznaje za nadmierne 2 godziny takiej blokady w ciągu doby. Jeśli przekracza to ponad 5% sesji użytkowników w 28 dni, sklep może pokazać ostrzeżenie przy aplikacji i przestać ją polecać ([opis Google](https://developer.android.com/google/play/vitals/excessive-wakelock)). Desk prawie na pewno przekroczy ten próg. Możliwe zmiany i ich skutki są w [plan-budowy.md](plan-budowy.md#bateria-stałe-połączenie-w-tle).
+**Bateria.** Do 2.0.11 usługa nie pozwalała procesorowi zasnąć przez całą dobę. Następne wydanie trzyma blokadę tylko na czas wysłania pytania i obsługi odpowiedzi, a w emulatorze mieści się to dużo poniżej progu Google, czyli 2 godzin na dobę ([opis Google](https://developer.android.com/google/play/vitals/excessive-wakelock)). Wyjątkiem są otwarta rozmowa głosowa i telefon, który przesypia powiadomienia. Pomiary i ograniczenia są w [plan-budowy.md](plan-budowy.md#bateria-stałe-połączenie-w-tle).
 
 Aplikacja nie prosi o lokalizację, kontakty, SMS, dziennik połączeń, stały dostęp do zdjęć, listę aplikacji, dokładne alarmy ani identyfikator reklamowy.
 

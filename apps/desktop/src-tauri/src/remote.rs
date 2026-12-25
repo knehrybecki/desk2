@@ -24,9 +24,9 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 pub const ALPN: &[u8] = b"desk/1";
@@ -48,9 +48,14 @@ pub const MAX_CALLS: usize = 2;
 const CALL_IDLE_SECS: u64 = 10 * 60;
 /// How often abandoned calls are looked for.
 const CALL_REAP_EVERY: Duration = Duration::from_secs(60);
-/// How long a test notification waits for the phone's word. A phone at rest was seen to take up to
-/// ten seconds: it hears nothing until its own next sign of life.
+/// How long a test notification waits for the phone's word. A phone that
+/// sleeps may need a moment to wake up. (The Android emulator took up to ten seconds, but that was its
+/// own network: after a pause it gives packets from 127.0.0.1 a wrong sender, and Android drops them.)
 const TEST_WAIT: Duration = Duration::from_secs(20);
+/// How long an Android phone may stay away when nothing is to be expected (`Bridge::idle`), and how
+/// long that has to last first: between two steps of one piece of work nothing works for a moment.
+pub const PHONE_REST_SECS: u32 = 10 * 60;
+const QUIET_SECS: u64 = 5 * 60;
 /// The agent's spoken reply is cut here (a call answer is a few sentences).
 const MAX_CALL_REPLY: usize = 12 * 1024;
 /// How long one `callSay` waits for the agent's turn; shorter than the phone's
@@ -760,6 +765,10 @@ pub trait Bridge: Send + Sync {
     fn decline_pending_call(&self, _id: &str) -> bool {
         false
     }
+    /// Nothing works here and the owner has left, so no notice is to be expected soon.
+    fn idle(&self) -> bool {
+        false
+    }
 }
 
 // ----------------------------------------------------------- device store ----
@@ -1141,6 +1150,8 @@ pub struct Core {
     generations: Mutex<HashMap<String, u64>>,
     /// Remote access was switched off: nothing is served until `resume`.
     stopped: AtomicBool,
+    /// When a phone that came for its notices last found something going on here.
+    busy: AtomicU64,
 }
 
 impl Core {
@@ -1165,7 +1176,17 @@ impl Core {
             starting: AtomicUsize::new(0),
             generations: Mutex::new(HashMap::new()),
             stopped: AtomicBool::new(false),
+            busy: AtomicU64::new(now()),
         })
+    }
+
+    /// The phone may hang up and come back later: an open connection costs it its battery.
+    fn may_rest(&self, now: u64) -> bool {
+        // A call lives on this connection, on this phone or on another one.
+        if !self.calls.lock().unwrap().is_empty() || !self.bridge.idle() {
+            self.busy.store(now, Ordering::SeqCst);
+        }
+        now.saturating_sub(self.busy.load(Ordering::SeqCst)) >= QUIET_SECS
     }
 
     fn queue_bot_reply(&self, reply: BotReply) -> bool {
@@ -1482,13 +1503,26 @@ impl Core {
                 };
                 let alive = || !self.stopped.load(Ordering::SeqCst) && self.generation(peer) == epoch;
                 let wait = Duration::from_secs(wait.into()).min(CALL_TURN_TIMEOUT);
+                let asked = Instant::now();
                 match self.push.notices(&ask, now, wait, &alive) {
                     Ok(_) if self.stopped.load(Ordering::SeqCst) => error("stopped", "remote access is switched off"),
                     Ok(_) if !self.store.lock().unwrap().list().iter().any(|d| d.node_id == peer && d.paired_at == paired_at) =>
                         error("unauthorized", "device is not paired"),
                     // Its rights have changed: it asks again at once. After an error it would rest first.
                     Ok(_) if !alive() => Response::Done { data: serde_json::json!({ "notices": [], "on": self.push.view().devices.get(peer) }) },
-                    Ok(notices) => Response::Done { data: serde_json::json!({ "notices": notices, "on": self.push.view().devices.get(peer), "open": self.push.counts() }) },
+                    Ok(notices) => {
+                        let rest = self.may_rest(now + asked.elapsed().as_secs()) && notices.is_empty();
+                        let mut data = serde_json::json!({ "notices": notices, "on": self.push.view().devices.get(peer), "open": self.push.counts() });
+                        // An older app does not know it and stays connected.
+                        if rest {
+                            data["rest"] = PHONE_REST_SECS.into();
+                        }
+                        // The phone must hear the agent also with its screen off, as long as they talk.
+                        if self.calls.lock().unwrap().values().any(|(owner, _)| owner == peer) {
+                            data["call"] = true.into();
+                        }
+                        Response::Done { data }
+                    }
                     Err(e) => error("internal", e),
                 }
             }
@@ -2402,9 +2436,13 @@ mod tests {
         locked: AtomicBool,
         /// What `call_say` answers instead of echoing, once set.
         say_error: Mutex<Option<String>>,
+        idle: AtomicBool,
     }
 
     impl Bridge for Fake {
+        fn idle(&self) -> bool {
+            self.idle.load(Ordering::SeqCst)
+        }
         fn phone(&self, action: crate::phone::Action) -> Result<serde_json::Value, String> {
             match action {
                 crate::phone::Action::Inbox { .. } => Ok(serde_json::json!({ "rows": [
@@ -2569,6 +2607,33 @@ mod tests {
         });
         core.revoke("a").unwrap();
         assert!(matches!(come("", 106), Response::Error { code, .. } if code == "unauthorized"));
+    }
+
+    #[test]
+    fn a_phone_may_rest_only_after_a_while_with_nothing_going_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let (core, bridge) = core_in(dir.path());
+        let start = now();
+        let (token, _) = core.issue_token(start);
+        core.handle("a", Request::Pair { token, name: "Android".into() }, start);
+        let come = |at: u64| {
+            let ask = serde_json::from_str(r#"{"type":"notices","ack":[],"allowed":true,"wait":0,"language":"pl"}"#).unwrap();
+            let Response::Done { data } = core.handle("a", ask, at) else { panic!("no answer") };
+            data
+        };
+        let rest = |at: u64| come(at)["rest"].as_u64();
+        assert_eq!(rest(start + QUIET_SECS + 1), None, "an agent works");
+        bridge.idle.store(true, Ordering::SeqCst);
+        assert_eq!(rest(start + QUIET_SECS + 60), None, "it has just finished, and the next step may follow");
+        assert_eq!(rest(start + 2 * QUIET_SECS + 1), Some(PHONE_REST_SECS.into()));
+        core.calls.lock().unwrap().insert("call".into(), ("b".into(), start));
+        assert_eq!(rest(start + 2 * QUIET_SECS + 2), None, "somebody talks with an agent");
+        assert!(come(start + 2 * QUIET_SECS + 2)["call"].is_null(), "on another phone");
+        core.calls.lock().unwrap().insert("call".into(), ("a".into(), start));
+        assert_eq!(come(start + 2 * QUIET_SECS + 2)["call"], true, "this phone has to hear the agent with its screen off");
+        core.calls.lock().unwrap().clear();
+        core.push.send("finished:app-1:1", crate::remote_delivery::EventKind::Finished, start + 3 * QUIET_SECS).unwrap();
+        assert_eq!(rest(start + 3 * QUIET_SECS + 3), None, "it has to say first that it has shown this one");
     }
 
     #[test]

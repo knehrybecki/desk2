@@ -388,6 +388,9 @@ fn build_remote_sessions(handle: &AppHandle) -> Vec<remote::RemoteSession> {
         .collect()
 }
 
+/// So long without a key or a move of the mouse means that the owner went away, and perhaps left an agent a task.
+const OWNER_LEFT_SECS: u64 = 10 * 60;
+
 impl remote::Bridge for AppBridge {
     fn sessions(&self) -> Vec<remote::RemoteSession> {
         build_remote_sessions(&self.app)
@@ -590,6 +593,16 @@ impl remote::Bridge for AppBridge {
 
     fn phone(&self, action: phone::Action) -> Result<serde_json::Value, String> {
         phone_host::run(&self.app, action)
+    }
+
+    /// Only `Working` counts: a question left without an answer has been told, and may stand all night.
+    fn idle(&self) -> bool {
+        let bots = &self.app.state::<automations::AppAutomations>().0;
+        inbox::left_for(OWNER_LEFT_SECS)
+            && !self.app.state::<App>().states().iter().any(|s| s.state == hooks::State::Working)
+            && self.app.state::<chat::Chats>().running().is_empty()
+            && !self.app.state::<AppCoffee>().0.held()
+            && !bots.list().iter().any(|b| bots.runs(&b.id).iter().any(|r| r.status == automations::RunStatus::Running))
     }
 
     fn decline_pending_call(&self, id: &str) -> bool {

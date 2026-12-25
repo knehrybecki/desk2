@@ -14,6 +14,7 @@ use iroh::endpoint::{Connection, presets};
 use iroh::{Endpoint, EndpointAddr, EndpointId, SecretKey};
 use std::ffi::{CStr, CString, c_char};
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 use tokio::runtime::Runtime;
 
@@ -24,11 +25,30 @@ pub const MAX_FRAME: usize = 1024 * 1024;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// The socket and the connection over it.
+#[derive(Clone)]
+struct Link {
+    endpoint: Endpoint,
+    conn: Connection,
+}
+
 pub struct Client {
     rt: Runtime,
-    endpoint: Endpoint,
-    conn: tokio::sync::Mutex<Connection>,
+    /// None: put to sleep, nothing leaves or reaches the phone. The next request dials again.
+    link: tokio::sync::Mutex<Option<Link>>,
+    key: SecretKey,
     addr: EndpointAddr,
+    /// Requests on their way, which `sleep` must not cut off.
+    busy: AtomicUsize,
+}
+
+/// Counted out also when a request ends with an error.
+struct Busy<'a>(&'a AtomicUsize);
+
+impl Drop for Busy<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 pub fn generate_key_hex() -> String {
@@ -68,54 +88,67 @@ impl Client {
             .enable_all()
             .build()
             .map_err(|e| e.to_string())?;
-        let (endpoint, conn) = rt.block_on(async {
-            let endpoint = Endpoint::builder(presets::N0)
-                .secret_key(key)
-                .bind()
-                .await
-                .map_err(|e| format!("could not start iroh: {e}"))?;
-            let conn = dial(&endpoint, &addr).await?;
-            Ok::<_, String>((endpoint, conn))
-        })?;
-        Ok(Self { rt, endpoint, conn: tokio::sync::Mutex::new(conn), addr })
+        let link = rt.block_on(open(&key, &addr))?;
+        Ok(Self { rt, link: tokio::sync::Mutex::new(Some(link)), key, addr, busy: AtomicUsize::new(0) })
     }
 
-    /// One framed JSON request, one framed JSON response. If the connection was lost
-    /// (phone slept, network changed) it is redialed for the next call; the request
-    /// itself is only replayed when it is safe to send twice (`is_idempotent`).
+    /// One framed JSON request, one framed JSON response. A connection known to be lost (phone slept,
+    /// network changed, `sleep`) is dialed again first. When it gets lost on the way, it is redialed for
+    /// the next call and the request itself is only replayed when it is safe to send twice (`is_idempotent`).
     pub fn request(&self, json: &str) -> Result<String, String> {
         // Validate early so the desktop never sees garbage.
         serde_json::from_str::<serde_json::Value>(json).map_err(|e| format!("request is not JSON: {e}"))?;
         let replay = is_idempotent(json);
+        self.busy.fetch_add(1, Ordering::SeqCst);
+        let _busy = Busy(&self.busy);
         self.rt.block_on(async {
-            // The lock only guards the connection value, never a round trip, so a long
-            // request (callSay) does not block the others.
-            let conn = self.conn.lock().await.clone();
+            let conn = self.live().await?;
             match round_trip(&conn, json).await {
-                Ok(s) => Ok(s),
-                Err(first) => {
-                    if conn.close_reason().is_none() {
-                        return Err(first);
-                    }
-                    let fresh = {
-                        let mut guard = self.conn.lock().await;
-                        // Another request may have redialed already.
-                        if guard.close_reason().is_some() {
-                            *guard = dial(&self.endpoint, &self.addr).await?;
-                        }
-                        guard.clone()
-                    };
+                Err(first) if conn.close_reason().is_some() => {
+                    let fresh = self.live().await?;
                     if replay { round_trip(&fresh, json).await } else { Err(first) }
                 }
+                other => other,
             }
         })
     }
 
+    /// The connection, dialed again when it is closed or asleep. The lock only guards the value, never a
+    /// round trip, so a long request (callSay) does not block the others.
+    async fn live(&self) -> Result<Connection, String> {
+        let mut guard = self.link.lock().await;
+        if let Some(link) = guard.as_mut() {
+            if link.conn.close_reason().is_some() {
+                link.conn = dial(&link.endpoint, &self.addr).await?;
+            }
+            return Ok(link.conn.clone());
+        }
+        let link = open(&self.key, &self.addr).await?;
+        Ok(guard.insert(link).conn.clone())
+    }
+
+    /// Hangs up and closes the socket: an open connection sends a sign of life every 5 s, both ways, and
+    /// each one wakes the phone and its radio. False, and nothing happens, while a request is on its way.
+    pub fn sleep(&self) -> bool {
+        self.rt.block_on(async {
+            let mut guard = self.link.lock().await;
+            if self.busy.load(Ordering::SeqCst) > 0 {
+                return false;
+            }
+            if let Some(link) = guard.take() {
+                let _ = tokio::time::timeout(Duration::from_secs(2), link.endpoint.close()).await;
+            }
+            true
+        })
+    }
+
     pub fn close(self) {
-        let Client { rt, endpoint, .. } = self;
-        rt.block_on(async {
-            let _ = tokio::time::timeout(Duration::from_secs(2), endpoint.close()).await;
-        });
+        let Client { rt, link, .. } = self;
+        if let Some(link) = link.into_inner() {
+            rt.block_on(async {
+                let _ = tokio::time::timeout(Duration::from_secs(2), link.endpoint.close()).await;
+            });
+        }
         rt.shutdown_background();
     }
 }
@@ -166,6 +199,22 @@ pub fn wake(mac: &str, targets: &str) -> Result<(), String> {
         }
     }
     result
+}
+
+async fn open(key: &SecretKey, addr: &EndpointAddr) -> Result<Link, String> {
+    let endpoint = Endpoint::builder(presets::N0)
+        .secret_key(key.clone())
+        .bind()
+        .await
+        .map_err(|e| format!("could not start iroh: {e}"))?;
+    match dial(&endpoint, addr).await {
+        Ok(conn) => Ok(Link { endpoint, conn }),
+        Err(e) => {
+            // Not left to a drop: its tasks would go on looking for relays.
+            let _ = tokio::time::timeout(Duration::from_secs(2), endpoint.close()).await;
+            Err(e)
+        }
+    }
 }
 
 async fn dial(endpoint: &Endpoint, addr: &EndpointAddr) -> Result<Connection, String> {
@@ -309,6 +358,12 @@ pub unsafe extern "C" fn desk_iroh_request(
     }
 }
 
+/// Hangs up until the next request, which dials again. False when a request is on its way.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn desk_iroh_sleep(client: *mut Client) -> bool {
+    !client.is_null() && unsafe { &*client }.sleep()
+}
+
 /// Closes the connection and frees the handle. The pointer is invalid afterwards.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn desk_iroh_close(client: *mut Client) {
@@ -343,6 +398,67 @@ mod tests {
         assert_eq!(MAX_FRAME, 1024 * 1024, "the desktop's limit");
         assert!(check_request_len(MAX_FRAME).is_ok());
         assert!(check_request_len(MAX_FRAME + 1).is_err());
+    }
+
+    /// A computer that answers every request with the same text, on this machine only.
+    fn computer(rt: &Runtime) -> (Endpoint, String, String) {
+        let endpoint = rt.block_on(async {
+            Endpoint::builder(presets::Minimal)
+                .relay_mode(iroh::RelayMode::Disabled)
+                .alpns(vec![ALPN.to_vec()])
+                .clear_ip_transports()
+                .bind_addr("127.0.0.1:0")
+                .unwrap()
+                .bind()
+                .await
+                .unwrap()
+        });
+        let server = endpoint.clone();
+        rt.spawn(async move {
+            while let Some(incoming) = server.accept().await {
+                tokio::spawn(async move {
+                    let conn = incoming.await.unwrap();
+                    while let Ok((mut send, mut recv)) = conn.accept_bi().await {
+                        tokio::spawn(async move {
+                            let asked = recv.read_to_end(MAX_FRAME).await.unwrap();
+                            if asked.ends_with(b"\"slow\"}") {
+                                tokio::time::sleep(Duration::from_millis(600)).await;
+                            }
+                            send.write_all(&2u32.to_be_bytes()).await.unwrap();
+                            send.write_all(b"{}").await.unwrap();
+                            send.finish().unwrap();
+                        });
+                    }
+                });
+            }
+        });
+        let addr = endpoint.addr().ip_addrs().next().unwrap().to_string();
+        let id = endpoint.id().to_string();
+        (endpoint, id, addr)
+    }
+
+    #[test]
+    fn a_sleeping_client_dials_again_for_any_request_and_never_sleeps_in_the_middle_of_one() {
+        let rt = Runtime::new().unwrap();
+        let (_computer, id, addr) = computer(&rt);
+        let client = Client::connect(&generate_key_hex(), &id, None, &[addr]).unwrap();
+        // Not a read: it would not be sent twice, so a connection closed on purpose must not cost it.
+        assert_eq!(client.request(r#"{"type":"sendText"}"#).unwrap(), "{}");
+        let before = client.link.blocking_lock().as_ref().unwrap().conn.clone();
+        assert!(client.sleep());
+        assert!(before.close_reason().is_some() && client.link.blocking_lock().is_none(), "no socket is left");
+        assert!(client.sleep(), "asleep already");
+        assert_eq!(client.request(r#"{"type":"sendText"}"#).unwrap(), "{}");
+        std::thread::scope(|t| {
+            let long = t.spawn(|| client.request(r#"{"type":"slow"}"#));
+            std::thread::sleep(Duration::from_millis(200));
+            assert!(!client.sleep(), "the answer is still to come");
+            assert_eq!(long.join().unwrap().unwrap(), "{}");
+        });
+        // Lost without a word from this side: also dialed again before anything is sent.
+        client.link.blocking_lock().as_ref().unwrap().conn.close(0u32.into(), b"");
+        assert_eq!(client.request(r#"{"type":"sendText"}"#).unwrap(), "{}");
+        client.close();
     }
 
     #[test]

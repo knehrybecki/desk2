@@ -98,6 +98,11 @@ Java_expo_modules_deskiroh_NativeBridge_wake(JNIEnv *env, jobject, jbyteArray ma
   } catch (const std::exception &e) { fail(env, e.what()); }
 }
 
+extern "C" JNIEXPORT jboolean JNICALL
+Java_expo_modules_deskiroh_NativeBridge_sleep(JNIEnv *, jobject, jlong pointer) {
+  return desk_iroh_sleep(reinterpret_cast<DeskIrohClient *>(static_cast<intptr_t>(pointer))) ? JNI_TRUE : JNI_FALSE;
+}
+
 extern "C" JNIEXPORT void JNICALL
 Java_expo_modules_deskiroh_NativeBridge_close(JNIEnv *, jobject, jlong pointer) {
   desk_iroh_close(reinterpret_cast<DeskIrohClient *>(static_cast<intptr_t>(pointer)));

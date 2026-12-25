@@ -159,6 +159,11 @@ impl Bridge for DemoBridge {
     fn pending_calls(&self) -> Vec<PendingCall> {
         self.rings.list(now())
     }
+    /// DEMO_IDLE=<file>: nothing works on this computer while the file is there.
+    fn idle(&self) -> bool {
+        std::env::var_os("DEMO_IDLE").is_some_and(|p| std::path::Path::new(&p).exists())
+    }
+
     fn decline_pending_call(&self, id: &str) -> bool {
         self.rings.take(id, now()).is_some()
     }

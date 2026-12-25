@@ -33,7 +33,20 @@ Droga: komputer z Deskiem → Apple (APNs) → aplikacja Desk, z pominięciem se
 
 ## Android
 
-Android nie potrzebuje serwera ani klucza. Usługa w Kotlinie (`NoticeLoop.kt`) utrzymuje połączenie z Deskiem i sama pyta go o powiadomienia (`notices`), także w tle, przy zgaszonym ekranie i po restarcie telefonu.
+Android nie potrzebuje serwera ani klucza. Usługa w Kotlinie (`NoticeLoop.kt`) sama pyta Deska o powiadomienia (`notices`), także w tle, przy zgaszonym ekranie i po restarcie telefonu.
+
+Żeby nie zużywać baterii, usługa nie trzyma procesora obudzonego przez cały czas:
+
+- **Komputer coś robi:** połączenie zostaje otwarte, a telefon śpi. Budzi go pakiet z powiadomieniem.
+- **Nic się nie dzieje:** po 5 minutach bez pracy i bez właściciela przy komputerze Desk dodaje do odpowiedzi `"rest": 600`. Telefon rozłącza się i pyta ponownie po 10 minutach, po włączeniu ekranu albo po otwarciu aplikacji. Pierwsze powiadomienie po takiej ciszy może więc przyjść około 10 minut później, a gdy Android opóźni budzik, do 18 minut. Obecność właściciela Desk rozpoznaje tylko na Macu.
+- **Komputer nie odpowiada:** kolejne próby są po 1, 3 i 10 s, dwie co minutę, sześć co 10 minut, a potem co 30 minut.
+- **Telefon nie ma sieci:** nie dzwoni wcale. Próbuje, gdy sieć wróci.
+- **Otwarta rozmowa głosowa:** Desk dodaje `"call": true` i telefon nie śpi do jej końca.
+- **Telefon przespał powiadomienie:** przez następne 30 minut nie śpi, a gdy to się powtarza, przez 1, 2, 4 i 8 godzin.
+
+Podczas odpoczynku Desk pokazuje telefon jako niepołączony. Starszy Desk nie wysyła `rest` ani `call`: telefon zostaje wtedy połączony i śpi między powiadomieniami. Starszy telefon pomija oba pola i działa jak dawniej.
+
+Pozostałe zasady:
 
 - Powiadomienia pokazują się też przy otwartej aplikacji. Wyjątek: rozmowa, która jest akurat na ekranie.
 - Telefon potwierdza powiadomienie dopiero, gdy je pokazał. Nieodebrane potwierdzenie nie dubluje powiadomienia.
@@ -41,7 +54,7 @@ Android nie potrzebuje serwera ani klucza. Usługa w Kotlinie (`NoticeLoop.kt`) 
 - Gdy na liście Deska nic z grupy już nie zostało, telefon sam zdejmuje jej powiadomienie. iPhone robi to dopiero po otwarciu aplikacji, a wysłanego przez ntfy nie da się cofnąć.
 - Zgoda na powiadomienia odebrana w ustawieniach telefonu wyłącza je także w aplikacji i w Desku; oddana włącza je z powrotem, jeśli nie wyłączono ich w aplikacji.
 - O prośbach o zgodę dowiaduje się tylko telefon z prawem do zgód, a o rozmowach tylko telefon z prawem do sesji. To samo dotyczy iPhone’a.
-- Po dłuższej niedostępności komputera telefon próbuje co 10 minut, a po otwarciu aplikacji od razu.
+- Po otwarciu aplikacji telefon łączy się od razu, także w czasie odpoczynku.
 
 ## Zgody samego Deska
 

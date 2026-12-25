@@ -82,8 +82,12 @@ class SharedClientsTest {
       override fun state(loop: NoticeLoop, state: LinkState) {}
       override fun told(shows: Boolean) {}
       override fun done(loop: NoticeLoop) {}
-      override fun stayAwake(loop: NoticeLoop, on: Boolean) {}
+      override fun stayAwake(loop: NoticeLoop, ms: Long) {}
       override fun wakeLater(delay: Long) {}
+      override fun inFront() = false
+      override fun hasNetwork() = true
+      override fun clock() = 0L
+      override fun slept() = 0L
     }
     val notice = Notice("only-here", "test", "x")
     assertEquals("not shown, so not confirmed", false, NoticeLoop.showOnce(notice, host))

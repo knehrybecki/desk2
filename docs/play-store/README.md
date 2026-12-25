@@ -24,7 +24,7 @@ Test wewnętrzny można zacząć od razu plikiem 364: Google zwykle nie sprawdza
 
 **Zrobione w kodzie, wejdzie do następnego pliku:** przykład bez komputera dla recenzenta, linki do polityki prywatności, zgłaszanie odpowiedzi AI, „Zatrzymaj” w stałym powiadomieniu i usunięcie uprawnienia `SYSTEM_ALERT_WINDOW`. Plik 364 opisany niżej tego nie ma.
 
-Mniej pilne: pełny ekran przy połączeniach i zużycie baterii. Szczegóły są w [declarations.md](declarations.md).
+Mniej pilne: pełny ekran przy połączeniach i sprawdzenie zużycia baterii na prawdziwym telefonie. Szczegóły są w [declarations.md](declarations.md) i [plan-budowy.md](plan-budowy.md).
 
 ## Co uzupełnia właściciel
 
