@@ -207,6 +207,25 @@ impl Place {
         Folder::Foreign
     }
 
+    /// The file a word names, when it is one file and no link to another: what goes out is then what the word says.
+    pub fn one_file(&self, word: &str, cwd: Option<&Path>) -> Option<PathBuf> {
+        let path = self.path(word, cwd)?;
+        let meta = std::fs::symlink_metadata(&path).ok()?;
+        meta.is_file().then(|| real(&path))
+    }
+
+    /// Whether a file lies in the project or in a worktree of it, and not only beside it.
+    pub fn in_project(&self, path: &Path) -> bool {
+        let mut projects = vec![real(&self.root)];
+        if let Some(repo) = Repo::find(&self.root, &self.home) {
+            projects.extend(repo.worktrees());
+            projects.push(real(&repo.top));
+            projects.extend(repo.main());
+        }
+        let home = real(&self.home);
+        projects.iter().any(|dir| !home.starts_with(dir) && path.starts_with(dir))
+    }
+
     pub fn is_guarded(&self, path: &Path) -> bool {
         let path = real(path);
         self.guarded.iter().any(|dir| path.starts_with(real(dir)))
@@ -354,6 +373,9 @@ impl Repo {
         for file in [home.join(".gitconfig"), self.common.join("config")] {
             if let Ok(text) = std::fs::read_to_string(file) {
                 found.read(&text);
+                // What an included file says is not read here, and `gh` may have been told another repository.
+                let low = text.to_ascii_lowercase();
+                found.unsure = low.contains("[include") || low.contains("gh-resolved");
             }
         }
         found
@@ -368,9 +390,16 @@ pub struct Remotes {
     swaps: Vec<(String, String)>,
     branch_remote: HashMap<String, String>,
     push_default: Option<String>,
+    /// The settings of the repository lead further than this reads.
+    pub unsure: bool,
 }
 
 impl Remotes {
+    /// Whether there is one remote and nothing else to choose from.
+    pub fn only_one(&self) -> bool {
+        self.urls.len() == 1 && !self.unsure
+    }
+
     fn read(&mut self, text: &str) {
         let (mut section, mut name) = (String::new(), String::new());
         for line in text.lines().map(str::trim) {
