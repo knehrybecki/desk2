@@ -82,7 +82,8 @@
   min-height: 0;
 }
 .model-browser {
-  width: min(444px, calc(100vw - 24px));
+  /* In the menu of a message field no wider than its conversation, without the border of the menu (fitMenu). */
+  width: min(444px, calc(100vw - 24px), calc(var(--menu-width, 100vw) - 2px));
   max-height: min(476px, calc(100vh - 88px));
   display: flex;
   flex-direction: column;

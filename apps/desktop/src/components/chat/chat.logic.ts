@@ -31,6 +31,7 @@ import type { MessageQueue } from "@/lib/messageQueue";
 import { draftsIn, type FlowDraft } from "@/routes/flow/drafts";
 import { flowKey } from "@/routes/flow/flowModel";
 import { artifactsOf } from "@/routes/artifacts/found";
+import { fitMenu, roomOver } from "./fitMenu";
 import { QuestionBar } from "./QuestionBar";
 import { QueueBar } from "./QueueBar";
 
@@ -133,12 +134,6 @@ const hhmm = (ms: number) => {
 const base = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
 /** `@file` or `/skill` being typed at the end of the message; a path is neither. */
 const MENTION = /(^|\s)(@\S*|\/[\w:.-]*)$/;
-
-/** Free height over an element, up to the top of the conversation: a tile cuts off what does not fit. */
-function roomOver(el: Element | null | undefined): number {
-  const pane = el?.closest(".chat-appearance");
-  return pane ? Math.max(140, el!.getBoundingClientRect().top - pane.getBoundingClientRect().top - 18) : 480;
-}
 
 const QUOTA_COPY: Record<ClaudeQuotaStatus, string> = {
   credits_required: "Limit subskrypcji został wykorzystany. Zmień profil Claude lub model w selektorze albo spróbuj ponownie po odnowieniu.",
@@ -273,6 +268,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     void this.dictation?.dispose();
   }
   componentDidUpdate(prev: ChatPaneProps) {
+    if (this.state.menu) fitMenu(this.field);
     if (prev.thread.meta.id !== this.props.thread.meta.id && (this.state.listening || this.state.partialDraft || this.lastWords !== undefined)) {
       this.forgetLastWords();
       void this.dictation?.dispose();

@@ -73,7 +73,7 @@ button.cx-head:hover, .cx-sum-row:hover, .cx-more:hover { background:var(--cx-ho
 /* how much of the work is shown */
 .cx-view { position:relative; flex:none; min-width:0 }
 .cx-view-item { display:flex; justify-content:space-between; align-items:flex-start; gap:10px; width:100%; text-align:left }
-.cx-view-item .stack { gap:1px; min-width:0; font-size:13px; line-height:19px }
+.cx-view-item .stack { gap:1px; min-width:0; white-space:normal; font-size:13px; line-height:19px }
 .cx-view-item .muted { font-size:12px; line-height:17px }
 
 /* the changes beside the conversation */
@@ -115,7 +115,7 @@ button.cx-head:hover, .cx-sum-row:hover, .cx-more:hover { background:var(--cx-ho
 .cx-cmds-note { flex:none; padding:var(--space-1\.5) var(--space-2\.5); font-size:var(--text-ui); line-height:18px; color:var(--fg-muted) }
 
 /* what fills the context */
-.cx-ctx { position:absolute; right:0; bottom:calc(100% + 10px); width:min(340px,calc(100vw - 32px)); overflow:auto; padding:var(--space-3) var(--space-4); border-radius:14px; background:var(--elevated); border:1px solid var(--hairline-strong); box-shadow:var(--shadow-lg); z-index:30; display:flex; flex-direction:column; gap:10px; font-size:13px; color:var(--fg) }
+.cx-ctx { position:absolute; right:0; bottom:calc(100% + 10px); width:min(340px,calc(100vw - 32px),var(--menu-width,100vw)); translate:var(--menu-shift,0) 0; overflow:auto; padding:var(--space-3) var(--space-4); border-radius:14px; background:var(--elevated); border:1px solid var(--hairline-strong); box-shadow:var(--shadow-lg); z-index:30; display:flex; flex-direction:column; gap:10px; font-size:13px; color:var(--fg) }
 .cx-ctx > * { flex:none }
 .cx-ctx-head { display:flex; justify-content:space-between; align-items:baseline; gap:12px }
 .cx-ctx-head b { font-size:14px; font-weight:600 }

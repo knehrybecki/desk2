@@ -233,9 +233,10 @@ html[data-arranging],html[data-arranging] *{cursor:grabbing!important;user-selec
 .se .se-view .ln{color:var(--se-dim,var(--fg-muted))}
 .se .se-view textarea.code{height:100%;resize:none;outline:none;border:none}
 .se .se-menu-shade{position:absolute;inset:0;z-index:39;cursor:default}
-.se .menu{width:238px;min-width:0;max-width:95%;max-height:min(310px,95%);overflow:auto;box-shadow:var(--shadow-window)}
-.se .menu button{padding:var(--space-2);min-height:32px;gap:var(--space-1\.5);flex:none;font-size:13px}
-.se .menu button:hover{background:var(--elevated-2)}
+/* The menus of a tile. Those of the chat in it hang on small buttons, so a share of their height is almost nothing. */
+.se .menu:where(:not(.dc-talk *)){width:238px;min-width:0;max-width:95%;max-height:min(310px,95%);overflow:auto;box-shadow:var(--shadow-window)}
+.se .menu button:where(:not(.switch)){padding:var(--space-2);min-height:32px;gap:var(--space-1\.5);flex:none;font-size:13px}
+.se .menu button:where(:not(.switch)):hover{background:var(--elevated-2)}
 .se .menu .danger{color:var(--rose)}
 .se-ctx-layer{position:fixed;z-index:120;outline:none}
 .se-ctx-menu{position:relative;width:234px;padding:var(--space-1);border-radius:12px;background:color-mix(in oklab, var(--elevated) 96%, var(--fg) 4%);border:1px solid var(--hairline-strong);box-shadow:0 18px 46px rgba(0,0,0,.52), 0 1px 0 rgba(255,255,255,.05) inset;display:flex;flex-direction:column;gap:1px;overflow:visible}

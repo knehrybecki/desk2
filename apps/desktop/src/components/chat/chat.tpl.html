@@ -179,10 +179,10 @@
       </div>
     </sc-if>
   </div>
-  <div data-popup="true" style="position:relative">
-    <button class="meta-btn" aria-expanded="{{showFolders}}" onClick="{{folderMenu}}" title="{{folderTitle}}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg> {{folder}}</button>
+  <div data-popup="true" class="meta-folder" style="position:relative">
+    <button class="meta-btn" aria-expanded="{{showFolders}}" onClick="{{folderMenu}}" title="{{folderTitle}}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg> <span class="clip">{{folder}}</span></button>
     <sc-if value="{{showFolders}}">
-      <div class="menu glass" style="left:0; bottom:34px; width:280px; max-height:300px; overflow:auto">
+      <div class="menu glass" style="left:0; bottom:34px; width:280px; --menu-max:300px">
         <div class="overline" style="padding:6px 10px">Folder rozmowy</div>
         <sc-for list="{{folders}}" as="fo"><button class="choice" aria-pressed="{{fo.on}}" onClick="{{fo.pick}}" style="display:flex; justify-content:space-between; align-items:center; width:100%"><span class="stack" style="gap:1px; align-items:flex-start; min-width:0"><span class="clip">{{fo.name}}</span><span class="muted mono clip">{{fo.note}}</span></span><sc-if value="{{fo.on}}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg></sc-if></button></sc-for>
       </div>
