@@ -806,6 +806,7 @@ export const pl = {
   "rv.ciCut": "GitHub przerwał testy mimo ponowienia. To nie wygląda na błąd kodu.",
   "rv.ciNoChange": "Agent skończył, ale na GitHubie nie ma nowej zmiany. Sprawa czeka na Ciebie.",
   "rv.ciNotPushed": "Poprawka agenta czeka na wypchnięcie.",
+  "rv.ciOthers": "Testy padły na zmianie spoza tego komputera, więc agent jej nie dostał.",
   "rv.ciStopped": "Zatrzymane na tej gałęzi. Agent nie dostanie kolejnych nieudanych testów.",
   "rv.ciTests": "Nieudane: {names}",
   "rv.ciStop": "Zatrzymaj na tej gałęzi",

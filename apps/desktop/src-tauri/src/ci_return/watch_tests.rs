@@ -16,6 +16,8 @@ struct World {
     reruns: Vec<(u64, bool)>,
     rerun_fails: bool,
     locked: bool,
+    /// The person locks Desk while a log is on its way.
+    lock_on_log: bool,
     spent: bool,
     /// How the next message ends.
     answer: Option<Result<(), bool>>,
@@ -40,7 +42,9 @@ impl Host for Fake {
         w.report.clone()
     }
     fn log(&self, _: &Place, job: u64) -> Option<String> {
-        self.0.lock().unwrap().logs += 1;
+        let mut w = self.0.lock().unwrap();
+        w.logs += 1;
+        w.locked |= w.lock_on_log;
         Some(format!("log of {job}\n##[error]Process completed with exit code 1."))
     }
     fn rerun(&self, _: &Place, run: u64, failed_only: bool) -> bool {
@@ -97,7 +101,7 @@ impl Test {
         let dir = tempfile::tempdir().unwrap();
         let place = Place {
             project: P.into(), branch: B.into(), folder: "/p/app".into(), repo: "o/r".into(), head: "a".into(), pushed: "a".into(),
-            me: "me@example.com".into(), sessions: vec![session("s1", State::Idle)],
+            me: "me@example.com".into(), made_here: true, sessions: vec![session("s1", State::Idle)],
         };
         let world = World { now: 1_000_000, places: vec![place], report: Some(failure("a")), ..World::default() };
         let watch = Watch::new(Fake(Mutex::new(world)), dir.path().join("ci-return.json"));
@@ -547,6 +551,36 @@ fn on_the_main_branch_only_the_own_change_goes_back() {
         t.tick().after(30);
         assert_eq!((t.reruns().len(), t.told().len()), (sent, 0), "{email}");
     }
+}
+
+#[test]
+fn a_change_of_somebody_else_never_reaches_the_agent() {
+    // Another address, or this one on a change that was not made here.
+    for (email, made_here) in [("other@example.com", true), ("me@example.com", false)] {
+        let t = Test::new();
+        t.world().places[0].made_here = made_here;
+        t.world().report = Some(Report { email: email.into(), ..failure("a") });
+        t.tick().after(30);
+        assert_eq!((t.sent(), t.logs(), t.state(), t.told().len()), (0, 0, "others", 1), "{email}");
+        let t = Test::new();
+        t.world().places[0].made_here = made_here;
+        t.world().report = Some(Report { email: email.into(), ..report("a", vec![check(1, "test", Outcome::Cancelled)]) });
+        t.tick().after(30);
+        assert_eq!((t.reruns().len(), t.told().len()), (0, 0), "{email}");
+    }
+}
+
+#[test]
+fn a_desk_locked_while_the_logs_were_read_sends_nothing() {
+    let t = Test::new();
+    t.world().lock_on_log = true;
+    t.tick();
+    assert_eq!((t.logs(), t.sent(), t.state()), (1, 0, "ready"));
+    let mut w = t.world();
+    (w.locked, w.lock_on_log) = (false, false);
+    drop(w);
+    t.after(30);
+    assert_eq!((t.sent(), t.watch.view(P, B).attempt), (1, 1));
 }
 
 #[test]

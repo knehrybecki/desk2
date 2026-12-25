@@ -2872,7 +2872,7 @@ export const api = {
 export interface CiReturnView {
   on: boolean;
   branch: string;
-  state: "none" | "watching" | "ready" | "sent" | "passed" | "tried" | "goal" | "cut" | "noChange" | "notPushed" | "stopped";
+  state: "none" | "watching" | "ready" | "sent" | "passed" | "tried" | "goal" | "cut" | "noChange" | "notPushed" | "others" | "stopped";
   attempt: number;
   of: number;
   tests: string[];

@@ -806,6 +806,7 @@ export const en: Record<MessageKey, string> = {
   "rv.ciCut": "GitHub cut the tests short, also when started again. The code does not seem to be at fault.",
   "rv.ciNoChange": "The agent has ended, but there is no new change on GitHub. It waits for you.",
   "rv.ciNotPushed": "The correction of the agent waits to be pushed.",
+  "rv.ciOthers": "The tests failed on a change from elsewhere, so the agent did not get it.",
   "rv.ciStopped": "Stopped on this branch. The agent gets no more failed tests.",
   "rv.ciTests": "Failed: {names}",
   "rv.ciStop": "Stop on this branch",

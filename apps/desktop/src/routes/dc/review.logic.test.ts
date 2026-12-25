@@ -118,7 +118,7 @@ describe("failed tests that go back to the agent", () => {
     const sent = at({ ...view, state: "sent", attempt: 2, tests: ["CI / test", "CI / lint"] });
     expect([sent.ciText, sent.ciTests]).toEqual(["Agent poprawia nieudane testy, próba 2 z 3.", "Nieudane: CI / test, CI / lint"]);
     expect([sent.ciCanStop, sent.ciCanBegin]).toEqual([true, false]);
-    for (const state of ["tried", "goal", "cut", "noChange", "notPushed", "stopped"]) {
+    for (const state of ["tried", "goal", "cut", "noChange", "notPushed", "others", "stopped"]) {
       const v = at({ ...view, state, goal: "main" });
       expect([state, v.ciCanStop, v.ciCanBegin]).toEqual([state, false, true]);
       expect(v.ciText).not.toMatch(/\{|Desk sprawdza/);

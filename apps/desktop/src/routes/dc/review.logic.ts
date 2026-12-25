@@ -49,10 +49,11 @@ const CI_TEXT = {
   cut: "GitHub przerwał testy mimo ponowienia. To nie wygląda na błąd kodu.",
   noChange: "Agent skończył, ale na GitHubie nie ma nowej zmiany. Sprawa czeka na Ciebie.",
   notPushed: "Poprawka agenta czeka na wypchnięcie.",
+  others: "Testy padły na zmianie spoza tego komputera, więc agent jej nie dostał.",
   stopped: "Zatrzymane na tej gałęzi. Agent nie dostanie kolejnych nieudanych testów.",
 };
 /** Nothing goes on by itself: a person has to look. */
-const CI_WAITS = ["tried", "goal", "cut", "noChange", "notPushed"];
+const CI_WAITS = ["tried", "goal", "cut", "noChange", "notPushed", "others"];
 
 /** The switch "failed tests go back to the agent" and how it goes on the branch of this folder. */
 function ciReturn(tr, view) {

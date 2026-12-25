@@ -59,6 +59,8 @@ pub(super) struct Place {
     pub pushed: String,
     /// The address this folder makes its commits with.
     pub me: String,
+    /// The newest change was made here and did not come from somewhere else. An address alone can be forged.
+    pub made_here: bool,
     pub sessions: Vec<Session>,
 }
 
@@ -103,6 +105,8 @@ pub(super) enum Why {
     NoChange,
     /// The agent rests, and its change was not pushed.
     NotPushed,
+    /// The change was not made on this computer.
+    Others,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -177,7 +181,7 @@ struct Data {
 pub struct View {
     pub on: bool,
     pub branch: String,
-    /// "none", "watching", "ready", "sent", "passed", "tried", "goal", "cut", "noChange", "notPushed" or "stopped".
+    /// "none", "watching", "ready", "sent", "passed", "tried", "goal", "cut", "noChange", "notPushed", "others" or "stopped".
     pub state: &'static str,
     pub attempt: u32,
     pub of: u32,
@@ -309,6 +313,7 @@ impl<H: Host> Watch<H> {
                     Why::Cut => "cut",
                     Why::NoChange => "noChange",
                     Why::NotPushed => "notPushed",
+                    Why::Others => "others",
                 }
             }
             Phase::Quiet => "none",
@@ -416,10 +421,12 @@ impl<H: Host> Watch<H> {
             Phase::Human { .. } => return case.ask_at = now + WAITS,
             _ => case.ask_at = now + RUNNING,
         }
-        // On the main branch most changes are the work of others.
-        let own = !report.goal.is_empty() || (!place.me.is_empty() && place.me.eq_ignore_ascii_case(&report.email));
+        // What others wrote is no work of this agent, and the words in its log are not for it either.
+        let own = place.made_here && !place.me.is_empty() && place.me.eq_ignore_ascii_case(&report.email);
         match verdict {
             Verdict::Pending => {}
+            // Not on the main branch, where nearly every change is of somebody else.
+            Verdict::Failed { new, .. } if !own && !report.goal.is_empty() && !new.is_empty() => case.human(Why::Others, names(&new), ""),
             Verdict::Cut(_) | Verdict::Failed { .. } if !own => case.phase = Phase::Quiet,
             Verdict::Nothing if now < case.since + NO_TESTS => {}
             Verdict::Passed | Verdict::Nothing | Verdict::Unclear => case.phase = Phase::Quiet,
@@ -507,8 +514,8 @@ impl<H: Host> Watch<H> {
         let logs = new.iter().take(message::LOGS).map(|c| c.id.and_then(|job| self.host.log(place, job))).collect::<Vec<_>>();
         let attempt = case.attempts + 1;
         let text = message::failure(&message::Failure { place, attempt, new, logs: &logs, known, goal });
-        // The logs took a while.
-        if !self.host.free(&session.slug) {
+        // The logs took a while, and Desk may have been locked meanwhile.
+        if !self.host.free(&session.slug) || !self.host.unlocked() {
             return;
         }
         case.phase = Phase::Sent { attempt, names: names(new), rests_since: None };

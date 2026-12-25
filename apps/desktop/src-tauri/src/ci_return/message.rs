@@ -186,6 +186,10 @@ pub(super) fn matter(phase: &Phase, branch: &str, tried: &[String]) -> String {
             format!("Poprawka nieudanych testów na gałęzi {branch} czeka na tym komputerze na wypchnięcie: {tests}."),
             format!("The correction of the failed tests on the branch {branch} waits on this computer to be pushed: {tests}.")
         ),
+        Why::Others => tr!(
+            format!("Testy na gałęzi {branch} padły na zmianie, która nie powstała na tym komputerze, więc agent jej nie dostał: {tests}."),
+            format!("The tests on the branch {branch} failed on a change that was not made on this computer, so the agent did not get it: {tests}.")
+        ),
     }
 }
 
@@ -207,7 +211,7 @@ mod tests {
         Check { id: Some(1), run: Some(7), name: name.into(), url: "https://github.com/o/r/actions/runs/7/job/1".into(), outcome: Outcome::Failed }
     }
     fn place() -> Place {
-        Place { project: "/p".into(), branch: "feat/x".into(), folder: "/p".into(), repo: "o/r".into(), head: "0123456789".into(), pushed: "0123456789".into(), me: String::new(), sessions: vec![] }
+        Place { project: "/p".into(), branch: "feat/x".into(), folder: "/p".into(), repo: "o/r".into(), head: "0123456789".into(), pushed: "0123456789".into(), me: String::new(), made_here: true, sessions: vec![] }
     }
     fn stamped(rows: &[String]) -> String {
         rows.iter().map(|r| format!("2030-01-01T10:00:00.1234567Z {r}\n")).collect()
@@ -263,7 +267,7 @@ mod tests {
         let human = |why| Phase::Human { why, names: vec!["CI / test".into()], goal: "main".into(), told: false };
         let tried = ["Fix a", "Fix b", "Fix c"].map(String::from);
         assert_eq!(matter(&human(Why::Tried), "feat/x", &tried), "Testy na gałęzi feat/x nie przechodzą po 3 próbach agenta: „Fix a”, „Fix b”, „Fix c”. Nadal padają: CI / test.");
-        for why in [Why::Goal, Why::Cut, Why::NoChange, Why::NotPushed] {
+        for why in [Why::Goal, Why::Cut, Why::NoChange, Why::NotPushed, Why::Others] {
             assert!(matter(&human(why), "feat/x", &[]).contains("CI / test"));
         }
         assert!(matter(&human(Why::Goal), "feat/x", &[]).contains("na gałęzi main"));

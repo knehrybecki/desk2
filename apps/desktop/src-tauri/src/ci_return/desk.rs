@@ -61,7 +61,16 @@ fn place(folder: &Path, project: String, branch: String) -> Option<Place> {
         Some((on_github(&setting(&format!("remote.{remote}.url"))?)?, sha.to_string()))
     }).collect();
     let (repo, pushed) = pushed.iter().find(|(_, sha)| *sha == head).or(pushed.first())?.clone();
-    Some(Place { project, branch, folder: folder.into(), repo, head, pushed, me: setting("user.email").unwrap_or_default(), sessions: vec![] })
+    let made_here = head == pushed && git(folder, &["log", "-g", "-n", "200", "--format=%H %gs", &format!("refs/heads/{branch}"), "--"]).is_some_and(|log| made_here(&log, &head));
+    Some(Place { project, branch, folder: folder.into(), repo, head, pushed, me: setting("user.email").unwrap_or_default(), made_here, sessions: vec![] })
+}
+
+/// Whether git wrote down here that it made this change, and did not only fetch, check out or fast-forward to it.
+fn made_here(log: &str, sha: &str) -> bool {
+    log.lines().filter_map(|l| l.split_once(' ')).filter(|(at, _)| *at == sha).any(|(_, how)| {
+        let does = |word: &str| how.starts_with(word);
+        does("commit") || does("cherry-pick") || does("revert") || does("rebase") || ((does("merge") || does("pull")) && how.contains("Merge made by"))
+    })
 }
 
 fn state(name: Option<&str>) -> Option<State> {
@@ -169,6 +178,10 @@ impl Host for Desk {
     }
 
     fn send(&self, slug: &str, text: &str, key: &str) -> Result<(), bool> {
+        // Locked in this very moment: it has not got there, and goes once Desk is unlocked.
+        if !self.unlocked() {
+            return Err(false);
+        }
         phone_host::tell_decision(&self.app, slug, text, key)
     }
 
@@ -232,9 +245,27 @@ mod tests {
         run(&["update-ref", "refs/remotes/origin/feat/x", &first]);
         let found = look().unwrap();
         assert_eq!((found.repo.as_str(), found.me.as_str(), found.head == first, found.pushed == first), ("o/r", "a@example.com", true, true));
+        assert!(found.made_here);
         let second = commit();
         let found = look().unwrap();
-        assert_eq!((found.head, found.pushed), (second, first), "the new change is only here");
+        assert_eq!((&found.head, &found.pushed), (&second, &first), "the new change is only here");
+        // Somebody else pushed a change, also with this address, and it was only taken over here.
+        let tree = run(&["rev-parse", "HEAD^{tree}"]);
+        let theirs = run(&["commit-tree", &tree, "-p", &second, "-m", "theirs"]);
+        run(&["update-ref", "refs/remotes/origin/feat/x", &theirs]);
+        run(&["merge", "-q", "--ff-only", "refs/remotes/origin/feat/x"]);
+        let found = look().unwrap();
+        assert_eq!((found.head == theirs, found.pushed == theirs, found.made_here), (true, true, false));
+    }
+
+    #[test]
+    fn a_change_counts_as_made_here_only_when_git_made_it() {
+        for how in ["commit: x", "commit (amend): x", "commit (merge): x", "rebase (finish): refs/heads/x onto b", "cherry-pick: x", "merge main: Merge made by the 'ort' strategy."] {
+            assert!(made_here(&format!("b pull: Fast-forward\na {how}"), "a"), "{how}");
+        }
+        for how in ["branch: Created from origin/x", "pull: Fast-forward", "merge origin/x: Fast-forward", "reset: moving to origin/x", "pull --rebase (finish): refs/heads/x onto a", "fetch"] {
+            assert!(!made_here(&format!("a {how}\nb commit: x"), "a"), "{how}");
+        }
     }
 
     #[test]
