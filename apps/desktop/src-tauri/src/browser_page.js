@@ -654,15 +654,20 @@
     clickDoc.addEventListener("focus", onClickFocus, true);
     let askedFile = false;
     let clickAllowed = true;
+    let reached = false;
+    const onReach = () => (reached = true);
+    if (toggle) el.addEventListener("click", onReach, false);
     try {
       askedFile = withoutFileWindow(() => {
         clickAllowed = fire(spot, "MouseEvent", "click", mouse);
       });
     } finally {
+      if (toggle) el.removeEventListener("click", onReach, false);
       clickDoc.removeEventListener("blur", onClickBlur, true);
       clickDoc.removeEventListener("focus", onClickFocus, true);
     }
-    if (!askedFile && toggle && beforeState !== null && toggleState(el) === beforeState && clickAllowed && spot !== el) {
+    // Only fall back to el.click() when the click event never actually reached el (e.g. wrapper div around hidden input).
+    if (!askedFile && toggle && !reached && clickAllowed) {
       askedFile = withoutFileWindow(() => el.click());
     }
     syncFocus(beforeClick, focused(), clickBlurred, clickFocused);
@@ -674,7 +679,7 @@
       const afterState = toggleState(el);
       if (afterState !== null) {
         if (beforeState !== null && afterState === beforeState) {
-          return `Clicked ${said}, but its state did not change (still ${afterState}).${coverNote}`;
+          return { pending: { kind: "click", ref: refOf(el), said, before: beforeState, cover: coverNote, fallback: false } };
         }
         return `Clicked ${said}. Now ${afterState}.${coverNote}`;
       }
@@ -774,21 +779,34 @@
       else if (key === "Home" || key === "End") {
         if (!/^(INPUT|TEXTAREA)$/.test(el.tagName)) scrollTo({ top: key === "End" ? document.scrollingElement.scrollHeight : 0, behavior: "instant" });
       } else if (key === "Backspace" || key === "Delete") doc.execCommand(key === "Delete" ? "forwardDelete" : "delete");
-      else if (isSpace && ((el.tagName === "BUTTON") || (el.tagName === "INPUT" && /button|submit/.test(el.type)))) el.click();
-      else if (isSpace && toggle) {
-        // Handled after keyup if the element did not toggle itself on keydown/keyup.
+      else if (isSpace && ((el.tagName === "BUTTON") || (el.tagName === "INPUT" && /button|submit|checkbox|radio/.test(el.type)))) {
+        // Native browser default action for Space on buttons/inputs happens on keyup unless keydown was prevented.
+      } else if (isSpace && toggle) {
+        // Custom ARIA toggle: let keyup finish and let Rust wait briefly before any fallback click.
       } else if (init.key.length === 1) doc.execCommand("insertText", false, init.key);
     }
     fire(el, "KeyboardEvent", "keyup", init);
-    if (isSpace && toggle && go && el.isConnected && beforeState !== null && toggleState(el) === beforeState) {
+    const nativeSpaceControl =
+      el.tagName === "BUTTON" || (el.tagName === "INPUT" && /button|submit|checkbox|radio/.test(el.type));
+    if (isSpace && go && el.isConnected && nativeSpaceControl) {
       el.click();
     }
     if (isSpace && toggle) {
       const afterState = toggleState(el);
       if (afterState !== null) {
-        return afterState === beforeState
-          ? `Pressed Space, but ${describe(el)} did not change (still ${afterState}).`
-          : `Pressed Space. ${describe(el)} is now ${afterState}.`;
+        if (beforeState !== null && afterState === beforeState) {
+          return {
+            pending: {
+              kind: "space",
+              ref: refOf(el),
+              said: describe(el),
+              before: beforeState,
+              cover: "",
+              fallback: go && el.isConnected && !nativeSpaceControl,
+            },
+          };
+        }
+        return `Pressed Space. ${describe(el)} is now ${afterState}.`;
       }
     }
     return `Pressed ${key}.`;
@@ -830,10 +848,21 @@
     state: () => `${document.readyState} ${mem.changes}`,
     where: () => `${location.href}\n${document.title}`,
     has: () => (fold(pageText()).includes(fold(input.text)) ? "yes" : "no"),
+    toggle_state: () => {
+      const el = mem.byRef.get(String(input.ref ?? "").replace(/[[\]]/g, ""))?.deref();
+      return el?.isConnected ? (toggleState(el) ?? "") : "";
+    },
+    toggle_click: () => {
+      const el = mem.byRef.get(String(input.ref ?? "").replace(/[[\]]/g, ""))?.deref();
+      if (!el?.isConnected || el.disabled || el.getAttribute("aria-disabled") === "true") return "";
+      withoutFileWindow(() => el.click());
+      return toggleState(el) ?? "";
+    },
     snapshot, find, read, click, type, press, select, scroll,
   };
   try {
-    return `+${actions[input.action]()}`;
+    const out = actions[input.action]();
+    return out && typeof out === "object" && out.pending ? `?${JSON.stringify(out.pending)}` : `+${out}`;
   } catch (e) {
     return `!${e instanceof Refusal ? e.message : `The page refused: ${e?.message ?? e}`}`;
   }

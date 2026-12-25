@@ -112,6 +112,26 @@ mod mac {
     flex: 1;
     gap: 8px;
   }
+  .async-cb {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 360px;
+    padding: 8px;
+    margin-top: 6px;
+    border: 1px solid #ccc;
+    cursor: pointer;
+  }
+  .inner-box {
+    display: inline-block;
+    width: 18px;
+    height: 18px;
+    border: 2px solid #555;
+  }
+  .inner-label {
+    display: inline-block;
+    flex: 1;
+  }
   .material-icons {
     font-size: 14px;
   }
@@ -175,6 +195,25 @@ mod mac {
 <!-- Pattern 4: checkbox whose handler refuses to toggle (state does not change) -->
 <div id="cb-locked" class="acx-icon" role="checkbox" aria-checked="false" tabindex="0" aria-label="Pole zablokowane"></div>
 
+<!-- Pattern 5: role="checkbox" with inner elements updating aria-checked via queueMicrotask -->
+<div id="cb-micro" class="async-cb" role="checkbox" aria-checked="false" tabindex="0">
+  <span class="inner-box"></span>
+  <span class="inner-label">Zgoda microtask</span>
+</div>
+
+<!-- Pattern 6: role="checkbox" with inner elements updating aria-checked via setTimeout(~100ms) -->
+<div id="cb-delay" class="async-cb" role="checkbox" aria-checked="false" tabindex="0">
+  <span class="inner-box"></span>
+  <span class="inner-label">Zgoda opozniona</span>
+</div>
+
+<!-- Pattern 7: role="checkbox" with own Space keyup handler (no preventDefault) updating asynchronously -->
+<div id="cb-space-own" class="async-cb" role="checkbox" aria-checked="false" tabindex="0">
+  <span class="inner-box"></span>
+  <span class="inner-label">Wlasna spacja</span>
+</div>
+
+<pre id="counts"></pre>
 <pre id="log"></pre>
 <script>
   const log = [];
@@ -213,6 +252,56 @@ mod mac {
   document.getElementById('cb-diag').addEventListener('change', (e) => mark('diag:' + e.target.checked));
   document.getElementById('rd-collect').addEventListener('change', (e) => mark('collect:' + e.target.checked));
   document.getElementById('cb-locked').addEventListener('click', () => mark('locked:ignored'));
+
+  const counts = { micro: 0, delay: 0, spaceOwn: 0 };
+  const showCounts = () => {
+    document.getElementById('counts').textContent =
+      `micro=${counts.micro},delay=${counts.delay},spaceOwn=${counts.spaceOwn}`;
+  };
+  showCounts();
+
+  const flipAria = (el) => {
+    el.setAttribute('aria-checked', String(el.getAttribute('aria-checked') !== 'true'));
+  };
+
+  // Pattern 5: queueMicrotask on click and on Space keydown (without preventDefault)
+  const cbMicro = document.getElementById('cb-micro');
+  const scheduleMicro = () => {
+    counts.micro += 1;
+    showCounts();
+    queueMicrotask(() => flipAria(cbMicro));
+  };
+  cbMicro.addEventListener('click', scheduleMicro);
+  cbMicro.addEventListener('keydown', (e) => {
+    if (e.key === ' ' || e.code === 'Space') scheduleMicro();
+  });
+
+  // Pattern 6: setTimeout(100ms) on click and on Space keydown (without preventDefault)
+  const cbDelay = document.getElementById('cb-delay');
+  const scheduleDelay = () => {
+    counts.delay += 1;
+    showCounts();
+    setTimeout(() => flipAria(cbDelay), 100);
+  };
+  cbDelay.addEventListener('click', scheduleDelay);
+  cbDelay.addEventListener('keydown', (e) => {
+    if (e.key === ' ' || e.code === 'Space') scheduleDelay();
+  });
+
+  // Pattern 7: sync click + own Space keyup handler (without preventDefault) updating via setTimeout(80ms)
+  const cbSpaceOwn = document.getElementById('cb-space-own');
+  cbSpaceOwn.addEventListener('click', () => {
+    counts.spaceOwn += 1;
+    showCounts();
+    flipAria(cbSpaceOwn);
+  });
+  cbSpaceOwn.addEventListener('keyup', (e) => {
+    if (e.key === ' ' || e.code === 'Space') {
+      counts.spaceOwn += 1;
+      showCounts();
+      setTimeout(() => flipAria(cbSpaceOwn), 80);
+    }
+  });
 </script>"#
         .to_string()
     }
@@ -399,6 +488,48 @@ mod mac {
                 !page_text.contains("help-audio") && !page_text.contains("help-loc") && !page_text.contains("help-diag") && !page_text.contains("help-collect"),
                 format!("help buttons were never accidentally clicked: {page_text}"),
             );
+
+            // 11. Async ARIA checkboxes (queueMicrotask, setTimeout 100ms, own Space without preventDefault):
+            // each must toggle EXACTLY ONCE on 1 click and EXACTLY ONCE on 1 Space (2 toggles total each).
+            let snap_async = step(&handle, bot, json!({ "action": "snapshot" }));
+            for (label, key_name) in [
+                ("Zgoda microtask", "micro"),
+                ("Zgoda opozniona", "delay"),
+                ("Wlasna spacja", "spaceOwn"),
+            ] {
+                let line = line_with(&snap_async, label);
+                check(&mut failures, line.is_some(), format!("async checkbox present: {label}"));
+                if let Some(line) = line {
+                    let r = ref_of(line);
+                    let click_out = step(&handle, bot, json!({ "action": "click", "ref": r }));
+                    check(
+                        &mut failures,
+                        click_out.contains("Now checked") && !click_out.contains("did not change"),
+                        format!("async {label}: click reports Now checked: {click_out}"),
+                    );
+                    let after_click_text = step(&handle, bot, json!({ "action": "read" }));
+                    check(
+                        &mut failures,
+                        after_click_text.contains(&format!("{key_name}=1")),
+                        format!("async {label}: exactly 1 toggle after click ({key_name}=1): {after_click_text}"),
+                    );
+                    let space_out = step(&handle, bot, json!({ "action": "press", "key": "Space" }));
+                    check(
+                        &mut failures,
+                        space_out.contains("now not checked") && !space_out.contains("did not change"),
+                        format!("async {label}: Space reports now not checked: {space_out}"),
+                    );
+                    let after_space_text = step(&handle, bot, json!({ "action": "read" }));
+                    check(
+                        &mut failures,
+                        after_space_text.contains(&format!("{key_name}=2")),
+                        format!("async {label}: exactly 1 toggle after Space ({key_name}=2 total): {after_space_text}"),
+                    );
+                    let snap_end = step(&handle, bot, json!({ "action": "snapshot" }));
+                    let end_ok = line_with(&snap_end, label).is_some_and(|l| l.contains("not checked"));
+                    check(&mut failures, end_ok, format!("async {label}: final state is not checked"));
+                }
+            }
 
             println!("DONE failures={}", failures.len());
             handle.exit(if failures.is_empty() { 0 } else { 1 });
