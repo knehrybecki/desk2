@@ -14,9 +14,11 @@ const repo = "https://github.com/knehrybecki/desk2";
 /** Where people join the iPhone test: the public link of TestFlight. While it is empty, the page says that it opens soon. */
 const testflight = "https://testflight.apple.com/join/TkKX8mEb";
 if (testflight && !/^https:\/\/testflight\.apple\.com\/join\/\w+$/.test(testflight)) throw new Error(`Not a public TestFlight link: ${testflight}`);
-/** Where people ask to join the Android test: the owner's Google Form. While it is empty, the page does not mention the test. */
-const androidTest = "https://docs.google.com/forms/d/e/1FAIpQLSdSScRXTV8kPioTWm8qEga2eeVVqXhB7Z3CURa8LJrd6Rrxew/viewform";
-if (androidTest && !/^https:\/\/(docs\.google\.com\/forms\/|forms\.gle\/)\S+$/.test(androidTest)) throw new Error(`Not a Google Form link: ${androidTest}`);
+/** Where people join the closed Android test in Google Play. While it is empty, the page says that it opens soon. */
+const androidTest = "https://play.google.com/apps/testing/app.desk2.mobile";
+if (androidTest && !/^https:\/\/play\.google\.com\/apps\/testing\/[\w.]+$/.test(androidTest)) throw new Error(`Not a Google Play test link: ${androidTest}`);
+/** Google Play shows the test only to members of this open group, so the sentence by the button leads there first. */
+const testGroup = "https://groups.google.com/g/desk-app-testers";
 /** Publishing replaces the whole site, so the page is never built without the policy that the phone app links to. */
 const controller = readController();
 const policies = Object.fromEntries(["pl", "en"].map((lang) => [lang, render(fill(fs.readFileSync(path.join(here, "..", "docs", "play-store", `privacy-policy.${lang}.md`), "utf8"), controller))]));
@@ -26,15 +28,17 @@ const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, 
 
 /** Each word on its own, so that the film can say them one by one. */
 const words = (text) => text.split(" ").map((w) => `<span>${esc(w)}</span>`).join(" ");
-/** The phones have no file to download: their testers join at Apple, and by the owner's form for Google Play. */
+/** The phones have no file to download: their testers join at Apple, and in Google Play. */
 const tests = { ios: { url: testflight, tip: "iosNote", tab: "" }, android: { url: androidTest, tip: "testNote", tab: ' target="_blank" rel="noopener"' } };
 const action = (system, t) => {
   const test = tests[system];
   if (!test) return `<a href="${repo}/releases">${t.download}</a>`;
   return test.url ? `<a href="${esc(test.url)}"${test.tab}>${t.join}</a>` : `<span class="soon">${t.joinSoon}</span>`;
 };
-/** What happens after joining: under the button in the list. */
-const tip = (system, t) => tests[system]?.url ? `<p class="note">${t[tests[system].tip]}</p>` : "";
+/** The sentence about the test, with its link to the group in place of {group}. */
+const note = (text, t) => text.replace("{group}", `<a href="${testGroup}" target="_blank" rel="noopener">${t.testGroup}</a>`);
+/** What joining needs: under the button in the list. */
+const tip = (system, t) => tests[system]?.url ? `<p class="note">${note(t[tests[system].tip], t)}</p>` : "";
 
 /** The quick tour of the film: what the window shows (one per caption), and what the camera and the phone beside it show. */
 const desktop = (t) => `<i class="w a"></i><i class="w b"></i><i class="w c"></i><b class="ok">${t.approve}</b>`;
@@ -101,7 +105,7 @@ const page = (lang, t) => `<!doctype html>
     <img class="logo" src="/assets/logo.png" width="256" height="256" alt="">
     <h1>${t.name}</h1>
     <p class="lead">${t.lead}</p>
-    <a class="get" id="get" href="${repo}/releases">${t.get}</a>${androidTest ? `\n    <p class="note" id="test" hidden>${t.testNote}</p>` : ""}
+    <a class="get" id="get" href="${repo}/releases">${t.get}</a>${androidTest ? `\n    <p class="note" id="test" hidden>${note(t.testNote, t)}</p>` : ""}
     <p class="more"><a id="all" href="${repo}/releases">${t.all}</a></p>
     <p class="note" id="note">${t.note}</p>
   </div>
@@ -154,4 +158,4 @@ fs.cpSync(path.join(here, "assets"), path.join(dist, "assets"), { recursive: tru
 for (const f of ["style.css", "app.js", "releases.mjs", "film.js", "_headers"]) fs.copyFileSync(path.join(here, f), path.join(dist, f));
 fs.writeFileSync(path.join(dist, "index.html"), page("pl", strings.pl));
 fs.writeFileSync(path.join(dist, "en", "index.html"), page("en", strings.en));
-console.log("Built", path.relative(process.cwd(), dist) || dist, "with", Object.keys(files.found).join(", ") || "no files", testflight ? "and TestFlight" : "and no TestFlight link", androidTest ? "and the Android test form" : "and no Android test form");
+console.log("Built", path.relative(process.cwd(), dist) || dist, "with", Object.keys(files.found).join(", ") || "no files", testflight ? "and TestFlight" : "and no TestFlight link", androidTest ? "and the Android test" : "and no Android test");
