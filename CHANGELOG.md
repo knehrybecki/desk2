@@ -5,6 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [2.0.13] - 2026-12-25
+
 ### Added
 - "+" of a project in the work tree of Sessions asks whether the new session is a chat or a terminal (CLI). With "Remember the choice" it opens that one at once; Shift-click on "+" asks again.
 - "Done for today" on Start: one silence until an hour of the morning, 7:00 unless you choose another one between 5:00 and 9:00. The window shows which sessions work, which wait for you, and the limits of the accounts. Until that hour the phones, the notifications and sounds of the computer and the calls of agents and bots are silent. What sessions, bots and workflows finish, ask or stop at is collected on Start, and so are a disk that was unplugged, the messages of agents and those of the Guardian. A click opens the session or the workflow.
@@ -22,11 +24,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Changed
 - Cmd+Left / Cmd+Right go round: after the last project comes the first one, and the other way. The work tree scrolls to the session that becomes active when it is out of sight, or to the row it is folded in.
 - The question before closing a session or a project starts at "End", so Enter answers it. Removing a project from Desk still starts at "Cancel".
+- Sessions open and close faster. A closed session leaves the screen with the click and Desk ends it behind that; when it cannot be ended, it comes back with the reason. A new terminal no longer waits for git, for the layout to be saved or for its shell to start twice.
 - The work tree of Sessions is calmer: no card around the open branch, one clear background for the open session, and the icons of sessions in line with their branch.
 
 ### Fixed
 - More questions of agents count as a consent, in Polish and English: deploying, ordering, signing, transfers, payments and refunds, invoices, overwriting, wiping and resetting, uploading, inviting, giving access, merging into the main branch and similar, also when only an answer or its description says so. "Pick recommended" leaves them alone, notifications have no ready answers for them, and in a conversation "Yes" has to be held. Questions about performance ("wydajność") no longer count as one.
 - Phone: the card of a question chooses no answer in advance when the question asks for a consent. Before, the first answer was chosen, so "Answer" alone sent it.
+- Closing a terminal no longer freezes the window and the other terminals. Each one held them for at least 50 ms, so a project with six sessions took about a third of a second.
 - Options → Updates: "Download and restart" no longer looks dead while sessions run. The question about them was below the release notes, out of sight; now it is right under the button.
 - The bar of an update shows the real download: the percentage and the size, then that Desk installs it. Before, it stood still.
 - Dragging a project or a session over the work tree no longer leaves the rows on its way highlighted.

@@ -396,18 +396,40 @@ impl Tmux {
         for e in &env {
             args.extend(["-e", e]);
         }
-        args.extend([shell.as_str(), "-lc", script]);
-        let file_base = crate::file_panel::Baseline::capture(cwd);
-        self.run(&args)?;
-        if let Err(e) = self.tag(slug, &cwd_s, agent, instance, account) {
-            // An untagged session would later be taken for another one.
-            let _ = self.kill_session(slug);
+        let plain = crate::agents::is_plain_shell(script);
+        if plain {
+            // The script would only start the same shell a second time.
+            args.extend([shell.as_str(), "-li"]);
+        } else {
+            args.extend([shell.as_str(), "-lc", script]);
+        }
+        // An agent may write at once, so its starting point is read before it runs. A shell does not wait for git.
+        let file_base = if plain { None } else { crate::file_panel::Baseline::capture(cwd) };
+        // One call to tmux: the session is never seen without its tags.
+        let target = format!("={slug}:");
+        let instance = instance.to_string();
+        args.push(";");
+        args.extend(tag_args(&target, &cwd_s, agent, &instance, account));
+        if let Err(e) = self.run(&args) {
+            // An untagged session would later be taken for another one. One that was here before stays.
+            if !e.starts_with("duplicate session") {
+                let _ = self.kill_session(slug);
+            }
             return Err(e);
         }
-        if let Some(base) = file_base {
-            let _ = self.run(&["set-option", "-t", &format!("={slug}:"), "@desk_file_panel_base", &base]);
+        if plain {
+            let (tmux, cwd) = (self.clone(), cwd.to_path_buf());
+            std::thread::spawn(move || tmux.keep_file_base(&target, crate::file_panel::Baseline::capture(&cwd)));
+        } else {
+            self.keep_file_base(&target, file_base);
         }
         Ok(())
+    }
+
+    fn keep_file_base(&self, target: &str, base: Option<String>) {
+        if let Some(base) = base {
+            let _ = self.run(&["set-option", "-t", target, "@desk_file_panel_base", &base]);
+        }
     }
 
     /// Record what the session was started for (`list_sessions` reads it back).
@@ -419,22 +441,7 @@ impl Tmux {
         instance: u32,
         account: &str,
     ) -> Result<(), String> {
-        // `set-option -t` takes a pane target: `=name` alone is not a session there.
-        let target = format!("={slug}:");
-        let instance = instance.to_string();
-        for (k, v) in [
-            ("@desk_path", path),
-            ("@desk_agent", agent),
-            ("@desk_instance", instance.as_str()),
-        ] {
-            self.run(&["set-option", "-t", &target, k, v])?;
-        }
-        if account.is_empty() {
-            let _ = self.run(&["set-option", "-u", "-t", &target, "@desk_account"]);
-        } else {
-            self.run(&["set-option", "-t", &target, "@desk_account", account])?;
-        }
-        Ok(())
+        self.run(&tag_args(&format!("={slug}:"), path, agent, &instance.to_string(), account)).map(|_| ())
     }
 
     /// Tag sessions that lost their tags (desk 0.1 dev builds failed to set
@@ -970,6 +977,21 @@ impl Tmux {
         self.run(&["kill-session", "-t", &format!("={slug}")])
             .map(|_| ())
     }
+}
+
+/// The tags of a session as one line of tmux commands. `target` is `=name:`, because `set-option -t` takes a pane
+/// target: `=name` alone is not a session there.
+fn tag_args<'a>(target: &'a str, path: &'a str, agent: &'a str, instance: &'a str, account: &'a str) -> Vec<&'a str> {
+    let mut args = Vec::new();
+    for (k, v) in [("@desk_path", path), ("@desk_agent", agent), ("@desk_instance", instance)] {
+        args.extend(["set-option", "-t", target, k, v, ";"]);
+    }
+    if account.is_empty() {
+        args.extend(["set-option", "-qu", "-t", target, "@desk_account"]);
+    } else {
+        args.extend(["set-option", "-t", target, "@desk_account", account]);
+    }
+    args
 }
 
 pub fn parse_sessions(out: &str) -> Vec<SessionInfo> {
@@ -1744,6 +1766,35 @@ bind-key -T root M-MouseDown3Status        display-menu -O -T y
         for (name, value) in old_files {
             assert_eq!(fs::read_to_string(support.join(name)).unwrap(), value, "{name}");
         }
+    }
+
+    /// The shell of a tile starts once, not twice, and a taken name does not end the session that has it.
+    #[test]
+    fn a_plain_shell_starts_directly_and_a_taken_name_stays() {
+        if Command::new("tmux").arg("-V").output().is_err() {
+            eprintln!("tmux not installed; skipped");
+            return;
+        }
+        struct Server(Tmux);
+        impl Drop for Server {
+            fn drop(&mut self) {
+                let _ = self.0.run(&["kill-server"]);
+            }
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().canonicalize().unwrap();
+        let t = Server(Tmux::new(&dir, "tmux".into()).unwrap().with_socket(&format!("desk-shell-{}", std::process::id())));
+        let script = crate::agents::launch_script("shell", "", Path::new("/none"));
+        assert!(crate::agents::is_plain_shell(&script) && !crate::agents::is_plain_shell("claude; exec zsh -l"));
+        let start = std::time::Instant::now();
+        t.0.new_session("s", &dir, &script, &[("DESK_SLUG", "s".into())], "shell", 3, "").unwrap();
+        eprintln!("a shell session is ready after {:?}", start.elapsed());
+        assert!(t.0.started_with("s").trim_end().ends_with("-li"), "{}", t.0.started_with("s"));
+        let want = vec![SessionInfo { slug: "s".into(), path: dir.display().to_string(), agent: "shell".into(), instance: 3, account: String::new() }];
+        assert_eq!(t.0.list_sessions(), want);
+        let error = t.0.new_session("s", &dir, &script, &[], "codex", 1, "x").unwrap_err();
+        assert!(error.starts_with("duplicate session"), "{error}");
+        assert_eq!(t.0.list_sessions(), want);
     }
 
     /// Real tmux on a throwaway socket: a new session must come back tagged

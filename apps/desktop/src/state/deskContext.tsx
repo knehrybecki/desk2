@@ -11,6 +11,7 @@ import { type TileView } from "@/lib/tileChat";
 import { keepSince } from "@/lib/workSince";
 import { themeById } from "@/lib/themes";
 import { applyPrefs, hasStored, setPrefs } from "@/state/prefs";
+import { useClosingSlugs } from "@/state/closingSlugs";
 import { createAutostartScheduler } from "@/state/autostart";
 import { autostartKeys, resumeAll } from "@/state/restore";
 import {
@@ -239,7 +240,9 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
     if (states) setStates((prev) => states.map((next) => keepSince(prev.find((s) => s.slug === next.slug), next)));
   }, [bootstrap]);
 
-  const rawSessions = liveSessions ?? bootstrap?.sessions ?? [];
+  const { closing, whileClosing } = useClosingSlugs();
+  const listed = liveSessions ?? bootstrap?.sessions;
+  const rawSessions = useMemo(() => (listed ?? []).filter((s) => !closing.has(s.slug)), [listed, closing]);
   const rawSessionsRef = useRef(rawSessions);
   rawSessionsRef.current = rawSessions;
   const hiddenSessionSlugs = bootstrap?.layout.hiddenSessionSlugs;
@@ -561,12 +564,14 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
           opts.model, opts.effort, opts.place, opts.task, opts.branch,
         );
         forgetTileChat(slug);
-        if (keepAccount) await persistLayout(keepAccount).catch(console.warn);
+        // `persistLayout` changes the layout on the screen at once; the terminal does not wait for the disk.
+        const saves: Promise<void>[] = [];
+        if (keepAccount) saves.push(persistLayout(keepAccount).catch(console.warn));
         // A project removed from the list comes back when it is opened again.
         const stored = qc.getQueryData<Bootstrap>(["bootstrap"])?.layout;
         if (stored && unhideProject(stored, path)) {
-          await persistLayout((layout) => unhideProject(layout, path) ?? {}).catch(console.warn);
-          void qc.invalidateQueries({ queryKey: ["projects"] });
+          saves.push(persistLayout((layout) => unhideProject(layout, path) ?? {}).catch(console.warn)
+            .then(() => void qc.invalidateQueries({ queryKey: ["projects"] })));
         }
         if (opts.input) await api.typeIntoSession(slug, opts.input);
         setHiddenSlugs((prev) => {
@@ -577,8 +582,9 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
         // Known to the screen before it is selected.
         await qc.refetchQueries({ queryKey: isCloudSlug(slug) ? CLOUD_RUNS_KEY : ["sessions"] });
         const started = qc.getQueryData<SessionInfo[]>(["sessions"])?.find((s) => s.slug === slug);
-        if (started) await persistLayout((layout) => rememberTile(layout, started, true, opts.command)).catch(console.warn);
+        if (started) saves.push(persistLayout((layout) => rememberTile(layout, started, true, opts.command)).catch(console.warn));
         setActiveSlug(slug);
+        await Promise.all(saves);
         return slug;
       } finally {
         releaseReservedInstance(inFlightInstancesRef.current, path, agent, nextInstance);
@@ -685,20 +691,25 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
     async (slug: string) => {
       if (lockedRef.current) throw new Error("Desk jest zablokowany");
       const session = rawSessionsRef.current.find((s) => s.slug === slug);
-      await api.killSession(slug);
-      // A session put to sleep gets its chat back when it wakes up.
-      const slept = qc.getQueryData<Bootstrap>(["bootstrap"])?.layout.slept;
-      if (!slept?.some((s) => s.slug === slug)) forgetTileChat(slug);
-      setHiddenSlugs((prev) => prev.has(slug) ? new Set([...prev].filter((item) => item !== slug)) : prev);
-      if (session) await persistLayout((layout) => closedTile(layout, session)).catch(console.warn);
-      await qc.invalidateQueries({ queryKey: ["sessions"] });
-      setActiveSlugState((cur) => {
-        const next = cur === slug ? null : cur;
-        if (next !== cur && next) writeSavedActiveSlug(next);
-        return next;
-      });
+      const wasActive = activeRef.current === slug;
+      // The tile goes away with the click; the backend ends the session behind it.
+      setActiveSlugState((cur) => (cur === slug ? null : cur));
+      try {
+        await whileClosing(slug, async () => {
+          await api.killSession(slug);
+          // A session put to sleep gets its chat back when it wakes up.
+          const slept = qc.getQueryData<Bootstrap>(["bootstrap"])?.layout.slept;
+          if (!slept?.some((s) => s.slug === slug)) forgetTileChat(slug);
+          setHiddenSlugs((prev) => prev.has(slug) ? new Set([...prev].filter((item) => item !== slug)) : prev);
+          if (session) await persistLayout((layout) => closedTile(layout, session)).catch(console.warn);
+          await qc.invalidateQueries({ queryKey: ["sessions"] });
+        });
+      } catch (e) {
+        if (wasActive) setActiveSlugState((cur) => cur ?? slug);
+        throw e;
+      }
     },
-    [persistLayout, qc],
+    [persistLayout, qc, whileClosing],
   );
 
   const home = bootstrap?.home ?? "";

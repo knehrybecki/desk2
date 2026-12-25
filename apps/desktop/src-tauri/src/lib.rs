@@ -1586,7 +1586,8 @@ fn restore_discard(saver: State<restore::Saver>, slug: String) {
     saver.forget(&slug);
 }
 
-#[tauri::command]
+/// Starts a program, so not on the main thread.
+#[tauri::command(async)]
 fn pty_attach(
     handle: AppHandle,
     app: State<App>,
