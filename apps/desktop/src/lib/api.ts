@@ -4,6 +4,7 @@ import type { LiveRisk } from "./liveSession";
 import type { QuickNumbers, QuickPlan, QuickReport } from "./quickBar";
 import type { QuickIntent } from "./quickCommands";
 import type { ScreenLook } from "./screenLive";
+import type { UpdateProgress } from "./updateProgress";
 import type { ChatAttachment } from "./chatStore";
 import { launchView, setAcpAgents, setFreeAgents, type TileView } from "./tileChat";
 import type { ResumeItem, ResumePlan } from "./updateResume";
@@ -1724,7 +1725,14 @@ export const api = {
   updateResumeClaim: async (chatId: string): Promise<ResumeItem | null> => invoke("update_resume_claim", { chatId }),
   updateResumeDone: async (version: string, text: string, reason?: "update" | "restart"): Promise<void> =>
     invoke("update_resume_done", { version, text, reason: reason ?? null }),
-  updateInstall: async (version: string): Promise<void> => invoke<void>("update_install", { version }),
+  updateInstall: async (version: string, onProgress?: (p: UpdateProgress) => void): Promise<void> => {
+    const stop = onProgress && isTauriRuntime() ? await listen<UpdateProgress>("update://progress", (ev) => onProgress(ev.payload)) : undefined;
+    try {
+      await invoke<void>("update_install", { version });
+    } finally {
+      stop?.();
+    }
+  },
   // --- chat (chat.rs): headless agent chats streaming `chat://event` ---
   chatStart: async (chatId: string, agent: ChatAgent, cwd: string, model: string | null, effort: string | null, permission: ChatPermission, resume: string | null = null, options?:{disabledMcp?:string[];account?:string;provider?:string;screen?:boolean}): Promise<string | null> => {
     // Outside the four built-in backends the generic ACP kind carries the agent id.

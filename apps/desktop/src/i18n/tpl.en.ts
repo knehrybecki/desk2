@@ -680,6 +680,8 @@ export const tplEn = {
   "op.012": "This installation requires a manual download from GitHub releases.",
   "op.013": "Could not read update status.",
   "op.014": "This shortcut works in every app: add the ⌘, Ctrl or Alt (⌥) key.",
+  "op.015": "Downloading…",
+  "op.016": "Update progress",
   "bots.001": "No bots yet.",
   "bots.002": "No automations yet.",
   "bots.003": "Add a name, instruction and project folder. The bot only runs through the trigger you select.",

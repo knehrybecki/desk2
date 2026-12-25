@@ -37,6 +37,17 @@ describe("native screen data sources", () => {
     native.invoke.mockResolvedValue(projects);
     expect(await api.listProjects()).toBe(projects);
   });
+  it("reports the download of an update and stops listening when it ends", async () => {
+    const stop = vi.fn();
+    native.listen.mockReset().mockResolvedValue(stop);
+    const onProgress = vi.fn();
+    await expect(api.updateInstall("2.0.7", onProgress)).rejects.toThrow("native offline");
+    expect(native.listen).toHaveBeenCalledWith("update://progress", expect.any(Function));
+    const progress = { downloaded: 1, total: 2, finished: false };
+    native.listen.mock.calls[0][1]({ payload: progress });
+    expect(onProgress).toHaveBeenCalledWith(progress);
+    expect(stop).toHaveBeenCalledTimes(1);
+  });
   it("tells the core which recording to stop", async () => {
     native.invoke.mockResolvedValue(undefined);
     await api.voiceStop({ owner: "live", captureId: 7 });

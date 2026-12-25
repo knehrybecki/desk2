@@ -428,10 +428,28 @@
 <span class="ui-strong t-accent">Dostępna wersja <span class="mono">{{foundVersion}}</span></span>
 <sc-if value="{{foundDate}}" hint-placeholder-val="{{false}}"><div class="mono subtle caption">{{foundDate}}</div></sc-if>
 </div>
-<sc-if value="{{canInstall}}" hint-placeholder-val="{{true}}"><button class="btn-primary" onClick="{{installUpdate}}" disabled="{{installing}}">{{installLabel}}</button></sc-if>
+<sc-if value="{{showInstall}}" hint-placeholder-val="{{true}}"><button class="btn-primary" onClick="{{installUpdate}}" disabled="{{installing}}">{{installLabel}}</button></sc-if>
 <sc-if value="{{needsManualDownload}}" hint-placeholder-val="{{false}}"><a class="btn-primary" href="{{downloadUrl}}" target="_blank" rel="noreferrer" onClick="{{openReleases}}">Pobierz z wydań GitHub</a></sc-if>
 </div>
-<sc-if value="{{installing}}" hint-placeholder-val="{{false}}"><div class="bar"><i style="width: 100%; background: var(--accent)"></i></div></sc-if>
+<sc-if value="{{installing}}" hint-placeholder-val="{{false}}">
+<div class="stack" style="gap: 6px">
+<div class="bar" role="progressbar" aria-label="Postęp aktualizacji" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{updPercent}}"><i style="width: {{updWidth}}; background: var(--accent); transition: width 0.2s linear"></i></div>
+<span class="mono subtle caption">{{updSize}}</span>
+</div>
+</sc-if>
+<sc-if value="{{confirming}}" hint-placeholder-val="{{false}}">
+<div class="surface card stack" role="alertdialog" aria-label="Aktywne sesje agentów" style="gap: 10px; border: 1px solid var(--amber)">
+<div class="ui-strong">Aktywne sesje agentów</div>
+<span class="muted">Aktualizacja uruchomi Desk ponownie. Poniższe sesje są teraz uruchomione:</span>
+<ul class="mono muted" style="margin: 0; padding-left: 16px; line-height: 22px; max-height: 176px; overflow: hidden auto" tabIndex="0">
+<sc-for list="{{confirmSessions}}" as="sess" hint-placeholder-count="2"><li>{{sess.label}}</li></sc-for>
+</ul>
+<div class="row wrap" style="justify-content: flex-end; gap: 8px">
+<button class="btn-ghost" ref="{{confirmRef}}" onClick="{{cancelInstall}}">Anuluj</button>
+<button class="btn-primary" onClick="{{confirmInstall}}">Zainstaluj mimo to i uruchom ponownie</button>
+</div>
+</div>
+</sc-if>
 <sc-if value="{{needsManualDownload}}" hint-placeholder-val="{{false}}"><div class="muted">{{manualReason}}</div></sc-if>
 <sc-if value="{{canInstall}}" hint-placeholder-val="{{true}}"><span class="muted">Instalacja nastąpi dopiero po Twoim kliknięciu. Sesje działają dalej w tmux i wrócą po ponownym uruchomieniu.</span></sc-if>
 <sc-if value="{{hasNotes}}" hint-placeholder-val="{{false}}">
@@ -443,19 +461,6 @@
 </div>
 </sc-if>
 <sc-if value="{{noNotes}}" hint-placeholder-val="{{false}}"><div class="muted">Brak opisu zmian w tym wydaniu.</div></sc-if>
-<sc-if value="{{confirming}}" hint-placeholder-val="{{false}}">
-<div class="surface card stack" role="alertdialog" aria-label="Aktywne sesje agentów" style="gap: 10px; border: 1px solid var(--amber)">
-<div class="ui-strong">Aktywne sesje agentów</div>
-<span class="muted">Aktualizacja uruchomi Desk ponownie. Poniższe sesje są teraz uruchomione:</span>
-<ul class="mono muted" style="margin: 0; padding-left: 16px; line-height: 22px">
-<sc-for list="{{confirmSessions}}" as="sess" hint-placeholder-count="2"><li>{{sess.label}}</li></sc-for>
-</ul>
-<div class="row wrap" style="justify-content: flex-end; gap: 8px">
-<button class="btn-ghost" onClick="{{cancelInstall}}">Anuluj</button>
-<button class="btn-primary" onClick="{{confirmInstall}}">Zainstaluj mimo to i uruchom ponownie</button>
-</div>
-</div>
-</sc-if>
 </div>
 </sc-if>
 <sc-if value="{{upToDate}}" hint-placeholder-val="{{false}}"><span class="row t-emerald"><span class="dot dot--emerald"></span>Masz najnowszą wersję</span></sc-if>

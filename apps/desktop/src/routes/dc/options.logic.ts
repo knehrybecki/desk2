@@ -8,6 +8,7 @@ import { comboSignature, defaultCombo, OPTION_KEYS, parseCombo } from "@/lib/key
 import { fmtKey, isMac } from "@/lib/platform";
 import { formatMcpTodayUsage } from "../mcpModel";
 import { agentBadge } from "@/lib/agentCatalog";
+import { updateProgressView } from "@/lib/updateProgress";
 
 export { OPTION_KEYS };
 const AGENT_ART = { claude: 'claude', codex: 'codex', gemini: 'gemini', grok: 'grok', opencode: 'opencode', aider: 'aider', cursor: 'cursor', 'mistral-vibe': 'mistral-vibe' };
@@ -79,8 +80,10 @@ export class Component extends DCLogic {
       permDefault: 'ask', agentPerms: {}, agentCliUpdates: 'remind', promptCacheTimer: false, perAgentOpen: false,
       orchSkill: false, nestLimit: 4, autoClose: false, coordApprove: false,
       speedRaw: undefined, mcpLimitRaw: undefined, editing: -1, invalid: -1, keyError: '', leader: 'claude', addingFolder: false,
-      query: '', preview: true, update: 'idle', found: null, confirmSessionList: null, unavailableReason: '', releasesUrl: RELEASES_URL
+      query: '', preview: true, update: 'idle', found: null, updateProgress: null, confirmSessionList: null, unavailableReason: '', releasesUrl: RELEASES_URL
     };
+    // Stable, so that it runs once when the question appears: focus also scrolls it into view.
+    this.confirmRef = el => { if (el) el.focus(); };
   }
   keysOf() { return this.props.keys || {}; }
   comboOf(id, initial) { const k = this.keysOf()[id]; return k === undefined ? initial : k; }
@@ -267,6 +270,8 @@ export class Component extends DCLogic {
     const installing = upd === 'installing';
     const confirming = upd === 'confirming';
     const available = upd === 'available' || confirming || installing;
+    const progress = updateProgressView(s.updateProgress);
+    const downloadLabel = this.tr('Pobieram…') + (s.updateProgress && progress.percent !== undefined ? ' ' + progress.percent + '%' : '');
     const upToDate = upd === 'upToDate';
     const unavailable = upd === 'unavailable';
     const found = s.found;
@@ -287,9 +292,9 @@ export class Component extends DCLogic {
     const runInstall = async () => {
       const target = this.state.found;
       if (!target || !target.installable || this.state.update === 'installing') return;
-      this.setState({ update: 'installing', confirmSessionList: null });
-      try { await actions.installUpdate(target.version); }
-      catch (e) { this.setState({ update: 'available' }); toast(String(e)); }
+      this.setState({ update: 'installing', updateProgress: null, confirmSessionList: null });
+      try { await actions.installUpdate(target.version, updateProgress => this.setState({ updateProgress })); }
+      catch (e) { this.setState({ update: 'available', updateProgress: null }); toast(String(e)); }
     };
     const dropOn = !!layout.dropdown;
     const height = layout.dropdownHeight || 64;
@@ -478,8 +483,12 @@ export class Component extends DCLogic {
       checking, installing, confirming, available, updateFound: available, upToDate, unavailable,
       canCheck: !installing && !confirming,
       canInstall, needsManualDownload,
+      // While Desk asks about the sessions, the question has the buttons.
+      showInstall: canInstall && !confirming,
+      confirmRef: this.confirmRef,
+      updWidth: progress.width, updPercent: progress.percent, updSize: progress.size,
       checkLabel: checking ? this.tr('sprawdzam…') : this.tr('Sprawdź teraz'),
-      installLabel: installing ? this.tr('Instaluję…') : this.tr('Pobierz i uruchom ponownie'),
+      installLabel: installing ? (progress.finished ? this.tr('Instaluję…') : downloadLabel) : this.tr('Pobierz i uruchom ponownie'),
       foundVersion: found ? found.version : '',
       foundDate: found && found.pubDate ? found.pubDate : '',
       hasNotes: notesLines.length > 0,

@@ -475,6 +475,8 @@ export const pl = {
   "upd.show": "Zobacz",
   "upd.go": "Pobierz i uruchom ponownie",
   "upd.busy": "Pobieram…",
+  "upd.installing": "Instaluję…",
+  "upd.progress": "Postęp aktualizacji",
   "upd.manual": "Ta wersja wymaga ręcznej instalacji.",
   "upd.open": "Otwórz stronę",
   "upd.item": "Nowa wersja: Desk {v}",

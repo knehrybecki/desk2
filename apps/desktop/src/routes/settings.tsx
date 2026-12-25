@@ -1,3 +1,4 @@
+import type { UpdateProgress } from "@/lib/updateProgress";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, isTauriRuntime } from "@/lib/api";
@@ -652,7 +653,7 @@ function OtherSections({ tab }: { tab: Tab }) {
     },
     removeFolder: (path: string) => updateLayout({ extraFolders: layout.extraFolders.filter((f) => f !== path) }),
     checkUpdate: () => api.updateCheck(),
-    installUpdate: (v: string) => api.updateInstall(v),
+    installUpdate: (v: string, onProgress?: (p: UpdateProgress) => void) => api.updateInstall(v, onProgress),
     copy: (text: string) => {
       if (!navigator.clipboard?.writeText) {
         return Promise.reject(new Error("Clipboard unavailable"));
