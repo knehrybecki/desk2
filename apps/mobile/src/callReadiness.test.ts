@@ -122,6 +122,6 @@ describe('evaluateCallReadiness', () => {
       iosPermissionGranted: true,
     });
     expect(res.status).toBe('attention');
-    expect(res.checks.find((c) => c.id === 'iosVoip')?.detail).toContain('PushKit VoIP');
+    expect(res.checks.find((c) => c.id === 'iosVoip')?.detail).toMatch(/nie dzwoni wtedy|does not ring then/);
   });
 });

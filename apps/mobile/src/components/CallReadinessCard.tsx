@@ -184,9 +184,9 @@ export function CallReadinessCard({
                   label={c.action.label}
                   onPress={() => openTarget(c.action!.target)}
                 />
-              ) : (
+              ) : c.severity === 'ok' ? (
                 <Icon d={ICON.check} size={16} color={C.done} />
-              )
+              ) : null
             }
           />
         );

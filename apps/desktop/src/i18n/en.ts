@@ -39,7 +39,7 @@ export const en: Record<MessageKey, string> = {
   "agentCalls.choose": "Choose a session",
   "agentCalls.start": "Quiet hours from",
   "agentCalls.until": "Quiet hours until",
-  "agentCalls.phoneHint": "iPhone: a closed app receives a regular time-sensitive APNs alert (valid 60 s when “Agent calls” is enabled in Remote & phone); PushKit/CallKit full-screen ringing is not wired up. Android: the built-in iroh background service rings even when the app is closed (full-screen depends on system permission); during idle sleep an unscheduled 60 s call may expire before the next check.",
+  "agentCalls.phoneHint": "iPhone: with the app closed you get an ordinary notification with a sound, when “Agent calls” is on in Remote & phone. Android: the phone rings also with the app closed, and the full screen depends on the permission of the system. When nothing happens on the computer for long, the phone saves its battery and may miss a call that was not planned.",
   "agentCalls.sessionHint": "Your reply goes to the session that called. Use the approval window when an agent requests permission to use a tool.",
   "agentCalls.sendReply": "Send reply",
   "agentCalls.phonePair": "The phone will not ring: turn on \"Terminal on the phone\" for it in \"Remote & phone\".",

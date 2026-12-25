@@ -100,8 +100,8 @@ export function evaluateCallReadiness(input: CallReadinessInput): CallReadinessR
       severity: 'warn',
       title: pl ? 'Dzwonienie na zamkniętym iPhonie' : 'Ringing on a locked iPhone',
       detail: pl
-        ? 'W tle przychodzi powiadomienie z dźwiękiem (APNs). Pełnoekranowy dzwonek CallKit wymaga włączenia PushKit VoIP na serwerze.'
-        : 'In the background you receive a sound notification (APNs). Full-screen CallKit ringing requires server-side PushKit VoIP.',
+        ? 'Gdy aplikacja jest zamknięta, przychodzi powiadomienie z dźwiękiem. iPhone nie dzwoni wtedy jak przy zwykłej rozmowie.'
+        : 'When the app is closed, you get a notification with a sound. The iPhone does not ring then as it does for a phone call.',
     });
     return finalize(checks, pl);
   }

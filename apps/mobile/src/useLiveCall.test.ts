@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createRuntime, deferred, flush, type Runtime } from './testing/hookRuntime';
 
-const alerts=vi.hoisted(()=>({start:vi.fn(),stop:vi.fn(),shown:vi.fn()}));
-vi.mock('./callAlerts',()=>({startCallAlert:()=>{alerts.start();return alerts.stop;}}));
+const alerts=vi.hoisted(()=>({start:vi.fn(),stop:vi.fn(),shown:vi.fn(),silenced:vi.fn(async(_channel:string,_inFront:boolean)=>false)}));
+vi.mock('./callAlerts',()=>({startCallAlert:()=>{alerts.start();return alerts.stop;},isRingSilenced:alerts.silenced}));
 vi.mock('react', async () => (await import('./testing/hookRuntime')).reactMock);
 vi.mock('react-native', () => ({ Platform: { OS: 'ios' }, Settings: { get: () => undefined } }));
 vi.mock('./callNotifications', () => ({
   dismissIncomingCallNotification: async () => {},
-  presentIncomingCallNotification: async (n: { id: string }) => { alerts.shown(n.id); },
+  presentIncomingCallNotification: async (n: { id: string }) => { alerts.shown(n.id); return 'notification'; },
 }));
 const voiceRef: { current: unknown } = { current: null };
 vi.mock('./callVoice', () => ({ CALL_LANG: 'pl-PL', loadCallVoice: () => voiceRef.current }));
@@ -660,6 +660,61 @@ describe('the call the user starts', () => {
     expect(view().state.lines.at(-1)?.text).toBe('Pierwsze zdanie. Drugie zdanie. Trzecie zdanie.');
   });
 
+  it('words said over a reply that still comes wait for its end, and the older answer stays whole', async () => {
+    const first = deferred<string>();
+    const sent: string[] = [];
+    let running = false;
+    const { view } = mount(
+      client({
+        callStart: async () => ({ callId: 'c-over', project: null, greeting: null, can: ['progress'] }),
+        // As the desktop: one turn at a time.
+        callSay: async (_: string, text: string) => {
+          if (running) throw new DeskRemoteError('busy', 'previous turn');
+          sent.push(text);
+          running = true;
+          try { return sent.length === 1 ? await first.promise : 'Second answer.'; } finally { running = false; }
+        },
+        callProgress: async () => ({ activity: null, text: 'First sentence. Second' }),
+      }),
+      fakeVoice()
+    );
+    view().open();
+    await connecting(view);
+    view().submitText('Tell me');
+    await vi.advanceTimersByTimeAsync(600);
+    view();
+    expect(view().state.phase).toBe('speaking');
+    view().submitText('Something else');
+    await connecting(view);
+    expect(view().state).toMatchObject({ phase: 'thinking', error: null });
+    expect(sent).toEqual(['Tell me']);
+    first.resolve('First sentence. Second sentence.');
+    for (let i = 0; i < 3; i++) await connecting(view);
+    expect(sent).toEqual(['Tell me', 'Something else']);
+    expect(view().state.error).toBeNull();
+    expect(view().state.lines.map((l) => l.text)).toEqual(['Tell me', 'First sentence. Second sentence.', 'Something else', 'Second answer.']);
+  });
+
+  it('tells Desk when the settings of the phone silence the ring, in front and in the background', async () => {
+    const ring = { id: 'quiet-ring', title: 'Desk', reason: 'test', ts: 40, project: null, initialPrompt: null };
+    alerts.silenced.mockResolvedValue(true);
+    try {
+      for (const appActive of [true, false]) {
+        const told: unknown[] = [];
+        const { view, opts } = mount(client({ pendingCalls: async () => [ring], callRinging: async (id: string, blocked: boolean) => void told.push([id, blocked]) }));
+        Object.assign(opts, { appActive, notificationsEnabled: true, texts: { ringTitle: () => 'Desk', ringChannel: 'Calls' } });
+        view();
+        await vi.advanceTimersByTimeAsync(4000);
+        await connecting(view);
+        expect(told).toEqual([['quiet-ring', true]]);
+        expect(alerts.silenced).toHaveBeenLastCalledWith('Calls', appActive);
+        rt.unmount();
+      }
+    } finally {
+      alerts.silenced.mockResolvedValue(false);
+    }
+  });
+
   it('confirms ringing to Desk when a foreground ring starts and ignores older Desk refusal', async () => {
     const confirmed: string[] = [];
     const { view } = mount(
@@ -674,6 +729,7 @@ describe('the call the user starts', () => {
     view();
     await flush();
     view();
+    await flush();
     expect(view().state.phase).toBe('ringing');
     expect(confirmed).toEqual(['ring-confirm-1']);
   });

@@ -242,6 +242,14 @@ pub struct Engine {
     /// "Done for today" (`evening.rs`), beside the quiet hours of the rules.
     pub silence: Silence,
 }
+/// A call that is due rings within moments. Later than that it has rung already or is held back,
+/// and a phone kept awake for it would only lose its battery.
+const DUE_GRACE_SECS: u64 = 120;
+/// Seconds until an expected call; None once its time has passed.
+fn secs_until(at: u64, now: u64) -> Option<u32> {
+    (at.saturating_add(DUE_GRACE_SECS) > now)
+        .then(|| u32::try_from(at.saturating_sub(now)).unwrap_or(u32::MAX))
+}
 impl Engine {
     /// Nobody may ring now.
     pub fn is_quiet(&self, now: u64, minute: u16) -> bool {
@@ -253,7 +261,7 @@ impl Engine {
             .iter()
             .filter(|r| r.status == "later")
             .filter_map(|r| r.later_at)
-            .map(|at| u32::try_from(at.saturating_sub(now)).unwrap_or(u32::MAX))
+            .filter_map(|at| secs_until(at, now))
             .min()
     }
     pub fn observe(
@@ -610,6 +618,15 @@ mod tests {
             },
             ..Engine::default()
         }
+    }
+    #[test]
+    fn an_old_unanswered_consent_does_not_keep_the_phone_awake() {
+        assert_eq!(secs_until(1_000, 700), Some(300));
+        // Due now: it is about to ring.
+        assert_eq!(secs_until(1_000, 1_000), Some(0));
+        assert_eq!(secs_until(1_000, 1_119), Some(0));
+        assert_eq!(secs_until(1_000, 1_120), None);
+        assert_eq!(secs_until(1_000, 30_000), None);
     }
     #[test]
     fn default_opt_in_and_quiet_range() {

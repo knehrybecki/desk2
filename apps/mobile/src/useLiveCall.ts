@@ -22,7 +22,7 @@ import {
   dismissIncomingCallNotification,
   presentIncomingCallNotification,
 } from './callNotifications';
-import { startCallAlert } from './callAlerts';
+import { isRingSilenced, startCallAlert } from './callAlerts';
 import { DeskRemoteError } from './irohTransport';
 import type { DeskTransport } from './transport';
 
@@ -140,6 +140,9 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
     done: false,
   });
 
+  /** The turn the desktop still answers. It takes one at a time, so words said over it wait for its end. */
+  const running = useRef<{ callId: string; lineId: string | null; settled: Promise<void> } | null>(null);
+
   const resetStream = useCallback((gen = stream.current.gen) => {
     stream.current = {
       gen,
@@ -211,6 +214,16 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
           return;
         }
       }
+      const older = running.current;
+      if (older?.callId === callId) {
+        await older.settled;
+        if (!current()) return;
+      }
+      let settle = () => {};
+      const turn = { callId, lineId: null as string | null, settled: new Promise<void>((done) => { settle = done; }) };
+      running.current = turn;
+      /** The call goes on, also when the user has already said something else. */
+      const open = () => stateRef.current.callId === callId && stateRef.current.phase !== 'ended' && callTransport.current === peer;
       const canProgress = stateRef.current.can.includes('progress') && typeof peer.callProgress === 'function';
       let pollAlive = canProgress;
       let pollTimer: ReturnType<typeof setTimeout> | undefined;
@@ -267,13 +280,16 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
             // Empty text only collects, so a `busy` there is the server being briefly full.
             const retry = isTurnTimeout(e) || (say === '' && isNotAdmitted(e));
             const job = callsBack(callId);
-            if (!retry || (!job && wait >= MAX_TURN_WAITS) || !current()) throw e;
-            if (job && wait === 0) send({ type: 'working', text: live.current.texts.working });
+            if (!retry || (!job && wait >= MAX_TURN_WAITS) || !open()) throw e;
+            if (job && wait === 0 && current()) send({ type: 'working', text: live.current.texts.working });
             say = ''; // the turn is still running: keep waiting for it
           }
         }
         stopPoll();
-        if (!current()) return;
+        if (!current()) {
+          if (turn.lineId && open()) send({ type: 'late_reply', lineId: turn.lineId, text: reply });
+          return;
+        }
         const st = stream.current;
         st.done = true;
         if (st.activitySpeaking) {
@@ -300,6 +316,9 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
         resetStream(gen);
         const again = isTurnTimeout(e) || (say === '' && isNotAdmitted(e)) ? 'collect' : isNotAdmitted(e) ? 'send' : null;
         send({ type: 'fail', message: describe(e, live.current.texts), fatal: isFatalCallError(e), again });
+      } finally {
+        if (running.current === turn) running.current = null;
+        settle();
       }
     },
     [pumpStream, resetStream, send, speakActivity, voice]
@@ -310,6 +329,7 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
       const before = stateRef.current;
       const next = send({ type: 'heard', text, typed });
       if (next !== before && next.phase === 'thinking' && next.callId) {
+        if (running.current?.callId === next.callId) running.current.lineId ??= before.streamLineId;
         runTurn(next.callId, text.trim()).catch(() => {});
       }
     },
@@ -466,7 +486,9 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
   useEffect(() => {
     if (!real || phase !== 'ringing' || !state.ring || !appActive) return;
     const stop = startCallAlert();
-    void live.current.transport.callRinging?.(state.ring.id).catch(() => {});
+    const { transport: peer, texts: words } = live.current;
+    const { id } = state.ring;
+    void isRingSilenced(words.ringChannel, true).then((silenced) => peer.callRinging?.(id, silenced)).catch(() => {});
     return stop;
   }, [real, phase, state.ring?.id, state.ring?.ts, appActive]);
   const polling = real && (phase === 'idle' || phase === 'ringing' || phase === 'ended');
@@ -504,9 +526,9 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
                 body: ring.reason,
                 channelName: l.texts.ringChannel,
               })
-                .then((shown) => {
+                .then(async (shown) => {
                   if (shown === 'full-screen' || shown === 'notification') {
-                    void l.transport.callRinging?.(ring.id).catch(() => {});
+                    await l.transport.callRinging?.(ring.id, await isRingSilenced(l.texts.ringChannel, false));
                   }
                 })
                 .catch(() => {});

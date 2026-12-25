@@ -74,6 +74,8 @@ export type CallEvent =
   | { type: 'typing'; on: boolean }
   | { type: 'progress'; activity?: string | null; text?: string | null; speaking?: boolean }
   | { type: 'reply'; text: string }
+  /** The rest of an answer the user talked over: it only completes its line. */
+  | { type: 'late_reply'; lineId: string; text: string }
   /** A longer job: say so once, then wait on. */
   | { type: 'working'; text: string }
   | { type: 'spoken' }
@@ -181,6 +183,11 @@ export function callReducer(s: CallState, e: CallEvent): CallState {
         return { ...upsertStreamLine(base, text), streamLineId: null, phase: 'speaking' };
       }
       return { ...withLine(base, 'a', text), streamLineId: null, phase: 'speaking' };
+    }
+    case 'late_reply': {
+      const text = e.text.trim();
+      if (!text) return s;
+      return { ...s, lines: s.lines.map((l) => (l.id === e.lineId ? { ...l, text } : l)) };
     }
     case 'working':
       return s.phase === 'thinking' ? { ...withLine(s, 'a', e.text), phase: 'speaking', working: true } : s;

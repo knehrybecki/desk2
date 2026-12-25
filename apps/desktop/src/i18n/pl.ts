@@ -39,7 +39,7 @@ export const pl = {
   "agentCalls.choose": "Wybierz sesję",
   "agentCalls.start": "Cisza nocna od",
   "agentCalls.until": "Cisza nocna do",
-  "agentCalls.phoneHint": "iPhone: przy zamkniętej aplikacji przychodzi zwykłe powiadomienie APNs (ważne 60 s, gdy w „Zdalnie i telefon” włączono „Agent dzwoni”); pełny ekran PushKit/CallKit nie jest podłączony. Android: wbudowana usługa w tle nad iroh dzwoni także przy zamkniętej aplikacji (pełny ekran zależy od zgody systemu); podczas uśpienia bez pracy na komputerze niezaplanowane połączenie 60 s może wygasnąć przed kolejnym sprawdzeniem.",
+  "agentCalls.phoneHint": "iPhone: przy zamkniętej aplikacji przychodzi zwykłe powiadomienie z dźwiękiem, gdy w „Zdalnie i telefon” włączono „Agent dzwoni”. Android: telefon dzwoni także przy zamkniętej aplikacji, a pełny ekran zależy od zgody systemu. Gdy na komputerze długo nic się nie dzieje, telefon oszczędza baterię i może przegapić niezapowiedziane połączenie.",
   "agentCalls.sessionHint": "Odpowiedź trafia do sesji, która dzwoni. Gdy agent prosi o zgodę na narzędzie, użyj okna zatwierdzenia.",
   "agentCalls.sendReply": "Wyślij odpowiedź",
   "agentCalls.phonePair": "Telefon nie zadzwoni: w „Zdalnie i telefon” włącz przy nim „Terminal na telefonie”.",

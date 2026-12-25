@@ -27,6 +27,17 @@ export function loadCallAlerts(): CallAlerts | null {
   if (Platform.OS === 'web') return null;
   try { return requireOptionalNativeModule<CallAlerts>('DeskCalls'); } catch { return null; }
 }
+/**
+ * Android shows the call but plays nothing: Do Not Disturb, a silent phone or a muted channel.
+ * With the app in front it plays the ringtone itself, so the channel does not matter there.
+ */
+export async function isRingSilenced(channelName: string, inFront: boolean): Promise<boolean> {
+  const r = await loadCallAlerts()?.readiness?.(channelName).catch(() => null);
+  if (!r?.available) return false;
+  if (r.ringerMode === 'silent') return true;
+  if (inFront) return !!r.dndOn;
+  return (!!r.dndOn && !r.dndBypass) || r.notifications === false || !!r.callChannelSilent || r.callChannelImportance === 0;
+}
 /** Foreground only, bounded by the current authenticated ring; never opens the mic. */
 export function startCallAlert(): () => void {
   const native = loadCallAlerts();

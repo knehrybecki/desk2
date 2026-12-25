@@ -450,9 +450,9 @@ pub fn next_wake_secs(app: &AppHandle, now: u64) -> Option<u32> {
                 continue;
             }
             if let Some(st) = crate::mirror::read_hook_state(&dir, &s.slug).filter(|st| st.is_permission()) {
-                let due = st.ts.saturating_add(delay_secs);
-                let left = u32::try_from(due.saturating_sub(now)).unwrap_or(u32::MAX);
-                soonest = Some(soonest.map_or(left, |cur| cur.min(left)));
+                if let Some(left) = secs_until(st.ts.saturating_add(delay_secs), now) {
+                    soonest = Some(soonest.map_or(left, |cur| cur.min(left)));
+                }
             }
         }
     }
