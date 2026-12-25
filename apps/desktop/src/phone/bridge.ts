@@ -21,7 +21,7 @@ import { chatPeers, supportsTileChat,threadEffort, threadModel, tileChatId, tile
 import { BOT_AVATARS } from "@/lib/botPresets";
 import { botModelsForAgent, detectGeminiProgram, effortsForBotModel, findBotModelOption, installedBotAgentIds, isPersonalBot, resolveBotModelIdForEffort, resolveBotThreadModel } from "@/routes/automationsModel";
 import { branchRows, type SesModel } from "@/routes/sessionsModel";
-import { formOf, phoneAgents, phoneBot, phoneTemplates, specFromForm } from "./bots";
+import { formOf, phoneAgents, phoneBot, phoneBotRun, phoneTemplates, specFromForm } from "./bots";
 import { chatState, dotChat, lastSaid, phoneAsk, stepOutput, teamChat, threadAgent, threadChat } from "./phoneChat";
 
 /** What Desk's window knows now. Read again for each request. */
@@ -167,6 +167,7 @@ export class PhoneBridge {
         await api.automationsPause(ask.id, ask.paused);
         return this.botsChanged();
       }
+      case "botRun": return phoneBotRun(await api.automationsRuns(ask.id), this.p.desk().tr, Date.now());
       case "botMemory": return { text: await api.automationsMemory(ask.id) };
       case "saveBotMemory": {
         await saveBotMemory(this.p.qc, ask.id, ask.text);

@@ -1,4 +1,4 @@
-import type { Bot, BotRun, BotTrigger } from "@desk2/protocol";
+import { splitRun, type Bot, type BotRun, type BotTrigger } from "@desk2/protocol";
 import type { Turn } from "./chatModel";
 import { describeCron } from "./routineParser";
 
@@ -19,28 +19,13 @@ export interface ParsedBotMemory {
 const BULLET_RE = /^\s*[-*•]\s+(.+)$/;
 /** The answer starts with it; before the answer Desk itself writes the chosen model and the tokens. */
 const NO_ACTION_RE = /^\s*\[(?:NO_ACTION|BRAK_ZMIAN)\]/i;
-const RUN_HEADER_RE = /^[^\n]* \/ [\s\S]*?\nTokeny: [^\n]*\n(?:Uwaga: [^\n]*\n)?/;
-
-/** A run's own words, without the chosen model and the tokens that Desk writes before them. */
-export const runReport = (summary: string): string => summary.replace(RUN_HEADER_RE, "").trim();
 
 /** The chosen model and the tokens of a run, or "" when Desk wrote none. */
-export const runHeader = (summary: string): string => RUN_HEADER_RE.exec(summary)?.[0].trim() ?? "";
-
-/** `DENIED` in automations.rs: what the agent wanted to use and nobody was there to allow. */
-const DENIED_RE = /^Brak uprawnień: ([^\n]+)\n?/;
-
-/** A run whose tools were refused: which ones, and the bot's own words. Null: the run failed of something else. */
-export function runDenied(run: Pick<BotRun, "status" | "summary">): { tools: string; report: string } | null {
-  if (run.status !== "failed" || !RUN_HEADER_RE.test(run.summary)) return null;
-  const said = run.summary.replace(RUN_HEADER_RE, "");
-  const line = DENIED_RE.exec(said);
-  return line && { tools: line[1], report: said.slice(line[0].length).trim() };
-}
+export const runHeader = (summary: string, status?: BotRun["status"]): string => splitRun(summary, status).head;
 
 /** Checks if a routine run reported nothing requiring the owner's attention. */
 export function isNoActionRun(summary: string | null | undefined): boolean {
-  return Boolean(summary && NO_ACTION_RE.test(summary.replace(RUN_HEADER_RE, "")));
+  return Boolean(summary && NO_ACTION_RE.test(splitRun(summary).answer));
 }
 
 /** Measures UTF-8 byte size of a bot's MEMORY.md text. */

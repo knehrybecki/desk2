@@ -4,8 +4,6 @@ import {
   Bell,
   Brain,
   Check,
-  ChevronDown,
-  ChevronRight,
   Clock,
   Copy,
   Cpu,
@@ -13,11 +11,9 @@ import {
   Globe,
   Link2,
   Loader2,
-  MessageSquare,
   Pencil,
   Play,
   Plus,
-  RefreshCw,
   Settings,
   Shield,
   Sparkles,
@@ -34,27 +30,19 @@ import {
   extractRoutineTask,
   formatMemoryBytes,
   formatNextCronRun,
-  isNoActionRun,
   parseBotMemory,
   removeBotMemoryLine,
-  runDenied,
-  runHeader,
-  runReport,
 } from "@/lib/botMemory";
-import { RichMarkdown } from "@/components/chat/RichMarkdown";
-import { RunDenied } from "./RunCard";
+import { RunList } from "./RunList";
 import type { Turn } from "@/lib/chatModel";
 import {
   AGENTS,
   baseName,
   botModelsForAgent,
   findBotModelOption,
-  fmtDuration,
-  fmtRunTime,
   formatBotModelBadge,
   inferEffortFromModelId,
   specOf,
-  TRIGGER_LABELS,
   triggerLabel,
 } from "@/routes/automationsModel";
 
@@ -99,8 +87,9 @@ export interface BotInspectorProps {
   onOpenBrowser: () => void;
   onOpenWorkspace: (path: string) => void;
   onCopyWebhook: (bot: Bot) => Promise<void>;
-  onCopyText: (text: string) => Promise<void>;
-  onDiscussRun: (run: BotRun) => void;
+  /** Opens the report of a run in the place of the conversation. */
+  onOpenRun: (run: BotRun) => void;
+  openRunId?: string;
   tr: (s: string) => string;
   toast: (s: string) => void;
 }
@@ -130,8 +119,8 @@ export function BotInspector({
   onOpenBrowser,
   onOpenWorkspace,
   onCopyWebhook,
-  onCopyText,
-  onDiscussRun,
+  onOpenRun,
+  openRunId,
   tr,
   toast,
 }: BotInspectorProps) {
@@ -157,8 +146,6 @@ export function BotInspector({
   const [rawDraft, setRawDraft] = useState(memory);
   const [savingMemory, setSavingMemory] = useState(false);
 
-  // Activity expansion state
-  const [expandedRunId, setExpandedRunId] = useState<string | null>(null);
   const [emailDraft, setEmailDraft] = useState(bot.emailTo || "");
 
   useEffect(() => {
@@ -167,7 +154,6 @@ export function BotInspector({
 
   useEffect(() => {
     setEmailDraft(bot.emailTo || "");
-    setExpandedRunId(null);
     setAddingRoutine(false);
   }, [bot.id, bot.emailTo]);
 
@@ -982,113 +968,13 @@ export function BotInspector({
                 {tr("Teraz")}
               </button>
             </div>
-            {activeRun?.summary && (
-              <p className="bots-run-summary" style={{ WebkitLineClamp: 4 }}>
-                {activeRun.summary}
-              </p>
-            )}
           </div>
 
           {runs.length > 0 ? (
-            <div className="bots-runs-list">
-              {runs.slice(0, 30).map((run) => {
-                const expanded = expandedRunId === run.id;
-                const noAction = run.status === "ok" && isNoActionRun(run.summary);
-                const denied = runDenied(run);
-                // The words of the bot, as in its conversation; the rest is the text of Desk or an error.
-                const words = denied ? denied.report : run.status === "ok" ? runReport(run.summary) : "";
-                const statusText =
-                  run.status === "running"
-                    ? tr("W trakcie")
-                    : denied
-                    ? tr("Brak uprawnień")
-                    : run.status === "failed"
-                      ? tr("Błąd")
-                      : run.status === "skipped"
-                        ? tr("Pominięto")
-                        : noAction
-                          ? tr("Bez zmian")
-                          : "OK";
-                const triggerText = TRIGGER_LABELS[run.trigger] ?? run.trigger;
-                const dur = run.endedMs ? fmtDuration(run.endedMs - run.startedMs) : "";
-                return (
-                  <div key={run.id} className="bots-insp-card bots-run-card" data-expanded={expanded}>
-                    <button
-                      type="button"
-                      className="bots-run-head"
-                      aria-expanded={expanded}
-                      onClick={() => setExpandedRunId(expanded ? null : run.id)}
-                    >
-                      {expanded ? <ChevronDown size={13} className="muted" /> : <ChevronRight size={13} className="muted" />}
-                      <span
-                        className="bots-run-pill"
-                        data-status={noAction ? "quiet" : run.status}
-                      >
-                        {statusText}
-                      </span>
-                      <span className="muted clip grow" style={{ fontSize: 11, textAlign: "left" }}>
-                        {fmtRunTime(run.startedMs, Date.now(), tr)} · {triggerText}
-                      </span>
-                      {dur && <span className="muted mono" style={{ fontSize: 10}}>{dur}</span>}
-                    </button>
-
-                    {denied && <RunDenied tools={denied.tools} fullAccess={bot.permissions?.mode === "yolo"} />}
-
-                    {!expanded && run.summary && (
-                      <div className="bots-run-summary" style={{ marginTop: 4}}>
-                        {words ? <RichMarkdown text={words} /> : run.summary}
-                      </div>
-                    )}
-
-                    {expanded && (
-                      <div className="bots-run-body">
-                        {words ? (
-                          <>
-                            {runHeader(run.summary) && <div className="muted caption" style={{ whiteSpace: "pre-wrap" }}>{runHeader(run.summary)}</div>}
-                            <div className="bots-run-full bots-run-words"><RichMarkdown text={words} /></div>
-                          </>
-                        ) : (
-                          <pre className="bots-run-full">
-                            {run.summary || tr("(Brak treści wyjścia)")}
-                          </pre>
-                        )}
-                        <div className="bots-run-actions">
-                          {run.summary && (
-                            <>
-                              <button
-                                type="button"
-                                className="btn-ghost btn-sm"
-                                onClick={() => void onCopyText(run.summary)}
-                              >
-                                <Copy size={11} /> {tr("Kopiuj")}
-                              </button>
-                              <button
-                                type="button"
-                                className="btn-ghost btn-sm"
-                                onClick={() => onDiscussRun(run)}
-                              >
-                                <MessageSquare size={11} /> {tr("Omów w czacie")}
-                              </button>
-                            </>
-                          )}
-                          <button
-                            type="button"
-                            className="btn-ghost btn-sm"
-                            disabled={isBusy}
-                            onClick={() => void onRunNow(bot)}
-                          >
-                            <RefreshCw size={11} /> {tr("Ponów")}
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+            <RunList runs={runs.slice(0, 30)} now={Date.now()} current={openRunId} onOpen={onOpenRun} />
           ) : (
             <div className="bots-insp-card bots-routine-empty">
-              {tr("Kliknij „Teraz”, aby przetestować uruchomienie bota w tle i zobaczyć pełny log.")}
+              {tr("Kliknij „Teraz”, aby przetestować uruchomienie bota w tle i zobaczyć raport.")}
             </div>
           )}
         </div>

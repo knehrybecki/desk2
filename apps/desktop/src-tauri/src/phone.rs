@@ -179,6 +179,8 @@ pub enum Action {
     SaveBot { #[serde(default)] id: Option<String>, bot: Value },
     DeleteBot { id: String },
     PauseBot { id: String, paused: bool },
+    /// The last run of a bot, whole.
+    BotRun { id: String },
     BotMemory { id: String },
     SaveBotMemory { id: String, text: String },
     Usage,
@@ -221,7 +223,7 @@ impl Action {
             Self::Chat { slug, .. } | Self::Step { slug, .. } | Self::Say { slug, .. } | Self::Interrupt { slug } => slug.contains(':'),
             Self::Answer { .. } | Self::SetPermission { .. } | Self::Queue { .. } | Self::Models { .. } | Self::SetModel { .. } | Self::SetManager { .. } | Self::Talks | Self::NewTalk { .. } | Self::RenameTalk { .. }
             | Self::MoveTalk { .. } | Self::DeleteTalk { .. } | Self::Bots | Self::BotChoices | Self::SaveBot { .. } | Self::DeleteBot { .. }
-            | Self::PauseBot { .. } | Self::BotMemory { .. } | Self::SaveBotMemory { .. } | Self::ChatAccount { .. } | Self::SetChatAccount { .. } => true,
+            | Self::PauseBot { .. } | Self::BotRun { .. } | Self::BotMemory { .. } | Self::SaveBotMemory { .. } | Self::ChatAccount { .. } | Self::SetChatAccount { .. } => true,
             _ => false,
         }
     }
@@ -252,7 +254,7 @@ impl Action {
             Self::Overview | Self::Chat { .. } | Self::Step { .. } | Self::Say { .. } | Self::Interrupt { .. } | Self::Key { .. } | Self::CloseSession { .. }
             | Self::Choices | Self::NewSession { .. } | Self::Bots | Self::RunBot { .. } | Self::Usage | Self::Models { .. } | Self::SetModel { .. }
             | Self::SetManager { .. } | Self::Talks | Self::NewTalk { .. } | Self::RenameTalk { .. } | Self::MoveTalk { .. } | Self::DeleteTalk { .. }
-            | Self::BotChoices | Self::SaveBot { .. } | Self::DeleteBot { .. } | Self::PauseBot { .. } | Self::BotMemory { .. }
+            | Self::BotChoices | Self::SaveBot { .. } | Self::DeleteBot { .. } | Self::PauseBot { .. } | Self::BotRun { .. } | Self::BotMemory { .. }
             | Self::SaveBotMemory { .. } | Self::Queue { .. } | Self::Mockups | Self::Mockup { .. } | Self::ChatAccount { .. } | Self::SetChatAccount { .. } => Right::Sessions,
             Self::Answer { .. } | Self::SetPermission { .. } | Self::DecideMockup { .. } => Right::Approvals,
             Self::Power { .. } | Self::KeepAwake { .. } => Right::Power,
@@ -910,6 +912,8 @@ mod tests {
         assert_eq!(read(json!({ "kind": "newTalk", "text": "cześć" })).right(), Right::Sessions);
         let bot = |permission: &str| read(json!({ "kind": "saveBot", "id": "1", "bot": { "name": "A", "permission": permission } })).right();
         assert_eq!((bot("yolo"), bot("ask")), (Right::Approvals, Right::Sessions));
+        let run = read(json!({ "kind": "botRun", "id": "1" }));
+        assert!(run.in_window() && run.right() == Right::Sessions && !run.while_locked());
         let shield = read(json!({ "kind": "setPermission", "slug": "a", "permission": "ask" }));
         assert!(shield.in_window() && shield.right() == Right::Approvals && !shield.while_locked());
         assert!(serde_json::from_value::<Action>(json!({ "kind": "setPermission", "slug": "a", "permission": "root" })).is_err());

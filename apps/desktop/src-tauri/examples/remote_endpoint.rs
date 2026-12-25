@@ -26,6 +26,9 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
+/// A made-up report of a bot, with the header that Desk writes before the answer.
+const DEMO_REPORT: &str = "claude / opus / high: auto\nTokeny: 61400\nSklep działa, ale płatności wymagają reakcji dziś.\n\n## Pilne\n- **Płatność kartą odrzuca klientów.** Od rana 14 nieudanych prób u jednego operatora. Zrób: włącz zapasową bramkę. `shop gateway use backup` [Panel płatności](https://example.com/payments)\n- **Certyfikat strony wygasa za 2 dni.** Odnowienie automatyczne nie zadziałało. Zrób: odnów go ręcznie.\n\n## Ważne\n- **Kolejka maili rośnie.** 120 wiadomości czeka od godziny.\n\n## Do wiadomości\n- Kopia zapasowa z nocy przeszła.\n\n## Liczby z dnia\n| Wskaźnik | Dziś | Wczoraj |\n|---|---|---|\n| Zamówienia | 41 | 58 |\n| Nieudane płatności | 14 | 1 |\n\n## Źródła\nLogi bramki i [panel płatności](https://example.com/payments/logs).";
+
 /// The real MCP server of Desk with nothing behind it but one empty project: `add_plan_item` waits
 /// for the phone. Its address and the token of a pretend agent are printed at the start.
 struct DemoHost(String);
@@ -359,10 +362,13 @@ impl Bridge for DemoBridge {
             Action::NewSession { .. } => json!({ "slug": "desk-iroh-1" }),
             Action::Bots => json!({ "bots": [
                 { "id": "1", "name": "Poranny raport", "avatar": "bot-blob-yellow", "agent": "claude", "schedule": "Codziennie o 7:00", "paused": false, "state": "idle",
-                  "routines": ["Codziennie o 7:00"], "form": demo_form("Poranny raport", "Zbierz zamówienia z nocy i opisz je krótko."), "last": { "status": "ok", "started": ms - 7_300_000, "ended": ms - 7_200_000, "summary": "3 nowe zamówienia, 1 zwrot. Magazyn bez braków." } },
+                  "routines": ["Codziennie o 7:00"], "form": demo_form("Poranny raport", "Zbierz zamówienia z nocy i opisz je krótko."), "last": { "status": "ok", "started": ms - 7_300_000, "ended": ms - 7_200_000, "summary": DEMO_REPORT, "state": "urgent", "title": "2 sprawy pilne", "lead": "Sklep działa, ale płatności wymagają reakcji dziś." } },
                 { "id": "2", "name": "Pilnuje testów", "avatar": "bot-blob-blue", "agent": "codex", "schedule": "Ręcznie", "paused": false, "state": "waiting",
                   "routines": [], "form": demo_form("Pilnuje testów", "Uruchamiaj testy."), "last": null },
             ], "dot": { "id": "dot-1", "name": "Dot", "connected": true } }),
+            Action::BotRun { .. } => json!({ "run": {
+                "id": "demo-run", "status": "ok", "trigger": "Harmonogram", "started": ms - 60_000, "ended": ms - 30_000, "summary": DEMO_REPORT, "title": "2 sprawy pilne", "notes": [],
+            } }),
             Action::Usage => {
                 let used = |five: f64, week: f64| json!([{ "label": "5h", "usedPercent": five, "resetsAt": now() + 6000 }, { "label": "7d", "usedPercent": week, "resetsAt": now() + 260_000 }]);
                 json!({ "accounts": [

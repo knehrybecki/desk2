@@ -1,4 +1,4 @@
-import type { ChangeApplies, Notice as InboxNotice, NoticeAct, PhoneAccount, PhoneBot, PhoneBotChoices, PhoneBotForm, PhoneBots, PhoneChat, PhoneChoices, PhoneComputer, PhoneInbox, PhoneMockup, PhoneModels, PhoneOutput, PhoneOverview, PhonePermission, PhoneQueued, PhoneQueueMode, PhoneRights, PhoneSession, PhoneTalk, PhoneTurn, PhoneUsage, RemotePermissionRequest } from '@desk2/protocol';
+import type { ChangeApplies, Notice as InboxNotice, NoticeAct, PhoneAccount, PhoneBot, PhoneBotChoices, PhoneBotForm, PhoneBotRun, PhoneBotRunAnswer, PhoneBots, PhoneChat, PhoneChoices, PhoneComputer, PhoneInbox, PhoneMockup, PhoneModels, PhoneOutput, PhoneOverview, PhonePermission, PhoneQueued, PhoneQueueMode, PhoneRights, PhoneSession, PhoneTalk, PhoneTurn, PhoneUsage, RemotePermissionRequest } from '@desk2/protocol';
 import * as Clipboard from 'expo-clipboard';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -37,6 +37,7 @@ import { TalksScreen } from './src/desk/Talks';
 import { C, ICON, Segment, type Tone } from './src/desk/ui';
 import { MAX_UPLOAD, upload } from './src/desk/upload';
 import { useApprovals } from './src/desk/useApprovals';
+import { RunCard } from './src/desk/RunCard';
 import { useClock, usePoll } from './src/desk/usePoll';
 import { useHand, useScreen } from './src/desk/useRemote';
 import { words } from './src/desk/words';
@@ -381,6 +382,17 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
       setBotError(explain(e));
     }
   }, 10_000, active && (at === 'more' || at === 'bots' || (kind !== null && kind !== 'session' && kind !== 'talk')));
+
+  // The whole last run of the bot whose chat is open. An older Desk has none to give, and then there is no card.
+  const botOpen = kind === 'bot' && slug ? slug.slice(4) : '';
+  const [botRun, setBotRun] = useState<{ bot: string; run: PhoneBotRun | null } | null>(null);
+  const stillOpen = useRef(botOpen);
+  stillOpen.current = botOpen;
+  usePoll(async () => {
+    const { run } = await act<PhoneBotRunAnswer>({ kind: 'botRun', id: botOpen });
+    // The answer for a bot that was left must not take the place of the open one.
+    if (stillOpen.current === botOpen) setBotRun({ bot: botOpen, run });
+  }, 5000, active && inChat && !!botOpen, botOpen);
 
   const askUsage = usePoll(async () => {
     try {
@@ -998,8 +1010,14 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     const mine = (written[at1.slug] ?? NONE).map((m) => m.text);
     // Only what kind of AI it was: a name that the user gave to a bot stays here.
     const report = (id: string, text: string, model: string) => setSheet({ k: 'report', id, answer: { text, agent: kind === 'dot' ? 'Dot' : kind === 'team' ? w.tabBots : agentName(answers, w), model }, send: reporter() });
+    const run = bot && botRun?.bot === bot.id ? botRun.run : null;
     return (
       <ChatScreen
+        run={bot && run ? {
+          at: run.started,
+          card: <RunCard key={run.id} w={w} locale={locale} now={now} run={run} busy={busy || run.status === 'running'}
+            onRun={() => { void runBot(bot); }} onDiscuss={(what) => { void attempt(() => say(at1.slug, what, [])).then(askChat); }} onCopy={copy} />,
+        } : undefined}
         // Answers are remembered with their colours: another look draws them anew.
         {...both} key={`${at1.slug}:${look}`} locale={locale} now={now} terminalHint={on && state === 'waiting' && !card && plain && !chat?.window} onTerminal={() => setStack((s) => [...s.slice(0, -1), { ...at1, terminal: true }])}
         load={loads(at1.slug, !!chat?.can?.includes('picture') && myRights?.files !== false)}
@@ -1059,7 +1077,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
       );
       case 'bots': return (
         <BotsScreen
-          w={w} data={bots} news={marks} banner={banner} online={on} message={botError ?? silent} busy={busy} onOpen={openBot} onTeam={() => openSession('team:')} onDot={() => { if (bots?.dot) openSession(`dot:${bots.dot.id}`); }}
+          w={w} locale={locale} now={now} data={bots} news={marks} banner={banner} online={on} message={botError ?? silent} busy={busy} onOpen={openBot} onTeam={() => openSession('team:')} onDot={() => { if (bots?.dot) openSession(`dot:${bots.dot.id}`); }}
           onNew={() => setSheet({ k: 'botForm', form: NEW_BOT })} onRun={(b) => { void runBot(b); }} onMenu={(b) => setSheet({ k: 'menu', slug: `bot:${b.id}` })} onBack={back}
         />
       );

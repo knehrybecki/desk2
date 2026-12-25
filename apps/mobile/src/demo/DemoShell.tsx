@@ -172,7 +172,7 @@ export function DemoShell({ onExit }: { onExit: () => void }) {
         />
       );
       case 'bots': return (
-        <BotsScreen w={w} data={data.bots} banner={null} online message={null} busy={false} onOpen={(b) => openChat(`bot:${b.id}`)} onTeam={notHere} onDot={notHere} onNew={notHere} onRun={notHere} onMenu={notHere} onBack={back} />
+        <BotsScreen w={w} locale={locale} now={now} data={data.bots} banner={null} online message={null} busy={false} onOpen={(b) => openChat(`bot:${b.id}`)} onTeam={notHere} onDot={notHere} onNew={notHere} onRun={notHere} onMenu={notHere} onBack={back} />
       );
       case 'usage': return <UsageScreen w={w} locale={locale} now={now} accounts={data.usage} banner={null} message={null} onBack={back} />;
       case 'settings': return (

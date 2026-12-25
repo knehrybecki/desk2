@@ -95,6 +95,7 @@ vi.mock('./desk/MoreScreens', () => names('MoreScreen', 'NotificationsScreen', '
 vi.mock('./desk/Sessions', () => names('SessionsScreen', 'SessionDrawer'));
 vi.mock('./desk/SessionScreens', () => names('TerminalScreen'));
 vi.mock('./desk/ChatScreen', () => names('ChatScreen'));
+vi.mock('./desk/RunCard', () => names('RunCard'));
 vi.mock('./desk/ChatSheets', () => names('OptionsSheet', 'WhenSheet'));
 vi.mock('./desk/Composer', () => names('Composer', 'QueueRow'));
 vi.mock('./desk/Sheets', () => names('AccountSheet', 'AskSheet', 'BotSheet', 'ClipboardSheet', 'ConfirmSheet', 'ListSheet', 'ModelSheet', 'NewSessionSheet', 'PermissionSheet', 'QueueSheet', 'TextSheet', 'UnlockSheet'));
@@ -1255,6 +1256,41 @@ describe('conversations without a project, bots and Dot', () => {
     await settle();
     expect(actions('deleteBot')).toEqual([{ kind: 'deleteBot', id: 'b1' }]);
     expect(get('BotsScreen')).toBeTruthy();
+  });
+
+  it('shows the last run of the bot in its chat, and runs it or asks about it from there', async () => {
+    const run = { id: 'r1', status: 'ok', trigger: 'Schedule', started: 5, ended: 9, summary: '## Pilne\n- **A.**', title: '1 urgent case', notes: [] };
+    const { get, actions, settle, more } = await shell({ on: { ...bots, botRun: () => ({ type: 'done', data: { run } }) } });
+    await more('bots');
+    get('BotsScreen').onOpen(get('BotsScreen').data.bots[0]);
+    await settle();
+    expect(actions('botRun')).toEqual([{ kind: 'botRun', id: 'b1' }]);
+    const shown = get('ChatScreen').run;
+    expect(shown.at).toBe(5);
+    expect(shown.card.props.run).toEqual(run);
+    shown.card.props.onRun();
+    shown.card.props.onDiscuss('About A');
+    await settle();
+    expect(actions('runBot')).toEqual([{ kind: 'runBot', id: 'b1' }]);
+    expect(actions('say')).toEqual([{ kind: 'say', slug: 'bot:b1', text: 'About A', files: [] }]);
+  });
+
+  it('keeps the card of the open bot when the answer for another one comes late', async () => {
+    const run = (id: string) => ({ id, status: 'ok', trigger: 'Schedule', started: 5, ended: 9, summary: 'x', title: id, notes: [] });
+    const two = { bots: () => ({ type: 'done', data: { bots: [bot, { ...bot, id: 'b2' }] } }) };
+    let late = (_: unknown) => {};
+    const botRun = (a: any) => (a.id === 'b1' ? new Promise((done) => { late = done; }) : { type: 'done', data: { run: run('r2') } });
+    const { get, settle, more } = await shell({ on: { ...two, botRun } });
+    await more('bots');
+    get('BotsScreen').onOpen(get('BotsScreen').data.bots[0]);
+    await settle();
+    get('ChatScreen').onBack();
+    await settle();
+    get('BotsScreen').onOpen(get('BotsScreen').data.bots[1]);
+    await settle();
+    late({ type: 'done', data: { run: run('r1') } });
+    await settle();
+    expect(get('ChatScreen').run.card.props.run.id).toBe('r2');
   });
 
   it('only runs the bots of an older Desk', async () => {

@@ -41,6 +41,19 @@ function chat(more: Partial<ChatView> = {}, props: Partial<Parameters<typeof Cha
 }
 
 describe('the conversation', () => {
+  it('has the run of a bot in its place in time, also before anyone wrote', () => {
+    const run = { at: at(12, 1), card: 'THE REPORT' };
+    const order = chat({ turns: [turn({ user: 'zebra' }), turn({ user: 'walrus', started: at(12, 3) })] }, { run }).all('ScrollView')[0];
+    const said = JSON.stringify(order);
+    expect(said.indexOf('THE REPORT')).toBeGreaterThan(said.indexOf('zebra'));
+    expect(said.indexOf('THE REPORT')).toBeLessThan(said.indexOf('walrus'));
+    shown.unmount();
+    const empty = chat({ hello: { title: 'Start', text: '' }, message: 'No messages yet' }, { run });
+    expect(JSON.stringify(empty.all('ScrollView')[0])).toContain('THE REPORT');
+    expect(empty.texts()).not.toContain('Start');
+    expect(empty.texts()).not.toContain('No messages yet');
+  });
+
   it('tells above an answer how many steps it took and how many failed, and opens them', () => {
     const { press, texts } = chat({ turns: [turn({ blocks: [step({ state: 'failed' }), step({ state: 'done' }), { kind: 'text', text: 'Answer' }] })] });
     const line = `${w.stepCount(2)}, 2 min, 1 error, Work steps`;

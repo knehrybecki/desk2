@@ -22,7 +22,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import type { Bot, BotPermissionMode, BotRun, BotSpec, BotTrigger } from "@desk2/protocol";
+import { clipText, splitRun, type Bot, type BotPermissionMode, type BotRun, type BotSpec, type BotTrigger } from "@desk2/protocol";
 import { api, isTauriRuntime } from "@/lib/api";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import { useDesk } from "@/state/deskContext";
@@ -35,6 +35,7 @@ import { RichMarkdown } from "@/components/chat/RichMarkdown";
 import { AskDeleteBot } from "@/components/bots/AskDeleteBot";
 import { BotInspector, type InspectorTab } from "@/components/bots/BotInspector";
 import { RunCard } from "@/components/bots/RunCard";
+import { RunReader } from "@/components/bots/RunReader";
 import { TeamChannelPane } from "@/components/bots/TeamChannelPane";
 import { effortLabel } from "@/lib/chatChoices";
 import { awaitsDot, dotHistoryKey, dotOutgoingKey, readDotPage, sendToDot, withNewest, withOlder, type DotOutgoing, type DotPage } from "@/lib/dotChat";
@@ -602,6 +603,8 @@ export function BotsView() {
     return () => narrow.removeEventListener?.("change", fit);
   }, []);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("overview");
+  /** The report read in the place of the conversation. */
+  const [reading, setReading] = useState<{ botId: string; runId: string; section?: string } | null>(null);
   const [runningBot, setRunningBot] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Bot | null>(null);
@@ -654,6 +657,9 @@ export function BotsView() {
   const isDotSelected = hasChatGptDot && selectedId === CHATGPT_DOT_ID;
   const isTeamSelected = bots.length > 0 && selectedId === TEAM_CHANNEL_ID;
   const activeBot = isDotSelected || isTeamSelected ? null : bots.find((b) => b.id === selectedId) ?? null;
+
+  // Another bot, another conversation: nothing stays open over it.
+  useEffect(() => setReading(null), [activeBot?.id]);
 
   const { data: activeRuns = [] } = useQuery({
     queryKey: ["automation-runs", activeBot?.id],
@@ -765,30 +771,29 @@ export function BotsView() {
     }
   };
 
-  const copyPlainText = async (text: string) => {
-    try {
-      if (native) {
-        const { writeText } = await import("@tauri-apps/plugin-clipboard-manager");
-        await writeText(text);
-      } else {
-        await navigator.clipboard.writeText(text);
-      }
-      toast(tr("Skopiowano do schowka."));
-    } catch (e) {
-      toast(String(e));
-    }
-  };
-
   // Each bot has one dedicated persistent chat (`bot:<id>`), never shared with Rozmowy and with no tabs.
   const threadId = activeBot ? `bot:${activeBot.id}` : "";
   const activeThread = threads.find((t) => t.meta.id === threadId);
+
+  const readingRun = activeBot && reading?.botId === activeBot.id ? activeRuns.find((r) => r.id === reading.runId) : undefined;
+  const readReport = (run: BotRun, section?: string) => {
+    if (!activeBot) return;
+    setReading({ botId: activeBot.id, runId: run.id, section });
+    // In a narrow window the panel lies over the conversation, and so over the reader.
+    if (window.innerWidth <= INSPECTOR_BESIDE) setInspectorOpen(false);
+  };
+  const discussCase = (what: string) => {
+    if (!activeThread) return;
+    setReading(null);
+    void store.send(activeThread.meta.id, `${tr("Omówmy tę sprawę z raportu:")} ${what}`);
+  };
 
   // The runs of the bot show in its own conversation: a report, or why there is none and a button to run it again.
   const runEvents = activeBot
     ? chatRuns(activeRuns, !!activeBot.quietWhenNoAction, activeThread?.chat.turns[0]?.at).map((run) => ({
         at: run.startedMs,
         card: <RunCard key={run.id} run={run} now={Date.now()} busy={runningBot || activeBotRunning} onRun={() => void runBotNow(activeBot)}
-          fullAccess={activeBot.permissions?.mode === "yolo"} onEdit={() => openEdit(activeBot)} />,
+          fullAccess={activeBot.permissions?.mode === "yolo"} onEdit={() => openEdit(activeBot)} onRead={(section) => readReport(run, section)} onDiscuss={discussCase} />,
       }))
     : [];
 
@@ -827,7 +832,8 @@ export function BotsView() {
 
   const discussRunInChat = (run: BotRun) => {
     if (!activeBot || !activeThread) return;
-    const msg = `Omówmy wynik uruchomienia (${run.trigger}, status: ${run.status}):\n\n${run.summary.slice(0, 3500)}\n\nCo z tego jest najważniejsze i jakie proponujesz kolejne kroki?`;
+    setReading(null);
+    const msg = `Omówmy wynik uruchomienia (${run.trigger}, status: ${run.status}):\n\n${clipText(splitRun(run.summary, run.status).answer, 3500)}\n\nCo z tego jest najważniejsze i jakie proponujesz kolejne kroki?`;
     void store.send(activeThread.meta.id, msg);
   };
 
@@ -1369,16 +1375,24 @@ export function BotsView() {
             </header>
             {askDelete(activeBot, "head")}
             <div className="bots-body-split">
-              <div className="chat-host grow">
+              <div className="chat-host grow" data-reading={readingRun ? "" : undefined}>
                 {activeThread && (
-                  <ChatPane
-                    threadId={activeThread.meta.id}
-                    botAvatar={activeBot.avatar || "bot-blob-yellow"}
-                    botName={activeBot.name}
-                    onUserMessage={handleBotUserMessage}
-                    events={runEvents}
-                    go={(to) => void navigate({ to: to === "pliki" ? SCREEN_ROUTE.pliki : SCREEN_ROUTE.workflow })}
-                  />
+                  // Under the reader the conversation keeps its place, but takes no clicks or keys.
+                  <div style={{ display: "contents" }} inert={!!readingRun}>
+                    <ChatPane
+                      threadId={activeThread.meta.id}
+                      botAvatar={activeBot.avatar || "bot-blob-yellow"}
+                      botName={activeBot.name}
+                      onUserMessage={handleBotUserMessage}
+                      events={runEvents}
+                      go={(to) => void navigate({ to: to === "pliki" ? SCREEN_ROUTE.pliki : SCREEN_ROUTE.workflow })}
+                    />
+                  </div>
+                )}
+                {readingRun && (
+                  <RunReader key={readingRun.id} run={readingRun} now={Date.now()} section={reading?.section} onClose={() => setReading(null)}
+                    busy={runningBot || activeBotRunning} fullAccess={activeBot.permissions?.mode === "yolo"} onRun={() => void runBotNow(activeBot)}
+                    onEdit={() => openEdit(activeBot)} onDiscuss={discussCase} onDiscussRun={() => discussRunInChat(readingRun)} />
                 )}
               </div>
               {botBrowser}
@@ -1411,8 +1425,8 @@ export function BotsView() {
                   onOpenBrowser={toggleBotBrowser}
                   onOpenWorkspace={(dir) => void api.revealPath(dir).catch((e) => toast(String(e)))}
                   onCopyWebhook={copyBotWebhook}
-                  onCopyText={copyPlainText}
-                  onDiscussRun={discussRunInChat}
+                  onOpenRun={readReport}
+                  openRunId={readingRun?.id}
                   tr={tr}
                   toast={toast}
                 />
@@ -1457,8 +1471,11 @@ export function BotsView() {
           className="nb-scrim"
           onClick={closeModal}
           onKeyDown={(e) => {
-            if (e.key === "Escape") closeModal();
-            else if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+            // Taken here: the report reader under this dialog closes with Escape too.
+            if (e.key === "Escape") {
+              e.preventDefault();
+              closeModal();
+            } else if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
               e.preventDefault();
               void submit();
             }

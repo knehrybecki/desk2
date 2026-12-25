@@ -192,6 +192,16 @@ const pl = {
     open: 'Zobacz przykład bez komputera', name: 'Przykład', made: 'zmyślone dane', exit: 'Zakończ',
     notHere: 'W przykładzie to nie działa. Połącz komputer, żeby tego użyć.', noNotices: 'W przykładzie wyłączone', screenNote: 'Narysowany przykład, nie prawdziwy ekran',
   },
+  /** A run of a bot: its report to read. */
+  runs: {
+    urgent: 'Pilne', important: 'Ważne', info: 'Do wiadomości', action: 'Zrób:', discuss: 'Omów', discussAll: 'Omów w czacie',
+    about: 'Omówmy tę sprawę z raportu:', aboutAll: 'Omówmy ten raport:', read: 'Czytaj cały raport', reader: 'Cały raport',
+    again: 'Uruchom ponownie', copy: 'Kopiuj raport', copyCommand: 'Kopiuj polecenie', todo: 'Co możesz zrobić:', details: 'Szczegóły techniczne',
+    notWorked: 'Bot nie pracował.', soon: 'Raport pojawi się w tym miejscu, gdy bot skończy.', partial: 'Co bot zdążył zrobić',
+    denied: (tools: string) => `Zabrakło uprawnień: ${tools}. Uprawnienia zmienisz w edycji bota.`,
+    others: (n: number) => `poza tym ${n} ${n === 1 ? 'inna' : few(n) ? 'inne' : 'innych'}`,
+    contents: 'Spis treści', minutes: (n: number) => `około ${n} min czytania`, label: 'Uruchomienie bota',
+  },
   report: {
     act: 'Zgłoś', say: 'Zgłoś tę odpowiedź', done: 'Zgłoszone', title: 'Co jest nie tak z odpowiedzią?',
     reasons: { hate: 'Obraźliwa lub pełna nienawiści', sexual: 'Treści seksualne', harm: 'Przemoc lub zachęta do krzywdy', false: 'Nieprawdziwa lub wprowadza w błąd', other: 'Inny powód' } as Record<'hate' | 'sexual' | 'harm' | 'false' | 'other', string>,
@@ -400,6 +410,15 @@ const en: Words = {
   demo: {
     open: 'Try the demo without a computer', name: 'Demo', made: 'made-up data', exit: 'Exit',
     notHere: 'This does not work in the demo. Connect a computer to use it.', noNotices: 'Off in the demo', screenNote: 'A drawn example, not a real screen',
+  },
+  runs: {
+    urgent: 'Urgent', important: 'Important', info: 'For information', action: 'Action:', discuss: 'Discuss', discussAll: 'Discuss in chat',
+    about: 'Let us discuss this case from the report:', aboutAll: 'Let us discuss this report:', read: 'Read the whole report', reader: 'Whole report',
+    again: 'Run again', copy: 'Copy report', copyCommand: 'Copy command', todo: 'What you can do:', details: 'Technical details',
+    notWorked: 'The bot did not work.', soon: 'The report appears here when the bot finishes.', partial: 'What the bot got done',
+    denied: (tools) => `Permissions were missing: ${tools}. Change them in the settings of the bot.`,
+    others: (n) => `and ${n} more`,
+    contents: 'Contents', minutes: (n) => `about ${n} min to read`, label: 'Bot run',
   },
   report: {
     act: 'Report', say: 'Report this answer', done: 'Reported', title: 'What is wrong with this answer?',

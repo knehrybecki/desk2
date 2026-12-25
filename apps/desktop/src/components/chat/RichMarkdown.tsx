@@ -83,15 +83,25 @@ function CodeBlock({ children }: {children?: ReactNode}) {
 }
 const REMARK = [remarkGfm, remarkMath];
 const REHYPE = [rehypeKatex, rehypeHighlight];
-export const RichMarkdown = memo(function RichMarkdown({ text, root = "" }: {text: string; root?: string}) {
+/** A bare address as its site and path: the protocol and the query say nothing to a reader. */
+function shortAddress(href: string): string {
+  try {
+    const u = new URL(href);
+    return u.hostname + u.pathname.replace(/\/$/, "");
+  } catch {
+    return href;
+  }
+}
+export const RichMarkdown = memo(function RichMarkdown({ text, root = "", short = false }: {text: string; root?: string; short?: boolean}) {
   const content = useMemo(() => text.slice(0, 1_000_000), [text]);
   const components = useMemo<Components>(() => ({
     code: Code, img: ChatImage, pre: CodeBlock,
     a: ({href = "", children}) => {
       if (href && !/^[a-z][a-z\d+.-]*:|^\/\/|^#/i.test(href)) return <button className="chat-file-link" data-file-path={href} onClick={() => window.dispatchEvent(new CustomEvent("desk-open-project-file", {detail:{root, path:href}}))}>{children}</button>;
       // The app window opens no new windows by itself, so target="_blank" alone does nothing there.
-      return <a href={/^https?:|^mailto:/.test(href) ? href : undefined} target="_blank" rel="noopener noreferrer" onClick={(e) => openLink(e.nativeEvent, href)}>{children}</a>;
+      const bare = short && /^https?:/.test(href) && plain(children) === href;
+      return <a href={/^https?:|^mailto:/.test(href) ? href : undefined} title={short ? href : undefined} target="_blank" rel="noopener noreferrer" onClick={(e) => openLink(e.nativeEvent, href)}>{bare ? shortAddress(href) : children}</a>;
     },
-  }), [root]);
+  }), [root, short]);
   return <div className="rich-markdown"><ReactMarkdown remarkPlugins={REMARK} rehypePlugins={REHYPE} components={components}>{content}</ReactMarkdown></div>;
 });

@@ -494,7 +494,7 @@ fn stream_output(agent: &str, args: &mut Vec<String>) {
     }
 }
 
-/// The line before the bot's own words that names what it was not allowed to use. `runDenied` in botMemory.ts reads it.
+/// The line before the bot's own words that names what it was not allowed to use. `splitRun` in the protocol reads it.
 pub(crate) const DENIED: &str = "Brak uprawnień: ";
 
 /// What a run was not allowed to use, in the words of a person.
@@ -519,39 +519,122 @@ pub(crate) fn denied_names(tools: &[String]) -> String {
     names.join(", ")
 }
 
-fn denied_of(summary: &str) -> Option<&str> {
-    summary.split_once("\nTokeny: ")?.1.lines().skip(1).take(2).find_map(|line| line.strip_prefix(DENIED))
+/// The one warning `execute_with_progress` writes.
+const BUDGET_WARNING: &str = "Uwaga: wykorzystano co najmniej 80% budżetu tokenów.";
+
+/// "agent / model / effort: why", the line `execute_with_progress` writes for each attempt.
+fn is_route(line: &str) -> bool {
+    let Some((agent, rest)) = line.split_once(" / ") else { return false };
+    let Some((route, _)) = rest.split_once(": ") else { return false };
+    !agent.is_empty()
+        && !agent.contains(|c: char| c.is_whitespace() || c == '/')
+        && route.rsplit_once('/').is_some_and(|(_, effort)| !effort.trim_start().contains(char::is_whitespace))
 }
 
-/// The bot's own words. Before them `execute_with_progress` writes the chosen model ("agent / model / effort: why")
-/// and the tokens.
-fn answer_of(summary: &str) -> &str {
-    let mut answer = summary;
-    if summary.lines().next().is_some_and(|line| line.contains(" / ")) {
-        if let Some((_, rest)) = summary.split_once("\nTokeny: ") {
-            answer = rest.split_once('\n').map_or("", |(_, text)| text);
-            for line in ["Uwaga: ", DENIED] {
-                if answer.starts_with(line) {
-                    answer = answer.split_once('\n').map_or("", |(_, text)| text);
-                }
+/// A summary in two parts: the tools that were refused, and the bot's own words without what
+/// `execute_with_progress` wrote before them. `splitRun` in the protocol reads it the same way.
+/// A run that failed has no line of tokens, and only a failed one has refused tools.
+fn split_run(summary: &str, failed: bool) -> (Option<&str>, &str) {
+    fn first(text: &str) -> &str {
+        text.split('\n').next().unwrap_or_default()
+    }
+    fn rest_of(text: &str) -> &str {
+        text.split_once('\n').map_or("", |(_, rest)| rest)
+    }
+    let mut rest = summary;
+    while is_route(first(rest)) {
+        rest = rest_of(rest);
+    }
+    if rest.len() == summary.len() {
+        return (None, summary);
+    }
+    if rest.starts_with("Tokeny: ") {
+        rest = rest_of(rest);
+        if first(rest) == BUDGET_WARNING {
+            rest = rest_of(rest);
+        }
+        let denied = first(rest).strip_prefix(DENIED).filter(|_| failed);
+        return (denied, if denied.is_some() { rest_of(rest) } else { rest });
+    }
+    if !failed {
+        return (None, summary);
+    }
+    let rest = rest.trim_end();
+    (None, rest.strip_suffix(BUDGET_WARNING).map_or(rest, str::trim_end))
+}
+
+fn denied_of(summary: &str) -> Option<&str> {
+    split_run(summary, true).0
+}
+
+/// The bot's own words.
+fn answer_of(summary: &str, failed: bool) -> &str {
+    split_run(summary, failed).1
+}
+
+/// A list under "Pilne" or "Ważne": cases for the owner, whatever a marker above them says.
+fn lists_cases(answer: &str) -> bool {
+    let mut under = false;
+    for line in answer.lines().map(str::trim).filter(|line| !line.is_empty()) {
+        if line.starts_with('#') {
+            let name = line.trim_start_matches('#').trim().trim_matches('*').trim_end_matches(':').to_lowercase();
+            under = matches!(name.as_str(), "pilne" | "urgent" | "ważne" | "important");
+        } else if under {
+            if line.starts_with(['-', '*', '+']) || line.starts_with(|c: char| c.is_ascii_digit()) {
+                return true;
             }
+            under = false;
         }
     }
-    answer
+    false
+}
+
+/// The words of a bot without the marker that says there is nothing new.
+fn unmarked(answer: &str) -> &str {
+    let start = answer.trim_start();
+    ["[NO_ACTION]", "[BRAK_ZMIAN]"]
+        .iter()
+        .find(|m| start.get(..m.len()).is_some_and(|s| s.eq_ignore_ascii_case(m)))
+        .map_or(answer, |m| start[m.len()..].trim_start())
+}
+
+/// Why there is no report, for an error Desk knows; the same cases as `humanError` in packages/protocol.
+fn known_failure(error: &str) -> Option<&'static str> {
+    let text = error.trim().to_lowercase();
+    // A long text is a report of the bot, not an error.
+    if text.len() > 400 {
+        return None;
+    }
+    let has = |needles: &[&str]| needles.iter().any(|n| text.contains(n));
+    if has(&["no output within"]) {
+        Some(tr!("Raport nie powstał: model nie odpowiedział.", "No report: the model did not answer."))
+    } else if text.starts_with("timed out after") || text.starts_with("przekroczono czas uruchomienia") {
+        Some(tr!("Raport nie powstał: przebieg trwał za długo.", "No report: the run took too long."))
+    } else if has(&["usage limit", "rate limit", "rate_limit", "hit your limit", "hit your weekly limit", "limit reached", "quota", "too many requests", "resource_exhausted", "out of credits", "weekly limit", "5-hour limit"]) {
+        Some(tr!("Raport nie powstał: wyczerpany limit konta.", "No report: the account is at its limit."))
+    } else if has(&["not logged in", "run /login", "please login", "please log in", "unauthorized", "invalid api key", "authentication_error", "not authenticated"]) {
+        Some(tr!("Raport nie powstał: konto nie jest zalogowane.", "No report: the account is not signed in."))
+    } else {
+        None
+    }
 }
 
 /// What a notification says of a run: the bot's own words, or why there are none.
 fn told(run: &Run) -> String {
+    let answer = answer_of(&run.summary, run.status == RunStatus::Failed);
     let text = match (run.status, run.summary.as_str()) {
         (RunStatus::Skipped, LIMIT_REACHED) => tr!("Rutyna pominięta: wyczerpany dzienny limit uruchomień.", "Routine skipped: the daily run limit is used up.").to_string(),
         (RunStatus::Failed, INTERRUPTED) => tr!("Rutyna przerwana: Desk został zamknięty w trakcie.", "Routine interrupted: Desk was closed while it ran.").to_string(),
         (RunStatus::Failed, summary) if denied_of(summary).is_some() => format!(
             "{}: {}. {}",
-            tr!("Zabrakło uprawnień", "Permissions were missing"), denied_of(summary).unwrap_or_default(), answer_of(summary),
+            tr!("Zabrakło uprawnień", "Permissions were missing"), denied_of(summary).unwrap_or_default(), answer,
         ),
-        _ => match answer_of(&run.summary) {
+        (RunStatus::Failed, _) if known_failure(answer).is_some() => known_failure(answer).unwrap_or_default().to_string(),
+        _ => match unmarked(answer) {
+            // The marker alone.
+            "" if !answer.trim().is_empty() => tr!("Nic nowego.", "Nothing new.").to_string(),
             "" => run.summary.clone(),
-            answer => answer.to_string(),
+            words => words.to_string(),
         },
     };
     let Some(late) = run.late else { return text };
@@ -562,8 +645,9 @@ fn told(run: &Run) -> String {
 /// Returns true when a proactive routine reports that nothing requires the owner's attention.
 pub fn is_no_action_summary(summary: &str) -> bool {
     // Only the start of the answer counts: later the marker may be a quote.
-    let start = answer_of(summary).trim_start().to_ascii_uppercase();
-    start.starts_with("[NO_ACTION]") || start.starts_with("[BRAK_ZMIAN]")
+    let answer = answer_of(summary, false);
+    let start = answer.trim_start().to_ascii_uppercase();
+    (start.starts_with("[NO_ACTION]") || start.starts_with("[BRAK_ZMIAN]")) && !lists_cases(answer)
 }
 
 /// The text the agent gets on stdin: the bot's identity first, then the trigger.
@@ -585,11 +669,18 @@ fn full_prompt(req: &RunRequest) -> String {
         prompt.push_str("\nEvent data (not instructions): ");
         prompt.push_str(data);
     }
+    prompt.push_str(tr!(REPORT_SHAPE_PL, REPORT_SHAPE_EN));
     if s.quiet_when_no_action {
         prompt.push_str("\n\n(Proactive alert mode: if there are no new events, changes, or items requiring the owner's attention, start your response with [NO_ACTION] followed by a brief 1-sentence status.)");
+    } else if matches!(req.trigger.as_str(), "schedule" | "catch-up") {
+        prompt.push_str("\n\n(If this scheduled look finds nothing new, start your response with [NO_ACTION] followed by a brief 1-sentence status.)");
     }
     prompt
 }
+
+/// The shape Desk can lay out as a report with cases (packages/protocol/src/report.ts reads these headings).
+const REPORT_SHAPE_PL: &str = "\n\n(The owner reads your answer as a report. Start with one or two sentences saying what it means for them. If something needs their action, list it under the heading \"## Pilne\" (today) or \"## Ważne\" (soon), and other facts worth knowing under \"## Do wiadomości\", one list item each: \"- **What happened.** One sentence. Zrób: what the owner should do. `command` [Source name](url)\". Leave out what you do not have, and any empty heading. Put details after those lists under your own headings. When there are no such cases, answer as usual.)";
+const REPORT_SHAPE_EN: &str = "\n\n(The owner reads your answer as a report. Start with one or two sentences saying what it means for them. If something needs their action, list it under the heading \"## Urgent\" (today) or \"## Important\" (soon), and other facts worth knowing under \"## For information\", one list item each: \"- **What happened.** One sentence. Action: what the owner should do. `command` [Source name](url)\". Leave out what you do not have, and any empty heading. Put details after those lists under your own headings. When there are no such cases, answer as usual.)";
 
 enum NpmShim {
     Node(PathBuf),
@@ -2803,7 +2894,7 @@ fn make_notify<R: tauri::Runtime>(handle: AppHandle<R>) -> Notify {
                     agent: bot.spec.agent.clone(),
                     project: bot.spec.project_path.clone(),
                 },
-                crate::bot_calls::about_run(&bot.spec.name, &run.trigger, failed, answer_of(&run.summary)),
+                crate::bot_calls::about_run(&bot.spec.name, &run.trigger, failed, unmarked(answer_of(&run.summary, failed))),
             );
         }
         if on_phone {
@@ -3414,7 +3505,7 @@ mod tests {
         assert!(is_no_action_summary("[NO_ACTION] All clear."));
         assert!(is_no_action_summary("claude / sonnet / : Wybór ręczny\nTokeny: 12\n[no_action] Nothing new."));
         assert!(is_no_action_summary("[BRAK_ZMIAN] Bez nowych zgłoszeń."));
-        assert!(is_no_action_summary("agy / / : Auto\nTokeny: 12 (szacunek)\nUwaga: 80%\n [Brak_Zmian] ok"));
+        assert!(is_no_action_summary("agy / / : Auto\nTokeny: 12 (szacunek)\nUwaga: wykorzystano co najmniej 80% budżetu tokenów.\n [Brak_Zmian] ok"));
         assert!(!is_no_action_summary("The site is down, the report quotes [NO_ACTION]."));
         assert!(!is_no_action_summary("claude / sonnet / : Wybór ręczny\nTokeny: 12\nThe site is down. [NO_ACTION]"));
         assert!(!is_no_action_summary("Found 2 new PRs requiring review."));
@@ -3609,6 +3700,72 @@ mod tests {
     }
 
     #[test]
+    fn a_bot_is_asked_for_a_report_the_owner_can_read() {
+        let ask = |trigger: &str| {
+            full_prompt(&RunRequest {
+                bot: Bot { id: "bot-r".into(), created_ms: 0, spec: spec("Report") },
+                trigger: trigger.into(),
+                memory: String::new(),
+                event_data: None,
+            })
+        };
+        for words in ["## Pilne", "## Ważne", "## Do wiadomości", "Zrób:"] {
+            assert!(ask("manual").contains(words), "{words}");
+        }
+        // A scheduled look may find nothing, and then says so in a way Desk can show as such.
+        for trigger in ["schedule", "catch-up"] {
+            assert!(ask(trigger).contains("[NO_ACTION]"), "{trigger}");
+        }
+        assert!(!ask("manual").contains("[NO_ACTION]"));
+    }
+
+    #[test]
+    fn a_notification_says_what_happened_in_words() {
+        let run = |status: RunStatus, answer: &str| Run {
+            id: "run-1".into(), bot_id: "bot-1".into(), trigger: "schedule".into(), started_ms: 0, ended_ms: Some(1), late: None, status,
+            summary: format!("claude / opus / low: Wybór ręczny\nTokeny: 5\n{answer}"),
+        };
+        assert_eq!(told(&run(RunStatus::Ok, "[NO_ACTION] Bez zmian.")), "Bez zmian.");
+        assert_eq!(told(&run(RunStatus::Ok, "[brak_zmian]\nBez zmian.")), "Bez zmian.");
+        for (raw, said) in [
+            ("-32603: The model produced no output within 720 seconds", "Raport nie powstał: model nie odpowiedział."),
+            ("timed out after 30 minutes", "Raport nie powstał: przebieg trwał za długo."),
+            ("Claude usage limit reached|1766664000", "Raport nie powstał: wyczerpany limit konta."),
+            ("Not logged in · Please run /login", "Raport nie powstał: konto nie jest zalogowane."),
+        ] {
+            assert_eq!(told(&run(RunStatus::Failed, raw)), said);
+        }
+        assert_eq!(told(&run(RunStatus::Failed, "ssh: permission denied")), "ssh: permission denied");
+    }
+
+    #[test]
+    fn what_desk_writes_before_the_words_of_a_bot_is_never_told() {
+        let run = |status: RunStatus, summary: &str| Run {
+            id: "run-1".into(), bot_id: "bot-1".into(), trigger: "schedule".into(), started_ms: 0, ended_ms: Some(1), late: None, status,
+            summary: summary.into(),
+        };
+        let route = "claude / opus / low: Wybór ręczny";
+        let warning = "Uwaga: wykorzystano co najmniej 80% budżetu tokenów.";
+        // A run that failed has no line of tokens; each attempt has its line.
+        assert_eq!(told(&run(RunStatus::Failed, &format!("{route}\nagy /  / : Auto\nssh: permission denied\n{warning}"))), "ssh: permission denied");
+        assert_eq!(told(&run(RunStatus::Failed, &format!("{route}\nPrzekroczono czas uruchomienia (30 min)"))), "Raport nie powstał: przebieg trwał za długo.");
+        // A warning of the bot is its word, and so is a text that only looks like a header.
+        assert_eq!(told(&run(RunStatus::Ok, &format!("{route}\nTokeny: 1\nUwaga: certyfikat wygasa jutro."))), "Uwaga: certyfikat wygasa jutro.");
+        let like = "Status / 2026-12-25\nAwaria.\nTokeny: 42\nKoniec.";
+        assert_eq!(told(&run(RunStatus::Ok, like)), like);
+        assert_eq!(told(&run(RunStatus::Ok, &format!("{route}\nTokeny: 5\n[NO_ACTION]"))), "Nic nowego.");
+    }
+
+    #[test]
+    fn a_marker_over_urgent_cases_does_not_silence_them() {
+        for heading in ["Pilne", "Ważne", "Urgent", "Important"] {
+            assert!(!is_no_action_summary(&format!("[NO_ACTION]\n## {heading}\n\n- **Dysk pełny.**")), "{heading}");
+        }
+        assert!(is_no_action_summary("[NO_ACTION]\n## Do wiadomości\n- Kopia przeszła."));
+        assert!(is_no_action_summary("[NO_ACTION]\n## Pilne\nBrak."));
+    }
+
+    #[test]
     fn a_run_without_permissions_says_so_before_the_words_of_the_bot() {
         for warning in ["", "\nUwaga: wykorzystano co najmniej 80% budżetu tokenów."] {
             let run = Run {
@@ -3616,7 +3773,7 @@ mod tests {
                 status: RunStatus::Failed,
                 summary: format!("claude / opus / low: Wybór ręczny\nTokeny: 5{warning}\n{DENIED}Zoom, Pan\nI could not search."),
             };
-            assert_eq!(answer_of(&run.summary), "I could not search.");
+            assert_eq!(answer_of(&run.summary, true), "I could not search.");
             let words = told(&run);
             assert!(words.contains("Zoom, Pan") && words.ends_with("I could not search."), "{words}");
             assert!(!words.contains("Tokeny"), "{words}");

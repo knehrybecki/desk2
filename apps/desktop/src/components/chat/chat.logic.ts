@@ -9,7 +9,7 @@ import { ChatDictation, rewriteDraft } from "@/lib/chatComposer";
 import { api } from "@/lib/api";
 import { micLease } from "@/lib/micLease";
 import { getDictationProvider } from "@/lib/voiceDefaults";
-import { mapAvatarState, type Account, type Artifact, type ChangeApplies, type ChatAgent, type ChatPermission, type ClaudeQuotaStatus, type ContextReport, type PersistentState, type SlashCommand } from "@desk2/protocol";
+import { humanError, mapAvatarState, type Account, type Artifact, type ChangeApplies, type ChatAgent, type ChatPermission, type ClaudeQuotaStatus, type ContextReport, type PersistentState, type SlashCommand } from "@desk2/protocol";
 import { DCLogic } from "@/dc/logic";
 import type { Vals } from "@/dc/render";
 import type { Lang } from "@/i18n";
@@ -317,6 +317,16 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     requestAnimationFrame(() => el?.setSelectionRange(from, from));
   }
 
+  /** The error of an answer in words, when Desk knows it; the raw words stay under them. */
+  private failure(raw: string): { text: string; raw: string } {
+    const { kind, minutes } = humanError(raw);
+    const said = kind === "silent" ? this.tr("Model nie odpowiedział w {n} min. Wyślij wiadomość jeszcze raz albo wybierz inny model.", { n: minutes })
+      : kind === "limit" ? this.tr("Konto wyczerpało limit. Poczekaj na odnowienie albo wybierz inne konto lub model.")
+      : kind === "login" ? this.tr("Konto nie jest zalogowane. Zaloguj je w Ustawieniach i wyślij wiadomość jeszcze raz.")
+      : "";
+    return said ? { text: said, raw } : { text: raw, raw: "" };
+  }
+
   private removeAttachment(index: number) {
     const atts = this.atts();
     const n = isImage(atts[index]) ? atts.slice(0, index + 1).filter(isImage).length : 0;
@@ -582,7 +592,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       askAllow: () => pend && actions.answer(pend.id, true, false),
       askAlways: () => pend?.alwaysRule && actions.answer(pend.id, true, true),
       askDeny: () => pend && actions.answer(pend.id, false, false),
-      interrupted: t.interrupted, error: !!t.error, errorText: t.error ?? "",
+      interrupted: t.interrupted, error: !!t.error, errorText: this.failure(t.error ?? "").text, errorRaw: this.failure(t.error ?? "").raw,
       flowCards,
     };
   }
@@ -761,7 +771,8 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       suggestTest: () => this.insert(this.tr("Zaproponuj testy dla") + " "),
       turns,
       chatError: !!chat.error && !(lastAgent && lastAgent.error),
-      chatErrorText: chat.error ?? "",
+      chatErrorText: this.failure(chat.error ?? "").text,
+      chatErrorRaw: this.failure(chat.error ?? "").raw,
       quotaNotice,
       hasOpenAccounts: Boolean(actions.openAccounts),
       openAccounts: () => actions.openAccounts?.(),
