@@ -7,7 +7,7 @@ import { ChevronDown, Terminal } from "lucide-react";
 import { useToast } from "@/components/ui/toast";
 import { useTr } from "@/dc/useTr";
 import {
-  BACKGROUND_KEY, backgroundApi, backgroundPlaces, canStop, clockText, countText, isOpen, kindText, lastedText, refused, sessionBackground, stageText,
+  BACKGROUND_KEY, NOBODY, backgroundApi, backgroundPlaces, canStop, clockText, countText, isOpen, kindText, lastedText, refused, sessionBackground, stageText,
   type BackgroundPlace, type BackgroundTask, type SessionBackground,
 } from "@/lib/background";
 import { sessionTileViews } from "@/lib/chatUi";
@@ -113,7 +113,7 @@ export function BackgroundPanel({ anchor, slug, below, onClose }: { anchor: HTML
 
   const names = { sessions: [...sessions, ...hiddenSessions], projects, titles: layout?.titles ?? {} };
   const chats = threads.map(({ meta }) => ({ id: meta.id, title: meta.title, tile: meta.tile, mirror: !!meta.mirror }));
-  const labelOf = (place: BackgroundPlace) => place.closed ? tr("Po zamkniętej sesji")
+  const labelOf = (place: BackgroundPlace) => place.id === NOBODY ? tr("Nie wiadomo, z której sesji") : place.closed ? tr("Po zamkniętej sesji")
     : ownerOf(place.slug ?? place.id, names, chats)?.label || clouds?.find((run) => run.slug === place.slug)?.task || tr("Rozmowa");
 
   if (!all) {
@@ -162,7 +162,7 @@ function useStop() {
 
 /** The last lines of `tasks`, held only as long as they are on the screen. */
 function useLines(place: BackgroundPlace, tasks: BackgroundTask[]): (task: BackgroundTask) => string[] | undefined {
-  const ids = tasks.filter((task) => task.kind !== "helper").map((task) => task.id);
+  const ids = tasks.filter((task) => task.kind !== "helper" && !task.process).map((task) => task.id);
   const { data } = useQuery({
     queryKey: ["background-lines", place.id, ids], queryFn: () => backgroundApi.lines(place.id, ids),
     enabled: ids.length > 0, refetchInterval: 2_000, gcTime: 0, retry: false, placeholderData: keepPreviousData,
@@ -262,7 +262,7 @@ function Unknown({ place, small, onForget }: { place: BackgroundPlace; small?: b
       {place.blind && (
         <section className="cpu-state">
           <p className="bt-lead">{tr("Desk nie widzi, co ten agent robi w tle.")}</p>
-          <p>{tr(place.blind === "cloud" ? "Agent działa na innym komputerze i sam tego nie podaje. Zapytaj go w rozmowie." : "Widać to tylko w czacie z Claude. Zapytaj agenta w rozmowie.")}</p>
+          <p>{tr(place.blind === "cloud" ? "Agent działa na innym komputerze i sam tego nie podaje. Zapytaj go w rozmowie." : "Nie znalazł go wśród procesów tego komputera. Zapytaj agenta w rozmowie.")}</p>
         </section>
       )}
       {place.lost.length > 0 && (
@@ -286,7 +286,9 @@ function StopAll({ tasks, onYes, onNo }: { tasks: BackgroundTask[]; onYes: () =>
   return (
     <div className="bt-ask">
       <AskFirst label={tr("Zatrzymać wszystkie?")} yes={fill(tr("Zatrzymaj {n}"), { n: tasks.length })} onYes={onYes} onNo={onNo}
-        question={fill(tr("Zatrzymać wszystko, co działa w tle w tej sesji ({n})? Agent zostaje włączony i dowie się, że to Ty."), { n: tasks.length })} />
+        question={fill(tr(tasks.some((task) => task.deaf)
+          ? "Zatrzymać wszystko, co działa w tle w tej sesji ({n})? Agent zostaje włączony, ale nie dowie się o tym od Deska."
+          : "Zatrzymać wszystko, co działa w tle w tej sesji ({n})? Agent zostaje włączony i dowie się, że to Ty."), { n: tasks.length })} />
     </div>
   );
 }
@@ -297,7 +299,7 @@ function Row({ task, lines, open, small, onToggle, onStop }: { task: BackgroundT
   const stage = stageText(task, tr);
   const retry = task.stage === "refused";
   const helper = task.kind === "helper";
-  const quiet = lines ? "Nic jeszcze nie wypisało." : helper ? "Podagent nie podaje ostatnich linii." : isOpen(task) ? "Ostatnich linii nie widać." : "Ostatnich linii już nie widać.";
+  const quiet = lines ? "Nic jeszcze nie wypisało." : helper ? "Podagent nie podaje ostatnich linii." : task.process ? "Desk widzi sam proces, bez tego, co wypisuje." : isOpen(task) ? "Ostatnich linii nie widać." : "Ostatnich linii już nie widać.";
   return (
     <li className="bt-row">
       <div className="bt-top">
@@ -315,6 +317,7 @@ function Row({ task, lines, open, small, onToggle, onStop }: { task: BackgroundT
       <div className="bt-body">
         {task.command && task.command !== task.name && (!small || open) && <code className={open ? undefined : "bt-cut"}>{task.command}</code>}
         {stage && <p className="bt-stage" data-bad={stage.bad} role={stage.bad && isOpen(task) ? "alert" : "status"}>{stage.text}</p>}
+        {open && task.unsure && task.reason && <p className="bt-stage">{task.reason}</p>}
         {lines && lines.length > 0 && (!small || open)
           ? <pre className="bt-out">{(open ? lines : lines.slice(-1)).join("\n")}</pre>
           : open && <p className="bt-stage">{tr(quiet)}</p>}

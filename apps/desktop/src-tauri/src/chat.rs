@@ -1132,6 +1132,7 @@ impl Chat {
     }
 
     fn launch(&mut self, shared: &Shared, mut cmd: Command) -> std::io::Result<()> {
+        cmd.env(crate::shells::CHAT_MARK, self.background.id());
         // CLI launchers (including npm shims) can have a child of their own.
         #[cfg(unix)]
         {
@@ -1148,12 +1149,15 @@ impl Chat {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()?;
+        let claude = self.config.agent == Agent::Claude;
+        let tells = claude && !self.headless;
+        crate::shells::here().agent_started(self.background.id(), child.id(), claude, tells);
         let input = child.stdin.take().unwrap();
         let output = child.stdout.take().unwrap();
         let stderr = child.stderr.take().unwrap();
         let mut process = Process {
             desk_mcp: None,
-            _background: (self.config.agent == Agent::Claude && !self.headless).then(|| self.background.run()),
+            _background: tells.then(|| self.background.run()),
             child,
             input: None,
             images: vec![],

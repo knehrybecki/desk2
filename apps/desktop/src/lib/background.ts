@@ -4,7 +4,7 @@ import type { ThreadMeta } from "./chatStore";
 import { threadModel } from "./tileChat";
 import { fill } from "./work";
 
-/** What src-tauri/src/chat/background.rs knows. */
+/** What src-tauri/src/chat/background.rs and shells/ know. */
 export type BackgroundStage = "running" | "stopping" | "refused" | "done" | "error" | "stopped" | "owner" | "ended";
 export interface BackgroundTask {
   id: string;
@@ -22,13 +22,23 @@ export interface BackgroundTask {
   reason: string | null;
   /** The agent has read that the person stopped it. */
   told: boolean;
+  /** Read from the processes, not told by the agent. */
+  process: boolean;
+  /** Desk cannot tell what it is or whose it is: it is only shown. `reason` is then its folder. */
+  unsure: boolean;
+  /** Nobody tells the agent that the person stopped it. */
+  deaf: boolean;
 }
 export interface BackgroundView {
   chatId: string;
   tasks: BackgroundTask[];
   /** Names of commands that may still work, but Desk no longer hears of them. */
   lost: string[];
+  /** Desk sees the processes of the agent, so an empty list means that nothing works. */
+  seen: boolean;
 }
+/** Processes of which Desk cannot tell the session. The core gives this view only where it reads processes. */
+export const NOBODY = "?";
 
 export const BACKGROUND_KEY = ["background"];
 export const backgroundApi = {
@@ -49,7 +59,7 @@ export function openTasks(source: Pick<typeof backgroundApi, "view" | "busy"> = 
   let last = new Map<string, OpenTask[]>();
   return async () => {
     const views = await source.view().catch(() => null);
-    const wakes = (task: BackgroundTask) => isOpen(task) && !task.answer;
+    const wakes = (task: BackgroundTask) => isOpen(task) && !task.answer && !task.process;
     last = views
       ? new Map(views.flatMap(({ chatId, tasks }) => (tasks.some(wakes) ? [[chatId, tasks.filter(wakes)]] : [])))
       : new Map((await source.busy()).map((id) => [id, last.get(id) ?? [{ id: "", name: "" }]]));
@@ -61,7 +71,7 @@ type Tr = (text: string) => string;
 
 export const isOpen = (task: BackgroundTask) => task.stage === "running" || task.stage === "stopping" || task.stage === "refused";
 /** What "Stop" can ask for. */
-export const canStop = (task: BackgroundTask) => task.stage === "running" || task.stage === "refused";
+export const canStop = (task: BackgroundTask) => !task.unsure && (task.stage === "running" || task.stage === "refused");
 
 /** A session or a conversation, and what Desk knows about its background. */
 export interface BackgroundPlace {
@@ -73,7 +83,7 @@ export interface BackgroundPlace {
   lost: string[];
   /** An agent works here and Desk does not see what it leaves in the background. */
   blind: "cloud" | "agent" | null;
-  /** The session is closed. */
+  /** The session is closed, or was never known. */
   closed: boolean;
 }
 
@@ -83,9 +93,13 @@ type Chat = Pick<ThreadMeta, "id" | "tile" | "mirror" | "started" | "tileAgent" 
 
 const NOT_AGENTS = new Set(["shell", "run"]);
 
-/** Everything there is to say, the sessions first in their order. Only a chat with Claude tells Desk about its background. */
+/** Everything there is to say, the sessions first in their order. Claude in a chat tells Desk about its background; of the
+ *  others Desk sees the processes, on this computer and where it can read them. */
 export function backgroundPlaces(views: BackgroundView[], tiles: Tile[], chats: Chat[], clouds: { slug: string; service: string }[] = []): BackgroundPlace[] {
   const left = new Map(views.map((view) => [view.chatId, view]));
+  // The process of a chat is its agent. In a terminal Desk has to find it first.
+  const reads = left.has(NOBODY);
+  const seen = new Set(views.filter((view) => view.seen).map((view) => view.chatId));
   const take = (ids: string[]) => {
     const found = ids.flatMap((id) => left.get(id) ?? []);
     ids.forEach((id) => left.delete(id));
@@ -93,13 +107,13 @@ export function backgroundPlaces(views: BackgroundView[], tiles: Tile[], chats: 
   };
   const places: BackgroundPlace[] = [];
   const add = (place: BackgroundPlace) => { if (place.tasks.length || place.lost.length || place.blind) places.push(place); };
-  const works = (chat: Chat) => !chat.mirror && chat.started && threadModel(chat).agent !== "claude";
+  const works = (chat: Chat) => !reads && !chat.mirror && chat.started && threadModel(chat).agent !== "claude";
   for (const tile of tiles) {
     const own = chats.filter((chat) => chat.tile === tile.slug);
     // Behind a chat the terminal counts once somebody has talked in it, which gives it a title.
-    const terminal = !NOT_AGENTS.has(tile.agent) && (tile.view !== "chat" || !!tile.title || own.some((chat) => chat.mirror));
+    const terminal = !NOT_AGENTS.has(tile.agent) && !seen.has(tile.slug) && (tile.view !== "chat" || !!tile.title || own.some((chat) => chat.mirror));
     const agent = tile.view === "chat" && own[0] ? threadModel(own[0]).agent : tile.agent;
-    add({ ...take([`seschat:${tile.slug}`, `tile:${tile.slug}`]), slug: tile.slug, agent, blind: terminal || own.some(works) ? "agent" : null, closed: false });
+    add({ ...take([`seschat:${tile.slug}`, `tile:${tile.slug}`, tile.slug]), slug: tile.slug, agent, blind: terminal || own.some(works) ? "agent" : null, closed: false });
   }
   for (const { slug, service } of clouds) add({ id: slug, slug, agent: service, tasks: [], lost: [], blind: "cloud", closed: false });
   const known = new Set(tiles.map((tile) => tile.slug));
@@ -109,7 +123,7 @@ export function backgroundPlaces(views: BackgroundView[], tiles: Tile[], chats: 
   }
   for (const id of [...left.keys()]) {
     const rest = take([id]);
-    add({ ...rest, slug: null, agent: null, blind: null, closed: !rest.tasks.some(isOpen) });
+    add({ ...rest, slug: null, agent: null, blind: null, closed: !rest.tasks.some((task) => isOpen(task) && !task.process) });
   }
   return places;
 }
@@ -135,19 +149,19 @@ export function lastedText(ms: number, short = false): string {
 
 export const clockText = (ms: number, lang: string) => new Date(ms).toLocaleTimeString(lang, { hour: "2-digit", minute: "2-digit" });
 
-export const kindText = ({ kind, answer }: Pick<BackgroundTask, "kind" | "answer">) =>
-  answer ? "Odpowiedź na to czeka" : kind === "helper" ? "Podagent" : kind === "watch" ? "Obserwuje" : kind === "command" ? "Polecenie w tle" : "Zadanie";
+export const kindText = ({ kind, answer, unsure }: Pick<BackgroundTask, "kind" | "answer" | "unsure">) =>
+  unsure ? "Proces" : answer ? "Odpowiedź na to czeka" : kind === "helper" ? "Podagent" : kind === "watch" ? "Obserwuje" : kind === "command" ? "Polecenie w tle" : "Zadanie";
 
 /** How it goes, below its name. Null: it simply works. */
 export function stageText(task: BackgroundTask, tr: Tr): { text: string; bad: boolean } | null {
   switch (task.stage) {
-    case "running": return null;
-    case "stopping": return { text: tr("Czekam, aż agent potwierdzi koniec."), bad: false };
+    case "running": return task.unsure ? { text: tr("Desk nie ma pewności, co to jest, więc nie ma tu przycisku."), bad: false } : null;
+    case "stopping": return { text: tr(task.process ? "Czekam, aż proces się skończy." : "Czekam, aż agent potwierdzi koniec."), bad: false };
     case "refused": return { text: `${tr("Nie udało się zatrzymać.")} ${task.reason ?? ""}`.trim(), bad: true };
     case "done": return { text: tr("Skończyło się samo"), bad: false };
     case "error": return { text: tr("Skończyło się błędem"), bad: true };
     case "stopped": return { text: tr("Zatrzymane"), bad: false };
-    case "owner": return { text: `${tr("Zatrzymane przez Ciebie.")} ${tr(task.told ? "Agent już o tym wie." : "Agent dowie się z następną wiadomością.")}`, bad: false };
+    case "owner": return { text: `${tr("Zatrzymane przez Ciebie.")} ${tr(task.deaf ? "Powiedz o tym agentowi, bo sam się nie dowie." : task.told ? "Agent już o tym wie." : "Agent dowie się z następną wiadomością.")}`, bad: false };
     case "ended": return { text: tr("Skończyło się, wynik nieznany"), bad: false };
   }
 }

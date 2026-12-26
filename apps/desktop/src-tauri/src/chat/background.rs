@@ -9,7 +9,7 @@ use super::{Agent, Chat, Chats};
 use crate::conversations::{NOTE_END, NOTE_START};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -61,28 +61,34 @@ impl Stage {
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Task {
-    id: String,
+    pub(crate) id: String,
     /// The same helper can be woken up again under its old id.
     #[serde(skip)]
-    run: String,
-    name: String,
+    pub(crate) run: String,
+    pub(crate) name: String,
     /// Empty for a helper, or when Desk did not see it start.
-    command: String,
-    kind: Kind,
+    pub(crate) command: String,
+    pub(crate) kind: Kind,
     /// In ms, like `until`.
-    since: u64,
-    until: Option<u64>,
-    stage: Stage,
+    pub(crate) since: u64,
+    pub(crate) until: Option<u64>,
+    pub(crate) stage: Stage,
     /// The answer waits for it: it does not work in the background, and wakes nobody up.
-    answer: bool,
-    reason: Option<String>,
+    pub(crate) answer: bool,
+    pub(crate) reason: Option<String>,
     /// The agent has read that the person stopped it.
-    told: bool,
+    pub(crate) told: bool,
     #[serde(skip)]
-    by_owner: bool,
+    pub(crate) by_owner: bool,
     /// The agent gave this name. Else it may be the command itself, which goes no further than the screen.
     #[serde(skip)]
-    sure: bool,
+    pub(crate) sure: bool,
+    /// Read from the processes (shells/), not from the agent.
+    pub(crate) process: bool,
+    /// Desk cannot tell what it is or whose it is: it is only shown.
+    pub(crate) unsure: bool,
+    /// Nobody tells the agent that the person stopped it.
+    pub(crate) deaf: bool,
 }
 
 impl Task {
@@ -96,10 +102,14 @@ impl Task {
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct View {
-    chat_id: String,
-    tasks: Vec<Task>,
+    pub(crate) chat_id: String,
+    pub(crate) tasks: Vec<Task>,
     /// Names of commands that may still work, but Desk no longer hears of them.
-    lost: Vec<String>,
+    pub(crate) lost: Vec<String>,
+    #[serde(skip)]
+    pub(crate) here: HashSet<String>,
+    /// Desk sees the processes of the agent, so nothing on the list means that nothing works.
+    pub(crate) seen: bool,
 }
 
 struct Call {
@@ -117,6 +127,8 @@ struct Tasks {
     calls: VecDeque<Call>,
     list: Vec<Task>,
     lost: Vec<String>,
+    /// Those of them that were lost while this Desk works: where it sees processes, they are there if they still work.
+    here: HashSet<String>,
     /// Stopped by the person, and the agent has not been told yet.
     untold: Vec<String>,
     /// This process tells its list. An old CLI does not.
@@ -131,7 +143,7 @@ fn name_of(description: &Value) -> String {
 }
 
 /// Empty when it is not surely a program: a part of a quoted text could be a secret.
-fn program(command: &str) -> String {
+pub(crate) fn program(command: &str) -> String {
     let end = command.find(['\'', '"', '`', '$', '\\', '(', '<', '#']);
     let mut plain = &command[..end.unwrap_or(command.len())];
     if end.is_some() {
@@ -203,6 +215,9 @@ impl Tasks {
                 told: false,
                 by_owner: false,
                 sure,
+                process: false,
+                unsure: false,
+                deaf: false,
             };
             match at {
                 Some(at) => self.list[at] = task,
@@ -252,6 +267,9 @@ impl Tasks {
             told: false,
             by_owner: false,
             sure: true,
+            process: false,
+            unsure: false,
+            deaf: false,
         });
         self.list.iter_mut().filter(|task| task.id == id).for_each(|task| task.since = task.since.min(now));
     }
@@ -351,6 +369,7 @@ impl Tasks {
             } else if task.kind == Kind::Helper {
                 self.list.push(Task { stage: Stage::Stopped, until: Some(now), reason: None, ..task });
             } else {
+                if task.kind != Kind::Other { self.here.insert(task.plain()); }
                 self.lose(task.plain());
             }
         }
@@ -383,9 +402,20 @@ struct Store {
     boot: Option<String>,
     saved: Vec<u8>,
     chats: HashMap<String, Tasks>,
+    /// The chats that are open now, of every agent.
+    open: HashSet<String>,
 }
 
 impl Store {
+    fn of(&mut self, chat: &str) -> &mut Tasks {
+        let temporary = chat.starts_with("freefall-")
+            || self.file.as_ref().and_then(|file| file.parent()).is_some_and(|support| crate::temp_chat::is_temp(support, chat));
+        let tasks = self.chats.entry(chat.into()).or_default();
+        // It stays one when it is closed: then it is off the list of temporary chats.
+        tasks.temporary |= temporary;
+        tasks
+    }
+
     fn save(&mut self) {
         let Some(path) = &self.file else { return };
         let mut file = File { boot: self.boot.clone(), ..Default::default() };
@@ -425,7 +455,7 @@ impl Background {
             }
             (id, tasks)
         }).collect();
-        let mut store = Store { file: Some(path), boot, saved, chats };
+        let mut store = Store { file: Some(path), boot, saved, chats, open: HashSet::new() };
         if !store.chats.is_empty() {
             store.save();
         }
@@ -446,11 +476,7 @@ impl Background {
         if answer && !self.store().chats.get(chat).is_some_and(Tasks::waiting) { return; }
         let Ok(message) = serde_json::from_str(text) else { return };
         let mut store = self.store();
-        let temporary = chat.starts_with("freefall-")
-            || store.file.as_ref().and_then(|file| file.parent()).is_some_and(|support| crate::temp_chat::is_temp(support, chat));
-        let tasks = store.chats.entry(chat.into()).or_default();
-        // It stays one when it is closed: then it is off the list of temporary chats.
-        tasks.temporary |= temporary;
+        let tasks = store.of(chat);
         tasks.hear(&message, now());
         if news || answer {
             store.save();
@@ -468,11 +494,13 @@ impl Background {
     /// The session is closed. Its commands may work on, so their names stay for the list of all sessions.
     fn closed(&self, chat: &str) {
         let mut store = self.store();
+        store.open.remove(chat);
         // The names of a temporary chat stay where they are, off the disk.
         if store.chats.get(chat).is_some_and(|tasks| tasks.temporary) { return; }
         let Some(tasks) = store.chats.remove(chat) else { return };
         if !tasks.lost.is_empty() {
             let left = store.chats.entry(CLOSED.into()).or_default();
+            left.here.extend(tasks.here);
             tasks.lost.into_iter().for_each(|name| left.lose(name));
         }
         store.save();
@@ -502,7 +530,7 @@ impl Background {
             let mut tasks = chat.list.clone();
             // What works the longest comes first, then what has ended just now.
             tasks.sort_by_key(|task| (task.until.is_some(), task.until.map_or(task.since, |until| u64::MAX - until)));
-            (!tasks.is_empty() || !chat.lost.is_empty()).then(|| View { chat_id: id.clone(), tasks, lost: chat.lost.clone() })
+            (!tasks.is_empty() || !chat.lost.is_empty()).then(|| View { chat_id: id.clone(), tasks, lost: chat.lost.clone(), here: chat.here.clone(), seen: false })
         }).collect();
         views.sort_by(|a, b| a.chat_id.cmp(&b.chat_id));
         views
@@ -531,6 +559,23 @@ impl Background {
         let store = self.store();
         let Some(tasks) = store.chats.get(chat) else { return vec![] };
         ids.iter().filter(|id| tasks.list.iter().any(|task| task.id == **id && task.kind != Kind::Helper)).take(30).cloned().collect()
+    }
+
+    /// A chat, so a note of Desk can go with its next message.
+    pub(crate) fn has(&self, chat: &str) -> bool {
+        self.store().open.contains(chat)
+    }
+
+    /// The person stopped something that the agent does not follow.
+    pub(crate) fn owner_stopped(&self, chat: &str, name: String) {
+        let mut store = self.store();
+        if !store.open.contains(chat) { return; }
+        store.of(chat).untold.push(name);
+        store.save();
+    }
+
+    pub(crate) fn is_untold(&self, chat: &str, name: &str) -> bool {
+        self.store().chats.get(chat).is_some_and(|tasks| tasks.untold.iter().any(|untold| untold == name))
     }
 
     fn untold(&self, chat: &str) -> Vec<String> {
@@ -563,11 +608,16 @@ pub(super) struct Own {
 
 impl Own {
     pub fn new(all: Background, chat: String) -> Self {
+        all.store().open.insert(chat.clone());
         Self { all, chat, carried: HashMap::new() }
     }
 
     pub fn see(&self, line: &str) {
         self.all.see(&self.chat, line);
+    }
+
+    pub fn id(&self) -> &str {
+        &self.chat
     }
 
     /// Held by the process of the agent.
@@ -726,12 +776,14 @@ impl Chats {
     }
 }
 
-/// Everything that works in the background of chats with Claude. A chat of another agent is not here: Desk does not
-/// know about it, and the window says so.
+/// Everything that works in the background: what Claude in a chat tells, and the rest from the processes (shells/). A
+/// session without `seen` is one that Desk knows nothing about, and the window says so.
 #[tauri::command(async)]
 pub fn background_view(chats: State<Chats>, lock: State<crate::lock::Lock>) -> Result<Vec<View>, String> {
     super::unlocked(&lock)?;
-    Ok(chats.1.view())
+    let mut views = chats.1.view();
+    crate::shells::here().add(&mut views, &chats.1);
+    Ok(views)
 }
 
 /// The chats whose agent must not be put to sleep: its commands would be left without a watch. Ids alone, so also
@@ -752,6 +804,8 @@ pub fn background_lines(chats: State<Chats>, lock: State<crate::lock::Lock>, cha
 #[tauri::command(async)]
 pub fn background_stop(handle: tauri::AppHandle, chats: State<Chats>, lock: State<crate::lock::Lock>, chat_id: String, ids: Vec<String>) -> Result<(), String> {
     super::unlocked(&lock)?;
+    let (rows, ids): (Vec<_>, Vec<_>) = ids.into_iter().partition(|id| crate::shells::Shells::is_row(id));
+    crate::shells::here().stop(&rows, &chats.1);
     let marked = chats.mark_stopping(&chat_id, &ids);
     if !marked.is_empty() {
         std::thread::spawn(move || {

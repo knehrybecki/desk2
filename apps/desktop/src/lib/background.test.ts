@@ -2,12 +2,12 @@ import { describe, expect, it } from "vitest";
 import panel from "@/components/BackgroundPanel.tsx?raw";
 import { makeTr } from "@/i18n/tpl";
 import source from "./background.ts?raw";
-import { backgroundPlaces, countText, lastedText, openTasks, refused, sessionBackground, stageText, type BackgroundTask, type BackgroundView } from "./background";
+import { backgroundPlaces, canStop, countText, lastedText, openTasks, refused, sessionBackground, stageText, type BackgroundTask, type BackgroundView } from "./background";
 
 const pl = makeTr("pl");
 const task = (id: string, over: Partial<BackgroundTask> = {}): BackgroundTask =>
-  ({ id, name: `Task ${id}`, command: "", kind: "command", since: 0, until: null, stage: "running", answer: false, reason: null, told: false, ...over });
-const view = (chatId: string, tasks: BackgroundTask[], lost: string[] = []): BackgroundView => ({ chatId, tasks, lost });
+  ({ id, name: `Task ${id}`, command: "", kind: "command", since: 0, until: null, stage: "running", answer: false, reason: null, told: false, process: false, unsure: false, deaf: false, ...over });
+const view = (chatId: string, tasks: BackgroundTask[], lost: string[] = [], seen = false): BackgroundView => ({ chatId, tasks, lost, seen });
 const chat = (id: string, over: object = {}) => ({ id, tile: null, started: true, modelIdx: 0, tileAgent: "claude", selectedModel: { agent: "claude", id: "x" }, ...over }) as never;
 const tile = (slug: string, agent = "claude", view: "chat" | "term" = "chat") => ({ slug, agent, view });
 
@@ -37,6 +37,23 @@ describe("what Desk knows about the background", () => {
     expect(countText(places, pl)).toBe("W tle: ?");
     // A shell and an agent that was not started have nothing to hide.
     expect(backgroundPlaces([], [tile("shell", "shell", "term")], [])).toEqual([]);
+  });
+
+  it("where the core reads processes, an agent it has found needs no question mark", () => {
+    const other = { selectedModel: { agent: "codex", id: "x" } };
+    const tiles = [tile("term", "codex", "term"), tile("lost", "codex", "term"), tile("chat", "codex")];
+    const chats = [chat("seschat:chat", { tile: "chat", ...other }), chat("talk", other)];
+    const row = task("p:1", { process: true, deaf: true });
+    const views = [view("?", [task("p:2", { process: true, unsure: true })], [], true), view("term", [row], [], true), view("gone", [task("p:3", { process: true })], [], true)];
+    const places = backgroundPlaces(views, tiles, chats);
+    expect(places.map((p) => [p.id, p.slug, p.blind, p.tasks.length, p.closed])).toEqual([["term", "term", null, 1, false], ["seschat:lost", "lost", "agent", 0, false], ["?", null, null, 1, true], ["gone", null, null, 1, true]]);
+    expect([row, places[2].tasks[0]].map(canStop)).toEqual([true, false]);
+    expect(stageText(places[2].tasks[0], pl)!.text).toContain("nie ma tu przycisku");
+    expect(stageText({ ...row, stage: "owner" }, pl)!.text).toBe("Zatrzymane przez Ciebie. Powiedz o tym agentowi, bo sam się nie dowie.");
+  });
+
+  it("a process wakes no agent when it ends", async () => {
+    expect((await openTasks({ view: async () => [view("a", [task("p:1", { process: true })])], busy: async () => [] })()).size).toBe(0);
   });
 
   it("the terminal behind a chat counts once somebody has talked in it", () => {

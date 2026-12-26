@@ -57,6 +57,7 @@ mod gesture_environment;
 pub mod github;
 pub mod guardian;
 pub mod heavy;
+mod shells;
 pub mod hooks;
 pub mod layout;
 pub mod lenses;
@@ -1264,6 +1265,7 @@ fn start_terminal(
         }
         return Err(e);
     }
+    shells::here().look_soon();
     Ok(())
 }
 
@@ -4072,6 +4074,8 @@ pub fn run() {
             guard.read_by(reader);
             let own = app.handle().clone();
             guard.spawn_work(move || own.state::<thermal::Guard>().step_work(own.state::<cpu::Monitor>().busy(), || work_roots(&own.state::<App>(), &own.state::<chat::Chats>())));
+            let own = app.handle().clone();
+            shells::here().follow(move || own.state::<App>().sessions.pids());
             app.manage(remote::PendingCalls::default());
             app.manage(ServeTunnels::default());
             app.manage(remote::RemoteState::new(

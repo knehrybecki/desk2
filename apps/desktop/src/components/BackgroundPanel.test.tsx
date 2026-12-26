@@ -22,7 +22,7 @@ vi.mock("@/state/deskContext", () => ({ useDesk: () => fake.desk }));
 import { BackgroundChip, useSessionBackground } from "./BackgroundPanel";
 
 const task = (id: string, over: Partial<BackgroundTask> = {}): BackgroundTask =>
-  ({ id, name: `Task ${id}`, command: `run ${id}`, kind: "command", since: Date.now() - 180_000, until: null, stage: "running", answer: false, reason: null, told: false, ...over });
+  ({ id, name: `Task ${id}`, command: `run ${id}`, kind: "command", since: Date.now() - 180_000, until: null, stage: "running", answer: false, reason: null, told: false, process: false, unsure: false, deaf: false, ...over });
 
 let root: Root;
 let host: HTMLDivElement;
@@ -52,7 +52,7 @@ const calls = (name: string) => fake.invoke.mock.calls.filter(([n]) => n === nam
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   setPrefs({ lang: "pl" });
-  views = [{ chatId: "seschat:s1", tasks: [task("b1"), task("b2")], lost: [] }];
+  views = [{ chatId: "seschat:s1", tasks: [task("b1"), task("b2")], lost: [], seen: false }];
   fake.desk = { sessions: [{ slug: "s1", path: "/work/shop", agent: "claude", instance: 0, view: "chat" }], hiddenSessions: [], projects: [{ path: "/work/shop", name: "shop" }], layout: { titles: {} }, setActiveSlug: fake.setActiveSlug, locked: false };
   fake.invoke.mockImplementation(async (name: string, args: { ids: string[] }) =>
     name === "background_view" ? views : name === "background_lines" ? Object.fromEntries(args.ids.map((id) => [id, [`first ${id}`, `last ${id}`]])) : name === "cloud_runs" ? [] : undefined);
@@ -78,7 +78,7 @@ it("a new chat has no question mark, although its terminal runs behind it", asyn
 });
 
 it("the list of all sessions does not count to zero what it does not know", async () => {
-  views = [{ chatId: "seschat:s1", tasks: [], lost: ["Preview"] }];
+  views = [{ chatId: "seschat:s1", tasks: [], lost: ["Preview"], seen: false }];
   await draw(<BackgroundChip />);
   await click(button("Desk nie wie, co działa w tle"));
   expect(panel()!.querySelector("header")!.textContent).toBe("W tleWszystkie sesje: ?");
@@ -131,7 +131,7 @@ describe("the panel of one session", () => {
   });
 
   it("does not know, and says so instead of nothing", async () => {
-    views = [{ chatId: "seschat:s1", tasks: [], lost: ["Preview"] }];
+    views = [{ chatId: "seschat:s1", tasks: [], lost: ["Preview"], seen: false }];
     await draw(<Header />);
     expect(host.querySelector("#chip")!.textContent).toBe("W tle: ?");
     await click(host.querySelector("#chip"));
@@ -142,12 +142,31 @@ describe("the panel of one session", () => {
   });
 });
 
+describe("processes", () => {
+  it("have a button only when Desk knows what they are, and their lines are not asked for", async () => {
+    views[0] = { chatId: "seschat:s1", tasks: [task("p:1", { process: true, deaf: true }), task("p:2", { process: true, deaf: true })], lost: [], seen: true };
+    views.push({ chatId: "?", tasks: [task("p:3", { process: true, unsure: true, reason: "Folder: /work" })], lost: [], seen: true });
+    await draw(<BackgroundChip />);
+    await click(host.querySelector("button"));
+    expect(panel()!.textContent).toContain("Nie wiadomo, z której sesji");
+    expect(panel()!.textContent).toContain("więc nie ma tu przycisku");
+    expect(button("Zatrzymaj: Task p:3")).toBeUndefined();
+    await click(button("Task p:3"));
+    expect(panel()!.textContent).toContain("Folder: /work");
+    expect(calls("background_lines")).toEqual([]);
+    await click(button("Zatrzymaj: Task p:1"));
+    expect(calls("background_stop")).toEqual([{ chatId: "seschat:s1", ids: ["p:1"] }]);
+    await click(button("Zatrzymaj wszystkie"));
+    expect(panel()!.textContent).toContain("nie dowie się o tym od Deska");
+  });
+});
+
 describe("the count of all sessions", () => {
   it("is not there with nothing in the background, and with Desk locked", async () => {
     views = [];
     await draw(<BackgroundChip />);
     expect(host.textContent).toBe("");
-    views = [{ chatId: "talk", tasks: [task("b9")], lost: [] }];
+    views = [{ chatId: "talk", tasks: [task("b9")], lost: [], seen: false }];
     fake.desk.locked = true;
     fake.invoke.mockClear();
     await draw(<BackgroundChip />);
@@ -156,7 +175,7 @@ describe("the count of all sessions", () => {
   });
 
   it("counts sessions and conversations, reads lines only of an open row, and goes to the session", async () => {
-    views.push({ chatId: "talk", tasks: [task("b9")], lost: [] }, { chatId: "closed", tasks: [], lost: ["Old build"] });
+    views.push({ chatId: "talk", tasks: [task("b9")], lost: [], seen: false }, { chatId: "closed", tasks: [], lost: ["Old build"], seen: false });
     await draw(<BackgroundChip />);
     expect(host.textContent).toBe("W tle: 3");
     await click(host.querySelector("button"));
