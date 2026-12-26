@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-child-commits"
+description = "Enables the child_commits command without any pre-configured scope."
+commands.allow = ["child_commits"]
+
+[[permission]]
+identifier = "deny-child-commits"
+description = "Denies the child_commits command without any pre-configured scope."
+commands.deny = ["child_commits"]

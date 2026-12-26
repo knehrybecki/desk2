@@ -666,6 +666,16 @@ Każdy ekran ma ścieżkę w `src/lib/nav.ts`.
 Wszystkie 14 tras jest podpiętych w `src/router.tsx`.
 W `src/lib/` są też symulatory przeglądarkowe używane poza Tauri: `chatFixture.ts`, `workflowFixture.ts` i `voiceFixture.ts`.
 
+**`src/lib/childReports.ts`** — Budzi sesję w trybie Kierownika, gdy sesja, którą otworzyła, skończyła, padła albo o coś pyta. Wiadomość idzie przez zwykłą kolejkę czatu (`messageQueue.ts`), a cytaty z podsesji są w niej danymi, nie poleceniami.
+Zasady:
+- Zdarzenia z 4 sekund (`SETTLE_MS`) tworzą jedną wiadomość. Tuż przed wysłaniem Desk sprawdza tło podsesji, ich commity i limit konta Kierownika. Brak odpowiedzi w 10 sekund nie wstrzymuje wiadomości.
+- Czat z otwartym poleceniem w tle (`background_view`, przy zablokowanym Desku `background_busy`) liczy się jako pracujący, bo koniec polecenia sam obudzi agenta. Po 15 minutach od końca odpowiedzi (`QUIET_MS`), a najpóźniej po godzinie od pierwszego czekania na to polecenie (`LONGEST_MS`), wiadomość idzie z dopiskiem, co jeszcze działa. To samo polecenie drugi raz już nie wstrzymuje. Błąd i pytanie nie czekają.
+- Terminale, inni agenci i stan „W tle: ?” nie wstrzymują niczego.
+- Są dwa liczniki, oba od ostatniego słowa właściciela: 5 wiadomości bez postępu (`MAX_ROUNDS`) i 30 w ogóle (`MAX_TOTAL`). Postęp to nowy commit w folderze podsesji albo zamknięta podsesja; przeniesienie na inne konto nim nie jest. Ostatnia wiadomość mówi, który licznik się skończył.
+- Liczniki wynikają z rozmowy Kierownika. Numer wiadomości stoi w jej treści, bo po restarcie wracają tylko najnowsze tury. Czas ostatniego postępu jest w `localStorage` (`desk.childProgress`).
+- Commity podaje `child_commits`: czas ostatniego commita z dziennika gita (`logs/HEAD`, `git::last_commit`), bez uruchamiania `git`. Pobranie cudzych zmian, zmiana gałęzi i `--amend` się nie liczą. Commit zrobiony w innym folderze niż folder podsesji nie jest widoczny.
+- Gdy limit konta Kierownika jest wyczerpany, wiadomość czeka, a Desk sprawdza limit co 5 minut.
+
 ### 4.1 Runtime szablonów `dc`
 
 Katalog `src/dc` to runtime szablonów mockupów.

@@ -209,6 +209,7 @@ const COMMANDS: &[&str] = &[
     "ci_return_view",
     "ci_return_set",
     "ci_return_stop",
+    "child_commits",
     "background_view",
     "background_busy",
     "background_lines",

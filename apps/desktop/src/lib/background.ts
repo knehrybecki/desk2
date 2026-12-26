@@ -39,6 +39,21 @@ export const backgroundApi = {
   forget: (chatId: string): Promise<void> => invoke("background_forget", { chatId }),
 };
 
+/** What will wake its agent when it ends. */
+export type OpenTask = Pick<BackgroundTask, "id" | "name">;
+
+/** By chat: what works there now. While Desk is locked the core says only in which chats, so the names are the last known. */
+export function openTasks(source: Pick<typeof backgroundApi, "view" | "busy"> = backgroundApi): () => Promise<Map<string, OpenTask[]>> {
+  let last = new Map<string, OpenTask[]>();
+  return async () => {
+    const views = await source.view().catch(() => null);
+    last = views
+      ? new Map(views.flatMap(({ chatId, tasks }) => (tasks.some(isOpen) ? [[chatId, tasks.filter(isOpen)]] : [])))
+      : new Map((await source.busy()).map((id) => [id, last.get(id) ?? [{ id: "", name: "" }]]));
+    return last;
+  };
+}
+
 type Tr = (text: string) => string;
 
 export const isOpen = (task: BackgroundTask) => task.stage === "running" || task.stage === "stopping" || task.stage === "refused";

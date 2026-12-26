@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import panel from "@/components/BackgroundPanel.tsx?raw";
 import { makeTr } from "@/i18n/tpl";
 import source from "./background.ts?raw";
-import { backgroundPlaces, countText, lastedText, refused, sessionBackground, stageText, type BackgroundTask, type BackgroundView } from "./background";
+import { backgroundPlaces, countText, lastedText, openTasks, refused, sessionBackground, stageText, type BackgroundTask, type BackgroundView } from "./background";
 
 const pl = makeTr("pl");
 const task = (id: string, over: Partial<BackgroundTask> = {}): BackgroundTask =>
@@ -12,6 +12,15 @@ const chat = (id: string, over: object = {}) => ({ id, tile: null, started: true
 const tile = (slug: string, agent = "claude", view: "chat" | "term" = "chat") => ({ slug, agent, view });
 
 describe("what Desk knows about the background", () => {
+  it("while Desk is locked the names are the last known, and nothing is told of a chat that ended", async () => {
+    let views: BackgroundView[] | null = [view("a", [task("1"), task("2", { stage: "done", until: 5 })]), view("b", [task("3")]), view("c", [], ["Old"])];
+    const open = openTasks({ view: async () => views ?? Promise.reject(new Error("locked")), busy: async () => ["a", "new"] });
+    const names = async () => [...await open()].map(([id, tasks]) => [id, tasks.map((t) => t.name)]);
+    expect(await names()).toEqual([["a", ["Task 1"]], ["b", ["Task 3"]]]);
+    views = null;
+    expect(await names()).toEqual([["a", ["Task 1"]], ["new", [""]]]);
+  });
+
   it("a chat with Claude tells it, and with nothing in the background it says nothing", () => {
     const views = [view("seschat:a", [task("1"), task("2", { stage: "done", until: 5 })])];
     const places = backgroundPlaces(views, [tile("a"), tile("b")], [chat("seschat:a", { tile: "a" }), chat("seschat:b", { tile: "b" })]);

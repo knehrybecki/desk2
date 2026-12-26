@@ -950,6 +950,14 @@ fn list_sessions(app: State<App>, chats: State<chat::Chats>) -> Vec<tiles::Tile>
     app.tiles(&chats)
 }
 
+/// By session that another one opened: when the newest commit was made in its folder (unix seconds). Only times, so
+/// also while Desk is locked.
+#[tauri::command(async)]
+fn child_commits(app: State<App>, chats: State<chat::Chats>) -> std::collections::HashMap<String, u64> {
+    app.tiles(&chats).into_iter().filter(|t| t.parent.is_some())
+        .filter_map(|t| Some((git::last_commit(Path::new(&t.info.path))?, t.info.slug))).map(|(at, slug)| (slug, at)).collect()
+}
+
 /// The ⏻ button or its shortcut (Options), after the page asked: ⌘Q closes a
 /// tile and the menu is gone while docked. Not while locked.
 #[tauri::command]
@@ -4202,6 +4210,7 @@ pub fn run() {
             ci_return::ci_return_view,
             ci_return::ci_return_set,
             ci_return::ci_return_stop,
+            child_commits,
             chat::background::background_view,
             chat::background::background_busy,
             chat::background::background_lines,

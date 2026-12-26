@@ -7,7 +7,7 @@ import { api, isTauriRuntime } from "@/lib/api";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import { ChatStore, IDLE_HIBERNATE_CHECK_MS, IDLE_HIBERNATE_MS, type ChatBackend, type Thread } from "@/lib/chatStore";
 import { visibleChats } from "@/lib/visibleChats";
-import { backgroundApi } from "@/lib/background";
+import { backgroundApi, openTasks } from "@/lib/background";
 import { accountWithRoom, ChildReports } from "@/lib/childReports";
 import { DiskPauses } from "@/lib/diskPauses";
 import { planOf, UpdateResume } from "@/lib/updateResume";
@@ -19,7 +19,7 @@ import { pastChat } from "@/lib/sessionHistory";
 import { lastSaid } from "@/phone/phoneChat";
 import { idleOrphans } from "@/lib/orphans";
 import { MessageQueue } from "@/lib/messageQueue";
-import { tileChatId } from "@/lib/tileChat";
+import { threadModel, tileChatId } from "@/lib/tileChat";
 import { followBots, keepBotThreads, withBotPermission } from "@/lib/botThread";
 import { TeamChannel } from "@/lib/teamChannel";
 import type { PhoneBridge } from "@/phone/bridge";
@@ -106,7 +106,11 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     if (!sessionId || (agent !== "claude" && agent !== "codex")) return "";
     const past = pastChat(await api.sessionTranscript(agent, account ?? "", sessionId), { id: sessionId, agent, account: account ?? "", model: null });
     return lastSaid(past.turns);
-  }, Date.now, async ({ agent, account }) => accountWithRoom(await api.accountsUsage(["claude", "codex"]), agent, account), nights.holds), [store, queue, nights]);
+  }, Date.now, async ({ agent, account }) => accountWithRoom(await api.accountsUsage(["claude", "codex"]), agent, account), nights.holds, {
+    background: openTasks(), commits: api.childCommits, storage: storage(),
+    // Auto looks for another account itself.
+    full: async ({ meta }) => (meta.autoModel ? null : api.routingLimited(meta.selectedModel?.program === "agy" ? "agy" : threadModel(meta).agent, meta.account ?? "", threadModel(meta).id)),
+  }), [store, queue, nights]);
   const [main] = useState(() => isTauriRuntime() && getCurrentWebview().label === "main");
   const night = useNight(main);
   // Before the reports: they ask it whether a session has really ended.

@@ -26,6 +26,35 @@ pub fn branch(work_tree: &Path) -> Option<String> {
     parse_head(&head)
 }
 
+/// How much of the end of git's own journal is read: about 300 moves of the branch.
+const JOURNAL: u64 = 64 * 1024;
+
+/// When the newest commit was made in this work tree, in unix seconds. Read from the journal of git (`logs/HEAD`),
+/// so a pull or another branch is none. `None` also when git keeps no journal here.
+pub fn last_commit(folder: &Path) -> Option<u64> {
+    use std::io::{Read, Seek, SeekFrom};
+    let journal = folder.ancestors().find_map(git_dir)?.join("logs/HEAD");
+    let mut file = std::fs::File::open(journal).ok()?;
+    let from = file.metadata().ok()?.len().saturating_sub(JOURNAL);
+    file.seek(SeekFrom::Start(from)).ok()?;
+    let mut end = Vec::new();
+    file.take(JOURNAL).read_to_end(&mut end).ok()?;
+    newest_commit(&String::from_utf8_lossy(&end))
+}
+
+/// A line: `<before> <after> <name> <<mail>> <seconds> <zone>\t<what git did>`.
+fn newest_commit(journal: &str) -> Option<u64> {
+    journal.lines().rev().find_map(|line| {
+        let (who, what) = line.split_once('\t')?;
+        // The same work once more is no new work.
+        let made = what.starts_with("commit") && !what.starts_with("commit (amend)")
+            || what.starts_with("revert")
+            || what.starts_with("cherry-pick") && what != "cherry-pick: fast-forward"
+            || what.starts_with("merge") && what.contains("Merge made by");
+        made.then(|| who.rsplit(' ').nth(1)?.parse().ok()).flatten()
+    })
+}
+
 /// Number of entries in `git status --porcelain=v1`, or `None` outside a git repository.
 pub fn dirty_count(work_tree: &Path) -> Option<u32> {
     git_dir(work_tree)?;
@@ -161,6 +190,41 @@ mod tests {
         std::fs::write(d.join("a.txt"), "dirty").unwrap();
         assert!(switch(d, "main").is_err());
         assert_eq!(std::fs::read_to_string(d.join("a.txt")).unwrap(), "dirty");
+    }
+
+    #[test]
+    fn knows_when_a_commit_was_made_here() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        assert_eq!(last_commit(d), None, "no repository");
+        let run = |folder: &Path, args: &[&str]| git(folder, &[&["-c", "user.name=t t", "-c", "user.email=t@t"], args].concat()).unwrap();
+        run(d, &["init", "-q", "-b", "main"]);
+        assert_eq!(last_commit(d), None);
+        run(d, &["commit", "-q", "--allow-empty", "-m", "1"]);
+        let first = last_commit(d).unwrap();
+        assert!(chrono::Utc::now().timestamp() as u64 - first < 60);
+        std::fs::create_dir(d.join("inside")).unwrap();
+        assert_eq!(last_commit(&d.join("inside")), Some(first));
+        // A new work tree starts with none of its own.
+        let other = d.join("other");
+        run(d, &["worktree", "add", "-q", "-b", "other", other.to_str().unwrap()]);
+        assert_eq!(last_commit(&other), None);
+        run(&other, &["commit", "-q", "--allow-empty", "-m", "2"]);
+        assert!(last_commit(&other) >= Some(first));
+    }
+
+    #[test]
+    fn takes_only_new_work_for_a_commit() {
+        let line = |at: u64, what: &str| format!("aa bb Jan Test <j@t> {at} +0100\t{what}\n");
+        let commit = line(5, "commit: a");
+        for (what, at) in [
+            ("commit (merge): b", 9), ("commit (initial): b", 9), ("cherry-pick: b", 9), ("revert: b", 9), ("merge x: Merge made by the 'ort' strategy.", 9),
+            ("commit (amend): b", 5), ("checkout: moving from commit to b", 5), ("pull: Fast-forward", 5), ("merge x: Fast-forward", 5),
+            ("reset: moving to HEAD~1", 5), ("rebase (finish): returning to refs/heads/b", 5), ("cherry-pick: fast-forward", 5),
+        ] {
+            assert_eq!(newest_commit(&format!("{commit}{}", line(9, what))), Some(at), "{what}");
+        }
+        assert_eq!(newest_commit("cut off line\n"), None);
     }
 
     #[test]
