@@ -318,7 +318,7 @@ function Row({ task, lines, open, small, onToggle, onStop }: { task: BackgroundT
         {lines && lines.length > 0 && (!small || open)
           ? <pre className="bt-out">{(open ? lines : lines.slice(-1)).join("\n")}</pre>
           : open && <p className="bt-stage">{tr(quiet)}</p>}
-        {open && <p className="bt-stage">{fill(tr("{kind}, od {time}"), { kind: tr(kindText(task.kind)), time: clockText(task.since, lang) })}</p>}
+        {open && <p className="bt-stage">{fill(tr("{kind}, od {time}"), { kind: tr(kindText(task)), time: clockText(task.since, lang) })}</p>}
       </div>
     </li>
   );

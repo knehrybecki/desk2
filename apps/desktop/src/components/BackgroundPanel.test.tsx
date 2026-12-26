@@ -22,7 +22,7 @@ vi.mock("@/state/deskContext", () => ({ useDesk: () => fake.desk }));
 import { BackgroundChip, useSessionBackground } from "./BackgroundPanel";
 
 const task = (id: string, over: Partial<BackgroundTask> = {}): BackgroundTask =>
-  ({ id, name: `Task ${id}`, command: `run ${id}`, kind: "command", since: Date.now() - 180_000, until: null, stage: "running", reason: null, told: false, ...over });
+  ({ id, name: `Task ${id}`, command: `run ${id}`, kind: "command", since: Date.now() - 180_000, until: null, stage: "running", answer: false, reason: null, told: false, ...over });
 
 let root: Root;
 let host: HTMLDivElement;

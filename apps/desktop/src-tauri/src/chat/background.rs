@@ -1,4 +1,5 @@
-//! What Claude of a chat left working in the background: commands, watches and helpers. The CLI tells about them by
+//! What Claude of a chat left working in the background: commands, watches and helpers; and the command its answer
+//! waits for now. The CLI tells about them by
 //! itself between its lines, and stops one when Desk asks (`stop_task`); Desk never signals a process here.
 //! The list outlives the process of the agent. A command does too, but nobody watches it any more: it becomes `lost`,
 //! which the window shows as "?" and never as nothing. What a command prints goes to the screen alone.
@@ -72,6 +73,8 @@ pub struct Task {
     since: u64,
     until: Option<u64>,
     stage: Stage,
+    /// The answer waits for it: it does not work in the background, and wakes nobody up.
+    answer: bool,
     reason: Option<String>,
     /// The agent has read that the person stopped it.
     told: bool,
@@ -106,6 +109,7 @@ struct Call {
     /// In the words of the agent, else the program alone.
     name: String,
     watch: bool,
+    at: u64,
 }
 
 #[derive(Default)]
@@ -169,7 +173,9 @@ impl Tasks {
             let Some(id) = row["task_id"].as_str() else { continue };
             let run = row["run_id"].as_str().map_or_else(|| row["start_time"].to_string(), str::to_owned);
             let at = self.list.iter().position(|task| task.id == id);
-            if at.is_some_and(|at| self.list[at].run == run) {
+            if let Some(task) = at.map(|at| &mut self.list[at]).filter(|task| task.run == run) {
+                // It took long, so the answer went on without it.
+                task.answer = false;
                 continue;
             }
             let call = self.call_for(id, &row["description"]);
@@ -192,6 +198,7 @@ impl Tasks {
                 since: row["start_time"].as_u64().unwrap_or(now),
                 until: None,
                 stage: Stage::Running,
+                answer: false,
                 reason: None,
                 told: false,
                 by_owner: false,
@@ -203,7 +210,7 @@ impl Tasks {
             }
         }
         let gone: Vec<_> = self.list.iter()
-            .filter(|task| task.stage.open() && !rows.iter().any(|row| row["task_id"] == task.id.as_str()))
+            .filter(|task| task.stage.open() && !task.answer && !rows.iter().any(|row| row["task_id"] == task.id.as_str()))
             .map(|task| task.id.clone()).collect();
         for id in gone {
             self.end(&id, Stage::Ended, now);
@@ -214,10 +221,55 @@ impl Tasks {
         let Some(task) = self.list.iter_mut().find(|task| task.id == id && (task.stage.open() || task.stage == Stage::Ended)) else { return };
         let owner = task.by_owner && matches!(stage, Stage::Stopped | Stage::Ended);
         (task.stage, task.until, task.reason) = (if owner { Stage::Owner } else { stage }, Some(at), None);
-        if owner {
+        if owner && task.answer {
+            // The CLI has said so in the answer.
+            task.told = true;
+        } else if owner {
             let name = task.plain();
             self.untold.push(name);
+        } else if task.answer {
+            // The conversation shows how it went.
+            self.list.retain(|task| task.id != id);
         }
+    }
+
+    /// The answer waits for this command. The CLI says so after a few seconds, so a quick one is never here.
+    fn waits(&mut self, message: &Value, now: u64) {
+        let (Some(id), Some(tool)) = (message["task_id"].as_str(), message["tool_use_id"].as_str()) else { return };
+        let Some(call) = self.calls.iter().find(|call| call.tool == tool) else { return };
+        if self.list.len() >= MOST || self.list.iter().any(|task| task.id == id) { return; }
+        self.list.push(Task {
+            id: id.into(),
+            run: message["run_id"].as_str().unwrap_or_default().into(),
+            name: if call.name.is_empty() { id.into() } else { call.name.clone() },
+            command: call.command.clone(),
+            kind: if call.watch { Kind::Watch } else { Kind::Command },
+            since: call.at,
+            until: None,
+            stage: Stage::Running,
+            answer: true,
+            reason: None,
+            told: false,
+            by_owner: false,
+            sure: true,
+        });
+        self.list.iter_mut().filter(|task| task.id == id).for_each(|task| task.since = task.since.min(now));
+    }
+
+    /// The answer goes on. `tools`: the calls that have their result; None: all of them.
+    fn answered(&mut self, tools: Option<&[Value]>, now: u64) {
+        let ids: Vec<_> = self.list.iter().filter(|task| task.answer && task.stage.open()).filter(|task| tools.is_none_or(|tools| {
+            let tool = self.call_of(&task.id).map(|call| call.tool.as_str());
+            tools.iter().any(|part| part["tool_use_id"].as_str().is_some_and(|id| Some(id) == tool))
+        })).map(|task| task.id.clone()).collect();
+        for id in ids {
+            self.end(&id, Stage::Ended, now);
+        }
+    }
+
+    /// One of them may have ended.
+    fn waiting(&self) -> bool {
+        self.list.iter().any(|task| task.answer && task.stage.open())
     }
 
     /// What a command is becomes known when it starts, a moment after it is on the list.
@@ -248,11 +300,14 @@ impl Tasks {
                         self.calls.pop_front();
                     }
                     let name = Some(name_of(&part["input"]["description"])).filter(|name| !name.is_empty()).unwrap_or_else(|| program(command));
-                    self.calls.push_back(Call { tool: tool.into(), task: None, command: command.trim().chars().take(2000).collect(), name, watch });
+                    self.calls.push_back(Call { tool: tool.into(), task: None, command: command.trim().chars().take(2000).collect(), name, watch, at: now });
                 }
             }
+            (Some("result"), _) => self.answered(None, now),
             (Some("user"), _) => {
-                let Some(id) = message["tool_use_result"]["backgroundTaskId"].as_str() else { return };
+                let Some(id) = message["tool_use_result"]["backgroundTaskId"].as_str() else {
+                    return self.answered(Some(message["message"]["content"].as_array().map_or(&[], Vec::as_slice)), now);
+                };
                 let tool = message["message"]["content"][0]["tool_use_id"].as_str().unwrap_or_default();
                 self.started(tool, id);
                 if !self.listed {
@@ -268,7 +323,11 @@ impl Tasks {
             (Some("system"), Some(subtype @ ("task_started" | "task_updated" | "task_notification"))) => {
                 let Some(id) = message["task_id"].as_str() else { return };
                 if subtype == "task_started" {
-                    return self.started(message["tool_use_id"].as_str().unwrap_or_default(), id);
+                    self.started(message["tool_use_id"].as_str().unwrap_or_default(), id);
+                    if message["is_backgrounded"] == false && message["task_type"] == "local_bash" {
+                        self.waits(message, now);
+                    }
+                    return;
                 }
                 let status = message["status"].as_str().or_else(|| message["patch"]["status"].as_str());
                 let stage = match status {
@@ -381,7 +440,10 @@ impl Background {
     fn see(&self, chat: &str, text: &str) {
         let news = ["background_tasks_changed", "task_started", "task_updated", "task_notification", "backgroundTaskId"].iter().any(|sign| text.contains(sign));
         let call = text.contains("tool_use") && text.contains("command") && !text.contains("stream_event");
-        if !news && !call { return; }
+        let answer = !news && !call && !text.contains("stream_event") && (text.contains("tool_result") || text.contains(r#""type":"result""#));
+        if !news && !call && !answer { return; }
+        // A result can be long, and mostly nothing waits for it here.
+        if answer && !self.store().chats.get(chat).is_some_and(Tasks::waiting) { return; }
         let Ok(message) = serde_json::from_str(text) else { return };
         let mut store = self.store();
         let temporary = chat.starts_with("freefall-")
@@ -390,7 +452,7 @@ impl Background {
         // It stays one when it is closed: then it is off the list of temporary chats.
         tasks.temporary |= temporary;
         tasks.hear(&message, now());
-        if news {
+        if news || answer {
             store.save();
         }
     }
@@ -447,7 +509,7 @@ impl Background {
     }
 
     fn busy(&self) -> Vec<String> {
-        self.store().chats.iter().filter(|(_, tasks)| tasks.list.iter().any(|task| task.stage.open())).map(|(id, _)| id.clone()).collect()
+        self.store().chats.iter().filter(|(_, tasks)| tasks.list.iter().any(|task| task.stage.open() && !task.answer)).map(|(id, _)| id.clone()).collect()
     }
 
     fn set(&self, chat: &str, id: &str, stage: Stage, reason: Option<String>) -> bool {
@@ -806,6 +868,41 @@ mod tests {
         // Sent to the background later: it has its command.
         all.see("a", &changed(&[row("b1", "", 5)]));
         assert_eq!((all.view()[0].tasks[0].name.as_str(), all.view()[0].tasks[0].command.as_str()), ("sleep", "sleep 1"));
+    }
+
+    #[test]
+    fn a_command_the_answer_waits_for_is_on_the_list_until_it_ends() {
+        let all = Background::default();
+        let waits = |id: &str, tool: &str| json!({"type": "system", "subtype": "task_started", "task_id": id, "run_id": format!("run-{id}"), "tool_use_id": tool, "is_backgrounded": false, "task_type": "local_bash"}).to_string();
+        let result = |tool: &str| json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": tool, "content": "ok"}]}, "tool_use_result": {"stdout": "ok"}}).to_string();
+        for (id, tool) in [("b1", "t1"), ("b2", "t2"), ("b3", "t3")] {
+            all.see("a", &described(tool, "Bash", &format!("cargo test {id}"), &format!("Tests {id}")));
+            all.see("a", &waits(id, tool));
+        }
+        let task = all.view()[0].tasks[0].clone();
+        assert_eq!((task.name.as_str(), task.command.as_str(), task.answer, task.stage), ("Tests b1", "cargo test b1", true, Stage::Running));
+        assert!(now() - task.since < 5_000);
+        assert!(all.busy().is_empty(), "it wakes nobody up");
+        // The list of the background does not have it, and that is no end.
+        all.see("a", &changed(&[row("b9", "Preview", 1)]));
+        assert_eq!(stages(&all, "a").len(), 4);
+        // One ends by itself, one is stopped by the person, one goes on in the background.
+        all.see("a", &result("t1"));
+        assert!(all.set("a", "b2", Stage::Stopping, None));
+        all.see("a", &ended("b2", "killed"));
+        all.see("a", &result("t2"));
+        all.see("a", &changed(&[row("b9", "Preview", 1), row("b3", "Tests b3", 1)]));
+        all.see("a", &json!({"type": "result", "subtype": "success"}).to_string());
+        let mut left: Vec<_> = all.view()[0].tasks.iter().map(|t| (t.id.clone(), t.stage, t.answer, t.told)).collect();
+        left.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(left, [("b2".into(), Stage::Owner, true, true), ("b3".into(), Stage::Running, false, false), ("b9".into(), Stage::Running, false, false)]);
+        assert!(all.untold("a").is_empty(), "the agent has read it in the answer");
+        // The answer was interrupted.
+        all.see("b", &described("t1", "Bash", "sleep 9", ""));
+        all.see("b", &waits("b1", "t1"));
+        assert_eq!(all.view().len(), 2);
+        all.see("b", &json!({"type": "result", "subtype": "error_during_execution"}).to_string());
+        assert_eq!(all.view().len(), 1);
     }
 
     #[test]

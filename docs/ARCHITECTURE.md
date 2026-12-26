@@ -196,6 +196,7 @@ Zasady:
 - Okno podaje tylko identyfikator wiersza z listy. Zablokowany Desk odmawia. Agenci nie mają do tego narzędzia.
 - Gdy proces agenta się kończy albo Desk startuje od nowa, polecenia mogą działać dalej, ale nikt ich już nie śledzi. Ich nazwy zostają jako „W tle: ?”, nigdy jako zero. Kończy to człowiek przyciskiem „Ukryj” albo ponowny start komputera. Pomocnik agenta żyje w jego procesie, więc kończy się razem z nim.
 - Agent dowiaduje się z następną wiadomością, co zatrzymał właściciel. Dopisek stoi w bloku `<desk-note>`, którego rozmowa nie pokazuje.
+- Polecenie, na które czeka odpowiedź, też jest na liście (`answer`), odkąd Claude o nim powie (`task_started` z `is_backgrounded: false`, po kilku sekundach). Znika razem z wynikiem, a gdy trafi do tła, zostaje jako zwykłe. Nikogo nie budzi, więc nie wstrzymuje ani uśpienia czatu, ani wiadomości do Kierownika.
 - Czat z działającym poleceniem nie jest usypiany po 10 minutach (`background_busy`).
 - Wyjście poleceń (`get_task_output`, pięć ostatnich linii) idzie tylko do otwartego panelu, nigdy do dziennika ani pliku. W `background.json` w folderze danych są same nazwy: opis od agenta bez sekretów (`automations::redact`), a gdy go nie ma, sam program z polecenia albo identyfikator. Argumenty polecenia zostają na ekranie. Czaty tymczasowe nie zapisują nic, także po zamknięciu.
 Komendy Tauri: `background_view`, `background_busy`, `background_lines`, `background_stop`, `background_forget`.

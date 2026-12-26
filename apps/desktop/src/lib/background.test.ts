@@ -6,14 +6,14 @@ import { backgroundPlaces, countText, lastedText, openTasks, refused, sessionBac
 
 const pl = makeTr("pl");
 const task = (id: string, over: Partial<BackgroundTask> = {}): BackgroundTask =>
-  ({ id, name: `Task ${id}`, command: "", kind: "command", since: 0, until: null, stage: "running", reason: null, told: false, ...over });
+  ({ id, name: `Task ${id}`, command: "", kind: "command", since: 0, until: null, stage: "running", answer: false, reason: null, told: false, ...over });
 const view = (chatId: string, tasks: BackgroundTask[], lost: string[] = []): BackgroundView => ({ chatId, tasks, lost });
 const chat = (id: string, over: object = {}) => ({ id, tile: null, started: true, modelIdx: 0, tileAgent: "claude", selectedModel: { agent: "claude", id: "x" }, ...over }) as never;
 const tile = (slug: string, agent = "claude", view: "chat" | "term" = "chat") => ({ slug, agent, view });
 
 describe("what Desk knows about the background", () => {
   it("while Desk is locked the names are the last known, and nothing is told of a chat that ended", async () => {
-    let views: BackgroundView[] | null = [view("a", [task("1"), task("2", { stage: "done", until: 5 })]), view("b", [task("3")]), view("c", [], ["Old"])];
+    let views: BackgroundView[] | null = [view("a", [task("1"), task("2", { stage: "done", until: 5 })]), view("b", [task("3")]), view("answer", [task("4", { answer: true })]), view("c", [], ["Old"])];
     const open = openTasks({ view: async () => views ?? Promise.reject(new Error("locked")), busy: async () => ["a", "new"] });
     const names = async () => [...await open()].map(([id, tasks]) => [id, tasks.map((t) => t.name)]);
     expect(await names()).toEqual([["a", ["Task 1"]], ["b", ["Task 3"]]]);

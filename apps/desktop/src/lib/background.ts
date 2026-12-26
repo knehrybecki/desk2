@@ -16,6 +16,8 @@ export interface BackgroundTask {
   since: number;
   until: number | null;
   stage: BackgroundStage;
+  /** The answer waits for it: it does not work in the background, and wakes nobody up. */
+  answer: boolean;
   /** Why it still works. */
   reason: string | null;
   /** The agent has read that the person stopped it. */
@@ -47,8 +49,9 @@ export function openTasks(source: Pick<typeof backgroundApi, "view" | "busy"> = 
   let last = new Map<string, OpenTask[]>();
   return async () => {
     const views = await source.view().catch(() => null);
+    const wakes = (task: BackgroundTask) => isOpen(task) && !task.answer;
     last = views
-      ? new Map(views.flatMap(({ chatId, tasks }) => (tasks.some(isOpen) ? [[chatId, tasks.filter(isOpen)]] : [])))
+      ? new Map(views.flatMap(({ chatId, tasks }) => (tasks.some(wakes) ? [[chatId, tasks.filter(wakes)]] : [])))
       : new Map((await source.busy()).map((id) => [id, last.get(id) ?? [{ id: "", name: "" }]]));
     return last;
   };
@@ -132,8 +135,8 @@ export function lastedText(ms: number, short = false): string {
 
 export const clockText = (ms: number, lang: string) => new Date(ms).toLocaleTimeString(lang, { hour: "2-digit", minute: "2-digit" });
 
-export const kindText = (kind: BackgroundTask["kind"]) =>
-  kind === "helper" ? "Podagent" : kind === "watch" ? "Obserwuje" : kind === "command" ? "Polecenie w tle" : "Zadanie";
+export const kindText = ({ kind, answer }: Pick<BackgroundTask, "kind" | "answer">) =>
+  answer ? "Odpowiedź na to czeka" : kind === "helper" ? "Podagent" : kind === "watch" ? "Obserwuje" : kind === "command" ? "Polecenie w tle" : "Zadanie";
 
 /** How it goes, below its name. Null: it simply works. */
 export function stageText(task: BackgroundTask, tr: Tr): { text: string; bad: boolean } | null {

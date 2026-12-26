@@ -26,6 +26,7 @@ export const backgroundEn: Record<string, string> = {
   "Podagent": "Sub-agent",
   "Obserwuje": "Watches",
   "Polecenie w tle": "Command",
+  "Odpowiedź na to czeka": "The answer waits for it",
   "{kind}, od {time}": "{kind}, since {time}",
   "{name} i inne": "{name} and more",
   "Nic jeszcze nie wypisało.": "It has printed nothing yet.",
