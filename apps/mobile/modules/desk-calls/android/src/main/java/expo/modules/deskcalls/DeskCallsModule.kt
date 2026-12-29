@@ -147,8 +147,13 @@ class DeskCallsModule : Module() {
       return mapOf("action" to taken.action, "id" to taken.id)
     }
 
+    /** `<computer>/<ring>`: the computer, or null for a ring that names none (the test ring, an older app). */
+    internal fun computerOf(id: String?): String? = id?.substringBefore('/', "")?.ifBlank { null }
+
+    /** With an id only the rings of its computer: another one may be ringing too. Without one all of them. */
     internal fun dismissAllCallNotifications(context: Context, id: String? = null) {
       val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+      val node = computerOf(id)
       if (!id.isNullOrBlank()) {
         manager.cancel("desk-call:$id", 1)
       }
@@ -157,7 +162,8 @@ class DeskCallsModule : Module() {
         try {
           for (active in manager.activeNotifications) {
             val tag = active.tag
-            if (tag == KEEPALIVE_CALL_TAG || (tag != null && tag.startsWith("desk-call:"))) {
+            val its = node == null || tag == "desk-call:$node" || tag?.startsWith("desk-call:$node/") == true
+            if (tag == KEEPALIVE_CALL_TAG || (its && tag != null && tag.startsWith("desk-call:"))) {
               manager.cancel(tag, active.id)
             }
           }
@@ -165,7 +171,7 @@ class DeskCallsModule : Module() {
           // Best-effort sweep.
         }
       }
-      context.sendBroadcast(Intent(ACTION_DISMISS_RING).setPackage(context.packageName))
+      context.sendBroadcast(Intent(ACTION_DISMISS_RING).setPackage(context.packageName).apply { if (node != null) putExtra("node", node) })
       activeInstance?.handler?.post { activeInstance?.stopTone() }
     }
 
@@ -200,6 +206,7 @@ class DeskCallsModule : Module() {
       ensureCallChannel(context, channelName)
       // Replace any older ringing notification (including DeskKeepAliveService's) so two never stack.
       manager.cancel(KEEPALIVE_CALL_TAG, KEEPALIVE_NOTICE_ID)
+      computerOf(id)?.let { manager.cancel("desk-call:$it", KEEPALIVE_NOTICE_ID) }
       val polish = isPolish(context)
       // An immutable launch intent only foregrounds the existing app. The JS side must
       // re-read pendingCalls over the paired transport; no caller or approval is trusted here.

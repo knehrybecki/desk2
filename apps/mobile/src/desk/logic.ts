@@ -102,6 +102,8 @@ export interface Wait {
   request?: string; window?: boolean;
   /** Which computer asks, once the phone has more than one: the answer goes there and nowhere else. */
   from?: { node: string; name: string; os?: 'macos' | 'windows' | 'linux' };
+  /** An agent rings there. The call itself opens once that computer is on the screen. */
+  ring?: boolean;
   /** Who asks and in which project, for a card that stands far from its session. */
   agent?: string; place?: string;
 }

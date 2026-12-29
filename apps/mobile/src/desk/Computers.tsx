@@ -63,7 +63,7 @@ export const NoneOn = ({ w }: { w: Words }) => (
 
 /** Over an open conversation, when another computer asks. It answers nothing by itself. */
 export function AskStrip({ w, wait, onOpen, onHide }: { w: Words; wait: Wait; onOpen: () => void; onHide: () => void }) {
-  const what = `${wait.kind === 'approval' ? w.asksApproval : w.asksQuestion}: ${wait.title}`;
+  const what = `${wait.ring ? w.fleet.rings : wait.kind === 'approval' ? w.asksApproval : w.asksQuestion}: ${wait.title}`;
   return (
     <View accessibilityLiveRegion="polite" style={s.strip}>
       <Pressable accessibilityRole="button" accessibilityLabel={`${wait.from?.name}. ${what}`} onPress={onOpen} style={({ pressed }) => [s.stripMain, pressed && { opacity: 0.7 }]}>

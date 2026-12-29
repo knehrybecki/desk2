@@ -49,6 +49,8 @@ class DeskRingActivity : Activity() {
   }
   private var ringId: String = ""
   private var acted = false
+  private var topMeta: TextView? = null
+  private var headline: TextView? = null
   private var answerBtn: Button? = null
   private var declineBtn: Button? = null
   private var auraView: DeskRingAuraView? = null
@@ -56,6 +58,9 @@ class DeskRingActivity : Activity() {
   private var glowAnimator: ValueAnimator? = null
   private val dismissReceiver = object : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+      val node = intent.getStringExtra("node")
+      // Another computer has stopped ringing, this one still does.
+      if (node != null && ringId.isNotBlank() && !ringId.startsWith("$node/")) return
       if (intent.action == DeskCallsModule.ACTION_DISMISS_RING) {
         stopGlowAnimation()
         finish()
@@ -93,8 +98,6 @@ class DeskRingActivity : Activity() {
       return
     }
 
-    val titleText = intent.getStringExtra("title").orEmpty().ifBlank { "Desk" }
-    val bodyText = intent.getStringExtra("body").orEmpty().ifBlank { "Połączenie przychodzące." }
     val polish = if (intent.hasExtra("polish")) intent.getBooleanExtra("polish", false) else DeskCallsModule.isPolish(this)
 
     val stage = FrameLayout(this).apply {
@@ -115,11 +118,11 @@ class DeskRingActivity : Activity() {
     }
 
     val topMeta = TextView(this).apply {
-      text = titleText
       setTextColor(Color.parseColor("#8FA1B3"))
       setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
       gravity = Gravity.CENTER
     }
+    this.topMeta = topMeta
     root.addView(topMeta, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
 
     val center = LinearLayout(this).apply {
@@ -128,12 +131,13 @@ class DeskRingActivity : Activity() {
       setPadding(dp(12), dp(24), dp(12), dp(24))
     }
     val headline = TextView(this).apply {
-      text = bodyText
       setTextColor(Color.WHITE)
       setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
       typeface = Typeface.DEFAULT_BOLD
       gravity = Gravity.CENTER
     }
+    this.headline = headline
+    showWho()
     center.addView(headline)
     root.addView(center, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
 
@@ -169,6 +173,12 @@ class DeskRingActivity : Activity() {
     setContentView(stage)
   }
 
+  /** Who rings, as the last intent says it. */
+  private fun showWho() {
+    topMeta?.text = intent.getStringExtra("title").orEmpty().ifBlank { "Desk" }
+    headline?.text = intent.getStringExtra("body").orEmpty().ifBlank { "Połączenie przychodzące." }
+  }
+
   override fun onResume() {
     super.onResume()
     startGlowAnimation()
@@ -192,7 +202,10 @@ class DeskRingActivity : Activity() {
     if (nextId.isNotBlank()) ringId = nextId
     if (intent.getStringExtra("directAction") == "answer") {
       performAnswer()
+      return
     }
+    // Another computer rings over the first one: the buttons answer it now, so its name has to stand here.
+    showWho()
   }
 
   private fun isReducedMotion(): Boolean {
@@ -248,7 +261,8 @@ class DeskRingActivity : Activity() {
     acted = true
     stopGlowAnimation()
     setButtonsEnabled(false)
-    DeskCallsModule.dismissAllCallNotifications(this, ringId)
+    // One call at a time: whoever else rings leaves a missed call.
+    DeskCallsModule.dismissAllCallNotifications(this)
     val launch = packageManager.getLaunchIntentForPackage(packageName)?.apply {
       addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
     }

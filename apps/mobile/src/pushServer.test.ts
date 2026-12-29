@@ -4,12 +4,18 @@ vi.mock('expo-secure-store', () => ({
   WHEN_UNLOCKED_THIS_DEVICE_ONLY: 1,
   getItemAsync: async (k: string) => { if (phone.locked) throw new Error('locked'); return phone.saved.get(k) ?? null; },
   setItemAsync: async (k: string, v: string) => { phone.saved.set(k, v); },
+  deleteItemAsync: async (k: string) => { phone.saved.delete(k); },
 }));
 vi.mock('expo-crypto', () => ({ getRandomValues: (b: Uint8Array) => b.fill(++phone.n) }));
 vi.mock('@desk2/protocol/push-server.json', () => ({ default: phone.server }));
-import { allowSending, finishStopping, stopSending } from './pushServer';
+import { allowSending as allowAll, dropSending, finishStopping, hostOfTag, stopSending } from './pushServer';
 
-const sent: { token: string; owner: string; key: string | null }[] = [];
+/** With one computer, as most phones have it. */
+const allowSending = async (token: string, host: string) => {
+  const right = await allowAll(token, host, [host]);
+  return right && { key: right.keyOf(host), registered: right.registered };
+};
+const sent: { token: string; owner: string; key: string | null; keys: { key: string; tag: string }[] }[] = [];
 let status = 200;
 let body: unknown = null;
 let lost = false;
@@ -141,6 +147,56 @@ it('never makes a new owner when the old one cannot be read', async () => {
   await expect(allowSending('ab', 'a')).rejects.toThrow('locked');
   phone.locked = false;
   expect(phone.saved.get('desk2.push')).toBe(before);
+});
+
+const several = (n: number) => { body = { code: 'OK', keys: n }; };
+const keysOf = async (shown: string, hosts: string[]) => { const right = await allowAll('ab', shown, hosts); return hosts.map((h) => right!.keyOf(h)); };
+
+it('gives each computer its own key, and another one on the screen changes none of them', async () => {
+  several(2);
+  const keys = await keysOf('a', ['a', 'b']);
+  expect(new Set(keys).size).toBe(2);
+  expect(sent.at(-1)!.keys.map((k) => k.key)).toEqual(keys);
+  expect(await keysOf('b', ['a', 'b'])).toEqual(keys);
+  const [a, b] = sent.at(-1)!.keys;
+  expect([await hostOfTag(a!.tag), await hostOfTag(b!.tag), await hostOfTag('0'.repeat(16))]).toEqual(['a', 'b', null]);
+});
+
+it('leaving one computer ends its key only, also later when the server was away', async () => {
+  several(2);
+  const [a, b] = await keysOf('a', ['a', 'b']);
+  const gone = sent.at(-1)!.keys[1]!.tag;
+  status = 0;
+  expect(await dropSending('b')).toBe(false);
+  expect(await hostOfTag(gone), 'its notifications lead nowhere from now on').toBeNull();
+  status = 200; several(1);
+  expect(await finishStopping()).toBe(true);
+  expect(sent.at(-1)).toMatchObject({ key: a, keys: [{ key: a }] });
+  several(2);
+  const [still, fresh] = await keysOf('a', ['a', 'b']);
+  expect(still).toBe(a);
+  expect(fresh, 'paired again it is a new computer').not.toBe(b);
+});
+
+it('a server from before several computers serves the one on the screen, and the others get no address', async () => {
+  body = { code: 'OK' };
+  const [a, b] = await keysOf('a', ['a', 'b']);
+  expect(a).toMatch(/^[0-9a-f]{64}$/);
+  expect(b).toBeUndefined();
+  expect(sent.at(-1)!.key).toBe(a);
+  // The server is updated: the next asking finds it out.
+  several(2);
+  await keysOf('a', ['a', 'b']);
+  expect((await keysOf('a', ['a', 'b'])).every(Boolean)).toBe(true);
+});
+
+it('keeps the key that an older app gave to its only computer', async () => {
+  phone.saved.set('desk2.push', JSON.stringify({ owner: 'e'.repeat(64), host: 'a', token: 'ab', key: 'd'.repeat(64), known: true, told: true }));
+  several(2);
+  expect((await keysOf('a', ['a', 'b']))[0]).toBe('d'.repeat(64));
+  expect(sent.at(-1)!.owner).toBe('e'.repeat(64));
+  // The older app reads one key: the one of the computer on the screen.
+  expect(JSON.parse(phone.saved.get('desk2.push')!)).toMatchObject({ host: 'a', key: 'd'.repeat(64) });
 });
 
 it('does nothing without a server or before any registration', async () => {

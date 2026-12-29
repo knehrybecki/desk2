@@ -38,6 +38,8 @@ export interface SubscribeApprovalNotificationResponsesOptions {
   handledKeys: Set<string>;
   getPendingRequestIds: () => ReadonlySet<string>;
   getExpectedNonces: () => ReadonlyMap<string, string>;
+  /** The computer on the screen. */
+  here?: string | null;
   ttlSec: number;
   getNowSec?: () => number;
   onDecision: (
@@ -174,11 +176,11 @@ export async function requestApprovalNotificationPermission(): Promise<boolean> 
 
 /** Informational only. No approval category, actions or agent output on the lock screen. */
 /** `body` names no bot: it stands on a locked screen. */
-export async function presentBotReplyNotification(id: string, body: string): Promise<void> {
+export async function presentBotReplyNotification(id: string, body: string, title = 'Desk'): Promise<void> {
   if (Platform.OS === 'web') return;
   await Notifications.scheduleNotificationAsync({
     identifier: 'bot-' + id,
-    content: { title: 'Desk', body, data: { kind: 'botReply' }, sound: 'default' },
+    content: { title, body, data: { kind: 'botReply' }, sound: 'default' },
     trigger: Platform.OS === 'android' ? { channelId: APPROVAL_NOTIFICATION_CHANNEL } : null,
   });
 }
@@ -254,6 +256,7 @@ export function subscribeToApprovalNotificationResponses(
     handledKeys,
     getPendingRequestIds,
     getExpectedNonces,
+    here,
     ttlSec,
     getNowSec = () => Math.floor(Date.now() / 1000),
     onDecision,
@@ -277,6 +280,7 @@ export function subscribeToApprovalNotificationResponses(
       ttlSec,
       pendingRequestIds: getPendingRequestIds(),
       expectedNonces: getExpectedNonces(),
+      here,
     });
     if (decision.type !== 'ignore') {
       onDecision(decision, {

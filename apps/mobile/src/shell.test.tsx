@@ -28,8 +28,10 @@ const env = vi.hoisted(() => ({
   opened: [] as string[],
   desk: {} as any,
   reports: [] as string[],
+  tags: {} as Record<string, string>,
+  link: null as null | ((e: { url: string }) => void),
 }));
-vi.mock('./pushServer', () => ({ allowSending: async () => ({ key: null, registered: Promise.resolve(true) }), stopSending: async () => true, finishStopping: async () => true }));
+vi.mock('./pushServer', () => ({ allowSending: async () => ({ keyOf: () => null, registered: Promise.resolve(true) }), hostOfTag: async (tag: string) => env.tags[tag] ?? null, tagsOf: async () => [], stopSending: async () => true, finishStopping: async () => true }));
 vi.mock('./callAlerts', () => ({ startCallAlert: () => () => {}, loadCallAlerts: () => null, isRingSilenced: async () => false }));
 vi.mock('react', async () => (await import('./testing/hookRuntime')).reactMock);
 vi.mock('react-native', () => ({
@@ -41,7 +43,7 @@ vi.mock('react-native', () => ({
   Alert: { alert: (...a: unknown[]) => env.alerts.push(a) },
   BackHandler: { addEventListener: (_: string, cb: () => boolean) => { env.back = cb; return { remove: () => {} }; } },
   AppState: env.app,
-  Linking: { openURL: async (url: string) => { if (env.failSubstr === url) throw new Error('no browser'); env.opened.push(url); }, openSettings: async () => { env.settingsOpened += 1; }, getInitialURL: async () => null, addEventListener: () => ({ remove: () => {} }) },
+  Linking: { openURL: async (url: string) => { if (env.failSubstr === url) throw new Error('no browser'); env.opened.push(url); }, openSettings: async () => { env.settingsOpened += 1; }, getInitialURL: async () => null, addEventListener: (_: string, run: (e: { url: string }) => void) => { env.link = run; return { remove: () => {} }; } },
 }));
 vi.mock('expo-secure-store', () => ({
   WHEN_UNLOCKED_THIS_DEVICE_ONLY: 'x',
@@ -231,7 +233,7 @@ describe('"Stop" in the notification of Android', () => {
     const service = { stopped: true };
     const startKeepAlive = vi.fn(async (..._: unknown[]) => !service.stopped);
     const app = await shell({}, { native: { startKeepAlive, clearNotices: async () => {}, setOpenChat: () => {}, noticesStopped: () => service.stopped, clearStop: () => { service.stopped = false; } } });
-    return { ...app, service, card: () => app.get('HomeScreen').stopped?.props, heard: () => startKeepAlive.mock.calls.at(-1)![4], calls: startKeepAlive.mock };
+    return { ...app, service, card: () => app.get('HomeScreen').stopped?.props, heard: () => startKeepAlive.mock.calls.at(-1)![2], calls: startKeepAlive.mock };
   }
   const w = words('en');
 
@@ -1624,6 +1626,7 @@ describe('computer', () => {
         there.push(r);
         const data: Record<string, unknown> = { overview: { sessions: [session(slug, { state: asks ? 'waiting' : 'idle', ...(asks && { ask: wants }) })] }, computer: { name: 'PC', os: 'windows', network: [] }, talks: { talks: [] }, swarms: { runs: [] } };
         if (r.type === 'listPermissions') return JSON.stringify({ type: 'permissions', requests: [] });
+        if (!r.action) return JSON.stringify(r.type === 'pendingCalls' ? { type: 'pendingCalls', calls: [] } : { type: 'callEnded' });
         return JSON.stringify(r.action.kind === 'answer' ? answer() : { type: 'done', data: data[r.action.kind] });
       },
     } as any, 'key', { node: 'pc', relay: null, addrs: [] });
@@ -1675,6 +1678,31 @@ describe('computer', () => {
     expect(s.wish.current).toEqual({ node: 'pc', open: { session: slug, agent: 'claude' } });
     await s.settle();
     expect(s.actions('answer')).toEqual([]);
+  });
+
+  it('a notification leads to the computer it is from, and one from a computer that has left leads nowhere', async () => {
+    const s = await two();
+    await s.pass(0);
+    env.link!({ url: 'desk://notifications?pc=pc&kind=desk-approval' });
+    await s.settle();
+    expect(s.get('OtherAskSheet').wait).toMatchObject({ request: 'there-1', from: { node: 'pc', name: 'PC' } });
+    s.get('OtherAskSheet').onAnswer(false);
+    await s.settle();
+    expect(s.there.filter((r) => r.action?.kind === 'answer').map((r) => r.action)).toEqual([{ kind: 'answer', slug, request: 'there-1', allow: false }]);
+    expect(s.actions('answer')).toEqual([]);
+
+    // The same slug lives on both computers: only the link says which conversation it is.
+    env.link!({ url: `desk://open?chat=${slug}&pc=pc&kind=desk-missed-call` });
+    expect(s.wish.current).toEqual({ node: 'pc', open: { session: slug } });
+    s.choose.mockClear();
+    env.link!({ url: 'desk://notifications?pc=gone&kind=desk-approval' });
+    env.tags = { aa: 'pc' };
+    env.onDecision!({ type: 'open', reason: 'tap', from: 'bb', what: 'finished' }, {});
+    await s.settle();
+    expect(s.choose).not.toHaveBeenCalled();
+    env.onDecision!({ type: 'open', reason: 'tap', from: 'aa', what: 'finished' }, {});
+    await s.settle();
+    expect(s.wish.current).toEqual({ node: 'pc', open: 'notifications' });
   });
 
   it('hangs up on the other computers when the app leaves the screen', async () => {

@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { PhoneComputer, PhoneOverview, PhoneSwarms, PhoneTalk, PhoneUsage, RemotePermissionRequest } from '@desk2/protocol';
+import type { PhoneComputer, PhoneOverview, PhoneSwarms, PhoneTalk, PhoneUsage, RemotePendingCall, RemotePermissionRequest } from '@desk2/protocol';
 import { DeskRemoteError, type IrohTransport } from '../irohTransport';
 import { approvalBlock } from '../permissionView';
 import type { SavedHost } from '../pairingStore';
-import { sessionRows, talkRows, waits, type SessionRow, type TalkRow, type Wait } from './logic';
+import { agentName, sessionRows, talkRows, waits, type SessionRow, type TalkRow, type Wait } from './logic';
 import { loadComputer, saveComputer, type LastComputer } from './memory';
 import { swarmWaits, swarmWords } from './swarmLogic';
 import type { Words } from './words';
@@ -43,13 +43,16 @@ const orNone = <T,>(none: T) => (e: unknown): T => { if (unreachable(e)) throw e
 /** One light look: who works and who waits. Nothing of the conversations comes this way, and an older Desk answers it too. */
 export async function look({ transport }: Computer, w: Words, locale: string, now = Date.now()): Promise<Pick<OtherNews, 'working' | 'waits'>> {
   const { sessions } = await transport.act<PhoneOverview>({ kind: 'overview' }).catch(orNone<PhoneOverview>({ sessions: [] }));
-  const [asks, talks, runs] = await Promise.all([
+  const [rings, asks, talks, runs] = await Promise.all([
+    transport.pendingCalls().catch(orNone<RemotePendingCall[]>(NONE)),
     transport.listPermissions().catch(orNone<RemotePermissionRequest[]>(NONE)),
     transport.act<{ talks: PhoneTalk[] }>({ kind: 'talks' }).then((r) => r.talks ?? NONE).catch(orNone<PhoneTalk[]>(NONE)),
     transport.act<Partial<PhoneSwarms>>({ kind: 'swarms' }).then((r) => r.runs ?? NONE).catch(orNone<PhoneSwarms['runs']>(NONE)),
   ]);
   const rows = sessionRows(sessions, asks, new Set(), w);
-  return { working: rows.filter((r) => r.group === 'working').length, waits: waitingOf(rows, asks, talkRows(talks, w), runs, NONE, Math.floor(now / 1000), w, locale) };
+  // A call waits a minute, so it stands before the rest.
+  const calls = rings.map((r): Wait => ({ id: `ring:${r.id}`, kind: 'question', ring: true, title: r.title || agentName(r.agent, w), text: r.reason, code: '', whole: false, agent: r.agent }));
+  return { working: rows.filter((r) => r.group === 'working').length, waits: [...calls, ...waitingOf(rows, asks, talkRows(talks, w), runs, NONE, Math.floor(now / 1000), w, locale)] };
 }
 
 /** The computers that are not on the screen, looked at while the app is. `on` is off where the connection has other work. */

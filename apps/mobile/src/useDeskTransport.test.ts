@@ -20,8 +20,8 @@ vi.mock('react-native', () => ({
   },
 }));
 vi.mock('../modules/desk-iroh/src', () => ({ loadDeskIroh: () => env.native, NATIVE_UNAVAILABLE_MESSAGE: 'native unavailable' }));
-const server = vi.hoisted(() => ({ stopped: 0 }));
-vi.mock('./pushServer', () => ({ stopSending: async () => { server.stopped += 1; return true; } }));
+const server = vi.hoisted(() => ({ dropped: [] as string[] }));
+vi.mock('./pushServer', () => ({ dropSending: async (host: string) => { server.dropped.push(host); return true; } }));
 vi.mock('expo-secure-store', () => ({
   WHEN_UNLOCKED_THIS_DEVICE_ONLY: 'x',
   getItemAsync: async (key: string) => env.store.get(key) ?? null,
@@ -67,7 +67,7 @@ const pair = async (url: string) => {
 const kept = async () => { const { hosts, at } = await loadHosts(); return { nodes: hosts.map((h) => h.node), at }; };
 
 beforeEach(() => {
-  server.stopped = 0;
+  server.dropped = [];
   env.store.clear();
   rt = createRuntime();
 });
@@ -144,11 +144,11 @@ describe('useDeskTransport', () => {
     expect(hook()).toMatchObject({ epoch, transport });
     expect(await kept()).toEqual({ nodes: ['nodeB'], at: 'nodeB' });
     expect([...env.store.keys()].filter((k) => k.includes('nodeA'))).toEqual([]);
-    expect(server.stopped).toBe(0); // the key of the one on the screen still counts
+    expect(server.dropped).toEqual(['nodeA']); // the other one can still send
     await hook().disconnect('nodeB');
     await flush();
     expect(env.native.asked.at(-1)).toMatchObject({ type: 'pushToken', token: null }); // no more notifications from it
-    expect(server.stopped).toBe(1);
+    expect(server.dropped).toEqual(['nodeA', 'nodeB']);
     expect(hook().transport.host).toBeNull();
     expect(await kept()).toEqual({ nodes: [], at: null });
     expect(env.native.open.size).toBe(0);

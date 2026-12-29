@@ -6,7 +6,7 @@ import { ALL_RIGHTS } from './desk/logic';
 import { loadComputer, saveComputer } from './desk/memory';
 import { DeskRemoteError, IrohTransport } from './irohTransport';
 import { isPairingCode, PairingCodeError, parsePairingCode } from './pairingPayload';
-import { stopSending } from './pushServer';
+import { dropSending } from './pushServer';
 import { dropHost, getOrCreateSecretKey, loadHosts, MAX_HOSTS, saveHosts, type SavedHost, type SavedHosts } from './pairingStore';
 
 export interface DeskTransportState {
@@ -65,11 +65,10 @@ function describeError(e: unknown, w: typeof pl): string {
 }
 
 /** A computer this iPhone leaves must not go on sending it notifications. One that is off keeps its list. */
-async function leave(old: IrohTransport, shown: boolean): Promise<void> {
+async function leave(old: IrohTransport): Promise<void> {
   if (Platform.OS !== 'ios' || !old.host) return;
-  // The key belongs to the computer on the screen, and the next one there gets its own. Without the server now,
-  // `useApplePush` tells it later.
-  if (shown) void stopSending().catch(() => {});
+  // Only its own key ends. Without the server now, `useApplePush` tells it later.
+  void dropSending(old.host.node).catch(() => {});
   await Promise.race([old.pushToken(null, 'pl', null).catch(() => {}), new Promise((done) => setTimeout(done, 3000))]);
 }
 
@@ -263,7 +262,7 @@ export function useDeskTransport(locale = 'pl'): DeskTransportState {
       const next = { all, at: now.at === node ? all[0]?.host.node ?? null : now.at };
       await dropHost(node, saved(next));
       adopt(next);
-      const left = leave(gone.transport, now.at === node).catch(() => {}).finally(() => { gone.transport.close().catch(() => {}); });
+      const left = leave(gone.transport).catch(() => {}).finally(() => { gone.transport.close().catch(() => {}); });
       // A pairing that follows waits for it: the new computer's key must not come before the old one's end.
       leaving.current = Promise.all([leaving.current, left]);
     });

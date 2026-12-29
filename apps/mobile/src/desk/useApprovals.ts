@@ -36,13 +36,19 @@ function askForNotices(w: Words, blocked: boolean): Promise<boolean> {
 }
 
 /** What waits for the user: questions of the agents and replies of the bots, with their notifications. */
-export function useApprovals({ transport, off, quiet, t, w, locale, notify, onOpen }: {
+export function useApprovals({ transport, off, quiet, t, w, locale, name = '', notify, onOpen, onElsewhere, onPush }: {
   transport: IrohTransport; t: Messages; w: Words; locale: string;
   /** Kinds that no phone is told about. */
   off: readonly string[];
   /** The silence of "Done for today" goes on: nothing is shown, and all of it waits in the list. */
   quiet: () => Promise<boolean>;
   notify: (text: string) => void;
+  /** The computer on the screen, once the phone has several: the title of its notifications. */
+  name?: string;
+  /** A notification of another computer was touched. */
+  onElsewhere?: (node: string) => void;
+  /** One that came through the server, with its tag and its kind. */
+  onPush?: (tag: string, what: string) => void;
   /** A notification was tapped: show this request, or the list. */
   onOpen: (requestId?: string) => void;
 }) {
@@ -65,8 +71,8 @@ export function useApprovals({ transport, off, quiet, t, w, locale, notify, onOp
   /** The user went to the settings of the phone to allow notifications. */
   const inSettings = useRef(false);
   const busy = useRef(false);
-  const live = useRef({ enabled, notify, t, w, onOpen, off, locale });
-  live.current = { enabled, notify, t, w, onOpen, off, locale };
+  const live = useRef({ enabled, notify, t, w, onOpen, onElsewhere, onPush, off, locale, name });
+  live.current = { enabled, notify, t, w, onOpen, onElsewhere, onPush, off, locale, name };
   const node = transport.host?.node ?? null;
 
   const take = useCallback((next: RemotePermissionRequest[]) => {
@@ -124,7 +130,7 @@ export function useApprovals({ transport, off, quiet, t, w, locale, notify, onOp
           const title = `${reply.name}: ${reply.failed ? now.t.botRunFailed : now.t.botRunDone}`;
           if (AppState.currentState === 'active') now.notify(title);
           // On Android the service tells about it; two notifications of one reply would come.
-          else if (now.enabled && Platform.OS !== 'android' && !now.off.includes('botReply')) await presentBotReplyNotification(reply.id, noticeText('botReply', now.locale)).catch(() => {});
+          else if (now.enabled && Platform.OS !== 'android' && !now.off.includes('botReply')) await presentBotReplyNotification(reply.id, noticeText('botReply', now.locale), now.name || 'Desk').catch(() => {});
         }
       } catch {
         // A lost response is retried with the same ack.
@@ -145,7 +151,7 @@ export function useApprovals({ transport, off, quiet, t, w, locale, notify, onOp
   useEffect(() => {
     const plan = reconcileApprovalNotifications({
       // On Android the service tells about them, also while this app sleeps.
-      requests, state: shown.current, appState, enabled: enabled && !asksOff && Platform.OS !== 'android', redactedBody: t.notifApprovalRedactedBody,
+      requests, state: shown.current, appState, enabled: enabled && !asksOff && Platform.OS !== 'android', redactedBody: t.notifApprovalRedactedBody, pc: node ? { node, name: live.current.name } : undefined,
       nowSec: Math.max(nowSec, Math.floor(Date.now() / 1000)), ttlSec: APPROVAL_NOTIFICATION_TTL_SEC, generateNonce: generateApprovalNotificationNonce,
     });
     shown.current = plan.nextState;
@@ -155,7 +161,7 @@ export function useApprovals({ transport, off, quiet, t, w, locale, notify, onOp
       // Answered in the meantime, it is no longer among the shown ones.
       if (!silent) for (const payload of plan.notify) if (shown.current.presentedIds.has(payload.id)) presentApprovalNotification(payload).catch(() => {});
     });
-  }, [appState, asksOff, enabled, nowSec, quiet, requests, t.notifApprovalRedactedBody]);
+  }, [appState, asksOff, enabled, node, nowSec, quiet, requests, t.notifApprovalRedactedBody]);
 
   const settle = useCallback(async (id: string) => {
     dismissApprovalNotification(id).catch(() => {});
@@ -203,8 +209,11 @@ export function useApprovals({ transport, off, quiet, t, w, locale, notify, onOp
     handledKeys: handled.current,
     getPendingRequestIds: () => new Set(requestsRef.current.map((r) => r.id)),
     getExpectedNonces: () => shown.current.noncesById,
+    here: node,
     ttlSec: APPROVAL_RESPONSE_TTL_SEC,
     onDecision: (decision, meta) => {
+      if (decision.type === 'elsewhere') { live.current.onElsewhere?.(decision.pc); return; }
+      if (decision.type === 'open' && decision.from && live.current.onPush) { live.current.onPush(decision.from, decision.what ?? ''); return; }
       if (decision.type === 'open') { live.current.onOpen(decision.requestId ?? undefined); return; }
       if (decision.type !== 'answer') return;
       const run = async () => {
@@ -220,7 +229,7 @@ export function useApprovals({ transport, off, quiet, t, w, locale, notify, onOp
         // The question may have been answered or replaced while the phone asked for the finger.
         const again = resolveApprovalNotificationAction({
           actionIdentifier: meta.actionIdentifier, data: meta.data, defaultActionIdentifier: meta.defaultActionIdentifier, platform: Platform.OS,
-          responseDateMs: meta.responseDateMs, nowSec: Math.floor(Date.now() / 1000), ttlSec: APPROVAL_RESPONSE_TTL_SEC,
+          responseDateMs: meta.responseDateMs, nowSec: Math.floor(Date.now() / 1000), ttlSec: APPROVAL_RESPONSE_TTL_SEC, here: node,
           pendingRequestIds: new Set(requestsRef.current.map((r) => r.id)), expectedNonces: shown.current.noncesById,
         });
         if (again.type === 'open') { live.current.onOpen(again.requestId ?? undefined); return; }
@@ -230,7 +239,7 @@ export function useApprovals({ transport, off, quiet, t, w, locale, notify, onOp
       };
       run().catch(() => {});
     },
-  }), [settle, transport]);
+  }), [node, settle, transport]);
 
   const setNotices = useCallback(async (on: boolean) => {
     if (toggling.current) return;

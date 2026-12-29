@@ -5,6 +5,7 @@ import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.util.concurrent.RejectedExecutionException
+import org.json.JSONArray
 
 /** The same Rust desk/1 client as iOS, with bounded concurrent background requests. */
 class DeskIrohModule : Module() {
@@ -48,14 +49,17 @@ class DeskIrohModule : Module() {
         null
       }
     }
-    AsyncFunction("startKeepAlive") { secret: String, node: String, relay: String?, addrs: List<String>, notices: Boolean, english: Boolean ->
+    AsyncFunction("startKeepAlive") { secret: String, places: String, notices: Boolean, english: Boolean ->
       val context = appContext.reactContext ?: return@AsyncFunction false
-      DeskKeepAliveService.start(context, LinkSettings(Link(secret, node, relay, addrs), notices, english))
+      DeskKeepAliveService.start(context, Places(Places.read(secret, JSONArray(places)), notices, english))
     }
-    AsyncFunction("clearNotices") {
-      appContext.reactContext?.let { DeskKeepAliveService.clearNotices(it) }
+    AsyncFunction("clearNotices") { node: String ->
+      appContext.reactContext?.let { DeskKeepAliveService.clearNotices(it, node) }
     }
-    Function("setOpenChat") { chat: String? -> DeskKeepAliveService.openChat = chat }
+    Function("setOpenChat") { node: String?, chat: String? ->
+      DeskKeepAliveService.openChat = chat
+      DeskKeepAliveService.openNode = node
+    }
     Function("noticesStopped") { appContext.reactContext?.let { LinkStore(it).stopped } ?: false }
     Function("keepAliveRunning") { DeskKeepAliveService.isRunning() }
     Function("packageName") { appContext.reactContext?.packageName }

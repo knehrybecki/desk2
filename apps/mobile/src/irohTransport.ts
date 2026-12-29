@@ -30,9 +30,11 @@ export interface IrohNative {
   /** Sends a wake-up packet for `mac` to each address (absent in older builds). */
   wake?(mac: string, targets: string[]): Promise<void>;
   /** Android only, see `modules/desk-iroh`. */
-  startKeepAlive?(secretKeyHex: string, node: string, relay: string | null, addrs: string[], notices: boolean, english: boolean): Promise<boolean>;
-  clearNotices?(): Promise<void>;
-  setOpenChat?(chat: string | null): void;
+  startKeepAlive?(secretKeyHex: string, places: string, notices: boolean, english: boolean): Promise<boolean>;
+  clearNotices?(node: string): Promise<void>;
+  setOpenChat?(node: string | null, chat: string | null): void;
+  /** iPhone only, see `modules/desk-iroh`. */
+  setNoticeNames?(names: string): void;
   noticesStopped?(): boolean;
   keepAliveRunning?(): boolean;
   packageName?(): string | null;
@@ -52,6 +54,9 @@ export interface PairedHost {
   relay: string | null;
   addrs: string[];
 }
+
+/** A computer as the background service of Android knows it. `name` is empty when there is only one. */
+export interface NoticePlace { host: PairedHost; name: string }
 
 export type DeskErrorCode =
   | 'timeout'
@@ -197,14 +202,21 @@ export class IrohTransport implements DeskTransport {
     if (res.type !== 'done') this.unexpected(res);
   }
 
-  /** Android: hands the connection to the background service, which shows the notices when `on`. */
-  async keepAlive(on: boolean, language: 'pl' | 'en'): Promise<void> {
-    const host = this.hostInfo;
-    if (host) await this.native.startKeepAlive?.(this.secretKey, host.node, host.relay, host.addrs, on, language === 'en');
+  /** Android: hands the connections of all computers to the background service, which shows the notices when `on`. */
+  async keepAlive(on: boolean, language: 'pl' | 'en', places: NoticePlace[] = []): Promise<void> {
+    if (!this.hostInfo) return;
+    const all = places.length ? places : [{ host: this.hostInfo, name: '' }];
+    await this.native.startKeepAlive?.(this.secretKey, JSON.stringify(all.map(({ host: { node, relay, addrs }, name }) => ({ node, relay, addrs, name }))), on, language === 'en');
   }
 
+  /** Android: takes away what the service shows of this computer. */
   async clearNotices(): Promise<void> {
-    await this.native.clearNotices?.();
+    if (this.hostInfo) await this.native.clearNotices?.(this.hostInfo.node);
+  }
+
+  /** iPhone: the names that stand over the notifications, by tag. */
+  setNoticeNames(names: Record<string, string>): void {
+    this.native.setNoticeNames?.(JSON.stringify(names));
   }
 
   /** Android: "Stop" was tapped in the ongoing notification. */
@@ -227,9 +239,9 @@ export class IrohTransport implements DeskTransport {
     this.native.clearStop?.();
   }
 
-  /** Which conversation is on the screen: only this one needs no notice while the app is in front. */
-  setOpenChat(chat: string | null): void {
-    this.native.setOpenChat?.(chat);
+  /** Which conversation is on the screen: only this one needs no notice while the app is `inFront`. */
+  setOpenChat(chat: string | null, inFront: boolean): void {
+    this.native.setOpenChat?.(inFront ? this.hostInfo?.node ?? null : null, chat);
   }
 
   async listSessions(): Promise<RemoteSession[]> {

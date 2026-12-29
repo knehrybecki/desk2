@@ -77,6 +77,10 @@ export interface UseLiveCallOptions {
   quiet?: () => Promise<boolean>;
   /** Dev builds: the simulator cannot hear, so a shell command can open the call screen. */
   onDevOpen?: () => void;
+  /** The phone has several computers: this one stands over its ring. */
+  name?: string;
+  /** "Answer" or "Decline" on the ring of another computer. True: it was one, so it is not a ring of this computer. */
+  elsewhere?: (action: CallActionEvent['action'] | 'open', id: string) => boolean;
 }
 
 export interface LiveCall {
@@ -103,6 +107,8 @@ export interface LiveCall {
   bargeIn(): void;
   /** Speech as text (the dev hook, and anything that already has the words). */
   submitText(text: string): void;
+  /** Does what was tapped on a ring of this computer while another one was on the screen. */
+  act(ev: CallActionEvent): void;
 }
 
 /** How often the phone asks Desk for live progress and early sentences while a turn runs. */
@@ -157,7 +163,7 @@ function describe(e: unknown, texts: LiveCallTexts): string {
  * polls `pendingCalls` for calls the desktop starts. The state machine is `callLogic`.
  */
 export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
-  const { transport, appActive, speaker, notificationsEnabled, texts, evening, quiet, onDevOpen, phoneEars } = opts;
+  const { transport, appActive, speaker, notificationsEnabled, texts, evening, quiet, onDevOpen, phoneEars, name, elsewhere } = opts;
   const real = transport.kind === 'iroh';
   const voice = useMemo(() => (real ? loadCallVoice() : null), [real]);
 
@@ -174,8 +180,11 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
 
   // Latest values for callbacks that outlive a render.
   const lang = opts.lang ?? CALL_LANG;
-  const live = useRef({ transport, appActive, notificationsEnabled, texts, speaker, lang, evening, quiet, onDevOpen, phoneEars });
-  live.current = { transport, appActive, notificationsEnabled, texts, speaker, lang, evening, quiet, onDevOpen, phoneEars };
+  const live = useRef({ transport, appActive, notificationsEnabled, texts, speaker, lang, evening, quiet, onDevOpen, phoneEars, name, elsewhere });
+  live.current = { transport, appActive, notificationsEnabled, texts, speaker, lang, evening, quiet, onDevOpen, phoneEars, name, elsewhere };
+  const own = transport.pushHostId ? `${transport.pushHostId}/` : '';
+  /** Takes away the ring of this computer; without an id all of its rings. */
+  const dismissRing = useCallback((id: string) => dismissIncomingCallNotification(`${own}${id}`), [own]);
   const levels = useRef(new Set<(level: number) => void>());
   const turnGen = useRef(0);
   /** Bumped by every new call attempt and every hang-up: a continuation of an older one is void. */
@@ -490,7 +499,7 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
         if (fatal) {
           stopAudioStream();
           setAudioMode('none');
-          dismissIncomingCallNotification(callId).catch(() => {});
+          dismissRing(callId).catch(() => {});
         }
         const again = isTurnTimeout(e) || (say === '' && isNotAdmitted(e)) ? 'collect' : isNotAdmitted(e) ? 'send' : null;
         send({ type: 'fail', message: describe(e, live.current.texts), fatal, again });
@@ -600,7 +609,7 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
             setAudioMode('none');
             voice?.stopSpeaking();
             voice?.stopListening();
-            dismissIncomingCallNotification(callId).catch(() => {});
+            dismissRing(callId).catch(() => {});
           }
           send({ type: 'fail', message: ev.message, fatal: ev.fatal });
           break;
@@ -659,7 +668,7 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
     callTransport.current = peer;
     if (ring) {
       rememberAction(ring.id, 'answer', ring.ts);
-      dismissIncomingCallNotification(ring.id).catch(() => {});
+      dismissRing(ring.id).catch(() => {});
     }
     const mine = () => attemptGen.current === attempt;
     const voiceMissing = !textOnly && real && !voice && typeof peer.openCallAudio !== 'function';
@@ -695,7 +704,7 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
           peer.callEnd(started.callId).catch(() => {});
           return;
         }
-        if (ring) dismissIncomingCallNotification(ring.id).catch(() => {});
+        if (ring) dismissRing(ring.id).catch(() => {});
         const caps = started.can ?? [];
         const canStreamAudio = !textOnly && !voiceMissing && caps.includes('audio') && typeof peer.openCallAudio === 'function';
         const oldDeskForAudio = !textOnly && !voiceMissing && !caps.includes('audio') && !caps.includes('reverb_missing');
@@ -754,7 +763,7 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
     if (ring) {
       rememberAction(ring.id, 'decline', ring.ts);
       live.current.transport.callEnd(ring.id).catch(() => {});
-      dismissIncomingCallNotification(ring.id).catch(() => {});
+      dismissRing(ring.id).catch(() => {});
     }
     send({ type: 'decline' });
   }, [rememberAction, send]);
@@ -773,7 +782,7 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
     voice?.stopSpeaking();
     voice?.stopListening();
     send({ type: 'end' });
-    dismissIncomingCallNotification(callId ?? ring?.id ?? '').catch(() => {});
+    dismissRing(callId ?? ring?.id ?? '').catch(() => {});
     if (callId) peer.callEnd(callId).catch(() => {});
   }, [clearReopenTimer, resetStream, send, setAudioMode, stopAudioStream, voice]);
 
@@ -836,7 +845,9 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
   }, [answer, send]);
 
   const handleNativeAction = useCallback((ev: CallActionEvent) => {
-    const ringId = ev.id ?? '';
+    const told = ev.id ?? '';
+    if (!(own && told.startsWith(own)) && live.current.elsewhere?.(ev.action, told)) return;
+    const ringId = own && told.startsWith(own) ? told.slice(own.length) : told;
     if (ev.action === 'end') {
       const cur = stateRef.current;
       if (cur.phase === 'connecting' || cur.phase === 'listening' || cur.phase === 'thinking' || cur.phase === 'speaking') {
@@ -856,7 +867,7 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
         rememberAction(ringId, 'answer', curTs);
         if (cur.ring?.id !== ringId) rememberRing(preHandledIds.current, ringId);
       }
-      dismissIncomingCallNotification(ringId).catch(() => {});
+      dismissRing(ringId).catch(() => {});
       answerIncomingDirect(ringId);
       return;
     }
@@ -871,14 +882,14 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
         rememberAction(ringId, 'decline', curTs);
         if (cur.ring?.id !== ringId) rememberRing(preHandledIds.current, ringId);
       }
-      dismissIncomingCallNotification(ringId).catch(() => {});
+      dismissRing(ringId).catch(() => {});
       if (cur.phase === 'ringing' && (!ringId || cur.ring?.id === ringId)) {
         decline();
       } else if (ringId) {
         live.current.transport.callEnd(ringId).catch(() => {});
       }
     }
-  }, [answerIncomingDirect, decline, end, rememberAction]);
+  }, [answerIncomingDirect, decline, dismissRing, end, own, rememberAction]);
 
   useEffect(() => {
     if (!real) return;
@@ -898,6 +909,7 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
     });
     const subNotif = subscribeToCallNotificationResponses((ev) => {
       if (ev.action === 'open') {
+        if (!ev.ringId.startsWith(own) && live.current.elsewhere?.('open', ev.ringId)) return;
         dismissIncomingCallNotification(ev.ringId).catch(() => {});
       } else {
         handleNativeAction({ action: ev.action, id: ev.ringId });
@@ -939,7 +951,7 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
       setAudioMode('none');
       if (was === 'idle') return;
       if (callId && was !== 'ended') transport.callEnd(callId).catch(() => {});
-      if (callId || ring) dismissIncomingCallNotification(callId ?? ring?.id ?? '').catch(() => {});
+      if (callId || ring) dismissRing(callId ?? ring?.id ?? '').catch(() => {});
       voice?.stopSpeaking();
       voice?.stopListening();
       send({ type: 'reset' });
@@ -1006,7 +1018,7 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
   useEffect(() => {
     if (!real || phase !== 'ringing' || !state.ring || !appActive) return;
     // App is open and showing the in-app ring screen: dismiss any background notification / full-screen ring prompt.
-    dismissIncomingCallNotification(state.ring.id).catch(() => {});
+    dismissRing(state.ring.id).catch(() => {});
     const stop = startCallAlert();
     const { transport: peer, texts: words } = live.current;
     const { id } = state.ring;
@@ -1027,7 +1039,7 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
         const cur = stateRef.current;
         if (cur.phase === 'ended' && cur.failure === 'openai_consent' && cur.ring) {
           if (!rings.some((r) => r.id === cur.ring!.id)) {
-            dismissIncomingCallNotification(cur.ring.id).catch(() => {});
+            dismissRing(cur.ring.id).catch(() => {});
             send({ type: 'ring_gone', id: cur.ring.id });
           }
         } else if (cur.phase === 'idle' || cur.phase === 'ended') {
@@ -1055,9 +1067,10 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
             const l = live.current;
             if (!l.appActive && l.notificationsEnabled && !(await l.quiet?.())) {
               presentIncomingCallNotification({
-                id: ring.id,
-                title: l.texts.ringTitle(ring),
-                body: ring.reason,
+                id: `${own}${ring.id}`,
+                // The name of the computer stands first: on a locked phone it says who may be answered.
+                title: l.name || l.texts.ringTitle(ring),
+                body: l.name ? [l.texts.ringTitle(ring), ring.reason].filter(Boolean).join('. ') : ring.reason,
                 channelName: l.texts.ringChannel,
               })
                 .then(async (shown) => {
@@ -1069,7 +1082,7 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
             }
           }
         } else if (cur.phase === 'ringing' && cur.ring && !rings.some((r) => r.id === cur.ring!.id)) {
-          dismissIncomingCallNotification(cur.ring.id).catch(() => {});
+          dismissRing(cur.ring.id).catch(() => {});
           send({ type: 'ring_gone', id: cur.ring.id });
         }
       } catch {
@@ -1352,5 +1365,5 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
     return () => clearInterval(id);
   }, [real, answer, end, submitText]);
 
-  return { real, state, open, answer, decline, end, close, toggleMute, setTyping, tryAgain, dismissProblem, onLevel, bargeIn, submitText };
+  return { real, state, open, answer, decline, end, close, toggleMute, setTyping, tryAgain, dismissProblem, onLevel, bargeIn, submitText, act: handleNativeAction };
 }

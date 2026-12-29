@@ -67,6 +67,13 @@ public class DeskIrohModule: Module {
       }
     }.runOnQueue(requestQueue)
 
+    /// For the extension that writes the name of the computer over a notification (`native/notices`).
+    Function("setNoticeNames") { (json: String) in
+      guard let id = Bundle.main.bundleIdentifier, let shared = UserDefaults(suiteName: "group.\(id)") else { return }
+      let names = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: String] ?? [:]
+      if names.isEmpty { shared.removeObject(forKey: "noticeNames") } else { shared.set(names, forKey: "noticeNames") }
+    }
+
     AsyncFunction("startCallAudio") { (handle: Int, callId: String, speaker: Bool, phoneEars: Bool) -> Bool in
       self.stopActiveAudio()
       let entry = self.registry.acquire(handle)

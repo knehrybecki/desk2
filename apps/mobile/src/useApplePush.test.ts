@@ -6,9 +6,12 @@ const phone = vi.hoisted(() => ({ os: 'ios', token: 'ab'.repeat(32) as string | 
 vi.mock('react-native', () => ({ AppState: app, Platform: { get OS() { return phone.os; } } }));
 vi.mock('./approvalNotificationService', () => ({ readApplePushToken: async () => phone.token }));
 vi.mock('./desk/memory', () => ({ loadNotices: async () => phone.saved }));
-const server = vi.hoisted(() => ({ up: true, known: true, finished: 0, allowed: [] as string[], stopped: 0 }));
+const server = vi.hoisted(() => ({ several: true, up: true, known: true, finished: 0, allowed: [] as string[], stopped: 0 }));
 vi.mock('./pushServer', () => ({
-  allowSending: async (token: string, host: string) => { server.allowed.push(`${token}@${host}`); return server.up || server.known ? { key: 'k', registered: Promise.resolve(server.up) } : null; },
+  allowSending: async (token: string, host: string, hosts: string[]) => {
+    server.allowed.push(`${token}@${host}`);
+    return server.up || server.known ? { keyOf: (h: string) => (hosts.includes(h) ? (h === 'desk' ? 'k' : server.several ? `k-${h}` : undefined) : undefined), registered: Promise.resolve(server.up) } : null;
+  },
   finishStopping: async () => { server.finished += 1; return server.up; },
   stopSending: async () => { server.stopped += 1; return server.up; },
 }));
@@ -18,7 +21,7 @@ import type { DeskTransport } from './transport';
 import { useApplePush } from './useApplePush';
 
 let runtime: Runtime;
-beforeEach(() => { vi.useFakeTimers(); Object.assign(server, { up: true, known: true, finished: 0, allowed: [], stopped: 0 }); Object.assign(phone, { os: 'ios', token: 'ab'.repeat(32), saved: null }); app.currentState = 'active'; });
+beforeEach(() => { vi.useFakeTimers(); Object.assign(server, { several: true, up: true, known: true, finished: 0, allowed: [], stopped: 0 }); Object.assign(phone, { os: 'ios', token: 'ab'.repeat(32), saved: null }); app.currentState = 'active'; });
 afterEach(() => { runtime?.unmount(); vi.useRealTimers(); });
 const mount = (pushToken = vi.fn(async (_token: string | null, _language: string, _key: string | null) => {})) => {
   const transport = { kind: 'iroh', pushHostId: 'desk', pushToken } as unknown as DeskTransport;
@@ -38,6 +41,33 @@ it('gives Desk the address once notifications are on, and again at every return 
   expect(pushToken).toHaveBeenCalledTimes(1);
   app.wake(); await flush();
   expect(pushToken).toHaveBeenCalledTimes(2);
+});
+
+it('gives every computer its own key; a silent one holds nobody up and is asked again later', async () => {
+  const [mac, pc] = [vi.fn(async () => {}), vi.fn(async () => {}).mockRejectedValueOnce(new DeskRemoteError('unreachable', ''))];
+  const [shown, other] = [{ kind: 'iroh', pushHostId: 'desk', pushToken: mac }, { kind: 'iroh', pushHostId: 'pc', pushToken: pc }] as unknown as DeskTransport[];
+  runtime = createRuntime();
+  const others = [other!];
+  const show = () => runtime.render(() => useApplePush(shown!, true, 'pl', others));
+  show(); await flush();
+  expect(show()).toBe(true);
+  expect(mac.mock.calls).toEqual([[phone.token, 'pl', 'k']]);
+  await vi.advanceTimersByTimeAsync(45000);
+  expect(pc).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(15000); await flush();
+  expect(pc.mock.calls.at(-1)).toEqual([phone.token, 'pl', 'k-pc']);
+  expect(mac).toHaveBeenCalledTimes(1);
+});
+
+it('a computer that the server cannot serve does not get the address of the phone', async () => {
+  server.several = false;
+  const pc = vi.fn(async () => {});
+  const [shown, other] = [{ kind: 'iroh', pushHostId: 'desk', pushToken: vi.fn(async () => {}) }, { kind: 'iroh', pushHostId: 'pc', pushToken: pc }] as unknown as DeskTransport[];
+  runtime = createRuntime();
+  const others = [other!];
+  runtime.render(() => useApplePush(shown!, true, 'pl', others)); await flush();
+  await vi.advanceTimersByTimeAsync(120000);
+  expect(pc).not.toHaveBeenCalled();
 });
 
 it('takes the address back when notifications are switched off, also when that was in an earlier run', async () => {

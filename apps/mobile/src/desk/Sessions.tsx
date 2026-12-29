@@ -143,7 +143,7 @@ function Waits({ p }: { p: TreeProps }) {
         <T look="sm" color={C.waiting} style={STRONG}>{String(all.length)}</T>
       </View>
       {all.map((wait) => {
-        const why = [wait.kind === 'approval' ? w.asksApproval : w.asksQuestion, wait.kind === 'approval' ? wait.code.split('\n')[0] : wait.text].filter(Boolean).join(': ');
+        const why = [wait.ring ? w.fleet.rings : wait.kind === 'approval' ? w.asksApproval : w.asksQuestion, wait.kind === 'approval' ? wait.code.split('\n')[0] : wait.text].filter(Boolean).join(': ');
         return (
           <Pressable key={`${wait.from?.node ?? ''}:${wait.id}:${wait.request ?? ''}`} accessibilityRole="button" accessibilityLabel={[`${w.isWaiting}: ${wait.title}`, wait.from?.name, why].filter(Boolean).join(', ')} onPress={() => p.onWait!(wait)} style={({ pressed }) => [s.waitRow, pressed && { backgroundColor: C.waitingTint }]}>
             <Mark agent={wait.agent ?? (wait.slug ? agents.get(wait.slug) : undefined)} d={wait.id.startsWith('swarm:') ? ICON.swarm : wait.slug && (wait.from ? wait.agent : agents.has(wait.slug)) ? undefined : wait.kind === 'approval' ? ICON.shieldCheck : ICON.chat} />

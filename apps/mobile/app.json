@@ -76,6 +76,7 @@
           "faceIDPermission": "Desk checks that it is you before it answers an agent's request or unlocks the computer."
         }
       ],
+      "./native/notices/plugin.js",
       "expo-secure-store",
       [
         "expo-font",

@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, Dimensions, Linking, PixelRatio, Platform, View } from 'react-native';
 import { SafeAreaProvider, initialWindowMetrics } from 'react-native-safe-area-context';
 import { authenticateForApprovalAction, configureApprovalNotificationHandler } from './src/approvalNotificationService';
-import { loadCallAlerts } from './src/callAlerts';
+import { loadCallAlerts, type CallActionEvent } from './src/callAlerts';
 import { Toast } from './src/components/Toast';
 import { AsleepScreen, ComputerScreen, computerState, RemoteScreen, type Act } from './src/desk/ComputerScreens';
 import { ChangesScreen, FilesScreen, ReviewScreen } from './src/desk/FileScreens';
@@ -70,10 +70,11 @@ import { ThemeProvider, useTheme } from './src/theme';
 import { useDeskTransport, type DeskTransportState } from './src/useDeskTransport';
 import { useDictation } from './src/useDictation';
 import { useLiveCall } from './src/useLiveCall';
-import { parseDeskOpenChatUrl } from './src/callLogic';
+import { parseDeskOpenChatUrl, parseNoticeUrl } from './src/callLogic';
 import { loadOwnCallSpeaker, saveOwnCallSpeaker } from './src/callSpeakerPref';
 import { loadPhoneEars, savePhoneEars } from './src/phoneEarsPref';
 import { speechLang } from './src/callVoice';
+import { hostOfTag, tagsOf } from './src/pushServer';
 import { useApplePush } from './src/useApplePush';
 import { useBackgroundNotices } from './src/useBackgroundNotices';
 import { useStoppedNotices } from './src/useStoppedNotices';
@@ -103,8 +104,9 @@ type Sheet =
   | { k: 'model' | 'permission' | 'clipboard' | 'options' | 'when' | 'unlock' | 'theme' | 'evening' | 'computers' }
   | { k: 'pc' | 'pcName' | 'pcLeave'; node: string }
   | { k: 'otherAsk'; wait: Wait };
+let startLinkRead = false;
 /** What was chosen on one computer and is done once it is on the screen. */
-export interface Wish { node: string; open: { session: string; agent?: string } | 'access' | 'start' }
+export interface Wish { node: string; open: { session: string; agent?: string } | { ring: CallActionEvent } | 'access' | 'start' | 'notifications' }
 interface Attached { id: string; name: string; path: string | null; image?: string }
 interface Written { text: string; seen: number; at: number }
 
@@ -326,8 +328,13 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     return !!nightOf(computerRef.current, Date.now());
   }, [readComputer]);
 
+  /** A notification of one computer was touched; set below, where the other computers are known. */
+  const goToRef = useRef<(to: string, what: Wish['open']) => void>(() => {});
+  const fromNotice = useRef<(from: string, what: string, chat?: string) => void>(() => {});
   const approvals = useApprovals({
-    transport, off: inbox?.off ?? NONE, quiet, t, w, locale, notify,
+    transport, off: inbox?.off ?? NONE, quiet, t, w, locale, notify, name: computers.length > 1 ? computers.find((c) => c.host.node === node)?.host.label ?? computer?.name ?? last?.name : '',
+    onElsewhere: (from) => fromNotice.current(from, 'approval'),
+    onPush: (tag, what) => { void hostOfTag(tag).catch(() => null).then((from) => { if (from) fromNotice.current(from, what); }); },
     onOpen: (id) => {
       const request = approvals.requests.find((r) => r.id === id);
       if (request && inSession(sessions ?? NONE, approvals.requests, request)) openSession(request.slug);
@@ -341,9 +348,10 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   });
   // Null until the switch has been read: neither the iPhone nor the Android service may guess it.
   const noticesOn = approvals.known ? approvals.enabled : null;
-  const applePush = useApplePush(transport, noticesOn, locale === 'en' ? 'en' : 'pl');
+  /** Counts how often the computers got their tags for notifications. */
+  const [tagged, setTagged] = useState(0);
+  const applePush = useApplePush(transport, noticesOn, locale === 'en' ? 'en' : 'pl', useMemo(() => computers.map((c) => c.transport).filter((one) => one.host?.node !== node), [computers, node]), useCallback(() => setTagged((n) => n + 1), []));
   const { stopped: noticesStopped, clear: clearStop } = useStoppedNotices(transport);
-  useBackgroundNotices(transport, noticesOn, locale === 'en' ? 'en' : 'pl', slug, noticesStopped);
   useEffect(() => {
     if (Platform.OS === 'android') loadCallAlerts()?.setLocale?.(locale);
   }, [locale]);
@@ -971,12 +979,23 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     w, computer: readComputer, act: setEvening, explain,
     works: async () => (await act<PhoneOverview>({ kind: 'overview' })).sessions.filter((s) => s.state === 'working').length,
   }), [act, explain, readComputer, setEvening, w]);
-  const live = useLiveCall({ evening, quiet, transport, appActive: approvals.active, speaker, lang: speechLang(locale), phoneEars: loadPhoneEars, notificationsEnabled: approvals.enabled, texts: callTexts, onDevOpen: () => openCall.current() });
+  const ringElsewhere = (action: CallActionEvent['action'] | 'open', id: string): boolean => {
+    const one = computers.find((c) => c.host.node !== node && id.startsWith(`${c.host.node}/`));
+    // A computer that has left this phone: its ring is not answered by another one.
+    if (!one) return /^[0-9a-f]{64}\//.test(id);
+    const ring = id.slice(one.host.node.length + 1);
+    if (action === 'decline') void one.transport.callEnd(ring).catch(() => {});
+    else if (action !== 'end') goToRef.current(one.host.node, action === 'open' ? 'start' : { ring: { action, id: ring } });
+    return true;
+  };
+  const live = useLiveCall({ name: computers.length > 1 ? computers.find((c) => c.host.node === node)?.host.label ?? computer?.name ?? last?.name : undefined, elsewhere: ringElsewhere, evening, quiet, transport, appActive: approvals.active, speaker, lang: speechLang(locale), phoneEars: loadPhoneEars, notificationsEnabled: approvals.enabled, texts: callTexts, onDevOpen: () => openCall.current() });
   const showCall = useCallback(() => {
     setSheet(null);
     setTree(false);
     setStack((s) => [...s.filter((x) => x.k !== 'call'), { k: 'call' }]);
   }, []);
+  const actOnRing = useRef(live.act);
+  actOnRing.current = live.act;
   openCall.current = () => { setSpeaker(ownSpeakerRef.current); showCall(); live.open(); };
   const { phase } = live.state;
   const ringId = live.state.ring?.id ?? null;
@@ -1020,11 +1039,18 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   useEffect(() => {
     // A notice only opens the inbox or the conversation that called; it never answers or picks an approval.
     const routeUrl = (url: string | null | undefined) => {
-      if (url === 'desk://notifications') { open({ k: 'notifications' }); return; }
-      const chat = parseDeskOpenChatUrl(url);
+      const { rest, pc, kind: what } = parseNoticeUrl(url);
+      const chat = parseDeskOpenChatUrl(rest);
+      // One of this phone's computers, or from an older notification the only one.
+      if (pc && (chat || rest === 'desk://notifications')) { fromNotice.current(pc, pc === node ? 'list' : what, chat ?? undefined); return; }
+      if (rest === 'desk://notifications') { open({ k: 'notifications' }); return; }
       if (chat) openSession(chat);
     };
-    void Linking.getInitialURL().then(routeUrl).catch(() => {});
+    // The link that started the app counts once: the shell starts anew with each computer and would follow it again.
+    if (!startLinkRead) {
+      startLinkRead = true;
+      void Linking.getInitialURL().then(routeUrl).catch(() => {});
+    }
     const sub = Linking.addEventListener('url', ({ url }) => routeUrl(url));
     return () => sub.remove();
   }, [open, openSession]);
@@ -1046,6 +1072,18 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   const many = computers.length > 1;
   const others = useOthers(computers, node, active && !['remote', 'call', 'pair'].includes(at), w, locale);
   const nameOf = (c: DeskTransportState['computers'][number]) => (c.host.node === node ? name : c.host.label ?? others.news[c.host.node]?.last?.name ?? w.computer);
+  // The names stand over the notifications, also while this app sleeps. With one computer there is nothing to tell apart.
+  useBackgroundNotices(transport, noticesOn, locale === 'en' ? 'en' : 'pl', slug, noticesStopped, computers.map((c) => ({ host: { node: c.host.node, relay: c.host.relay, addrs: c.host.addrs }, name: many ? nameOf(c) : '' })));
+  const names = many ? JSON.stringify(computers.map((c) => [c.host.node, nameOf(c)])) : '[]';
+  useEffect(() => {
+    if (Platform.OS !== 'ios' || !node) return;
+    let alive = true;
+    const called = new Map(JSON.parse(names) as [string, string][]);
+    void tagsOf().then((tags) => {
+      if (alive) transport.setNoticeNames(Object.fromEntries(tags.flatMap(({ host, tag }) => (called.has(host) ? [[tag, called.get(host)!]] : []))));
+    }).catch(() => {});
+    return () => { alive = false; };
+  }, [names, node, tagged, transport]);
   // Not before the sessions are known: a question of one of them would jump from place to place.
   const waiting = useMemo<Wait[]>(() => {
     if (!sessions) return NONE;
@@ -1070,13 +1108,35 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   });
   const noneOn = many && pcs.every((pc) => pc.online === false);
   const goTo = (to: string, what: Wish['open']) => { setSheet(null); if (wish) wish.current = { node: to, open: what }; void choose?.(to); };
+  goToRef.current = goTo;
   useEffect(() => {
     const want = wish?.current;
     if (!want || want.node !== node) return;
     wish.current = null;
-    if (want.open === 'access') open({ k: 'access' });
-    else if (want.open !== 'start') openSession(want.open.session, want.open.agent);
+    if (want.open === 'access' || want.open === 'notifications') open({ k: want.open });
+    else if (want.open === 'start') return;
+    else if ('ring' in want.open) actOnRing.current(want.open.ring);
+    else openSession(want.open.session, want.open.agent);
   }, [node, open, openSession, wish]);
+  /** The computer whose request a touched notification is about, till it has said what it asks. */
+  const [asker, setAsker] = useState<{ node: string; before: unknown } | null>(null);
+  fromNotice.current = (from, what, chat) => {
+    // It has left this phone in the meantime: there is nothing to show and nobody to answer.
+    if (!computers.some((c) => c.host.node === from)) return;
+    if (chat) { if (from === node) openSession(chat); else goTo(from, { session: chat }); return; }
+    if (from === node) { if (what === 'approval') toTab('start'); else if (what !== 'call') open({ k: 'notifications' }); return; }
+    if (what === 'approval') { toTab('start'); setAsker({ node: from, before: others.news[from] }); others.again(from); return; }
+    goTo(from, what === 'call' ? 'start' : 'notifications');
+  };
+  const askerNews = asker ? others.news[asker.node] : undefined;
+  useEffect(() => {
+    // What was known before the touch may be hours old.
+    if (!asker || !askerNews || askerNews === asker.before || askerNews.online === null) return;
+    setAsker(null);
+    // Exactly one: that is the one the notification is about. Of several the first screen shows all.
+    const asks = otherWaits.filter((x) => x.from?.node === asker.node);
+    if (asks.length === 1) setSheet({ k: 'otherAsk', wait: asks[0] });
+  }, [asker, askerNews]); // eslint-disable-line react-hooks/exhaustive-deps -- the list is made from this very answer
   const answerOther = (x: Wait, allow: boolean) => {
     setSheet((s) => (s?.k === 'otherAsk' ? null : s));
     void others.answer(x, allow).then((sent) => { if (sent) notify(allow ? w.allowed : w.rejected); })

@@ -48,7 +48,7 @@ function WaitRow({ w, wait, busy, onAllow, onReject, onOpen }: { w: Words; wait:
     <View style={s.wait}>
       <FromLine from={wait.from} />
       <T accessibilityRole="header" numberOfLines={2} style={STRONG}>{wait.title}</T>
-      <T look="sm" color={C.waiting} style={MEDIUM}>{wait.kind === 'approval' ? w.asksApproval : w.asksQuestion}</T>
+      <T look="sm" color={C.waiting} style={MEDIUM}>{wait.ring ? w.fleet.rings : wait.kind === 'approval' ? w.asksApproval : w.asksQuestion}</T>
       {wait.text ? <T look="sm" muted numberOfLines={wait.whole ? undefined : 4} style={{ marginTop: 4 }}>{wait.text}</T> : null}
       {wait.code ? <View style={s.code}><T mono look="sm" numberOfLines={wait.whole ? undefined : 4}>{wait.code}</T></View> : null}
       <View style={s.buttons}>
@@ -58,7 +58,7 @@ function WaitRow({ w, wait, busy, onAllow, onReject, onOpen }: { w: Words; wait:
             <Button label={w.reject} disabled={busy} onPress={onReject} />
             <Button kind={wait.whole ? 'quiet' : 'main'} label={w.openIt} onPress={onOpen} />
           </>
-        ) : <Button kind="main" label={w.reply} onPress={onOpen} />}
+        ) : <Button kind="main" label={wait.ring ? w.openIt : w.reply} onPress={onOpen} />}
       </View>
     </View>
   );
