@@ -26,3 +26,7 @@ export async function saveNtfy(host: string, value: NtfyState): Promise<void> {
 export async function saveNtfyEnabled(host: string, enabled: boolean): Promise<void> {
   await SecureStore.setItemAsync(key(host) + '.enabled', String(enabled), OPTIONS);
 }
+
+export async function forgetNtfy(host: string): Promise<void> {
+  await Promise.all([key(host), key(host) + '.enabled'].map((k) => SecureStore.deleteItemAsync(k, OPTIONS).catch(() => {})));
+}

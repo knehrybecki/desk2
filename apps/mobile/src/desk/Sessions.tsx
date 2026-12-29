@@ -4,6 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { FlowRun, FrontStoreState, PhoneHelper, PhoneUsage } from '@desk2/protocol';
 import { useTheme } from '../theme';
 import { FrontSummaryEntry } from './FrontScreens';
+import { FromLine } from './FromLine';
 import { metaOf, type Place, type TreeRow, type Wait } from './logic';
 import type { News } from './inboxLogic';
 import { SwarmTreeRow } from './SwarmList';
@@ -20,6 +21,8 @@ export interface TreeProps {
   news?: News;
   /** Why there is nothing to show (no right, Desk locked, still loading). */
   message: string | null;
+  /** Stands in place of the name of the computer, when there are more of them. */
+  switcher?: ReactNode;
   onComputer: () => void; onOpen: (slug: string) => void;
   /** `project`: the folder of the project whose plus was pressed. */
   onNew: (project?: string) => void; onProject: (place: Place) => void;
@@ -130,7 +133,7 @@ function ProjectBlock({ p, place }: { p: TreeProps; place: Place }) {
 /** Who waits, first and together, also from a project that is folded. A tap opens the conversation where the answer is given. */
 function Waits({ p }: { p: TreeProps }) {
   const { w } = p;
-  const all = p.online ? p.waits ?? [] : [];
+  const all = p.waits ?? [];
   if (!all.length || !p.onWait) return null;
   const agents = new Map(p.places.flatMap((place) => place.branches.flatMap((b) => b.rows.map((r) => [r.session.slug, r.session.agent] as const))));
   return (
@@ -142,9 +145,10 @@ function Waits({ p }: { p: TreeProps }) {
       {all.map((wait) => {
         const why = [wait.kind === 'approval' ? w.asksApproval : w.asksQuestion, wait.kind === 'approval' ? wait.code.split('\n')[0] : wait.text].filter(Boolean).join(': ');
         return (
-          <Pressable key={`${wait.id}:${wait.request ?? ''}`} accessibilityRole="button" accessibilityLabel={`${w.isWaiting}: ${wait.title}, ${why}`} onPress={() => p.onWait!(wait)} style={({ pressed }) => [s.waitRow, pressed && { backgroundColor: C.waitingTint }]}>
-            <Mark agent={wait.slug ? agents.get(wait.slug) : undefined} d={wait.id.startsWith('swarm:') ? ICON.swarm : wait.slug && agents.has(wait.slug) ? undefined : wait.kind === 'approval' ? ICON.shieldCheck : ICON.chat} />
+          <Pressable key={`${wait.from?.node ?? ''}:${wait.id}:${wait.request ?? ''}`} accessibilityRole="button" accessibilityLabel={[`${w.isWaiting}: ${wait.title}`, wait.from?.name, why].filter(Boolean).join(', ')} onPress={() => p.onWait!(wait)} style={({ pressed }) => [s.waitRow, pressed && { backgroundColor: C.waitingTint }]}>
+            <Mark agent={wait.agent ?? (wait.slug ? agents.get(wait.slug) : undefined)} d={wait.id.startsWith('swarm:') ? ICON.swarm : wait.slug && (wait.from ? wait.agent : agents.has(wait.slug)) ? undefined : wait.kind === 'approval' ? ICON.shieldCheck : ICON.chat} />
             <View style={{ flex: 1, minWidth: 0 }}>
+              <FromLine from={wait.from} />
               <T numberOfLines={2} style={MEDIUM}>{wait.title}</T>
               <T look="sm" muted one>{why}</T>
             </View>
@@ -167,13 +171,13 @@ export function SessionTree(p: TreeProps) {
   return (
     <>
       <Waits p={p} />
-      <Pressable accessibilityRole="button" onPress={p.onComputer} style={({ pressed }) => [s.host, pressed && { backgroundColor: C.raised }]}>
+      {p.switcher ? null : <Pressable accessibilityRole="button" onPress={p.onComputer} style={({ pressed }) => [s.host, pressed && { backgroundColor: C.raised }]}>
         <Icon d={ICON.laptop} size={18} />
         <T one style={{ flex: 1, ...STRONG }}>{p.computer}</T>
         <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: online ? C.done : C.subtle }} />
         <T look="xs" muted style={{ marginLeft: -4, ...MEDIUM }}>{online ? w.isConnected : w.notAnswering}</T>
         <Icon d={ICON.right} size={16} color={C.subtle} />
-      </Pressable>
+      </Pressable>}
       <View style={{ paddingLeft: 12, paddingRight: 6 }}>{p.places.map((place) => <ProjectBlock key={place.path} p={p} place={place} />)}</View>
       <Pressable accessibilityRole="button" accessibilityState={{ disabled: !online }} disabled={!online} onPress={() => p.onNew()} style={[s.end, !online && { opacity: 0.42 }]}>
         <Icon d={ICON.plus} size={17} color={C.muted} /><T muted style={{ fontSize: 14, ...MEDIUM }}>{w.newCopyLong}</T>
@@ -218,6 +222,7 @@ export function SessionDrawer({ onClose, ...p }: TreeProps & { onClose: () => vo
         style={[s.drawer, { paddingTop: insets.top, paddingBottom: insets.bottom, paddingLeft: insets.left, transform: [{ translateX: at.interpolate({ inputRange: [0, 1], outputRange: [-420, 0] }) }] }]}
       >
         <Scroll>
+          {p.switcher}
           <Top title={w.tabSessions} count={countOf(p.places) + (p.swarms?.runs.length ?? 0)}>
             <IconButton d={ICON.plus} label={w.newSession} disabled={!p.online} onPress={() => p.onNew()} />
             <IconButton d={ICON.panel} label={w.hideTree} onPress={onClose} />

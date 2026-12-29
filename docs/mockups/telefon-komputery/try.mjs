@@ -20,19 +20,15 @@ await Promise.all([
   async () => {
     const f = await open("dwa");
     await press(f, "Zezwól", true);
-    check("Zezwól na Starcie przy Windowsie idzie na Windowsa", (await sent(f))[0], "pc");
+    check("Zezwól na Starcie przy Windowsie idzie na Windowsa", (await sent(f))[1].map((x) => x.slice(0, 3)), [["pc", "answer", "stany"]]);
     check("i prośba znika tylko tam", [(await text(f)).includes("Import stanów"), (await text(f)).includes("npm run deploy:preview")], [false, true]);
-    await press(f, "Zezwól"); check("Zezwól przy Macu idzie na Maca", (await sent(f))[1].map((x) => x.slice(0, 3)), [["demo", "answer", "koszyk"]]);
+    await press(f, "Zezwól"); check("Zezwól przy Macu idzie na Maca", (await sent(f))[1].map((x) => x.slice(0, 3)), [["pc", "answer", "stany"], ["demo", "answer", "koszyk"]]);
   },
   async () => {
     const f = await open("zgoda-drugi"); await press(f, "Otwórz rozmowę");
     check("rozmowa z Windowsa podaje komputer", (await text(f)).includes("Import stanów magazynu\nWindows w domu"), true);
     const field = f.getByRole("textbox").last(); await field.fill("Poczekaj z zapisem."); await press(f, "Wyślij", true);
     check("wiadomość idzie na Windowsa", (await sent(f))[1].at(-1), ["pc", "say", "stany", "Poczekaj z zapisem."]);
-  },
-  async () => {
-    const f = await open("powiadomienia"); await press(f, "Windows w domu");
-    await f.waitForTimeout(900); check("powiadomienie z Windowsa otwiera jego prośbę", (await text(f)).includes("pnpm import:stany --zapisz"), true);
   },
   async () => {
     const f = await open("usun"); await press(f, "Rozłącz", true);

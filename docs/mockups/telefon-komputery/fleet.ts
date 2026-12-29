@@ -35,7 +35,8 @@ export const fleet = {
   chips: !!first.chips, ring: !!first.ring,
   all: () => list, at: () => at, get: (id: string) => list.find((p) => p.id === id) ?? PCS[id], many: () => list.length > 1,
   /** While it is being paired the phone does not know it yet. */
-  isOn: (id: string) => id === 'demo' || !!list.find((p) => p.id === id)?.on ? !first.off?.includes(id) : false,
+  isOn: (id: string) => (list.find((p) => p.id === id) ?? PCS[id])?.on ? !first.off?.includes(id) : false,
+  join: (id: string) => { if (!list.some((p) => p.id === id)) list = [...list, { ...PCS[id], waits: [] }]; },
   noneOn: () => list.length > 1 && (!!(S.state?.offline) || list.every((p) => !p.on)),
   sheet: () => sheet, show: (next: string) => { sheet = next; tell(); },
   go: (id: string, then: typeof wish = null) => { sheet = ''; wish = then; at = id; tell(); },

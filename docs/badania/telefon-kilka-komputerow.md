@@ -1,6 +1,6 @@
 # Kilka komputerów w telefonie
 
-Stan kodu: `cbf3d08f`, 29.12.2026. Rozpoznanie i propozycja, nic z tego nie jest zbudowane. Ścieżki telefonu bez folderu są w `apps/mobile/src`, Kotlin w `apps/mobile/modules/desk-iroh/android/src/main/java/expo/modules/deskiroh`.
+Stan kodu: `cbf3d08f`, 29.12.2026. Rozpoznanie sprzed budowy: miejsca w kodzie są z tego stanu. Makieta przyjęta 29.12.2026. Ścieżki telefonu bez folderu są w `apps/mobile/src`, Kotlin w `apps/mobile/modules/desk-iroh/android/src/main/java/expo/modules/deskiroh`.
 
 ## Wniosek
 
@@ -110,6 +110,10 @@ Przed wydaniem trzeba powtórzyć pomiar z dwoma i pięcioma komputerami oraz zr
 - **Już sparowani nie parują ponownie.** Klucz telefonu zostaje, a obecny wpis staje się pierwszym na liście. Każdy komputer dostaje osobny wpis, bo pęk kluczy mieści około 2 KB (`desk/memory.ts:20`). Stary wpis zostaje i wskazuje ostatnio wybrany komputer, więc cofnięcie wersji też działa. To samo z kluczem powiadomień i zapisem usługi Androida: najpierw zapis nowego, potem odczyt sprawdzający.
 
 ## Etapy
+
+**Stan 29.12.2026:** etapy 1 i 2 są w kodzie na `wf/telefon/kilka-komputerow`. Rust telefonu jest zmieniony, ale niekompilowany. Etap 3 niezaczęty: **bez niego nie wydawać**, bo na iPhonie powiadomienia dostaje tylko komputer wybrany na ekranie, na Androidzie tak samo.
+
+Odstępstwo od planu: szkice przeżywają przełączenie komputera, ale nie zamknięcie aplikacji, tak jak dziś.
 
 | Etap | Co daje | Gdzie | Wielkość |
 | --- | --- | --- | --- |

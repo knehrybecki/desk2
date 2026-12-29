@@ -1,5 +1,6 @@
 import { SWARM_ALL, swarmDemoRun, swarmDemoView, swarmEn } from '@desk2/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { forgetKept } from './desk/kept';
 import { words } from './desk/words';
 import { PRIVACY_POLICY } from './privacyPolicy';
 import { createRuntime, findProps, flush, type Runtime } from './testing/hookRuntime';
@@ -97,6 +98,7 @@ vi.mock('./desk/ComputerScreens', () => ({ ...names('ComputerScreen', 'AsleepScr
 vi.mock('./desk/Evening', () => names('EveningCard', 'EveningRow', 'EveningSheet'));
 vi.mock('./desk/FileScreens', () => names('FilesScreen', 'ChangesScreen', 'ReviewScreen'));
 vi.mock('./desk/Inbox', () => names('Bell', 'InboxScreen', 'NoticeSwitches'));
+vi.mock('./desk/Computers', () => ({ ...names('AskStrip', 'ComputersSheet', 'NoneOn', 'OtherAskSheet', 'Switcher'), seenAt: () => 'today' }));
 vi.mock('./desk/Home',() => names('HomeScreen', 'Offline', 'SearchScreen', 'StoppedCard'));
 vi.mock('./desk/ListScreens', () => names('BotsScreen', 'UsageScreen', 'Tabs'));
 vi.mock('./desk/Mockups', () => names('MockupsScreen', 'MockupScreen', 'MockupRow'));
@@ -205,6 +207,7 @@ const rows = (get: (name: string) => any) => get('HomeScreen').places.flatMap((p
 const answers = (requests: any[]) => requests.filter((r) => r.type === 'answerPermission');
 
 beforeEach(() => {
+  forgetKept('fixture');
   vi.useFakeTimers();
   env.app.currentState = 'active';
   env.permission = 'granted';
@@ -1605,6 +1608,106 @@ describe('computer', () => {
     get('ConfirmSheet').onYes();
     await settle();
     expect(all.disconnect).toHaveBeenCalledTimes(1);
+  });
+
+  /** The computer on the screen and a second one, whose requests are kept apart. */
+  async function two(change: Partial<World> = {}, props: Record<string, unknown> = {}) {
+    const { IrohTransport } = await import('./irohTransport');
+    const there: any[] = [];
+    const wants = { id: 'there-1', title: 'Run?', text: 'pnpm import', cut: false, always: null, questions: [] };
+    let answer: () => unknown = () => ({ type: 'done', data: {} });
+    let asks = true;
+    const second = new IrohTransport({
+      connect: async () => 2, close: async () => { there.push({ type: 'closed' }); },
+      request: async (_: number, raw: string) => {
+        const r = JSON.parse(raw);
+        there.push(r);
+        const data: Record<string, unknown> = { overview: { sessions: [session(slug, { state: asks ? 'waiting' : 'idle', ...(asks && { ask: wants }) })] }, computer: { name: 'PC', os: 'windows', network: [] }, talks: { talks: [] }, swarms: { runs: [] } };
+        if (r.type === 'listPermissions') return JSON.stringify({ type: 'permissions', requests: [] });
+        return JSON.stringify(r.action.kind === 'answer' ? answer() : { type: 'done', data: data[r.action.kind] });
+      },
+    } as any, 'key', { node: 'pc', relay: null, addrs: [] });
+    const { transport } = await makeFirst();
+    const choose = vi.fn(async () => {});
+    const wish = { current: null as any };
+    const s = await shell(change, { computers: [{ host: { node: 'fixture' }, transport }, { host: { node: 'pc' }, transport: second }], choose, wish, ...props });
+    return { ...s, there, choose, wish, refuse: (code: string) => { answer = () => refuse(code); }, settled: () => { asks = false; } };
+  }
+  const makeFirst = async () => ({ transport: { host: { node: 'fixture' } } });
+
+  it('puts what waits on every computer in one list, and an answer goes only to the one that asked', async () => {
+    const ask1 = { id: 'here-1', title: 'Run?', text: 'npm run deploy', cut: false, always: null, questions: [] };
+    // The same slug on both computers: the name alone must never decide where an answer goes.
+    const s = await two({ sessions: [session(slug, { state: 'waiting', ask: ask1 })] });
+    await s.pass(0);
+    const waits = s.get('HomeScreen').waits;
+    expect(waits.map((x: any) => [x.from.node, x.slug, x.request])).toEqual([['fixture', slug, 'here-1'], ['pc', slug, 'there-1']]);
+    expect(s.get('Tabs').waiting).toBe(2);
+    s.get('HomeScreen').onAllow(waits[1]);
+    await s.settle();
+    expect(s.there.filter((r) => r.action?.kind === 'answer').map((r) => r.action)).toEqual([{ kind: 'answer', slug, request: 'there-1', allow: true }]);
+    expect(s.actions('answer')).toEqual([]);
+    s.get('HomeScreen').onReject(waits[0]);
+    await s.settle();
+    expect(s.actions('answer')).toEqual([{ kind: 'answer', slug, request: 'here-1', allow: false }]);
+    expect(s.there.filter((r) => r.action?.kind === 'answer')).toHaveLength(1);
+  });
+
+  it('says it when the other computer has settled the request in the meantime', async () => {
+    const s = await two();
+    await s.pass(0);
+    s.refuse('stale');
+    s.get('HomeScreen').onAllow(s.get('HomeScreen').waits.at(-1));
+    await s.settle();
+    expect(s.get('Toast').message).toBe('approvalStale');
+  });
+
+  it('over an open conversation another computer only asks, and opening it changes the computer first', async () => {
+    const s = await two();
+    await s.pass(0);
+    s.get('HomeScreen').onOpen(slug);
+    await s.settle();
+    expect(s.get('ChatScreen').computer).toBe('Mac');
+    s.get('ChatScreen').strip.props.onOpen();
+    await s.settle();
+    s.get('OtherAskSheet').onOpen();
+    expect(s.choose).toHaveBeenCalledWith('pc');
+    expect(s.wish.current).toEqual({ node: 'pc', open: { session: slug, agent: 'claude' } });
+    await s.settle();
+    expect(s.actions('answer')).toEqual([]);
+  });
+
+  it('hangs up on the other computers when the app leaves the screen', async () => {
+    const s = await two();
+    await s.pass(0);
+    expect(s.there.some((r) => r.type === 'closed')).toBe(false);
+    env.app.go('background');
+    await s.settle();
+    const asked = s.there.length;
+    expect(s.there.at(-1)).toEqual({ type: 'closed' });
+    await s.pass(120_000);
+    expect(s.there).toHaveLength(asked);
+  });
+
+  it('keeps what was being written when another computer comes on the screen and back', async () => {
+    const first = await shell();
+    first.get('HomeScreen').onOpen(slug);
+    await first.settle();
+    first.composer().onDraft('half a sentence');
+    await first.settle();
+    rt.unmount();
+    rt = createRuntime();
+    const { IrohTransport } = await import('./irohTransport');
+    const other = await shell({}, { transport: new IrohTransport({ connect: async () => { throw new Error('connect failed'); }, close: async () => {} } as any, 'key', { node: 'pc', relay: null, addrs: [] }) });
+    other.get('HomeScreen').onOpen(slug);
+    await other.settle();
+    expect(JSON.stringify(other.get('ChatScreen').composer)).not.toContain('half a sentence');
+    rt.unmount();
+    rt = createRuntime();
+    const back = await shell();
+    back.get('HomeScreen').onOpen(slug);
+    await back.settle();
+    expect(back.composer().draft).toBe('half a sentence');
   });
 
   it('says that an older Desk is too old', async () => {

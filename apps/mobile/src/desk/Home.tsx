@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { StyleSheet, View, useWindowDimensions } from 'react-native';
 import type { PhoneUsage } from '@desk2/protocol';
 import { Limits } from './ListScreens';
+import { FromLine } from './FromLine';
 import { liveProjects, type Place, type SessionRow, type TalkRow, type Wait } from './logic';
 import { useSettled } from './settled';
 import { TalkLine } from './Talks';
@@ -45,6 +46,7 @@ export const badgeOf = (row: SessionRow, w: Words): [string, Tone] =>
 function WaitRow({ w, wait, busy, onAllow, onReject, onOpen }: { w: Words; wait: Wait; busy: boolean; onAllow: () => void; onReject: () => void; onOpen: () => void }) {
   return (
     <View style={s.wait}>
+      <FromLine from={wait.from} />
       <T accessibilityRole="header" numberOfLines={2} style={STRONG}>{wait.title}</T>
       <T look="sm" color={C.waiting} style={MEDIUM}>{wait.kind === 'approval' ? w.asksApproval : w.asksQuestion}</T>
       {wait.text ? <T look="sm" muted numberOfLines={wait.whole ? undefined : 4} style={{ marginTop: 4 }}>{wait.text}</T> : null}
@@ -103,7 +105,7 @@ export function HomeScreen({ w, locale, now, greeting, note, online, loading, me
         {waits.length && !silent ? (
           <Group plain name={w.isWaiting} right={<Count n={waits.length} waiting />}>
             <View style={s.box}>
-              {waits.map((wait, i) => <View key={`${wait.id}:${wait.request ?? ''}`} style={i ? s.ruled : null}><WaitRow w={w} wait={wait} busy={busy || !still} onAllow={() => onAllow(wait)} onReject={() => onReject(wait)} onOpen={() => onWait(wait)} /></View>)}
+              {waits.map((wait, i) => <View key={`${wait.from?.node ?? ''}:${wait.id}:${wait.request ?? ''}`} style={i ? s.ruled : null}><WaitRow w={w} wait={wait} busy={busy || !still} onAllow={() => onAllow(wait)} onReject={() => onReject(wait)} onOpen={() => onWait(wait)} /></View>)}
             </View>
           </Group>
         ) : null}

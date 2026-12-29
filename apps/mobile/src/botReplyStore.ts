@@ -152,3 +152,9 @@ export async function persistBotReplies(
 
   return { stored: kept, newlyStored, lastAck: persistedAck };
 }
+
+/** Everything that was kept of this computer. */
+export async function forgetBotReplies(host: string): Promise<void> {
+  const { replies } = await loadBotReplyState(host);
+  await Promise.all([ackKey(host), indexKey(host), ...replies.map((r) => itemKey(host, r.id))].map((key) => SecureStore.deleteItemAsync(key, OPTIONS).catch(() => {})));
+}

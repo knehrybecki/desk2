@@ -108,7 +108,7 @@ const pl = {
   choose: 'Wybierz', task: 'Co jest do zrobienia?', start: 'Zacznij', starting: 'Zaczynam…', loading: 'Wczytywanie…',
 
   notifications: 'Powiadomienia', newCount: (n: number) => (n === 0 ? 'Nic nowego' : `Nowe: ${n}`), talk: 'Rozmowa na żywo', speak: 'Mów do Desk',
-  connectedComputer: 'Połączony komputer', changeComputer: 'Połącz inny komputer', settings: 'Opcje', language: 'Język', phoneNotifications: 'Powiadomienia z Deska',
+  connectedComputer: 'Połączony komputer', changeComputer: 'Dodaj komputer', settings: 'Opcje', language: 'Język', phoneNotifications: 'Powiadomienia z Deska',
   phoneNotificationsNote: 'Koniec pracy agenta, prośby o zgodę, połączenia i odpowiedzi botów, także gdy ekran jest wyłączony.',
   noticesTitle: 'Włączyć powiadomienia?', noticesText: 'Desk da znać, gdy agent skończy pracę albo zapyta o zgodę, także gdy ekran jest wyłączony.',
   noticesBlocked: 'Powiadomienia z Deska są zablokowane w ustawieniach telefonu. Włącz je tam i wróć do aplikacji.',
@@ -169,6 +169,15 @@ const pl = {
   toReview: (n: number) => `${n} ${n === 1 ? 'czeka' : few(n) ? 'czekają' : 'czeka'} na Twoją ocenę`,
   searchAll: 'Projekty, sesje, rozmowy i akcje', searchTalks: 'Szukaj rozmowy…', actions: 'Akcje', moreFor: (name: string) => `Więcej działań: ${name}`,
   isConnected: 'połączony', notAnswering: 'nie odpowiada', lastSessionsNote: 'Ostatnie sesje. Otworzysz je, a pisać możesz, gdy komputer wróci.', mainBranch: 'główny', newCopyLong: 'Nowy worktree', hideTree: 'Ukryj drzewo pracy', showTree: 'Pokaż drzewo sesji', openSessions: 'Otwarte sesje', openSessionsNote: 'Drzewo z projektami i gałęziami',
+  /** Several computers in one phone. */
+  fleet: {
+    title: 'Komputery', showList: 'Pokazuje listę komputerów', onOthers: (waits: string) => `Na innych: ${waits}`, forYou: (waits: string) => `${waits} na Ciebie`, last: (when: string) => `ostatnio ${when}`, today: (time: string) => `dziś o ${time}`, yesterday: (time: string) => `wczoraj o ${time}`,
+    works: (n: number) => (n ? `${n} ${few(n) ? 'pracują' : 'pracuje'}` : 'Nic nie pracuje'),
+    noneOn: 'Żaden komputer nie odpowiada', noneOnText: 'Sprawdź internet w telefonie. Desk połączy się sam.',
+    hide: 'Schowaj', openThere: 'Otwórz rozmowę', stays: (name: string) => `${name} zostaje połączony.`, eachApart: 'Zgubiony telefon trzeba rozłączyć na każdym komputerze osobno.',
+    rename: 'Zmień nazwę', renameNote: 'Nowa nazwa będzie tylko w tym telefonie', nameTitle: 'Nazwa komputera', nameHint: 'Nazwa w tym telefonie', may: 'Co może ten telefon', sameWifi: 'Działa w tej samej sieci Wi-Fi',
+    leave: 'Rozłączyć?', leaveText: (name: string) => `Ten telefon przestanie widzieć ${name} i dostawać z niego powiadomienia. Agenci pracują tam dalej.`, othersStay: 'Pozostałe komputery zostają połączone.', back: 'Żeby wrócić, zeskanuj nowy kod.',
+  },
   view: 'Widok', chat: 'Czat', fileChangesNote: 'Co agent zmienił w plikach', startedIn: (where: string) => `Start w ${where}`, orOwn: 'Możesz też napisać własną odpowiedź poniżej.', allowCommand: 'Zezwolić na polecenie?', alwaysAllow: 'Zawsze',
   live: 'Rozmowa na żywo', permissions: 'Uprawnienia agenta', permissionOf: (name: string) => `Uprawnienia: ${name}`,
   permissionNotes: { ask: 'Agent pyta przed każdą zmianą pliku i poleceniem.', read: 'Agent czyta i planuje, niczego nie zmienia.', yolo: 'Domyślnie. Zmienia pliki i uruchamia polecenia bez pytania. Claude, a w rozmowie też OpenCode i Vibe, pyta przed wysłaniem na obcy adres, płatnością, publikacją i trwałym usunięciem. Inni agenci pracują bez hamulca.' }, permissionDone: (name: string) => `Uprawnienia: ${name}`,
@@ -360,7 +369,7 @@ const en: Words = {
   choose: 'Choose', task: 'What is to be done?', start: 'Start', starting: 'Starting…', loading: 'Loading…',
 
   notifications: 'Notifications', newCount: (n) => (n === 0 ? 'Nothing new' : `New: ${n}`), talk: 'Live talk', speak: 'Talk to Desk',
-  connectedComputer: 'Connected computer', changeComputer: 'Connect another computer', settings: 'Options', language: 'Language', phoneNotifications: 'Notifications from Desk',
+  connectedComputer: 'Connected computer', changeComputer: 'Add a computer', settings: 'Options', language: 'Language', phoneNotifications: 'Notifications from Desk',
   phoneNotificationsNote: 'Finished work, approval requests, calls and bot replies, also while the screen is off.',
   noticesTitle: 'Turn notifications on?', noticesText: 'Desk tells you when an agent finishes or asks for approval, also while the screen is off.',
   noticesBlocked: 'Notifications from Desk are blocked in the settings of the phone. Turn them on there and come back.',
@@ -419,6 +428,14 @@ const en: Words = {
   toReview: (n) => `${n} ${n === 1 ? 'waits' : 'wait'} for your review`,
   searchAll: 'Projects, sessions, chats and actions', searchTalks: 'Search chats…', actions: 'Actions', moreFor: (name) => `More actions: ${name}`,
   isConnected: 'connected', notAnswering: 'not answering', lastSessionsNote: 'The last sessions. You can open them, and write once the computer is back.', mainBranch: 'main', newCopyLong: 'New worktree', hideTree: 'Hide the work tree', showTree: 'Show the session tree', openSessions: 'Open sessions', openSessionsNote: 'The tree of projects and branches',
+  fleet: {
+    title: 'Computers', showList: 'Shows the list of computers', onOthers: (waits) => `On the others: ${waits}`, forYou: (waits) => `${waits} for you`, last: (when) => `last seen ${when}`, today: (time) => `today at ${time}`, yesterday: (time) => `yesterday at ${time}`,
+    works: (n) => (n ? `${n} working` : 'Nothing is working'),
+    noneOn: 'No computer answers', noneOnText: 'Check the internet on the phone. Desk will connect by itself.',
+    hide: 'Hide', openThere: 'Open the conversation', stays: (name) => `${name} stays connected.`, eachApart: 'A lost phone has to be disconnected on each computer.',
+    rename: 'Rename', renameNote: 'The new name stays in this phone', nameTitle: 'Name of the computer', nameHint: 'Name in this phone', may: 'What this phone may do', sameWifi: 'Works in the same Wi-Fi network',
+    leave: 'Disconnect?', leaveText: (name) => `This phone will no longer see ${name} or get its notifications. The agents there go on working.`, othersStay: 'The other computers stay connected.', back: 'To come back, scan a new code.',
+  },
   view: 'View', chat: 'Chat', fileChangesNote: 'What the agent changed in files', startedIn: (where) => `Started in ${where}`, orOwn: 'You can also write your own answer below.', allowCommand: 'Allow this command?', alwaysAllow: 'Always',
   live: 'Live talk', permissions: 'Permissions of the agent', permissionOf: (name) => `Permissions: ${name}`,
   permissionNotes: { ask: 'The agent asks before each file change and command.', read: 'The agent reads and plans, and changes nothing.', yolo: 'Default. Changes files and runs commands without asking. Claude, and in a chat also OpenCode and Vibe, asks before sending to a foreign address, paying, publishing and deleting for good. Other agents work without the safety brake.' }, permissionDone: (name) => `Permissions: ${name}`,

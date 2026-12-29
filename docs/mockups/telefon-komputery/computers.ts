@@ -77,6 +77,8 @@ export const iroh = {
       const data = (others[node] ??= other(node))(r.action);
       if (data !== undefined) return JSON.stringify({ type: 'done', data });
     }
+    // The app pairs for real: the code is good, and from now on this computer answers.
+    if (r.type === 'connect') { fleet.join(node); return JSON.stringify({ type: 'paired' }); }
     if (r.type === 'keepRights') fleet.keepRights(node, r.rights);
     const got = JSON.parse(await one.iroh.request(1, raw));
     return JSON.stringify(node === 'demo' && r.type === 'do' && got.data ? { ...got, data: calmer(r.action.kind, got.data) } : got);

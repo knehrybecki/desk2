@@ -48,7 +48,7 @@ impl AudioStream {
         if total > MAX_AUDIO_FRAME {
             return Err("audio frame too large".into());
         }
-        self.rt.block_on(async {
+        RUNTIME.block_on(async {
             let mut send = self.send.lock().await;
             if self.closed.load(Ordering::Acquire) {
                 return Err("audio stream closed".into());
@@ -72,7 +72,7 @@ impl AudioStream {
         if self.closed.load(Ordering::Acquire) {
             return Ok(None);
         }
-        self.rt.block_on(async {
+        RUNTIME.block_on(async {
             let mut recv = self.recv.lock().await;
             if self.closed.load(Ordering::Acquire) {
                 return Ok(None);
@@ -105,7 +105,7 @@ impl AudioStream {
             return;
         }
         self.cancel.notify_waiters();
-        let _ = self.rt.block_on(async {
+        let _ = RUNTIME.block_on(async {
             if let Ok(mut send) = tokio::time::timeout(Duration::from_millis(200), self.send.lock()).await {
                 let _ = send.finish();
             }
@@ -140,15 +140,58 @@ fn remove_audio_stream(ptr: *mut AudioStream) -> Option<Arc<AudioStream>> {
     AUDIO_STREAMS.lock().unwrap().remove(&(ptr as usize))
 }
 
-/// The socket and the connection over it.
-#[derive(Clone)]
+/// One for all clients: a socket that they share must outlive the client that opened it.
+static RUNTIME: LazyLock<Runtime> = LazyLock::new(|| {
+    tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("tokio runtime")
+});
+
+/// The socket of one key and how many clients use it.
+struct Socket {
+    endpoint: Endpoint,
+    users: usize,
+}
+
+/// One socket for each key of the phone, with a connection to every computer over it. The relay knows a
+/// phone by its key: two sockets with the same key would push each other off it.
+static SOCKETS: LazyLock<tokio::sync::Mutex<HashMap<[u8; 32], Socket>>> = LazyLock::new(Default::default);
+
+/// The socket of this key, opened by the first who needs it. Every success needs one `let_go`.
+async fn take_socket(key: &SecretKey) -> Result<Endpoint, String> {
+    let mut all = SOCKETS.lock().await;
+    if let Some(socket) = all.get_mut(&key.to_bytes()) {
+        socket.users += 1;
+        return Ok(socket.endpoint.clone());
+    }
+    let endpoint = Endpoint::builder(presets::N0)
+        .secret_key(key.clone())
+        .bind()
+        .await
+        .map_err(|e| format!("could not start iroh: {e}"))?;
+    all.insert(key.to_bytes(), Socket { endpoint: endpoint.clone(), users: 1 });
+    Ok(endpoint)
+}
+
+/// The last one closes it. Not left to a drop: its tasks would go on looking for relays. The lock stays
+/// till it is closed, so that a new socket with the same key never stands beside it.
+async fn let_go(key: &SecretKey) {
+    let mut all = SOCKETS.lock().await;
+    let Some(socket) = all.get_mut(&key.to_bytes()) else { return };
+    socket.users -= 1;
+    if socket.users > 0 {
+        return;
+    }
+    if let Some(socket) = all.remove(&key.to_bytes()) {
+        let _ = tokio::time::timeout(Duration::from_secs(2), socket.endpoint.close()).await;
+    }
+}
+
+/// The socket, counted by `take_socket`, and the connection over it.
 struct Link {
     endpoint: Endpoint,
     conn: Connection,
 }
 
 pub struct Client {
-    rt: Runtime,
     /// None: put to sleep, nothing leaves or reaches the phone. The next request dials again.
     link: tokio::sync::Mutex<Option<Link>>,
     key: SecretKey,
@@ -198,13 +241,8 @@ impl Client {
     pub fn connect(secret_hex: &str, node: &str, relay: Option<&str>, addrs: &[String]) -> Result<Self, String> {
         let key = parse_key(secret_hex)?;
         let addr = build_addr(node, relay, addrs)?;
-        let rt = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_all()
-            .build()
-            .map_err(|e| e.to_string())?;
-        let link = rt.block_on(open(&key, &addr))?;
-        Ok(Self { rt, link: tokio::sync::Mutex::new(Some(link)), key, addr, busy: AtomicUsize::new(0) })
+        let link = RUNTIME.block_on(open(&key, &addr))?;
+        Ok(Self { link: tokio::sync::Mutex::new(Some(link)), key, addr, busy: AtomicUsize::new(0) })
     }
 
     /// One framed JSON request, one framed JSON response. A connection known to be lost (phone slept,
@@ -216,7 +254,7 @@ impl Client {
         let replay = is_idempotent(json);
         self.busy.fetch_add(1, Ordering::SeqCst);
         let _busy = Busy(&self.busy);
-        self.rt.block_on(async {
+        RUNTIME.block_on(async {
             let conn = self.live().await?;
             match round_trip(&conn, json).await {
                 Err(first) if conn.close_reason().is_some() => {
@@ -237,10 +275,10 @@ impl Client {
             "sampleRate": 16000
         })
         .to_string();
-        let rt_handle = self.rt.handle().clone();
+        let rt_handle = RUNTIME.handle().clone();
         self.busy.fetch_add(1, Ordering::SeqCst);
         let _busy = Busy(&self.busy);
-        self.rt.block_on(async {
+        RUNTIME.block_on(async {
             let conn = self.live().await?;
             tokio::time::timeout(AUDIO_OPEN_TIMEOUT, async {
                 let (mut send, mut recv) = conn.open_bi().await.map_err(|e| e.to_string())?;
@@ -292,29 +330,33 @@ impl Client {
         Ok(guard.insert(link).conn.clone())
     }
 
-    /// Hangs up and closes the socket: an open connection sends a sign of life every 5 s, both ways, and
-    /// each one wakes the phone and its radio. False, and nothing happens, while a request is on its way.
+    /// Hangs up, and the last one closes the socket: an open connection sends a sign of life every 5 s, both
+    /// ways, and each one wakes the phone and its radio. False, and nothing happens, while a request is on its way.
     pub fn sleep(&self) -> bool {
-        self.rt.block_on(async {
+        RUNTIME.block_on(async {
             let mut guard = self.link.lock().await;
             if self.busy.load(Ordering::SeqCst) > 0 {
                 return false;
             }
             if let Some(link) = guard.take() {
-                let _ = tokio::time::timeout(Duration::from_secs(2), link.endpoint.close()).await;
+                self.hang_up(link).await;
             }
             true
         })
     }
 
+    async fn hang_up(&self, link: Link) {
+        // The socket may stay for another computer, so this connection has to be ended by itself.
+        link.conn.close(0u32.into(), b"");
+        let_go(&self.key).await;
+    }
+
     pub fn close(self) {
-        let Client { rt, link, .. } = self;
-        if let Some(link) = link.into_inner() {
-            rt.block_on(async {
-                let _ = tokio::time::timeout(Duration::from_secs(2), link.endpoint.close()).await;
-            });
-        }
-        rt.shutdown_background();
+        RUNTIME.block_on(async {
+            if let Some(link) = self.link.lock().await.take() {
+                self.hang_up(link).await;
+            }
+        });
     }
 }
 
@@ -367,16 +409,11 @@ pub fn wake(mac: &str, targets: &str) -> Result<(), String> {
 }
 
 async fn open(key: &SecretKey, addr: &EndpointAddr) -> Result<Link, String> {
-    let endpoint = Endpoint::builder(presets::N0)
-        .secret_key(key.clone())
-        .bind()
-        .await
-        .map_err(|e| format!("could not start iroh: {e}"))?;
+    let endpoint = take_socket(key).await?;
     match dial(&endpoint, addr).await {
         Ok(conn) => Ok(Link { endpoint, conn }),
         Err(e) => {
-            // Not left to a drop: its tasks would go on looking for relays.
-            let _ = tokio::time::timeout(Duration::from_secs(2), endpoint.close()).await;
+            let_go(key).await;
             Err(e)
         }
     }
@@ -723,6 +760,28 @@ mod tests {
     }
 
     #[test]
+    fn two_computers_share_one_socket_and_leaving_one_does_not_cut_off_the_other() {
+        let rt = Runtime::new().unwrap();
+        let ((_a, id_a, addr_a), (_b, id_b, addr_b)) = (computer(&rt), computer(&rt));
+        let key = generate_key_hex();
+        let bytes = parse_key(&key).unwrap().to_bytes();
+        let users = || SOCKETS.blocking_lock().get(&bytes).map(|s| s.users);
+        let a = Client::connect(&key, &id_a, None, &[addr_a]).unwrap();
+        let b = Client::connect(&key, &id_b, None, &[addr_b]).unwrap();
+        assert_eq!(users(), Some(2), "the same socket");
+        let left = a.link.blocking_lock().as_ref().unwrap().conn.clone();
+        a.close();
+        assert!(left.close_reason().is_some(), "the computer that was left hears nothing more");
+        assert_eq!(users(), Some(1));
+        assert_eq!(b.request(r#"{"type":"sendText"}"#).unwrap(), "{}");
+        assert!(b.sleep());
+        assert_eq!(users(), None, "nobody needs it");
+        assert_eq!(b.request(r#"{"type":"sendText"}"#).unwrap(), "{}");
+        b.close();
+        assert_eq!(users(), None);
+    }
+
+    #[test]
     fn key_round_trip_and_node_id() {
         let k = generate_key_hex();
         assert_eq!(k.len(), 64);
@@ -877,12 +936,7 @@ mod tests {
         let client = if std::env::var("DESK_PROBE_DIRECT").as_deref() == Ok("1") {
             let key = parse_key(&secret).expect("key");
             let ep_addr = build_addr(&node, None, &[addr]).expect("addr");
-            let rt = tokio::runtime::Builder::new_multi_thread()
-                .worker_threads(2)
-                .enable_all()
-                .build()
-                .expect("rt");
-            let link = rt.block_on(async {
+            let link = RUNTIME.block_on(async {
                 let endpoint = Endpoint::builder(presets::Minimal)
                     .relay_mode(iroh::RelayMode::Disabled)
                     .secret_key(key.clone())
@@ -892,7 +946,7 @@ mod tests {
                 let conn = dial(&endpoint, &ep_addr).await.expect("dial");
                 Link { endpoint, conn }
             });
-            Client { rt, link: tokio::sync::Mutex::new(Some(link)), key, addr: ep_addr, busy: AtomicUsize::new(0) }
+            Client { link: tokio::sync::Mutex::new(Some(link)), key, addr: ep_addr, busy: AtomicUsize::new(0) }
         } else {
             Client::connect(&secret, &node, None, &[addr]).expect("connect")
         };

@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PhoneRights } from '@desk2/protocol';
-import { Alert, Linking, Platform, Settings } from 'react-native';
+import { Linking, Platform, Settings } from 'react-native';
 import { NATIVE_UNAVAILABLE_MESSAGE, loadDeskIroh } from '../modules/desk-iroh/src';
 import { ALL_RIGHTS } from './desk/logic';
+import { loadComputer, saveComputer } from './desk/memory';
 import { DeskRemoteError, IrohTransport } from './irohTransport';
 import { isPairingCode, PairingCodeError, parsePairingCode } from './pairingPayload';
 import { stopSending } from './pushServer';
-import { forgetPairedHost, getOrCreateSecretKey, loadPairedHost, savePairedHost } from './pairingStore';
+import { dropHost, getOrCreateSecretKey, loadHosts, MAX_HOSTS, saveHosts, type SavedHost, type SavedHosts } from './pairingStore';
 
 export interface DeskTransportState {
   transport: IrohTransport;
@@ -17,46 +18,34 @@ export interface DeskTransportState {
   askFor: (url: string) => void;
   cancelAsk: () => void;
   pairFromUrl: (url: string, rights?: PhoneRights) => Promise<boolean>;
-  disconnect: () => Promise<void>;
+  /** Every computer of this phone, in the order in which they were added; `transport` belongs to one of them. */
+  computers: { host: SavedHost; transport: IrohTransport }[];
+  /** Brings another computer on the screen. The connections of all of them stay as they are. */
+  choose: (node: string) => Promise<void>;
+  /** The name in this phone only; empty: as the computer calls itself. */
+  rename: (node: string, label: string) => Promise<void>;
+  /** Leaves this one computer, the others stay. */
+  disconnect: (node: string) => Promise<void>;
   /** A message for the user (toast), changes on every new event. */
   notice: { text: string; id: number } | null;
-  /** Counts the desktops this app has switched to: everything that belongs to one desktop is keyed by it. */
+  /** Counts the changes of the desktop on the screen: everything that belongs to one desktop is keyed by it. */
   epoch: number;
 }
 
 const pl = {
-  replaceTitle: 'Zmienić komputer?',
-  replaceText: 'Ten telefon jest połączony z innym komputerem. Zastąpić go nowym? Trwająca rozmowa z tamtym zostanie zakończona.',
-  cancel: 'Anuluj', replace: 'Zastąp', kept: 'Zostajesz przy dotychczasowym komputerze',
+  tooMany: 'Ten telefon ma już 10 komputerów. Rozłącz któryś, żeby dodać nowy.',
   token: 'Kod parowania jest zły, zużyty albo wygasł. Pokaż nowy na komputerze.',
   unreachable: 'Nie można połączyć się z komputerem. Sprawdź, czy Desk działa i zdalny dostęp jest włączony.',
   notCode: 'Wklej pełny link parowania desk://pair/.',
   native: NATIVE_UNAVAILABLE_MESSAGE,
 };
 const en: typeof pl = {
-  replaceTitle: 'Change the computer?',
-  replaceText: 'This phone is connected to another computer. Replace it with the new one? A call with the old one will end.',
-  cancel: 'Cancel', replace: 'Replace', kept: 'You stay with the computer you had',
+  tooMany: 'This phone already has 10 computers. Disconnect one to add another.',
   token: 'The pairing code is wrong, used or out of date. Show a new one on the computer.',
   unreachable: 'Cannot reach the computer. Check that Desk is running and remote access is on.',
   notCode: 'Paste the whole pairing link desk://pair/.',
   native: 'This build has no connection module.',
 };
-
-/** Asks before a pairing link replaces the desktop the phone is paired with. */
-function confirmReplaceDesktop(w: typeof pl): Promise<boolean> {
-  return new Promise((resolve) => {
-    Alert.alert(
-      w.replaceTitle,
-      w.replaceText,
-      [
-        { text: w.cancel, style: 'cancel', onPress: () => resolve(false) },
-        { text: w.replace, style: 'destructive', onPress: () => resolve(true) },
-      ],
-      { cancelable: true, onDismiss: () => resolve(false) }
-    );
-  });
-}
 
 function describeError(e: unknown, w: typeof pl): string {
   // The exact reason is in Polish; in English the way out is the same for all of them.
@@ -76,11 +65,11 @@ function describeError(e: unknown, w: typeof pl): string {
 }
 
 /** A computer this iPhone leaves must not go on sending it notifications. One that is off keeps its list. */
-async function leave(old: IrohTransport, next: string | undefined): Promise<void> {
-  if (Platform.OS !== 'ios' || !old.host || old.host.node === next) return;
-  // The next computer gets a key of its own, which ends the old one.
-  // Without the server now, `useApplePush` tells it later.
-  if (!next) void stopSending().catch(() => {});
+async function leave(old: IrohTransport, shown: boolean): Promise<void> {
+  if (Platform.OS !== 'ios' || !old.host) return;
+  // The key belongs to the computer on the screen, and the next one there gets its own. Without the server now,
+  // `useApplePush` tells it later.
+  if (shown) void stopSending().catch(() => {});
   await Promise.race([old.pushToken(null, 'pl', null).catch(() => {}), new Promise((done) => setTimeout(done, 3000))]);
 }
 
@@ -113,6 +102,11 @@ async function within<T>(ms: number, job: Promise<T>): Promise<T> {
   }
 }
 
+interface Known { all: DeskTransportState['computers']; at: string | null }
+const NOBODY: Known = { all: [], at: null };
+const current = (known: Known) => known.all.find((c) => c.host.node === known.at);
+const saved = (known: Known): SavedHosts => ({ hosts: known.all.map((c) => c.host), at: known.at });
+
 /**
  * An empty unpaired transport until a desktop is paired; never a demo fallback.
  * A `desk://pair/...` link (the QR code content) only asks; `pairFromUrl` connects after the user's yes.
@@ -129,13 +123,13 @@ export function useDeskTransport(locale = 'pl'): DeskTransportState {
     request: async () => { throw new Error('Native transport unavailable'); },
     close: async () => {},
   }, '', null), [native]);
-  const [real, setReal] = useState<IrohTransport | null>(null);
+  const [known, setKnown] = useState<Known>(NOBODY);
   const [starting, setStarting] = useState(!!native);
   const [ask, setAsk] = useState<DeskTransportState['ask']>(null);
   const [epoch, setEpoch] = useState(0);
   const [notice, setNotice] = useState<DeskTransportState['notice']>(null);
   const noticeId = useRef(0);
-  const realRef = useRef<IrohTransport | null>(null);
+  const knownRef = useRef<Known>(NOBODY);
   /** A computer being left: it is told that this phone no longer wants its notifications. */
   const leaving = useRef<Promise<unknown>>(Promise.resolve());
   // Resume and pairing run one after the other, never interleaved.
@@ -154,29 +148,23 @@ export function useDeskTransport(locale = 'pl'): DeskTransportState {
     setNotice({ text, id: noticeId.current });
   }, []);
 
-  const adopt = useCallback((t: IrohTransport | null) => {
-    const old = realRef.current;
-    realRef.current = t;
-    setReal(t);
-    setEpoch((n) => n + 1);
-    if (old) {
-      // A pairing that follows waits for it: the new computer's key must not come before the old one's end.
-      const left = leave(old, t?.host?.node).catch(() => {}).finally(() => { old.close().catch(() => {}); });
-      leaving.current = Promise.all([leaving.current, left]);
-    }
+  /** What is shown from now on. Another computer on the screen, or the same one paired anew, starts everything afresh. */
+  const adopt = useCallback((next: Known) => {
+    const before = knownRef.current;
+    knownRef.current = next;
+    setKnown(next);
+    if (current(before)?.transport !== current(next)?.transport) setEpoch((n) => n + 1);
   }, []);
 
-  // Resume a saved pairing. The first request dials, so a sleeping computer does not hold up the start.
+  // Resume the saved pairings. The first request dials, so a sleeping computer does not hold up the start.
   useEffect(() => {
     if (!native) return;
     let cancelled = false;
     serial(async () => {
-      // A pairing link that arrived first wins over the saved pairing.
-      if (realRef.current) return;
-      const host = await loadPairedHost();
-      if (!host || cancelled) return;
-      const t = new IrohTransport(native, await getOrCreateSecretKey(native), host);
-      if (!cancelled && !realRef.current) adopt(t);
+      const { hosts, at } = await loadHosts();
+      if (!hosts.length || cancelled) return;
+      const key = await getOrCreateSecretKey(native);
+      if (!cancelled) adopt({ all: hosts.map((host) => ({ host, transport: new IrohTransport(native, key, host) })), at });
     }).catch((e) => say(describeError(e, text.current))).finally(() => { if (!cancelled) setStarting(false); });
     return () => {
       cancelled = true;
@@ -215,17 +203,21 @@ export function useDeskTransport(locale = 'pl'): DeskTransportState {
         let adopted = false;
         try {
           await mine.unless(leaving.current);
-          // Replacing a paired desktop is the user's decision, never a side effect of a link.
-          const current = realRef.current?.host?.node;
-          if (current && current !== parsePairingCode(url).node && !(await mine.unless(confirmReplaceDesktop(text.current)))) {
-            say(text.current.kept);
-            return false;
-          }
+          const { node, name } = parsePairingCode(url);
+          const before = knownRef.current;
+          const old = before.all.find((c) => c.host.node === node);
+          if (!old && before.all.length >= MAX_HOSTS) { say(text.current.tooMany); return false; }
           t = new IrohTransport(native, await getOrCreateSecretKey(native), null);
           await mine.unless(within(PAIR_MS, t.pair(url, Platform.OS === 'android' ? 'Android' : 'iPhone', rights)));
-          // From here it is this computer: what is saved and what is shown must stay the same one.
-          if (t.host) await savePairedHost(t.host);
-          adopt(t);
+          if (!t.host) return false;
+          if (name && !(await loadComputer(node))) await saveComputer(node, { name, network: [], seen: Date.now(), slept: false });
+          // The same computer keeps its place and its name.
+          const mineNow = { host: { ...old?.host, ...t.host }, transport: t };
+          const all = old ? before.all.map((c) => (c === old ? mineNow : c)) : [...before.all, mineNow];
+          // From here it is known: what is saved and what is shown must stay the same.
+          await saveHosts(saved({ all, at: node }));
+          adopt({ all, at: node });
+          old?.transport.close().catch(() => {});
           adopted = true;
           setAsk((a) => (a && a.url !== mine.url ? a : null));
           return true;
@@ -242,11 +234,38 @@ export function useDeskTransport(locale = 'pl'): DeskTransportState {
     [abandon, adopt, native, say, serial]
   );
 
-  const disconnect = useCallback(() => {
+  const choose = useCallback((node: string) => { abandon(); return serial(async () => {
+    const now = knownRef.current;
+    if (now.at === node || !now.all.some((c) => c.host.node === node)) return;
+    const next = { ...now, at: node };
+    adopt(next);
+    await saveHosts(saved(next)).catch(() => {});
+  }); }, [abandon, adopt, serial]);
+
+  const rename = useCallback((node: string, label: string) => serial(async () => {
+    const now = knownRef.current;
+    const all = now.all.map((c) => {
+      if (c.host.node !== node) return c;
+      const { label: _, ...host } = c.host;
+      return { ...c, host: label.trim() ? { ...host, label: label.trim().slice(0, 60) } : host };
+    });
+    await saveHosts(saved({ ...now, all }));
+    adopt({ ...now, all });
+  }), [adopt, serial]);
+
+  const disconnect = useCallback((node: string) => {
     abandon();
     return serial(async () => {
-      await forgetPairedHost();
-      adopt(null);
+      const now = knownRef.current;
+      const gone = now.all.find((c) => c.host.node === node);
+      if (!gone) return;
+      const all = now.all.filter((c) => c !== gone);
+      const next = { all, at: now.at === node ? all[0]?.host.node ?? null : now.at };
+      await dropHost(node, saved(next));
+      adopt(next);
+      const left = leave(gone.transport, now.at === node).catch(() => {}).finally(() => { gone.transport.close().catch(() => {}); });
+      // A pairing that follows waits for it: the new computer's key must not come before the old one's end.
+      leaving.current = Promise.all([leaving.current, left]);
     });
   }, [abandon, adopt, serial]);
 
@@ -270,10 +289,11 @@ export function useDeskTransport(locale = 'pl'): DeskTransportState {
     return () => sub.remove();
   }, [askFor, pairFromUrl]);
 
+  const real = current(known)?.transport ?? null;
   // The background service of Android starts in `useBackgroundNotices`; without a computer it ends here.
   useEffect(() => {
     if (Platform.OS === 'android' && native && !starting && !real?.host) native.stopKeepAlive?.().catch(() => {});
   }, [native, real, starting]);
 
-  return { transport: real ?? unpaired, starting, ask, askFor, cancelAsk, notice, epoch, pairFromUrl, disconnect };
+  return { transport: real ?? unpaired, computers: known.all, choose, rename, starting, ask, askFor, cancelAsk, notice, epoch, pairFromUrl, disconnect };
 }

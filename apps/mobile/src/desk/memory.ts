@@ -5,7 +5,7 @@ const OPTIONS: SecureStore.SecureStoreOptions = { keychainAccessible: SecureStor
 const safe = (v: string) => v.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 64) || 'default';
 
 /** What the phone must know about a computer that does not answer: its name and where to send the wake-up packet. */
-export interface LastComputer { name: string; network: PhoneComputer['network']; seen: number; slept: boolean }
+export interface LastComputer { name: string; os?: PhoneComputer['os']; network: PhoneComputer['network']; seen: number; slept: boolean }
 
 export async function loadComputer(node: string): Promise<LastComputer | null> {
   try {

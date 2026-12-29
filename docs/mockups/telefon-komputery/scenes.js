@@ -7,7 +7,7 @@ window.PHONES = {
 };
 const b64 = (o) => { const raw = String.fromCharCode(...new TextEncoder().encode(JSON.stringify(o))); return btoa(raw).replace(/\+/g, "-").replace(/\//g, "_").replace(/=/g, ""); };
 const CODE = (en) => "desk://pair/" + b64({ v: 1, node: "pc", relay: null, token: "demo", name: en ? "Home Windows" : "Windows w domu" });
-const SW = ["~Komputer: ", "~Computer: "], MORE_PC = ["~Więcej: Windows", "~More: Home Windows"], NAME = ["Nazwa w tym telefonie", "Name in this phone"];
+const SW = ["~Komputer: ", "~Computer: "], MORE_PC = ["~Więcej działań: Windows", "~More actions: Home"], NAME = ["Nazwa w tym telefonie", "Name in this phone"];
 const two = { fleet: "two" };
 window.SCENES = [
   { id: "jeden", group: "Na co dzień", name: "Jeden komputer", state: { fleet: "one" }, steps: [], notes: [["Prawie jak dziś", "Bez drugiego komputera nie ma paska wyboru, nazw przy prośbach ani nowych przycisków. Zmienia się jedno: „Połącz inny komputer” nazywa się „Dodaj komputer” i niczego już nie zastępuje."]] },
@@ -21,7 +21,7 @@ window.SCENES = [
   { id: "czat", group: "Rozmowa i zgoda", name: "Drugi woła w trakcie rozmowy", state: two, steps: [["Sesje", "Sessions"], "~Wykres opadów"], notes: [
     ["Rozmowa zostaje", "Pasek mówi, który komputer prosi i o co. Dotknięcie pokazuje prośbę nad rozmową. Krzyżyk chowa pasek, a prośba dalej czeka na Starcie."],
     ["Wiadomość nie pomyli komputera", "Pod tytułem rozmowy zawsze stoi nazwa komputera. Wiadomość jest przypięta do komputera tej rozmowy, także gdy w tym czasie coś przełączysz."]] },
-  { id: "zgoda-drugi", group: "Rozmowa i zgoda", name: "Prośba z drugiego", state: two, steps: [["Sesje", "Sessions"], "~Wykres opadów", ["~Windows w domu prosi", "~Home Windows asks"]], notes: [["Zgoda mówi, gdzie", "Nazwa komputera stoi nad prośbą i jeszcze raz przy poleceniu. Po odpowiedzi wracasz do swojej rozmowy."]] },
+  { id: "zgoda-drugi", group: "Rozmowa i zgoda", name: "Prośba z drugiego", state: two, steps: [["Sesje", "Sessions"], "~Wykres opadów", ["~Windows w domu. Prosi", "~Home Windows. Asks"]], notes: [["Zgoda mówi, gdzie", "Nazwa komputera stoi nad prośbą i jeszcze raz przy poleceniu. Po odpowiedzi wracasz do swojej rozmowy."]] },
   { id: "zgoda", group: "Rozmowa i zgoda", name: "Prośba w rozmowie", state: { ...two, quiet: true }, steps: [["Sesje", "Sessions"], "~Koszyk na telefonie"], notes: [["Także na wybranym komputerze", "Od dwóch komputerów nazwa jest przy każdej prośbie, nie tylko przy tej z drugiego."]] },
 
   { id: "powiadomienia", group: "Powiadomienia", name: "Na zablokowanym telefonie", state: { ...two, locked: true }, steps: [], notes: [
@@ -36,19 +36,22 @@ window.SCENES = [
   { id: "dodaj", group: "Lista komputerów", name: "Dodawanie", state: { fleet: "one" }, steps: [["Więcej", "More"], ["~Zdalnie i telefon", "~Remote and phone"], ["Dodaj komputer", "Add a computer"]], notes: [["Ten sam kod co dziś", "Kod QR z Deska na drugim komputerze. Od drugiego komputera „Dodaj komputer” jest też na dole listy."]] },
   { id: "dodaj-zgoda", group: "Lista komputerów", name: "Pytanie przy dodawaniu", state: { fleet: "one" }, steps: [["Więcej", "More"], ["~Zdalnie i telefon", "~Remote and phone"], ["Dodaj komputer", "Add a computer"], ["Wklej link", "Paste a link"], { type: "CODE", into: ["Link z komputera", "Link from the computer"] }, ["Połącz", "Connect"]], notes: [["Nic nie znika", "Dziś w tym miejscu telefon pyta, czy zastąpić dotychczasowy komputer. Teraz mówi, że tamten zostaje. Prawa wybiera się osobno dla każdego."]] },
   { id: "nazwa", group: "Lista komputerów", name: "Zmiana nazwy", state: two, steps: [SW, MORE_PC, ["~Zmień nazwę", "~Rename"], { type: ["Windows w domu", "Home Windows"], into: NAME }], notes: [["Tylko w telefonie", "Na komputerze nazwa się nie zmienia. Pusta nie przejdzie."]] },
-  { id: "menu", group: "Lista komputerów", name: "Menu komputera", state: { ...two, off: ["demo"], at: "pc" }, steps: [SW, ["~Więcej: Mac", "~More: Office Mac"]], notes: [["Wszystko o jednym komputerze", "„Obudź” jest tylko przy Macu, który nie odpowiada."]] },
+  { id: "menu", group: "Lista komputerów", name: "Menu komputera", state: { ...two, off: ["demo"], at: "pc" }, steps: [SW, ["~Więcej działań: Mac", "~More actions: Office"]], notes: [["Wszystko o jednym komputerze", "„Obudź” jest tylko przy Macu, który nie odpowiada."]] },
   { id: "usun", group: "Lista komputerów", name: "Rozłączenie", state: two, steps: [SW, MORE_PC, ["~Rozłącz", "~Disconnect"]], notes: [["Rozłącza się tylko ten jeden", "Pytanie nazywa komputer, który odchodzi, i ten, który zostaje."]] },
 
   { id: "inny-wybor", group: "Do wyboru", name: "Komputery obok siebie", state: { ...two, chips: true }, steps: [], notes: [["Wersja B paska", "Przełączenie jednym dotknięciem, ale przy trzech i więcej trzeba przewijać, długie nazwy się ucinają i nie widać stanu. Proponuję wersję z listą."]] },
   { id: "inny-wybor-piec", group: "Do wyboru", name: "Obok siebie, pięć", state: { fleet: "five", chips: true }, steps: [], notes: [["Wersja B przy pięciu", "Widać dwa komputery z pięciu."]] },
 ];
+const HOSTS = { one: ["demo"], two: ["demo", "pc"], five: ["demo", "pc", "mini", "linux", "laptop"] };
 /** What one frame needs to know. */
 window.makeScene = (scene, phone, look, letters, lang, more = {}) => {
   const p = PHONES[phone], en = lang === "en", pick = (x) => (Array.isArray(x) ? x[en ? 1 : 0] : x);
   const steps = scene.steps.map((x) => (typeof x === "number" ? x : x.focus ? { focus: pick(x.focus) } : x.into ? { type: x.type === "CODE" ? CODE(en) : pick(x.type), into: pick(x.into) } : pick(x)));
   const seen = new Date(2026, 11, 28, 9, 12).getTime();
   return { id: scene.id, steps, state: scene.state, os: p.os, insets: p.insets, keyboard: p.keyboard, letters, kept: {
-    "desk2.locale": lang, "desk2.theme": look, "desk2.notices": "on", "desk2.iroh.secretKey": "0".repeat(64), "desk2.iroh.pairedHost": JSON.stringify({ node: "demo", relay: null, addrs: [] }),
-    ...Object.fromEntries(["demo", "pc"].map((id) => ["desk2.computer." + id, JSON.stringify({ name: "x", network: id === "pc" ? [] : [{ mac: "bb", ip: "192.0.2.6", broadcast: "192.0.2.255" }], seen, slept: false })])),
+    "desk2.locale": lang, "desk2.theme": look, "desk2.notices": "on", "desk2.iroh.secretKey": "0".repeat(64), "desk2.iroh.pairedHost": JSON.stringify({ node: scene.state.at ?? "demo", relay: null, addrs: [] }),
+    // What the finished app keeps of several computers.
+    "desk2.iroh.hosts": JSON.stringify(HOSTS[scene.state.fleet]), ...Object.fromEntries(HOSTS[scene.state.fleet].map((node) => ["desk2.iroh.host." + node, JSON.stringify({ node, relay: null, addrs: [] })])),
+    ...Object.fromEntries(["demo", "pc", "laptop"].map((id) => ["desk2.computer." + id, JSON.stringify({ name: { demo: en ? "Office Mac" : "Mac w biurze", pc: en ? "Home Windows" : "Windows w domu", laptop: en ? "Living room laptop" : "Laptop w salonie" }[id], os: id === "demo" ? "macos" : "windows", network: id === "pc" ? [] : [{ mac: "bb", ip: "192.0.2.6", broadcast: "192.0.2.255" }], seen, slept: false })])),
   }, ...more };
 };

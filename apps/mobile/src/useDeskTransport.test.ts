@@ -5,10 +5,8 @@ vi.mock('react', async () => (await import('./testing/hookRuntime')).reactMock);
 
 const env = vi.hoisted(() => ({
   receive: null as null | ((e: { url: string }) => void),
-  confirm: [] as boolean[],
-  alerts: 0,
   native: null as any,
-  saved: null as any,
+  store: new Map<string, string>(),
 }));
 vi.mock('react-native', () => ({
   Platform: { OS: 'ios' },
@@ -20,25 +18,19 @@ vi.mock('react-native', () => ({
       return { remove: () => {} };
     },
   },
-  Alert: {
-    alert: (_t: string, _m: string, buttons: Array<{ onPress?: () => void }>) => {
-      env.alerts++;
-      const yes = env.confirm.shift() ?? false;
-      buttons[yes ? 1 : 0].onPress?.();
-    },
-  },
 }));
 vi.mock('../modules/desk-iroh/src', () => ({ loadDeskIroh: () => env.native, NATIVE_UNAVAILABLE_MESSAGE: 'native unavailable' }));
 const server = vi.hoisted(() => ({ stopped: 0 }));
 vi.mock('./pushServer', () => ({ stopSending: async () => { server.stopped += 1; return true; } }));
-vi.mock('./pairingStore', () => ({
-  loadPairedHost: async () => env.saved,
-  getOrCreateSecretKey: async () => 'key',
-  savePairedHost: async (host: unknown) => { env.saved = host; },
-  forgetPairedHost: async () => { env.saved = null; },
+vi.mock('expo-secure-store', () => ({
+  WHEN_UNLOCKED_THIS_DEVICE_ONLY: 'x',
+  getItemAsync: async (key: string) => env.store.get(key) ?? null,
+  setItemAsync: async (key: string, value: string) => { env.store.set(key, value); },
+  deleteItemAsync: async (key: string) => { env.store.delete(key); },
 }));
 
 import { ALL_RIGHTS } from './desk/logic';
+import { loadHosts } from './pairingStore';
 import { PAIR_MS, useDeskTransport } from './useDeskTransport';
 
 const code = (node: string, token = 't', more = {}) =>
@@ -61,6 +53,7 @@ function nativeFake(reply: (raw: any) => any) {
       return JSON.stringify(reply(r));
     },
     close: async (h: number) => void open.delete(h),
+    generateSecretKey: () => 'a'.repeat(64),
   };
 }
 const paired = () => nativeFake((r) => (r.type === 'connect' ? { type: 'paired' } : { type: 'sessions', sessions: [] }));
@@ -70,10 +63,12 @@ const pair = async (url: string) => {
   return done;
 };
 
+/** The computers of this phone and the one on its screen, as they are kept. */
+const kept = async () => { const { hosts, at } = await loadHosts(); return { nodes: hosts.map((h) => h.node), at }; };
+
 beforeEach(() => {
-  env.confirm = [];
-  env.alerts = 0;
-  env.saved = null;
+  server.stopped = 0;
+  env.store.clear();
   rt = createRuntime();
 });
 afterEach(() => { rt.unmount(); vi.useRealTimers(); });
@@ -102,7 +97,7 @@ describe('useDeskTransport', () => {
     expect(env.native.open.size).toBe(0);
   });
 
-  it('connects with the rights, then another desktop needs a yes, and a no keeps the first', async () => {
+  it('connects with the rights, and a second computer joins the first instead of taking its place', async () => {
     env.native = paired();
     hook();
     await flush();
@@ -111,46 +106,66 @@ describe('useDeskTransport', () => {
     expect(env.native.asked).toEqual([{ type: 'connect', token: 't', name: 'iPhone', rights: ALL_RIGHTS }]);
     const first = hook();
     expect(first).toMatchObject({ epoch: 1, ask: null });
-    expect(env.alerts).toBe(0); // nothing to replace yet
 
-    env.confirm = [false];
-    await pair(code('nodeB'));
-    const kept = hook();
-    expect(env.alerts).toBe(1);
-    expect(kept.transport).toBe(first.transport);
-    expect(kept.epoch).toBe(1);
-    expect(env.native.open.size).toBe(1); // the refused dial did not leak
+    expect(await pair(code('nodeB'))).toBe(true);
+    const both = hook();
+    expect(both.epoch).toBe(2); // the shell is keyed by it: nothing of one computer is shown at the other
+    expect(both.transport.host?.node).toBe('nodeB');
+    expect(both.computers.map((c) => c.host.node)).toEqual(['nodeA', 'nodeB']);
+    expect(env.native.open.size).toBe(2);
 
-    env.confirm = [true];
-    await pair(code('nodeB'));
-    const replaced = hook();
-    expect(replaced.transport).not.toBe(first.transport);
-    expect(replaced.epoch).toBe(2); // the shell is keyed by it: all peer state restarts
-    expect(env.native.open.size).toBe(1); // the old desktop's client was closed
+    await hook().choose('nodeA');
+    expect(hook().transport).toBe(first.transport); // the connection stayed, so an answer on its way arrives
+    expect(await kept()).toEqual({ nodes: ['nodeA', 'nodeB'], at: 'nodeA' });
+    expect(env.native.asked.some((r: any) => r.type === 'pushToken')).toBe(false);
   });
 
-  it('pairing again with the same desktop does not ask', async () => {
+  it('pairing again with the same computer keeps its place and its name, and frees the old connection', async () => {
     env.native = paired();
     hook();
     await flush();
     await pair(code('nodeA'));
+    await pair(code('nodeB'));
+    await hook().rename('nodeA', '  Studio ');
     await pair(code('nodeA', 'again'));
-    expect(env.alerts).toBe(0);
-    expect(hook().epoch).toBe(2);
+    expect(hook().computers.map((c) => [c.host.node, c.host.label])).toEqual([['nodeA', 'Studio'], ['nodeB', undefined]]);
+    expect(env.native.open.size).toBe(2);
   });
 
-  it('forgets the desktop after disconnecting', async () => {
+  it('leaves one computer and nothing of the others', async () => {
     env.native = paired();
     hook();
     await flush();
     await pair(code('nodeA'));
-    expect(env.saved.node).toBe('nodeA');
-    await hook().disconnect();
+    await pair(code('nodeB'));
+    const { transport, epoch } = hook();
+    await hook().disconnect('nodeA'); // not the one on the screen
+    await flush();
+    expect(hook()).toMatchObject({ epoch, transport });
+    expect(await kept()).toEqual({ nodes: ['nodeB'], at: 'nodeB' });
+    expect([...env.store.keys()].filter((k) => k.includes('nodeA'))).toEqual([]);
+    expect(server.stopped).toBe(0); // the key of the one on the screen still counts
+    await hook().disconnect('nodeB');
     await flush();
     expect(env.native.asked.at(-1)).toMatchObject({ type: 'pushToken', token: null }); // no more notifications from it
-    expect(env.saved).toBeNull();
+    expect(server.stopped).toBe(1);
     expect(hook().transport.host).toBeNull();
+    expect(await kept()).toEqual({ nodes: [], at: null });
     expect(env.native.open.size).toBe(0);
+  });
+
+  it('takes over the computer of an older version, also one that was paired after going back to it', async () => {
+    const old = (node: string) => JSON.stringify({ node, relay: 'https://r.example', addrs: ['192.0.2.5:9'] });
+    env.store.set('desk2.iroh.pairedHost', old('nodeA'));
+    env.native = paired();
+    hook();
+    await flush();
+    expect(hook().transport.host).toEqual({ node: 'nodeA', relay: 'https://r.example', addrs: ['192.0.2.5:9'] });
+    await pair(code('nodeB'));
+    // The older version reads one entry only: it finds the computer that was on the screen.
+    expect(JSON.parse(env.store.get('desk2.iroh.pairedHost')!).node).toBe('nodeB');
+    env.store.set('desk2.iroh.pairedHost', old('nodeC'));
+    expect(await kept()).toEqual({ nodes: ['nodeA', 'nodeB', 'nodeC'], at: 'nodeC' });
   });
 
   it('a pairing right after leaving a computer waits until that computer has been told', async () => {
@@ -168,7 +183,7 @@ describe('useDeskTransport', () => {
     hook();
     await flush();
     await pair(code('nodeA'));
-    await hook().disconnect();
+    await hook().disconnect('nodeA');
     const next = hook().pairFromUrl(code('nodeB'), ALL_RIGHTS);
     await flush();
     expect(order).toEqual(['connect', 'pushToken']);
@@ -198,6 +213,7 @@ describe('useDeskTransport', () => {
         return JSON.stringify(type === 'connect' ? { type: 'paired' } : { type: 'sessions', sessions: [] });
       },
       close: async (h: number) => { closed.push(nodes.get(h)!); },
+      generateSecretKey: () => 'a'.repeat(64),
     };
     return { late, closed, paired };
   }
@@ -212,11 +228,11 @@ describe('useDeskTransport', () => {
     const old = hook().transport;
     silent.add('nodeA');
     const asked = old.listSessions().then(() => 'taken', () => 'dropped');
-    env.confirm = [true];
     expect(await pair(code('nodeB'))).toBe(true);
     const now = hook();
     expect(now).toMatchObject({ epoch: 2, ask: null });
-    // An iPhone first tells the old one that it wants no more notifications, for 3 s at most.
+    await hook().disconnect('nodeA');
+    // An iPhone first tells it that it wants no more notifications, for 3 s at most.
     await vi.advanceTimersByTimeAsync(3000);
     late.forEach((done) => done());
     expect(await asked).toBe('dropped');
@@ -224,15 +240,8 @@ describe('useDeskTransport', () => {
     expect(closed).toEqual(expect.arrayContaining(['nodeA']));
     expect(closed).not.toContain('nodeB');
     expect(hook()).toMatchObject({ epoch: 2, transport: now.transport });
-    expect(env.saved.node).toBe('nodeB');
+    expect(await kept()).toEqual({ nodes: ['nodeB'], at: 'nodeB' });
     expect(await hook().transport.listSessions()).toEqual([]);
-
-    // And back to the first one once it answers again.
-    silent.clear();
-    env.confirm = [true];
-    expect(await pair(code('nodeA', 'again'))).toBe(true);
-    expect(hook().transport.host?.node).toBe('nodeA');
-    expect(env.saved.node).toBe('nodeA');
   });
 
   it('of several quick changes the last one counts', async () => {
@@ -240,7 +249,6 @@ describe('useDeskTransport', () => {
     hook();
     await flush();
     await pair(code('nodeA'));
-    env.confirm = [true, true, true];
     const b = hook().pairFromUrl(code('nodeB'), ALL_RIGHTS);
     await flush();
     const c = hook().pairFromUrl(code('nodeC'), ALL_RIGHTS);
@@ -253,7 +261,7 @@ describe('useDeskTransport', () => {
     expect(paired).not.toContain('nodeB'); // its dialing ended too late to ask anything
     expect(hook()).toMatchObject({ epoch: 2, notice: null });
     expect(hook().transport.host?.node).toBe('nodeD');
-    expect(env.saved.node).toBe('nodeD');
+    expect(await kept()).toEqual({ nodes: ['nodeA', 'nodeD'], at: 'nodeD' });
   });
 
   it('going back, or opening another code, ends the pairing under way', async () => {
@@ -274,7 +282,7 @@ describe('useDeskTransport', () => {
     late.forEach((done) => done());
     await flush();
     expect(hook()).toMatchObject({ epoch: 0, notice: null, ask: { url: code('nodeC') } });
-    expect(env.saved).toBeNull();
+    expect(await kept()).toEqual({ nodes: [], at: null });
   });
 
   it('a silent new computer is given up after 20 s with a message, and another one can be chosen', async () => {
@@ -283,7 +291,6 @@ describe('useDeskTransport', () => {
     hook();
     await flush();
     await pair(code('nodeA'));
-    env.confirm = [true, true];
     hook().askFor(code('nodeB'));
     let done: boolean | null = null;
     void hook().pairFromUrl(code('nodeB'), ALL_RIGHTS).then((v) => { done = v; });
@@ -293,7 +300,7 @@ describe('useDeskTransport', () => {
     await flush();
     expect(done).toBe(false);
     expect(hook()).toMatchObject({ epoch: 1, notice: { text: expect.stringContaining('Nie można połączyć się z komputerem') }, ask: { url: code('nodeB') } });
-    expect(env.saved.node).toBe('nodeA');
+    expect(await kept()).toEqual({ nodes: ['nodeA'], at: 'nodeA' });
     expect(await pair(code('nodeC'))).toBe(true);
     expect(hook().transport.host?.node).toBe('nodeC');
   });
@@ -304,7 +311,7 @@ describe('useDeskTransport', () => {
     expect(hook().transport.host).toBeNull();
     rt.unmount();
     rt = createRuntime();
-    env.saved = { node: 'saved', relay: null, addrs: [] };
+    env.store.set('desk2.iroh.pairedHost', JSON.stringify({ node: 'saved', relay: null, addrs: [] }));
     env.native = nativeFake(() => { throw new Error('connect failed'); });
     expect(hook().starting).toBe(true);
     await flush();

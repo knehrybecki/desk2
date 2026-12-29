@@ -1,4 +1,4 @@
-// PLAIN=1: the app of today, to compare one computer with it.
+// The app itself, as it is built now. INSERT=1: the drawing that the owner accepted (only on the code of ce7e5aaa).
 // node build.mjs <work folder with tools/node_modules/react-native-web> : the app with the new parts, then one HTML page.
 import fs from "node:fs";
 import path from "node:path";
@@ -32,7 +32,7 @@ const lead = { name: "lead", setup(b) {
   });
 } };
 await build({
-  entryPoints: [path.join(here, "start.tsx")], outfile: path.join(work, "app.js"), bundle: true, minify: true, format: "iife", target: "safari16", jsx: "automatic", plugins: process.env.PLAIN ? [lead] : [lead, insert], nodePaths: [path.join(mobile, "node_modules"), path.join(tools, "node_modules")],
+  entryPoints: [path.join(here, "start.tsx")], outfile: path.join(work, "app.js"), bundle: true, minify: true, format: "iife", target: "safari16", jsx: "automatic", plugins: process.env.INSERT ? [lead, insert] : [lead], nodePaths: [path.join(mobile, "node_modules"), path.join(tools, "node_modules")],
   mainFields: ["browser", "module", "main"], conditions: ["browser", "import"], resolveExtensions: [".web.tsx", ".web.ts", ".web.js", ".tsx", ".ts", ".jsx", ".js", ".json"],
   loader: { ".png": "dataurl", ".jpg": "dataurl", ".js": "jsx" }, define: { "process.env.NODE_ENV": '"production"', __DEV__: "false", "process.env": "{}", "process.env.EXPO_OS": '"web"', global: "globalThis" }, logLevel: "error", legalComments: "none", tsconfigRaw: "{}",
 });

@@ -25,7 +25,12 @@ import { Bell, InboxScreen, NoticeSwitches, type Say } from './src/desk/Inbox';
 import { afterAct, bellOf, muteActs, newsIn, newsOf, noConversation, partsOf } from './src/desk/inboxLogic';
 import { inboxWords } from './src/desk/inboxWords';
 import { BotsScreen, Tabs, UsageScreen, type Tab } from './src/desk/ListScreens';
-import { ALL_RIGHTS, NEW_TALK, agentName, ago, allFiles, finished, folderName, greeting, inSession, isShell, kindOf, modelName, places, sessionRows, sessionTitle, talkRows, terminalModels, waits, type Place, type Wait } from './src/desk/logic';
+import { ALL_RIGHTS, NEW_TALK, agentName, ago, allFiles, finished, folderName, greeting, inSession, isShell, kindOf, modelName, places, sessionRows, sessionTitle, talkRows, terminalModels, type Place, type Wait } from './src/desk/logic';
+import { AskStrip, ComputersSheet, NoneOn, OtherAskSheet, seenAt, Switcher, type PcView } from './src/desk/Computers';
+import { forgetKept, useKept } from './src/desk/kept';
+import { useOthers, waitingOf } from './src/desk/useOthers';
+import { forgetBotReplies } from './src/botReplyStore';
+import { forgetNtfy } from './src/ntfyStore';
 import { loadComputer, saveComputer, forgetComputer, type LastComputer } from './src/desk/memory';
 import { MockupRow, MockupScreen, MockupsScreen } from './src/desk/Mockups';
 import type { ReadPart } from './src/desk/mockupPage';
@@ -42,7 +47,7 @@ import { AccountSheet, AskSheet, BotSheet,ClipboardSheet, ConfirmSheet, ListShee
 import { useSettled } from './src/desk/settled';
 import { AccessScreen, HelloScreen } from './src/desk/StartScreens';
 import { SwarmsScreen } from './src/desk/SwarmList';
-import { besideSwarms, swarmTr, swarmWaits, swarmWords, withSwarms } from './src/desk/swarmLogic';
+import { besideSwarms, swarmTr, withSwarms } from './src/desk/swarmLogic';
 import { SwarmPlanScreen } from './src/desk/SwarmPlanScreen';
 import { SwarmMissing, SwarmScreen } from './src/desk/SwarmScreen';
 import { TalksScreen } from './src/desk/Talks';
@@ -95,7 +100,11 @@ type Sheet =
   | { k: 'confirm'; title: string; text: string; yes: string; bad: boolean; run: () => void }
   | { k: 'report'; id: string; answer: Answer; send: (text: string) => Promise<void> }
   | { k: 'menu' | 'rename' | 'move' | 'routines' | 'memory' | 'account'; slug: string }
-  | { k: 'model' | 'permission' | 'clipboard' | 'options' | 'when' | 'unlock' | 'theme' | 'evening' };
+  | { k: 'model' | 'permission' | 'clipboard' | 'options' | 'when' | 'unlock' | 'theme' | 'evening' | 'computers' }
+  | { k: 'pc' | 'pcName' | 'pcLeave'; node: string }
+  | { k: 'otherAsk'; wait: Wait };
+/** What was chosen on one computer and is done once it is on the screen. */
+export interface Wish { node: string; open: { session: string; agent?: string } | 'access' | 'start' }
 interface Attached { id: string; name: string; path: string | null; image?: string }
 interface Written { text: string; seen: number; at: number }
 
@@ -105,6 +114,7 @@ const WHOLE: Screen['k'][] = ['session', 'remote', 'call', 'mockup', 'pair', 'sw
 const OF_SESSION: Screen['k'][] = ['session', 'changes', 'call'];
 
 const NONE: never[] = [];
+const NO_COMPUTERS: DeskTransportState['computers'] = [];
 /** Until the computer says what it can do with a swarm. */
 const NOT_READY: SwarmReady = { stopOne: false, merge: false, fix: false, diff: false, options: false };
 const NO_INBOX: PhoneInbox = { locked: false, rows: [], dots: [], muted: [], off: [] };
@@ -117,13 +127,16 @@ const hexId = () => Array.from({ length: 32 }, () => Math.floor(Math.random() * 
 const has = (turns: PhoneTurn[], text: string) => turns.filter((t) => t.user.includes(text)).length;
 const unreachable = (e: unknown) => e instanceof DeskRemoteError && (e.code === 'unreachable' || e.code === 'timeout');
 
-export interface ShellProps extends Omit<DeskTransportState, 'epoch' | 'transport' | 'pairFromUrl'> {
+type ManyComputers = { [K in 'computers' | 'choose' | 'rename']: DeskTransportState[K] };
+export interface ShellProps extends Omit<DeskTransportState, 'epoch' | 'transport' | 'pairFromUrl' | 'computers' | 'choose' | 'rename'>, Partial<ManyComputers> {
+  /** Outlives the shell, which starts anew with each computer. */
+  wish?: { current: Wish | null };
   transport: IrohTransport;
   onPair: DeskTransportState['pairFromUrl'];
   onDemo?: () => void;
 }
 
-export function DeskMobileShell({ transport, starting, ask: link, askFor, cancelAsk, onPair, onDemo, disconnect, notice: deskNotice }: ShellProps) {
+export function DeskMobileShell({ transport, starting, ask: link, askFor, cancelAsk, onPair, onDemo, disconnect, computers = NO_COMPUTERS, choose, rename, wish, notice: deskNotice }: ShellProps) {
   const { t, locale, setLocale } = useI18n();
   const { look, setLook } = useTheme();
   const w = words(locale);
@@ -198,10 +211,11 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   const [chats, setChats] = useState<Record<string, Chat>>({});
   const [chatErrors, setChatErrors] = useState<Record<string, string>>({});
   const [written, setWritten] = useState<Record<string, Written[]>>({});
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const [attached, setAttached] = useState<Record<string, Attached[]>>({});
+  const [drafts, setDrafts] = useKept<Record<string, string>>(node, 'drafts', {});
+  /** A file that was still on its way when the computer was left never arrived. */
+  const [attached, setAttached] = useKept<Record<string, Attached[]>>(node, 'files', {}, (all) => Object.fromEntries(Object.entries(all).map(([id, files]) => [id, files.filter((f) => f.path)])));
   /** A piece of an answer that goes with the next message. */
-  const [quotes, setQuotes] = useState<Record<string, string>>({});
+  const [quotes, setQuotes] = useKept<Record<string, string>>(node, 'quotes', {});
   /** When a working agent gets the next message; missing: as the computer does by itself. */
   const [moments, setMoments] = useState<Record<string, PhoneQueueMode>>({});
   const [traces, setTraces] = useState<Record<string, Trace[]>>({});
@@ -374,9 +388,9 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
       setWaking(0);
       setWakeFailed(false);
       const before = lastRef.current;
-      const seen = { name: next.name, network: next.network, seen: Date.now(), slept: false };
+      const seen = { name: next.name, os: next.os, network: next.network, seen: Date.now(), slept: false };
       setLast(seen);
-      if (node && (!before || before.slept || seen.seen - before.seen > 60_000 || before.name !== seen.name || JSON.stringify(before.network) !== JSON.stringify(seen.network))) {
+      if (node && (!before || before.slept || seen.seen - before.seen > 60_000 || before.name !== seen.name || before.os !== seen.os || JSON.stringify(before.network) !== JSON.stringify(seen.network))) {
         await saveComputer(node, seen);
       }
     } catch (e) {
@@ -1017,7 +1031,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
 
   // ---------------------------------------------------------------- view ----
 
-  const name = computer?.name ?? last?.name ?? 'Desk';
+  const name = computers.find((c) => c.host.node === node)?.host.label ?? computer?.name ?? last?.name ?? 'Desk';
   const on = online === true;
   /** Instead of "Loading", which would never end. */
   const silent = online === false ? w.noConnection : null;
@@ -1029,15 +1043,54 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   const openSlugs = useMemo(() => new Set((sessions ?? NONE).map((x) => x.slug)), [sessions]);
   const talked = useMemo(() => talkRows(talks ?? NONE, w), [talks, w]);
   const seconds = Math.floor(now / 1000);
+  const many = computers.length > 1;
+  const others = useOthers(computers, node, active && !['remote', 'call', 'pair'].includes(at), w, locale);
+  const nameOf = (c: DeskTransportState['computers'][number]) => (c.host.node === node ? name : c.host.label ?? others.news[c.host.node]?.last?.name ?? w.computer);
   // Not before the sessions are known: a question of one of them would jump from place to place.
   const waiting = useMemo<Wait[]>(() => {
     if (!sessions) return NONE;
-    const told = [
-      ...waits(rows, approvals.requests, (r) => !!approvalBlock(r, seconds), w),
-      ...talked.filter((r) => r.talk.state === 'waiting').map((r): Wait => ({ id: r.talk.id, slug: r.talk.id, kind: 'question', title: r.title, text: r.talk.said, code: '', whole: false })),
-    ];
-    return [...told, ...swarmWaits(runs, told, swarmWords(locale, w, usage ?? NONE), seconds * 1000)];
+    return waitingOf(rows, approvals.requests, talked, runs, usage ?? NONE, seconds, w, locale);
   }, [approvals.requests, locale, rows, runs, seconds, sessions, talked, usage, w]);
+  const elsewhere = computers.filter((c) => c.host.node !== node);
+  const otherWaits: Wait[] = elsewhere.flatMap((c) => (others.news[c.host.node]?.waits ?? NONE).map((x) => ({ ...x, from: { node: c.host.node, name: nameOf(c), os: others.news[c.host.node]?.last?.os } })));
+  /** One list for all computers: the one on the screen first, then the others in the order in which they were added. */
+  const allWaits: Wait[] = !many || !node ? (on ? waiting : NONE) : [...(on ? waiting : NONE).map((x) => ({ ...x, from: { node, name, os: computer?.os ?? last?.os } })), ...otherWaits];
+  const isOther = (x: Wait) => !!x.from && x.from.node !== node;
+  const waitKey = (x: Wait) => [x.from?.node, x.id, x.request].join('\n');
+  /** Put away over a conversation; on the first screen they go on waiting. */
+  const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set<string>());
+  const pcs: PcView[] = computers.map((c) => {
+    const news = others.news[c.host.node];
+    const here = c.host.node === node;
+    const known = here ? last : news?.last;
+    return {
+      node: c.host.node, name: nameOf(c), os: here ? computer?.os ?? last?.os : news?.last?.os, online: here ? online : news?.online ?? null, seen: known?.seen ? seenAt(known.seen, now, w, locale) : undefined,
+      working: here ? rows.filter((r) => r.group === 'working').length : news?.working ?? 0, waiting: here ? waiting.length : news?.waits.length ?? 0,
+    };
+  });
+  const noneOn = many && pcs.every((pc) => pc.online === false);
+  const goTo = (to: string, what: Wish['open']) => { setSheet(null); if (wish) wish.current = { node: to, open: what }; void choose?.(to); };
+  useEffect(() => {
+    const want = wish?.current;
+    if (!want || want.node !== node) return;
+    wish.current = null;
+    if (want.open === 'access') open({ k: 'access' });
+    else if (want.open !== 'start') openSession(want.open.session, want.open.agent);
+  }, [node, open, openSession, wish]);
+  const answerOther = (x: Wait, allow: boolean) => {
+    setSheet((s) => (s?.k === 'otherAsk' ? null : s));
+    void others.answer(x, allow).then((sent) => { if (sent) notify(allow ? w.allowed : w.rejected); })
+      // Answered there in the meantime: nothing was done.
+      .catch((e) => notify(e instanceof DeskRemoteError && (e.code === 'stale' || e.message === 'stale') ? t.approvalStale : `${x.from?.name}: ${explain(e)}`));
+  };
+  const openOther = (x: Wait) => { if (x.from) goTo(x.from.node, x.slug ? { session: x.slug, agent: x.agent } : 'start'); };
+  const otherAsk = sheet?.k === 'otherAsk' ? otherWaits.find((x) => waitKey(x) === waitKey(sheet.wait)) ?? null : null;
+  useEffect(() => { if (sheet?.k === 'otherAsk' && !otherAsk) setSheet(null); }, [otherAsk, sheet]);
+  const leavePc = (gone: string) => { void attempt(async () => {
+    await disconnect(gone);
+    forgetKept(gone);
+    await Promise.all([forgetComputer(gone), forgetBotReplies(gone), forgetNtfy(gone)]);
+  }); };
   const toReview = (mockups ?? NONE).filter((m: PhoneMockup) => !m.verdict).length;
   const asked = sheet?.k === 'ask' ? approvals.requests.find((r) => r.id === sheet.id) ?? null : null;
   // Answered on the computer or lapsed: nothing is left to decide.
@@ -1088,27 +1141,34 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   const agentOf = (id: string) => sessions?.find((s) => s.slug === id)?.agent;
   const canWake = !!last?.network.length;
   const wakeText = waking ? w.wakingText : wakeFailed ? w.wakeFailed : null;
-  const banner = online === false ? <Offline w={w} name={name} note={wakeText ?? (last?.seen ? w.seen(when(last.seen)) : w.silentText)} waking={waking > 0} canWake={canWake} onWake={wake} /> : null;
+  const switcher = many ? <Switcher w={w} now={pcs.find((pc) => pc.node === node) ?? pcs[0]} others={pcs.filter((pc) => pc.node !== node)} onPress={() => { setTree(false); setSheet({ k: 'computers' }); }} /> : undefined;
+  const offline = online === false ? <Offline w={w} name={name} note={wakeText ?? (last?.seen ? w.seen(when(last.seen)) : w.silentText)} waking={waking > 0} canWake={canWake} onWake={wake} /> : null;
+  const trouble = noneOn ? <NoneOn w={w} /> : offline && many ? <View style={{ marginHorizontal: 4 }}>{offline}</View> : offline;
+  const banner = many && !top ? <>{switcher}{trouble}</> : trouble;
+  const caller = whole ? otherWaits.find((x) => !hidden.has(waitKey(x))) : undefined;
+  const strip = caller && <AskStrip w={w} wait={caller} onOpen={() => setSheet({ k: 'otherAsk', wait: caller })} onHide={() => setHidden((all) => new Set([...all, ...otherWaits.map(waitKey)]))} />;
   const flat = online === false ? <Offline flat w={w} name={name} note={wakeText ?? (canWake ? w.wakeToWrite : w.silentText)} waking={waking > 0} canWake={canWake} onWake={wake} /> : null;
 
   const askOf = (r: RemotePermissionRequest): Ask => {
     const block = approvalBlock(r, seconds);
     const reason = block && (block === 'truncated' ? t.approvalTruncated : block === 'stale' ? t.approvalStale : t.approvalDetailsMissing);
-    return { id: r.id, title: r.agent ? w.wants(agentName(r.agent, w)) : undefined, view: describePermission(r), block, reason };
+    return { computer: many ? name : undefined, id: r.id, title: r.agent ? w.wants(agentName(r.agent, w)) : undefined, view: describePermission(r), block, reason };
   };
   const placeOf = (x: PhoneSession) => [x.project?.name ?? folderName(x.path), x.branch && w.conv.branch(x.branch)].filter(Boolean).join(', ');
   const card: Ask | null = pending ? {
-    id: pending.id, who: bot?.name, title: pending.title, view: { full: pending.text }, questions: pending.questions, block: pending.cut ? 'truncated' : null, reason: pending.cut ? w.askCut : null, always: pending.always,
+    computer: many ? name : undefined, id: pending.id, who: bot?.name, title: pending.title, view: { full: pending.text }, questions: pending.questions, block: pending.cut ? 'truncated' : null, reason: pending.cut ? w.askCut : null, always: pending.always,
     where: current ? placeOf(current) : undefined,
   } : request && { ...askOf(request), where: current ? placeOf(current) : undefined };
 
   const onWait = (wait: Wait) => {
+    if (isOther(wait)) { openOther(wait); return; }
     const run = runs.find((r) => wait.id === `swarm:${r.id}`);
     if (run) { openSwarm(run); return; }
     if (wait.slug) openSession(wait.slug, agentOf(wait.slug));
     else setSheet({ k: 'ask', id: wait.id });
   };
   const onWaitAnswer = (wait: Wait, allow: boolean) => {
+    if (isOther(wait)) { answerOther(wait, allow); return; }
     if (wait.window && wait.slug && wait.request) { void decide(wait.slug, wait.request, allow); return; }
     const r = approvals.requests.find((x) => x.id === wait.request);
     if (r) void approvals.answer(r, allow);
@@ -1131,7 +1191,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   const shared: TreeProps = {
     w, locale, now, news: marks, places: treePlaces, computer: name, online: on, message: sessions === null ? homeError ?? silent ?? w.loading : treePlaces.length ? null : homeError,
     swarms: { runs, usage: usage ?? NONE, sessions: openSlugs, onOpen: openSwarm },
-    waits: waiting, onWait: (wait) => { setTree(false); onWait(wait); },
+    waits: allWaits, switcher, onWait: (wait) => { setTree(false); onWait(wait); },
     onComputer: () => open({ k: 'computer' }), onOpen: (id) => openSession(id, agentOf(id)), onNew: (project) => { setTree(false); setSheet({ k: 'new', place: project }); }, onProject: (place) => { setTree(false); setSheet({ k: 'project', place }); },
     frontByProject: frontStatesByProject,
     onOpenFront: (place) => { setTree(false); open({ k: 'front', path: place.path, name: place.name }); },
@@ -1217,7 +1277,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     if (at1.terminal) {
       return (
         <TerminalScreen
-          {...both} key={at1.slug} title={title} note={note} state={badge} agent={agent} manager={!!current?.manager} text={lines[at1.slug] ?? ''} error={lineError} loading={lines[at1.slug] === undefined} offline={flat}
+          {...both} key={at1.slug} title={title} note={many ? `${name} · ${note}` : note} strip={strip} state={badge} agent={agent} manager={!!current?.manager} text={lines[at1.slug] ?? ''} error={lineError} loading={lines[at1.slug] === undefined} offline={flat}
           onChat={isShell(agent) ? undefined : () => setStack((s) => [...s.slice(0, -1), { ...at1, terminal: false }])}
           onKey={(key) => { void attempt(() => act({ kind: 'key', slug: at1.slug, key })).then(askLines); }}
           onRun={async (text) => { const ok = await attempt(() => transport.sendText(at1.slug, text)); askLines(); return ok; }}
@@ -1243,7 +1303,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
             onRun={() => { void runBot(bot); }} onDiscuss={(what) => { void attempt(() => say(at1.slug, what, [], true)).then(askChat); }} onCopy={copy} />,
         } : undefined}
         // Answers are remembered with their colours: another look draws them anew.
-        {...both} key={`${at1.slug}:${look}`} locale={locale} now={now} terminalHint={on && state === 'waiting' && !card && plain && !chat?.window} onTerminal={() => setStack((s) => [...s.slice(0, -1), { ...at1, terminal: true }])}
+        {...both} computer={many ? name : undefined} strip={strip} key={`${at1.slug}:${look}`} locale={locale} now={now} terminalHint={on && state === 'waiting' && !card && plain && !chat?.window} onTerminal={() => setStack((s) => [...s.slice(0, -1), { ...at1, terminal: true }])}
         load={loads(at1.slug, !!chat?.can?.includes('picture') && myRights?.files !== false, plain)}
         onAnother={(name) => setDraft(at1.slug, (old) => [old.trimEnd(), w.conv.askAnother(name)].filter(Boolean).join('\n'))}
         onStarter={(text) => setDraft(at1.slug, () => text)} onCopy={copy} onQuote={(text) => setQuote(at1.slug, quoteOf(text))}
@@ -1396,7 +1456,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
         <RemoteAccessScreen
           w={w} computer={name} rights={myRights} busy={busy || !on} banner={banner} onBack={back} onPair={() => open({ k: 'pair' })}
           onChange={(next) => { setBusy(true); void attempt(() => transport.keepRights(next)).then(askComputer).finally(() => setBusy(false)); }}
-          onDisconnect={() => confirm(w.disconnectAsk, w.disconnectText, w.disconnect, () => { if (node) void forgetComputer(node); void attempt(disconnect); })}
+          onDisconnect={() => { if (!node) return; if (many) setSheet({ k: 'pcLeave', node }); else confirm(w.disconnectAsk, w.disconnectText, w.disconnect, () => leavePc(node)); }}
         />
       );
       case 'settings': return (
@@ -1476,17 +1536,17 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
       case 'mockups': return <MockupsScreen w={w} locale={locale} now={now} mockups={mockups} message={mockupError ?? silent} banner={banner} read={readMockup} onOpen={(id) => open({ k: 'mockup', id })} />;
       case 'more': return (
         <MoreScreen
-          w={w} computer={name} state={on && computer ? computerState(computer, w) : online === false ? w.silentState : w.loading} bots={bots?.bots.length ?? 0} swarms={{ name: swarmTr(locale)('Roje'), count: runs.length + (swarms?.plans.length ?? 0) }} unread={unread} look={look} awake={on && computer ? computer.awake : null} onAwake={keepAwake} onOpen={go}
+          banner={switcher} w={w} computer={name} state={on && computer ? computerState(computer, w) : online === false ? w.silentState : w.loading} bots={bots?.bots.length ?? 0} swarms={{ name: swarmTr(locale)('Roje'), count: runs.length + (swarms?.plans.length ?? 0) }} unread={unread} look={look} awake={on && computer ? computer.awake : null} onAwake={keepAwake} onOpen={go}
         />
       );
       default: return (
         <HomeScreen
           stopped={noticesStopped && !approvals.blocked ? <StoppedCard w={w} onResume={resumeNotices} onLeave={leaveNoticesOff} /> : undefined}
           bell={noInbox ? undefined : <Bell i={i} inbox={inbox ?? NO_INBOX} onPress={() => go('notifications')} />}
-          listed={on && !waiting.length ? asking : 0} onList={() => go('notifications')}
+          listed={on && !allWaits.length ? asking : 0} onList={() => go('notifications')}
           w={w} locale={locale} now={now} evening={atEvening} silent={!!night} greeting={night ? w.evening.until(night.hour) : greeting(new Date(now), overview?.owner ?? '', w)} online={on} loading={sessions === null} message={homeError ?? silent} banner={banner}
-          note={online === false ? (last?.seen ? w.lastKnown(when(last.seen)) : '') : !sessions ? '' : night ? w.evening.silent(working) : w.nowRuns(working, asking)}
-          waits={on ? waiting : NONE} busy={approvals.answering || deciding} onAllow={(x) => onWaitAnswer(x, true)} onReject={(x) => onWaitAnswer(x, false)} onWait={onWait} places={placed} talks={talked} usage={usage ?? NONE} usageLost={usageError} toReview={toReview}
+          note={online === false ? (last?.seen ? w.lastKnown(when(last.seen)) : '') : !sessions ? '' : night ? w.evening.silent(working) : w.nowRuns(working + pcs.reduce((n, pc) => n + (pc.node === node ? 0 : pc.working), 0), asking + otherWaits.length)}
+          waits={allWaits} busy={approvals.answering || deciding} onAllow={(x) => onWaitAnswer(x, true)} onReject={(x) => onWaitAnswer(x, false)} onWait={onWait} places={placed} talks={talked} usage={usage ?? NONE} usageLost={usageError} toReview={toReview}
           onNew={() => setSheet({ k: 'new' })} onTalks={() => toTab('talks')} onTalk={(id) => openSession(id)} onVoice={() => openCall.current()} onOpen={(id) => openSession(id, agentOf(id))} onSessions={() => toTab('sessions')} onAccounts={() => open({ k: 'usage' })} onMockups={() => toTab('mockups')} onSearch={() => go('search')}
         />
       );
@@ -1497,7 +1557,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     if (link) {
       return (
         <AccessScreen
-          w={w} title={w.connectTo(link.name ?? w.theComputer)} text={w.connectText} button={busy ? w.connecting : w.connect} rights={rights} busy={busy} onChange={setRights} onBack={cancelAsk}
+          w={w} title={w.connectTo(link.name ?? w.theComputer)} text={node ? [w.connectText, w.fleet.stays(name), many ? '' : w.fleet.eachApart].filter(Boolean).join(' ') : w.connectText} button={busy ? w.connecting : w.connect} rights={rights} busy={busy} onChange={setRights} onBack={cancelAsk}
           onConfirm={() => { setBusy(true); void onPair(link.url, rights).finally(() => setBusy(false)); }}
         />
       );
@@ -1506,7 +1566,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     return (
       <>
         <View style={{ flex: 1 }}>{screen()}</View>
-        {whole ? null : <Tabs w={w} tab={top?.k === 'search' ? null : tab} waiting={on ? waiting.length : 0} toReview={toReview} onOpen={toTab} />}
+        {whole ? null : <Tabs w={w} tab={top?.k === 'search' ? null : tab} waiting={allWaits.length} toReview={toReview} onOpen={toTab} />}
       </>
     );
   };
@@ -1618,6 +1678,38 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
           }}
         />
       );
+      case 'computers': return <ComputersSheet w={w} list={pcs} at={node ?? ''} onPick={(to) => { close(); void choose?.(to); }} onMore={(of) => setSheet({ k: 'pc', node: of })} onAdd={() => open({ k: 'pair' })} onClose={close} />;
+      case 'pc': case 'pcName': case 'pcLeave': {
+        const pc = pcs.find((x) => x.node === sheet.node);
+        const one = computers.find((c) => c.host.node === sheet.node);
+        if (!pc || !one) return null;
+        if (sheet.k === 'pcName') return <TextSheet w={w} title={w.fleet.nameTitle} hint={w.fleet.nameHint} load={async () => pc.name} save={async (label) => { try { await rename?.(pc.node, label); } catch (e) { return explain(e); } close(); return ''; }} onClose={close} />;
+        if (sheet.k === 'pcLeave') {
+          const stay = pcs.filter((x) => x !== pc);
+          return <ConfirmSheet w={w} title={w.fleet.leave} text={[w.fleet.leaveText(pc.name), stay.length === 1 ? w.fleet.stays(stay[0].name) : stay.length ? w.fleet.othersStay : '', w.fleet.back].filter(Boolean).join(' ')} yes={w.disconnect} bad onClose={close} onYes={() => { close(); leavePc(pc.node); }} />;
+        }
+        const network = (pc.node === node ? last : others.news[pc.node]?.last)?.network ?? NONE;
+        return (
+          <ListSheet
+            w={w} title={pc.name} onClose={close}
+            items={[
+              ...(pc.online === false && network.length ? [{
+                d: ICON.power, name: w.wake, note: w.fleet.sameWifi,
+                run: () => {
+                  close();
+                  if (pc.node === node) { wake(); return; }
+                  notify(w.waking);
+                  void Promise.allSettled(network.map((n) => one.transport.wake(n.mac, [n.broadcast, n.ip].filter(Boolean)))).then(() => others.again(pc.node));
+                },
+              }] : []),
+              { d: ICON.pencil, name: w.fleet.rename, note: w.fleet.renameNote, run: () => setSheet({ k: 'pcName', node: pc.node }) },
+              { d: ICON.shield, name: w.fleet.may, run: () => { if (pc.node === node) open({ k: 'access' }); else goTo(pc.node, 'access'); } },
+              { d: ICON.close, name: w.disconnect, bad: true, run: () => setSheet({ k: 'pcLeave', node: pc.node }) },
+            ]}
+          />
+        );
+      }
+      case 'otherAsk': return otherAsk && <OtherAskSheet w={w} wait={otherAsk} busy={false} onAnswer={(allow) => answerOther(otherAsk, allow)} onOpen={otherAsk.slug || !otherAsk.whole ? () => openOther(otherAsk) : undefined} onClose={close} />;
       case 'confirm': return <ConfirmSheet w={w} title={sheet.title} text={sheet.text} yes={sheet.yes} bad={sheet.bad} onClose={close} onYes={() => { close(); sheet.run(); }} />;
       case 'report': return <ReportSheet w={w} answer={sheet.answer} send={sheet.send} onSent={() => setReported((all) => new Set([...all, sheet.id]))} onClose={close} />;
       case 'ask': return asked && <AskSheet w={w} agent={asked.agent || 'desk'} ask={askOf(asked)} busy={approvals.answering} onAnswer={(allow) => { void approvals.answer(asked, allow); }} onClose={close} />;
@@ -1751,6 +1843,7 @@ function Connected() {
   const { locale } = useI18n();
   const { transport, epoch, pairFromUrl, ...rest } = useDeskTransport(locale);
   const [demo, setDemo] = useState(false);
+  const wish = useRef<Wish | null>(null);
   /** The last message that was there before the demo: it is not said again after it. */
   const [said, setSaid] = useState(0);
   // A pairing link and a computer both end the demo: made-up and real things never stand side by side.
@@ -1759,7 +1852,7 @@ function Connected() {
   if (demo && !real) return <DemoShell onExit={() => setDemo(false)} />;
   return (
     <DeskMobileShell
-      key={epoch} transport={transport} onPair={pairFromUrl} {...rest} notice={rest.notice && rest.notice.id > said ? rest.notice : null}
+      key={epoch} wish={wish} transport={transport} onPair={pairFromUrl} {...rest} notice={rest.notice && rest.notice.id > said ? rest.notice : null}
       onDemo={() => { setSaid(rest.notice?.id ?? 0); setDemo(true); }}
     />
   );

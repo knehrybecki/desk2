@@ -100,6 +100,10 @@ export interface Wait {
   slug?: string;
   /** The request on the computer. `window`: its chat asks, not a hook. */
   request?: string; window?: boolean;
+  /** Which computer asks, once the phone has more than one: the answer goes there and nowhere else. */
+  from?: { node: string; name: string; os?: 'macos' | 'windows' | 'linux' };
+  /** Who asks and in which project, for a card that stands far from its session. */
+  agent?: string; place?: string;
 }
 
 const SHORT = { chars: 420, lines: 9 };
@@ -110,7 +114,8 @@ export function waits(rows: SessionRow[], requests: RemotePermissionRequest[], b
   const mine = rows.filter((r) => r.group === 'waiting').map((row): Wait => {
     const { slug, ask, said } = row.session;
     const request = requests.find((r) => r.slug === slug);
-    const base = { id: slug, slug, title: row.title, text: '', code: '' };
+    const { agent, project, path, branch } = row.session;
+    const base = { id: slug, slug, title: row.title, text: '', code: '', agent, place: [project?.name ?? folderName(path), branch && w.conv.branch(branch)].filter(Boolean).join(', ') };
     if (ask?.questions.length) return { ...base, kind: 'question', text: ask.questions[0].question, whole: false, request: ask.id, window: true };
     if (ask) return { ...base, kind: 'approval', text: ask.title, code: ask.text, whole: !ask.cut && fits(ask.text), request: ask.id, window: true };
     if (request) {
@@ -121,7 +126,7 @@ export function waits(rows: SessionRow[], requests: RemotePermissionRequest[], b
   });
   const loose = requests.filter((r) => !inSession(sessions, requests, r)).map((r): Wait => {
     const { full } = describePermission(r);
-    return { id: r.id, kind: 'approval', title: w.wants(agentName(r.agent || 'desk', w)), text: '', code: full, whole: !blocked(r) && fits(full), request: r.id };
+    return { id: r.id, kind: 'approval', title: w.wants(agentName(r.agent || 'desk', w)), agent: r.agent || 'desk', text: '', code: full, whole: !blocked(r) && fits(full), request: r.id };
   });
   return [...mine, ...loose];
 }

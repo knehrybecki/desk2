@@ -1,15 +1,15 @@
 # Makieta: kilka komputerów w telefonie
 
-Prawdziwa aplikacja telefonu na zmyślonych komputerach, zbudowana sposobem z `../telefon-2`. Kod aplikacji jest nietknięty: nowe części wchodzą dopiero przy budowaniu. Opis i plan: `../../badania/telefon-kilka-komputerow.md`.
+Prawdziwa aplikacja telefonu na zmyślonych komputerach, zbudowana sposobem z `../telefon-2`. Makieta przyjęta 29.12.2026. Etapy 1 i 2 są już w aplikacji, więc `build.mjs` pokazuje teraz jej prawdziwy kod. Opis i plan: `../../badania/telefon-kilka-komputerow.md`.
 
 | Plik | Co robi |
 | --- | --- |
 | `scenes.js` | telefony, stany, droga do każdego i opisy |
 | `fleet.ts`, `computers.ts` | zmyślone komputery: lista, stany i odpowiedzi |
 | `parts.tsx` | nowe części, po polsku i angielsku |
-| `plugin.mjs` | wstawia je w prawdziwe ekrany; zatrzymuje budowanie, gdy miejsce w kodzie się zmieniło |
+| `plugin.mjs` | wstawiał je w ekrany sprzed budowy (`INSERT=1`, tylko na kodzie `ce7e5aaa`) |
 | `start.tsx` | uruchamia aplikację albo rysuje zablokowany telefon |
-| `page.html`, `build.mjs` | jeden plik HTML (ok. 1 MB, poza repozytorium); `PLAIN=1` buduje dzisiejszą aplikację |
+| `page.html`, `build.mjs` | jeden plik HTML (ok. 1 MB, poza repozytorium) |
 | `shots.mjs` | zdjęcia pod zakazami artefaktu, Chrome bez okna; zgłasza brakujące przyciski, błędy, małe pola dotyku i wystawanie |
 | `try.mjs` | klika i sprawdza, na który komputer poszły zgoda i wiadomość |
 
@@ -22,4 +22,4 @@ node docs/mockups/telefon-komputery/try.mjs /tmp/tk
 
 `first.jpg` w folderze roboczym to obraz pokazywany, zanim ruszy skrypt. Przewijana wersja B („obok siebie, pięć”) zgłasza „wystaje”: to celowe.
 
-`parts.tsx` to rysunek, nie kod do przeniesienia.
+Stany „Na zablokowanym telefonie”, „Agent dzwoni z drugiego” i wersja B to dalej rysunek: powiadomienia i dzwonienie są w etapie 3.

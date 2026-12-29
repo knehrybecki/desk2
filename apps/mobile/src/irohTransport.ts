@@ -493,6 +493,11 @@ export class IrohTransport implements DeskTransport {
     };
   }
 
+  /** Hangs up till the next request: an open connection wakes the phone every 5 s. What is on its way still arrives. */
+  async rest(): Promise<void> {
+    await this.dropConnection();
+  }
+
   async close(): Promise<void> {
     this.closed = true;
     await this.dropConnection();
