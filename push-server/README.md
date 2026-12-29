@@ -3,9 +3,11 @@
 Apple przyjmuje powiadomienia tylko podpisane kluczem zespołu, który wydał aplikację. Ten Worker trzyma taki klucz i przekazuje powiadomienia z Desków wszystkich użytkowników. Kto doda w Desku własny klucz, omija ten serwer.
 
 - **Co idzie w powiadomieniach:** adres telefonu u Apple, rodzaj zdarzenia i język. Tekst układa serwer (`src/notices.js`), więc treść rozmowy, nazwa projektu ani kod nie mają jak tędy przejść.
-- **Kto może wysłać:** telefon rejestruje się sam i nadaje klucz swojemu komputerowi przez sparowane połączenie. Bez tego klucza serwer odmawia. Sparowanie z innym komputerem albo wyłączenie powiadomień unieważnia stary klucz.
+- **Kto może wysłać:** telefon rejestruje się sam i nadaje osobny klucz każdemu swojemu komputerowi (najwyżej 10) przez sparowane połączenie. Bez klucza serwer odmawia. Każda rejestracja unieważnia klucze, których nie wymienia: rozłączony komputer traci prawo od razu, pozostałe nie.
+- **Skąd telefon wie, który to komputer:** przy kluczu telefon podaje losowy znacznik (16 znaków szesnastkowych), a serwer dokłada go do powiadomienia. Nazwę dopisuje telefon. Nazwy serwer nie przyjmie: nie pasuje do wzoru znacznika.
+- **Starsze aplikacje i Deski:** aplikacja sprzed kilku komputerów wysyła jeden `key` bez listy `keys` i dostaje to samo co dawniej. Desk na komputerze nie zmienił niczego: wysyła adres, klucz, rodzaj i język.
 - **Limity:** 30 powiadomień na minutę i 500 na dobę na telefon, do tego 60 rejestracji i 120 wysyłek na minutę z jednego adresu sieciowego (w IPv6 z jednej sieci /64).
-- **Co zapisuje:** same skróty SHA-256 adresu i kluczy, liczniki i datę ostatniego użycia. Nieużywany telefon znika po 180 dniach.
+- **Co zapisuje:** same skróty SHA-256 adresu i kluczy, losowe znaczniki komputerów, liczniki i datę ostatniego użycia. Widzi więc, ile komputerów ma telefon. Nieużywany telefon znika po 180 dniach.
 - **Logi Cloudflare:** włączone, żeby dało się znaleźć błąd. Cloudflare zapisuje w nich przez kilka dni dane zapytań, w tym adresy IP, ale nie ich treść. Wyłącza się je w `wrangler.jsonc` (`observability`).
 - **Koszt:** mieści się w darmowym planie Cloudflare. Jedna wysyłka to 1 zapytanie do Workera i 2 do Durable Objects, a dzienny limit to 100 000 każdego rodzaju, czyli około 50 000 powiadomień na dobę.
 
@@ -50,6 +52,14 @@ node check.mjs https://desk-push.….workers.dev                       # musi na
 ```
 
 **Serwer już działa, a dochodzą zgłoszenia:** wystarczą dwie linie z `REPORTS_KEY`, `npx wrangler deploy` i `check.mjs`. Zarejestrowane iPhone’y zostają. Potem `node scripts/verify-report-server.mjs` w głównym folderze ma napisać „The server takes reports of AI answers”.
+
+**Serwer już działa, a dochodzi kilka komputerów na telefon:** najpierw serwer, potem aplikacja na iPhone’a.
+
+1. `npm test`, potem `npx wrangler deploy` i `node check.mjs https://desk-push.….workers.dev`. Sekrety i zapisane telefony zostają bez zmian, niczego się nie przenosi.
+2. Na iPhonie z dotychczasową aplikacją: „Wyślij próbne” w Desku musi dojść.
+3. Dopiero teraz TestFlight z nową aplikacją. W odwrotnej kolejności nic się nie psuje, ale powiadomienia przychodzą tylko z komputera wybranego na ekranie, aż do pierwszego otwarcia aplikacji po wdrożeniu.
+
+Powrót do poprzedniej wersji serwera (`npx wrangler rollback`) jest bezpieczny: przy liście kluczy zostaje zapisany też klucz komputera z ekranu, więc on dalej wysyła, a pozostałe przestają.
 
 Przy pierwszym wdrożeniu wpisz adres do `packages/protocol/push-server.json` i wydaj Deska oraz aplikację na iPhone’a. Dopóki adres jest pusty, obie aplikacje działają jak wcześniej, czyli potrzebują własnego klucza.
 

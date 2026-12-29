@@ -1,8 +1,8 @@
 // Passes generic notifications from Desk on computers to the Desk app on iPhones.
 //
-// A phone registers its Apple token here with a secret of its own (`owner`) and with a key for
-// its computer. It gives that key to the computer over their paired connection. Only who has the
-// key can send to the phone, and a new key ends the old one.
+// A phone registers its Apple token here with a secret of its own (`owner`) and with a key for each of
+// its computers. It gives that key to the computer over their paired connection. Only who has a key can
+// send to the phone, and every registration ends the keys that it does not name. An older app has one key.
 //
 // It also takes reports of AI answers from the phone app and keeps them for 90 days for the owner of Desk.
 import { DurableObject } from "cloudflare:workers";
@@ -31,6 +31,11 @@ const REPORTS_PAGE = 200;
 const seconds = () => Math.floor(Date.now() / 1000);
 const secret = (v) => typeof v === "string" && /^[0-9a-f]{64}$/.test(v);
 const appleToken = (v) => typeof v === "string" && /^[0-9a-f]{32,256}$/.test(v);
+/** The same limit as `MAX_HOSTS` in the app. */
+const MAX_COMPUTERS = 10;
+/** A tag is random and means something only to the phone that made it. A name of a computer does not fit in here. */
+const computers = (v) => Array.isArray(v) && v.length <= MAX_COMPUTERS && v.every((one) => secret(one?.key) && typeof one.tag === "string" && /^[0-9a-f]{16}$/.test(one.tag))
+  && new Set(v.map((one) => one.key)).size === v.length && new Set(v.map((one) => one.tag)).size === v.length;
 async function digest(text) {
   const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
   return [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -38,30 +43,38 @@ async function digest(text) {
 
 /** One phone, named by the digest of its token. Neither the token nor the secrets are kept, only digests. */
 export class Phone extends DurableObject {
-  /** `key: null` takes the right to send back. False when another phone holds this token. */
-  async register(owner, key) {
+  /**
+   * `key: null` takes the right to send back. `keys`: one `{ key, tag }` for each computer of a phone that has several;
+   * then only they count. False when another phone holds this token.
+   */
+  async register(owner, key, keys = null) {
     const now = seconds();
     const old = await this.ctx.storage.get("phone");
     if (old && old.owner !== owner) return false;
-    if (old && old.key === key && now - old.used < DAY) return true;
-    await this.ctx.storage.put("phone", { minute: 0, inMinute: 0, day: 0, inDay: 0, ...old, owner, key, used: now });
+    // An older app names one key and no list: whatever a newer one left behind ends with it. `key` is kept beside the
+    // list only for the version of this server before it, in case somebody has to go back.
+    const next = { key, keys: keys ?? [] };
+    const same = old && old.key === next.key && JSON.stringify(old.keys ?? []) === JSON.stringify(next.keys);
+    if (same && now - old.used < DAY) return true;
+    await this.ctx.storage.put("phone", { minute: 0, inMinute: 0, day: 0, inDay: 0, ...old, owner, ...next, used: now });
     await this.ctx.storage.setAlarm((now + FORGET) * 1000);
     return true;
   }
 
-  /** Counts one notification. Answers "ok", "stranger" or "limit". */
+  /** Counts one notification. `right` is "ok", "stranger" or "limit"; `tag` is what the phone calls this computer. */
   async spend(key) {
     const phone = await this.ctx.storage.get("phone");
-    if (!phone?.key || phone.key !== key) return "stranger";
+    const listed = phone?.keys?.find((one) => one.key === key);
+    if (phone?.keys?.length ? !listed : !phone?.key || phone.key !== key) return { right: "stranger" };
     const now = seconds();
     const [minute, day] = [Math.floor(now / 60), Math.floor(now / DAY)];
     const inMinute = phone.minute === minute ? phone.inMinute : 0;
     const inDay = phone.day === day ? phone.inDay : 0;
-    if (inMinute >= PER_MINUTE || inDay >= PER_DAY) return "limit";
+    if (inMinute >= PER_MINUTE || inDay >= PER_DAY) return { right: "limit" };
     if (now - phone.used >= DAY) await this.ctx.storage.setAlarm((now + FORGET) * 1000);
     const used = now - phone.used >= DAY ? now : phone.used;
     await this.ctx.storage.put("phone", { ...phone, used, minute, day, inMinute: inMinute + 1, inDay: inDay + 1 });
-    return "ok";
+    return { right: "ok", tag: listed?.tag };
   }
 
   async forget() {
@@ -195,18 +208,23 @@ async function read(request, max) {
 }
 
 async function register(env, body) {
-  const { token, owner, key } = body;
+  const { token, owner, key, keys } = body;
   if (!appleToken(token) || !secret(owner) || !(key === null || secret(key))) return answer(400, "BAD_REQUEST");
+  // An older app sends no `keys`. A newer one sends both, for a server that does not know them yet.
+  if (keys !== undefined && !computers(keys)) return answer(400, "BAD_REQUEST");
   const phone = env.PHONES.getByName(await digest(token));
-  const taken = await phone.register(await digest(owner), key && (await digest(key)));
-  return taken ? answer(200, "OK") : answer(403, "OTHER_PHONE");
+  const several = keys && (await Promise.all(keys.map(async (one) => ({ key: await digest(one.key), tag: one.tag }))));
+  const taken = await phone.register(await digest(owner), key && (await digest(key)), several);
+  if (!taken) return answer(403, "OTHER_PHONE");
+  // The phone learns from the number that all its computers may send, not only the one in `key`.
+  return answer(200, "OK", keys && { keys: keys.length });
 }
 
 async function send(env, body) {
   const { token, key, kind, language, sandbox } = body;
   if (!appleToken(token) || !secret(key) || !Object.hasOwn(NOTICES, kind) || !["pl", "en"].includes(language)) return answer(400, "BAD_REQUEST");
   const phone = env.PHONES.getByName(await digest(token));
-  const right = await phone.spend(await digest(key));
+  const { right, tag } = await phone.spend(await digest(key));
   if (right === "stranger") return answer(403, "NOT_PAIRED");
   if (right === "limit") return answer(429, "LIMIT");
   let signature;
@@ -217,7 +235,7 @@ async function send(env, body) {
     console.error(JSON.stringify({ event: "sign_failed", error: e.name }));
     return answer(503, "SERVER_KEY");
   }
-  const sent = await deliver(env, signature.jwt, { token, kind, language, sandbox: sandbox === true }, seconds());
+  const sent = await deliver(env, signature.jwt, { token, kind, language, tag, sandbox: sandbox === true }, seconds());
   if (sent.gone) {
     await phone.forget();
     return answer(410, "GONE");
