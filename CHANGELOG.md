@@ -5,6 +5,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- Phone: several computers in one phone, for example a Mac and a PC with Windows, up to ten. Pairing another one no longer takes the place of the first. A bar at the top says which computer is on the screen and opens the list: who works, who waits for you and who does not answer. You can give a computer a name of its own, see what the phone may do there and disconnect it without touching the others. With one computer the app looks as before, and nobody has to pair again.
+- Phone: "Waiting for you" collects the requests of all computers, each with the name of its computer, and your answer goes only to the one that asked. Under the title of a conversation stands the computer that gets your message. When another computer asks for something while you write, a bar says so, and the conversation stays where it is.
+- Phone: notifications and calls come from all computers and say which one it is. Touching one opens that computer. The name is added by the phone itself, so neither Apple nor the server of Desk learns it. After you disconnect a computer, its notifications stop and an old one cannot be answered any more.
+
+### Changed
+- Phone, Android: one service watches all computers over one connection of the phone and with one alarm, and a computer that has been off for a day is looked for every three hours in the background. Opening the app looks at once.
+
 ## [2.0.22] - 2026-12-29
 
 ### Added

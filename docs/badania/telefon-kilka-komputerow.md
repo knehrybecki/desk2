@@ -111,7 +111,7 @@ Przed wydaniem trzeba powtórzyć pomiar z dwoma i pięcioma komputerami oraz zr
 
 ## Etapy
 
-**Stan 29.12.2026:** etapy 1 i 2 są w kodzie na `wf/telefon/kilka-komputerow`. Rust telefonu jest zmieniony, ale niekompilowany. Etap 3 niezaczęty: **bez niego nie wydawać**, bo na iPhonie powiadomienia dostaje tylko komputer wybrany na ekranie, na Androidzie tak samo.
+**Stan 29.12.2026:** etapy 1–3 są w kodzie na `wf/telefon/kilka-komputerow`. Rust telefonu skompilowany i przetestowany (8 testów). Kotlin i Swift etapu 3 czekają na kompilację, serwer na wdrożenie. Co zrobić po kolei: [telefon-kilka-komputerow-etap3.md](telefon-kilka-komputerow-etap3.md).
 
 Odstępstwo od planu: szkice przeżywają przełączenie komputera, ale nie zamknięcie aplikacji, tak jak dziś.
 
