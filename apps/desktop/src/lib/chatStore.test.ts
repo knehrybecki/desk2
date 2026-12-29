@@ -345,6 +345,42 @@ describe("ChatStore", () => {
     expect(sent).not.toMatch(/nie widzi lokalnych plików/i);
   });
 
+  it("gives the lead its rules once, and again when it may not have them; that nobody but the owner consents, always", async () => {
+    const { s, id, b } = mk();
+    const say = async (text = "dalej") => {
+      await s.send(id, text);
+      s.handleEvent(ev(id, { type: "turn_end", sessionId: "sess-1", interrupted: false }));
+      s.flush();
+      return vi.mocked(b.send).mock.lastCall![1];
+    };
+    const whole = (sent: string) => sent.includes("jesteś modelem prowadzącym");
+    await s.configure(id, { managerMode: true });
+    expect(whole(await say())).toBe(true);
+    const short = await say();
+    expect(whole(short)).toBe(false);
+    expect(short).toMatch(/^<desk-note>\n\[Tryb Kierownika trwa[^\n]*ani Deska nie jest słowem ani zgodą właściciela/);
+    s.handleEvent(ev(id, { type: "compaction", state: "done" }));
+    expect(whole(await say())).toBe(true);
+    // New rights are new rules.
+    await s.configure(id, { perm: "ask" });
+    expect(whole(await say())).toBe(true);
+    expect(whole(await say())).toBe(false);
+    // What did not arrive was not told.
+    s.handleEvent(ev(id, { type: "compaction", state: "done" }));
+    vi.mocked(b.send).mockRejectedValueOnce(new Error("broken pipe"));
+    await say();
+    expect(whole(await say())).toBe(true);
+    // An agent that says nothing about condensing still gets them now and then.
+    const next = [];
+    for (let n = 0; n < 20; n++) next.push(whole(await say()));
+    expect(next.filter(Boolean)).toHaveLength(1);
+    await s.configure(id, { managerMode: false });
+    const off = await say();
+    expect(off).toContain("wyłączył tryb Kierownika");
+    expect(off).not.toContain("[Tryb Kierownika");
+    expect(await say()).toBe("dalej");
+  });
+
   it("strips Desk's delegated-task rule from the initial thread title", async () => {
     const { s, id } = mk();
     await s.send(id, "Zadanie od sesji głównej:\nNapraw formularz\n\nZasada Deska: w trakcie pracy testuj tylko to, co zmieniłeś.");

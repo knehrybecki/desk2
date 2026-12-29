@@ -1072,6 +1072,8 @@ describe("sessions.logic controller regressions", () => {
     const { c } = makeController({}, { model: initialModel, activeSlug: restoredClaude.slug, startupRestoring: true });
     c.sync();
     expect(c.state.focusedSess).toBe(sleptShell.slug);
+    // A project with a sleeping session alone does not say meanwhile that it is closed.
+    expect(c.renderVals()).toMatchObject({ noFrames: true, bringingBack: true, lanes: [] });
 
     // Once restore_resume brings back the saved active session, focus must switch to it.
     c.props.model = buildSesModel({

@@ -813,7 +813,7 @@ impl Opener for AppHandle {
     fn open(&self, path: &str, agent: &str, account: Option<String>, model: Option<String>, effort: Option<String>, extra: &[String]) -> Result<String, String> {
         let instance = chat_mcp::next_instance(self, path, agent);
         crate::open_session_selected(
-            self, path.into(), agent.into(), instance, None, None, false, account, 0, crate::tiles::View::Chat, model, effort, extra, None, false, lock::Permit::Unlocked,
+            self, path.into(), agent.into(), instance, None, None, false, account, 0, crate::tiles::View::Chat, model, effort, extra, None, false, false, lock::Permit::Unlocked,
         )
     }
 

@@ -1,5 +1,7 @@
 # Próba na żywo przed wydaniem 2.0.22 (macOS): „Skille i połączenia”
 
+**Aktualna ocena jest na końcu, w „Tura 2”.** Poniżej pierwsza próba, na kodzie sprzed napraw.
+
 29.12.2026, 13:23–13:53, maszyna OSMates „Desk Mac” (macOS 27.3.1). Desk Dev z `a8983680`, suma paczki `4102a85f…` w maszynie i podpis zgodne. Wszystkie skille, serwery i klucze są zmyślone.
 
 ## Ocena: NIE WYDAWAĆ, najpierw naprawić S-1 do S-4
@@ -86,3 +88,51 @@ Przy okazji: paczka przedstawia się jako 2.0.21, numer trzeba podnieść przed 
 Włączona, sterowanie zwolnione, Desk A działa na `a8983680`, Desk B zamknięty. Raz zawiesił się wirtualny ekran maszyny, więc system był restartowany. W Desku B przypadkiem zamknąłem pustą sesję próbną „Claude Code #5”; „Cofnij” jej nie przywróciło, ale kliknąłem je po ok. 15 s, więc to nie jest dowód błędu.
 
 Zostały: zmyślone domy `/Users/tester/domS` i `domT`, narzędzia w `/Users/Shared/proba-2021/narz22`, prawdziwe programy w `/Users/Shared/proba-2021/prawdziwe`, poprzednia paczka `/Users/Shared/proba-2021/Desk Dev 9a9a2ca8.app`. Na Macu narzędzia i zrzuty są w `/Volumes/agents/build/proba-2022-mac`.
+
+---
+
+# Tura 2
+
+29.12.2026, 14:33–14:56, ta sama maszyna. Desk Dev z `6cd0cac4`, suma paczki `64accea7…` w maszynie i podpis zgodne. Nowe zmyślone domy: `domU` (czysty) i `domV` (ręczne wpisy i wtyczka). Zrzuty: `/Volumes/agents/build/proba-2022-mac/zrzuty/tura-2`.
+
+## Ocena: NIE WYDAWAĆ jeszcze, brakuje jednej małej poprawki (T-1)
+
+S-1 do S-4 są naprawione. Z S-5 została jedna rzecz: karta rozmowy z Antigravity ma znak Gemini, a `CHANGELOG.md` obiecuje, że znak jest właściwy. Nic nie psuje danych, ale zasada właściciela to „tylko w 100% działające”. Po poprawce wystarczy obejrzeć tę kartę; reszty próby nie trzeba powtarzać.
+
+## Wyniki
+
+| Punkt | Wynik | Dowód |
+| --- | --- | --- |
+| Otwarcie ekranu nie zmienia plików | DZIAŁA | Te same sumy, prawa i dowiązania w `domU` i `domV` |
+| Główna droga: przycisk → podgląd → zgoda → wynik → Cofnij | DZIAŁA | Podgląd mówi, co czeka na zgodę na klucz. Po cofnięciu pliki TOML mają sumy sprzed zmian; prawa zostają 600 |
+| S-1: „kalendarz” z paska → Cofnij | DZIAŁA | Zniknął tylko „kalendarz”, pliki agentów mają te same sumy co przed nim (`01`) |
+| S-1: wyłączony skill i połączenie, dwa razy Cofnij | DZIAŁA | Wróciło najpierw połączenie razem ze zgodą, potem skill. W pliku Vibe zmieniła się tylko kolejność wpisów |
+| S-1: kliknięcie, które nic nie zapisało | DZIAŁA | Okno nie ma „Cofnij”, wcześniejsza zmiana została w `share.json` nietknięta (`05`) |
+| S-1: skill rozdany sam przez Deska | DZIAŁA | Nie tworzy osobnej zmiany, znika z cofnięciem dużego „Daj” |
+| Klucz po cofnięciu | DZIAŁA | Po cofnięciu wszystkiego: 0 kopii w `agent-settings-copies`, brak klucza w `share.json`, zgody puste. Klucz jest tylko w `~/.claude.json` |
+| S-2: zepsuty Codex, Vibe, Grok, Gemini, OpenCode | DZIAŁA | Za każdym razem zablokowany tylko ten agent, z nazwą i ścieżką, a jego plik nietknięty (`06`). Przy zepsutym Codeksie działa świeże wejście, przełącznik Gemini, „Cofnij” i „Pokaż plik”. U pozostałych czterech „Pokaż plik” widać, ale nie był klikany |
+| S-2: zepsuty `~/.claude/settings.json` i „Odśwież” | DZIAŁA | Komunikat z nazwą i ścieżką, wszystko zablokowane, po kliknięciach zero zmian (`07`). Także gdy plik zepsuje się już po odświeżeniu: „Daj” nic nie zapisuje, uwaga T-2 |
+| S-3: plik Vibe 444, folder Antigravity 555 | DZIAŁA | Plik ma tę samą sumę i nadal 444. Komunikat z miejscem po polsku i angielsku (`03`, `04`), u góry „Nie wszystko się zapisało” i „Zobacz, co się stało” (`02`). Po oddaniu praw „Spróbuj jeszcze raz” dołożyło tylko brakujące |
+| S-4: zgoda w czacie z Vibe | DZIAŁA | Przed decyzją „Zezwolić: kalendarz · pokaz_kalendarz?” i dane (`09`). Przyjęte się wykonały, odrzucone nie. Po decyzji zostaje „Zezwolono/Odrzucono: company_crm · pokaz_crm” (`10`), a dane widać w widoku „Pełny” (`11`) |
+| S-5: skill z wtyczki, liczniki, nazwa „Grok”, menu „+” | DZIAŁA | Skill raz (`14`); Vibe „0 z 3” zamiast „z 5”; menu odsyła do ekranu „Skille i połączenia” (`13`) |
+| S-5: ikony kart rozmów | **NIE DZIAŁA** | Claude i Vibe dobrze, Antigravity ma znak Gemini: T-1 (`12`) |
+| Start z uśpionymi sesjami | DZIAŁA, z uwagą | Ten sam układ co w turze 1: od pierwszego widoku „Wznawiam sesje”, potem 16 z 16 (`15`). Uwaga T-3 |
+| Awarie, klucz w wyjściu Deska | BRAK | Bez nowych raportów, 0 trafień |
+
+## Co zostało
+
+- **T-1, do naprawy przed wydaniem.** `apps/desktop/src/routes/dc/rozmowa.logic.ts:127` bierze `threadModel(t.meta).agent`, a dla Antigravity to `gemini` z programem `agy`. Pole pisania ma dobrze, bo używa `brandAvatarId(agent, program)` (`chat.logic.ts:1525`).
+- **T-2, drobne.** Gdy `~/.claude/settings.json` zepsuje się po odświeżeniu, „Daj” pokazuje na chwilę surowe „refusing to overwrite invalid JSON in … EOF while parsing” (`08`), a zaraz potem jasny komunikat. Tekst jest z `accounts.rs:896`; `give` w `share.rs` nie woła najpierw `check_claude`.
+- **T-3, drobne, do decyzji.** Gdy w Desku są wyłącznie uśpione sesje, nie ma czego wznawiać i od razu widać „Sesja zamknięta · Otwórz sesję” (`16`). Tak samo jest zaraz po uśpieniu. Lepiej brzmiałoby „Sesja uśpiona”.
+- **T-4, drobne.** Komunikat o nieudanym odświeżeniu na karcie jest szary zamiast czerwony: `.sk-card p` (`skills.css:28`) wygrywa z `.t-rose`. W oknie „Daj” jest czerwony.
+- **Do wiedzy.** Po wyłączeniu połączenia z kluczem jego klucz leży w `share.json` (prawa 600), żeby dało się to cofnąć. Znika po „Cofnij” albo, według kodu, po pięciu kolejnych zmianach.
+- Vibe zapisuje nazwy z podkreśleniem, więc na karcie jest `company_crm`, a nie `company-crm`.
+
+## Nie sprawdzono
+
+- Prawdziwego Antigravity (podstawiony program, jak w turze 1), Windowsa i Linuksa w tej turze oraz Maca właściciela z `agent-parity`.
+- Znaku karty przy OpenCode. „Cofnij”, gdy plik jednego z agentów jest w tej chwili zepsuty.
+
+## Stan maszyny
+
+Uśpiona, sterowanie zwolnione, Desk Dev `6cd0cac4` zainstalowany i zamknięty. Poprzedni leży w `/Users/Shared/proba-2021/Desk Dev a8983680.app`. Zostały domy `domU` i `domV` oraz cztery bezczynne procesy podstawionego `agy`, które same się nie kończą. O 14:33 kliknięcie w oknie maszyny wstrzymało próbę na ok. 9 minut; wznowił ją właściciel. Nowe narzędzia (`stan.js`, `dodaj.js`) są też w `/Volumes/agents/build/proba-2022-mac/narzedzia`.

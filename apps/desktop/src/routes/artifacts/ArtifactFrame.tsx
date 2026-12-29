@@ -113,6 +113,11 @@ export const running = {
 // Desk ends or starts anew by the owner's will (host.rs): what runs now did not hang it.
 if (typeof window !== "undefined") for (const end of ["desk-goodbye", "pagehide"]) window.addEventListener(end, () => note(noted().filter((key) => !ours.has(key))));
 
+/** The boxes that scroll or move pictures: one is drawn a little before it comes into sight. */
+const SCROLLS = ".mk-list, .mk-canvas, .mk-versions";
+/** Out of sight for this long, a picture is let go: each is a whole page with its scripts. */
+const LET_GO = 1_000;
+
 /** Pictures that may run scripts start two at a time: a wall of mockups does not hold up the window. */
 const AT_ONCE = 2;
 const waiting: (() => void)[] = [];
@@ -127,6 +132,7 @@ const next = () => {
 /**
  * A picture of a mockup for the screen Makiety and its canvas. Unlike the one in a conversation it
  * also shows a page that draws itself with a script. It fills the box it is put in, 16:10.
+ * It is there only while it is in sight or close to it.
  */
 export function ArtifactPicture({ id, version }: { id: string; version: number }) {
   const ref = useRef<HTMLSpanElement>(null);
@@ -160,22 +166,33 @@ export function ArtifactPicture({ id, version }: { id: string; version: number }
       setHow("thumb");
     };
     const seen = () => {
+      if (on) return;
+      on = true;
       if (running.tookDown(key)) return setHow("still");
       waiting.push(start);
       next();
     };
-    const watch = new IntersectionObserver((all) => {
-      if (!all.some((e) => e.isIntersecting)) return;
-      watch.disconnect();
-      seen();
-    }, { rootMargin: "300px" });
-    if (ref.current) watch.observe(ref.current);
-    return () => {
-      watch.disconnect();
+    let on = false;
+    const letGo = () => {
+      on = false;
       const at = waiting.indexOf(start);
       if (at >= 0) waiting.splice(at, 1);
       finish();
       stop();
+      stop = () => {};
+      setHow(null);
+    };
+    let leaving = 0;
+    const watch = new IntersectionObserver((all) => {
+      window.clearTimeout(leaving);
+      if (all[all.length - 1].isIntersecting) seen();
+      else if (on) leaving = window.setTimeout(letGo, LET_GO);
+    }, { root: ref.current?.closest(SCROLLS), rootMargin: "300px" });
+    if (ref.current) watch.observe(ref.current);
+    return () => {
+      watch.disconnect();
+      window.clearTimeout(leaving);
+      letGo();
     };
   }, [id, version]);
   return (

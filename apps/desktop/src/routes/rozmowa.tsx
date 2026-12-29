@@ -1,3 +1,4 @@
+import { hasAntigravity } from "@/lib/sessionOverrides";
 import { FilePanelLayout } from "@/components/file-panel/FilePanel";
 import { useSideList } from "@/components/SideListToggle";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -43,7 +44,8 @@ export function ConversationsView() {
   const { store, threads: all, kept, queue } = useChats();
   const { view: notices } = useNotices();
   const today = useToday();
-  const { accounts, layout, updateLayout, home, openProjectSession, locked } = useDesk();
+  const { accounts, agents, layout, updateLayout, home, openProjectSession, locked } = useDesk();
+  const agyInstalled = hasAntigravity(agents);
   const list = useSideList();
   const cards = useSyncExternalStore(kept.tabs.subscribe, kept.tabs.get);
   const activeId = cards.active;
@@ -247,14 +249,14 @@ export function ConversationsView() {
         template={template}
         logic={Component}
         props={{
-          threads: shownCards, activeId, ...rz, keys: layout?.keys, actions: stable, tr, handoff, changesOpen,
+          threads: shownCards, activeId, agyInstalled, ...rz, keys: layout?.keys, actions: stable, tr, handoff, changesOpen,
           list: { show, drawer, hide: () => latest.current.hide(), open: () => latest.current.open() },
           toast: (text: string) => latest.current.toast(text), toggleChanges: () => toggleChanges(activeId),
         }}
         tr={tr}
       />
     );
-  }, [shownCards, activeId, rz, show, drawer, layout?.keys, pinned, canResume, tr, handoff, changesOpen]);
+  }, [shownCards, activeId, agyInstalled, rz, show, drawer, layout?.keys, pinned, canResume, tr, handoff, changesOpen]);
 
   // The shared chat pane renders into the `.chat-host` the template leaves for it.
   useEffect(() => {

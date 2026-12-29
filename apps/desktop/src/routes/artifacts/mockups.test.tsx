@@ -7,7 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DeskLockedContext } from "@/components/lockContext";
 import { ARTIFACT_NOW, artifactOf, artifactVersion } from "@/lib/artifactFixture";
 
-const mocks = vi.hoisted(() => ({ all: [] as unknown[], changed: new Set<(e: unknown) => void>(), go: vi.fn(), toast: vi.fn() }));
+const mocks = vi.hoisted(() => ({ all: [] as unknown[], changed: new Set<(e: unknown) => void>(), go: vi.fn(), toast: vi.fn(), desk: { projects: [] as unknown[], sessions: [] as unknown[], activeSlug: null as string | null } }));
+vi.mock("@/state/deskContext", () => ({ useDesk: () => mocks.desk }));
 vi.mock("@/lib/api", () => ({
   isTauriRuntime: () => true,
   api: {
@@ -24,7 +25,7 @@ vi.mock("@/components/ui/toast", () => ({ useToast: () => mocks.toast }));
 vi.mock("@/dc/useTr", () => ({ useTr: () => (text: string) => text }));
 
 import { api } from "@/lib/api";
-import { closeArtifact, useShowing } from "./artifactData";
+import { closeArtifact, useMockupsWaiting, useShowing } from "./artifactData";
 import { MockupsView } from "./MockupsView";
 import { fewWait, whenSaved } from "./mockupList";
 
@@ -52,7 +53,13 @@ describe("the screen Makiety", () => {
     await act(async () => work());
     await act(flush);
   };
-  const Shown = () => <output>{useShowing().shown?.id}</output>;
+  const Shown = () => <output data-waiting={useMockupsWaiting(false)}>{useShowing().shown?.id}</output>;
+  const project = (name: string) => step(() => [...host.querySelectorAll<HTMLElement>(".mk-projects button")].find((b) => b.textContent!.startsWith(name))!.click());
+  const projects = () => [...host.querySelectorAll<HTMLElement>(".mk-projects button")].map((b) => `${b.getAttribute("aria-pressed") === "true" ? "*" : ""}${b.textContent}`);
+  /** The chosen session works in this folder. */
+  const workIn = (path: string | null) => {
+    mocks.desk = { projects: [{ path: "/w/crm-poprawki", name: "crm-poprawki", worktreeOf: "/p/crm" }], sessions: path ? [{ slug: "s", path }] : [], activeSlug: path && "s" };
+  };
   const show = (locked = false) =>
     step(() =>
       root.render(
@@ -100,6 +107,7 @@ describe("the screen Makiety", () => {
     localStorage.clear();
     mocks.changed.clear();
     mocks.all = [basket, list, panel];
+    workIn(null);
     host = document.createElement("div");
     document.body.appendChild(host);
     root = createRoot(host);
@@ -113,9 +121,9 @@ describe("the screen Makiety", () => {
     vi.unstubAllGlobals();
   });
 
-  it("shows every mockup with its state, version, agent and the owner's note, and says how many wait", async () => {
+  it("shows every mockup of the project with its state, version, agent and the owner's note, and says how many wait", async () => {
     await show();
-    expect(names()).toEqual(["Koszyk", "Lista", "Panel"]);
+    expect(names()).toEqual(["Koszyk", "Lista"]);
     expect(status()).toBe("1 czeka na Twoją ocenę");
     expect(host.querySelectorAll(".mk-card")[1].textContent).toContain("Do poprawy");
     expect(host.querySelector(".mk-said")!.textContent).toBe("Większy tekst");
@@ -124,22 +132,44 @@ describe("the screen Makiety", () => {
     expect(host.querySelector('select[aria-label="Rodzaj"]')).toBeNull();
   });
 
-  it("filters by state and project, and remembers it on the way back", async () => {
+  it("filters by state, and remembers it on the way back", async () => {
     await show();
     await click("Do poprawy");
     expect(names()).toEqual(["Lista"]);
-    await choose("Projekt", "crm");
-    expect(host.textContent).toContain("Żadna makieta nie pasuje do tych filtrów.");
-    // The counts are of the chosen project; the line under the title of all of them.
-    expect(button("Zaakceptowane").textContent).toBe("Zaakceptowane1");
-    expect(status()).toBe("1 czeka na Twoją ocenę");
     await step(() => root.render(null));
     await show();
     expect(button("Do poprawy").getAttribute("aria-pressed")).toBe("true");
-    await click("Wszystkie");
+    // In another project the state could hide what waits.
+    await project("crm");
     expect(names()).toEqual(["Panel"]);
-    await choose("Projekt", "Wszystkie projekty");
-    expect(names()).toHaveLength(3);
+    await project("sklep");
+    expect(names()).toHaveLength(2);
+  });
+
+  it("opens the project of the chosen session, also from a worktree, and then the one chosen here", async () => {
+    workIn("/w/crm-poprawki");
+    await show();
+    expect(projects()).toEqual(["*crm", "sklepDo oceny: 1"]);
+    expect([names(), host.querySelectorAll("iframe").length]).toEqual([["Panel"], 1]);
+    // What waits in a project out of sight is counted here and on the left bar, and one click leads to it.
+    expect(status()).toBe("1 czeka na Twoją ocenę · w innych projektach: 1");
+    expect(host.querySelector("output")!.dataset.waiting).toBe("1");
+    await click("w innych projektach");
+    expect(host.querySelector(".mk-one")!.getAttribute("aria-label")).toBe("Koszyk");
+    await step(() => host.querySelector<HTMLElement>('[aria-label="Wróć do wszystkich makiet"]')!.click());
+    await step(() => root.render(null));
+    await show();
+    expect(names()).toEqual(["Koszyk", "Lista"]);
+    // A session of another project is chosen, and then one of a project without mockups.
+    await step(() => root.render(null));
+    workIn("/p/sklep-bez-makiet");
+    await show();
+    expect(names()).toEqual(["Koszyk", "Lista"]);
+    await project("crm");
+    await step(() => root.render(null));
+    workIn((basket as Artifact).project);
+    await show();
+    expect(names()).toEqual(["Koszyk", "Lista"]);
   });
 
   it("finds documents and other artifacts, which have no state", async () => {
@@ -168,7 +198,6 @@ describe("the screen Makiety", () => {
     beforeEach(async () => {
       mocks.all = [twice, list, panel];
       await show();
-      await choose("Projekt", "Wszystkie projekty");
       await step(() => host.querySelector<HTMLElement>('.mk-card[data-artifact="koszyk"]')!.click());
     });
     afterEach(async () => {
@@ -329,9 +358,8 @@ describe("the screen Makiety", () => {
     expect(frames()).toEqual([
       ["deskartifact://localhost/koszyk/1/thumb", "allow-scripts"],
       ["deskartifact://localhost/lista/1/still", ""],
-      ["deskartifact://localhost/panel/1/thumb", "allow-scripts"],
     ]);
-    expect(localStorage.getItem(RUNNING)).toBe("lista/1\nkoszyk/1\npanel/1");
+    expect(localStorage.getItem(RUNNING)).toBe("lista/1\nkoszyk/1");
     // Left before they have loaded: that is no crash.
     await step(() => root.render(null));
     expect(localStorage.getItem(RUNNING)).toBe("lista/1");

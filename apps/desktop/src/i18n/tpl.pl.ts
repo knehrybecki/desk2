@@ -59,7 +59,6 @@ export const tplPl = {
   "rz.022b": "Poprawiam prompt…",
   "rz.023": "Otwórz workflow",
   "rz.024": "Narzędzia MCP",
-  "rz.025": "Brak serwerów MCP.",
   "rz.026": "Uprawnienia: {{permName}}",
   "rz.027": "Uprawnienia agenta",
   "rz.028": "Model {{model}}, wysiłek {{effortName}}",

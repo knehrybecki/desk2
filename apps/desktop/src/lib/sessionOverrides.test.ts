@@ -3,7 +3,7 @@ import type { Layout, SessionInfo } from "@desk2/protocol";
 import { buildSesModel, sessionTitle } from "@/routes/sessionsModel";
 import { chatReducer, emptyChat, type ChatState } from "./chatModel";
 import type { Thread } from "./chatStore";
-import { sessionOverrides } from "./sessionOverrides";
+import { sessionOverrides, threadBrand } from "./sessionOverrides";
 
 const status = (chat: ChatState) => {
   const thread = { meta: { id: "tile:s", tile: "s", modelIdx: 0 }, chat } as unknown as Thread;
@@ -91,4 +91,10 @@ it("keeps saved and default chat model names for unopened sessions after restart
     ["sklep-fresh-3", "Opus 5.6 #3", "Opus 5.6"],
     ["sklep-shell-0", "shell", "shell"],
   ]);
+});
+
+it("a chat with Antigravity has its mark and not the one of Gemini", () => {
+  expect(threadBrand({}, "gemini", true)).toBe("antigravity");
+  expect(threadBrand({}, "gemini", false)).toBe("gemini");
+  expect(threadBrand({ autoModel: true }, "gemini", true)).toBe("auto");
 });

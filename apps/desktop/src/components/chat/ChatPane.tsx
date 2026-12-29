@@ -42,7 +42,7 @@ import { ScreenBlindNotice } from "@/components/ScreenBlindNotice";
 import type { FlowDraft } from "@/routes/flow/drafts";
 import { FlowCard } from "@/routes/flow/FlowCard";
 import { ArtifactCard } from "@/routes/artifacts/ArtifactCard";
-import { useArtifacts } from "@/routes/artifacts/artifactData";
+import { useSessionArtifacts } from "@/routes/artifacts/artifactData";
 import { artifactUrl } from "@/routes/artifacts/ArtifactFrame";
 import { ChatCardProvider, type ChatCardEnv } from "./cards/ChatCardContext";
 import "./attachments.css";
@@ -97,7 +97,7 @@ export function ChatPane({
   const callCtx = useOptionalCall();
   const remarks = useOptionalRemarks();
   const view = useChatView();
-  const { artifacts } = useArtifacts();
+  const { artifacts, newestOf } = useSessionArtifacts(thread?.meta.tile ?? null);
   const changesOpen = useChangesPane(threadId).open;
   const [persistentOpen, setPersistentOpen] = useState(false);
   const [nativeLive, setNativeLive] = useState<{
@@ -249,6 +249,7 @@ export function ChatPane({
         : (discover?.mcpServers ?? [])
           .filter((m) => !m.projectPath || m.projectPath === thread.meta.cwd)
           .map((m) => ({ id: m.id, name: m.name })),
+      ownMcp: thread.meta.mirror ? thread.meta.tileAgent !== "claude" : !!acpAgent && !usesSharedMcp,
       projects: roots,
       cleanDir,
       branch,
@@ -580,9 +581,9 @@ export function ChatPane({
           const match = /^([a-z0-9._-]+)(?:\/v(\d+))?$/i.exec(body);
           if (!match) return null;
           const id = match[1]!;
-          const art = artifacts.find((a) => a.id === id);
-          const ver = match[2] ? Number(match[2]) : art?.version;
-          if (!ver || !isTauriRuntime()) return null;
+          if (!isTauriRuntime()) return null;
+          const ver = match[2] ? Number(match[2]) : await newestOf(id).catch(() => undefined);
+          if (!ver) return null;
           return { kind: "frame", url: artifactUrl(id, ver, "still") };
         }
         if (!cwd || !isTauriRuntime()) return null;
@@ -594,7 +595,7 @@ export function ChatPane({
         }
       },
     };
-  }, [thread?.chat.busy, threadId, cwd, store, props, artifacts]);
+  }, [thread?.chat.busy, threadId, cwd, store, props, newestOf]);
 
   const revealCorruptFile = useCallback((path: string) => {
     void api.revealPath(path).catch(async () => {

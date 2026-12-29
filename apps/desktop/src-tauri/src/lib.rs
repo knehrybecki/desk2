@@ -1606,6 +1606,7 @@ fn open_session_selected(
     extra: &[String],
     permission: Option<&str>,
     approve_workflow_report: bool,
+    delegated: bool,
     permit: lock::Permit,
 ) -> Result<String, String> {
     let lock = handle.state::<lock::Lock>();
@@ -1735,7 +1736,7 @@ fn open_session_selected(
         let runtime = env::runtime_dir(&env::support_dir());
         brake::hook::set_alone(&runtime, &slug, false);
         brake::hook::remember(&runtime, &[PathBuf::from(&info.path)]);
-        start_terminal(handle, &app, &info, command, extra, &acct_env, nesting_depth, permission.unwrap_or_else(|| saved_layout.perm_for(&info.agent)), approve_workflow_report, permit)
+        start_terminal(handle, &app, &info, command, extra, &acct_env, nesting_depth, permission.unwrap_or_else(|| saved_layout.perm_for(&info.agent)), approve_workflow_report, delegated, permit)
     })?;
     drop(owners);
     if let Some(saver) = handle.try_state::<restore::Saver>() {
@@ -1761,6 +1762,8 @@ fn start_terminal(
     nesting_depth: u32,
     perm_default: &str,
     approve_workflow_report: bool,
+    // Its work comes from another session or a workflow. One that starts again is known by its parent.
+    delegated: bool,
     permit: lock::Permit,
 ) -> Result<(), String> {
     let tmux::SessionInfo { slug, path, agent, instance, account } = info;
@@ -1839,12 +1842,14 @@ fn start_terminal(
         }
     }
 
+    let delegated = delegated || tiles::parent_of(&app.hooks.state_dir, slug).is_some();
+    let settings = hooks::settings_for(app.hooks.settings.clone(), delegated, &smooth);
     if let Err(e) = app.sessions.start(
         slug,
         dir,
         agent,
         &command,
-        &app.hooks.settings,
+        &settings,
         claude_mcp_cfg,
         &env,
         *instance,
@@ -1875,7 +1880,7 @@ fn set_tile_view(handle: AppHandle, slug: String, view: tiles::View) -> Result<(
             let account = (!info.account.is_empty()).then_some(info.account.as_str());
             let env = accounts::env_for(&env::support_dir(), &env::home(), &info.agent, account)?;
             let saved_layout = layout::load(&app.layout_path);
-            start_terminal(&handle, &app, info, command.into(), &[], &env, 0, saved_layout.perm_for(&info.agent), false, lock::Permit::Unlocked)
+            start_terminal(&handle, &app, info, command.into(), &[], &env, 0, saved_layout.perm_for(&info.agent), false, false, lock::Permit::Unlocked)
         })
     } else {
         let info = app.terminals().into_iter().find(|s| s.slug == slug).ok_or("No such tile")?;
@@ -1961,7 +1966,7 @@ fn open_session(
         return Ok(slug);
     }
     let first = task.map(|t| agents::prompt_args(&agent, t)).transpose()?.unwrap_or_default();
-    open_session_selected(&handle, path, agent, instance, command, resume, restore, account, 0, view.unwrap_or(tiles::View::Term), model, effort, &first, None, false, lock::Permit::Unlocked)
+    open_session_selected(&handle, path, agent, instance, command, resume, restore, account, 0, view.unwrap_or(tiles::View::Term), model, effort, &first, None, false, false, lock::Permit::Unlocked)
 }
 
 /// Opens a session the person closed, as it was: `resume` is the conversation of its terminal, `depth` its place in
@@ -1998,7 +2003,7 @@ fn reopen_session(
     let accounts = accounts::list(&env::support_dir(), &env::home());
     let resume = resume.filter(|id| conversations::history::exists(&accounts, &agent, id));
     let opened = open_session_selected(
-        &handle, path, agent.clone(), free, command, resume, true, account.clone(), depth, tiles::View::Term, None, None, &[], None, false, lock::Permit::Unlocked,
+        &handle, path, agent.clone(), free, command, resume, true, account.clone(), depth, tiles::View::Term, None, None, &[], None, false, false, lock::Permit::Unlocked,
     )?;
     let _owners = app.owners();
     tiles::goes_on(&app.hooks.state_dir, &opened, &slug, born)?;
@@ -2363,6 +2368,7 @@ fn restore_resume(handle: AppHandle, slug: String) -> Result<String, String> {
         &[],
         None,
         false,
+        handle.try_state::<flow::host::AppFlows>().is_some_and(|f| f.0.is_swarm_session(&slug)),
         lock::Permit::Unlocked,
     )?;
     if opened != slug {
@@ -2785,7 +2791,17 @@ fn hands_out_skills() -> bool {
 fn install_builtin_skills() {
     if !hands_out_skills() { return; }
     if let Err(e) = accounts::skills_hub::builtin::install(&env::support_dir(), &env::home()) { eprintln!("Built-in skills: {e}"); }
-    if let Err(e) = accounts::skills_hub::share::refresh(&env::support_dir(), &env::home()) { eprintln!("Shared skills: {e}"); }
+}
+
+/// Keeps the other agents the same as Claude for as long as Desk runs. A development build does it too, because it acts only
+/// on a consent given in this very Desk.
+fn keep_skills_same(app: AppHandle) {
+    accounts::skills_hub::share::watch(env::support_dir(), env::home(), move || { let _ = app.emit_to("main", "skills-share://news", ()); });
+}
+
+/// A development build does not come with a question about the real agents of this computer, unless a trial asks for it.
+fn asks_about_skills() -> bool {
+    hands_out_skills() || env::is_dev() && std::env::var_os("DESK_ASK_SKILLS").is_some_and(|v| v == "1")
 }
 
 /// The design skills that come with Desk, for Options → Agents.
@@ -2857,23 +2873,24 @@ async fn skills_share_load(lock: State<'_, lock::Lock>, extra_projects: Vec<Stri
     unlocked(&lock)?;
     tauri::async_runtime::spawn_blocking(move || {
         use accounts::skills_hub::share;
-        // Only what this Desk gave before; without a click on „Give” there is nothing to bring up to date.
-        if let Err(e) = share::refresh(&env::support_dir(), &env::home()) { eprintln!("Shared skills: {e}"); }
-        share::overview(&env::support_dir(), &env::home(), &extra_projects, &share::installed())
+        let here = share::installed();
+        // Without the consent it hands out nothing; see `share::run`.
+        if let Err(e) = share::run(&env::support_dir(), &env::home(), &here) { eprintln!("Shared skills: {e}"); }
+        share::overview(&env::support_dir(), &env::home(), &extra_projects, &here)
     }).await.map_err(|_| "Nie udało się odczytać skilli.".to_string())?
 }
 
 #[tauri::command(async)]
-async fn skills_share_give(lock: State<'_, lock::Lock>, agents: Vec<String>, links: Vec<accounts::skills_hub::share::Choice>) -> Result<Vec<accounts::skills_hub::share::Given>, String> {
+async fn skills_share_give(lock: State<'_, lock::Lock>, agents: Vec<String>, links: Vec<accounts::skills_hub::share::Choice>, keep: accounts::skills_hub::share::Keep) -> Result<accounts::skills_hub::share::Done, String> {
     unlocked(&lock)?;
-    tauri::async_runtime::spawn_blocking(move || accounts::skills_hub::share::give(&env::support_dir(), &env::home(), &agents, &links))
+    tauri::async_runtime::spawn_blocking(move || accounts::skills_hub::share::give(&env::support_dir(), &env::home(), &agents, &links, &keep))
         .await.map_err(|_| "Nie udało się zapisać ustawienia.".to_string())?
 }
 
 #[tauri::command(async)]
-async fn skills_share_undo(lock: State<'_, lock::Lock>) -> Result<(), String> {
+async fn skills_share_undo(lock: State<'_, lock::Lock>, id: u64) -> Result<(), String> {
     unlocked(&lock)?;
-    tauri::async_runtime::spawn_blocking(|| accounts::skills_hub::share::undo(&env::support_dir(), &env::home()))
+    tauri::async_runtime::spawn_blocking(move || accounts::skills_hub::share::undo(&env::support_dir(), &env::home(), id))
         .await.map_err(|_| "Nie udało się cofnąć zmiany.".to_string())?
 }
 
@@ -2898,9 +2915,23 @@ async fn skills_share_only_claude(lock: State<'_, lock::Lock>, id: String) -> Re
 }
 
 #[tauri::command(async)]
-async fn skills_share_keep(lock: State<'_, lock::Lock>, keep: bool) -> Result<(), String> {
+async fn skills_share_keep(lock: State<'_, lock::Lock>, keep: bool, keys: bool) -> Result<(), String> {
     unlocked(&lock)?;
-    accounts::skills_hub::share::set_keep(&env::support_dir(), keep)
+    tauri::async_runtime::spawn_blocking(move || {
+        use accounts::skills_hub::share;
+        share::set(&env::support_dir(), &env::home(), &share::installed(), keep, keys)
+    }).await.map_err(|_| "Nie udało się zapisać ustawienia.".to_string())?
+}
+
+/// The one question about keeping the agents the same, and what Desk did by itself since the last time. `seen`: what the
+/// window has just shown.
+#[tauri::command(async)]
+async fn skills_share_news(lock: State<'_, lock::Lock>, seen: Vec<String>) -> Result<accounts::skills_hub::share::News, String> {
+    unlocked(&lock)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        use accounts::skills_hub::share;
+        share::news(&env::support_dir(), &env::home(), &share::installed(), asks_about_skills(), &seen)
+    }).await.map_err(|_| "Nie udało się odczytać skilli.".to_string())?
 }
 
 #[tauri::command(async)]
@@ -4436,6 +4467,7 @@ impl mcp::McpHost for DesktopMcpHost {
             extra.as_deref().filter(|_| for_chat.is_none()).unwrap_or_default(),
             permission,
             false,
+            req.task.is_some(),
             lock::Permit::Unlocked,
         )?;
         if let Some(parent) = &req.parent {
@@ -5194,7 +5226,11 @@ pub fn run() {
             sessions.prepare_startup(&ids, saved.tmux_menu, !env::is_dev());
             let hooks = hooks::install(&support)?;
             brake::desk::start(app.handle(), &support, &saved);
-            std::thread::spawn(install_builtin_skills);
+            let own = app.handle().clone();
+            let _ = std::thread::Builder::new().name("skills-same".into()).spawn(move || {
+                install_builtin_skills();
+                keep_skills_same(own);
+            });
             let beat = app.handle().clone();
             hooks::start_heartbeat(hooks.state_dir.clone(), move || {
                 // Hooks wait for the phone only when it can actually answer.
@@ -5956,6 +5992,7 @@ pub fn run() {
             skills_share_link,
             skills_share_only_claude,
             skills_share_keep,
+            skills_share_news,
             skills_hub_toggle,
             skills_hub_add,
             skills_hub_test,

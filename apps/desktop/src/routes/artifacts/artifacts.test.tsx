@@ -433,7 +433,7 @@ describe("on the screen", () => {
       await step(() => [one, two].forEach((a) => mocks.changed.forEach((fn) => fn({ ...a, saved: true }))));
       await later();
       expect(mocks.toast).toHaveBeenCalledTimes(1);
-      expect(mocks.toast.mock.calls[0].slice(0, 2)).toEqual(["Makieta „Koszyk na telefonie” czeka na Twoją ocenę.", "Zobacz"]);
+      expect(mocks.toast.mock.calls[0].slice(0, 2)).toEqual(["sklep · Makieta „Koszyk na telefonie” czeka na Twoją ocenę.", "Zobacz"]);
       await show(<ArtifactViewer locked={false} />);
       await step(() => mocks.toast.mock.calls[0][2]());
       expect(frame()).toBeTruthy();

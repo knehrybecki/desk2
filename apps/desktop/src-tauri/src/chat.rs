@@ -549,6 +549,10 @@ pub(crate) const CLAUDE_READ_TOOLS: &[&str] = &[
 /// The panel above the message field shows the questions of the tool only; `lib/attention.ts` reads this shape.
 const ASK_WITH_THE_TOOL: &str = "When you wait for a decision of the user, ask with the AskUserQuestion tool instead of listing questions in your reply. This does not mean asking more often than you otherwise would. Put the option you recommend first, end its label with (Recommended) or (Zalecane) in the language of the conversation, and say why in one sentence in its description. Ask for consent to publish, send, pay, delete or declare anything as its own question with the header Zgoda or Consent: label the consenting option with the action itself, name in the question everything it touches exactly as the commands will (repository as owner/name, version, branch, address, file, package), say in its description what will happen, and label the refusal Nie teraz or Not now. Desk's safety brake compares the consent with the commands and asks once more when something was not named.";
 
+/// In auto mode Claude Code itself offers `cat`, `sed` and scripts for reading and changing files, and agents took that
+/// up: most of their commands did what Read and Edit do, and nearly half had a `cd`, often to where they already were.
+const FILES_WITH_THE_TOOLS: &str = "Read text files with the Read tool and change them with Edit or Write, not with cat, head, sed, python or redirects, even where another instruction leaves you the choice. The shell is for searching (rg), git and running programs. It starts in your working folder: do not cd to where you already are, and for another folder pass its path (git -C, pnpm -C).";
+
 /// Short instruction (<= 1200 chars) sent only to chat-view sessions when `chatCards` is enabled.
 pub(crate) const CHAT_CARDS_PROMPT_PL: &str = r#"Zacznij od jednego zdania z wnioskiem. Blok ```desk-karta z JSON {"karta":"...","tytul":"...","tekst":"...",...} dodaj tylko wtedy, gdy grafika jest szybsza niż tekst: sprawy: pozycje:[{id,gdzie,pytanie,krotko,opcje:[]}]; prace: pozycje:[{nazwa,model,stan:"gotowe"|"trwa"|"stoi",kroki:[a,b],teraz}]; wykres: jednostka,os:[],serie:[{nazwa,v:[]}],uwaga:[idx,tekst]; os: od,do (min od północy, np. 10:00=600),pozycje:[{nazwa,od,do,rodzaj:"praca"|"czeka"}]; porownanie: przed,po (ścieżka z projektu lub artifact:id),zmiany:[]; schemat: wezly:[{id,nazwa,ikona,opis}],linie:[[od,do,opis]],powrot:[od,do,opis]; rysunek: w,h,opis,kreski:[["l",x1,y1,x2,y2],["p",x1,y1,...],["o",cx,cy,r],["s",x1,y1,x2,y2],["m",x1,y1,x2,y2],["t",x,y,"etykieta","middle"]]. Na zwykłe pytanie, wyjaśnienie lub polecenie NIE dodawaj karty. Bez HTML i adresów http/https. Zawsze podaj pola karta, tytul i zwykły opis w tekst. Podaj surowe liczby; Desk sam liczy sumy i skalę. Karta sprawy nie zastępuje zgody na narzędzia; do zgód używaj pytania narzędziem."#;
 
@@ -612,11 +616,12 @@ impl Config {
         ]).args(claude_trust_flags(self.permission == Permission::Read));
         if self.permission != Permission::Read {
             cmd.args(["--permission-prompt-tool", "stdio", "--append-system-prompt"]);
+            let mut rules = format!("{ASK_WITH_THE_TOOL} {FILES_WITH_THE_TOOLS}");
             if let Some(cards) = self.mcp.cards_prompt {
-                cmd.arg(format!("{ASK_WITH_THE_TOOL}\n\n{cards}"));
-            } else {
-                cmd.arg(ASK_WITH_THE_TOOL);
+                rules.push_str("\n\n");
+                rules.push_str(cards);
             }
+            cmd.arg(rules);
         }
         match self.permission {
             Permission::Yolo => cmd.args(crate::agents::claude_full().split(' ')),
@@ -643,12 +648,15 @@ impl Config {
 
     /// The safety brake and the queue of heavy work, for a conversation. A CLI started only to read its commands or
     /// its context gets no turn, so it runs no hooks.
-    fn add_queue(&self, cmd: &mut Command, support: &Path) {
+    fn add_queue(&self, cmd: &mut Command, support: &Path, chat: &str) {
         if self.agent != Agent::Claude || self.permission == Permission::Read {
             return;
         }
         // Without the file Claude does not start, and that is meant: the safety brake is in it.
-        let settings = crate::hooks::queue_settings(support);
+        let delegated = [TILE_CHAT, "tile:"].iter().find_map(|kind| chat.strip_prefix(kind))
+            .is_some_and(|slug| crate::tiles::parent_of(&support.join("state"), slug).is_some());
+        let smooth = crate::layout::load(&crate::layout::desk2_path(support)).smooth;
+        let settings = crate::hooks::settings_for(crate::hooks::queue_settings(support), delegated, &smooth);
         if settings.is_file() || !cfg!(test) {
             cmd.arg("--settings").arg(settings);
         }
@@ -1334,7 +1342,7 @@ impl Chat {
             let paths: Vec<_> = images.iter().map(|file| file.path().to_owned()).collect();
             let mut cmd = self.config.command(self.session_id.as_deref(), &paths);
             let support = crate::env::support_dir();
-            self.config.add_queue(&mut cmd, &support);
+            self.config.add_queue(&mut cmd, &support, self.background.id());
             self.config.add_hub_mcp(&mut cmd, &support)?;
             if self.screen && agent == Agent::Claude && self.config.permission == Permission::Read {
                 cmd.args(["--system-prompt", SCREEN_SYSTEM]).env("MAX_THINKING_TOKENS", "0");
@@ -3250,7 +3258,7 @@ mod tests {
         let settings = |agent, mode| {
             let c = config(agent, mode);
             let mut cmd = c.command(None, &[]);
-            c.add_queue(&mut cmd, support.path());
+            c.add_queue(&mut cmd, support.path(), "seschat:own-1");
             let args: Vec<_> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
             args.iter().position(|a| a == "--settings").map(|at| args[at + 1].clone())
         };
@@ -3287,6 +3295,7 @@ mod tests {
             ),
         ] {
             let c = config(Agent::Claude, mode);
+            let rules = format!("{ASK_WITH_THE_TOOL} {FILES_WITH_THE_TOOLS}");
             let mut expected = vec![
                 "-p",
                 "--output-format",
@@ -3299,7 +3308,7 @@ mod tests {
             ];
             expected.extend(claude_trust_flags(mode == Permission::Read));
             if mode != Permission::Read {
-                expected.extend(["--permission-prompt-tool", "stdio", "--append-system-prompt", ASK_WITH_THE_TOOL]);
+                expected.extend(["--permission-prompt-tool", "stdio", "--append-system-prompt", rules.as_str()]);
             }
             expected.extend(claude);
             expected.extend(["--resume=session", "--effort=high", "--model=example"]);

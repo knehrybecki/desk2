@@ -16,7 +16,7 @@ import { setPrefs } from "@/state/prefs";
 
 const fake = vi.hoisted(() => ({
   chats: {} as Record<string, any>,
-  desk: { accounts: [], layout: { saved: {} }, updateLayout: () => {}, home: "/home/u", openProjectSession: () => {}, locked: false },
+  desk: { accounts: [], agents: [], layout: { saved: {} }, updateLayout: () => {}, home: "/home/u", openProjectSession: () => {}, locked: false },
   notices: { view: { rows: [], dots: [] } },
   toast: () => {},
   go: () => {},

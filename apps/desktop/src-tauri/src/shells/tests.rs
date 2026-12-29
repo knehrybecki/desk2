@@ -62,7 +62,7 @@ fn a_command_is_told_from_the_helpers_of_an_agent() {
     assert_eq!(given(&args(&["node", "-c", "x"]), false), None);
     assert_eq!(name_of("cd /w && cd shop && pnpm   dev"), "pnpm dev");
     assert_eq!([agent(&args(&["/opt/bin/claude"])), agent(&args(&["node", "/lib/bin/codex.js"])), agent(&args(&["node", "server.js"])), agent(&args(&["-zsh"]))], [Some(true), Some(false), None, None]);
-    assert!(spared(&args(&["tmux: server"])) && spared(&args(&["/usr/bin/tmux", "new"])) && !spared(&args(&["node", "tmux"])));
+    assert!(spared(&args(&["tmux: server"])) && spared(&args(&["/usr/bin/tmux", "new"])) && spared(&args(&["/usr/bin/desk-2", "--desk-browser-mcp"])) && !spared(&args(&["node", "tmux"])));
 }
 
 #[test]

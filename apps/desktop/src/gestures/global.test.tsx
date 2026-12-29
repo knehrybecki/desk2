@@ -51,7 +51,7 @@ vi.mock("@/components/ClosingHost", () => ({ ClosingHost: () => null }));
 vi.mock("@/components/AccountPickDialog", () => ({ AccountPickDialog: () => null }));
 vi.mock("@/components/VoiceEnginePanel", () => ({ VoiceEngineNotice: () => null, VoiceEnginePanel: () => null }));
 vi.mock("@/components/VoiceAvatar", () => ({ VoiceAvatar: () => null }));
-vi.mock("@/routes/artifacts/artifactData", async (original) => ({ ...(await original<object>()), useArtifacts: () => ({ artifacts: [], ready: true, error: "", put: () => {} }) }));
+vi.mock("@/routes/artifacts/artifactData", async (original) => ({ ...(await original<object>()), useMockupsWaiting: () => 0 }));
 vi.mock("@/state/onboarding", () => ({ useFirstRun: () => ({ data: undefined }) }));
 vi.mock("@/state/call", () => ({ useCall: () => ({ engine: { setLocked: vi.fn() }, state: { phase: "idle" } }) }));
 vi.mock("@/components/Rail", () => ({ Rail: () => <div>Rail</div> }));
@@ -66,6 +66,7 @@ vi.mock("@/components/notices/NoticeStack", () => ({ NoticeCards: () => null, To
 vi.mock("@/components/notices/NoticeBox", () => ({ NoticeBox: () => null }));
 vi.mock("@/components/UnsavedFiles", () => ({ UnsavedFilesCount: () => null }));
 vi.mock("@/components/WorktreeDiskNotice", () => ({ WorktreeDiskNotice: () => null }));
+vi.mock("@/components/SkillsSameNotice", () => ({ SkillsSameNotice: () => null }));
 vi.mock("@/components/CallVoiceConsentNotice", () => ({ CallVoiceConsentNotice: () => null, BotCallConsentNotice: () => null }));
 vi.mock("@/components/SendSelection", () => ({ SendSelection: () => null }));
 vi.mock("@/components/TranscriptionIndicator", () => ({ TranscriptionIndicator: () => null }));

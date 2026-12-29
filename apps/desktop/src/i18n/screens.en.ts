@@ -2216,6 +2216,8 @@ export const screensEn: Record<string, string> = {
   "Ta rozmowa ma już wszystkie obrazki, na które pozwalają ustawienia.": "This conversation already has all the pictures that the settings allow.",
   "Przewiń na dół rozmowy": "Scroll to the bottom of the conversation",
   "Na dół": "To bottom",
+  "Brak serwerów MCP.": "No MCP servers.",
+  "Ten agent używa połączeń z własnych ustawień. Zobaczysz je na ekranie „Skille i połączenia”.": "This agent uses the connections from its own settings. You can see them on the screen “Skills and connections”.",
 
   // Desktop views and controls
   "Nie ma tu jeszcze żadnej sesji": "No sessions here yet",

@@ -164,6 +164,7 @@ pub(crate) fn tell(app: &AppHandle, artifact: Artifact, saved: bool) {
     news.entry.name = artifact.name.clone();
     news.entry.text = artifact.latest().note.clone();
     news.entry.agent = artifact.latest().author.agent.clone();
+    news.entry.project = artifact.project.clone();
     let changed = Changed { artifact: artifact.into(), saved };
     let _ = app.emit_filter(EVENT, changed, |to| {
         matches!(to, tauri::EventTarget::Webview { label } | tauri::EventTarget::WebviewWindow { label } | tauri::EventTarget::AnyLabel { label } if page::may_ask(label))

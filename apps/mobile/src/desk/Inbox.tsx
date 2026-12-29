@@ -48,7 +48,7 @@ function KindLine({ i, n }: { i: InboxWords; n: Notice }) {
   return (
     <View style={s.kind}>
       {waits ? <View style={[s.kindDot, { backgroundColor: bad ? C.minus : C.waiting }]} /> : <Icon d={ICON.check} size={14} color={C.subtle} />}
-      <T look="sm" color={bad ? C.minus : waits ? C.waiting : C.muted} style={MEDIUM}>{i.kinds[n.kind]}</T>
+      <T look="sm" color={bad ? C.minus : waits ? C.waiting : C.muted} style={MEDIUM}>{[i.kinds[n.kind], n.kind === 'mockup' && n.project.split(/[\\/]/).filter(Boolean).at(-1)].filter(Boolean).join(' · ')}</T>
     </View>
   );
 }

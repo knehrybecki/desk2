@@ -746,6 +746,7 @@ fn open_new(
         extra,
         permission,
         approve_workflow_report,
+        true,
         permit,
     )?;
     if before.iter().any(|s| s.slug == slug) {

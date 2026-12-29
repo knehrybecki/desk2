@@ -154,6 +154,8 @@ export interface Smooth {
   sharedBuild?: boolean;
   /** Maximum size of Desk's saved target templates in GB (20..=100). */
   sharedLimitGb?: number;
+  /** On macOS sessions that were given their work go without rust-analyzer. */
+  lightRust?: boolean;
 }
 
 export interface Layout {

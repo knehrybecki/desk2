@@ -848,6 +848,23 @@ pub fn alone_settings(support_dir: &Path) -> PathBuf {
     crate::env::runtime_dir(support_dir).join("claude-alone.json")
 }
 
+/// The plugin of Claude Code that starts rust-analyzer as soon as an agent changes a Rust file: about 5 GB for each
+/// session, and it compiles.
+const RUST_ANALYZER: &str = "rust-analyzer-lsp@claude-plugins-official";
+
+/// The same settings without rust-analyzer. A file of its own: Claude reads one `--settings`, and the hooks are in it.
+fn light(settings: &Path) -> PathBuf {
+    settings.with_extension("light.json")
+}
+
+/// The file for `--settings` of a session: one that was given its work (`delegated`) goes without rust-analyzer on a
+/// Mac, a session of the person never does. Other language servers stay.
+pub fn settings_for(settings: PathBuf, delegated: bool, smooth: &crate::heavy::Smooth) -> PathBuf {
+    let light = light(&settings);
+    // Without the file Claude would not start.
+    if cfg!(target_os = "macos") && delegated && smooth.on && smooth.light_rust && light.is_file() { light } else { settings }
+}
+
 /// (Re)write the hook script and the settings file passed to `--settings`.
 pub fn install(support_dir: &Path) -> std::io::Result<HookFiles> {
     let state_dir = support_dir.join("state");
@@ -899,6 +916,13 @@ pub fn install(support_dir: &Path) -> std::io::Result<HookFiles> {
     all["disableAllHooks"] = false.into();
     std::fs::write(&settings, all.to_string())?;
     std::fs::write(queue_settings(support_dir), only(with_queue(Mode::Chat)))?;
+    if cfg!(target_os = "macos") {
+        for full in [settings.clone(), queue_settings(support_dir)] {
+            let mut less: serde_json::Value = serde_json::from_slice(&std::fs::read(&full)?)?;
+            less["enabledPlugins"] = serde_json::json!({ RUST_ANALYZER: false });
+            std::fs::write(light(&full), less.to_string())?;
+        }
+    }
     let _ = crate::heavy::shims::ensure(support_dir);
     Ok(HookFiles {
         settings,
@@ -1435,6 +1459,26 @@ mod tests {
             "'/Users/k/Library/Application Support/desk/desk-hook.sh' Stop"
         );
         assert_eq!(v["hooks"].as_object().unwrap().len(), EVENTS.len());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn only_a_session_that_was_given_its_work_goes_without_rust_analyzer() {
+        let tmp = tempfile::tempdir().unwrap();
+        let files = install(tmp.path()).unwrap();
+        let read = |path: &Path| serde_json::from_slice::<serde_json::Value>(&std::fs::read(path).unwrap()).unwrap();
+        let on = crate::heavy::Smooth::default();
+        for full in [files.settings.clone(), queue_settings(tmp.path())] {
+            // The person's own session gets the very same file as ever, whatever Options say.
+            assert_eq!(settings_for(full.clone(), false, &on), full);
+            assert!(read(&full).get("enabledPlugins").is_none());
+            let mut less = read(&settings_for(full.clone(), true, &on));
+            assert_eq!(less.as_object_mut().unwrap().remove("enabledPlugins").unwrap(), serde_json::json!({ RUST_ANALYZER: false }));
+            assert_eq!(less, read(&full), "the safety brake and the queue stay");
+            for off in [crate::heavy::Smooth { light_rust: false, ..on.clone() }, crate::heavy::Smooth { on: false, ..on.clone() }] {
+                assert_eq!(settings_for(full.clone(), true, &off), full);
+            }
+        }
     }
 
     /// The shell hook (macOS, Linux); Windows runs `desk --desk-hook`.

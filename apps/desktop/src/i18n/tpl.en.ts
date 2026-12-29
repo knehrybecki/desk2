@@ -59,7 +59,6 @@ export const tplEn = {
   "rz.022b": "Improving the prompt…",
   "rz.023": "Open workflow",
   "rz.024": "MCP tools",
-  "rz.025": "No MCP servers.",
   "rz.026": "Permissions: {{permName}}",
   "rz.027": "Agent permissions",
   "rz.028": "Model {{model}}, effort {{effortName}}",

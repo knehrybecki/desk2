@@ -70,6 +70,14 @@ test("Linux .deb config recommends tmux and has no unused tauri.deb.conf.json", 
   );
 });
 
+test("the .deb installs next to the first Desk, which owns /usr/bin/desk and desk.png", () => {
+  const read = (name) => JSON.parse(fs.readFileSync(path.join(rootDir, "apps/desktop/src-tauri", name), "utf8"));
+  const { conflicts, replaces } = read("tauri.conf.json").bundle.linux.deb;
+  assert.deepEqual([conflicts, replaces], [undefined, undefined], "the first Desk must stay");
+  // The icons and the menu entry take their name from it.
+  assert.equal(read("tauri.linux.conf.json").mainBinaryName, "desk-2");
+});
+
 test("release workflow lists build-essential and pkg-config for Linux builds", () => {
   const workflow = fs.readFileSync(path.join(rootDir, ".github/workflows/release.yml"), "utf8");
   const installLine = workflow.split("\n").find((line) => line.includes("libwebkit2gtk-4.1-dev"));

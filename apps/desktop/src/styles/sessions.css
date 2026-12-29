@@ -30,7 +30,8 @@
 .se .se-small{font-size:11px;line-height:16px}
 .se .chev{width:12px;height:12px;color:var(--fg-muted);transition:transform .16s}
 .se .chev[data-open=false]{transform:rotate(-90deg)}
-.se .se-side{flex:0 0 clamp(248px,23%,292px);border-right:1px solid var(--hairline);background:var(--rail)}
+/* From the width of the window: the panel on the right belongs to a session, and the list must not move when another one is opened. */
+.se .se-side{flex:0 0 clamp(248px,23vw,292px);border-right:1px solid var(--hairline);background:var(--rail)}
 /* Edges of every side list (docs/LAYOUT.md): boxes at 12 px, what is in them and the headings at 20 px. */
 .se .se-heading{flex:none;height:58px;padding:0 var(--space-3) 0 var(--space-5)}
 .se .se-side>.kw-waiting{flex:none;max-height:50%;margin:0 var(--space-3) var(--space-3);overflow:auto}
@@ -348,11 +349,7 @@ html[data-arranging],html[data-arranging] *{cursor:grabbing!important;user-selec
   .se .se-views button{padding:0 var(--space-1\.5)}
 }
 @container deskSessions (max-width:980px){
-  .se .se-side>.kw-waiting{margin:0 var(--space-2) var(--space-2)}
-  .se .se-side{flex-basis:233px}
   .se .se-side[data-compact=true]{display:none}
-  .se .se-heading{padding:0 var(--space-2) 0 var(--space-4)}
-  .se .se-tree{padding:0 var(--space-2) var(--space-2)}
   .se .se-actions{padding:8px}
   .se .se-tool .se-less,.se .se-layout svg{display:none}
   .se .se-tools .vsep{display:none}

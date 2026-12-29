@@ -349,7 +349,7 @@ pub(super) fn rows(support: &Path, home: &Path, found: &mut Vec<DiscoveredSkill>
             content: Some(shipped.text().into()),
         };
         for (agent, dirs) in &folders {
-            if !state.is_off(shipped.name, agent) && has(&state, shipped.name, dirs) && allowed(support, home, &row, agent)? {
+            if !state.is_off(shipped.name, agent) && has(&state, shipped.name, dirs) && allowed(support, home, &row, agent).unwrap_or(true) {
                 row.synced_agents.push(agent.to_string());
             }
         }
@@ -370,7 +370,10 @@ pub(super) fn set(support: &Path, home: &Path, skill: &DiscoveredSkill, agent: &
         let elsewhere = taken(&state, name, &also_reads(home, agent));
         let mut placed = false;
         if !elsewhere {
-            for dir in &dirs { placed |= place(support, &mut state, name, dir)?; }
+            for dir in &dirs {
+                files::check_writable(agent, dir)?;
+                placed |= place(support, &mut state, name, dir).map_err(|_| files::cannot_write(agent, dir))?;
+            }
         }
         if !placed {
             return Err(if elsewhere || taken(&state, name, &dirs) { "Folder skilla został utworzony poza Desk. Nie zostanie nadpisany ani usunięty." } else { "Tego agenta nie ma jeszcze na tym komputerze." }.into());
@@ -384,12 +387,15 @@ pub(super) fn set(support: &Path, home: &Path, skill: &DiscoveredSkill, agent: &
         if !shared.is_empty() && !reads_claude(agent) {
             return Err("Ten agent ma wspólny folder skilli z innym agentem. Wyłącz skill najpierw u tamtego.".into());
         }
-        for dir in own { take_away(&mut state, &dir, name)?; }
+        for dir in own {
+            files::check_writable(agent, &dir)?;
+            take_away(&mut state, &dir, name).map_err(|_| files::cannot_write(agent, &dir))?;
+        }
         state.off.entry(name.into()).or_default().insert(agent.into());
     }
     state.write(support)?;
     if reads_claude(agent) && allowed(support, home, skill, agent)? != enabled {
-        return if agent == "grok" { grok::set_skill(home, name, enabled) } else { skill_config(support, home, skill, agent, enabled) };
+        return if agent == "grok" { grok::set_skill(support, home, name, enabled) } else { skill_config(support, home, skill, agent, enabled) };
     }
     Ok(())
 }

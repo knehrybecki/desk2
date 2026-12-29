@@ -529,7 +529,7 @@ export function describeTool(name: string, input: string, tr?: (text: string) =>
   const path = kind === "edit" ? editedPaths(input)[0] : str(i.file_path) || str(i.path) || str(i.Path) || str(i.notebook_path);
   const file = path ? baseName(path) : "";
   const first = (...values: unknown[]) => values.map(str).find(Boolean) ?? "";
-  const [, server = "", tool = ""] = name.split("__");
+  const [, server = "", ...tool] = name.split("__");
   const target = {
     read: () => file || first(i.title),
     search: () => first(i.pattern, i.query) || file || first(i.title),
@@ -537,7 +537,7 @@ export function describeTool(name: string, input: string, tr?: (text: string) =>
     web: () => first(i.query, i.url, i.title),
     browser: () => "",
     skill: () => first(i.skill, i.command),
-    mcp: () => `${server} · ${tool}`,
+    mcp: () => `${server} · ${tool.join("__")}`,
     // Codex sends the command itself.
     shell: () => plainCommand(first(i.command, i.cmd, i.CommandLine, i.title) || (/^\s*\{/.test(input) ? "" : input)),
     edit: () => file,
@@ -697,13 +697,25 @@ export function approvalText(tool: string, summary: string, tr: (text: string) =
     const { ask, details } = browserStep(summary, tr);
     return { title: ask, text: details };
   }
+  return { title: tr("Zezwolić: {tool}?").replace("{tool}", () => askedName(tool, summary, tr)), text: approvalSummary(tool, summary, tr) };
+}
+
+/** What a request is about, in a word or two. */
+function askedName(tool: string, summary: string, tr: (text: string) => string): string {
   const info = describeTool(tool, summary);
-  const asked = tool === "mcp__desk__check_changed" ? tr("sprawdzenie zmienionych plików")
+  return tool === "mcp__desk__check_changed" ? tr("sprawdzenie zmienionych plików")
     : info.kind === "mcp" ? info.target
     : /^(?:commandExecution|execCommandApproval)$/.test(tool) ? tr("polecenie")
     : /^(?:fileChange|applyPatchApproval)$/.test(tool) ? tr("zmiany w plikach")
     : tool;
-  return { title: tr("Zezwolić: {tool}?").replace("{tool}", () => asked), text: approvalSummary(tool, summary, tr) };
+}
+
+/** What stays in the chat after the answer: the command or the file, and where the request is only data, the name of the tool. */
+export function answeredWhat(pend: Pick<PermissionDetails, "tool" | "summary" | "brake">, tr: (text: string) => string): string {
+  if (pend.brake?.length) return [...new Set(pend.brake.map((hit) => hit.what))].join(", ");
+  if (pend.tool === BROWSER_TOOL) return browserStep(pend.summary, tr).ask.replace(/\?$/, "");
+  const first = approvalSummary(pend.tool, pend.summary, tr).trim().split("\n")[0];
+  return !first || first.startsWith("{") ? askedName(pend.tool, pend.summary, tr) : first.slice(0, 200);
 }
 
 /** The question in plain words where the words under it say the rest. What the safety brake stopped keeps its own title. */

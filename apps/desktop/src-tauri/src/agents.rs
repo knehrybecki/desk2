@@ -1092,6 +1092,8 @@ fn install_command_only(agent: &str) -> Result<String, String> {
 
 pub(crate) const DELEGATED_TASK_RULE_PREFIX_PL: &str = "Zasada Deska:";
 pub(crate) const DELEGATED_TASK_RULE_PREFIX_EN: &str = "Desk rule:";
+/// How every delegated task begins, in Polish and in English.
+pub(crate) const DELEGATED_TASK_HEADS: [&str; 2] = ["Zadanie od sesji głównej:", "Task from the main session:"];
 
 const DELEGATED_TASK_RULE_PL: &str = "Zasada Deska: w trakcie pracy testuj tylko to, co zmieniłeś (pojedyncze pliki testów); całego zestawu ani pełnej kompilacji nie uruchamiaj, zrobi to raz Kierownik po scaleniu; nowy test zostaw tylko wtedy, gdy łapie realny, poważny błąd, którego nie złapią typy ani istniejące testy; przed końcem zatrzymaj swoje procesy.";
 const DELEGATED_TASK_RULE_EN: &str = "Desk rule: while working, test only what you changed (single test files); do not run the full test suite or a full build, the Manager will run them once after merging; keep a new test only when it catches a real, serious bug that types or existing tests would miss; stop your processes before finishing.";
@@ -1155,17 +1157,34 @@ pub(crate) fn task_text_for(task: &str, project: Option<&Path>) -> String {
 
 pub(crate) fn task_text_for_agent(task: &str, project: Option<&Path>, has_desk_mcp: bool) -> String {
     let has_vitest = !has_desk_mcp && project.is_some_and(project_uses_vitest);
-    task_text_in(task, crate::i18n::english(), has_vitest, has_desk_mcp)
+    let english = crate::i18n::english();
+    let text = task_text_in(task, english, has_vitest, has_desk_mcp);
+    match project {
+        // In the paragraph of the rule: what follows it is cut from titles together with it.
+        Some(dir) if !task.contains(DELEGATED_TASK_RULE_PREFIX_PL) && !task.contains(DELEGATED_TASK_RULE_PREFIX_EN) => format!("{text} {}", folder_rule(dir, english)),
+        _ => text,
+    }
+}
+
+/// Nearly half of the commands of sub-sessions had a `cd`, a third of those to the folder they were already in.
+fn folder_rule(dir: &Path, english: bool) -> String {
+    let dir = dir.display();
+    if english {
+        format!("Your session already runs in {dir}: run commands there without cd, and for a subfolder give the path (pnpm -C, git -C).")
+    } else {
+        format!("Twoja sesja działa już w folderze {dir}: polecenia uruchamiaj w nim bez cd, a dla podfolderu podaj ścieżkę (pnpm -C, git -C).")
+    }
 }
 
 fn task_text_in(task: &str, english: bool, has_vitest: bool, has_desk_mcp: bool) -> String {
-    let (head, rule) = match (english, has_desk_mcp, has_vitest) {
-        (false, true, _) => ("Zadanie od sesji głównej:", DELEGATED_TASK_RULE_MCP_PL),
-        (true, true, _) => ("Task from the main session:", DELEGATED_TASK_RULE_MCP_EN),
-        (false, false, true) => ("Zadanie od sesji głównej:", DELEGATED_TASK_RULE_VITEST_PL),
-        (false, false, false) => ("Zadanie od sesji głównej:", DELEGATED_TASK_RULE_PL),
-        (true, false, true) => ("Task from the main session:", DELEGATED_TASK_RULE_VITEST_EN),
-        (true, false, false) => ("Task from the main session:", DELEGATED_TASK_RULE_EN),
+    let head = DELEGATED_TASK_HEADS[usize::from(english)];
+    let rule = match (english, has_desk_mcp, has_vitest) {
+        (false, true, _) => DELEGATED_TASK_RULE_MCP_PL,
+        (true, true, _) => DELEGATED_TASK_RULE_MCP_EN,
+        (false, false, true) => DELEGATED_TASK_RULE_VITEST_PL,
+        (false, false, false) => DELEGATED_TASK_RULE_PL,
+        (true, false, true) => DELEGATED_TASK_RULE_VITEST_EN,
+        (true, false, false) => DELEGATED_TASK_RULE_EN,
     };
     if task.contains(DELEGATED_TASK_RULE_PREFIX_PL) || task.contains(DELEGATED_TASK_RULE_PREFIX_EN) {
         format!("{head}\n{task}")
@@ -1311,6 +1330,8 @@ mod selected_tests{
   assert!(!project_uses_vitest(&rust_only));
   assert!(!task_text_for("Popraw", Some(&rust_only)).contains("vitest"));
   assert!(task_text_for_agent("Popraw", Some(&rust_only), true).contains("desk.check_changed"));
+  // The folder stands in the paragraph of the rule, which titles leave out.
+  assert!(task_text_for("Popraw", Some(&rust_only)).rsplit_once("\n\n").unwrap().1.contains(&rust_only.display().to_string()));
 
   let monorepo = tmp.path().join("shop");
   std::fs::create_dir_all(monorepo.join("apps/web")).unwrap();

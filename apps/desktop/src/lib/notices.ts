@@ -123,7 +123,7 @@ export function placeOf(n: Notice, tr: Tr): string {
   // First on which computer: the same project may be on both.
   if (n.computer) return [n.computer, base(n.project)].filter(Boolean).join(" · ");
   if (n.kind === "summary") return tr("Kierownik");
-  if (n.kind === "mockup") return tr("makieta, wersja {n}").replace("{n}", n.id.split(":").at(-1) ?? "1");
+  if (n.kind === "mockup") return [base(n.project), tr("makieta, wersja {n}").replace("{n}", n.id.split(":").at(-1) ?? "1")].filter(Boolean).join(" · ");
   if (n.child) return tr("podsesja");
   return n.project ? base(n.project) : n.chat.startsWith("talk:") ? tr("rozmowa") : "";
 }

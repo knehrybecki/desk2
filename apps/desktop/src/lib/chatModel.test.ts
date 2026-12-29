@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ChatEvent } from "@desk2/protocol";
-import { approvalSummary, approvalText, askNeedsRaw, askTitle, chatReducer, contextPercent, describeTool, editedPaths, emptyChat, lastFailedCommand, subagentCards, workedLabel, type AgentTurn, type ChatState } from "./chatModel";
+import { approvalSummary, answeredWhat, approvalText, askNeedsRaw, askTitle, chatReducer, contextPercent, describeTool, editedPaths, emptyChat, lastFailedCommand, subagentCards, workedLabel, type AgentTurn, type ChatState } from "./chatModel";
 
 type Ev = ChatEvent extends infer E ? (E extends { chatId: string } ? Omit<E, "chatId"> : never) : never;
 const run = (events: Ev[], from: ChatState = emptyChat()) =>
@@ -375,6 +375,13 @@ describe("questions of the agents", () => {
       { ...envelope, toolCall: { ...envelope.toolCall, content: [{ type: "content", content: { type: "text", text: "Also deletes b" } }] } },
       { ...envelope, toolCall: { rawInput: { command: "ls" } } },
     ]) expect(asked("Run it", request).text).toBe(JSON.stringify(request));
+  });
+
+  it("names the connection and the tool of a server, also after the answer", () => {
+    const ask = { tool: "mcp__notes__show__all", summary: '{"id":7}' };
+    expect(approvalText(ask.tool, ask.summary, same)).toEqual({ title: "Zezwolić: notes · show__all?", text: '{"id":7}' });
+    expect(answeredWhat(ask, same)).toBe("notes · show__all");
+    expect(answeredWhat({ tool: "Bash", summary: '{"command":"ls -l"}' }, same)).toBe("ls -l");
   });
 
   it("never lets the input of an MCP tool pass for a request of an agent", () => {

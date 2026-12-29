@@ -31,7 +31,7 @@ test("only the macOS servers on Linux need zig", () => {
 // Desk 2.0.0 to 2.0.19 went out without the server, and "Dodaj serwer" ended with an error for everybody.
 test("no release can go out without the server files", () => {
   const release = read("../../../.github/workflows/release.yml");
-  assert.match(release, /needs: serve/);
+  assert.match(release, /needs: \[serve, draft\]/);
   assert.match(release, /serve-helper\.mjs --check/);
   // Machines with macOS run out on GitHub, and Windows and Linux would wait for one.
   assert.match(release, /\n  serve:\n[^]*?runs-on: ubuntu-24\.04\n[^]*?\n  release:\n/);

@@ -551,7 +551,7 @@ fn has_manager_note(text: &str) -> bool {
 /// both are the same in all of them.
 fn topic(text: &str) -> &str {
     let text = text.trim();
-    let text = ["Zadanie od sesji głównej:", "Task from the main session:"].iter().find_map(|head| text.strip_prefix(head)).map_or(text, str::trim_start);
+    let text = crate::agents::DELEGATED_TASK_HEADS.iter().find_map(|head| text.strip_prefix(head)).map_or(text, str::trim_start);
     if let Some((head, tail)) = text.rsplit_once("\n\n")
         && (tail.starts_with(crate::agents::DELEGATED_TASK_RULE_PREFIX_PL)
             || tail.starts_with(crate::agents::DELEGATED_TASK_RULE_PREFIX_EN))

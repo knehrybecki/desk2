@@ -4,7 +4,7 @@ import { useDeskLocked } from "@/components/lockContext";
 import { api } from "@/lib/api";
 import type { AnswerPart } from "@/lib/answerParts";
 import type { MadePicture } from "@/lib/madePicture";
-import { openArtifact, useArtifacts } from "@/routes/artifacts/artifactData";
+import { openArtifact, useArtifact } from "@/routes/artifacts/artifactData";
 import { useChatCardEnv } from "./cards/ChatCardContext";
 import { D, Icon } from "./icons";
 
@@ -42,8 +42,8 @@ function Made({ picture, shape, tr, cls }: { picture: MadePicture; shape: string
   const { id, version, from, left } = picture;
   const env = useChatCardEnv();
   const locked = useDeskLocked();
-  const { artifacts } = useArtifacts();
-  const artifact = env.madePicture ? undefined : artifacts.find((a) => a.id === id);
+  const { artifact: known } = useArtifact(id);
+  const artifact = env.madePicture ? undefined : known;
   const name = artifact?.name || picture.name || tr("Obrazek");
   const { data: url, isError } = useQuery({
     queryKey: ["picture", ...(env.madePicture ? [env.threadId] : []), id, version], enabled: !locked, retry: false, staleTime: Infinity, gcTime: 60_000,

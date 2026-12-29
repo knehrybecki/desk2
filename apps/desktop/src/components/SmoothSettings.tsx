@@ -7,6 +7,7 @@ import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/components/ui/toast";
 import { useTr } from "@/dc/useTr";
 import { SCREEN_ROUTE } from "@/lib/nav";
+import { isMac } from "@/lib/platform";
 import { heatOf, slows } from "@/lib/thermal";
 import { MOST_AT_ONCE, SHARED_LIMIT_MAX, SHARED_LIMIT_MIN, SHARED_LIMIT_STEP, WORK_MODES, WORK_KEY, fill, formatGb, smoothOf, withLimit, workApi, workState } from "@/lib/work";
 import { useDesk } from "@/state/deskContext";
@@ -100,6 +101,8 @@ export function SmoothSettings() {
             <Switch label={tr("Straż pamięci")} checked={saved.memoryGuard} disabled={off} onChange={(memoryGuard) => save({ ...saved, memoryGuard })} />)}
           {work?.seesPerson && row("Najpierw Ty", tr("Gdy piszesz albo klikasz, a komputer jest przeciążony, zadania w sesjach idą wolniej. Pełna moc wraca, gdy odejdziesz od komputera."),
             <Switch label={tr("Najpierw Ty")} checked={saved.youFirst} disabled={off} onChange={(youFirst) => save({ ...saved, youFirst })} />)}
+          {isMac() && row("Podsesje bez analizy Rusta", tr("Claude w podsesjach, roju i workflow nie uruchamia rust-analyzer, który zajmuje ok. 5 GB pamięci na sesję i kompiluje. Twoje własne sesje się nie zmieniają. Działa od następnego startu podsesji."),
+            <Switch label={tr("Podsesje bez analizy Rusta")} checked={!off && !!saved.lightRust} disabled={off} onChange={(lightRust) => save({ ...saved, lightRust })} />)}
           {row("Za gorąco", slows(heat.mode)
             ? fill(tr("Od {limit}°C Desk zwalnia programy w sesjach. Progi i wiatraki zostają tam, gdzie dotąd."), { limit: heat.limit })
             : tr("Desk nie zwalnia sesji przy przegrzaniu. Zmienisz to w ustawieniach temperatury."),

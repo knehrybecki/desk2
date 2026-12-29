@@ -109,7 +109,6 @@ pub(super) fn rows(support: &Path, home: &Path, projects: &[String], here: &[&st
                         Found::Works => {}
                     }
                 }
-                // One damaged file does not take the screen down: its agent has a message instead of switches.
                 Err(why) => { unreadable.insert(agent, why); }
             }
         }
@@ -147,17 +146,11 @@ pub(super) fn give(support: &Path, home: &Path, agent: &str, source: &Source, pl
         return Err(tr!("Połączenie {name} zmieniło się w Claude. Odśwież listę i zobacz je jeszcze raz.", "The connection {name} has changed in Claude. Refresh the list and look at it again.").replace("{name}", &source.spec.name));
     }
     let before = op.links.len();
-    mcp_entry::set(support, home, &source.spec, agent, &Ask { enabled: true, key, replace }, &mut op.links)?;
+    mcp_entry::set(support, home, &source.spec, agent, &Ask { enabled: true, key, replace, gentle: false }, &mut op.links)?;
     Ok(op.links.len() > before)
 }
 
-pub(super) fn take(support: &Path, home: &Path, agent: &str, source: &Source) -> Result<(), String> {
+pub(super) fn take(support: &Path, home: &Path, agent: &str, source: &Source, op: &mut Op) -> Result<(), String> {
     if agent == "grok" && source.grok { return Err(tr!("Grok sam czyta połączenia Claude. Wyłącz to w Grok.", "Grok reads the connections of Claude by itself. Turn it off in Grok.").into()); }
-    mcp_entry::set(support, home, &source.spec, agent, &Ask { enabled: false, key: false, replace: false }, &mut vec![])
-}
-
-/// A new key of a server that this agent has with consent, at the same place.
-pub(super) fn renew(support: &Path, home: &Path, agent: &str, source: &Source) -> Result<(), String> {
-    if !matches!(mcp_entry::find(support, home, &source.spec, agent)?, (Found::Old { key: true }, true)) { return Ok(()); }
-    mcp_entry::set(support, home, &source.spec, agent, &Ask { enabled: true, key: true, replace: false }, &mut vec![])
+    mcp_entry::set(support, home, &source.spec, agent, &Ask { enabled: false, key: false, replace: false, gentle: false }, &mut op.links)
 }

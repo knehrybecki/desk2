@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-skills-share-news"
+description = "Enables the skills_share_news command without any pre-configured scope."
+commands.allow = ["skills_share_news"]
+
+[[permission]]
+identifier = "deny-skills-share-news"
+description = "Denies the skills_share_news command without any pre-configured scope."
+commands.deny = ["skills_share_news"]

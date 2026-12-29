@@ -2144,6 +2144,8 @@ export class Component extends DCLogic {
     const wtToCloud = cloudOn && (s.wtHost === 'cloud' || (wtVerdict ? wtVerdict.place === 'cloud' : false));
     const wtCloudIcon = wtCloudNote ? (wtCloudNote.icon === 'cloud' ? IC_CLOUD : wtCloudNote.icon === 'shield' ? IC_SHIELD : IC_LAPTOP) : IC_LAPTOP;
 
+    // While the sessions come back, a project of which only a sleeping one is there would say that it is closed.
+    const comingBack = !!this.props.startupRestoring && !lanes.some((lane) => lane.frames.some((frame) => frame.live));
     return {
       screenRef: (el) => { this.rootEl = el; },
       treeRef: this.treeRef,
@@ -2243,12 +2245,12 @@ export class Component extends DCLogic {
       gearArrange: () => { this.setState({ barMenu: false }); this.triggerReflow(); },
       gearRestore: () => { this.setState({ barMenu: false }); this.restoreTile(); },
       boardClass: (s.mode === 'grid' ? 'lanes grow' : 'lanes grow se-lone') + (s.reflow ? ' se-reflow' : ''),
-      noFrames: !lanes.some(lane => lane.frames.length),
+      noFrames: !lanes.some(lane => lane.frames.length) || comingBack,
       // After a start the sessions come back one by one. A locked Desk waits with it for its owner.
       bringingBack: !!this.props.startupRestoring, noneYet: !this.props.startupRestoring,
       backTitle: this.tr(this.props.startupLocked ? 'Sesje wrócą po odblokowaniu Deska' : 'Wznawiam sesje'),
       backText: this.props.startupLocked ? '' : this.tr('Za chwilę będą tu sesje, które były otwarte przed zamknięciem Deska.'),
-      lanes,
+      lanes: comingBack ? [] : lanes,
       rename: s.rename,
       renameInput: (e) => this.setState({ rename: e.target.value }),
       renameKey: (e) => {

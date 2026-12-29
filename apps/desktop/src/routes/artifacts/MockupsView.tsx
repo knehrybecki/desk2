@@ -1,16 +1,19 @@
 import type { Artifact, ArtifactKind, ArtifactState } from "@desk2/protocol";
 import { LayoutTemplate } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { AgentAvatar } from "@/components/AgentAvatar";
 import { useDeskLocked } from "@/components/lockContext";
 import { useTr } from "@/dc/useTr";
 import { fill } from "@/routes/flow/flowModel";
+import { normalizeProjectPath } from "@/routes/sessionsModel";
+import { projectRoot } from "@/lib/sessionHistory";
+import { useDesk } from "@/state/deskContext";
 import { usePrefs } from "@/state/prefs";
 import { StateBadge } from "./ArtifactCard";
 import { ArtifactPicture, running } from "./ArtifactFrame";
 import { openArtifact, useArtifacts } from "./artifactData";
 import { MockupCanvas, type Open } from "./MockupCanvas";
-import { fewWait, inProject, matches, projectsOf, whenSaved, type Filter } from "./mockupList";
+import { fewWait, matches, projectToShow, projectsOf, whenSaved, type Choice, type Filter } from "./mockupList";
 
 const STATES: [ArtifactState | null, string][] = [
   [null, "Wszystkie"],
@@ -25,9 +28,30 @@ const KINDS: [ArtifactKind, string][] = [
   ["other", "Inne artefakty"],
 ];
 
-/** Stays when the owner goes to another screen and comes back. */
-let kept: Filter = { kind: "mockup", state: null, project: null };
+/** Stays when the owner goes to another screen and comes back. The state is of one project: in another it could hide what waits. */
+let kept: Pick<Filter, "kind" | "state"> & { of: string | null } = { kind: "mockup", state: null, of: null };
 let keptOpen: Open | null = null;
+
+const CHOSEN = "desk2.mockups.project";
+const lastChosen = (): Choice | null => {
+  try {
+    const { project, work } = JSON.parse(localStorage.getItem(CHOSEN) ?? "null") ?? {};
+    return typeof project === "string" ? { project, work: typeof work === "string" ? work : null } : null;
+  } catch {
+    return null;
+  }
+};
+
+/** The project of the chosen session, by its main folder also in a worktree. */
+function useWorkProject(artifacts: Artifact[]): string | null {
+  const { projects, sessions, activeSlug } = useDesk();
+  const path = sessions.find((s) => s.slug === activeSlug)?.path;
+  if (!path) return null;
+  const root = projectRoot(path, projects);
+  const known = artifacts.find((a) => normalizeProjectPath(a.project) === root)?.project;
+  // Desk may not know the worktree; what the session has saved tells its project too.
+  return known ?? artifacts.find((a) => a.versions.some((v) => v.author.tile === activeSlug))?.project ?? root;
+}
 
 export function MockupsView() {
   // A locked Desk serves no pages: they would load as missing and stay so.
@@ -38,33 +62,48 @@ function Mockups() {
   const tr = useTr();
   const { artifacts, ready, error, put } = useArtifacts();
   const [filter, setFilter] = useState(kept);
-  const [open, setOpenHere] = useState(keptOpen);
+  const [keptOne, setOpenHere] = useState(keptOpen);
   const [target, setTarget] = useState<{ id: string } | null>(null);
   const [runs, setRuns] = useState(0);
-  const held = running.holds(artifacts.filter((a) => a.kind === "mockup" && a.format === "html").map((a) => a.id));
+  const work = useWorkProject(artifacts);
+  // What is on the screen stays there when another project gets something new.
+  const chosen = useRef(useState(lastChosen)[0]);
+  const project = projectToShow(artifacts, work, chosen.current);
+  if (ready && artifacts.length) chosen.current = { project, work: work ?? chosen.current?.work ?? null };
+  const open = keptOne?.project === project ? keptOne : null;
+  const here = artifacts.filter((a) => a.project === project);
+  const held = running.holds(here.filter((a) => a.kind === "mockup" && a.format === "html").map((a) => a.id));
   const setOpen = (next: Open | null) => setOpenHere((keptOpen = next));
   const see = (more: Partial<Filter>) => {
-    setFilter((kept = { ...filter, ...more }));
+    const next = { ...now, ...more };
+    setFilter((kept = { kind: next.kind, state: next.state, of: next.project }));
     if ("project" in more || "kind" in more) setOpen(null);
   };
-  const onCanvas = open ? artifacts.filter((a) => a.kind === "mockup" && a.project === open.project).sort((a, b) => a.createdMs - b.createdMs) : [];
+  const toProject = (id: string) => {
+    chosen.current = { project: id, work };
+    try {
+      localStorage.setItem(CHOSEN, JSON.stringify(chosen.current));
+    } catch {
+      /* The choice lasts until the screen is left. */
+    }
+    see({ project: id, kind: "mockup", state: null });
+  };
   const show = (a: Artifact) => {
     if (a.kind !== "mockup") return openArtifact(a.id);
     setOpen({ project: a.project, id: a.id, n: a.version });
     setTarget({ id: a.id });
   };
-  const waiting = artifacts.filter((a) => a.state === "review").length;
-  const kinds = KINDS.filter(([kind]) => kind === "mockup" || artifacts.some((a) => a.kind === kind));
-  const projects = projectsOf(artifacts, filter.kind);
-  // The last one of a kind or of a project may be gone since.
+  const waiting = artifacts.filter((a) => a.state === "review");
+  const elsewhere = waiting.filter((a) => a.project !== project);
+  const kinds = KINDS.filter(([kind]) => here.some((a) => a.kind === kind));
   const now: Filter = {
-    ...filter,
-    kind: kinds.some(([kind]) => kind === filter.kind) ? filter.kind : "mockup",
-    project: projects.some(({ id }) => id === filter.project) ? filter.project : null,
+    kind: kinds.some(([kind]) => kind === filter.kind) ? filter.kind : (kinds[0]?.[0] ?? "mockup"),
+    state: filter.of === project ? filter.state : null,
+    project,
   };
+  const onCanvas = open ? here.filter((a) => a.kind === "mockup").sort((a, b) => a.createdMs - b.createdMs) : [];
   // The one on the canvas stays in the list, also when the review has just changed its state.
-  const shown = artifacts.filter((a) => matches(a, now) || (open && a.id === open.id));
-  const here = artifacts.filter((a) => inProject(a, now));
+  const shown = here.filter((a) => matches(a, now) || (open && a.id === open.id));
   return (
     <div className="scr mk">
       <header className="mk-head">
@@ -75,12 +114,27 @@ function Mockups() {
               ? error || tr("Wczytuję makiety…")
               : !artifacts.length
                 ? tr("Tu zobaczysz ekrany, które agenci zaproponują przed budową.")
-                : waiting
-                  ? fill(tr(fewWait(waiting) ? "{n} czekają na Twoją ocenę" : "{n} czeka na Twoją ocenę"), waiting)
+                : waiting.length
+                  ? fill(tr(fewWait(waiting.length) ? "{n} czekają na Twoją ocenę" : "{n} czeka na Twoją ocenę"), waiting.length)
                   : tr("Nic nie czeka na Twoją ocenę")}
+            {elsewhere.length > 0 && (
+              <>
+                {" · "}
+                <button
+                  type="button"
+                  className="mk-elsewhere"
+                  onClick={() => {
+                    toProject(elsewhere[0].project);
+                    show(elsewhere[0]);
+                  }}
+                >
+                  {fill(tr("w innych projektach: {n}"), elsewhere.length)}
+                </button>
+              </>
+            )}
           </p>
         </div>
-        {artifacts.length > 0 && (
+        {(now.kind === "mockup" || kinds.length > 1) && artifacts.length > 0 && (
           <div className="row mk-filters">
             {now.kind === "mockup" && (
               <div className="seg" role="group" aria-label={tr("Stan")}>
@@ -104,19 +158,21 @@ function Mockups() {
                 ))}
               </select>
             )}
-            <select
-              className="field"
-              aria-label={tr("Projekt")}
-              value={now.project === null ? "all" : `p${now.project}`}
-              onChange={(e) => see({ project: e.target.value === "all" ? null : e.target.value.slice(1) })}
-            >
-              <option value="all">{tr("Wszystkie projekty")}</option>
-              {projects.map(({ id, name }) => (
-                <option key={id} value={`p${id}`}>
-                  {name || tr("Bez projektu")}
-                </option>
-              ))}
-            </select>
+          </div>
+        )}
+        {artifacts.length > 0 && (
+          <div className="seg mk-projects" role="group" aria-label={tr("Projekt")}>
+            {projectsOf(artifacts).map(({ id, name, waiting: n }) => (
+              <button key={id} type="button" aria-pressed={id === project} title={id || undefined} onClick={() => id !== project && toProject(id)}>
+                <span className="mk-project">{name || tr("Bez projektu")}</span>
+                {n > 0 && (
+                  <span className="badge badge--amber">
+                    <span className="sr-only">{tr("Do oceny")}: </span>
+                    {n}
+                  </span>
+                )}
+              </button>
+            ))}
           </div>
         )}
       </header>
@@ -149,8 +205,6 @@ function Mockups() {
                     </li>
                   ))}
                 </ul>
-              ) : now.kind === "mockup" && !here.length && now.project === null ? (
-                <Empty />
               ) : (
                 <p className="muted mk-none">{tr("Żadna makieta nie pasuje do tych filtrów.")}</p>
               )}

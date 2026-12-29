@@ -420,6 +420,7 @@ const COMMANDS: &[&str] = &[
     "skills_share_link",
     "skills_share_only_claude",
     "skills_share_keep",
+    "skills_share_news",
     "design_skills",
     "design_skills_set",
     "create_project",

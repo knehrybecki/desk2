@@ -190,6 +190,16 @@ Na Linuksie i Windowsie workflow najpierw kompiluje aplikację, a potem przekazu
 - Gdy budowanie na jednym systemie się nie uda, `latest.json` powstaje dla pozostałych. „Re-run failed jobs” buduje brakujący system i zapisuje plik jeszcze raz, razem z Makiem, jeśli jest już w szkicu.
 - Przebieg dla wersji, która jest już opublikowana, kończy się błędem i nie rusza jej plików.
 
+### Obok pierwszego Deska na Linuksie
+
+Pierwszy Desk to pakiet `desk` 0.x z plikami `/usr/bin/desk` i `desk.png`. Żeby oba pakiety dały się mieć naraz, `tauri.linux.conf.json` nadaje programowi nazwę `desk-2` (`mainBinaryName`); od niej pochodzą też nazwy ikon oraz `Exec` w skrócie. Pakiet `desk-2` nie może mieć żadnego pliku wspólnego z `desk`.
+
+Do 2.0.21 programem był `/usr/bin/desk`. Terminale, które przetrwały aktualizację, mają tę ścieżkę w hakach, a hamulec bezpieczeństwa bez programu blokuje każde narzędzie agenta. Dlatego `linux/postinst.sh` przy aktualizacji ze starszej wersji zostawia dowiązanie `/usr/bin/desk` → `desk-2`, jeśli tej ścieżki nikt nie zajmuje. Nie należy ono do żadnego pakietu, więc pierwszy Desk instaluje się na nim bez błędu, a `linux/postrm.sh` usuwa je razem z Deskiem 2.
+
+Ograniczenie: gdy pierwszy Desk zajmie tę ścieżkę, terminale otwarte jeszcze w 2.0.21 wołają jego zamiast hamulca, więc hamulec w nich nie chroni. Trzeba je otworzyć ponownie. Terminale otwarte od 2.0.22 wołają `/usr/bin/desk-2` i to ich nie dotyczy.
+
+Wspólne pozostają dane w `~/.local/share/desk` i gniazdo tmux `desk`: oba programy pokazują te same terminale. Układ okien i skrypty Desk 2 trzyma osobno (`layout-desk2.json`, `desk2-runtime/`).
+
 ### Biblioteki systemowe na Linuksie
 
 - `.deb`: Tauri sam wpisuje WebKitGTK, GTK i wskaźnik w zasobniku. W `tauri.conf.json` (`bundle.linux.deb.depends`) dopisane są `libasound2t64 | libasound2` (dźwięk; pierwsza nazwa od Ubuntu 24.04 i Debiana 13, druga wcześniej), `libegl1` (grafika) i `libgomp1` (polski głos).

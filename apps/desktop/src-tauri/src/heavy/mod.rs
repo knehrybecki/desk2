@@ -66,6 +66,8 @@ pub struct Smooth {
     pub shared_build: bool,
     /// Maximum size of Desk's shared target template store, GB (20..=100).
     pub shared_limit_gb: u32,
+    /// Sessions that were given their work go without rust-analyzer (macOS, `hooks::settings_for`).
+    pub light_rust: bool,
 }
 
 impl Default for Smooth {
@@ -79,6 +81,7 @@ impl Default for Smooth {
             you_first: true,
             shared_build: true,
             shared_limit_gb: shared::DEFAULT_LIMIT_GB,
+            light_rust: true,
         }
     }
 }

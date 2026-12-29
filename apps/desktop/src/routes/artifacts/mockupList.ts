@@ -1,21 +1,43 @@
 import type { Artifact, ArtifactKind, ArtifactState } from "@desk2/protocol";
 import type { Lang } from "@/i18n";
 
-/** What the screen Makiety shows. `project`: null is every one, "" the loose conversations. */
+/** What the screen Makiety shows: always one project, "" is the loose conversations. */
 export interface Filter {
   kind: ArtifactKind;
   state: ArtifactState | null;
-  project: string | null;
+  project: string;
 }
 
-export const inProject = (a: Artifact, { kind, project }: Pick<Filter, "kind" | "project">) => a.kind === kind && (project === null || a.project === project);
+export const inProject = (a: Artifact, { kind, project }: Pick<Filter, "kind" | "project">) => a.kind === kind && a.project === project;
 export const matches = (a: Artifact, filter: Filter) => inProject(a, filter) && (filter.kind !== "mockup" || !filter.state || a.state === filter.state);
 
-/** The projects that have something of this kind, by name. */
-export function projectsOf(all: Artifact[], kind: ArtifactKind): { id: string; name: string }[] {
-  const found = new Map<string, string>();
-  for (const a of all) if (a.kind === kind && !found.has(a.project)) found.set(a.project, a.projectName);
-  return [...found].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
+/** Every project that has something, by name and with what waits in it for the owner. The loose conversations come last. */
+export function projectsOf(all: Artifact[]): { id: string; name: string; waiting: number }[] {
+  const found = new Map<string, { id: string; name: string; waiting: number }>();
+  for (const a of all) {
+    const row = found.get(a.project) ?? { id: a.project, name: a.projectName, waiting: 0 };
+    if (a.state === "review") row.waiting += 1;
+    found.set(a.project, row);
+  }
+  return [...found.values()].sort((a, b) => Number(!a.id) - Number(!b.id) || a.name.localeCompare(b.name));
+}
+
+/** A project chosen on the screen, and the one the owner worked in then. */
+export interface Choice {
+  project: string;
+  work: string | null;
+}
+
+/**
+ * The project to show: the one the owner works in, unless they chose another here since they came to it. When it has
+ * nothing, the one chosen last, then one where something waits. `all`: from the one saved last.
+ */
+export function projectToShow(all: Artifact[], work: string | null, chosen: Choice | null): string {
+  const has = (project: string | null | undefined): project is string => all.some((a) => a.project === project);
+  if (chosen?.work === work && has(chosen.project)) return chosen.project;
+  if (has(work)) return work;
+  if (has(chosen?.project)) return chosen.project;
+  return (all.find((a) => a.state === "review") ?? all[0])?.project ?? "";
 }
 
 /** "N czeka" for one, five and more; "N czekają" for 2–4, 22–24 and so on. */

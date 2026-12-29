@@ -490,6 +490,7 @@ Zatrzymanie awaryjne obejmuje też agentów.
 Zamrożoną pracę wznawia tylko użytkownik, wyłączenie funkcji albo zamknięcie Deska.
 Plik `desk2-halted-pids` pamięta zamrożone procesy na wypadek awarii.
 Gdy działa klasyczny Desk (`classic_runs`), `Guard` niczego nie rusza, bo oba programy widzą te same sesje.
+Na Linuksie poznaje go po pliku `/usr/bin/desk` (także w AppImage); Desk 2 to tam `desk-2`.
 Komendy Tauri: `thermal_status`, `thermal_resume`.
 `Guard` trzyma też kolejkę ciężkich zadań (`heavy/`) i „Potrzebuję mocy”, które zwalnia sesje tak samo jak przegrzanie, na godzinę.
 Osobnej straży nie ma: o zwalnianiu i wstrzymywaniu decyduje tylko on.

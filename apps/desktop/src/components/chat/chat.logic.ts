@@ -27,7 +27,7 @@ import { asksOnly, isAcp, isGenericAcp, threadModel } from "@/lib/tileChat";
 import { CHAT_EFFORTS, CHAT_MODELS, CHAT_PERMS, NO_BRAKE_NOTE, effortArg } from "@/lib/chatCatalog";
 import { brandAvatarId, effortLabel, effortTier, type DiscoveredModel, type SelectedModel } from "@/lib/chatChoices";
 import { changedFiles, type ChatView } from "@/lib/answerParts";
-import { alwaysText, approvalSummary, askNeedsRaw, askTitle, contextPercent, workedLabel, type AgentTurn, type Block, type Turn } from "@/lib/chatModel";
+import { alwaysText, answeredWhat, approvalSummary, askNeedsRaw, askTitle, contextPercent, workedLabel, type AgentTurn, type Block, type Turn } from "@/lib/chatModel";
 import { CHAT_VIEWS, nextChatView, setChatView, toggleChanges } from "@/lib/chatView";
 import { hasDeskModifier } from "@/lib/platform";
 import { chatOwnsSelectAll, formatChatTranscript, isChatSelectAllKey, isTextField, shouldSelectComposerFirst } from "@/lib/chatSelection";
@@ -72,6 +72,8 @@ export interface ChatPaneProps {
   files: string[];
   skills: string[];
   mcp: { id: string; name: string }[];
+  /** The agent reads its connections from settings of its own, so `mcp` is not the whole list. */
+  ownMcp?: boolean;
   projects: { path: string; name: string }[];
   /** Folder of clean conversations (shown as a choice in the folder menu). */
   cleanDir: string;
@@ -1369,7 +1371,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     const request = approvalSummary(pend.tool, pend.summary, tr);
     const brake = pend.brake ?? [];
     const answer = (allow: boolean, always: boolean, click: ReactMouseEvent) => {
-      const what = brake.length ? [...new Set(brake.map((hit) => hit.what))].join(", ") : request.trim().split("\n")[0].slice(0, 200) || pend.tool;
+      const what = answeredWhat(pend, tr);
       const said = allow ? (always ? this.tr("Zezwolono zawsze") : this.tr("Zezwolono")) : this.tr("Odrzucono");
       if (turnId) this.setState((prev) => ({ resolvedAsks: { ...prev.resolvedAsks, [turnId]: { text: `${said}: ${what}`, allow } } }));
       actions.answer(pend.id, allow, always);
@@ -1807,7 +1809,8 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
         toggle: () => actions.setMcp?.(name, !!meta.disabledMcp?.includes(name))
           .then(() => { const text = appliesText(); if (text) this.props.toast(text); })
           .catch((error) => this.props.toast(error instanceof Error ? error.message : String(error))),
-      })), noConnectors: !mcp.length,
+      })), noConnectors: !mcp.length || !!this.props.ownMcp,
+      noConnectorsText: this.tr(this.props.ownMcp ? "Ten agent używa połączeń z własnych ustawień. Zobaczysz je na ekranie „Skille i połączenia”." : "Brak serwerów MCP."),
       rewrite: () => void this.rewrite(),
       improving: s.improving !== null && s.improving === this.draft,
       rewriteKey: displayCombo("polish", this.props.keys).replace("Spacja", this.tr("Spacja")),

@@ -31,6 +31,14 @@ type StoredMeta = Partial<Pick<
   "title" | "modelIdx" | "effort" | "selectedModel" | "autoModel" | "autoDecision" | "managerMode" | "account" | "tileAgent" | "routeReason" | "acpModel"
 >>;
 
+/** Whose mark a chat has. Antigravity runs as the agent "gemini", so the name of the agent alone is not enough. */
+export function threadBrand(meta: Pick<ThreadMeta, "selectedModel" | "autoModel" | "autoDecision">, agent: string, agyInstalled: boolean): string {
+  if (meta.autoModel && !meta.autoDecision) return "auto";
+  return brandAvatarId(agent, meta.selectedModel?.program ?? (agent === "gemini" && agyInstalled ? "agy" : undefined));
+}
+
+export const hasAntigravity = (agents: readonly Pick<AgentInfo, "id" | "installed" | "command">[]) => agents.some((a) => a.installed && (a.id === "antigravity" || a.command === "agy"));
+
 function overrideFromMeta(
   meta: StoredMeta,
   agyInstalled: boolean,
@@ -45,10 +53,7 @@ function overrideFromMeta(
     effort: meta.effort ?? 2,
   };
   const m = threadModel(normalized);
-  const prog = meta.selectedModel?.program ?? (m.agent === "gemini" && agyInstalled ? "agy" : undefined);
-  const resolvedBrand = meta.autoModel && !meta.autoDecision
-    ? "auto"
-    : brandAvatarId(m.agent, prog);
+  const resolvedBrand = threadBrand(meta, m.agent, agyInstalled);
   const activeName = live
     ? (live.chat.models.find((cm) => cm.id === live.chat.currentModel)?.name
       ?? (live.chat.currentModel ? modelTitle(live.chat.currentModel) : undefined))
@@ -93,7 +98,7 @@ export function sessionOverrides(
   agents: readonly AgentInfo[],
   unopened?: UnopenedTileContext,
 ): Map<string, SessionThreadOverride> {
-  const agyInstalled = agents.some((a) => a.installed && (a.id === "antigravity" || a.command === "agy"));
+  const agyInstalled = hasAntigravity(agents);
   const map = new Map<string, SessionThreadOverride>();
   for (const t of threads) {
     if (!t.meta.tile || t.meta.mirror) continue;

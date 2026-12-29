@@ -164,7 +164,7 @@ fn base(path: &str) -> &str {
 
 /// Never to be stopped, whoever started it: the server of the terminals, and a Desk.
 fn spared(args: &[String]) -> bool {
-    args.first().is_some_and(|first| matches!(base(first).trim_start_matches('-').split(':').next(), Some("tmux" | "desk" | "desk2" | "Desk 2")))
+    args.first().is_some_and(|first| matches!(base(first).trim_start_matches('-').split(':').next(), Some("tmux" | "desk" | "desk-2" | "desk2" | "Desk 2")))
 }
 
 /// Runs for as long as its agent does, or waits with it, and is no work of it:

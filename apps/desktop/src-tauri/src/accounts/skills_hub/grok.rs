@@ -1,5 +1,5 @@
 use super::{
-    DiscoveredSkill, McpScope, McpSpec, Plugin, Value, backup, read_optional_text, write_atomic,
+    DiscoveredSkill, McpScope, McpSpec, Plugin, Value, files, read_optional_text,
 };
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -63,10 +63,9 @@ pub(super) fn servers(home: &Path, projects: &[String]) -> Result<Vec<McpSpec>, 
     };
     scan(&user.to_string(), None)?;
     for project in projects {
-        scan(
-            &read_optional_text(&Path::new(project).join(PROJECT_CONFIG))?,
-            Some(project),
-        )?;
+        // One project with a damaged file does not hide the servers of the others.
+        let _ = read_optional_text(&Path::new(project).join(PROJECT_CONFIG))
+            .and_then(|text| scan(&text, Some(project)));
     }
     Ok(servers)
 }
@@ -75,9 +74,10 @@ pub(super) fn extend_skills(
     home: &Path,
     projects: &[String],
     rows: &mut Vec<DiscoveredSkill>,
-) -> Result<(), String> {
+) {
     let user = user_dir(home);
-    let config = read_config(&user.join("config.toml"))?;
+    // The skills are there also when the settings beside them are damaged.
+    let config = read_config(&user.join("config.toml")).unwrap_or_default();
     let preferences = config.get("skills");
     let mut seen = HashSet::new();
     let first = rows.len();
@@ -118,7 +118,6 @@ pub(super) fn extend_skills(
             vec!["grok".into()]
         };
     }
-    Ok(())
 }
 
 pub(super) fn extend_plugins(home: &Path, rows: &mut Vec<Plugin>) -> Result<(), String> {
@@ -198,16 +197,24 @@ fn disabled_names(
     Ok(())
 }
 
-fn edit(home: &Path, update: impl FnOnce(&mut Table) -> Result<(), String>) -> Result<(), String> {
+fn edit(
+    support: &Path,
+    home: &Path,
+    update: impl FnOnce(&mut Table) -> Result<(), String>,
+) -> Result<(), String> {
     let path = user_dir(home).join("config.toml");
     let mut config = read_config(&path)?;
     update(config.as_table_mut())?;
-    backup(&path)?;
-    write_atomic(&path, config.to_string().as_bytes())
+    files::save(support, "grok", &path, &config.to_string())
 }
 
-pub(super) fn set_mcp(home: &Path, name: &str, enabled: bool) -> Result<(), String> {
-    edit(home, |root| {
+pub(super) fn set_mcp(
+    support: &Path,
+    home: &Path,
+    name: &str,
+    enabled: bool,
+) -> Result<(), String> {
+    edit(support, home, |root| {
         let server = root
             .get_mut("mcp_servers")
             .and_then(|table| table.get_mut(name))
@@ -223,8 +230,13 @@ pub(super) fn skill_enabled(home: &Path, name: &str) -> Result<bool, String> {
     Ok(!contains(config.get("skills").and_then(|table| table.get("disabled")), name))
 }
 
-pub(super) fn set_skill(home: &Path, name: &str, enabled: bool) -> Result<(), String> {
-    edit(home, |root| {
+pub(super) fn set_skill(
+    support: &Path,
+    home: &Path,
+    name: &str,
+    enabled: bool,
+) -> Result<(), String> {
+    edit(support, home, |root| {
         let skills = root
             .entry("skills")
             .or_insert(Item::Table(Table::new()))

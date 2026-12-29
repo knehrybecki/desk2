@@ -130,7 +130,7 @@
             <sc-for list="{{connectors}}" as="tool">
               <div class="between" style="padding:6px 10px"><span>{{tool.name}}</span><button class="switch" role="switch" aria-label="{{tool.name}}" aria-checked="{{tool.on}}" disabled="{{tool.disabled}}" onClick="{{tool.toggle}}"></button></div>
             </sc-for>
-            <sc-if value="{{noConnectors}}"><div class="muted" style="padding:6px 10px; font-size:12px">Brak serwerów MCP.</div></sc-if>
+            <sc-if value="{{noConnectors}}"><div class="muted" style="padding:6px 10px; font-size:12px">{{noConnectorsText}}</div></sc-if>
           </div>
         </div>
       </sc-if>

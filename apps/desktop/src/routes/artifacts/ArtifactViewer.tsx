@@ -16,7 +16,7 @@ import { fill } from "@/routes/flow/flowModel";
 import { StateBadge } from "./ArtifactCard";
 import { ArtifactPage } from "./ArtifactFrame";
 import { ArtifactPicker } from "./ArtifactPicker";
-import { STATE_LOOK, closeArtifact, openArtifact, useArtifactNotice, useArtifacts, useShowing, useShownArtifact, type Place } from "./artifactData";
+import { STATE_LOOK, closeArtifact, openArtifact, useArtifact, useArtifactNotice, useArtifacts, useShowing, useShownArtifact, type Place } from "./artifactData";
 import { hasPhone, hasSizes, type Look } from "./pageSize";
 import "@/components/links/links.css";
 
@@ -29,9 +29,9 @@ export function ArtifactViewer({ locked }: { locked: boolean }) {
 
 function InWindow({ id, version }: { id: string; version?: number }) {
   const tr = useTr();
-  const { artifacts } = useArtifacts();
+  const { artifact } = useArtifact(id);
   return (
-    <Dialog onClose={closeArtifact} className="art-view" label={artifacts.find((a) => a.id === id)?.name ?? tr("Artefakt")}>
+    <Dialog onClose={closeArtifact} className="art-view" label={artifact?.name ?? tr("Artefakt")}>
       <Opened id={id} version={version} place="window" />
     </Dialog>
   );

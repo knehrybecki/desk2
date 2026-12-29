@@ -14,6 +14,12 @@
 .mk-filters .seg button{display:inline-flex;align-items:center;gap:6px;padding:4px 12px;font-size:11px}
 .mk-filters .seg .mono{color:var(--fg-subtle)}
 .mk-filters .seg button[aria-pressed="true"] .mono{color:inherit}
+/* The projects take a line of their own and go on in the next one, so that no waiting mockup is scrolled out of sight. */
+.mk .mk-projects{flex:0 1 auto;flex-wrap:wrap;max-width:100%}
+.mk-projects button{display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:220px;padding:4px 12px;font-size:12px}
+.mk-project{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mk-projects .badge{flex:none}
+.mk .mk-elsewhere{color:var(--fg);text-decoration:underline;text-underline-offset:2px;cursor:pointer}
 
 .mk-held-all{flex:none;padding:8px 20px;border-bottom:1px solid var(--hairline)}
 .mk-body{display:flex;flex:1;min-height:0}

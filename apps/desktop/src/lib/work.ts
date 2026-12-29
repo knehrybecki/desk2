@@ -86,6 +86,7 @@ export function smoothOf(layout: Layout | null) {
     youFirst: true,
     sharedBuild: true,
     sharedLimitGb: SHARED_LIMIT_DEFAULT,
+    lightRust: true,
     ...layout?.smooth,
   };
   const mode = WORK_MODES.find((m) => m.id === saved.mode) ?? WORK_MODES[1];

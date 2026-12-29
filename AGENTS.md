@@ -4,11 +4,10 @@ Desktop app (Tauri 2, Rust, React 19), mobile app (Expo) and shared packages in 
 
 ## Code navigation
 
-Use a language server in every session when your tools offer one:
-
-- Definitions, references, types and call hierarchy: the LSP tool, before any text search.
-- Before you rename a symbol or change its signature: find its references with the LSP tool.
-- `rg` is for text that is not a symbol (copy, config keys, log lines), for the `*.tpl.html` templates, and for files that no language server covers.
+- `rg` first: to find text, a file or where something is defined. It is instant and covers Rust and the `*.tpl.html` templates too.
+- The LSP tool before you rename a symbol or change its signature, and when you need every use of it in TypeScript. In Claude load it once with ToolSearch (`select:LSP`). Its first answer after the start can be incomplete: ask twice or compare with `rg`.
+- Not rust-analyzer in a sub-session on the Mac: it compiles and takes about 5 GB. For Rust use `rg`.
+- Read files with Read and change them with Edit or Write, not with `cat`, `sed` or Python. Your session starts in its worktree, so commands need no `cd`; for a package use `pnpm -C apps/desktop …`.
 
 ## Mockups and layout
 

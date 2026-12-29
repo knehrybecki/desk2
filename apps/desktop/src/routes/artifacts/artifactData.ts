@@ -1,7 +1,7 @@
 import type { Artifact, ArtifactEvent, ArtifactKind, ArtifactState } from "@desk2/protocol";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import { useDeskLocked } from "@/components/lockContext";
 import { useToast } from "@/components/ui/toast";
 import { useTr } from "@/dc/useTr";
@@ -20,19 +20,68 @@ function merged(all: Artifact[] | undefined, next: Artifact): Artifact[] {
   return [old && old.version > next.version ? old : next, ...rest].sort((a, b) => b.updatedMs - a.updatedMs);
 }
 
-/** Every artifact, from the one saved last. `lockedHere`: for the Shell, which stands above the lock context. */
-export function useArtifacts(lockedHere?: boolean): { artifacts: Artifact[]; ready: boolean; error: string; put: (a: Artifact) => void } {
+const put = (qc: QueryClient, a: Artifact) => void qc.setQueryData<Artifact[]>(ARTIFACTS, (all) => merged(all, a));
+
+/** One ear for all who show artifacts: a conversation has many cards, and each change is put in the list once. */
+const ears = new WeakMap<QueryClient, { users: number; off: () => void }>();
+function useArtifactNews() {
   const qc = useQueryClient();
+  useEffect(() => {
+    let ear = ears.get(qc);
+    if (!ear) {
+      const stop = api.onArtifact(({ saved: _, ...artifact }: ArtifactEvent) => {
+        if (qc.getQueryData(ARTIFACTS)) put(qc, artifact);
+        else void qc.invalidateQueries({ queryKey: ARTIFACTS });
+      });
+      ears.set(qc, (ear = { users: 0, off: () => void stop.then((off) => off()) }));
+    }
+    const mine = ear;
+    mine.users += 1;
+    return () => {
+      mine.users -= 1;
+      if (mine.users) return;
+      ears.delete(qc);
+      mine.off();
+    };
+  }, [qc]);
+}
+
+/** What `pick` takes from the list; whoever asks is drawn anew only when that changes. `pick` has to stay the same function. */
+function usePicked<T>(pick: (all: Artifact[]) => T, lockedHere?: boolean) {
   // A locked Desk answers nothing; what changed meanwhile is read once it is open.
   const lockedAbove = useDeskLocked();
   const locked = lockedHere ?? lockedAbove;
-  const put = (a: Artifact) => void qc.setQueryData<Artifact[]>(ARTIFACTS, (all) => merged(all, a));
-  const { data, isSuccess, error } = useQuery({ queryKey: ARTIFACTS, enabled: !locked, queryFn: () => api.artifactList(), retry: false });
-  useAppEvent(api.onArtifact, ({ saved: _, ...artifact }: ArtifactEvent) => {
-    if (qc.getQueryData(ARTIFACTS)) put(artifact);
-    else void qc.invalidateQueries({ queryKey: ARTIFACTS });
-  });
-  return { artifacts: data ?? NONE, ready: isSuccess, error: error ? String(error) : "", put };
+  useArtifactNews();
+  const { data, isSuccess, error } = useQuery({ queryKey: ARTIFACTS, enabled: !locked, queryFn: () => api.artifactList(), retry: false, select: pick });
+  return { data, ready: isSuccess, error: error ? String(error) : "" };
+}
+
+const everything = (all: Artifact[]) => all;
+/** Every artifact, from the one saved last. */
+export function useArtifacts(): { artifacts: Artifact[]; ready: boolean; error: string; put: (a: Artifact) => void } {
+  const qc = useQueryClient();
+  const { data, ...rest } = usePicked(everything);
+  return { artifacts: data ?? NONE, ...rest, put: (a) => put(qc, a) };
+}
+
+export function useArtifact(id: string) {
+  const { data, ...rest } = usePicked(useCallback((all: Artifact[]) => all.find((a) => a.id === id) ?? null, [id]));
+  return { artifact: data ?? undefined, ...rest };
+}
+
+const waitingIn = (all: Artifact[]) => all.filter((a) => a.state === "review").length;
+/** How many mockups of all projects wait for the owner. `locked`: the Shell stands above the lock context. */
+export const useMockupsWaiting = (locked: boolean): number => usePicked(waitingIn, locked).data ?? 0;
+
+/** What a conversation needs of the list: the artifacts its session saved as files, and the newest version of any of them. */
+export function useSessionArtifacts(tile: string | null) {
+  const qc = useQueryClient();
+  const { data } = usePicked(useCallback((all: Artifact[]) => (tile ? all.filter((a) => a.versions.some((v) => v.author.via === "file" && v.author.tile === tile)) : NONE), [tile]));
+  const newestOf = useCallback(
+    async (id: string) => (await qc.ensureQueryData({ queryKey: ARTIFACTS, queryFn: () => api.artifactList(), retry: false })).find((a) => a.id === id)?.version,
+    [qc],
+  );
+  return { artifacts: data ?? NONE, newestOf };
 }
 
 // ── Where an artifact is shown: in the panel beside the conversation, or in the window over any screen ──
@@ -141,7 +190,7 @@ export function useArtifactNotice(quiet: boolean, wait = 4_000): void {
   say.current = (e) => {
     if (quiet || onScreen(e.id)) return;
     const place = otherPlace(showing);
-    toast(fill(tr(e.kind === "mockup" ? "Makieta „{n}” czeka na Twoją ocenę." : "„{n}” jest gotowe do obejrzenia."), e.name), tr("Zobacz"), () => openArtifact(e.id), {
+    toast([e.projectName, fill(tr(e.kind === "mockup" ? "Makieta „{n}” czeka na Twoją ocenę." : "„{n}” jest gotowe do obejrzenia."), e.name)].filter(Boolean).join(" · "), tr("Zobacz"), () => openArtifact(e.id), {
       label: tr(PLACE_NAME[place]),
       run: () => {
         openArtifact(e.id, place);

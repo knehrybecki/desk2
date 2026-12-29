@@ -86,7 +86,8 @@ describe("words", () => {
     expect(nameOf(note("finished", { name: "", agent: "codex" }), tr)).toBe("Codex");
     expect(placeOf(note("finished"), tr)).toBe("shop");
     expect(placeOf(note("approval", { child: true }), tr)).toBe("podsesja");
-    expect(placeOf(note("mockup", { id: "mockup:orders:3" }), tr)).toBe("makieta, wersja 3");
+    expect(placeOf(note("mockup", { id: "mockup:orders:3" }), tr)).toBe("shop · makieta, wersja 3");
+    expect(placeOf(note("mockup", { id: "mockup:orders:3", project: "" }), tr)).toBe("makieta, wersja 3");
   });
   it("has English for every kind and its button", () => {
     const known = new Set<string>([...Object.keys(screensEn), ...Object.values(tplPl)]);

@@ -1,7 +1,7 @@
 /* Rozmowy: helmet CSS of Rozmowa.dc.html, verbatim, then app additions. */
 .dc-talk { container: conversations / inline-size; flex:1; min-height:0; height:auto }
 .dc-talk * { scrollbar-width:thin; scrollbar-color:var(--hairline-strong) transparent }
-.dc-talk .threads { flex:0 0 clamp(232px,23%,272px); padding:var(--space-3); overflow:auto; display:flex; flex-direction:column; border-right:1px solid var(--hairline) }
+.dc-talk .threads { flex:0 0 clamp(232px,23vw,272px); padding:var(--space-3); overflow:auto; display:flex; flex-direction:column; border-right:1px solid var(--hairline) }
 .dc-talk .send { background:var(--cta-bg); color:var(--cta-fg); font-weight:600 }
 /* The bar over the conversation and the top of the list of Rozmowy share these, so they form one line. */
 .dc-talk { --bar-h:46px; --bar-control:30px }

@@ -2,7 +2,7 @@ import { AppWindow, FileText, Image, LayoutTemplate, PanelRight } from "lucide-r
 import type { ArtifactKind, ArtifactState } from "@desk2/protocol";
 import { useTr } from "@/dc/useTr";
 import { fill } from "@/routes/flow/flowModel";
-import { KIND_NAME, PLACE_NAME, STATE_LOOK, openArtifact, otherPlace, useArtifacts, useShowing } from "./artifactData";
+import { KIND_NAME, PLACE_NAME, STATE_LOOK, openArtifact, otherPlace, useArtifact, useShowing } from "./artifactData";
 import { ArtifactThumb } from "./ArtifactFrame";
 
 export function KindIcon({ kind }: { kind: ArtifactKind }) {
@@ -24,10 +24,9 @@ export function StateBadge({ state }: { state: ArtifactState }) {
 /** An artifact saved in this conversation, as it is now; a click opens it. */
 export function ArtifactCard({ id }: { id: string }) {
   const tr = useTr();
-  const { artifacts, ready, error } = useArtifacts();
+  const { artifact, ready, error } = useArtifact(id);
   const showing = useShowing();
   const place = otherPlace(showing);
-  const artifact = artifacts.find((a) => a.id === id);
   if (!artifact) {
     return (
       <section className="art-card art-card--note surface muted" aria-busy={!ready && !error}>

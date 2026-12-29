@@ -23,6 +23,8 @@ export const workEn: Record<string, string> = {
   "Gdy zostaje mało wolnej pamięci, nowe ciężkie zadania czekają.": "With little free memory left, new heavy tasks wait.",
   "Najpierw Ty": "You first",
   "Gdy piszesz albo klikasz, a komputer jest przeciążony, zadania w sesjach idą wolniej. Pełna moc wraca, gdy odejdziesz od komputera.": "While you type or click and the computer is overloaded, the tasks in the sessions go slower. Full power is back when you leave the computer.",
+  "Podsesje bez analizy Rusta": "Sub-sessions without Rust analysis",
+  "Claude w podsesjach, roju i workflow nie uruchamia rust-analyzer, który zajmuje ok. 5 GB pamięci na sesję i kompiluje. Twoje własne sesje się nie zmieniają. Działa od następnego startu podsesji.": "Claude in sub-sessions, swarms and workflows does not start rust-analyzer, which takes about 5 GB of memory per session and compiles. Your own sessions do not change. Applies from the next start of a sub-session.",
   "Gdy komputer jest przeciążony, Desk sam wpuszcza mniej zadań. W trybie Pełna moc tego nie robi.": "When the computer is overloaded, Desk lets in fewer tasks by itself. In the Full power mode it does not.",
   "zajęte {used} z {limit}": "{used} of {limit} taken",
   "Praca zatrzymana": "Work stopped",

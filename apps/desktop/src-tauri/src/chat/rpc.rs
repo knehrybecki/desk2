@@ -875,6 +875,7 @@ impl Client {
     ) -> Option<String> {
         let step = string(&p["toolCall"], "toolCallId");
         let before = self.items.get(&step).map(|told| told["rawInput"].clone()).unwrap_or_default();
+        let told = self.items.get(&step).and_then(|told| named_before(&p["toolCall"], told));
         if self.acp && method == "session/request_permission" {
             // For some agents this is the first word about the step, and the only one about what it changes.
             self.step(&p["toolCall"], out);
@@ -916,7 +917,12 @@ impl Client {
                     step: step.clone(),
                     braked: Vec::new(),
                 },
-                p["toolCall"]["title"].as_str().unwrap_or("tool"),
+                match &told {
+                    Some((name, _)) => name.as_str(),
+                    // Nobody can say with certainty what it is, so the card says so and shows the whole request.
+                    None => p["toolCall"]["title"].as_str().filter(|title| !title.trim().is_empty())
+                        .unwrap_or_else(|| tr!("krok, którego agent nie nazwał", "a step that the agent did not name")),
+                },
             ),
             _ => {
                 return Some(self.encode(
@@ -958,7 +964,13 @@ impl Client {
         if !self.acp && matches!(permission, Permission::Edit) {
             return Some(self.encode(json!({"id":wire,"result":request.decision(false)})));
         }
-        let mut details = p.clone();
+        let mut details = told.as_ref().map_or_else(|| p.clone(), |(_, call)| {
+            // A tool of a server is its name and what it is called with. Of another step the request says what the step told.
+            if tool.starts_with("mcp__") && call["rawInput"].is_object() { return call["rawInput"].clone(); }
+            let mut whole = p.clone();
+            whole["toolCall"] = call.clone();
+            whole
+        });
         let mut always_rule = None;
         if let Approval::Mcp { session } = request {
             details = meta["tool_params"].clone();
@@ -1161,6 +1173,27 @@ impl Client {
             out.push(ChatEvent::ToolResult { id, ok, output: acp_output(step), file_paths, changes, ms: None });
         }
     }
+}
+
+/// Vibe asks for a permission with the number of the step alone. What it is stands in the step it told just before: its
+/// name for the card, and the whole step. Nothing when the request names itself, when the step has ended (a number can come
+/// again), or when the step had no name either.
+fn named_before(call: &Value, told: &Value) -> Option<(String, Value)> {
+    if ["title", "rawInput", "kind"].iter().any(|key| !call[*key].is_null()) || matches!(told["status"].as_str(), Some("completed" | "failed")) {
+        return None;
+    }
+    // `mcp_<server>.<tool>`: Vibe lets no dot into the name of a server, so the first one ends it.
+    let of_server = told["_meta"]["tool_name"].as_str().and_then(|name| name.strip_prefix("mcp_")?.split_once('.'))
+        .filter(|(server, tool)| !server.is_empty() && !tool.is_empty() && told["rawInput"].is_object());
+    let name = match of_server {
+        Some((server, tool)) => format!("mcp__{server}__{tool}"),
+        None => told["title"].as_str().filter(|title| !title.trim().is_empty())?.to_string(),
+    };
+    let mut step = call.clone();
+    for key in ["title", "kind", "rawInput", "locations", "content"] {
+        if !told[key].is_null() { step[key] = told[key].clone(); }
+    }
+    Some((name, step))
 }
 
 /// Canonical `mcp__desk__<tool>` name when an ACP tool call targets Desk's MCP server.
@@ -1375,6 +1408,37 @@ mod tests {
         assert_eq!(events[0]["changes"][0]["hunks"], json!([{"old":1,"new":1,"lines":["-a","+b"]}]));
         assert_eq!((&events[2]["changes"][0]["added"], &events[2]["filePaths"]), (&json!(1), &json!(["/app/a.ts"])));
         assert_eq!((&events[3]["name"], &events[4]["output"], &events[5]["steps"][0]["status"]), (&json!("Bash"), &json!("ok"), &json!("running")));
+    }
+
+    /// What Vibe 3.2 sends: the step first, then a question with its number alone.
+    #[test]
+    fn a_question_with_a_number_alone_is_about_the_step_told_under_it_and_no_other() {
+        let mut client = Client::new(Agent::Opencode);
+        let tell = |client: &mut Client, id: &str, title: &str, tool: &str, status: &str| client.update(&json!({"sessionUpdate":"tool_call","toolCallId":id,"title":title,
+            "kind":"other","status":status,"rawInput":{"id":7},"_meta":{"tool_name":tool,"effect_kind":"tool"}}), &mut Vec::new());
+        let asked = |client: &mut Client, wire: i64, call: Value| {
+            let mut out = Vec::new();
+            let request = json!({"sessionId":"s","options":[{"optionId":"once","kind":"allow_once"}],"toolCall":call});
+            assert!(client.approval(RequestId::Number(wire), "session/request_permission", &request, Permission::Ask, &mut out).is_none());
+            let Some(ChatEvent::PermissionRequest { tool, summary, .. }) = out.pop() else { panic!() };
+            (tool, summary)
+        };
+        tell(&mut client, "1", "Looking at notes", "mcp_notes.show.all", "pending");
+        tell(&mut client, "2", "Deleting", "mcp_company-crm.delete", "pending");
+        assert_eq!(asked(&mut client, 1, json!({"toolCallId":"1"})), ("mcp__notes__show.all".into(), r#"{"id":7}"#.into()));
+        assert_eq!(asked(&mut client, 2, json!({"toolCallId":"2"})).0, "mcp__company-crm__delete");
+        // A step of Vibe itself keeps its title, and the card gets all that was told about it.
+        tell(&mut client, "3", "Plan the work", "todo", "pending");
+        let (tool, summary) = asked(&mut client, 3, json!({"toolCallId":"3"}));
+        assert_eq!((tool.as_str(), &serde_json::from_str::<Value>(&summary).unwrap()["toolCall"]["rawInput"]), ("Plan the work", &json!({"id":7})));
+        // A number nobody told about, one of a step that has ended, and a request that names itself.
+        tell(&mut client, "4", "Looking at notes", "mcp_notes.show", "completed");
+        for call in [json!({"toolCallId":"9"}), json!({"toolCallId":"4"})] {
+            let (tool, _) = asked(&mut client, 4, call);
+            assert!(!tool.contains("notes") && tool != "tool", "{tool}");
+            client.pending.clear();
+        }
+        assert_eq!(asked(&mut client, 5, json!({"toolCallId":"1","title":"Something else"})).0, "Something else");
     }
 
     #[test]

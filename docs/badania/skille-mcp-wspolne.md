@@ -107,18 +107,46 @@ Nie potwierdzono w dokumentacji: Cursor, Copilot, Kimi, Qwen i reszta listy Desk
 - Pierwszy wybór to odwołanie zamiast kopii: Claude ma już `${NAZWA}` albo agent umie sam zapytać o nagłówek (Codex `http_headers_helper`; próba: działa z CRM). Program, który odpowiada na takie pytanie, daje klucze tylko połączeniom, na które była zgoda.
 - Gdzie się nie da (Antigravity, Vibe), klucz przechodzi z pliku do pliku w Ruście. Okno dostaje tylko „używa klucza”. Nie ma go w błędach, logach ani w zapisie zmian.
 - Plik z kluczem i jego kopia: `0600`. Na Windowsie prawa tylko dla użytkownika: do zbudowania, dziś tego nie ma.
-- Zmiana klucza w Claude: Desk poprawia go u agentów, którzy już go mają za zgodą. Nowy adres pod tą samą nazwą wymaga nowej zgody.
+- Zmiana klucza w Claude idzie dalej tylko przy zgodzie: „Razem z kluczami” albo zgodzie na klucz tego połączenia pod tym samym adresem, i tylko gdy „Trzymaj takie same” jest włączone.
 
 ### Cofnij
 
 - Przed zmianą jedna kopia plików z danej operacji, w folderze Deska. Trzymamy pięć ostatnich, starsze Desk kasuje. Dotychczasowych `*.desk-backup-…` nie rusza.
 - „Cofnij” zdejmuje tylko to, co Desk dodał, i przywraca wpis zastąpiony przy konflikcie. Nie wgrywa całej starej kopii, bo skasowałby zmiany zrobione później.
 
+**Co cofa „Cofnij” (reguła po próbie 2.0.22).** Ostatnią zmianę człowieka na tym ekranie w tym, co mają agenci: duży przycisk, pasek o nowym połączeniu, pojedynczy przełącznik (też wyłączenie i Claude), dodane połączenie. Trzymamy pięć ostatnich.
+
+- Kliknięcie, po którym nic się nie zapisało, nie jest zmianą. Okno z błędem nie ma wtedy „Cofnij”.
+- Okno wskazuje zmianę numerem. Gdy jest już nowsza, Desk nic nie cofa i mówi o tym.
+- To, co Desk zrobił sam, ma własne „Cofnij”: w dymku i w wierszu „Ostatnio Desk sam”. Opis niżej.
+- „Tylko dla Claude” i **wyłączenie** „Trzymaj takie same” nie zmieniają ustawień agentów, więc „Cofnij” ich nie dotyczy.
+- Razem z kluczem znika zgoda w `share.json` i kopie pliku, w których był. „Cofnij” kopii nie czyta: każda zmiana pamięta, co było przed nią.
+
 ### „Trzymaj takie same”
 
-- Desk porównuje przy starcie i po wejściu na ekran. Nowy skill daje innym sam.
-- O nowe połączenie zawsze pyta, bo uruchamia program albo daje dostęp do danych.
-- Skill usunięty z Claude znika też u innych, jeśli położył go Desk.
+**Jedna zgoda, potem samo** (słowa właściciela 29.12: „skille i mcp powinny też z automatu działać”). Kod: `share/same.rs` (co wolno) i `share/watch.rs` (kiedy).
+
+- **Zgoda** pada raz: w pytaniu, które Desk sam pokaże, gdy innym czegoś brakuje, w oknie „Daj” albo przełącznikiem na ekranie. „Razem z kluczami” obejmuje klucze obecnych i przyszłych połączeń. „Bez kluczy” to osobny przycisk. „Nie teraz” kończy pytania. Pytanie bez odpowiedzi wraca po następnym starcie.
+- Wcześniejsza zgoda na same skille albo na klucz jednego połączenia nie jest tą zgodą. Bez niej nic nowego nie wychodzi. Jedyny zapis: dowiązanie do skilla, który człowiek dał agentowi ręcznie, idzie za aktualizacją jego wtyczki i znika razem ze skillem. Wyłączony przełącznik zatrzymuje także to.
+- **Co idzie samo:** nowe, zmienione i usunięte skille i połączenia użytkownika, do każdego agenta na komputerze, też zainstalowanego później. Zmienić i usunąć Desk może tylko to, co sam wpisał i czego nikt potem nie ruszył.
+- **Co nigdy samo nie idzie:** skille i MCP projektu (`.mcp.json`, `.claude` w projekcie, sekcja projektu w `~/.claude.json`, wtyczki projektu), „Tylko dla Claude” i to, co odznaczono w oknie „Daj”.
+- **Co zostaje, jak jest:** cudzy albo ręcznie zmieniony wpis; rzecz wyłączona na ekranie albo w pliku agenta; wpis lub skill, który człowiek usunął prosto u agenta; to, co cofnięto. Konflikt nie wstrzymuje reszty.
+- Połączenie albo skill tylko **wyłączone** w Claude zostaje u innych. Znika dopiero to, co z Claude usunięto.
+- **Klucz** to też token w adresie (ścieżka, zapytanie, hasło) i w argumentach polecenia. Lepiej zapytać raz za dużo. „Bez kluczy” kończy też wcześniejsze zgody na pojedyncze klucze.
+- **Kłopot z plikiem agenta:** ponowne próby po 0,5, 2, 8 i 32 minutach, potem co godzinę. Człowiek dowiaduje się raz, dopiero gdy druga próba się nie uda.
+
+**Co cofa które „Cofnij”**
+
+| Gdzie | Co cofa |
+| --- | --- |
+| Góra ekranu, okno po „Daj” | ostatnią zmianę człowieka. Jeśli była nią zgoda, to także wszystko, co Desk rozdał sam od tamtej chwili, razem z kluczami |
+| Dymek i „Ostatnio Desk sam” | tylko ten jeden raz, gdy Desk coś zrobił. Zgoda zostaje |
+
+Cofniętego Desk nie rozda sam ponownie. Skilla usuniętego z Claude „Cofnij” nie przywróci, bo nie ma już do czego prowadzić dowiązania. Przywrócone połączenie, którego Claude już nie ma, staje się wpisem człowieka. Osobne „Cofnij” ma pięć ostatnich razy; starsze cofają się razem ze zgodą.
+
+**Koszt w spoczynku.** Co 30 s Desk porównuje daty kilku plików i `SKILL.md` każdego skilla, bez otwierania ich. `~/.claude.json` czyta dopiero, gdy ma nową datę, i idzie dalej tylko przy innych połączeniach. Nowego agenta szuka co 5 minut. Bez zgody (po „Nie teraz” albo po wyłączeniu) sprawdza datę jednego pliku. Pomiar tych samych kroków skryptem w Pythonie na zmyślonym katalogu (100 skilli, `~/.claude.json` ok. 1 MB): 0,2 ms na sprawdzenie i 0,8 ms na odczyt pliku, czyli najwyżej 0,003% jednego rdzenia. To szacunek: kodu w Ruście jeszcze nie zmierzono. Czujki systemu nie użyto, bo `~/.claude.json` leży wprost w folderze domowym i Desk budziłaby każda zmiana w nim.
+
+Zmiana dociera zwykle w pół minuty. Na Windowsie skille są kopiami: zmiana w podfolderze skilla (np. `scripts/`) dochodzi przy następnym starcie albo po wejściu na ekran.
 
 ### Czego się nie przeniesie
 
@@ -186,6 +214,21 @@ Zostaje próba na żywo w Desk Dev na kopii ustawień:
 2. Kopie skilli i odświeżanie na Windowsie.
 3. Vibe, Grok i Gemini z prawdziwym serwerem z kluczem.
 4. Mac właściciela, gdzie skrypt `agent-parity` już coś dodał: ekran ma pokazać „ma wszystko” albo różnice, bez zmian w plikach.
+
+**Automat (`wf/po-2021/skille-same`):** Rust i testy napisane, czekają na kompilację. Okno gotowe, obejrzane na danych pokazowych. Próba na żywo, na zmyślonym domu z `DESK_ASK_SKILLS=1` (bez tego Desk Dev sam nie pyta):
+
+1. Start: karta z pytaniem. „Nie teraz”, restart: pytania nie ma, pliki agentów mają te same sumy.
+2. Czysty dom, „Tak, razem z kluczami”: wszyscy mają to samo, dymek z „Cofnij”.
+3. Bez wchodzenia na ekran dodaj, zmień i usuń skill i połączenie w Claude. Do ok. 40 s zmiana jest u innych, a dymek mówi co.
+4. `.mcp.json` i `.claude/skills` w projekcie: nic z nich u agentów.
+5. Wyłącz połączenie u jednego agenta, a u drugiego usuń je w pliku. Po następnej zmianie w Claude nadal ich nie ma.
+6. „Cofnij” z dymka: znika tylko to i nie wraca. „Cofnij” u góry po zgodzie: znika wszystko, klucza nie ma w plikach agentów ani w folderze Deska.
+7. „Tak, bez kluczy”, potem nowe połączenie z kluczem: pasek i jeden dymek, klucza nigdzie.
+8. Zepsuj plik jednego agenta: reszta dostaje swoje, po ok. minucie jeden dymek, po naprawie dochodzi samo.
+9. Doinstaluj agenta: do ok. 5 minut ma to samo.
+10. Zepsuj `~/.claude/settings.json` przy otwartym oknie „Daj” i kliknij: zdanie po polsku i po angielsku, a na karcie czerwony komunikat o odświeżeniu.
+11. Koszt w spoczynku: czas procesora Deska przez 10 minut ze zgodą i po „Nie teraz”.
+12. Windows: zmiana w `SKILL.md` dochodzi do kopii.
 
 Różnice wobec makiety: na karcie połączenia jest też przełącznik Claude i przycisk „Sprawdź”, a nazwa skilla otwiera jego podgląd. Te rzeczy były na starym ekranie, a makieta nie mówiła, że znikają.
 

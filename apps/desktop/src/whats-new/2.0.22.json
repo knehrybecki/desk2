@@ -1,0 +1,78 @@
+{
+  "top": [
+    {
+      "show": "skille",
+      "pl": {
+        "title": "Wszyscy agenci mają to samo co Claude",
+        "text": "Zgódź się raz, a skille i połączenia z Claude same trafią do Codeksa, Antigravity, OpenCode i pozostałych. Nowe też, bez klikania, a „Cofnij” jest zawsze pod ręką.",
+        "limit": "Bez Twojej zgody Desk nic nie rozda. Połączenia z plików projektu nie rozchodzą się same."
+      },
+      "en": {
+        "title": "Every agent has what Claude has",
+        "text": "Agree once, and the skills and connections of Claude go to Codex, Antigravity, OpenCode and the others by themselves. New ones too, with no clicks, and Undo is always at hand.",
+        "limit": "Desk hands out nothing without your consent. Connections from the files of a project do not spread by themselves."
+      }
+    },
+    {
+      "show": "makiety",
+      "pl": {
+        "title": "Makiety osobno w każdym projekcie",
+        "text": "Ekran pokazuje tylko makiety projektu, w którym pracujesz, i otwiera się szybciej. Obok widzisz, ile makiet czeka na Ciebie w innych projektach."
+      },
+      "en": {
+        "title": "Mockups by project",
+        "text": "The screen shows only the mockups of the project you work in, and opens faster. Beside them you see how many wait for you in other projects."
+      }
+    },
+    {
+      "show": "opcje/smooth",
+      "pl": {
+        "title": "Lżejsza praca wielu agentów na Macu",
+        "text": "Podsesje nie uruchamiają już programu, który zajmował około 5 GB pamięci w każdej z nich. Kierownik czyta mniej tekstu, więc wolniej zużywa limit."
+      },
+      "en": {
+        "title": "Many agents weigh less on the Mac",
+        "text": "Sub-sessions no longer start a program that took about 5 GB of memory in each of them. A Manager reads less text, so its limit lasts longer."
+      }
+    },
+    {
+      "show": "start",
+      "pl": {
+        "title": "Desk na Linuksie z procesorem ARM",
+        "text": "Jest osobna wersja na procesory ARM, a pakiet .deb instaluje się także obok pierwszego Deska i go nie usuwa.",
+        "limit": "Oba programy pokazują te same terminale, więc sesja zamknięta w jednym zamyka się też w drugim."
+      },
+      "en": {
+        "title": "Desk on Linux with an ARM processor",
+        "text": "There is a version for ARM processors, and the .deb package also installs next to the first Desk without removing it.",
+        "limit": "Both programs show the same terminals, so a session closed in one closes in the other."
+      }
+    }
+  ],
+  "fixes": [
+    {
+      "pl": "Lista sesji po lewej ma zawsze tę samą szerokość, także przy otwartej przeglądarce.",
+      "en": "The list of sessions on the left keeps its width, also with the browser open."
+    },
+    {
+      "pl": "Po starcie widzisz „Wznawiam sesje”, a „Odrzuć wszystkie” nie usuwa sesji, które dopiero wracają.",
+      "en": "After a start you see \"Bringing sessions back\", and \"Discard all\" does not remove those still on their way."
+    },
+    {
+      "pl": "Kółko myszy przewija pasek kart w Sesjach, a menu „Więcej” mieści się w niskim oknie.",
+      "en": "The mouse wheel scrolls the strip of tabs in Sessions, and the \"More\" menu fits a low window."
+    },
+    {
+      "pl": "Vibe, prosząc o zgodę, podaje nazwę połączenia i narzędzia oraz dane.",
+      "en": "Vibe names the connection, the tool and the data when it asks for a permission."
+    },
+    {
+      "pl": "Karta rozmowy ma znak swojego agenta, a nie zawsze Claude.",
+      "en": "The tab of a conversation has the sign of its own agent, not always the one of Claude."
+    },
+    {
+      "pl": "Instalator na Windowsie prosi o zamknięcie Deska i czeka, zamiast kończyć się błędem.",
+      "en": "The installer on Windows asks you to close Desk and waits, instead of ending with an error."
+    }
+  ]
+}

@@ -1177,8 +1177,7 @@ impl Guard {
     }
 }
 
-/// The classic desk runs. Known on macOS only: on Windows the two share no
-/// sessions, and on Linux nothing tells their programs apart.
+/// The classic desk runs. Not asked on Windows: the two share no sessions there.
 pub fn classic_runs() -> bool {
     #[cfg(target_os = "macos")]
     {
@@ -1187,8 +1186,27 @@ pub fn classic_runs() -> bool {
         let id = NSString::from_str("pl.makarowski.desk");
         !NSRunningApplication::runningApplicationsWithBundleIdentifier(&id).is_empty()
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    {
+        let own = std::process::id().to_string();
+        std::fs::read_dir("/proc").into_iter().flatten().flatten().any(|entry| {
+            entry.file_name().to_str().is_some_and(|pid| pid != own && pid.bytes().all(|b| b.is_ascii_digit()))
+                // Only the owner's programs can be read.
+                && std::fs::read_link(entry.path().join("exe")).is_ok_and(|exe| {
+                    is_classic(&exe.to_string_lossy(), &std::fs::read(entry.path().join("cmdline")).unwrap_or_default())
+                })
+        })
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     false
+}
+
+/// Linux: the classic Desk from its .deb or AppImage. Desk 2 is `desk-2` there, but up to 2.0.21 it was `desk` too, and
+/// its helpers (`desk --desk-browser-mcp`) live on in the terminals after an update.
+#[cfg(any(target_os = "linux", test))]
+fn is_classic(exe: &str, cmdline: &[u8]) -> bool {
+    exe.trim_end_matches(" (deleted)").ends_with("/usr/bin/desk")
+        && !cmdline.split(|b| *b == 0).nth(1).is_some_and(|arg| arg.starts_with(b"--desk-"))
 }
 
 /// Reads every 5 s on its own thread; `tick` gets desk's sensor, the CPU
@@ -2083,6 +2101,13 @@ mod tests {
             ]
         );
         assert_eq!(program_name("C:\\Program Files\\PowerShell\\7\\pwsh.exe"), "pwsh");
+    }
+
+    #[test]
+    fn the_classic_desk_on_linux_is_told_from_desk_2() {
+        assert!(is_classic("/usr/bin/desk", b"desk\0") && is_classic("/tmp/.mount_deskAb/usr/bin/desk", b""));
+        assert!(!is_classic("/usr/bin/desk-2", b"desk-2\0") && !is_classic("/home/k/desk/target/debug/desk", b"desk\0"));
+        assert!(!is_classic("/usr/bin/desk (deleted)", b"/usr/bin/desk\0--desk-browser-mcp\0"));
     }
 
     #[test]

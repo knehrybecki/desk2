@@ -56,15 +56,14 @@ fn vibe_allows(home: &Path, name: &str) -> Result<bool, String> {
     Ok(!listed(&root, "disabled_skills", name) && (!only || listed(&root, "enabled_skills", name)))
 }
 
-fn vibe_set(home: &Path, name: &str, enabled: bool) -> Result<(), String> {
+fn vibe_set(support: &Path, home: &Path, name: &str, enabled: bool) -> Result<(), String> {
     let path = vibe_dir(home).join("config.toml");
     let mut root = document(&path)?;
     let names = root.entry("disabled_skills").or_insert(toml_edit::value(Array::new())).as_array_mut()
         .ok_or_else(|| tr!("Niepoprawna lista wyłączonych skilli Vibe.", "The list of skills turned off in Vibe is not valid.").to_string())?;
     names.retain(|item| item.as_str() != Some(name));
     if !enabled { names.push(name); }
-    backup(&path)?;
-    write_atomic(&path, root.to_string().as_bytes())
+    files::save(support, "mistral-vibe", &path, &root.to_string())
 }
 
 /// Whether the settings of the agent let it use the skill, wherever it finds it.
@@ -85,8 +84,8 @@ pub(super) fn allows(support: &Path, home: &Path, agent: &str, skill: &Discovere
 pub(super) fn set(support: &Path, home: &Path, agent: &str, skill: &DiscoveredSkill, enabled: bool) -> Result<(), String> {
     match agent {
         "codex" | "gemini" | "opencode" => skill_config(support, home, skill, agent, enabled)?,
-        "grok" => grok::set_skill(home, &skill.name, enabled)?,
-        "mistral-vibe" => vibe_set(home, &skill.name, enabled)?,
+        "grok" => grok::set_skill(support, home, &skill.name, enabled)?,
+        "mistral-vibe" => vibe_set(support, home, &skill.name, enabled)?,
         _ => return Err(tr!("Antigravity czyta ten skill ze wspólnego folderu ~/.agents/skills i nie umie go pominąć.", "Antigravity reads this skill from the shared folder ~/.agents/skills and cannot skip it.").into()),
     }
     if enabled && !allows(support, home, agent, skill)? {

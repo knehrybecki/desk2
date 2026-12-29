@@ -40,7 +40,7 @@ const busy: WorkStatus = {
 };
 
 /** As they are until the person changes them. */
-const guards = { memoryGuard: true, youFirst: true, sharedBuild: true, sharedLimitGb: 40 };
+const guards = { memoryGuard: true, youFirst: true, sharedBuild: true, sharedLimitGb: 40, lightRust: true };
 
 let root: Root;
 let host: HTMLDivElement;

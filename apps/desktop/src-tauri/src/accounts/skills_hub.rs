@@ -2,6 +2,7 @@
 //! Discovery is read-only. Mutations use the account writers and keep backups.
 use super::*;
 use crate::claude_import::{ClaudeImportSummary, DiscoveredSkill, McpScope};
+mod files;
 mod grok;
 mod mcp_entry;
 pub(crate) mod share;
@@ -76,12 +77,13 @@ fn added_spec(server: &AddedServer) -> McpSpec {
 fn specs(support: &Path, home: &Path, projects: &[String]) -> Result<Vec<McpSpec>, String> {
     let mut items = claude_import::read_mcp_specs(home, projects);
     items.extend(read_store(support)?.servers.iter().map(added_spec));
-    items.extend(grok::servers(home, projects)?);
+    // Settings of Grok that cannot be read say nothing about the servers of the others.
+    items.extend(grok::servers(home, projects).unwrap_or_default());
     Ok(items)
 }
 
 fn skills(support: &Path, home: &Path, projects: &[String], mut skills: Vec<DiscoveredSkill>) -> Result<Vec<DiscoveredSkill>, String> {
-    grok::extend_skills(home, projects, &mut skills)?;
+    grok::extend_skills(home, projects, &mut skills);
     builtin::rows(support, home, &mut skills)?;
     Ok(skills)
 }
@@ -133,7 +135,7 @@ fn claude_denied(root: &serde_json::Map<String,Value>, spec: &McpSpec) -> bool {
     }))
 }
 
-fn set_claude_mcp(home: &Path, spec: &McpSpec, enabled: bool) -> Result<(),String> {
+fn set_claude_mcp(support: &Path, home: &Path, spec: &McpSpec, enabled: bool) -> Result<(),String> {
     if spec.source == "desk" { return Err("Ten serwer nie jest zapisany w źródłowej konfiguracji Claude. Wybierz innego agenta.".into()); }
     let path=home.join(".claude/settings.json"); let mut root=read_json_object(&path)?;
     let denied=root.entry("deniedMcpServers").or_insert_with(||serde_json::json!([])).as_array_mut().ok_or("Niepoprawna lista deniedMcpServers.")?;
@@ -142,11 +144,10 @@ fn set_claude_mcp(home: &Path, spec: &McpSpec, enabled: bool) -> Result<(),Strin
     denied.retain(|entry| !(entry.as_object().is_some_and(|v|v.len()==1) && entry["serverName"].as_str()==Some(&spec.name)));
     if !enabled { denied.push(serde_json::json!({"serverName":spec.name})); }
     if enabled && claude_denied(&root,spec) { return Err("Serwer pozostaje wyłączony przez regułę polecenia lub URL w konfiguracji Claude.".into()); }
-    let mut edits=McpEdits::default(); edits.json.push((path.clone(),Value::Object(root),BTreeSet::new()));
-    backup(&path)?; edits.commit(None)?; Ok(())
+    files::save(support, "claude", &path, &serde_json::to_string_pretty(&root).map_err(|e| e.to_string())?)
 }
 
-/// Config backups remain beside the original, with the same private mode as account writes.
+/// Of Desk's own files: the copy remains beside the original, with the same private mode as account writes.
 fn backup(path: &Path) -> Result<(), String> {
     match std::fs::read(path) {
         Ok(bytes) => {
@@ -161,8 +162,8 @@ fn backup(path: &Path) -> Result<(), String> {
 
 fn set_mcp(support: &Path, home: &Path, spec: &McpSpec, agent: &str, enabled: bool, key: bool) -> Result<(), String> {
     if !spec.is_global() { return Err("Serwer projektu pozostaje przypisany do projektu. Zmień jego plik .mcp.json.".into()); }
-    if agent == "claude" { return set_claude_mcp(home,spec,enabled); }
-    mcp_entry::set(support, home, spec, agent, &mcp_entry::Ask { enabled, key, replace: false }, &mut vec![])
+    if agent == "claude" { return set_claude_mcp(support,home,spec,enabled); }
+    mcp_entry::set(support, home, spec, agent, &mcp_entry::Ask { enabled, key, replace: false, gentle: false }, &mut vec![])
 }
 
 fn skill_dirs(support: &Path, home: &Path, agent: &str) -> Result<Vec<PathBuf>, String> {
@@ -216,8 +217,9 @@ fn skill_config(support: &Path, home: &Path, skill: &claude_import::DiscoveredSk
             edits.json.push((path.clone(),Value::Object(root),BTreeSet::new()));
         }
     }
-    for path in &paths { backup(path)?; }
-    edits.commit(None)?;
+    for path in &paths { files::check_writable(agent, path)?; }
+    for path in &paths { files::keep_copy(support, agent, path)?; }
+    edits.commit_with(None, |path, bytes| files::put(agent, path, bytes))?;
     Ok(())
 }
 
@@ -285,42 +287,45 @@ fn set_skill(support: &Path, home: &Path, skill: &claude_import::DiscoveredSkill
 }
 
 pub fn toggle(support: &Path, home: &Path, projects: &[String], kind: &str, id: &str, agent: &str, enabled: bool) -> Result<(), String> {
-    with_store_lock(support, "accounts.json", || {
-        match kind {
-            "mcp" => {
-                let spec = specs(support, home, projects)?.into_iter().find(|s| s.id() == id).ok_or("Nie znaleziono serwera MCP. Odśwież listę.")?;
-                if spec.source == "grok" {
-                    if agent == "grok" && spec.is_global() {
-                        return grok::set_mcp(home, &spec.name, enabled);
-                    }
-                    return Err("Zmień serwer w jego źródłowej konfiguracji Grok.".into());
+    with_store_lock(support, "accounts.json", || toggle_held(support, home, projects, kind, id, agent, enabled))
+}
+
+/// The same for a caller that holds the lock of the accounts.
+fn toggle_held(support: &Path, home: &Path, projects: &[String], kind: &str, id: &str, agent: &str, enabled: bool) -> Result<(), String> {
+    match kind {
+        "mcp" => {
+            let spec = specs(support, home, projects)?.into_iter().find(|s| s.id() == id).ok_or("Nie znaleziono serwera MCP. Odśwież listę.")?;
+            if spec.source == "grok" {
+                if agent == "grok" && spec.is_global() {
+                    return grok::set_mcp(support, home, &spec.name, enabled);
                 }
-                if spec.source == "desk" && agent == "claude" {
-                    let mut store = read_store(support)?;
-                    let entry = store.servers.iter_mut().find(|entry| entry.name == spec.name)
-                        .ok_or("Nie znaleziono serwera MCP w konfiguracji Desk.")?;
-                    entry.claude_enabled = enabled;
-                    let path = support.join("skills-hub.json");
-                    backup(&path)?;
-                    return write_store(&path, &store);
-                }
-                set_mcp(support, home, &spec, agent, enabled, false)
+                return Err("Zmień serwer w jego źródłowej konfiguracji Grok.".into());
             }
-            "skill" => {
-                let skill = skills(support, home, projects, claude_import::discover_all(home, projects).skills)?
-                    .into_iter().find(|s| s.id == id).ok_or("Nie znaleziono skilla. Odśwież listę.")?;
-                if skill.source == builtin::SOURCE { return builtin::set(support, home, &skill, agent, enabled); }
-                if skill.source.starts_with("grok-") {
-                    if agent == "grok" && skill.project_path.is_none() {
-                        return grok::set_skill(home, &skill.name, enabled);
-                    }
-                    return Err("Zmień skill w jego źródłowym pliku.".into());
-                }
-                set_skill(support, home, &skill, agent, enabled)
+            if spec.source == "desk" && agent == "claude" {
+                let mut store = read_store(support)?;
+                let entry = store.servers.iter_mut().find(|entry| entry.name == spec.name)
+                    .ok_or("Nie znaleziono serwera MCP w konfiguracji Desk.")?;
+                entry.claude_enabled = enabled;
+                let path = support.join("skills-hub.json");
+                backup(&path)?;
+                return write_store(&path, &store);
             }
-            _ => Err("Nieznany rodzaj integracji.".into()),
+            set_mcp(support, home, &spec, agent, enabled, false)
         }
-    })
+        "skill" => {
+            let skill = skills(support, home, projects, claude_import::discover_all(home, projects).skills)?
+                .into_iter().find(|s| s.id == id).ok_or("Nie znaleziono skilla. Odśwież listę.")?;
+            if skill.source == builtin::SOURCE { return builtin::set(support, home, &skill, agent, enabled); }
+            if skill.source.starts_with("grok-") {
+                if agent == "grok" && skill.project_path.is_none() {
+                    return grok::set_skill(support, home, &skill.name, enabled);
+                }
+                return Err("Zmień skill w jego źródłowym pliku.".into());
+            }
+            set_skill(support, home, &skill, agent, enabled)
+        }
+        _ => Err("Nieznany rodzaj integracji.".into()),
+    }
 }
 
 fn word_list(input: &str) -> Result<Vec<String>, String> {
@@ -392,13 +397,16 @@ pub fn add(support: &Path, home: &Path, projects: &[String], input: AddInput) ->
         let path = support.join("skills-hub.json");
         backup(&path)?;
         write_store(&path, &store)?;
+        let mut links = Vec::new();
         if input.agent != "claude"
-            && let Err(error) = set_mcp(support, home, &added_spec(&entry), &input.agent, true, true)
+            && let Err(error) = files::check(support, home, &input.agent)
+                .and_then(|()| mcp_entry::set(support, home, &added_spec(&entry), &input.agent, &mcp_entry::Ask { enabled: true, key: true, replace: false, gentle: false }, &mut links))
         {
+            for change in links.iter().rev() { let _ = mcp_entry::undo(support, change); }
             write_store(&path, &previous)?;
             return Err(error);
         }
-        Ok(())
+        share::added(support, &entry.name, links)
     })
 }
 

@@ -1,0 +1,11 @@
+{
+  "mainBinaryName": "desk-2",
+  "bundle": {
+    "linux": {
+      "deb": {
+        "postInstallScript": "linux/postinst.sh",
+        "postRemoveScript": "linux/postrm.sh"
+      }
+    }
+  }
+}

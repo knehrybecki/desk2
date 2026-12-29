@@ -34,6 +34,7 @@ import { CallOverlay, LockOverlay, QuitDialog, UpdateDialog } from "./overlays";
 import { ComputerControl } from "./ComputerControl";
 import { UpdateNotice, useUpdateNotice } from "./UpdateNotice";
 import { WorktreeDiskNotice } from "./WorktreeDiskNotice";
+import { SkillsSameNotice } from "./SkillsSameNotice";
 import { BotCallConsentNotice, CallVoiceConsentNotice } from "./CallVoiceConsentNotice";
 import { RestoredSessions } from "./RestoredSessions";
 import { watchClipNotices } from "@/lib/clipNotice";
@@ -56,7 +57,7 @@ import { AccountSwitchDialog } from "./AccountSwitchDialog";
 import { AccountPickDialog } from "./AccountPickDialog";
 import { useDraftNotice } from "@/routes/flow/flowData";
 import { ArtifactViewer } from "@/routes/artifacts/ArtifactViewer";
-import { useArtifacts } from "@/routes/artifacts/artifactData";
+import { useMockupsWaiting } from "@/routes/artifacts/artifactData";
 import { useFirstRun } from "@/state/onboarding";
 import { useUnreadVersions } from "@/state/whatsNew";
 import { ONBOARDING_ROUTE, onboardingAgentOptions } from "@/lib/onboarding";
@@ -133,7 +134,7 @@ function ShellInner() {
   const onboarding = useFirstRun(locked, message => toast(message), () => setFirstRun(true));
   const unread = useUnreadVersions(firstRun);
   useDraftNotice(locked);
-  const mockupsWaiting = useArtifacts(locked).artifacts.filter((a) => a.state === "review").length;
+  const mockupsWaiting = useMockupsWaiting(locked);
   const notices = useNotices();
   const openNoticeSettings = useCallback(() => void navigate({ to: SCREEN_ROUTE.opcje, search: { tab: "notices" } as never }), [navigate]);
 
@@ -826,6 +827,7 @@ function ShellInner() {
         <NoticeCards locked={locked} quiet={active === "opcje" || active === "start"} onSettings={openNoticeSettings} />
         <CallVoiceConsentNotice locked={locked} />
         <BotCallConsentNotice locked={locked} />
+        <SkillsSameNotice locked={locked} here={active === "skille"} onOpen={() => go("skille")} />
         <UpdateNotice update={updateNotice} locked={locked} onOpen={() => { dismissUpdate(); setDlg({ kind: "upd" }); }} onLater={dismissUpdate} />
         <WorktreeDiskNotice locked={locked} onOptions={() => void navigate({ to: SCREEN_ROUTE.opcje, search: { tab: "projects" } as never })} />
       </TopRightStack>

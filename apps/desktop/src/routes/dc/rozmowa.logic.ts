@@ -1,12 +1,13 @@
 import { mapAvatarState } from "@desk2/protocol";
 import { DCLogic } from "@/dc/logic";
 import type { Vals } from "@/dc/render";
-import { CHAT_MODELS } from "@/lib/chatCatalog";
 import { displayCombo, matchesKeyEvent, type KeyMap } from "@/lib/keys";
 import { listMotion } from "@/lib/listMotion";
 import { restOutOfView } from "@/lib/restOutOfView";
 import { hasDeskModifier } from "@/lib/platform";
 import type { Thread } from "@/lib/chatStore";
+import { threadModel } from "@/lib/tileChat";
+import { threadBrand } from "@/lib/sessionOverrides";
 import { TRANSCRIPT_ROW, type LooseRow } from "@/lib/keptChats";
 import type { ConversationState, DayGroup } from "@/lib/conversationList";
 import { wakesText } from "@/lib/background";
@@ -17,11 +18,11 @@ export interface RzSaved { id: string; name: string; description: string }
 
 /** What a card shows. Not the whole thread: that one changes with every word of an answer. */
 export interface RzCard {
-  meta: Pick<Thread["meta"], "id" | "title" | "temporary" | "modelIdx" | "projectPath" | "createdAt">;
+  meta: Pick<Thread["meta"], "id" | "title" | "temporary" | "modelIdx" | "tileAgent" | "acpModel" | "selectedModel" | "projectPath" | "createdAt">;
   chat: Pick<Thread["chat"], "sessionId" | "busy"> & { error: boolean; pending: boolean };
 }
 export const cardOf = ({ meta, chat }: Thread): RzCard => ({
-  meta: { id: meta.id, title: meta.title, temporary: meta.temporary, modelIdx: meta.modelIdx, projectPath: meta.projectPath, createdAt: meta.createdAt },
+  meta: { id: meta.id, title: meta.title, temporary: meta.temporary, modelIdx: meta.modelIdx, tileAgent: meta.tileAgent, acpModel: meta.acpModel, selectedModel: meta.selectedModel, projectPath: meta.projectPath, createdAt: meta.createdAt },
   chat: { sessionId: chat.sessionId, busy: chat.busy, error: !!chat.error, pending: !!chat.pending },
 });
 
@@ -29,6 +30,7 @@ export interface RozmowaProps {
   /** The cards: conversations the owner opened and has not closed, in their order. */
   threads: RzCard[];
   activeId: string;
+  agyInstalled?: boolean;
   /** Every conversation of Rozmowy, open or not, newest first. */
   rows: RzConversation[];
   saved: RzSaved[];
@@ -84,7 +86,6 @@ export class Component extends DCLogic<RozmowaProps, RzState> {
     const q = s.query.trim().toLowerCase();
     const match = (...xs: (string | null | undefined)[]) => !q || xs.some((x) => (x ?? "").toLowerCase().includes(q));
     const active = threads.find((t) => t.meta.id === activeId);
-    const model = (t: RzCard) => CHAT_MODELS[t.meta.modelIdx] ?? CHAT_MODELS[0];
     const hhmm = (ms: number) => new Date(ms).toTimeString().slice(0, 5);
     const savedIds = new Set(saved.map((p) => p.id));
     const state = (r?: ConversationState) => {
@@ -125,7 +126,7 @@ export class Component extends DCLogic<RozmowaProps, RzState> {
     });
     const tabs = threads.map((t) => ({
       title: (t.meta.title || this.tr("Nowa rozmowa")) + (t.meta.temporary ? " · " + this.tr("tymczasowa") : ""),
-      av: model(t).agent,
+      av: threadBrand(t.meta, threadModel(t.meta).agent, !!this.props.agyInstalled),
       state: mapAvatarState({ error: t.chat.error, waitingForApproval: t.chat.pending, busy: t.chat.busy }),
       on: t.meta.id === activeId,
       canClose: true,

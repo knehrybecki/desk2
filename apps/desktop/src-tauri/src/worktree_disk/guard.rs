@@ -391,7 +391,7 @@ fn wake(app: &AppHandle, k: &Known, p: &Paused) -> Result<(), String> {
     let depth = tiles::depth(&desk.hooks.state_dir, &p.slug);
     let layout = layout::load(&desk.layout_path);
     let swarm = app.try_state::<crate::flow::host::AppFlows>().is_some_and(|f| f.0.is_swarm_session(&p.slug));
-    crate::start_terminal(app, &desk, &info, command, &words, &env, depth, layout.perm_for(&p.agent), swarm, lock::Permit::Unlocked)
+    crate::start_terminal(app, &desk, &info, command, &words, &env, depth, layout.perm_for(&p.agent), swarm, swarm, lock::Permit::Unlocked)
 }
 
 /// Where each Claude account keeps its conversations.
