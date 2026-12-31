@@ -465,6 +465,7 @@
     "allow-review-stage-hunk",
     "allow-review-untracked-diff",
     "allow-review-graph",
+    "allow-review-commit-diff",
     "allow-review-undo",
     "allow-review-discard-path",
     "allow-review-commit",

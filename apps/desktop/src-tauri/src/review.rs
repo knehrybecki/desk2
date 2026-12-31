@@ -169,10 +169,17 @@ pub struct CommitInfo {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct GraphRow {
-    pub lanes: String,
-    pub commit: Option<CommitInfo>,
+pub struct GraphCommit {
+    pub commit: CommitInfo,
+    pub parents: Vec<String>,
     pub refs: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitDiff {
+    pub body: String,
+    pub files: Vec<DiffFile>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -351,20 +358,50 @@ pub fn untracked_diff(root: &Path, path: &str) -> Result<Option<DiffFile>, Strin
     Ok(Some(file))
 }
 
-/// Keep Git's topological layout and the connector-only rows between commits.
-pub fn graph(root: &Path, limit: u32) -> Result<Vec<GraphRow>, String> {
-    let limit = limit.min(200).to_string();
-    let fmt = "--format=%x00%H%x00%h%x00%an%x00%ae%x00%aI%x00%s%x00%x00%D";
-    let out = git(root, &["log", "--all", "--graph", "--topo-order", "--decorate=short",
-        "--no-color", "--single-worktree", "-n", &limit, fmt])?;
+/// Commits of the current branch, or of every branch and tag, in topological order. The screen draws the lines from `parents`.
+pub fn graph(root: &Path, limit: u32, all: bool) -> Result<Vec<GraphCommit>, String> {
+    let limit = limit.min(2000).to_string();
+    let mut args = vec!["log", "--topo-order", "--decorate=short", "--no-color", "--no-show-signature", "-n", limit.as_str(),
+        "--format=%H%x00%h%x00%an%x00%ae%x00%aI%x00%s%x00%x00%P%x00%D"];
+    if git(root, &["rev-parse", "--verify", "-q", "HEAD"]).is_ok() {
+        args.push("HEAD");
+    } else if !all {
+        git(root, &["rev-parse", "--git-dir"])?;
+        return Ok(Vec::new());
+    }
+    if all {
+        // Not `--all`: it also brings the stash and the private refs of tools.
+        args.extend(["--branches", "--remotes", "--tags"]);
+    }
+    args.push("--");
+    let out = git(root, &args)?;
     Ok(out.lines().filter_map(|row| {
-        let (lanes, data) = row.split_once('\0').unwrap_or((row, ""));
-        if !lanes.chars().all(|c| "*|/\\_-. ".contains(c)) {
-            return None;
-        }
-        let (commit, refs) = data.rsplit_once('\0').unwrap_or(("", ""));
-        Some(GraphRow { lanes: lanes.into(), commit: parse_commits(commit).pop(), refs: refs.into() })
+        let (rest, refs) = row.rsplit_once('\0')?;
+        let (commit, parents) = rest.rsplit_once('\0')?;
+        Some(GraphCommit {
+            commit: parse_commits(commit).pop()?,
+            parents: parents.split_whitespace().map(Into::into).collect(),
+            refs: refs.into(),
+        })
     }).collect())
+}
+
+/// What one commit changed, a merge against its first parent. Lines come only for `file`:
+/// a commit can bring a whole library, and the list needs just names and counts.
+pub fn commit_diff(root: &Path, hash: &str, file: Option<&str>) -> Result<CommitDiff, String> {
+    // Only a full hash: anything else could be an option of git.
+    if !matches!(hash.len(), 40 | 64) || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(tr!("niepoprawny skrót commita", "invalid commit hash").into());
+    }
+    let body = git(root, &["show", "-s", "--no-show-signature", "--no-color", "--format=%b", hash, "--"])?;
+    let out = git(root, &["show", "--format=", "-m", "--first-parent", "--no-show-signature", "--no-color",
+        "--no-ext-diff", "--no-textconv", "-M", "-U3", hash, "--"])?;
+    let mut files = parse_diff(&out);
+    match file {
+        Some(path) => files.retain(|f| f.path == path),
+        None => files.iter_mut().for_each(|f| f.hunks.clear()),
+    }
+    Ok(CommitDiff { body: body.trim().into(), files })
 }
 
 /// Create a commit with `message` and return the short commit hash.

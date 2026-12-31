@@ -105,6 +105,13 @@ export const PATHS = [
     ["formularz", click("Nowy bot")],
     ["anulowane", key("Escape")],
   ]),
+  path("przegląd: plik z historii", "przeglad", `/przeglad${N}`, [
+    ["historia", click("Historia")],
+    ["inny commit", click("refactor(webhook): wydziel klienta HTTP")],
+    ["plik", click("css:.rv-hist-side .rv-file")],
+    ["z powrotem", key("Escape")],
+    ["szukanie bez wyniku", type("Szukaj w historii", "zzz")],
+  ]),
   path("przegląd: uwaga do linii i commit", "przeglad", `/przeglad${N}`, [
     ["pole uwagi", click("Dodaj uwagę do linii 34")],
     ["wpisana uwaga", typeHere("Tu brakuje testu.")],

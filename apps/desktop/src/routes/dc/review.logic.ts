@@ -3,6 +3,7 @@ import { DCLogic } from "@/dc/logic";
 import {
   buildDiffTotals,
   canDiscard,
+  DIFF_FLAG,
   fileTone,
   formatNotesForAgent,
   formatRelativeDate,
@@ -20,8 +21,6 @@ function formatFileCount(tr, n) {
   }
   return tr("{n} plików", { n });
 }
-
-const DIFF_FLAG = { added: "A", deleted: "D", renamed: "R", copied: "C", typeChanged: "T", modified: "M" };
 
 /** Pull request files in the shape of the status list, with nothing to stage or discard. */
 function prFile(diff) {
@@ -142,7 +141,6 @@ export class Component extends DCLogic {
     const hasProject = !!projectPath;
 
     const status = this.props.status || null;
-    const commitsRaw = this.props.commits || [];
     const branchesRaw = this.props.branches || [];
     const prsRaw = this.props.prs || [];
     const prsError = this.props.prsError || null;
@@ -202,6 +200,7 @@ export class Component extends DCLogic {
         add: cnt.added,
         del: cnt.deleted,
         active: !!activeStatus && activeStatus.path === f.path,
+        menu: (e) => actions.fileMenu(e, f.path),
         open: () => {
           const nextMode = !f.unstaged && f.staged ? "staged" : "unstaged";
           if (!readOnly) actions.pickFile(f.path);
@@ -359,15 +358,6 @@ export class Component extends DCLogic {
     const selectedPr = prs.find((p) => p.active) || prs[0] || null;
 
     const nowMs = Date.now();
-    const commits = commitsRaw.map(({ lanes, commit, refs }) => ({
-      lanes, refs,
-      hasCommit: Boolean(commit),
-      shortHash: commit?.shortHash ?? "",
-      subject: commit?.subject ?? "",
-      authorName: commit?.authorName ?? "",
-      time: commit ? formatRelativeDate(commit.date, lang, nowMs) : "",
-    }));
-
     const aheadBehindParts = [];
     if (status && status.ahead > 0) aheadBehindParts.push(`↑${status.ahead}`);
     if (status && status.behind > 0) aheadBehindParts.push(`↓${status.behind}`);
@@ -479,8 +469,7 @@ export class Component extends DCLogic {
       }),
       ghRunsEmpty: !(this.props.runs || []).length && !this.props.actionsLoading && !this.props.actionsError,
       statusError,
-      graphError: this.props.graphError,
-      graphLoading: this.props.graphLoading,
+      historyView: this.props.historyView,
       undoDisabled: !this.props.canUndo || s.busy,
       undo: () => void this.runAction(actions.undo),
       hasPr,
@@ -615,8 +604,6 @@ export class Component extends DCLogic {
       openSelectedPrUrl: () => {
         if (selectedPr && selectedPr.url) void actions.openExternal(selectedPr.url);
       },
-      commits,
-      commitsEmpty: commits.length === 0 && !this.props.graphLoading && !this.props.graphError,
       discardDialog: !!s.discardTarget,
       discardBody: s.discardTarget
         ? tr("Przywrócisz plik {path} z indeksu. Możesz cofnąć tę operację.", {

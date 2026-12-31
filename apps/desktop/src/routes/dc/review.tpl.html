@@ -84,7 +84,7 @@
             <div class="stack rv-files">
               <sc-for list="{{files}}" as="f" hint-placeholder-count="4">
                 <div>
-                  <button type="button" class="rv-file" aria-pressed="{{f.active}}" title="{{f.path}}" onClick="{{f.open}}">
+                  <button type="button" class="rv-file" aria-pressed="{{f.active}}" title="{{f.path}}" onClick="{{f.open}}" onContextMenu="{{f.menu}}">
                     <span class="mono ui-strong {{f.tone}}">{{f.flag}}</span>
                     <span style="min-width:0">
                       <span class="mono rv-cut" style="display:block">{{f.name}}</span>
@@ -298,35 +298,7 @@
     </sc-if>
 
     <sc-if value="{{history}}" hint-placeholder-val="{{false}}">
-      <div class="grow rv-page">
-        <section class="rv-history stack">
-          <div class="between wrap">
-            <h2 class="subheading" style="margin:0">Historia commitów</h2>
-            <span class="mono muted">{{branch}}</span>
-          </div>
-          <sc-if value="{{graphError}}"><div class="rv-err-box" role="alert">{{graphError}}</div></sc-if>
-          <div class="surface rv-list">
-            <sc-if value="{{graphLoading}}"><div class="rv-empty-box" role="status">Wczytuję historię Git…</div></sc-if>
-            <sc-if value="{{commitsEmpty}}"><div class="rv-empty-box">Brak commitów.</div></sc-if>
-            <div class="rv-graph">
-              <sc-for list="{{commits}}" as="entry">
-                <div class="rv-graph-row">
-                  <code class="rv-lanes">{{entry.lanes}}</code>
-                  <sc-if value="{{entry.hasCommit}}">
-                    <span class="badge mono badge--accent badge--square">{{entry.shortHash}}</span>
-                    <div class="rv-commit-info">
-                      <span>{{entry.subject}}</span>
-                      <span class="rv-refs mono">{{entry.refs}}</span>
-                    </div>
-                    <span class="rv-commit-author muted">{{entry.authorName}}</span>
-                    <time class="mono caption muted">{{entry.time}}</time>
-                  </sc-if>
-                </div>
-              </sc-for>
-            </div>
-          </div>
-        </section>
-      </div>
+      <sc-slot value="{{historyView}}"></sc-slot>
     </sc-if>
 
     <sc-if value="{{actionsTab}}" hint-placeholder-val="{{false}}">

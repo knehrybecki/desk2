@@ -760,18 +760,14 @@ mod tests {
         git(d, &["commit", "--allow-empty", "-qm", "Main commit"]).unwrap();
         git(d, &["merge", "--no-ff", "-m", "Merge", "side"]).unwrap();
         git(d, &["branch", "unmerged", "HEAD^2"]).unwrap();
-        let rows = graph(d, 40).unwrap();
-        assert_eq!(rows.iter().filter(|row| row.commit.is_some()).count(), 4);
-        assert!(
-            rows.iter()
-                .any(|row| row.commit.is_none() && row.lanes.contains('\\'))
-        );
-        assert!(rows.iter().any(|row| {
-            row.refs.contains("unmerged")
-                && row
-                    .commit
-                    .as_ref()
-                    .is_some_and(|commit| commit.subject == "Side commit")
-        }));
+        let rows = graph(d, 40, true).unwrap();
+        assert_eq!(rows.len(), 4);
+        assert!(rows.iter().any(|row| row.commit.subject == "Merge" && row.parents.len() == 2));
+        assert!(rows.iter().any(|row| row.refs.contains("unmerged") && row.commit.subject == "Side commit"));
+        assert_eq!(graph(d, 40, false).unwrap().len(), 4);
+        assert!(commit_diff(d, &rows[0].commit.hash, None).is_ok());
+        // An option of git in place of a hash would write a file.
+        assert!(commit_diff(d, "--output=stolen", None).is_err());
+        assert!(!d.join("stolen").exists());
     }
 }

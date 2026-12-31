@@ -200,7 +200,8 @@ import type {
   ChatPermission,
   CloudflaredStatus,
   CommitInfo,
-  CommitGraphRow,
+  CommitDiff,
+  GraphCommit,
   DiffFile,
   DiffHunk,
   DockerAgentAccess,
@@ -2607,8 +2608,15 @@ export const api = {
   },
   reviewUntrackedDiff: (path: string, file: string): Promise<DiffFile | null> =>
     isTauriRuntime() ? invoke("review_untracked_diff", { path, file }) : Promise.resolve(null),
-  reviewGraph: (path: string): Promise<CommitGraphRow[]> =>
-    isTauriRuntime() ? invoke("review_graph", { path, limit: 100 }) : Promise.resolve([]),
+  reviewGraph: async (path: string, limit = 200, all = false): Promise<GraphCommit[]> =>
+    isTauriRuntime()
+      ? invoke<GraphCommit[]>("review_graph", { path, limit, all })
+      : FALLBACK_COMMITS.map((commit, i, list) => ({ commit, parents: list[i + 1] ? [list[i + 1].hash] : [], refs: i ? "" : "HEAD -> feat/webhook-retry" })),
+  /** What one commit changed. Without `file` the files come without their lines. */
+  reviewCommitDiff: async (path: string, hash: string, file: string | null = null): Promise<CommitDiff> =>
+    isTauriRuntime()
+      ? invoke<CommitDiff>("review_commit_diff", { path, hash, file })
+      : { body: "", files: FALLBACK_DIFFS_UNSTAGED.filter((d) => !file || d.path === file).map((d) => (file ? d : { ...d, hunks: [] })) },
   reviewUndo: (path: string, perform: boolean): Promise<boolean> =>
     isTauriRuntime() ? invoke("review_undo", { path, perform }) : Promise.resolve(false),
   reviewListCommits: async (path: string, limit = 40): Promise<CommitInfo[]> =>

@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="pl" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Makieta: historia commitów z plikami</title>
+<style>
+:root{--stage:#050608;--canvas:#08090B;--rail:#0C0E13;--elevated:#11141A;--elevated-2:#171B23;--hairline:rgba(255,255,255,.075);--hairline-strong:rgba(255,255,255,.14);--fg:#F4F5F7;--fg-muted:#B3B3BB;--fg-subtle:#95959C;--accent:#38BDF8;--accent-2:#818CF8;--emerald:#34D399;--amber:#FBBF24;--rose:#FB7185;--add:rgba(16,185,129,.10);--del:rgba(244,63,94,.10)}
+[data-theme=light]{--stage:#E9EBEF;--canvas:#F7F8FA;--rail:#F1F3F6;--elevated:#FFFFFF;--elevated-2:#E9EDF3;--hairline:rgba(15,23,42,.10);--hairline-strong:rgba(15,23,42,.18);--fg:#14171D;--fg-muted:#4A505C;--fg-subtle:#5D6470;--accent:#0369A1;--accent-2:#4F46E5;--emerald:#047857;--amber:#92400E;--rose:#BE123C}
+*{box-sizing:border-box}
+body{margin:0;background:var(--stage);color:var(--fg);font:13px/18px Inter,system-ui,sans-serif;height:100vh;display:flex;flex-direction:column}
+button,select,input{font:inherit;color:inherit}
+button{cursor:pointer;background:none;border:0;padding:0;text-align:left}
+:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.mono{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:12px;font-variant-numeric:tabular-nums}
+.muted{color:var(--fg-muted)}.add{color:var(--emerald)}.del{color:var(--rose)}
+.cut{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;min-width:0}
+.demo{display:flex;gap:8px 16px;flex-wrap:wrap;align-items:center;padding:8px 20px;font-size:12px;border-bottom:1px dashed var(--hairline-strong)}
+.seg{display:inline-flex;padding:2px;border-radius:8px;background:var(--rail);border:1px solid var(--hairline)}
+.seg button{padding:4px 10px;border-radius:6px;font-size:12px;color:var(--fg-muted);white-space:nowrap}
+.seg [aria-pressed=true]{background:var(--hairline-strong);color:var(--fg)}
+.app{flex:1;min-height:0;width:100%;margin:0 auto;display:flex;flex-direction:column;background:var(--canvas);container-type:inline-size}
+.app.narrow{max-width:760px;border-inline:1px solid var(--hairline-strong)}
+.top{display:flex;justify-content:space-between;align-items:end;flex-wrap:wrap;gap:12px 20px;padding:16px 20px 0;border-bottom:1px solid var(--hairline)}
+h1{margin:0 0 12px;font-size:24px;line-height:30px}
+.tabs{display:flex;gap:4px}.tabs button{padding:8px 12px 12px;color:var(--fg-muted);border-bottom:2px solid transparent;font-size:12px;font-weight:500}
+.tabs [aria-pressed=true]{color:var(--fg);border-color:var(--accent)}
+.body{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) clamp(304px,33%,460px);position:relative}
+.main{min-width:0;min-height:0;display:flex;flex-direction:column}
+.tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:12px 20px;border-bottom:1px solid var(--hairline)}
+.field{height:28px;padding:0 10px;border:1px solid var(--hairline-strong);border-radius:8px;background:var(--canvas)}
+.tools input{flex:1 1 180px;min-width:0;max-width:360px}.tools select{max-width:180px;background:var(--elevated)}
+.list{flex:1;overflow:auto;min-height:0;padding:8px 12px}
+.row{display:grid;grid-template-columns:auto minmax(0,1fr) 130px 96px;gap:12px;align-items:center;width:100%;height:32px;padding:0 8px;border-radius:8px}
+.row:hover{background:var(--elevated)}.row[aria-selected=true]{background:var(--elevated-2);box-shadow:inset 0 0 0 1px var(--hairline-strong)}
+.row svg{display:block}.subj{display:flex;gap:8px;align-items:center;min-width:0}
+.row time{text-align:right;font-size:11px}
+.badge{flex:none;max-width:160px;padding:0 6px;border-radius:4px;border:1px solid var(--hairline-strong);font-size:11px;line-height:16px;color:var(--fg-muted)}
+.badge.head{color:var(--accent);border-color:color-mix(in oklab,var(--accent) 45%,transparent)}
+.side{min-height:0;overflow:auto;background:var(--rail);border-left:1px solid var(--hairline)}
+.side section{padding:16px;border-bottom:1px solid var(--hairline)}
+.side h2{margin:0 0 8px;font-size:14px;line-height:20px;overflow-wrap:anywhere}
+.side p{margin:0 0 12px;color:var(--fg-muted);white-space:pre-wrap;overflow-wrap:anywhere}
+.meta{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;font-size:12px}
+.between{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.over{font-size:12px;font-weight:600}
+.files{margin:8px -8px 0}
+.dir{padding:8px 8px 4px;font-size:11px;color:var(--fg-subtle)}
+.file{display:grid;grid-template-columns:16px minmax(0,1fr) auto;gap:8px;align-items:center;width:100%;height:28px;padding:0 8px;border-radius:8px}
+.file:hover{background:var(--elevated)}.file[aria-pressed=true]{background:var(--elevated-2);box-shadow:inset 0 0 0 1px var(--hairline-strong)}
+.btn{height:28px;padding:0 12px;border-radius:8px;border:1px solid var(--hairline-strong);background:var(--elevated);font-size:12px;font-weight:500;white-space:nowrap}
+.btn:hover{background:var(--elevated-2)}
+.diff{flex:1;min-height:0;overflow:auto;margin:12px 20px 20px;border:1px solid var(--hairline);border-radius:12px;background:var(--canvas)}
+.hunk{padding:8px 12px;background:var(--rail);color:var(--fg-muted);border-bottom:1px solid var(--hairline)}
+.line{display:grid;grid-template-columns:4ch 4ch 2ch minmax(0,1fr);gap:0 4px;padding-left:8px;line-height:22px;white-space:pre-wrap}
+.line span:nth-child(-n+2){color:var(--fg-subtle);text-align:right;padding-right:4px}.line.a{background:var(--add)}.line.d{background:var(--del)}
+.empty{padding:48px 20px;text-align:center;color:var(--fg-muted)}
+.err{margin:8px;padding:8px 12px;border-radius:8px;border:1px solid color-mix(in oklab,var(--rose) 32%,transparent);background:color-mix(in oklab,var(--rose) 8%,var(--elevated))}
+.close{display:none}
+@container (max-width:1000px){.row{grid-template-columns:auto minmax(0,1fr) 88px}.row .who{display:none}}
+@container (max-width:800px){.body{grid-template-columns:minmax(0,1fr)}.side{display:none;position:absolute;inset:0 0 0 auto;width:min(360px,100%);border-left:1px solid var(--hairline-strong);box-shadow:-24px 0 48px -12px rgb(0 0 0/48%)}.side.open{display:block}.side .close{display:flex;margin-bottom:12px}}
+</style>
+</head>
+<body>
+<div class="demo"><b>Makieta</b>
+  <span class="seg" id="state"></span><span class="seg" id="theme"></span><span class="seg" id="width"></span>
+  <span class="muted">Kliknij commit, potem plik. Strzałki ↑ ↓ zmieniają commit, Escape wraca.</span></div>
+<div class="app" id="app">
+  <header class="top"><h1>Przegląd zmian i git</h1><nav class="tabs"><button aria-pressed="false">Zmiany</button><button aria-pressed="true">Historia</button><button aria-pressed="false">Actions</button></nav></header>
+  <div class="body"><main class="main" id="main"></main><aside class="side" id="side" aria-label="Szczegóły commita"></aside></div>
+</div>
+<script>
+const F=(flag,path,a,d)=>({flag,path,a,d});
+const C=(id,p,who,when,s,refs=[],body="",files=[])=>({id,p,who,when,s,refs,body,files});
+const A="Adam Kowalski",E="Ewa Nowak",ALL=[
+C("a41f09c2",["9be2710d"],A,"5 min temu","fix(orders): filtry listy zostają po powrocie z zamówienia",["dev","origin/dev"],"Filtry są teraz w adresie strony, więc przycisk Wstecz ich nie gubi.",[F("M","src/orders/OrderList.tsx",6,2),F("M","src/orders/filters.ts",18,7),F("A","src/orders/filters.test.ts",42,0)]),
+C("77c0d3e1",["31fa88b0"],E,"20 min temu","feat(cart): kupon w koszyku",["feature/kupony"],"",[F("A","src/cart/Coupon.tsx",64,0),F("M","src/cart/Cart.tsx",9,1)]),
+C("9be2710d",["5d20c7aa","c8e6b412"],A,"1 godz. temu","Merge branch 'feature/platnosci' into dev",[],"",[F("M","src/checkout/Payment.tsx",31,12),F("A","src/checkout/retry.ts",27,0)]),
+C("c8e6b412",["0e91f5d3"],E,"2 godz. temu","feat(checkout): ponowienie płatności po błędzie banku",["feature/platnosci"],"Klient widzi, co się stało, i może spróbować jeszcze raz bez wypełniania formularza od nowa.",[F("M","src/checkout/Payment.tsx",31,12),F("A","src/checkout/retry.ts",27,0)]),
+C("31fa88b0",["5d20c7aa"],E,"3 godz. temu","refactor(cart): suma koszyka w jednym miejscu, razem z rabatem, kosztem dostawy i podatkiem, żeby podsumowanie i faktura liczyły tak samo",[],"",[F("M","src/cart/total.ts",22,38),F("D","src/cart/oldTotal.ts",0,51),F("R","src/shared/money.ts",2,2)]),
+C("5d20c7aa",["0e91f5d3"],A,"wczoraj","fix(api): limit czasu zapytania do magazynu",[],"",[F("M","api/stock/client.ts",5,1)]),
+C("0e91f5d3",["b20c4417"],A,"wczoraj","chore: wersja 1.8.0",["main","v1.8.0"],"",[F("M","package.json",1,1),F("M","CHANGELOG.md",14,0)]),
+C("b20c4417",["e7730a9f"],E,"2 dni temu","feat(orders): eksport zamówień do CSV",[],"",[F("A","src/orders/export.ts",48,0),F("M","src/orders/OrderList.tsx",11,3)]),
+C("e7730a9f",[],A,"3 dni temu","docs: jak uruchomić projekt",[],"",[F("M","README.md",20,4)])];
+const st={state:"dane",theme:"dark",width:"szeroko",scope:"dev",q:"",who:"",sel:"a41f09c2",file:null,open:false};
+const $=s=>document.querySelector(s),esc=s=>s.replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const hues=["var(--accent)","var(--emerald)","var(--accent-2)","var(--fg-subtle)"];
+function shown(){let l=ALL;if(st.scope==="dev"){const s=new Set,go=id=>{if(!s.has(id)){s.add(id);ALL.find(c=>c.id===id).p.forEach(go)}};go("a41f09c2");l=l.filter(c=>s.has(c.id))}
+  const q=st.q.toLowerCase();return l.filter(c=>(!q||(c.s+c.id).toLowerCase().includes(q))&&(!st.who||c.who===st.who))}
+function graph(list){let lanes=[];const W=14,H=32,x=i=>i*W+8,rows=list.map(c=>{const ins=lanes.map((id,i)=>id===c.id?i:-1).filter(i=>i>=0);let col=ins[0];if(col===undefined){col=lanes.indexOf(null);if(col<0)col=lanes.length}
+  let d="";lanes.forEach((id,i)=>{if(id&&id!==c.id)d+=`<path d="M${x(i)} 0V${H}" stroke="${hues[i%4]}"/>`});
+  ins.forEach(i=>{d+=`<path d="M${x(i)} 0C${x(i)} 10 ${x(col)} 6 ${x(col)} 16" stroke="${hues[i%4]}"/>`;lanes[i]=null});
+  c.p.forEach((p,n)=>{let to=n?lanes.indexOf(p):col;if(to<0){to=lanes.indexOf(null);if(to<0||to===col)to=lanes.length}lanes[to]=p;d+=`<path d="M${x(col)} 16C${x(col)} 26 ${x(to)} 22 ${x(to)} ${H}" stroke="${hues[Math.max(to,col)%4]}"/>`});
+  return{d,col}});const w=Math.max(1,lanes.length)*W+2;
+  return rows.map(r=>`<svg width="${w}" height="${H}" fill="none" stroke-width="2" aria-hidden="true">${r.d}<circle cx="${x(r.col)}" cy="16" r="4" fill="${hues[r.col%4]}" stroke="var(--canvas)"/></svg>`)}
+function drawList(){const filtered=st.q||st.who,l=st.state==="dane"?shown():[],g=filtered?[]:graph(l);
+  $("#list").innerHTML=st.state==="wczytuje"?'<div class="empty" role="status">Wczytuję historię Git…</div>':st.state==="błąd"?'<div class="err" role="alert">Nie udało się odczytać historii: fatal: not a git repository</div>':!l.length?`<div class="empty">${filtered?"Nic nie pasuje do szukania.":"Brak commitów."}</div>`:
+  l.map((c,i)=>`<button class="row" role="option" data-id="${c.id}" aria-selected="${c.id===st.sel}"><span>${g[i]||""}</span><span class="subj"><span class="cut" title="${esc(c.s)}">${esc(c.s)}</span>${c.refs.map((r,n)=>`<span class="badge cut ${r==="dev"?"head":""}">${r}</span>`).join("")}</span><span class="who cut muted">${c.who}</span><time class="muted">${c.when}</time></button>`).join("");
+  document.querySelectorAll(".row").forEach(b=>b.onclick=()=>{st.sel=b.dataset.id;st.open=true;drawList();side();$(`[data-id="${st.sel}"]`).focus()})}
+function main(){const c=ALL.find(c=>c.id===st.sel);
+  if(st.file){const f=c.files.find(f=>f.path===st.file),L=[["","41","41","export function readFilters(search: string) {"],["d","42","","  return DEFAULT_FILTERS;"],["a","","42","  const saved = new URLSearchParams(search);"],["a","","43","  return { ...DEFAULT_FILTERS, ...Object.fromEntries(saved) };"],["","43","44","}"]].filter(l=>!(f.flag==="A"&&l[0]==="d")&&!(f.flag==="D"&&l[0]==="a"));
+    $("#main").innerHTML=`<div class="tools"><button class="btn" id="back">← Historia</button><span class="mono cut" style="flex:1">${f.path}</span><span class="mono"><span class="add">+${f.a}</span> <span class="del">-${f.d}</span></span><button class="btn" id="files">Pliki (${c.files.length})</button></div><div class="diff mono"><div class="hunk">@@ -41,3 +41,4 @@</div>${L.map(l=>`<div class="line ${l[0]}"><span>${l[1]}</span><span>${l[2]}</span><span>${l[0]==="a"?"+":l[0]==="d"?"-":""}</span><span>${esc(l[3])}</span></div>`).join("")}</div>`;
+    $("#back").onclick=back;$("#files").style.display=$("#app").clientWidth>800?"none":"";$("#files").onclick=()=>{st.open=true;side()};return}
+  $("#main").innerHTML=`<div class="tools"><input class="field" id="q" placeholder="Szukaj w opisie albo skrócie" aria-label="Szukaj w historii" value="${esc(st.q)}"><select class="field" id="who" aria-label="Autor"><option value="">Każdy autor</option>${[A,E].map(w=>`<option ${w===st.who?"selected":""}>${w}</option>`).join("")}</select><span class="seg" role="group" aria-label="Które gałęzie"><button data-s="dev" aria-pressed="${st.scope==="dev"}">Gałąź dev</button><button data-s="all" aria-pressed="${st.scope==="all"}">Wszystkie gałęzie</button></span></div><div class="list" id="list" role="listbox" aria-label="Commity"></div>`;
+  $("#q").oninput=e=>{st.q=e.target.value;drawList()};$("#who").onchange=e=>{st.who=e.target.value;drawList()};
+  document.querySelectorAll("[data-s]").forEach(b=>b.onclick=()=>{st.scope=b.dataset.s;if(!shown().some(c=>c.id===st.sel))st.sel=shown()[0]?.id;main();side()});drawList()}
+function side(){const c=ALL.find(c=>c.id===st.sel),el=$("#side");el.className="side"+(st.open?" open":"");
+  if(st.state!=="dane"||!c){el.innerHTML='<div class="empty">Wybierz commit, aby zobaczyć jego pliki.</div>';return}
+  const dirs={};c.files.forEach(f=>{const i=f.path.lastIndexOf("/");(dirs[i<0?"":f.path.slice(0,i)]??=[]).push(f)});const sum=k=>c.files.reduce((n,f)=>n+f[k],0),tone={A:"add",D:"del",M:"muted",R:"muted"},word={A:"nowy",D:"usunięty",M:"zmieniony",R:"przeniesiony"};
+  el.innerHTML=`<section><div class="between close"><span></span><button class="btn" id="x">Zamknij</button></div><h2>${esc(c.s)}</h2>${c.body?`<p>${esc(c.body)}</p>`:""}<div class="meta"><span class="muted">Autor</span><span>${c.who}, ${c.when}</span><span class="muted">Skrót</span><span class="mono">${c.id}</span>${c.p.length>1?'<span class="muted">Scalenie</span><span>zmiany względem pierwszego rodzica</span>':""}</div></section><section><div class="between"><span class="over">Zmienione pliki (${c.files.length})</span><span class="mono"><span class="add">+${sum("a")}</span> <span class="del">-${sum("d")}</span></span></div><div class="files">${Object.entries(dirs).map(([d,fs])=>`${d?`<div class="dir mono cut">${d}</div>`:""}${fs.map(f=>`<button class="file" data-f="${f.path}" aria-pressed="${f.path===st.file}" title="${f.path} (${word[f.flag]})"><b class="mono ${tone[f.flag]}">${f.flag}</b><span class="mono cut">${f.path.split("/").pop()}</span><span class="mono"><span class="add">+${f.a}</span> <span class="del">-${f.d}</span></span></button>`).join("")}`).join("")}</div></section>`;
+  $("#x").onclick=()=>{st.open=false;side()};el.querySelectorAll("[data-f]").forEach(b=>b.onclick=()=>{st.file=b.dataset.f;st.open=false;main();side()})}
+function back(){st.file=null;main();side();$(`[data-id="${st.sel}"]`)?.focus()}
+function seg(id,key,opts,then){const el=$("#"+id);el.innerHTML=opts.map(([v,l])=>`<button data-v="${v}" aria-pressed="${st[key]===v}">${l}</button>`).join("");el.querySelectorAll("button").forEach(b=>b.onclick=()=>{st[key]=b.dataset.v;seg(id,key,opts,then);then()})}
+seg("state","state",[["dane","Commity"],["pusto","Pusto"],["wczytuje","Wczytywanie"],["błąd","Błąd"]],()=>{st.file=null;main();side()});
+seg("theme","theme",[["dark","Ciemny"],["light","Jasny"]],()=>{document.documentElement.dataset.theme=st.theme});
+seg("width","width",[["szeroko","Szeroko"],["wąsko","Wąsko"]],()=>{$("#app").classList.toggle("narrow",st.width==="wąsko");st.open=false;main();side()});
+onkeydown=e=>{if(e.key==="Escape"){if(st.file)back();else{st.open=false;side()}}
+  if((e.key==="ArrowDown"||e.key==="ArrowUp")&&!st.file&&!/INPUT|SELECT/.test(e.target.tagName)&&st.state==="dane"){e.preventDefault();const l=shown(),i=l.findIndex(c=>c.id===st.sel)+(e.key==="ArrowDown"?1:-1);if(l[i]){st.sel=l[i].id;drawList();side();$(`[data-id="${st.sel}"]`).focus()}}};
+main();side();
+</script>
+</body>
+</html>

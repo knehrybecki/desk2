@@ -4045,8 +4045,14 @@ async fn review_untracked_diff(path: String, file: String) -> Result<Option<revi
 }
 
 #[tauri::command]
-async fn review_graph(path: String, limit: u32) -> Result<Vec<review::GraphRow>, String> {
-    tauri::async_runtime::spawn_blocking(move || review::graph(Path::new(&path), limit))
+async fn review_graph(path: String, limit: u32, all: bool) -> Result<Vec<review::GraphCommit>, String> {
+    tauri::async_runtime::spawn_blocking(move || review::graph(Path::new(&path), limit, all))
+        .await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn review_commit_diff(path: String, hash: String, file: Option<String>) -> Result<review::CommitDiff, String> {
+    tauri::async_runtime::spawn_blocking(move || review::commit_diff(Path::new(&path), &hash, file.as_deref()))
         .await.map_err(|e| e.to_string())?
 }
 
@@ -6143,6 +6149,7 @@ pub fn run() {
             review_stage_hunk,
             review_untracked_diff,
             review_graph,
+            review_commit_diff,
             review_undo,
             review_discard_path,
             review_commit,
@@ -6948,6 +6955,7 @@ mod acl_tests {
             "temp_chat_list",
             "handoff_for_session_cmd",
             "review_graph",
+            "review_commit_diff",
             "review_undo",
             "review_untracked_diff",
             "automations_workspace",

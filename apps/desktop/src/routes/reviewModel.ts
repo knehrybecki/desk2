@@ -53,6 +53,15 @@ export function fileTone(flag: string): string {
   return "t-accent";
 }
 
+export const DIFF_FLAG: Record<DiffFile["status"], string> = { added: "A", deleted: "D", renamed: "R", copied: "C", typeChanged: "T", modified: "M" };
+
+/** The path as the system writes it: git always answers with `/`. */
+export function absolutePath(root: string, file: string): string {
+  const windows = /^([a-z]:|\\\\)/i.test(root);
+  const base = root.replace(windows ? /[\\/]+$/ : /\/+$/, "");
+  return windows ? `${base}\\${file.replace(/\//g, "\\")}` : `${base}/${file}`;
+}
+
 /** Only tracked, non-conflicted files can be discarded via `git checkout --`. */
 export function canDiscard(file: ReviewStatusFile): boolean {
   return !file.untracked && !file.conflicted;

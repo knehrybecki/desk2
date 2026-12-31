@@ -5,6 +5,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- Review → History shows what a commit changed. Next to the list are the full message, the author and the files of the chosen commit; a click on a file shows its changes, and Escape goes back to the list. The history starts with the current branch, can show all branches, can be searched by subject, hash and author, and loads older commits on request.
+- The right mouse button on a changed file in Review copies its absolute or relative path.
+
 ### Fixed
 - Review → History shows the commits again in a repository with many branches. The drawing of the branches took the whole card and pushed the commits out of it.
 

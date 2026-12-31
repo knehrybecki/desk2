@@ -388,8 +388,9 @@ Funkcje: `repos` i `clone`.
 **`review.rs`** — Backend ekranu „Przegląd i git”.
 Status drzewa roboczego, diffy, staging, odrzucanie, commit.
 Historia i PR z `gh`.
-Funkcje: `status`, `diff`, `stage_path`, `unstage_path`, `stage_hunk`, `discard_path`, `commit`, `list_commits`, `list_prs`, `create_pr`, `pr_checks`.
-Komendy Tauri: `review_status`, `review_diff`, `review_stage_path`, `review_unstage_path`, `review_stage_hunk`, `review_discard_path`, `review_commit`, `review_list_commits`, `review_list_prs`, `review_create_pr`, `review_pr_checks`, `review_pr_diff`.
+Funkcje: `status`, `diff`, `stage_path`, `unstage_path`, `stage_hunk`, `discard_path`, `commit`, `list_commits`, `graph`, `commit_diff`, `list_prs`, `create_pr`, `pr_checks`.
+`commit_diff` oddaje listę plików commita bez linii, a linie dopiero dla jednego wskazanego pliku.
+Komendy Tauri: `review_status`, `review_diff`, `review_stage_path`, `review_unstage_path`, `review_stage_hunk`, `review_discard_path`, `review_commit`, `review_list_commits`, `review_graph`, `review_commit_diff`, `review_list_prs`, `review_create_pr`, `review_pr_checks`, `review_pr_diff`.
 
 **`ci_return/`** — Nieudane testy z GitHuba wracają same do agenta, który pisał kod.
 Wyłączone, dopóki człowiek nie włączy tego dla projektu w „Przegląd i git” (sekcja „Checki”). Agenci nie mają do tego narzędzia.

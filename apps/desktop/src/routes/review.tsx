@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type MouseEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, isTauriRuntime } from "@/lib/api";
 import { DcView } from "@/dc/logic";
@@ -11,7 +11,9 @@ import type { MessageKey } from "@/i18n";
 import { pl } from "@/i18n/pl";
 import type { DiffHunk } from "@desk2/protocol";
 import { findAgentSessionForProject, parseGhError, repoUndoShortcut } from "./reviewModel";
+import { FilePathMenu, type FileMenuAt } from "@/components/FilePathMenu";
 import { Component } from "./dc/review.logic";
+import { ReviewHistory } from "./reviewHistory";
 import { useKeyTr } from "@/dc/useTr";
 import template from "./dc/review.tpl.html?raw";
 
@@ -55,6 +57,15 @@ export function ReviewView({ tile, thread, cloud }: { tile?: string; thread?: st
     setSelectedPrNumber(null);
   }, [projectPath]);
 
+  const [fileMenu, setFileMenu] = useState<FileMenuAt | null>(null);
+  const openFileMenu = useCallback((event: MouseEvent<HTMLElement>, file: string) => {
+    event.preventDefault();
+    // From the keyboard the event may have no place of its own.
+    const box = event.currentTarget.getBoundingClientRect();
+    const placed = event.clientX > 0 || event.clientY > 0;
+    setFileMenu({ root: projectPath, file, x: placed ? event.clientX : box.left + 16, y: placed ? event.clientY : box.bottom });
+  }, [projectPath]);
+
   const enabled = Boolean(projectPath);
 
   const statusQuery = useQuery({
@@ -94,13 +105,6 @@ export function ReviewView({ tile, thread, cloud }: { tile?: string; thread?: st
     queryFn: () => api.reviewUndo(projectPath, false),
     enabled: enabled && !locked,
     refetchInterval: 5_000,
-    retry: false,
-  });
-
-  const commitsQuery = useQuery({
-    queryKey: ["review-commits", projectPath],
-    queryFn: () => api.reviewGraph(projectPath),
-    enabled, refetchInterval: 5_000,
     retry: false,
   });
 
@@ -237,6 +241,7 @@ export function ReviewView({ tile, thread, cloud }: { tile?: string; thread?: st
     () => ({
       pickProject: setPickedPath,
       pickFile: setSelectedFile,
+      fileMenu: openFileMenu,
       undo,
       switchBranch: async (branch: string) => {
         await api.gitSwitch(projectPath, branch);
@@ -305,7 +310,7 @@ export function ReviewView({ tile, thread, cloud }: { tile?: string; thread?: st
         }
       },
     }),
-    [canSend, projectPath, qc, refreshActions, refreshGit, refreshPrs, reviewAgent, store, targetThread, tr, undo],
+    [canSend, openFileMenu, projectPath, qc, refreshActions, refreshGit, refreshPrs, reviewAgent, store, targetThread, tr, undo],
   );
 
   const prsError = useMemo(() => (prsQuery.isError ? parseGhError(prsQuery.error) : null), [prsQuery.isError, prsQuery.error]);
@@ -323,6 +328,7 @@ export function ReviewView({ tile, thread, cloud }: { tile?: string; thread?: st
   );
 
   return (
+    <>
     <DcView
       key={JSON.stringify([projectPath, cloud ?? thread ?? targetSession?.slug])}
       template={template}
@@ -337,7 +343,6 @@ export function ReviewView({ tile, thread, cloud }: { tile?: string; thread?: st
         activeDiffError: activeFile?.untracked && newFileDiff.isError ? String(newFileDiff.error) : "",
         activeDiffLoading: activeFile?.untracked && newFileDiff.isFetching && !newFileDiff.data,
         stagedDiffs: stagedDiffQuery.data ?? [],
-        commits: commitsQuery.data ?? [],
         branches: branchesQuery.data ?? [],
         prs: prsQuery.data ?? [],
         prsError,
@@ -358,8 +363,7 @@ export function ReviewView({ tile, thread, cloud }: { tile?: string; thread?: st
         selectedPrNumber: activePrNumber,
         canSend,
         canUndo: undoQuery.data ?? false,
-        graphError: commitsQuery.isError ? String(commitsQuery.error) : "",
-        graphLoading: commitsQuery.isPending,
+        historyView: <ReviewHistory projectPath={projectPath} branch={statusQuery.data?.branch ?? ""} onFileMenu={openFileMenu} />,
         actions,
         toast,
         tr,
@@ -367,5 +371,7 @@ export function ReviewView({ tile, thread, cloud }: { tile?: string; thread?: st
       }}
       tr={tr}
     />
+    {fileMenu && <FilePathMenu at={fileMenu} onClose={() => setFileMenu(null)} />}
+    </>
   );
 }

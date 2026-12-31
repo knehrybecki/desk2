@@ -63,17 +63,34 @@
 .review .rv-list{overflow:hidden;border-radius:12px;box-shadow:none}
 /* After an error there is nothing to list: no empty frame under the message. */
 .review .rv-list:not(:has(> :not(:empty))){display:none}
-/* With many branches the drawing is wider than the card: it gives way, never the commits next to it. */
-.review .rv-graph{display:grid;grid-template-columns:fit-content(33%) auto minmax(0,1fr) minmax(0,130px) auto;column-gap:12px;align-items:start}
-.review .rv-graph:not(:empty){padding:12px 16px}
-.review .rv-graph-row{display:grid;grid-template-columns:subgrid;grid-column:1/-1;align-items:start;min-height:24px;line-height:24px}
-.review .rv-lanes{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:pre;color:var(--accent);font:13px/24px var(--font-mono,monospace)}
-.review .rv-commit-info{min-width:0;overflow-wrap:anywhere;line-height:24px}
-.review .rv-refs{display:inline;margin-inline-start:8px;color:var(--accent);font-size:11px}
-.review .rv-commit-author{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.review .rv-graph time{line-height:24px}
+.review .rv-hist{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) clamp(304px,33%,460px);position:relative;overflow:hidden}
+.review .rv-hist-main{min-width:0;min-height:0;display:flex;flex-direction:column}
+.review .rv-hist-tools{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:12px 20px;border-bottom:1px solid var(--hairline)}
+.review .rv-hist-tools input.field{flex:1 1 180px;min-width:0;max-width:360px;width:auto}
+.review .rv-hist-tools select.field{width:auto;max-width:180px}
+.review .rv-commits{flex:1;min-height:0;overflow:auto;padding:8px 12px;overscroll-behavior:contain}
+.review .rv-commit{--press:1;width:100%;height:32px;padding:0 8px;border-radius:8px;display:grid;grid-template-columns:auto minmax(0,1fr) 130px 88px;gap:12px;align-items:center;text-align:left;content-visibility:auto;contain-intrinsic-height:32px}
+.review .rv-commit:hover{background:var(--elevated)}
+.review .rv-commit[aria-selected="true"]{background:var(--elevated-2);box-shadow:inset 0 0 0 1px var(--hairline-strong)}
+.review .rv-commit svg{display:block}
+.review .rv-commit time{text-align:right;font-size:11px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.review .rv-subject{display:flex;align-items:center;gap:8px;min-width:0}
+.review .rv-subject>.rv-cut:first-child{flex:0 1 auto;min-width:80px}
+.review .rv-subject .badge{display:block;flex:0 1 auto;min-width:64px;max-width:160px}
+.review .rv-subject .badge--accent{flex:none;min-width:0}
+.review .rv-older{display:block;margin:12px auto}
+.review .rv-hist-side{min-height:0;overflow:auto;background:var(--rail);border-left:1px solid var(--hairline)}
+.review .rv-hist-side section{padding:16px;border-bottom:1px solid var(--hairline)}
+.review .rv-hist-title{margin:0;font-size:14px;line-height:20px;font-weight:600;overflow-wrap:anywhere}
+.review .rv-hist-body{margin:0;color:var(--fg-muted);white-space:pre-wrap;overflow-wrap:anywhere}
+.review .rv-hist-meta{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;margin:0;font-size:12px}
+.review .rv-hist-meta dd{margin:0;overflow-wrap:anywhere}
+.review .rv-hist-dir{padding:8px 8px 4px;font-size:11px;color:var(--fg-subtle)}
+.review .rv-hist-diff{margin:12px 20px 20px}
+.review .rv-narrow{display:none}
 .review .rv-act-row{display:flex;align-items:center;gap:12px;min-height:48px;padding:8px 12px;border-top:1px solid var(--hairline)}
 .review .rv-act-row:first-child{border-top:0}
 .review .rv-act-row:hover{background:var(--elevated-2)}
 @container (max-width:1030px){.review .rv-layout{grid-template-columns:205px minmax(0,1fr) 286px}.review .rv-diff{padding:12px}.review .rv-left section,.review .rv-right section{padding:12px}}
-@container (max-width:620px){.review .rv-graph{grid-template-columns:fit-content(33%) auto minmax(0,1fr)}.review .rv-commit-author,.review .rv-graph time{display:none}}
+@container (max-width:1000px){.review .rv-commit{grid-template-columns:auto minmax(0,1fr) 88px}.review .rv-commit .rv-author,.review .rv-subject .badge:not(.badge--accent){display:none}}
+@container (max-width:800px){.review .rv-hist{grid-template-columns:minmax(0,1fr)}.review .rv-hist-side{display:none;position:absolute;inset:0 0 0 auto;width:min(360px,100%);box-shadow:var(--shadow-menu)}.review .rv-hist-side.is-open{display:block}.review .rv-narrow{display:flex}}

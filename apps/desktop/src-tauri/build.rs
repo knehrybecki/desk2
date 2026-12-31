@@ -484,6 +484,7 @@ const COMMANDS: &[&str] = &[
     "review_stage_hunk",
     "review_untracked_diff",
     "review_graph",
+    "review_commit_diff",
     "review_undo",
     "review_discard_path",
     "review_commit",

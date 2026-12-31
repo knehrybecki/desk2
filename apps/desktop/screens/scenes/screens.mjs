@@ -11,9 +11,9 @@ const tabs = (id, screen, at, list, { noFirst, ...more } = {}) => ({
 });
 const empty = (id, screen, at, answers, { chats, ...more } = {}) => ({ id, screen, at: `${at}${QUIET}`, tall: true, setup: { answers, ...(chats === false && { chats }) }, states: one("pusty"), ...more });
 
-/** The history of a repository with so many branches that the drawing alone is wider than its card. */
+/** The history of a repository with so many branches that a line for each of them would take the whole list. */
 const MANY_BRANCHES = Array.from({ length: 70 }, (_, i) => ({
-  lanes: `${"| ".repeat(i)}* `, refs: i ? `origin/feature/${i}` : "HEAD -> dev, origin/dev",
+  parents: ["f".repeat(40)], refs: i ? `origin/feature/${i}` : "HEAD -> dev, origin/dev",
   commit: {
     hash: `${i}`.padStart(40, "a"), shortHash: `${i}`.padStart(8, "a"), authorName: "Adam Kowalski", authorEmail: "adam@example.com",
     date: "2026-01-10T10:00:00+01:00", subject: `fix(orders): filters of the list keep their place, part ${i + 1}`, body: "",

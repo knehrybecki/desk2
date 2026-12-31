@@ -2547,10 +2547,17 @@ export interface CommitInfo {
   body: string;
 }
 
-export interface CommitGraphRow {
-  lanes: string;
-  commit: CommitInfo | null;
+export interface GraphCommit {
+  commit: CommitInfo;
+  parents: string[];
+  /** Branches and tags on the commit, as `git log --decorate=short` writes them. */
   refs: string;
+}
+
+/** `files` have lines only when one file was asked for. */
+export interface CommitDiff {
+  body: string;
+  files: DiffFile[];
 }
 
 export interface GhError {
