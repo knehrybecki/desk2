@@ -89,6 +89,9 @@ const pl = {
   always: 'Kawa', alwaysNote: 'Komputer nie zasypia, więc telefon ma do niego dostęp', alwaysShort: 'Komputer nie zasypia',
   noScreenRight: 'Ten telefon nie ma dostępu do ekranu. Włącz go w Desku na komputerze.',
   noScreenPermission: 'Na komputerze zezwól Deskowi na nagrywanie ekranu i dostępność.',
+  noScreenSystem: 'Ten komputer nie pozwala teraz na podgląd ekranu i sterowanie.',
+  waylandScreen: 'Na Waylandzie telefon nie pokaże jeszcze ekranu ani nim nie pokieruje. To działa w sesji X11 („Xorg”).',
+  lockedNoUnlock: 'Komputer jest zablokowany. Z telefonu nie da się go tu odblokować, zrób to przy komputerze.',
   noRight: 'Ten telefon nie ma tego prawa. Włącz je w Desku na komputerze, w Ustawieniach, Zdalnie i telefon.',
 
   sleeps: (name: string) => `${name} śpi`, silent: (name: string) => `${name} nie odpowiada`,
@@ -350,6 +353,9 @@ const en: Words = {
   always: 'Coffee', alwaysNote: 'The computer stays awake, so the phone can reach it', alwaysShort: 'The computer stays awake',
   noScreenRight: 'This phone has no access to the screen. Turn it on in Desk on the computer.',
   noScreenPermission: 'On the computer, allow Desk to record the screen and use accessibility.',
+  noScreenSystem: 'This computer does not allow seeing or controlling its screen right now.',
+  waylandScreen: 'On Wayland the phone cannot show or control the screen yet. It works in an X11 (“Xorg”) session.',
+  lockedNoUnlock: 'The computer is locked. It cannot be unlocked from the phone here, unlock it at the computer.',
   noRight: 'This phone does not have this right. Turn it on in Desk on the computer, in Settings, Remote and phone.',
 
   sleeps: (name) => `${name} is asleep`, silent: (name) => `${name} does not answer`,

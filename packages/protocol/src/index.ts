@@ -1974,6 +1974,10 @@ export interface PhoneComputer {
   evening?: PhoneEvening;
   seesScreen: boolean;
   controls: boolean;
+  /** The lock screen takes a password from the phone. Missing in an older Desk, which runs only macOS here. */
+  unlocks?: boolean;
+  /** Why this kind of session shows no screen. */
+  screenLimit?: "wayland";
   /** Where a wake-up packet goes. */
   network: { mac: string; ip: string; broadcast: string }[];
   rights: PhoneRights;

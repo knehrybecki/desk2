@@ -100,3 +100,11 @@ One Desk works with the Desk of another computer over the same encrypted connect
 ## The lock of the asking computer
 
 Every request of the window goes through `peers_*`, which refuse while Desk is locked and drop an answer that came after it was locked. The detached session windows have none of these commands.
+
+# Security — The screen of the computer on a phone
+
+`apps/desktop/src-tauri/src/screen/remote_hand.rs` and `unlock.rs`, on macOS, Windows and Linux with X11.
+
+- A paired phone needs the right "Screen", and Desk has to be unlocked: it is checked before the picture or the input, between events and before the answer. Unlocking with the password needs its own right, which is off by default. The password is never stored or logged.
+- **This is the hand of the owner**, not of an agent. It has none of the agent's blocks: it sees and types into password fields, password managers, terminals and the windows of Desk, and `Esc Esc` is not its brake. It never answers Desk's own consent questions: its events are tagged (macOS, Windows), or Desk ignores what comes to its consent buttons while the phone's hand works (Linux).
+- What the system does not let through stays closed. Windows: the lock screen, the UAC question and programs of an administrator; Desk installs no service that runs as SYSTEM. Linux Wayland: everything.

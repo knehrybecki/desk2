@@ -5,6 +5,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- The phone sees and controls the screen of a Windows computer and of a Linux computer in an X11 session, as it does on a Mac: the picture, the pointer, clicks, scrolling, dragging and typing, also Polish letters. On Linux X11 it can also unlock a locked screen with the password.
+- The phone says what the computer lets it do: no "Unlock" on Windows (only the system itself may type on its lock screen), and on Wayland a plain message that the screen is not available there yet (`docs/badania/telefon-ekran-systemy.md`).
+
+### Fixed
+- Windows: a keyboard shortcut sent by Desk, by an agent or by a phone, sometimes arrived without Ctrl and typed the letter instead.
+- Linux X11: on a busy computer, input sent by an agent or a phone could get lost: a movement of the pointer, the last letter, or the release of Ctrl, which then stayed held down.
+
 ## [2.0.26] - 2026-12-30
 
 ### Added

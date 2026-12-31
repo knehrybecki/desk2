@@ -1,13 +1,25 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   NO_LAYERS, ago, allFiles, branchName, changes, combo, effortFor, finished, frameReady, greeting, kindOf, lasted, liveProjects, look, metaOf, modelName, nextFrame, places, pointerStep, readCron, sessionRows, squeeze, terminalModels, toBase64, twoFingers, typed,
-  voiceDays, waits, whenText, writeCron, type Layers,
+  voiceDays, waits, whenText, whyNoScreen, writeCron, type Layers,
 } from './logic';
 import { upload } from './upload';
 import { words } from './words';
 
 const w = words('pl');
 const session = (slug: string, state: any, lastActiveTs = 0, more = {}) => ({ slug, state, lastActiveTs, agent: 'claude', path: '/p/' + slug, instance: 0, title: slug, said: '', ...more });
+
+describe('the screen of the computer', () => {
+  it('promises only what the system of the computer lets a phone do', () => {
+    const why = (more: object) => whyNoScreen({ os: 'linux', locked: false, seesScreen: true, controls: true, rights: { screen: true }, ...more } as any, w);
+    expect(why({})).toBeNull();
+    expect(why({ screenLocked: true, unlocks: true })).toBe(w.macLocked);
+    expect(why({ os: 'windows', screenLocked: true, unlocks: false })).toBe(w.lockedNoUnlock);
+    expect(why({ seesScreen: false, controls: false, screenLimit: 'wayland' })).toBe(w.waylandScreen);
+    expect(why({ controls: false })).toBe(w.noScreenSystem);
+    expect(why({ os: 'macos', controls: false })).toBe(w.noScreenPermission);
+  });
+});
 
 describe('lists', () => {
   it('puts conversations held by voice under their days, says how they went and finds their last words', () => {

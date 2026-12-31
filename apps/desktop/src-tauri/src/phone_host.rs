@@ -252,8 +252,8 @@ fn folders(app: &AppHandle) -> Vec<PathBuf> {
 // ---------------------------------------------------------------- computer ----
 
 fn computer(app: &AppHandle) -> Value {
-    let permissions = screen::screen_permissions();
-    json!({
+    let screen = screen::phone_abilities(&screen::screen_permissions());
+    let mut computer = json!({
         "name": crate::computer_name(),
         "os": remote::host_os(),
         "locked": app.state::<lock::Lock>().is_locked(),
@@ -262,11 +262,15 @@ fn computer(app: &AppHandle) -> Value {
         "celsius": app.try_state::<Arc<cpu::Monitor>>().and_then(|m| m.celsius()),
         "awake": app.state::<AppCoffee>().0.status().level != coffee::Level::Off,
         "evening": crate::evening::for_phone(app),
-        "seesScreen": permissions.screen_recording,
-        // The hand of the phone (`screen::phone_input`) works on macOS only.
-        "controls": cfg!(target_os = "macos") && permissions.accessibility,
+        "seesScreen": screen.sees,
+        "controls": screen.controls,
+        "unlocks": screen.unlocks,
         "network": network(),
-    })
+    });
+    if screen.wayland {
+        computer["screenLimit"] = json!("wayland");
+    }
+    computer
 }
 
 /// Where a wake-up packet for this computer goes once it sleeps.
@@ -360,7 +364,8 @@ fn lock_screen() -> Result<(), String> {
 
 #[cfg(windows)]
 fn screen_on() -> Result<(), String> {
-    Err(tr!("Na Windowsie jeszcze niedostępne.", "Not available on Windows yet.").into())
+    screen::win_hand::wake();
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -374,7 +379,7 @@ fn lock_screen() -> Result<(), String> {
 }
 
 #[cfg(target_os = "linux")]
-fn screen_on() -> Result<(), String> {
+pub(crate) fn screen_on() -> Result<(), String> {
     start("xset", &["dpms", "force", "on"])
 }
 

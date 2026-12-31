@@ -1,4 +1,4 @@
-import type { BotTrigger, DayGroup, PhoneInput, PhoneModels, PhonePlace, PhoneRights, PhoneSession, PhoneTalk, PhoneTurn, PhoneVoiceTalk, RemotePermissionRequest } from '@desk2/protocol';
+import type { BotTrigger, DayGroup, PhoneComputer, PhoneInput, PhoneModels,PhonePlace, PhoneRights, PhoneSession, PhoneTalk, PhoneTurn, PhoneVoiceTalk, RemotePermissionRequest } from '@desk2/protocol';
 import { conversationTime, dayGroup } from '@desk2/protocol';
 import { describePermission } from '../permissionView';
 import type { Words } from './words';
@@ -33,6 +33,17 @@ export function ago(then: number, now: number, w: Words, locale: string): string
   if (days === 0) return w.hours(Math.floor(minutes / 60));
   if (days === 1) return w.yesterday;
   return new Date(then).toLocaleDateString(locale === 'en' ? 'en-GB' : 'pl-PL', { day: 'numeric', month: 'short' });
+}
+
+/** Why the phone shows no picture of this computer; null when it does. */
+export function whyNoScreen(computer: PhoneComputer, w: Words): string | null {
+  if (computer.screenLocked) return computer.unlocks === false ? w.lockedNoUnlock : w.macLocked;
+  if (computer.locked) return w.deskLocked;
+  if (!computer.rights.screen) return w.noScreenRight;
+  if (computer.screenLimit === 'wayland') return w.waylandScreen;
+  if (computer.seesScreen && computer.controls) return null;
+  // Only macOS has permissions that the owner grants there.
+  return computer.os === 'macos' ? w.noScreenPermission : w.noScreenSystem;
 }
 
 /** "2 min 14 s" of work. */
