@@ -252,7 +252,7 @@ mod tests {
             assert!(said(&first).ends_with("done\n"), "{}", said(&first));
             assert_eq!(runs(), 1);
             // Free again, also after a terminal that was closed in the middle and left its link.
-            let uid = String::from_utf8(Command::new("id").arg("-u").output().unwrap().stdout).unwrap();
+            let uid = String::from_utf8(crate::background::command("id").arg("-u").output().unwrap().stdout).unwrap();
             std::os::unix::fs::symlink("999999", dir.join(format!("desk-install-codex.{}", uid.trim()))).unwrap();
             assert!(said(&sh(&script, dir).output().unwrap()).ends_with("done\n"));
             assert_eq!(runs(), 2);
