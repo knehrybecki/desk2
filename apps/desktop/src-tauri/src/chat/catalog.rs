@@ -97,7 +97,7 @@ pub fn chat_catalog(handle:tauri::AppHandle,agent:Option<String>,account:Option<
  }
  for id in generic{
   // Nobody has to have it: a missing one is no error, unlike the four above.
-  let Ok((program,acp))=generic::resolve(id,&[],crate::agents::which)else{continue;};
+  let Ok((program,acp))=generic::resolve(id,&[],crate::agents::which,|_,_|String::new())else{continue;};
   let env=crate::accounts::env_for(&crate::env::support_dir(),&crate::env::home(),id,account.as_deref().filter(|a|!a.is_empty()))?;
   let config=Config{agent:Agent::Acp,program,cwd:folder.path().to_owned(),model:None,effort:None,permission:Permission::Read,env,disabled_mcp:vec![],mcp:Default::default(),computer:None,acp:Some(acp)};
   match probe(&config,Duration::from_secs(12)){Ok(rows)=>out.models.extend(rows),Err(e)=>out.errors.push(format!("{id}: {e}"))}

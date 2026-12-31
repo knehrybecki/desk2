@@ -2101,7 +2101,7 @@ impl<R: tauri::Runtime> Host for TauriHost<R> {
         };
         let name = if agent == Agent::Claude { "claude" } else { "codex" };
         let program = agent.program();
-        let program = crate::agents::which(program).ok_or_else(|| format!("{program} not found"))?;
+        let program = crate::agents::which(program).ok_or_else(|| crate::agents::missing::text(name, program, cwd))?;
         let account = Some(decision.account_id.as_str()).filter(|a| !a.is_empty());
         let config = Config {
             computer: self.handle.state::<crate::mcp::AppMcp>().0.register_computer_session(name, &cwd.to_string_lossy(), permission_of(spec.node.mode) == crate::chat::Permission::Read, None)?,

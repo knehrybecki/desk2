@@ -257,7 +257,7 @@ fn claude(cwd: PathBuf, account: Option<&str>, model: Option<String>, permission
     let name = Agent::Claude.program();
     let config = Config {
         agent: Agent::Claude,
-        program: crate::agents::which(name).ok_or_else(|| format!("{name} not found"))?,
+        program: crate::agents::which(name).ok_or_else(|| crate::agents::missing::text(name, name, &cwd))?,
         cwd,
         model,
         effort: None,

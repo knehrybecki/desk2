@@ -2718,20 +2718,24 @@ pub fn chat_start(
     let cwd = work_folder(cwd, permission, &home)?;
     let acp = if agent == Agent::Acp {
         let custom = crate::layout::load(&handle.state::<crate::App>().layout_path).agents;
-        Some(generic::resolve(acp_agent.as_deref().unwrap_or_default(), &custom, crate::agents::which)?)
+        Some(generic::resolve(acp_agent.as_deref().unwrap_or_default(), &custom, crate::agents::which, |id, program| crate::agents::missing::text(id, program, &cwd))?)
     } else {
         None
     };
     let program = if let Some((program, _)) = &acp {
         program.clone()
     } else {
-    let program = requested_program(agent,provider.as_deref(),crate::agents::which("agy").is_some())?;
+    let has_agy = crate::agents::which("agy").is_some();
+    if agent == Agent::Gemini && provider.as_deref() == Some("agy") && !has_agy {
+        return Err(crate::agents::missing::text("agy", "agy", &cwd));
+    }
+    let program = requested_program(agent,provider.as_deref(),has_agy)?;
     if program=="agy"&&account.as_deref().is_some_and(|a|!a.is_empty()&&a!="gemini-default"&&a!="agy-default"){
         return Err("Wybór innego konta Antigravity nie jest jeszcze obsługiwany.".into());
     }
     if program=="gemini"&&account.as_deref()==Some("agy-default"){return Err("Konto Antigravity nie jest kontem Gemini CLI.".into());}
     // which searches PATHEXT too, including the .cmd shims installed by npm.
-    crate::agents::which(program).ok_or_else(|| format!("{program} not found"))?
+    crate::agents::which(program).ok_or_else(|| crate::agents::missing::text(program, program, &cwd))?
     };
     let acp = acp.map(|(_, acp)| acp);
     let acp_id = acp.as_ref().map_or("", |a| a.id.as_str()).to_string();

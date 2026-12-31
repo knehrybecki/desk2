@@ -4,6 +4,7 @@
 //! none at all macOS and Linux use the native backend too, and the window says
 //! so. `DESK_NATIVE_SESSIONS=1` picks it for testing.
 
+use crate::agents::Absent;
 use crate::native::Native;
 use crate::pty::{PtyExit, PtyManager};
 use crate::tmux::{SessionInfo, Tmux};
@@ -177,7 +178,7 @@ impl Backend {
 
     /// Start agent `id` (command `command`) in `dir` as session `slug`.
     #[allow(clippy::too_many_arguments)]
-    pub fn start(
+    pub(crate) fn start(
         &self,
         slug: &str,
         dir: &Path,
@@ -188,12 +189,13 @@ impl Backend {
         env: &[(&str, String)],
         instance: u32,
         account: &str,
+        absent: Absent,
     ) -> Result<(), String> {
         if let Some(tmux) = self.ensure_tmux() {
-            return start_in_tmux(&tmux, slug, dir, id, command, hooks_settings, mcp_config, env, instance, account);
+            return start_in_tmux(&tmux, slug, dir, id, command, hooks_settings, mcp_config, env, instance, account, absent);
         }
         let Self::Native { native, .. } = self else { unreachable!() };
-        start_in_native(native, slug, dir, id, command, hooks_settings, mcp_config, env, instance, account)
+        start_in_native(native, slug, dir, id, command, hooks_settings, mcp_config, env, instance, account, absent)
     }
 
     pub fn kill(&self, slug: &str) -> Result<(), String> {
@@ -421,6 +423,7 @@ fn start_in_tmux(
     env: &[(&str, String)],
     instance: u32,
     account: &str,
+    absent: Absent,
 ) -> Result<(), String> {
     if let Some((_, api_account)) = env.iter().find(|(k, _)| *k == "DESK_API_ACCOUNT") {
         let argv = crate::accounts::api_keys::launcher_argv(&crate::env::support_dir(), api_account, id, command, hooks_settings, mcp_config)?;
@@ -440,7 +443,7 @@ fn start_in_tmux(
     } else {
         command
     };
-    let script = crate::agents::launch_script_with_mcp(id, command, hooks_settings, mcp_config);
+    let script = crate::agents::launch_script_with_mcp(id, command, hooks_settings, mcp_config, dir, absent);
     let script = crate::heavy::shims::wrap_terminal_script(&script, &env);
     tmux.new_session(slug, dir, &script, &env, id, instance, account)
 }
@@ -457,12 +460,13 @@ fn start_in_native(
     env: &[(&str, String)],
     instance: u32,
     account: &str,
+    absent: Absent,
 ) -> Result<(), String> {
     if let Some((_, api_account)) = env.iter().find(|(k, _)| *k == "DESK_API_ACCOUNT") {
         let argv = crate::accounts::api_keys::launcher_argv(&crate::env::support_dir(), api_account, id, command, hooks_settings, mcp_config)?;
         return native.start(slug, dir, &argv, env, id, instance, account);
     }
-    let mut argv = crate::agents::launch_argv_with_mcp(id, command, hooks_settings, mcp_config);
+    let mut argv = crate::agents::launch_argv_with_mcp(id, command, hooks_settings, mcp_config, dir, absent);
     if argv.len() == 3 && argv[1] == "-lc" {
         argv[2] = crate::heavy::shims::wrap_terminal_script(&argv[2], env);
     }

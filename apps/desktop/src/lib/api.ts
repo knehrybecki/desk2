@@ -1304,6 +1304,8 @@ export const api = {
     place?: "auto" | "here" | "cloud",
     /** The first message of the agent, and the name of the branch a cloud result comes back as. */
     task?: string, branch?: string,
+    /** The person opened it and sees its terminal: an agent that is missing may be installed there. */
+    install = false,
   ): Promise<string> => {
     if (!isTauriRuntime()) return `${agent}-${instance}`;
     return invoke<string>("open_session", {
@@ -1318,6 +1320,7 @@ export const api = {
       place: place ?? null,
       task: task ?? null,
       branch: branch ?? null,
+      install,
     });
   },
   setTileView: async (slug: string, view: TileView): Promise<void> => {

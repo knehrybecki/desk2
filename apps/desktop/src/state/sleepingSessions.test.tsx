@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { SessionInfo, SleptSession } from "@desk2/protocol";
 import { api } from "@/lib/api";
 import { ChatStore } from "@/lib/chatStore";
+import { sessionTileViews } from "@/lib/chatUi";
 import { KeptChats } from "@/lib/keptChats";
 import { tileChatId } from "@/lib/tileChat";
 import { DeskProvider, useDesk } from "./deskContext";
@@ -70,6 +71,19 @@ it("a woken session gets its own number back and its kept chat is never gone", a
   expect(slug).toBe("crm-claude-0");
   expect(chatOf("crm-claude-0")).toBe("stara rozmowa");
   expect(store.get(tileChatId(slug))).toBeUndefined();
+});
+
+it("only a missing agent that the person opens may be installed, and in a terminal they see", async () => {
+  const agent = (id: string, installed: boolean) => ({ id, name: id, command: id, installed, installable: true, builtin: true, acp: false, installHint: "" });
+  vi.spyOn(api, "listAgents").mockResolvedValue([agent("claude", true), agent("codex", false)] as never);
+  await start([]);
+  const opened = async (id: string) => {
+    let slug = "";
+    await act(async () => { slug = await desk.openProjectSession("/p/crm", id, { account: `${id}-default`, view: "chat" }); });
+    return { install: vi.mocked(api.openSession).mock.lastCall![13], view: sessionTileViews.peek(slug, id, {}) };
+  };
+  expect(await opened("claude")).toEqual({ install: false, view: "chat" });
+  expect(await opened("codex")).toEqual({ install: true, view: "term" });
 });
 
 it("a session that has the number of a sleeping one since 2.0.14 is not taken for it", async () => {

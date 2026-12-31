@@ -138,8 +138,11 @@ pub fn run_session(args: &[String]) -> Result<i32, String> {
     let support = Path::new(&args[0]);
     let (id, agent) = (&args[1], &args[2]);
     let command = scoped_command(support, id, &args[3])?;
-    if !matches!(agent.as_str(), "claude" | "codex" | "opencode") || crate::agents::which(agent).is_none() {
+    if !matches!(agent.as_str(), "claude" | "codex" | "opencode") {
         return Err("Najpierw zainstaluj wybranego agenta.".into());
+    }
+    if crate::agents::which(agent).is_none() {
+        return Err(crate::agents::missing::text(agent, agent, &std::env::current_dir().unwrap_or_default()));
     }
     let script = crate::agents::launch_api_script(agent, &command, Path::new(&args[4]), (!args[5].is_empty()).then(|| Path::new(&args[5])));
     let vars = process_env(support, id, agent)?;

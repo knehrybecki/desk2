@@ -6,6 +6,10 @@ use crate::tmux::shell_quote;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+pub(crate) mod missing;
+pub(crate) use missing::Absent;
+use missing::Step;
+
 /// The plain shell tile: no command, the pane is just a login shell.
 const SHELL: &str = "shell";
 
@@ -30,7 +34,7 @@ pub(crate) fn current_shell() -> LoginShell {
 }
 
 /// Official install commands of a catalog agent, (POSIX sh, PowerShell).
-/// A tile that opens an agent which is not installed runs it first, in view.
+/// A tile that the person opens for an agent which is not installed runs it first, in view.
 /// None when this platform has no command (the UI shows where to read how).
 fn installer(id: &str) -> Option<(&'static str, &'static str)> {
     let id = if id == "agy" { "antigravity" } else { id };
@@ -308,40 +312,54 @@ fn resolve_claude(preferred: &str, which: impl Fn(&str) -> Option<PathBuf>) -> O
         .and_then(|path| std::path::absolute(path).ok())
 }
 
-fn claude_program(install: Install) -> String {
-    // When installing, resolve the new program in the shell after the installer
-    // has put it on PATH, not from an obsolete absolute path now.
-    if install.is_some() {
+fn claude_program(absent: bool) -> String {
+    // When it is missing now, the shell of the terminal looks for it, after the installer
+    // has put it on PATH, not Desk from an obsolete absolute path.
+    if absent {
         return "claude".into();
     }
     resolve_claude(crate::env::claude_bin(), which)
         .map_or_else(|| "claude".into(), |path| path.display().to_string())
 }
 
-/// The install command for `id` when it is a built-in that is not installed.
-fn pending_install(id: &str, command: &str) -> Install {
-    installer(id).filter(|_| !is_installed(id, command))
+/// Whether a built-in agent has no program here. A command added by hand may be an alias or a function,
+/// which only the person's own shell knows.
+fn is_missing(id: &str, command: &str) -> bool {
+    (id == "agy" || catalog::get(id).is_some()) && !is_installed(id, command)
+}
+
+/// Why no session of this agent can open, when it is not installed and no terminal is to say so.
+pub(crate) fn refuse_missing(id: &str, command: &str, folder: &Path, absent: Absent) -> Result<(), String> {
+    if absent == Absent::Refuse && is_missing(id, command) { Err(missing::text(id, id, folder)) } else { Ok(()) }
+}
+
+/// What the script does before a built-in that is not installed.
+fn before(id: &str, command: &str, folder: &Path, absent: Absent) -> Option<Step> {
+    is_missing(id, command).then(|| missing::step(id, folder, absent))
 }
 
 /// Shell script run in the tmux pane. After the agent exits the pane falls
 /// back to a login shell so the tile stays usable.
 pub fn launch_script(id: &str, command: &str, hooks_settings: &Path) -> String {
-    launch_script_with_mcp(id, command, hooks_settings, None)
+    launch_script_with_mcp(id, command, hooks_settings, None, Path::new(""), Absent::Say)
 }
 
 /// Like [`launch_script`], also passing Claude's per-session `--mcp-config`.
-pub fn launch_script_with_mcp(
+/// `folder` and `absent`: where the agent works, and what happens when it is not installed.
+pub(crate) fn launch_script_with_mcp(
     id: &str,
     command: &str,
     hooks_settings: &Path,
     mcp_config: Option<&Path>,
+    folder: &Path,
+    absent: Absent,
 ) -> String {
     script(
         id,
         command,
         hooks_settings,
         mcp_config,
-        pending_install(id, command),
+        before(id, command, folder, absent),
     )
 }
 
@@ -363,17 +381,14 @@ pub(crate) fn is_plain_shell(script: &str) -> bool {
     script == plain_shell()
 }
 
-/// An install step: `installer`'s (POSIX sh, PowerShell) commands, or None.
-type Install = Option<(&'static str, &'static str)>;
-
-/// `launch_script`, with the install step given: tests do not depend on
+/// `launch_script`, with the step before the agent given: tests do not depend on
 /// which agents the machine has.
 fn script(
     id: &str,
     command: &str,
     hooks_settings: &Path,
     mcp_config: Option<&Path>,
-    install: Install,
+    step: Option<Step>,
 ) -> String {
     let shell = shell_quote(&crate::env::user_shell());
     let run = if id == "claude" {
@@ -388,7 +403,7 @@ fn script(
         // so that a first message in `command` is not read as one more file.
         format!(
             "env DESK_ORIG_VISUAL=\"${{VISUAL:-$EDITOR}}\" VISUAL=\"${{DESK_PROMPT_EDITOR:-$VISUAL}}\" {}{} --settings {}{}",
-            shell_quote(&claude_program(install)),
+            shell_quote(&claude_program(step.is_some())),
             mcp_flag,
             shell_quote(&hooks_settings.display().to_string()),
             claude_args(command)
@@ -398,8 +413,9 @@ fn script(
     } else {
         resolve_command(command, which)
     };
-    let run = match install {
-        Some((sh, _)) => install_then_run(id, sh, &run),
+    let run = match step {
+        Some(Step::Install(sh, _)) => install_then_run(id, first_word(command).unwrap_or(id), sh, &run),
+        Some(Step::Say(text)) => missing::run_or_say(first_word(command).unwrap_or(id), &run, &text),
         None => run,
     };
     format!("{run}; exec {shell} -l")
@@ -407,53 +423,37 @@ fn script(
 
 /// `/bin/sh` script: install the agent with its official installer, then run
 /// it. A missing curl or npm, or a failed install, leaves the login shell.
-fn install_then_run(id: &str, install: &str, run: &str) -> String {
-    let need = first_word(install).unwrap_or("sh");
-    let hint = if need == "npm" { " (Node.js: https://nodejs.org)" } else { "" };
-    let say = |text: String| format!("echo {}", shell_quote(&text));
-    let script = [
-        say(tr!(
-            format!("desk: {id} nie jest zainstalowany. Instaluję: {install}"),
-            format!("desk: {id} is not installed. Installing: {install}")
-        )),
-        format!(
-            "command -v {need} >/dev/null 2>&1 || {{ {}; exit 1; }}",
-            say(tr!(
-                format!("desk: do instalacji potrzebny jest {need}{hint}"),
-                format!("desk: installing needs {need}{hint}")
-            ))
-        ),
-        format!(
-            "{install} || {{ {}; exit 1; }}",
-            say(tr!("desk: instalacja się nie udała", "desk: the install failed").into())
-        ),
-        format!("PATH=\"{INSTALL_DIRS}:$PATH\"; export PATH"),
-        format!("exec {run}"),
-    ]
-    .join("\n");
-    format!("/bin/sh -c {}", shell_quote(&script))
+///
+/// tmux starts the same script again when a lost disk is back: an agent that is there by then only runs.
+fn install_then_run(id: &str, program: &str, install: &str, run: &str) -> String {
+    let mut lines = vec![format!("command -v {} >/dev/null 2>&1 && exec {run}", shell_quote(program))];
+    lines.extend(missing::install_lines(id, install));
+    lines.push(format!("exec {run}"));
+    format!("/bin/sh -c {}", shell_quote(&lines.join("\n")))
 }
 
 /// Program and arguments for a native (Windows) session: the agent runs in
 /// PowerShell, which stays open after the agent exits, like the tmux pane.
 /// Elsewhere (native sessions for testing) it is the login shell script.
 pub fn launch_argv(id: &str, command: &str, hooks_settings: &Path) -> Vec<String> {
-    launch_argv_with_mcp(id, command, hooks_settings, None)
+    launch_argv_with_mcp(id, command, hooks_settings, None, Path::new(""), Absent::Say)
 }
 
-/// Like [`launch_argv`], also passing Claude's per-session `--mcp-config`.
-pub fn launch_argv_with_mcp(
+/// Like [`launch_argv`], also passing what [`launch_script_with_mcp`] takes.
+pub(crate) fn launch_argv_with_mcp(
     id: &str,
     command: &str,
     hooks_settings: &Path,
     mcp_config: Option<&Path>,
+    folder: &Path,
+    absent: Absent,
 ) -> Vec<String> {
     argv(
         id,
         command,
         hooks_settings,
         mcp_config,
-        pending_install(id, command),
+        before(id, command, folder, absent),
     )
 }
 
@@ -462,14 +462,14 @@ fn argv(
     command: &str,
     hooks_settings: &Path,
     mcp_config: Option<&Path>,
-    install: Install,
+    step: Option<Step>,
 ) -> Vec<String> {
     let shell = crate::env::user_shell();
     if !cfg!(windows) {
         return vec![
             shell,
             "-lc".into(),
-            script(id, command, hooks_settings, mcp_config, install),
+            script(id, command, hooks_settings, mcp_config, step),
         ];
     }
     let run = if id == "claude" {
@@ -478,7 +478,7 @@ fn argv(
             .unwrap_or_default();
         format!(
             "& {}{} --settings {}{}",
-            ps_quote(&claude_program(install)),
+            ps_quote(&claude_program(step.is_some())),
             mcp_flag,
             ps_quote(&hooks_settings.display().to_string()),
             claude_args(command)
@@ -491,15 +491,13 @@ fn argv(
         let program = which(first).map_or_else(|| fresh_in_powershell(first), |p| p.display().to_string());
         format!("& {}{}", ps_quote(&program), &trimmed[first.len()..])
     };
-    let run = match install {
+    let run = match step {
         // Installers add their folder to the user's PATH in the registry.
-        Some((_, ps)) => format!(
-            "Write-Host {}; {ps}; $env:Path = [Environment]::GetEnvironmentVariable('Path', 'User') + ';' + [Environment]::GetEnvironmentVariable('Path', 'Machine') + \";$HOME\\.local\\bin;$env:APPDATA\\npm\"; {run}",
-            ps_quote(&tr!(
-                format!("desk: {id} nie jest zainstalowany. Instaluję: {ps}"),
-                format!("desk: {id} is not installed. Installing: {ps}")
-            ))
+        Some(Step::Install(_, ps)) => format!(
+            "{}; if ($mine) {{ $env:Path = [Environment]::GetEnvironmentVariable('Path', 'User') + ';' + [Environment]::GetEnvironmentVariable('Path', 'Machine') + \";$HOME\\.local\\bin;$env:APPDATA\\npm\"; {run} }}",
+            missing::install_in_powershell(id, ps)
         ),
+        Some(Step::Say(text)) => missing::run_or_say_in_powershell(first_word(command).unwrap_or(id), &run, &text),
         None => run,
     };
     vec![
@@ -690,17 +688,21 @@ mod tests {
             "{custom}"
         );
         // Not installed: the installer runs first, then the same claude line.
-        let install = script("claude", "claude", hooks, None, installer("claude"));
+        let install = script("claude", "claude", hooks, None, Some(missing::step("claude", hooks, Absent::Install)));
         assert!(install.starts_with("/bin/sh -c '"), "{install}");
         assert!(install.contains("https://claude.ai/install.sh"), "{install}");
         assert!(install.ends_with(" -l"), "{install}");
+        // A session that comes back only says it: the command to install stands in the text and is not run.
+        let absent = script("claude", "claude", hooks, None, Some(missing::step("claude", hooks, Absent::Say)));
+        assert!(absent.starts_with("/bin/sh -c 'command -v ") && absent.contains("printf") && !absent.contains("desk-install"), "{absent}");
+        assert!(absent.ends_with(" -l"), "{absent}");
     }
 
     #[test]
     #[cfg(unix)]
     fn a_missing_agent_is_installed_in_view_then_run() {
         let (sh, _) = installer("codex").unwrap();
-        let script = install_then_run("codex", sh, "codex --x");
+        let script = install_then_run("codex", "codex", sh, "codex --x");
         assert!(script.starts_with("/bin/sh -c '"), "{script}");
         assert!(script.contains("command -v npm"), "{script}");
         assert!(script.ends_with("exec codex --x'"), "{script}");
@@ -719,12 +721,21 @@ mod tests {
         let out = crate::background::command("/bin/sh")
             .args(["-c", &script])
             .env("HOME", tmp.path())
+            .env("TMPDIR", tmp.path())
             .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
             .output()
             .unwrap();
         let out = String::from_utf8_lossy(&out.stdout);
         assert!(out.contains("Instaluję: npm install -g @openai/codex"), "{out}");
         assert!(out.ends_with("ran --x\n"), "{out}");
+        // Started again once it is there, the script only runs it.
+        let out = crate::background::command("/bin/sh")
+            .args(["-c", &script])
+            .env("HOME", tmp.path())
+            .env("PATH", format!("{}:/usr/bin:/bin", tmp.path().join(".local/bin").display()))
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "ran --x\n");
         // Without npm: a hint, and the agent does not start.
         let out = crate::background::command("/bin/sh")
             .args(["-c", &script])
@@ -764,7 +775,7 @@ printf 'started\n'
             "claude",
             &hooks,
             Some(&mcp),
-            Some((r#"cp "$STUB_CLAUDE" "$HOME/.local/bin/claude""#, "")),
+            Some(Step::Install(r#"cp "$STUB_CLAUDE" "$HOME/.local/bin/claude""#, "")),
         );
         let (launch, _) = script.rsplit_once("; exec ").unwrap();
         // Never run an absolute path to the real Claude installation in this test.
@@ -773,6 +784,7 @@ printf 'started\n'
             .args(["-c", launch])
             .env_clear()
             .env("HOME", home)
+            .env("TMPDIR", tmp.path())
             .env("PATH", "/usr/bin:/bin")
             .env("VISUAL", "fake-editor")
             .env("DESK_PROMPT_EDITOR", "fake-rewriter")
@@ -814,12 +826,15 @@ printf 'started\n'
         assert_eq!(super::argv("shell", "", hooks, None, None)[1..], ["-NoLogo"]);
         let run = super::argv("run", "nonexistent-tool-xyz dev", hooks, None, None);
         assert_eq!(run[4], "& 'nonexistent-tool-xyz' dev");
-        let install = super::argv("claude", "claude", hooks, None, installer("claude"));
-        assert!(install[4].starts_with("Write-Host "), "{install:?}");
+        let missing = |id: &str, absent| super::argv(id, id, hooks, None, Some(super::missing::step(id, hooks, absent)));
+        let install = missing("claude", Absent::Install);
+        assert!(install[4].contains(r"'Local\desk-install-claude'"), "{install:?}");
         assert!(install[4].contains("irm https://claude.ai/install.ps1 | iex"), "{install:?}");
-        assert!(install[4].ends_with(r"--settings 'C:\desk\claude-hooks.json'"), "{install:?}");
-        let install = super::argv("codex", "codex", hooks, None, installer("codex"));
+        assert!(install[4].ends_with(r"--settings 'C:\desk\claude-hooks.json' }"), "{install:?}");
+        let install = missing("codex", Absent::Install);
         assert!(install[4].contains("; npm.cmd install -g @openai/codex; "), "{install:?}");
+        let absent = missing("claude", Absent::Say);
+        assert!(absent[4].starts_with("if (Get-Command 'claude' ") && !absent[4].contains("Mutex"), "{absent:?}");
     }
 
     #[test]
@@ -965,34 +980,12 @@ pub(crate) fn install_and_run_command(
     run_after: &str,
     shell: LoginShell,
 ) -> String {
-    let intro = tr!(
-        format!("desk: {agent} nie jest zainstalowany. Instaluję: {install_cmd}"),
-        format!("desk: {agent} is not installed. Installing: {install_cmd}")
-    );
-    let fail = tr!(
-        "desk: instalacja się nie udała",
-        "desk: installation failed"
-    );
     let after = run_after.trim();
+    let next_msg = tr!("desk: uruchamiam logowanie…", "desk: starting sign-in…");
     match shell {
         LoginShell::Posix => {
-            let need = first_word(install_cmd).unwrap_or("sh");
-            let hint = if need == "npm" { " (Node.js: https://nodejs.org)" } else { "" };
-            let missing_need = tr!(
-                format!("desk: do instalacji potrzebny jest {need}{hint}"),
-                format!("desk: installing needs {need}{hint}")
-            );
-            let mut lines = vec![
-                format!("echo {}", shell_quote(&intro)),
-                format!(
-                    "command -v {need} >/dev/null 2>&1 || {{ echo {}; exit 1; }}",
-                    shell_quote(&missing_need)
-                ),
-                format!("{install_cmd} || {{ echo {}; exit 1; }}", shell_quote(fail)),
-                format!("PATH=\"{INSTALL_DIRS}:$PATH\"; export PATH"),
-            ];
+            let mut lines = missing::install_lines(agent, install_cmd);
             if !after.is_empty() {
-                let next_msg = tr!("desk: uruchamiam logowanie…", "desk: starting sign-in…");
                 lines.push(format!("echo {}", shell_quote(next_msg)));
                 lines.push(after.to_string());
             }
@@ -1000,23 +993,13 @@ pub(crate) fn install_and_run_command(
         }
         LoginShell::PowerShell => {
             let path_refresh = "$env:Path = [Environment]::GetEnvironmentVariable('Path', 'User') + ';' + [Environment]::GetEnvironmentVariable('Path', 'Machine') + \";$HOME\\.local\\bin;$HOME\\.opencode\\bin;$env:APPDATA\\npm\"";
-            if after.is_empty() {
-                format!(
-                    "Write-Host {}; {install_cmd}; if ($?) {{ {path_refresh} }} else {{ Write-Host {} }}",
-                    ps_quote(&intro),
-                    ps_quote(fail),
-                )
-            } else {
-                let next_msg = tr!("desk: uruchamiam logowanie…", "desk: starting sign-in…");
-                format!(
-                    "Write-Host {}; {install_cmd}; if ($?) {{ {path_refresh}; Write-Host {}; {after} }} else {{ Write-Host {} }}",
-                    ps_quote(&intro),
-                    ps_quote(next_msg),
-                    ps_quote(fail),
-                )
-            }
+            let install = missing::install_in_powershell(agent, install_cmd);
+            let next = if after.is_empty() { String::new() } else { format!("; Write-Host {}; {after}", ps_quote(next_msg)) };
+            format!("{install}; if ($ok) {{ {path_refresh}{next} }} elseif ($mine) {{ Write-Host {} }}", ps_quote(missing::failed()))
         }
+        // No terminal that Desk opens has this shell (`user_shell`), so nothing keeps two of them apart.
         LoginShell::Cmd => {
+            let intro = missing::installing(agent, install_cmd);
             let path_refresh = r#"set "PATH=%USERPROFILE%\.local\bin;%USERPROFILE%\.opencode\bin;%APPDATA%\npm;%PATH%""#;
             if after.is_empty() {
                 format!("echo {intro} && ({install_cmd}) && {path_refresh}")
@@ -1267,7 +1250,7 @@ mod selected_tests{
   let ps = install_and_run_command("claude", "irm https://claude.ai/install.ps1 | iex", "claude auth login", LoginShell::PowerShell);
   assert!(ps.contains("irm https://claude.ai/install.ps1 | iex"));
   assert!(ps.contains("$HOME\\.local\\bin"));
-  assert!(ps.contains("if ($?)"));
+  assert!(ps.contains("if ($ok)") && ps.contains(r"'Local\desk-install-claude'"));
   assert!(ps.contains("claude auth login"));
 
   // Never the `.ps1` of npm or of its package: Windows does not run them by default (W-20).

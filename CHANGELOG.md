@@ -9,7 +9,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Review → History shows what a commit changed. Next to the list are the full message, the author and the files of the chosen commit; a click on a file shows its changes, and Escape goes back to the list. The history starts with the current branch, can show all branches, can be searched by subject, hash and author, and loads older commits on request.
 - The right mouse button on a changed file in Review copies its absolute or relative path.
 
+### Changed
+- Desk installs a missing agent only after your click, in a terminal you see, and never the same agent twice at once. Sessions that come back when Desk starts no longer run an installer: with an agent that is missing, each of them used to start its own in a hidden terminal.
+
 ### Fixed
+- When an agent is not installed, the conversation and the terminal of the session say which one, on which computer, and how to install it, instead of only "claude not found". This also shows when you look from another computer, and your message stays in the conversation. For a project in WSL, Desk adds that on Windows it needs the agent installed in Windows, because it does not start the one from WSL yet.
 - Review → History shows the commits again in a repository with many branches. The drawing of the branches took the whole card and pushed the commits out of it.
 
 ## [2.0.26] - 2026-12-30

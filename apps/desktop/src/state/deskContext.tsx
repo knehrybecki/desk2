@@ -596,6 +596,8 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
         agent,
         opts.wake?.instance,
       );
+      // It is installed in this terminal, where the person sees it: a chat would hide that.
+      const missing = qc.getQueryData<AgentInfo[]>(["agents"])?.some((a) => a.id === agent && !a.installed) ?? false;
       try {
         const slug = await api.openSession(
           path,
@@ -606,10 +608,11 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
           false,
           account,
           "term", // Tile chat mirrors the terminal; the backend always starts a PTY.
-          opts.model, opts.effort, opts.place, opts.task, opts.branch,
+          opts.model, opts.effort, opts.place, opts.task, opts.branch, missing,
         );
         if (slug !== opts.wake?.slug) forgetTileChat(slug);
-        if (opts.view) sessionTileViews.choose(slug, opts.view);
+        const view = missing && !isCloudSlug(slug) ? "term" : opts.view;
+        if (view) sessionTileViews.choose(slug, view);
         // `persistLayout` changes the layout on the screen at once; the terminal does not wait for the disk.
         const saves: Promise<void>[] = [];
         if (keepAccount) saves.push(persistLayout(keepAccount).catch(console.warn));

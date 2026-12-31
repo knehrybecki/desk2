@@ -1600,10 +1600,37 @@ async fn session_transcript(lock: State<'_, lock::Lock>, agent: String, account:
     }).await.map_err(|e| e.to_string())?
 }
 
-/// Shared implementation for launching or matching a session (Tauri command + MCP).
-/// `extra`: arguments Desk itself adds for this one session.
+/// Opens a session that nobody clicked open in this window: one that comes back, or one for a phone, an agent or a
+/// workflow. An agent that is missing is never installed for it.
 #[allow(clippy::too_many_arguments)]
 fn open_session_selected(
+    handle: &AppHandle,
+    path: String,
+    agent: String,
+    instance: u32,
+    command: Option<String>,
+    resume: Option<String>,
+    restore: bool,
+    account: Option<String>,
+    nesting_depth: u32,
+    view: tiles::View,
+    model: Option<String>,
+    effort: Option<String>,
+    extra: &[String],
+    permission: Option<&str>,
+    approve_workflow_report: bool,
+    delegated: bool,
+    permit: lock::Permit,
+) -> Result<String, String> {
+    let absent = if restore { agents::Absent::Say } else { agents::Absent::Refuse };
+    open_session_or(absent, handle, path, agent, instance, command, resume, restore, account, nesting_depth, view, model, effort, extra, permission, approve_workflow_report, delegated, permit)
+}
+
+/// Shared implementation for launching or matching a session (Tauri command + MCP).
+/// `absent`: what happens when the agent is not installed. `extra`: arguments Desk itself adds for this one session.
+#[allow(clippy::too_many_arguments)]
+fn open_session_or(
+    absent: agents::Absent,
     handle: &AppHandle,
     path: String,
     agent: String,
@@ -1701,6 +1728,7 @@ fn open_session_selected(
             .ok_or_else(|| format!("unknown agent: {agent}"))?
     };
     let command=agents::selected_command(&agent,&command,model.as_deref(),effort.as_deref())?;
+    agents::refuse_missing(&agent, &command, dir, absent)?;
     if owners.chats.contains_key(&slug) || app.sessions.has(&slug) {
         return Err(format!(
             "tmux session {slug} already belongs to another folder"
@@ -1748,7 +1776,7 @@ fn open_session_selected(
         let runtime = env::runtime_dir(&env::support_dir());
         brake::hook::set_alone(&runtime, &slug, false);
         brake::hook::remember(&runtime, &[PathBuf::from(&info.path)]);
-        start_terminal(handle, &app, &info, command, extra, &acct_env, nesting_depth, permission.unwrap_or_else(|| saved_layout.perm_for(&info.agent)), approve_workflow_report, delegated, permit)
+        start_terminal(handle, &app, &info, command, extra, &acct_env, nesting_depth, permission.unwrap_or_else(|| saved_layout.perm_for(&info.agent)), approve_workflow_report, delegated, permit, absent)
     })?;
     drop(owners);
     if let Some(saver) = handle.try_state::<restore::Saver>() {
@@ -1777,6 +1805,7 @@ fn start_terminal(
     // Its work comes from another session or a workflow. One that starts again is known by its parent.
     delegated: bool,
     permit: lock::Permit,
+    absent: agents::Absent,
 ) -> Result<(), String> {
     let tmux::SessionInfo { slug, path, agent, instance, account } = info;
     let account_tag = account.as_str();
@@ -1866,6 +1895,7 @@ fn start_terminal(
         &env,
         *instance,
         account_tag,
+        absent,
     ) {
         if let Some(mcp) = handle.try_state::<mcp::AppMcp>() {
             mcp.0.unregister_session(slug);
@@ -1892,7 +1922,7 @@ fn set_tile_view(handle: AppHandle, slug: String, view: tiles::View) -> Result<(
             let account = (!info.account.is_empty()).then_some(info.account.as_str());
             let env = accounts::env_for(&env::support_dir(), &env::home(), &info.agent, account)?;
             let saved_layout = layout::load(&app.layout_path);
-            start_terminal(&handle, &app, info, command.into(), &[], &env, 0, saved_layout.perm_for(&info.agent), false, false, lock::Permit::Unlocked)
+            start_terminal(&handle, &app, info, command.into(), &[], &env, 0, saved_layout.perm_for(&info.agent), false, false, lock::Permit::Unlocked, agents::Absent::Say)
         })
     } else {
         let info = app.terminals().into_iter().find(|s| s.slug == slug).ok_or("No such tile")?;
@@ -1944,7 +1974,8 @@ fn open_in_cloud(handle: &AppHandle, wish: Option<cloud::Wish>, agent: &str, ask
     cloud.0.start_run(&verdict, ask, &windows).map(|run| Some(run.slug))
 }
 
-/// Launch the terminal shared by both tile views. `task`: what the agent gets as its first message.
+/// Launch the terminal shared by both tile views. `task`: what the agent gets as its first message. `install`: a person
+/// opened it here and sees its terminal, so an agent that is missing may be installed in it.
 #[tauri::command(async)]
 #[allow(clippy::too_many_arguments)]
 fn open_session(
@@ -1962,6 +1993,7 @@ fn open_session(
     place: Option<cloud::Wish>,
     task: Option<String>,
     branch: Option<String>,
+    install: Option<bool>,
 ) -> Result<String, String> {
     unlocked(&lock)?;
     let path = discovery::strip_verbatim_path_str(&path).to_string();
@@ -1977,8 +2009,9 @@ fn open_session(
     if let Some(slug) = open_in_cloud(&handle, place, &agent, ask)? {
         return Ok(slug);
     }
+    let absent = agents::Absent::when_opened(install == Some(true), restore, task.is_some());
     let first = task.map(|t| agents::prompt_args(&agent, t)).transpose()?.unwrap_or_default();
-    open_session_selected(&handle, path, agent, instance, command, resume, restore, account, 0, view.unwrap_or(tiles::View::Term), model, effort, &first, None, false, false, lock::Permit::Unlocked)
+    open_session_or(absent, &handle,path, agent, instance, command, resume, restore, account, 0, view.unwrap_or(tiles::View::Term), model, effort, &first, None, false, false, lock::Permit::Unlocked)
 }
 
 /// Opens a session the person closed, as it was: `resume` is the conversation of its terminal, `depth` its place in

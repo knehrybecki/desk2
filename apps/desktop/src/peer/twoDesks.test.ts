@@ -132,6 +132,19 @@ describe("two Desks", () => {
     expect(two.link.getSnapshot()).toMatchObject({ link: "on", lostAt: null });
   });
 
+  it("shows why the agent there did not start, and the message stays in the conversation", async () => {
+    const two = await together();
+    const missing = "Program Claude Code nie jest zainstalowany na komputerze PC. Zainstaluj go tam i spróbuj jeszcze raz.";
+    two.backend.start.mockRejectedValueOnce(missing);
+    await two.link.send(SLUG, "Popraw koszyk", []);
+    await vi.waitFor(() => expect(two.link.threads.get(SLUG)!.thread.chat.error).toBe(missing));
+    expect(two.texts()).toEqual(["Popraw koszyk"]);
+    // Installed meanwhile: the next one starts it.
+    await two.link.send(SLUG, "Popraw koszyk", []);
+    expect(two.backend.send).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(two.link.threads.get(SLUG)!.thread.chat.error).toBeNull());
+  });
+
   it("reads only files that were chosen here, never a path that the other computer names", async () => {
     const two = await together();
     const read = vi.spyOn(two.transport, "sendFile");
