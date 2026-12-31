@@ -84,6 +84,7 @@
   flex: none;
 }
 
+.br-chip-btn > span { max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .br-chip-btn {
   display: inline-flex;
   align-items: center;
@@ -487,6 +488,8 @@
   font-weight: 500;
   cursor: pointer;
 }
+.br-start-tile > svg { flex: none; }
+.br-start-tile > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .br-start-tile:hover {
   background: var(--elevated-2);
   border-color: var(--hairline-strong);
@@ -681,3 +684,6 @@
   flex: none;
 }
 
+/* A word longer than its place is broken or shortened. */
+.br-omni-input { text-overflow: ellipsis; }
+.br-start-card h2 { max-width: 100%; overflow-wrap: anywhere; }

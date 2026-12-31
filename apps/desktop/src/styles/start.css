@@ -53,6 +53,7 @@
 }
 .st-top p { color: var(--fg-muted); font-size: 14px; line-height: 20px; }
 .st-top > .st-acts { flex-wrap: nowrap; align-self: flex-start; }
+.st-top > .st-acts .st-b > span { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .st-first { display: flex; flex-wrap: wrap; align-items: center; gap: 28px; padding: 8px 8px 12px; }
 .st-first .st-grow { flex-basis: 280px; }

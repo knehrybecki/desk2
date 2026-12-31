@@ -1740,7 +1740,17 @@ pub async fn execute_action_detailed(
     }
 
     let prep_js = prepare_action_target_js(act, selector, label);
-    let prep = page.eval_json(&prep_js, timeout).await?;
+    let mut prep = page.eval_json(&prep_js, timeout).await?;
+    // Buttons of a row often come only under the pointer, in place of what lies there otherwise.
+    if act == "click"
+        && prep.get("coveredBy").and_then(Value::as_str).is_some_and(|c| !c.is_empty())
+        && let (Some(x), Some(y)) = (prep.get("x").and_then(Value::as_f64), prep.get("y").and_then(Value::as_f64))
+    {
+        page.call("Input.dispatchMouseEvent", json!({ "type": "mouseMoved", "x": x, "y": y }), timeout)
+            .await?;
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        prep = page.eval_json(&prep_js, timeout).await?;
+    }
     if prep.get("ok").and_then(Value::as_bool) != Some(true) {
         return Err(prep
             .get("error")

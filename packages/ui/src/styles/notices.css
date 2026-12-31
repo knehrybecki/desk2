@@ -168,3 +168,9 @@
   .nz-slot[data-leave] { translate: none; animation: none !important; }
   .nz-slot[data-leave] > .nz { animation: nz-leave-fade 140ms ease forwards !important; }
 }
+
+/* A word longer than the card is broken, not let out of it. */
+.nz-acts > button { max-width: 100%; overflow-wrap: anywhere; }
+.nz-kind { max-width: 100%; overflow-wrap: anywhere; }
+.nz-kind :is(svg, i) { flex: none; }
+.nz-head > .mono { min-width: 0; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -252,7 +252,7 @@ button.chip[aria-pressed="true"] {
 /* The view of a screen, in its top right corner. A smaller window has the short word, never a cut one. */
 .view-btn { flex: none; white-space: nowrap; }
 .view-short { display: none; }
-@media (max-width: 899px) { .view-word { display: none; } .view-short { display: inline; } }
+@media (max-width: 899px) { .view-word { display: none; } .view-short { display: inline-block; max-width: 160px; overflow: hidden; text-overflow: ellipsis; } }
 .menu.view-menu { right: 0; top: calc(100% + 6px); width: 256px; }
 .view-menu .gp-head { display: flex; justify-content: space-between; gap: var(--space-3); padding: var(--space-1) var(--space-2); font-size: 11px; line-height: 16px; font-weight: 500; color: var(--fg-muted); }
 /* From a menu of a view to all the settings: the last row, with an arrow. */

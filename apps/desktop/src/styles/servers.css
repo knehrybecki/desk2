@@ -126,3 +126,5 @@
   .dn .dn-form-grid,.dn .dn-form-grid-2{grid-template-columns:minmax(0,1fr)}
   .dn .dn-init-card{padding:16px}
 }
+
+.dn .dn-map .badge{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis}

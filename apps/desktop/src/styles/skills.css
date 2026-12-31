@@ -97,3 +97,6 @@
   .skills .sk-table :is(th, td) { padding-inline: 4px; }
 }
 .sk-dialog > .sk-foot > :last-child { margin-left: auto; }
+
+.skills h2 { overflow-wrap: anywhere; }
+.skills .sk-two > b { overflow-wrap: anywhere; }

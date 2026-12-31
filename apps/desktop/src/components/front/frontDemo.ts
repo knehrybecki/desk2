@@ -232,8 +232,8 @@ function buildTeaFixture(): TeaFixture {
       kind: "leak",
       severity: "high",
       title: {
-        pl: "Na ekranie widać napis „undefined” zamiast ceny dostawy",
-        en: "\"undefined\" is shown instead of the shipping price",
+        pl: "Zamiast ceny dostawy widać słowo z kodu programu",
+        en: "A word from the code is shown instead of the shipping price",
       },
       places: attachProblem("undefined-text", pUndefinedViews, "undefined-text"),
       file: "src/pages/CheckoutSummary.tsx",

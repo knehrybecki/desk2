@@ -141,3 +141,9 @@
   .dc-files .launcher { margin-inline: 8px; padding-inline: 8px; gap: 6px; }
   .dc-files .launcher > .row:first-child { gap: 6px; }
 }
+
+/* A word longer than its place is broken or shortened. */
+.dc-files .sbtn { height: auto; min-height: 28px; }
+.dc-files :is(.hero-title, .project .hint, .sbtn) { overflow-wrap: anywhere; }
+.dc-files .launcher > .row:first-child { min-width: 0; }
+.dc-files .launcher .mono { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

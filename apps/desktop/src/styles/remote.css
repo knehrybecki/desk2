@@ -118,3 +118,9 @@ details[open] > summary .remote-chev { rotate: none }
 @container remote (max-width: 1010px) { .remote-grid,.remote-lower,.remote-net { grid-template-columns: minmax(0,1fr) } .remote-grid { gap: 20px } .remote-pair { gap: 20px } .remote-pair .qr { width: 145px; height: 145px } .remote-perms { margin-left: 48px } .remote-studio { padding-inline: 16px } .remote-state { margin-inline: 0 } .remote-phones { gap: 32px } }
 @container remote (max-width: 620px) { .desk-remote .card { padding: 12px } .remote-pair { grid-template-columns: 1fr } .remote-pair .qr { justify-self: center } .remote-perms { margin-left: 0 } .remote-row { flex-wrap: wrap } .remote-row > .grow { min-width: min(200px, 100%) } }
 @media (prefers-reduced-motion: reduce) { .remote-chev { transition: none } }
+
+/* A word longer than its place is broken, not let out of it. */
+.remote-pair h2, .remote-left, .remote-perms label { min-width: 0; max-width: 100%; overflow-wrap: anywhere }
+.remote-perms label > input { flex: none }
+.remote-phone .device .status > .mono { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.remote-phone .appbar > .row, .remote-phone .appbar .section { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }

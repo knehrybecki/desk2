@@ -94,3 +94,8 @@
 @container (max-width:1030px){.review .rv-layout{grid-template-columns:205px minmax(0,1fr) 286px}.review .rv-diff{padding:12px}.review .rv-left section,.review .rv-right section{padding:12px}}
 @container (max-width:1000px){.review .rv-commit{grid-template-columns:auto minmax(0,1fr) 88px}.review .rv-commit .rv-author,.review .rv-subject .badge:not(.badge--accent){display:none}}
 @container (max-width:800px){.review .rv-hist{grid-template-columns:minmax(0,1fr)}.review .rv-hist-side{display:none;position:absolute;inset:0 0 0 auto;width:min(360px,100%);box-shadow:var(--shadow-menu)}.review .rv-hist-side.is-open{display:block}.review .rv-narrow{display:flex}}
+
+.review .hero-title{overflow-wrap:anywhere}
+.review .rv-left .between>span{min-width:0;overflow-wrap:anywhere}
+.review .rv-diff>.between .btn-primary{flex:0 1 auto;min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.review :is(.rv-left,.rv-diff) .seg button{max-width:100%;overflow:hidden;text-overflow:ellipsis}
