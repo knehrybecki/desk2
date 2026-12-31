@@ -86,6 +86,27 @@ pub(super) fn on_desktop(x: f64, y: f64, displays: &[Rect]) -> Result<(f64, f64)
         .ok_or_else(|| OUTSIDE.into())
 }
 
+fn holds(area: &Rect, (x, y): (f64, f64)) -> bool {
+    x >= area.x && y >= area.y && x < area.x + area.w && y < area.y + area.h
+}
+
+/// The display that has this point, or the first one.
+pub(super) fn display_at(at: (f64, f64), displays: &[Rect]) -> Option<usize> {
+    displays.iter().position(|d| holds(d, at)).or((!displays.is_empty()).then_some(0))
+}
+
+/// Where a pointer moved by a phone goes: onto a neighbouring display, or along the edge of its own.
+pub(super) fn step((x, y): (f64, f64), (dx, dy): (f64, f64), displays: &[Rect]) -> (f64, f64) {
+    let to = (x + dx, y + dy);
+    if displays.iter().any(|d| holds(d, to)) {
+        return to;
+    }
+    match display_at((x, y), displays).map(|at| displays[at]) {
+        Some(d) => (to.0.clamp(d.x, d.x + d.w - 1.), to.1.clamp(d.y, d.y + d.h - 1.)),
+        None => (x, y),
+    }
+}
+
 /// Points the pointer may drift before it counts as moved by the person.
 const TREMBLE: f64 = 8.;
 
@@ -222,6 +243,15 @@ mod tests {
         assert_eq!(way.len(), 5, "{way:?}");
         assert!(way.iter().all(|&(x, y)| on_desktop(x, y, &desktop).is_ok()), "{way:?}");
         assert_eq!(way.last(), Some(&(1400., 100.)));
+    }
+
+    #[test]
+    fn a_phone_moves_the_pointer_to_the_next_display_and_stops_at_an_outer_edge() {
+        let displays = [rect(0., 0., 100., 100.), rect(100., 0., 100., 50.)];
+        assert_eq!(step((90., 10.), (20., 0.), &displays), (110., 10.));
+        assert_eq!(step((10., 10.), (-50., 5.), &displays), (0., 15.));
+        // Below the smaller display there is nothing.
+        assert_eq!(step((150., 40.), (0., 30.), &displays), (150., 49.));
     }
 
     #[test]

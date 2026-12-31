@@ -45,7 +45,8 @@ export function ComputerScreen({ w, computer, name, frame, drawn, screenNote, on
   screenNote: string | null;
   onControl: () => void; onAct: (act: Act) => void; onAwake: () => void; onAccess: () => void; onBack: () => void;
 }) {
-  const shut = computer.screenLocked;
+  // No "Unlock" where the system would refuse it.
+  const shut = computer.screenLocked && computer.unlocks !== false;
   const tiles: [Act, string, string][] = [
     ['files', w.filesTile, ICON.folder], ['terminal', w.terminal, ICON.terminal], ['clipboard', w.clipboard, ICON.clipboard],
     shut ? ['unlock', w.unlock, ICON.unlock] : ['lock', w.lock, ICON.lock], ['screenOn', w.screenOn, ICON.monitor], ['sleep', w.sleep, ICON.moon],

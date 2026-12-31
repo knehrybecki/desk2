@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- The phone sees and controls the screen of a Windows computer and of a Linux computer in an X11 session, as it does on a Mac: the picture, the pointer, clicks, scrolling, dragging and typing, also Polish letters. On Linux X11 it can also unlock a locked screen with the password.
+- The phone says what the computer lets it do: no "Unlock" on Windows (only the system itself may type on its lock screen), and on Wayland a plain message that the screen is not available there yet (`docs/badania/telefon-ekran-systemy.md`).
 - Review → History shows what a commit changed. Next to the list are the full message, the author and the files of the chosen commit; a click on a file shows its changes, and Escape goes back to the list. The history starts with the current branch, can show all branches, can be searched by subject, hash and author, and loads older commits on request.
 - The right mouse button on a changed file in Review copies its absolute or relative path.
 - Phone: several computers in one phone, for example a Mac and a PC with Windows, up to ten. Pairing another one no longer takes the place of the first. A bar at the top says which computer is on the screen and opens the list: who works, who waits for you and who does not answer. You can give a computer a name of its own, see what the phone may do there and disconnect it without touching the others. With one computer the app looks as before, and nobody has to pair again.
@@ -20,6 +22,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 - When an agent is not installed, the conversation and the terminal of the session say which one, on which computer, and how to install it, instead of only "claude not found". This also shows when you look from another computer, and your message stays in the conversation. For a project in WSL, Desk adds that on Windows it needs the agent installed in Windows, because it does not start the one from WSL yet.
 - Review → History shows the commits again in a repository with many branches. The drawing of the branches took the whole card and pushed the commits out of it.
+- Windows: a keyboard shortcut sent by Desk, by an agent or by a phone, sometimes arrived without Ctrl and typed the letter instead.
+- Linux X11: on a busy computer, input sent by an agent or a phone could get lost: a movement of the pointer, the last letter, or the release of Ctrl, which then stayed held down.
 
 ## [2.0.26] - 2026-12-30
 

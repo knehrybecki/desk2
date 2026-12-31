@@ -47,6 +47,7 @@ use x11rb::{
     CURRENT_TIME,
     connection::Connection as X11Conn,
     protocol::{
+        randr::ConnectionExt as _,
         screensaver::ConnectionExt as _,
         xproto::{
             self, AtomEnum, ClientMessageEvent, ConnectionExt as _, EventMask, ImageFormat,
@@ -64,6 +65,20 @@ pub(crate) static LINUX: LinuxPlatform = LinuxPlatform;
 /// True while Desk itself is injecting synthetic XTest events so the X11 guard
 /// monitor does not mistake Desk's own typing/clicks for human takeover.
 pub(crate) static DESK_INJECTING: AtomicBool = AtomicBool::new(false);
+
+/// When a paired phone last sent input. What XTest sends reaches GTK later and looks like the person's own.
+static PHONE_HAND: Mutex<Option<Instant>> = Mutex::new(None);
+const PHONE_ECHO: Duration = Duration::from_secs(2);
+
+pub(crate) fn phone_hand_at_work() {
+    *PHONE_HAND.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+}
+
+/// What arrives now may have been sent by Desk, not made by a hand at this computer: it answers nothing for the owner.
+pub(crate) fn may_be_desk() -> bool {
+    DESK_INJECTING.load(Ordering::SeqCst)
+        || PHONE_HAND.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|at| at.elapsed() < PHONE_ECHO)
+}
 
 pub(crate) struct InjectGuard;
 impl InjectGuard {
@@ -720,6 +735,12 @@ pub(crate) mod x11 {
         Ok((conn, screen_num, root, area))
     }
 
+    /// A round trip after input. Each piece of input has a connection of its own, and a busy server drops what it
+    /// has not read when that closes: a movement, the last letter, or the release that leaves Ctrl held down.
+    pub(crate) fn sync(conn: &RustConnection) -> Result<(), String> {
+        conn.get_input_focus().map_err(|e| e.to_string())?.reply().map(|_| ()).map_err(|e| e.to_string())
+    }
+
     pub(crate) fn x11_available() -> bool {
         connect().is_ok()
     }
@@ -927,7 +948,7 @@ pub(crate) mod x11 {
             win,
             &xproto::ConfigureWindowAux::new().stack_mode(xproto::StackMode::ABOVE),
         );
-        conn.flush().map_err(|e| e.to_string())?;
+        sync(&conn)?;
         let until = Instant::now() + Duration::from_millis(600);
         while Instant::now() < until {
             if let Ok((cur, pid, _)) = front_window_raw()
@@ -939,7 +960,7 @@ pub(crate) mod x11 {
         }
         // Fallback: direct input focus when no EWMH window manager handled _NET_ACTIVE_WINDOW.
         let _ = conn.set_input_focus(xproto::InputFocus::POINTER_ROOT, win, CURRENT_TIME);
-        let _ = conn.flush();
+        let _ = sync(&conn);
         sleep(Duration::from_millis(40));
         Ok(())
     }
@@ -1149,7 +1170,7 @@ pub(crate) mod x11 {
         ))
     }
 
-    fn warp(conn: &RustConnection, root: xproto::Window, to: (f64, f64)) -> Result<(), String> {
+    pub(crate) fn warp(conn: &RustConnection, root: xproto::Window, to: (f64, f64)) -> Result<(), String> {
         let _guard = InjectGuard::enter();
         conn.xtest_fake_input(
             MOTION_NOTIFY_EVENT,
@@ -1161,7 +1182,7 @@ pub(crate) mod x11 {
             0,
         )
         .map_err(|e| e.to_string())?;
-        conn.flush().map_err(|e| e.to_string())
+        sync(conn)
     }
 
     fn glide(to: (f64, f64), check: Check) -> Result<(), String> {
@@ -1229,7 +1250,7 @@ pub(crate) mod x11 {
                 sleep(HELD);
                 conn.xtest_fake_input(BUTTON_RELEASE_EVENT, btn, CURRENT_TIME, root, 0, 0, 0)
                     .map_err(|e| e.to_string())?;
-                conn.flush().map_err(|e| e.to_string())?;
+                sync(&conn)?;
             }
             sleep(BETWEEN_CLICKS);
         }
@@ -1274,7 +1295,7 @@ pub(crate) mod x11 {
                     0,
                 )
                 .map_err(|e| e.to_string())?;
-                conn.flush().map_err(|e| e.to_string())?;
+                sync(&conn)?;
             }
             sleep(Duration::from_millis(25));
         }
@@ -1317,7 +1338,7 @@ pub(crate) mod x11 {
         None
     }
 
-    fn send_keysym(conn: &RustConnection, root: xproto::Window, keysym: u32) -> Result<(), String> {
+    pub(crate) fn send_keysym(conn: &RustConnection, root: xproto::Window, keysym: u32) -> Result<(), String> {
         let _guard = InjectGuard::enter();
         let min_kc = conn.setup().min_keycode;
         let max_kc = conn.setup().max_keycode;
@@ -1347,8 +1368,7 @@ pub(crate) mod x11 {
                 conn.xtest_fake_input(KEY_RELEASE_EVENT, sk, CURRENT_TIME, root, 0, 0, 0)
                     .map_err(|e| e.to_string())?;
             }
-            conn.flush().map_err(|e| e.to_string())?;
-            return Ok(());
+            return sync(conn);
         }
 
         // Temporarily bind an unused keycode to this Unicode keysym (e.g. Polish diacritics).
@@ -1374,7 +1394,7 @@ pub(crate) mod x11 {
         // The program looks the letter up when it gets the key, not when the key is sent.
         sleep(REMAPPED);
         let _ = conn.change_keyboard_mapping(1, temp_kc, 2, &[0, 0]);
-        let _ = conn.flush();
+        let _ = sync(conn);
         pressed
     }
 
@@ -1433,7 +1453,61 @@ pub(crate) mod x11 {
         if keys::writes(code, mods) || writes_paste {
             keys::refuse_unless_field(focus(Some(pid), &mut None))?;
         }
+        send_combo(&conn, root, sym, mods)
+    }
 
+    /// The monitors of the desktop, which X11 shows as one large screen.
+    pub(crate) fn monitors() -> Vec<Rect> {
+        let Ok((conn, _, root, area)) = connect() else {
+            return Vec::new();
+        };
+        let found: Vec<Rect> = conn
+            .randr_get_monitors(root, true)
+            .ok()
+            .and_then(|cookie| cookie.reply().ok())
+            .map(|reply| {
+                reply
+                    .monitors
+                    .iter()
+                    .map(|m| Rect { x: f64::from(m.x), y: f64::from(m.y), w: f64::from(m.width), h: f64::from(m.height) })
+                    .filter(|m| m.w > 0. && m.h > 0.)
+                    .collect()
+            })
+            .unwrap_or_default();
+        if found.is_empty() { vec![area] } else { found }
+    }
+
+    /// Text of a phone is meant as written: Caps Lock is off while it is typed.
+    pub(crate) fn without_caps_lock(
+        conn: &RustConnection,
+        root: xproto::Window,
+        work: impl FnOnce() -> Result<(), String>,
+    ) -> Result<(), String> {
+        const XK_CAPS_LOCK: u32 = 0xFFE5;
+        let on = conn
+            .query_pointer(root)
+            .map_err(|e| e.to_string())?
+            .reply()
+            .map_err(|e| e.to_string())?
+            .mask
+            .contains(KeyButMask::LOCK);
+        if on {
+            send_keysym(conn, root, XK_CAPS_LOCK)?;
+        }
+        let done = work();
+        if on {
+            send_keysym(conn, root, XK_CAPS_LOCK)?;
+        }
+        done
+    }
+
+    /// Presses a key with its modifiers, and lets all of them go.
+    pub(crate) fn send_combo(
+        conn: &RustConnection,
+        root: xproto::Window,
+        sym: u32,
+        mods: keys::Modifiers,
+    ) -> Result<(), String> {
         let min_kc = conn.setup().min_keycode;
         let max_kc = conn.setup().max_keycode;
         let count = max_kc.saturating_sub(min_kc).saturating_add(1);
@@ -1463,14 +1537,14 @@ pub(crate) mod x11 {
                 conn.xtest_fake_input(KEY_PRESS_EVENT, kc, CURRENT_TIME, root, 0, 0, 0)
                     .map_err(|e| e.to_string())?;
             }
-            send_keysym(&conn, root, sym)
+            send_keysym(conn, root, sym)
         };
         let pressed = press();
         // Whatever went wrong, no modifier stays pressed.
         for &kc in mod_kcs.iter().rev() {
             let _ = conn.xtest_fake_input(KEY_RELEASE_EVENT, kc, CURRENT_TIME, root, 0, 0, 0);
         }
-        conn.flush().map_err(|e| e.to_string())?;
+        sync(conn)?;
         pressed
     }
 }

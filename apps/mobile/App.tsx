@@ -25,7 +25,7 @@ import { Bell, InboxScreen, NoticeSwitches, type Say } from './src/desk/Inbox';
 import { afterAct, bellOf, muteActs, newsIn, newsOf, noConversation, partsOf } from './src/desk/inboxLogic';
 import { inboxWords } from './src/desk/inboxWords';
 import { BotsScreen, Tabs, UsageScreen, type Tab } from './src/desk/ListScreens';
-import { ALL_RIGHTS, NEW_TALK, agentName, ago, allFiles, finished, folderName, greeting, inSession, isShell, kindOf, modelName, places, sessionRows, sessionTitle, talkRows, terminalModels, voiceDays, voiceTitle, type Place, type Wait } from './src/desk/logic';
+import { ALL_RIGHTS, NEW_TALK, agentName, ago, allFiles, finished, folderName, greeting, inSession, isShell, kindOf, modelName, places, sessionRows, sessionTitle, talkRows, terminalModels, voiceDays, voiceTitle, whyNoScreen, type Place, type Wait } from './src/desk/logic';
 import { AskStrip, ComputersSheet, NoneOn, OtherAskSheet, seenAt, Switcher, type PcView } from './src/desk/Computers';
 import { forgetKept, useKept } from './src/desk/kept';
 import { useOthers, waitingOf } from './src/desk/useOthers';
@@ -623,10 +623,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
 
   const remote = at === 'remote';
   const [sharp, setSharp] = useState(false);
-  const screenNote = !computer ? null
-    : computer.screenLocked ? w.macLocked : computer.locked ? w.deskLocked
-      : !computer.rights.screen ? w.noScreenRight
-        : !computer.seesScreen || !computer.controls ? w.noScreenPermission : null;
+  const screenNote = computer && whyNoScreen(computer, w);
   const watching = active && online !== false && !!computer && !screenNote && (remote || at === 'computer');
   const { frame, pointer, error: screenError, nudge } = useScreen(act, watching, !remote ? 800 : sharp ? 1920 : 1280, remote ? 60 : 2500);
   const send = useHand(act, (e) => notify(explain(e)));

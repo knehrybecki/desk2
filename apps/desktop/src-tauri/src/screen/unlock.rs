@@ -1,4 +1,4 @@
-//! Types the owner's password on the lock screen of macOS, sent by a phone that has the right
+//! Types the owner's password on the lock screen of macOS or of a Linux desktop, sent by a phone that has the right
 //! to it. The password is never kept, and never typed anywhere but on the lock screen: before
 //! every letter the computer is asked again whether it is still locked.
 use std::{
@@ -66,6 +66,62 @@ fn unlock(screen: &impl LockScreen, password: &str, failed: &AtomicU32) -> Resul
     .into())
 }
 
+/// Linux with X11: the lock screen takes what XTest sends like the keyboard, and it is the lock screen that checks
+/// the password. Only where the desktop says that it is locked (`linux::is_screen_locked`); Wayland gives no way.
+#[cfg(target_os = "linux")]
+mod x11 {
+    use super::*;
+    use crate::screen::{linux, remote_hand};
+
+    const XK_SHIFT_L: u32 = 0xFFE1;
+
+    pub fn locked() -> bool {
+        let locked = linux::is_screen_locked();
+        if !locked {
+            FAILED.store(0, SeqCst);
+        }
+        locked
+    }
+
+    struct X11;
+
+    impl LockScreen for X11 {
+        fn locked(&self) -> bool {
+            locked()
+        }
+        fn wake(&self) -> Result<(), String> {
+            // Without `xset` the key below wakes the display too.
+            let _ = crate::phone_host::screen_on();
+            // A dark or idle screen goes away with a key; one that was not really locked is then found unlocked.
+            let (conn, _, root, _) = linux::x11::connect()?;
+            linux::phone_hand_at_work();
+            linux::x11::send_keysym(&conn, root, XK_SHIFT_L)
+        }
+        fn clear(&self) -> Result<(), String> {
+            remote_hand::system().press("ctrl+a")?;
+            remote_hand::system().press("backspace")
+        }
+        fn letter(&self, letter: char) -> Result<(), String> {
+            remote_hand::system().type_text(letter.encode_utf8(&mut [0; 4]))
+        }
+        fn enter(&self) -> Result<(), String> {
+            remote_hand::system().press("return")
+        }
+        fn wait(&self, time: Duration) {
+            std::thread::sleep(time);
+        }
+    }
+
+    pub fn type_password(password: &str) -> Result<(), String> {
+        remote_hand::system().access()?;
+        // Nothing else from a phone may come between the letters.
+        let _hand = remote_hand::hand();
+        unlock(&X11, password, &FAILED)
+    }
+}
+#[cfg(target_os = "linux")]
+pub use x11::{locked, type_password};
+
 #[cfg(target_os = "macos")]
 mod mac {
     use super::*;
@@ -111,14 +167,14 @@ mod mac {
             crate::phone_host::screen_on()
         }
         fn clear(&self) -> Result<(), String> {
-            super::super::remote_hand::press("cmd+a")?;
-            super::super::remote_hand::press("backspace")
+            super::super::remote_hand::system().press("cmd+a")?;
+            super::super::remote_hand::system().press("backspace")
         }
         fn letter(&self, letter: char) -> Result<(), String> {
-            super::super::remote_hand::type_text(letter.encode_utf8(&mut [0; 4]))
+            super::super::remote_hand::system().type_text(letter.encode_utf8(&mut [0; 4]))
         }
         fn enter(&self) -> Result<(), String> {
-            super::super::remote_hand::press("return")
+            super::super::remote_hand::system().press("return")
         }
         fn wait(&self, time: Duration) {
             std::thread::sleep(time);

@@ -188,7 +188,7 @@ pub(crate) fn process_name(pid: u32) -> String {
         .to_string()
 }
 
-fn is_handle_elevated(process: HANDLE) -> Option<bool> {
+pub(super) fn is_handle_elevated(process: HANDLE) -> Option<bool> {
     let mut token = HANDLE::default();
     if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) }.is_err() {
         return None;
@@ -362,7 +362,7 @@ pub(crate) fn receiver_at(at: (f64, f64)) -> Result<(i32, i64), String> {
     Ok((pid as i32, hwnd_id(hwnd)))
 }
 
-fn cursor_pos() -> Result<(f64, f64), String> {
+pub(super) fn cursor_pos() -> Result<(f64, f64), String> {
     let mut pt = POINT::default();
     unsafe { GetCursorPos(&mut pt) }.map_err(|e| format!("GetCursorPos failed: {e}"))?;
     Ok((f64::from(pt.x), f64::from(pt.y)))
@@ -418,7 +418,7 @@ pub(crate) fn displays() -> Vec<Rect> {
     list
 }
 
-fn send_inputs(inputs: &[INPUT]) -> Result<(), String> {
+pub(super) fn send_inputs(inputs: &[INPUT]) -> Result<(), String> {
     if inputs.is_empty() {
         return Ok(());
     }
@@ -433,7 +433,14 @@ fn send_inputs(inputs: &[INPUT]) -> Result<(), String> {
     Ok(())
 }
 
-fn mouse_input(dx: i32, dy: i32, flags: windows::Win32::UI::Input::KeyboardAndMouse::MOUSE_EVENT_FLAGS) -> INPUT {
+/// One step of the wheel: `delta` above zero is away from the person, or to the right.
+pub(super) fn wheel_input(horizontal: bool, delta: i32) -> INPUT {
+    let mut input = mouse_input(0, 0, if horizontal { MOUSEEVENTF_HWHEEL } else { MOUSEEVENTF_WHEEL });
+    input.Anonymous.mi.mouseData = delta as u32;
+    input
+}
+
+pub(super) fn mouse_input(dx: i32, dy: i32, flags: windows::Win32::UI::Input::KeyboardAndMouse::MOUSE_EVENT_FLAGS) -> INPUT {
     INPUT {
         r#type: INPUT_MOUSE,
         Anonymous: INPUT_0 {
@@ -481,13 +488,13 @@ fn stroke((down, up): &Stroke) -> Result<(), String> {
 }
 
 /// The keys of the person's layout that give a character, as if they typed it themselves.
-struct Layout {
+pub(super) struct Layout {
     keys: HKL,
     caps: bool,
 }
 impl Layout {
     /// Of the thread that owns the window.
-    fn of(hwnd: HWND) -> Self {
+    pub(super) fn of(hwnd: HWND) -> Self {
         let thread = unsafe { GetWindowThreadProcessId(hwnd, None) };
         let own = unsafe { GetCurrentThreadId() };
         // Whether Caps Lock is on is known only together with a thread that gets the keys.
@@ -558,7 +565,7 @@ fn other(button: Button) -> Button {
     }
 }
 
-fn put_pointer(at: (f64, f64)) -> Result<(), String> {
+pub(super) fn put_pointer(at: (f64, f64)) -> Result<(), String> {
     let (origin, size) = virtual_metrics();
     let (dx, dy) = to_virtual_abs(at.0, at.1, origin, size)?;
     let input = mouse_input(dx, dy, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK);
@@ -1127,26 +1134,32 @@ pub(crate) fn type_text_in_window(hwnd: HWND, text: &str, check: Check) -> Resul
             )
             .into());
         }
-        let mut units = [0u16; 2];
-        let units = character.encode_utf16(&mut units);
-        let known = match *units {
-            [0x000D | 0x000A] => Some(tap(VIRTUAL_KEY(0x0D))),
-            [0x0009] => Some(tap(VIRTUAL_KEY(0x09))),
-            [unit] => layout.keys_for(unit),
-            _ => None,
-        };
-        if let Some(keys) = known {
-            stroke(&keys)?;
-        } else {
-            let both = |flags| units.iter().map(|&unit| key_input(VIRTUAL_KEY(0), unit, flags)).collect::<Vec<_>>();
-            stroke(&(both(KEYEVENTF_UNICODE), both(KEYEVENTF_UNICODE | KEYEVENTF_KEYUP)))?;
-            sleep(BETWEEN_PACKETS);
-        }
-        // Answers once the program has come to its messages; a busy one gets the next key later.
-        let _ = unsafe { SendMessageTimeoutW(hwnd, WM_NULL, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, TAKES_KEYS, None) };
-        if matches!(character, '\t' | '\n' | '\r') {
-            sleep(MOVES_ON);
-        }
+        send_character(hwnd, &layout, character)?;
+    }
+    Ok(())
+}
+
+/// One character as the person would type it: a key of their layout, or else the character itself.
+pub(super) fn send_character(hwnd: HWND, layout: &Layout, character: char) -> Result<(), String> {
+    let mut units = [0u16; 2];
+    let units = character.encode_utf16(&mut units);
+    let known = match *units {
+        [0x000D | 0x000A] => Some(tap(VIRTUAL_KEY(0x0D))),
+        [0x0009] => Some(tap(VIRTUAL_KEY(0x09))),
+        [unit] => layout.keys_for(unit),
+        _ => None,
+    };
+    if let Some(keys) = known {
+        stroke(&keys)?;
+    } else {
+        let both = |flags| units.iter().map(|&unit| key_input(VIRTUAL_KEY(0), unit, flags)).collect::<Vec<_>>();
+        stroke(&(both(KEYEVENTF_UNICODE), both(KEYEVENTF_UNICODE | KEYEVENTF_KEYUP)))?;
+        sleep(BETWEEN_PACKETS);
+    }
+    // Answers once the program has come to its messages; a busy one gets the next key later.
+    let _ = unsafe { SendMessageTimeoutW(hwnd, WM_NULL, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, TAKES_KEYS, None) };
+    if matches!(character, '\t' | '\n' | '\r') {
+        sleep(MOVES_ON);
     }
     Ok(())
 }
@@ -1172,6 +1185,11 @@ pub(crate) fn press_key_in_window(hwnd: HWND, pid: u32, combo: &str, check: Chec
     if keys::writes(code, mods) || writes_paste {
         keys::refuse_unless_field(focus())?;
     }
+    send_combo(vk, mods)
+}
+
+/// Presses a key with its modifiers, and lets all of them go.
+pub(super) fn send_combo(vk: u16, mods: keys::Modifiers) -> Result<(), String> {
     let mut mod_keys = Vec::new();
     if mods.ctrl {
         mod_keys.push(VK_LCONTROL);
@@ -1182,22 +1200,14 @@ pub(crate) fn press_key_in_window(hwnd: HWND, pid: u32, combo: &str, check: Chec
     if mods.alt {
         mod_keys.push(VK_LMENU);
     }
-    let mut seq = Vec::with_capacity(mod_keys.len() * 2 + 2);
-    for &m in &mod_keys {
-        seq.push(key_input(m, 0, Default::default()));
-    }
     // Arrows, Home, End, Page Up, Page Down and Delete: without the mark they are the keys of the number pad.
     let extended = if matches!(vk, 0x21..=0x28 | 0x2E) { KEYEVENTF_EXTENDEDKEY } else { Default::default() };
-    seq.push(key_input(VIRTUAL_KEY(vk), 0, extended));
-    seq.push(key_input(VIRTUAL_KEY(vk), 0, extended | KEYEVENTF_KEYUP));
-    let ups: Vec<INPUT> = mod_keys.iter().rev().map(|&m| key_input(m, 0, KEYEVENTF_KEYUP)).collect();
-    seq.extend(&ups);
-    let sent = send_inputs(&seq);
-    if sent.is_err() {
-        // Only a part may have gone out: no modifier may stay pressed.
-        let _ = send_inputs(&ups);
-    }
-    sent
+    let mut down: Vec<INPUT> = mod_keys.iter().map(|&m| key_input(m, 0, Default::default())).collect();
+    down.push(key_input(VIRTUAL_KEY(vk), 0, extended));
+    let mut up = vec![key_input(VIRTUAL_KEY(vk), 0, extended | KEYEVENTF_KEYUP)];
+    up.extend(mod_keys.iter().rev().map(|&m| key_input(m, 0, KEYEVENTF_KEYUP)));
+    // Not in one go: a program that takes the key late must not find the modifier already let go.
+    stroke(&(down, up))
 }
 
 /// Brings a verified non-Desk, non-elevated window to the foreground, checking `check` throughout.
@@ -1306,20 +1316,7 @@ pub(crate) fn scroll_at(
         return Err(taken());
     }
     still_there(meant, Some(agreed_hwnd), receiver_at(at)?)?;
-    let input = INPUT {
-        r#type: INPUT_MOUSE,
-        Anonymous: INPUT_0 {
-            mi: MOUSEINPUT {
-                dx: 0,
-                dy: 0,
-                mouseData: delta as u32,
-                dwFlags: if horizontal { MOUSEEVENTF_HWHEEL } else { MOUSEEVENTF_WHEEL },
-                time: 0,
-                dwExtraInfo: crate::computer::LIVE_EVENT_TAG as usize,
-            },
-        },
-    };
-    send_inputs(&[input])
+    send_inputs(&[wheel_input(horizontal, delta)])
 }
 
 unsafe extern "system" fn check_secret_window(hwnd: HWND, data: LPARAM) -> BOOL {
@@ -1350,9 +1347,9 @@ pub(crate) fn any_secret_window_visible() -> bool {
 }
 
 /// RAII cleanup for GDI screen DC, memory DC, and DIBSection bitmap.
-struct DibCanvas {
-    screen_dc: HDC,
-    mem_dc: HDC,
+pub(super) struct DibCanvas {
+    pub(super) screen_dc: HDC,
+    pub(super) mem_dc: HDC,
     bitmap: HBITMAP,
     old: HGDIOBJ,
     bits: *const u8,
@@ -1361,7 +1358,7 @@ struct DibCanvas {
 }
 
 impl DibCanvas {
-    fn new(width: i32, height: i32) -> Result<Self, String> {
+    pub(super) fn new(width: i32, height: i32) -> Result<Self, String> {
         if width <= 0 || height <= 0 || width > 16384 || height > 16384 {
             return Err("Nieprawidłowe wymiary obrazu.".into());
         }
@@ -1408,7 +1405,7 @@ impl DibCanvas {
         })
     }
 
-    fn rgba(&self) -> Result<image::RgbaImage, String> {
+    pub(super) fn rgba(&self) -> Result<image::RgbaImage, String> {
         let _ = unsafe { GdiFlush() };
         let len = (self.width as usize)
             .checked_mul(self.height as usize)

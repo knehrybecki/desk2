@@ -26,6 +26,8 @@ mod input;
 mod input_target;
 #[cfg(target_os = "linux")]
 pub(crate) mod linux;
+#[cfg(target_os = "linux")]
+mod linux_hand;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) mod linux_logic;
 #[cfg(target_os = "macos")]
@@ -35,14 +37,16 @@ mod picture;
 pub(crate) mod platform;
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 pub(crate) mod programs;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 mod remote_hand;
 pub(crate) mod quick;
-#[cfg(any(target_os = "macos", test))]
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 mod unlock;
 #[cfg(target_os = "windows")]
 pub(crate) mod win;
+#[cfg(target_os = "windows")]
+pub(crate) mod win_hand;
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub(crate) mod win_logic;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -241,9 +245,31 @@ where
     .map_err(|e| e.to_string())?
 }
 
+/// What a phone can do with the screen of this computer. It shows only that.
+#[derive(Debug, PartialEq)]
+pub(crate) struct PhoneAbilities {
+    pub sees: bool,
+    pub controls: bool,
+    /// The lock screen takes a password from the phone. Windows lets only the system itself type there.
+    pub unlocks: bool,
+    pub wayland: bool,
+}
+
+pub(crate) fn phone_abilities(permissions: &Permissions) -> PhoneAbilities {
+    let wayland = permissions.session.is_some_and(|session| session.starts_with("wayland"));
+    // The hand of a person needs no reading of windows: on Linux only XTest, which `click` tells.
+    let controls = permissions.capabilities.as_ref().map_or(permissions.accessibility, |can| can.click);
+    let unlocks = match permissions.platform {
+        Some("macos") => true,
+        Some("linux") => !wayland && controls,
+        _ => false,
+    };
+    PhoneAbilities { sees: permissions.screen_recording, controls, unlocks, wayland }
+}
+
 /// The picture for a paired phone. `after`: the picture it shows; then only the pointer is told.
 pub(crate) fn phone_look(app: &AppHandle, width: u32, after: Option<&str>) -> Result<serde_json::Value, String> {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     {
         use base64::Engine;
         use sha2::Digest;
@@ -262,11 +288,11 @@ pub(crate) fn phone_look(app: &AppHandle, width: u32, after: Option<&str>) -> Re
             "jpeg": (!same).then(|| base64::engine::general_purpose::STANDARD.encode(&shot.jpeg)),
             "width": shot.size.0,
             "height": shot.size.1,
-            "screen": { "w": shot.area.w, "h": shot.area.h },
-            "pointer": { "x": shot.pointer.0 - shot.area.x, "y": shot.pointer.1 - shot.area.y },
+            "screen": { "w": shot.screen.0, "h": shot.screen.1 },
+            "pointer": { "x": shot.pointer.0, "y": shot.pointer.1 },
         }))
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
         let _ = (app, width, after);
         Err(UNSUPPORTED.into())
@@ -274,12 +300,12 @@ pub(crate) fn phone_look(app: &AppHandle, width: u32, after: Option<&str>) -> Re
 }
 
 pub(crate) fn phone_input(app: &AppHandle, events: &[crate::phone::Input]) -> Result<(), String> {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     {
         let epoch = begin_unlocked(app)?;
-        remote_hand::act(events, &|| app.state::<crate::lock::Lock>().still_unlocked(epoch)).map(|_| ())
+        remote_hand::act(events, &|| app.state::<crate::lock::Lock>().still_unlocked(epoch))
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
         let _ = (app, events);
         Err(UNSUPPORTED.into())
@@ -288,21 +314,25 @@ pub(crate) fn phone_input(app: &AppHandle, events: &[crate::phone::Input]) -> Re
 
 /// The computer shows its own lock screen. Not the lock of Desk.
 pub(crate) fn computer_locked() -> bool {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     return unlock::locked();
-    #[cfg(target_os = "linux")]
-    return linux::is_screen_locked();
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(target_os = "windows")]
+    return win_hand::locked();
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     false
 }
 
 pub(crate) fn phone_unlock(password: &str) -> Result<(), String> {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     return unlock::type_password(password);
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         let _ = password;
-        Err(UNSUPPORTED.into())
+        Err(tr!(
+            "Windows nie pozwala odblokować komputera z telefonu: na ekranie blokady może pisać tylko sam system. Odblokuj go przy komputerze.",
+            "Windows does not let a phone unlock the computer: only the system itself may type on the lock screen. Unlock it at the computer."
+        )
+        .into())
     }
 }
 
@@ -806,6 +836,33 @@ mod tests {
         assert_eq!(ocr, serde_json::json!({ "text": "t", "engine": "vision", "confidence": 0.5 }));
         let button: Button = serde_json::from_str("\"right\"").unwrap();
         assert!(matches!(button, Button::Right));
+    }
+
+    /// The phone offers only what really works: not control on Wayland, not unlocking on Windows.
+    #[test]
+    fn a_phone_is_told_what_each_system_can_do() {
+        use super::linux_logic::{LinuxSession, permissions_for_linux};
+        let abilities = |permissions| {
+            let a = phone_abilities(&permissions);
+            (a.sees, a.controls, a.unlocks, a.wayland)
+        };
+        // X11 without accessibility: the hand works all the same.
+        assert_eq!(abilities(permissions_for_linux(LinuxSession::X11, false, true, true)), (true, true, true, false));
+        assert_eq!(abilities(permissions_for_linux(LinuxSession::X11, true, false, true)), (true, false, false, false));
+        assert_eq!(abilities(permissions_for_linux(LinuxSession::WaylandKde, true, true, true)), (false, false, false, true));
+        let windows = Permissions {
+            supported: true,
+            accessibility: true,
+            screen_recording: true,
+            input_monitoring: true,
+            reason: None,
+            platform: Some("windows"),
+            session: Some("win32"),
+            capabilities: Some(Capabilities { read: true, click: true, stop: true }),
+        };
+        assert_eq!(abilities(windows.clone()), (true, true, false, false));
+        let mac = Permissions { platform: Some("macos"), accessibility: false, session: None, capabilities: None, ..windows };
+        assert_eq!(abilities(mac), (true, false, true, false));
     }
 
     #[test]
