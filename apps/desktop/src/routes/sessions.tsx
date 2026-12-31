@@ -48,6 +48,7 @@ import { sessionTileViews } from "@/lib/chatUi";
 import { readNewSessionView, storeNewSessionView, type NewSessionView } from "@/lib/newSessionView";
 import { NewSessionMenu } from "@/components/NewSessionMenu";
 import { InstallAgentDialog, type PendingAgentInstall } from "@/components/InstallAgentDialog";
+import { isMissingAgent } from "@/lib/agentCatalog";
 import { agentName } from "@/lib/projectView";
 import { useChatThread, useQuietChats } from "@/state/chats";
 import { useNotices } from "@/state/notices";
@@ -452,11 +453,10 @@ export function SessionsView() {
           qc.setQueryData(["agents"], refreshed);
         }
       }
-      const info = latestAgents.find((a) => a.id === startAgent);
-      if (info && !info.installed) {
+      if (isMissingAgent(latestAgents, startAgent)) {
         const command = tauri
           ? await api.agentCliCommand(startAgent)
-          : (info.installHint || "");
+          : (latestAgents.find((a) => a.id === startAgent)?.installHint || "");
         if (!command) throw new Error(tr("Nie znaleziono programu tego agenta na komputerze."));
         setPendingInstall({ path, agent: startAgent, agentName: agentName(startAgent), command, mode: "chat" });
         return;

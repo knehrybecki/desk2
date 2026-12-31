@@ -127,7 +127,8 @@ describe("M-2, W-14, W-04: agent install confirmation and full-path login", () =
     vi.spyOn(api, "accountsUsage").mockResolvedValue([
       { accountId: "claude-default", agent: "claude", windows: [], problem: "signedOut", loginCommand: "claude auth login" },
     ]);
-    vi.spyOn(api, "listAgents").mockResolvedValue(mocks.agents);
+    // The core lists only what is installed.
+    vi.spyOn(api, "listAgents").mockResolvedValue([installedAgent("shell", "shell")]);
     vi.spyOn(api, "bootstrap").mockResolvedValue({ home: "/Users/tester" } as never);
     const cliCmd = vi.spyOn(api, "agentCliCommand").mockImplementation(async (_agent, opts) =>
       opts?.runLogin
