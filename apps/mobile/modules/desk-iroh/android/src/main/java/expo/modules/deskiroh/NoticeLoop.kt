@@ -189,7 +189,8 @@ internal class NoticeLoop(val settings: LinkSettings, private val host: Host, pr
             host.state(this, LinkState.AWAY)
             told = null
             if (pointer != 0L) desk.sleep(pointer)
-            rest(retryDelay(Int.MAX_VALUE), true)
+            // The phone is offline, which says nothing about the computer: not the pause of one that is off for a day.
+            rest(retryDelay(DAY_AWAY - 1), true)
             continue
           }
           // The app has connected anew: two clients with one key would push each other off the relay.
