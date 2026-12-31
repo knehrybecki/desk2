@@ -1,0 +1,55 @@
+.dc-talk .say { overflow-wrap:anywhere; white-space:pre-wrap; font-size:var(--text-section); line-height:22px; color:var(--fg) }
+/* User message, "Poświata": calm lifted bubble with Zorza's light resting in the bottom-right corner. */
+.dc-talk .bubble.say {
+  position:relative;
+  isolation:isolate;
+  max-width:min(80%,36rem);
+  padding:var(--space-3) var(--space-4);
+  border:1px solid var(--hairline-strong);
+  border-radius:16px 16px 4px 16px;
+  background:linear-gradient(180deg,color-mix(in oklab,var(--fg) 6%,var(--elevated)),var(--elevated));
+  box-shadow:inset 0 1px 0 var(--m-edge,color-mix(in oklab,white 8%,transparent)),0 14px 32px -22px color-mix(in oklab,black var(--m-shade,60%),transparent);
+}
+.dc-talk .bubble.say::before {
+  content:"";
+  position:absolute;
+  inset:0;
+  border-radius:inherit;
+  pointer-events:none;
+  z-index:-1;
+  background:
+    radial-gradient(70% 90% at 100% 118%,color-mix(in oklab,var(--m-c1) 62%,transparent),transparent),
+    radial-gradient(60% 80% at 62% 130%,color-mix(in oklab,var(--m-c2) 48%,transparent),transparent),
+    radial-gradient(40% 60% at 104% 60%,color-mix(in oklab,var(--m-c3) 30%,transparent),transparent);
+  opacity:var(--m-lit-op,.62);
+}
+.dc-talk .bubble.say blockquote {
+  position:relative;
+  margin:0 0 8px;
+  padding:6px 12px 6px 16px;
+  font-size:13px;
+  line-height:20px;
+  color:color-mix(in oklab,var(--fg) 45%,var(--fg-muted));
+}
+.dc-talk .bubble.say blockquote:last-child { margin-bottom:0 }
+.dc-talk .bubble.say blockquote::before {
+  content:"";
+  position:absolute;
+  left:0;
+  top:6px;
+  bottom:6px;
+  width:3px;
+  border-radius:9999px;
+  background:linear-gradient(180deg,var(--m-c1),var(--m-c2));
+}
+.dc-talk .msg-mid { display:inline-flex; align-items:center; gap:4px; height:22px; padding:0 8px; border-radius:9999px; font-size:11px; line-height:16px; color:var(--fg); background:color-mix(in oklab,var(--m-ag) 16%,transparent) }
+.dc-talk .msg-mid svg { flex:none; color:var(--m-ag) }
+.dc-talk .msg-stop { display:inline-flex; align-items:center; gap:8px; width:fit-content; height:28px; margin:0; padding:0 12px 0 8px; border-radius:9999px; background:color-mix(in oklab,var(--fg) 7%,transparent); font-size:13px; line-height:20px; color:var(--fg-muted) }
+.dc-talk .msg-stop svg { flex:none }
+.dc-talk .msg-copy { display:grid }
+.dc-talk .msg-copy > svg { grid-area:1 / 1; transition:opacity var(--m-fast) ease, scale var(--m-base) var(--m-ease-out) }
+.dc-talk .msg-copy[data-done] > svg:first-child, .dc-talk .msg-copy:not([data-done]) > svg:last-child { opacity:0; scale:.6 }
+.dc-talk .msg-copy > svg:last-child { color:var(--emerald) }
+.dc-talk .msg-time { font-size:11px; color:var(--fg-subtle); padding:0 4px; font-variant-numeric:tabular-nums }
+.dc-talk .msg-model-tag { display:inline-flex; align-items:center; gap:var(--space-1); font-size:var(--text-micro); color:var(--fg-subtle) }
+.dc-talk .msg-model-tag .av { --av:12px }

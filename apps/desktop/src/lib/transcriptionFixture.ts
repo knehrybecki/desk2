@@ -76,8 +76,8 @@ let status: TranscriptionLiveStatus = {
   lastRecordId: "tr-demo-1",
   systemAudio: {
     supported: true,
-    backend: "ScreenCaptureKit (podgląd WWW)",
-    note: "Podgląd w przeglądarce: dźwięk systemu jest symulowany.",
+    backend: "WWW",
+    note: "Przeglądarka symuluje dźwięk systemu.",
   },
 };
 

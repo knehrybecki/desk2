@@ -1,0 +1,17 @@
+.cx-chev { flex:none; color:var(--fg-subtle); transition:transform var(--m-fast, 140ms) var(--m-ease-std, cubic-bezier(0.2, 0, 0, 1)) }
+[aria-expanded="true"] > .cx-chev { transform:rotate(90deg) }
+/* A card opens downwards and closes upwards. */
+:is(.cx-head, .kw-head) > .cx-chev { transform:rotate(90deg) }
+:is(.cx-head, .kw-head)[aria-expanded="true"] > .cx-chev, .cx-head.cx-linked[data-open] > .cx-chev { transform:rotate(-90deg) }
+/* A row that opens and names a session: the button lies under its content, so that the name can be clicked by itself. */
+.cx-linked { position:relative }
+.cx-over { position:absolute; inset:0; border-radius:inherit; cursor:pointer }
+.cx-linked > .cx-over:focus-visible { outline-offset:-2px }
+.cx-linked[data-open] > .cx-chev { transform:rotate(90deg) }
+/* Smooth disclosure fold, live step entrance, single active shimmer, spinner->check, rolling digits */
+.cx-fold { display:grid; grid-template-rows:0fr; opacity:0; transition:grid-template-rows var(--m-enter, 240ms) var(--m-ease-std, cubic-bezier(0.2, 0, 0, 1)), opacity var(--m-fast, 140ms) ease }
+.cx-fold[data-open="true"] { grid-template-rows:1fr; opacity:1 }
+.cx-fold[data-instant="true"] { transition:none }
+.cx-fold[aria-hidden="true"] { user-select:none; -webkit-user-select:none }
+.cx-fold-in { overflow:hidden; min-height:0 }
+@media (prefers-reduced-motion: reduce) { .cx-chev, .cx-fold { transition:none } }

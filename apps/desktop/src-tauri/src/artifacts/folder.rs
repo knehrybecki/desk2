@@ -6,6 +6,7 @@ use super::store::{Draft, Store, check_size, read_plain};
 use super::tools::state_line;
 use super::{Artifact, Author, Format, Kind, Via};
 use crate::accounts::write_atomic;
+use crate::tiles::checkout;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -103,6 +104,11 @@ fn files(dir: &Path) -> Vec<(String, Option<Kind>, Format)> {
     out
 }
 
+/// The name of the file without its ending; Desk names its own copies after the artifact.
+fn stem(rel: &str) -> &str {
+    Path::new(rel).file_stem().and_then(|s| s.to_str()).unwrap_or_default()
+}
+
 /// The name the content gives itself, or the name of the file.
 fn name_of(rel: &str, format: Format, bytes: &[u8]) -> String {
     let text = String::from_utf8_lossy(&bytes[..bytes.len().min(64 * 1024)]);
@@ -116,8 +122,7 @@ fn name_of(rel: &str, format: Format, bytes: &[u8]) -> String {
     };
     let title = title.map(|t| t.replace("&amp;", "&")).filter(|t| !t.trim().is_empty());
     title.unwrap_or_else(|| {
-        let stem = Path::new(rel).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        stem.replace(['-', '_'], " ")
+        stem(rel).replace(['-', '_'], " ")
     })
 }
 
@@ -139,11 +144,12 @@ impl Folders {
         out
     }
 
-    /// The folders that Desk looks into also when no session is open there.
+    /// The folders that Desk looks into also when no session is open there. A folder that is gone is forgotten,
+    /// but not one whose disk is only unplugged: once back, all of Desk's own copies in it would look like new files.
     pub fn roots(&self) -> Vec<PathBuf> {
         self.with(|seen| {
-            seen.retain(|root, _| root.join(FOLDER).is_dir());
-            seen.keys().cloned().collect()
+            seen.retain(|root, _| checkout::missing(&root.join(FOLDER)) != Ok(true));
+            seen.keys().filter(|root| root.join(FOLDER).is_dir()).cloned().collect()
         })
     }
 
@@ -170,10 +176,15 @@ impl Folders {
         let Some(dir) = plain(root).ok().filter(|d| d.is_dir()) else { return vec![] };
         self.with(|all| {
             let seen = all.entry(root.into()).or_default();
+            for s in seen.values_mut() {
+                if let Some((id, version)) = store.copy_of(&s.id) {
+                    (s.id, s.version) = (id, version);
+                }
+            }
             let saved = take_in(store, &dir, project, author.unwrap_or_default(), now_ms, seen);
             let artifacts: Vec<Artifact> = store.list().into_iter().filter(|a| a.project == project).collect();
             give_out(store, &dir, &artifacts, seen);
-            let text = readme(&artifacts, seen);
+            let text = readme(store, &artifacts, seen);
             let file = dir.join(README);
             if file.symlink_metadata().is_ok_and(|m| !m.is_file()) || std::fs::read_to_string(&file).is_ok_and(|old| old == text) {
                 return saved;
@@ -204,6 +215,14 @@ fn take_in(store: &Store, dir: &Path, project: &str, author: Author, now_ms: i64
             let draft = Draft { bytes, format, note: String::new(), author: Author { via: Via::File, ..author.clone() }, token: None };
             let (artifact, new) = if store.get(&old.id).is_ok_and(|a| a.project == project) {
                 store.update(&old.id, None, None, draft)?
+            // Desk may see a file for the first time that is not new: its own copy, or one from a copied folder.
+            } else if let Some((id, version)) = store.with_content(project, kind, &draft, stem(&rel)) {
+                return Ok((id, version, sha));
+            } else if let Ok(a) = store.get(stem(&rel))
+                && a.project == project
+                && a.format == format
+            {
+                store.update(&a.id, None, None, draft)?
             } else {
                 let guess = if format == Format::Markdown { Kind::Document } else { Kind::Mockup };
                 (store.create(project, &name, kind.unwrap_or(guess), draft)?, true)
@@ -237,22 +256,27 @@ fn give_out(store: &Store, dir: &Path, artifacts: &[Artifact], seen: &mut Folder
         Ok(Seen { id: artifact.id.clone(), version: artifact.latest().n, sha: crate::serve::sha256_hex(&bytes), len, changed_ms, error: None })
     };
     for (i, artifact) in artifacts.iter().enumerate() {
-        let there = seen.iter().find(|(_, s)| s.id == artifact.id).map(|(rel, s)| (rel.clone(), s.clone()));
-        let rel = match there {
+        let there: Vec<(String, Seen)> = seen.iter().filter(|(_, s)| s.id == artifact.id).map(|(rel, s)| (rel.clone(), s.clone())).collect();
+        let stale = match there.is_empty() {
+            true if i < COPIED => vec![format!("{}/{}.{}", kind_folder(artifact.kind), artifact.id, artifact.format.extension())],
+            true => continue,
             // A file somebody has deleted stays deleted, and one changed since then goes first.
-            Some((rel, s)) if s.version < artifact.latest().n && s.error.is_none() && stamp(&dir.join(&rel)) == Some((s.len, s.changed_ms)) => rel,
-            Some(_) => continue,
-            None if i < COPIED => format!("{}/{}.{}", kind_folder(artifact.kind), artifact.id, artifact.format.extension()),
-            None => continue,
+            false => there
+                .into_iter()
+                .filter(|(rel, s)| s.version < artifact.latest().n && s.error.is_none() && stamp(&dir.join(rel)) == Some((s.len, s.changed_ms)))
+                .map(|(rel, _)| rel)
+                .collect(),
         };
-        match write(&rel, artifact) {
-            Ok(now) => drop(seen.insert(rel, now)),
-            Err(e) => eprintln!("artifacts: {rel} was not copied: {e}"),
+        for rel in stale {
+            match write(&rel, artifact) {
+                Ok(now) => drop(seen.insert(rel, now)),
+                Err(e) => eprintln!("artifacts: {rel} was not copied: {e}"),
+            }
         }
     }
 }
 
-fn readme(artifacts: &[Artifact], seen: &Folder) -> String {
+fn readme(store: &Store, artifacts: &[Artifact], seen: &Folder) -> String {
     let mut out = String::from(tr!(
         "# Artefakty Deska\n\n\
          Ten plik pisze Desk. Zmiany w nim przepadają.\n\n\
@@ -276,6 +300,10 @@ fn readme(artifacts: &[Artifact], seen: &Folder) -> String {
     let mut listed = String::new();
     for (rel, s) in seen {
         let Some(a) = artifacts.iter().find(|a| a.id == s.id) else { continue };
+        // The file of a copy says nothing more than the file of the artifact it repeats.
+        if store.copy_of(stem(rel)).is_some() {
+            continue;
+        }
         listed.push_str(&format!("- `{rel}`: {}, {} {}", a.name, tr!("wersja", "version"), a.latest().n));
         if a.kind == Kind::Mockup {
             listed.push_str(&format!(" – {}", state_line(a.latest()).replace('\n', "\n  ")));
@@ -402,6 +430,53 @@ mod tests {
         std::fs::remove_file(d.root.join(FOLDER).join(&rel)).unwrap();
         d.look();
         assert!(!d.root.join(FOLDER).join(&rel).exists() && d.store.get(&a.id).is_ok());
+    }
+
+    /// The disk of a worktree was away and came back: 157 accepted and cancelled mockups waited for a review again.
+    #[test]
+    fn a_copy_desk_forgot_is_no_new_mockup() {
+        let d = Desk::new();
+        let a = d.store.create("/p", "Ekran", Kind::Mockup, html("<p>1</p>")).unwrap();
+        d.store.decide(&a.id, 1, Some(Verdict::Accepted), "").unwrap();
+        d.folders.prepare(&d.store, &d.root, "/p").unwrap();
+        d.put("makiety/moja.html", "<p>własna nazwa</p>");
+        let own = d.look()[0].id.clone();
+        d.store.decide(&own, 1, Some(Verdict::Cancelled), "").unwrap();
+
+        let forgotten = || Folders::new(d.tmp.path().join("nothing.json"));
+        assert!(forgotten().sync(&d.store, &d.root, "/p", None, LATER).is_empty());
+        assert_eq!((d.store.list().len(), d.store.get(&a.id).unwrap().state(), d.store.get(&own).unwrap().state()), (2, Some("accepted"), Some("cancelled")));
+
+        // An old copy gets the newest version, and one changed in the meantime is the next version, not another mockup.
+        std::fs::remove_file(d.tmp.path().join("nothing.json")).unwrap();
+        d.store.update(&a.id, None, None, html("<p>dwa</p>")).unwrap();
+        let rel = format!("makiety/{}.html", a.id);
+        assert!(forgotten().sync(&d.store, &d.root, "/p", None, LATER).is_empty());
+        assert_eq!(d.text(&rel), "<p>dwa</p>");
+        std::fs::remove_file(d.tmp.path().join("nothing.json")).unwrap();
+        d.put(&rel, "<p>trzy, z pliku</p>");
+        d.put("makiety/nowa.html", "<p>naprawdę nowa</p>");
+        let saved = forgotten().sync(&d.store, &d.root, "/p", None, LATER);
+        let mut what: Vec<_> = saved.iter().map(|s| (s.id == a.id, s.latest().n, s.state())).collect();
+        what.sort();
+        assert_eq!(what, [(false, 1, Some("review")), (true, 3, Some("review"))]);
+        // The same content in another project is a mockup of that project.
+        let other = d.tmp.path().join("q");
+        std::fs::create_dir_all(other.join(FOLDER).join("makiety")).unwrap();
+        std::fs::write(other.join(FOLDER).join("makiety/x.html"), "<p>1</p>").unwrap();
+        assert_eq!(forgotten().sync(&d.store, &other, "/q", None, LATER).len(), 1);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_folder_on_a_disk_that_is_away_is_remembered_and_a_deleted_one_is_not() {
+        let d = Desk::prepared();
+        let away = PathBuf::from("/Volumes/desk-test-no-such-disk/p");
+        d.folders.with(|seen| seen.insert(away.clone(), Folder::from([("makiety/a.html".into(), Seen::default())])));
+        assert_eq!(d.folders.roots(), [d.root.clone()], "nothing to look into there now");
+        assert!(d.folders.with(|seen| seen.contains_key(&away)));
+        std::fs::remove_dir_all(&d.root).unwrap();
+        assert!(d.folders.roots().is_empty() && !d.folders.with(|seen| seen.contains_key(&d.root)));
     }
 
     #[test]

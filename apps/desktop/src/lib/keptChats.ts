@@ -17,18 +17,20 @@ import {
   type ChatHistoryIndexEntry,
   type StoredConversation,
 } from "./chatHistory";
+import { DEFAULT_CHAT } from "./chatCatalog";
 import { chatReducer, emptyChat, ended, type Block, type ChatState, type ChatUsage, type Turn } from "./chatModel";
 import type { ChatStore, SessionOwner, Thread, ThreadMeta } from "./chatStore";
 import { keepRoom } from "./keepRoom";
+import { beganWithScreen, extractLiveSay, isLiveConversation, isVoiceConversation, liveSummaryFromTurns } from "./screenLive";
 import { TalkTabs } from "./talkTabs";
-import { threadModel, tileChatId } from "./tileChat";
+import { threadModel, TILE_CHAT, tileChatId } from "./tileChat";
 
 /** A conversation Desk keeps, on the screen or not. */
 export interface KeptRecord {
   id: string;
   title: string;
   projectName: string;
-  /** Slug of its Sesje tile; null: a conversation of Rozmowy. */
+  /** Slug of its Sesje tile; null: a conversation of Rozmowy, or one held by voice. */
   tile: string | null;
   sessionId: string | null;
   /** Last message, Unix ms. */
@@ -36,15 +38,40 @@ export interface KeptRecord {
   agent: string;
   /** It was in Manager mode. */
   manager?: boolean;
+  /** Short one-line summary of the last visible message (up to 120 chars). */
+  preview?: string;
+  /** Whether the last visible message was written by the owner. */
+  byMe?: boolean;
+  /** Held by voice: on the list in Głos, not in Rozmowy. */
+  voice?: boolean;
+  /** Conversation belongs to "Ekran na żywo", one kind of those held by voice. */
+  screenLive?: boolean;
+  /** First user command spoken/typed in an "Ekran na żywo" conversation. */
+  liveCommand?: string;
+  /** Duration of an "Ekran na żywo" conversation in milliseconds. */
+  liveDurationMs?: number;
+  /** Number of actions executed in an "Ekran na żywo" conversation. */
+  liveActions?: number;
 }
 
 const META_KEYS = [
   "title", "modelIdx", "effort", "perm", "cwd", "projectPath", "projectName", "createdAt", "acpModel", "selectedModel",
-  "autoModel", "managerMode", "availableAgents", "fastMode", "ultracode", "account", "disabledMcp", "tile", "tileAgent", "routeReason",
+  "autoModel", "managerMode", "availableAgents", "fastMode", "ultracode", "account", "disabledMcp", "tile", "tileAgent", "routeReason", "screen", "voice",
 ] as const satisfies readonly (keyof ThreadMeta)[];
 
+interface IndexSummaryMeta {
+  _preview?: string;
+  _byMe?: boolean;
+  _liveCommand?: string;
+  _liveDurationMs?: number;
+  _liveActions?: number;
+  _liveBackfilled?: boolean;
+  /** Its first message was looked at: it is no held-Fn question from before the mark `voice`. */
+  _voiceChecked?: boolean;
+}
+
 interface Stored {
-  meta: Pick<ThreadMeta, (typeof META_KEYS)[number]>;
+  meta: Pick<ThreadMeta, (typeof META_KEYS)[number]> & IndexSummaryMeta;
   sessionId: string | null;
   usage: ChatUsage | null;
   turns: Turn[];
@@ -64,8 +91,11 @@ const MAX_OUTPUT = 4_000;
 /** Characters of changed lines in one conversation. */
 const MAX_CHANGES = 100_000;
 
-/** Rozmowy holds every chat that is neither a Sesje tile nor a bot's own chat or its part in the team channel. */
-export const isLoose = (t: Thread) => !t.meta.tile && !/^bot(-team)?:/.test(t.meta.id);
+/**
+ * A chat that is neither a Sesje tile nor a bot's own chat or its part in the team channel. Those held by voice are kept
+ * the same way; `looseRows` and `voiceRows` part the two lists.
+ */
+export const isLoose = (t: Thread) => !t.meta.tile && !t.meta.id.startsWith(TILE_CHAT) && !/^bot(-team)?:/.test(t.meta.id);
 /** A tile's own chat, not a view of its terminal. */
 const isTileChat = ({ meta }: Thread) => !!meta.tile && !meta.mirror && meta.id === tileChatId(meta.tile);
 
@@ -119,9 +149,23 @@ export function takeLoose(): string | null {
   return id;
 }
 
-/** "/clear" of a conversation of Rozmowy: it stays on the list and an empty one with its settings takes the screen. */
+let wantedVoice: string | null = null;
+/** Głos shows this conversation on its list: now, or as soon as the person is there. */
+export function showVoice(id: string) {
+  wantedVoice = id;
+  window.dispatchEvent(new Event(SHOW_VOICE));
+}
+export const SHOW_VOICE = "desk2:show-voice";
+export const wantsVoice = () => wantedVoice !== null;
+export function takeVoice(): string | null {
+  const id = wantedVoice;
+  wantedVoice = null;
+  return id;
+}
+
+/** "/clear" of a conversation of Rozmowy or Głos: it stays on the list and an empty one with its settings takes the screen. */
 export function startAfresh(store: Pick<ChatStore, "create" | "close">, { meta }: Thread) {
-  showLoose(store.create({ ...meta, id: undefined, title: "" }));
+  (isVoiceConversation(meta) ? showVoice : showLoose)(store.create({ ...meta, id: undefined, title: "" }));
   void store.close(meta.id);
 }
 
@@ -216,9 +260,41 @@ export function moveTileChat(from: string, to: string, account: string, opts?: M
   movers.forEach((move) => move(from, to, account, opts));
 }
 
+type Known = Partial<Pick<ChatHistoryIndexEntry, "cwd" | "firstTurnAt" | "at">>;
+
+/**
+ * The settings of a kept conversation, with something in place of each one that a damaged record lost. The id of a
+ * tile's chat says which tile it is of, so that it never passes for a conversation of Rozmowy.
+ */
+function wholeMeta(id: string, saved: Partial<Stored["meta"]> | null | undefined, known: Known = {}): Stored["meta"] {
+  const meta = saved ?? {};
+  const tile = meta.tile || (id.startsWith(TILE_CHAT) ? id.slice(TILE_CHAT.length) : null);
+  const cwd = meta.cwd || known.cwd || meta.projectPath || "";
+  return {
+    ...meta,
+    tile,
+    cwd,
+    title: meta.title ?? "",
+    projectPath: meta.projectPath === undefined ? (tile && cwd) || null : meta.projectPath,
+    projectName: meta.projectName ?? (tile ? cwd.split(/[\\/]/).filter(Boolean).pop() ?? "" : ""),
+    modelIdx: meta.modelIdx ?? DEFAULT_CHAT.modelIdx,
+    effort: meta.effort ?? DEFAULT_CHAT.effort,
+    perm: meta.perm || DEFAULT_CHAT.perm,
+    createdAt: meta.createdAt ?? known.firstTurnAt ?? known.at ?? 0,
+  };
+}
+
+/** An entry as the index may hold it. `prev`: what is known already and must not give way to a record without settings. */
+function wholeEntry(entry: ChatHistoryIndexEntry, prev?: ChatHistoryIndexEntry): ChatHistoryIndexEntry {
+  const saved = entry.meta as Partial<Stored["meta"]> | null;
+  const lost = !saved || saved.cwd === undefined || saved.createdAt === undefined || saved.modelIdx === undefined;
+  const meta = wholeMeta(entry.id, lost ? { ...prev?.meta, ...saved } : saved, entry);
+  return { ...entry, kind: meta.tile && entry.kind === "loose" ? "tile" : entry.kind, meta: meta as unknown as Record<string, unknown> };
+}
+
 function indexEntryToStored(entry: ChatHistoryIndexEntry): Stored {
   return {
-    meta: entry.meta as unknown as Stored["meta"],
+    meta: wholeMeta(entry.id, entry.meta, entry),
     sessionId: entry.sessionId,
     usage: entry.usage,
     turns: [],
@@ -228,18 +304,78 @@ function indexEntryToStored(entry: ChatHistoryIndexEntry): Stored {
   };
 }
 
+const MAX_PREVIEW = 120;
+const LIVE_CMD_LINE = /^Użytkownik:\s*(.+)$/m;
+
+/** Collapses whitespace and strips paired Markdown formatting without mangling filenames or math expressions. */
+function cleanPreview(text: string): string {
+  const flat = text
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/`([^`\n]+)`/g, "$1")
+    .replace(/\*\*([^\s*](?:[^*]*?[^\s*])?)\*\*/g, "$1")
+    .replace(/(?<![\p{L}\p{N}_])__([^\s_](?:[^_]*?[^\s_])?)__(?![\p{L}\p{N}._])/gu, "$1")
+    .replace(/~~([^\s~](?:[^~]*?[^\s~])?)~~/g, "$1")
+    .replace(/(?<![\p{L}\p{N}])\*([^\s*](?:[^*]*?[^\s*])?)\*(?![\p{L}\p{N}])/gu, "$1")
+    .replace(/(?<![\p{L}\p{N}_])_([^\s_](?:[^_]*?[^\s_])?)_(?![\p{L}\p{N}._])/gu, "$1")
+    .replace(/(^|\n)\s*(?:#{1,6}|>+|-|\*)\s+/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+  return flat.length > MAX_PREVIEW ? `${flat.slice(0, MAX_PREVIEW - 1)}…` : flat;
+}
+
+/** Extracts the last visible message preview and whether the owner wrote it. Ignores running agent turns so streaming does not churn the list. */
+export function conversationPreview(turns: readonly Turn[], screenLive = false): { preview: string; byMe: boolean } {
+  for (let i = turns.length - 1; i >= 0; i--) {
+    const t = turns[i];
+    if (t.role === "agent") {
+      if (t.running) continue;
+      if (screenLive) {
+        const say = extractLiveSay(t);
+        if (say) return { preview: cleanPreview(say), byMe: false };
+      }
+      const block = t.blocks.findLast((b) => b.kind === "text" && b.text.trim());
+      if (block?.kind === "text") {
+        const preview = cleanPreview(block.text);
+        if (preview) return { preview, byMe: false };
+      }
+    } else if (t.role === "user") {
+      if (!t.text.trim() || t.text.startsWith("[Desk:")) continue;
+      if (screenLive) {
+        const match = LIVE_CMD_LINE.exec(t.text);
+        if (match?.[1]) {
+          const preview = cleanPreview(match[1]);
+          if (preview) return { preview, byMe: true };
+        }
+        continue;
+      }
+      const preview = cleanPreview(t.text);
+      if (preview) return { preview, byMe: true };
+    }
+  }
+  return { preview: "", byMe: false };
+}
+
 function entryToRecord(entry: ChatHistoryIndexEntry): KeptRecord {
-  const meta = entry.meta as unknown as Stored["meta"];
+  const meta = wholeMeta(entry.id, entry.meta, entry);
   const agent = meta.autoModel ? "auto" : meta.selectedModel?.program === "agy" ? "agy" : threadModel(meta).agent;
+  const screenLive = isLiveConversation(meta.title, meta.screen);
   return {
     id: entry.id,
-    title: meta.title ?? "",
-    projectName: meta.projectName ?? "",
-    tile: meta.tile ?? null,
+    title: meta.title,
+    projectName: meta.projectName,
+    tile: meta.tile,
     sessionId: entry.sessionId,
     at: entry.at || meta.createdAt || entry.updatedAt,
     agent,
     ...(meta.managerMode && { manager: true }),
+    ...(meta._preview ? { preview: meta._preview, byMe: !!meta._byMe } : {}),
+    ...(isVoiceConversation(meta) ? { voice: true } : {}),
+    ...(screenLive ? {
+      screenLive: true,
+      ...(meta._liveCommand ? { liveCommand: meta._liveCommand } : {}),
+      ...(typeof meta._liveDurationMs === "number" ? { liveDurationMs: meta._liveDurationMs } : {}),
+      ...(typeof meta._liveActions === "number" ? { liveActions: meta._liveActions } : {}),
+    } : {}),
   };
 }
 
@@ -301,6 +437,10 @@ export class KeptChats {
   private arriving = new Map<string, Promise<void>>();
   /** Pending undo snapshots for deleted conversations. */
   private undoFiles = new Map<string, string>();
+  /** One-shot lazy backfill timer for older "Ekran na żywo" entries lacking command/duration/actions in the index. */
+  private liveBackfillTimer: ReturnType<typeof setTimeout> | null = null;
+  private liveBackfillJob: Promise<number> | null = null;
+  private connected = false;
   /** The cards of Rozmowy: not the same as the conversations in memory. */
   readonly tabs: TalkTabs;
 
@@ -318,14 +458,16 @@ export class KeptChats {
    * the store. Returns the way to stop.
    */
   connect(): () => void {
+    this.connected = true;
     if (!this.restored) {
       this.restored = true;
       this.load();
       for (const id of this.openIds()) this.open(id);
-      // The one looked at last may no longer be among them.
+      // The one looked at last may no longer be among them, or it was held by voice and has no card here any more.
       const { active } = this.tabs.get();
-      if (active && !this.open(active)) this.tabs.close(active);
+      if (active && (active.startsWith(TILE_CHAT) || this.records.get(active)?.voice || !this.open(active))) this.tabs.close(active);
       if (this.history) void this.syncFromDisk();
+      this.scheduleLiveBackfill();
     }
     this.onStore();
     movers.add(this.move);
@@ -336,6 +478,11 @@ export class KeptChats {
     const off = this.store.subscribe(this.onStore);
     const offTabs = this.tabs.connect(this.latest);
     return () => {
+      this.connected = false;
+      if (this.liveBackfillTimer !== null) {
+        clearTimeout(this.liveBackfillTimer);
+        this.liveBackfillTimer = null;
+      }
       movers.delete(this.move);
       tileInspectors.delete(this.inspectTile);
       tileReleasers.delete(this.releaseTile);
@@ -347,12 +494,105 @@ export class KeptChats {
     };
   }
 
+  private scheduleLiveBackfill() {
+    if (!this.history || !this.connected || this.liveBackfillTimer !== null || this.liveBackfillJob) return;
+    if (!this.needsLiveBackfill().length) return;
+    this.liveBackfillTimer = setTimeout(() => {
+      this.liveBackfillTimer = null;
+      if (!this.connected) return;
+      void this.backfillLiveMetadata();
+    }, 100);
+  }
+
+  private needsLiveBackfill(): string[] {
+    const out: string[] = [];
+    for (const [id, entry] of this.index) {
+      if (entry.kind !== "loose") continue;
+      const meta = entry.meta as unknown as Stored["meta"];
+      if (lacksLiveWork(meta) || maybeVoice(meta)) out.push(id);
+    }
+    return out;
+  }
+
+  /**
+   * Lazily backfills first command, duration and action count for legacy "Ekran na żywo" conversations without blocking
+   * startup, and finds the held-Fn questions from before they had a mark.
+   */
+  async backfillLiveMetadata(): Promise<number> {
+    if (!this.history) return 0;
+    if (this.liveBackfillJob) return this.liveBackfillJob;
+    const targets = this.needsLiveBackfill();
+    if (!targets.length) return 0;
+    let job: Promise<number>;
+    job = (async () => {
+      let updated = 0;
+      for (const id of targets) {
+        if (!this.connected) break;
+        const entry = this.index.get(id);
+        if (!entry || entry.kind !== "loose") continue;
+        const meta = entry.meta as unknown as Stored["meta"];
+        const unmarked = maybeVoice(meta);
+        if (!unmarked && !lacksLiveWork(meta)) continue;
+        const page = await this.history!.read(id, { limit: INITIAL_DISK_WINDOW }).catch(() => null);
+        if (!this.connected || !this.index.has(id) || !page || page.corruptPath) continue;
+        let turns = page.turns;
+        if (page.startOffset > 0) {
+          const head = await this.history!.read(id, { limit: 10, before: Math.min(10, page.startOffset) }).catch(() => null);
+          if (head && !head.corruptPath && head.turns.length) turns = [...head.turns, ...page.turns];
+        }
+        if (unmarked) {
+          const latest = this.index.get(id);
+          if (!latest || !this.connected) continue;
+          const voice = beganWithScreen(turns);
+          const nextEntry: ChatHistoryIndexEntry = { ...latest, meta: { ...latest.meta, ...(voice ? { voice: true } : { _voiceChecked: true }) } };
+          this.index.set(id, nextEntry);
+          this.records.set(id, entryToRecord(nextEntry));
+          updated++;
+          void this.history!.patchMeta(id, { meta: nextEntry.meta }).catch(() => {});
+          if (voice) {
+            this.store.markVoice(id);
+            this.tabs.close(id);
+          }
+          continue;
+        }
+        const live = turns.length ? liveSummaryFromTurns(turns, Number(meta.createdAt) || entry.at) : null;
+        const pv = !meta._preview && page.turns.length ? conversationPreview(page.turns, true) : null;
+        const latest = this.index.get(id);
+        if (!latest || !this.connected) continue;
+        const nextMeta: Record<string, unknown> = {
+          ...latest.meta,
+          screen: true,
+          _liveBackfilled: true,
+          ...(live?.command ? { _liveCommand: live.command } : {}),
+          ...(live ? { _liveDurationMs: live.durationMs, _liveActions: live.actions } : {}),
+          ...(pv?.preview ? { _preview: pv.preview, _byMe: pv.byMe } : {}),
+        };
+        const nextEntry: ChatHistoryIndexEntry = { ...latest, meta: nextMeta };
+        this.index.set(id, nextEntry);
+        this.records.set(id, entryToRecord(nextEntry));
+        updated++;
+        void this.history!.patchMeta(id, { meta: nextMeta }).catch(() => {});
+      }
+      if (updated > 0) {
+        writeLocalIndex(this.storage, this.index);
+        this.publish();
+      }
+      return updated;
+    })().finally(() => {
+      if (this.liveBackfillJob === job) this.liveBackfillJob = null;
+    });
+    this.liveBackfillJob = job;
+    return job;
+  }
+
   /** Incorporates a conversation entry migrated from localStorage into the active index. */
-  ingestMigrated(entry: ChatHistoryIndexEntry) {
-    if (entry.kind !== "loose" && entry.kind !== "tile") return;
+  ingestMigrated(migrated: ChatHistoryIndexEntry) {
+    if (migrated.kind !== "loose" && migrated.kind !== "tile") return;
+    const entry = wholeEntry(migrated, this.index.get(migrated.id));
     this.index.set(entry.id, entry);
     this.records.set(entry.id, entryToRecord(entry));
     this.publish();
+    this.scheduleLiveBackfill();
     if (!this.history || !this.store.get(entry.id)) return;
     if (!this.loadedFromDisk.has(entry.id) && !this.hydrating.has(entry.id)) {
       void this.hydrate(entry.id);
@@ -380,8 +620,9 @@ export class KeptChats {
         || entry.turnCount > prev.turnCount
         || (entry.recoveredComplete && !prev.recoveredComplete)
       ) {
-        this.index.set(entry.id, entry);
-        this.records.set(entry.id, entryToRecord(entry));
+        const whole = wholeEntry(entry, prev);
+        this.index.set(entry.id, whole);
+        this.records.set(entry.id, entryToRecord(whole));
         changed = true;
       }
       if (this.store.get(entry.id) && !entry.recoveredComplete && !this.hydrating.has(entry.id)) {
@@ -396,6 +637,7 @@ export class KeptChats {
       writeLocalIndex(this.storage, this.index);
       this.publish();
     }
+    this.scheduleLiveBackfill();
   }
 
   /** Flushes all pending debounced writes and active streaming threads to disk before quit, update, or sleep. */
@@ -573,6 +815,7 @@ export class KeptChats {
           sessionId,
           olderChunk: false,
           limit: INITIAL_DISK_WINDOW,
+          meta: keptMeta(cur) as unknown as Record<string, unknown>,
         }).catch(() => null);
         if (!this.store.get(id) || this.store.clearCount(id) !== expectedClear) return;
         // Not read, or the transcript a part was shown from is gone: the chat goes on saying that something is missing.
@@ -631,6 +874,7 @@ export class KeptChats {
         olderChunk: false,
         limit: INITIAL_DISK_WINDOW,
         repairCorrupt: true,
+        meta: keptMeta(cur) as unknown as Record<string, unknown>,
       }).catch(() => null);
       if (!this.store.get(id) || this.store.clearCount(id) !== expectedClear) return;
       if (res && res.foundTranscript && (res.addedTotal > 0 || res.prependedTurns.length > 0)) {
@@ -647,16 +891,19 @@ export class KeptChats {
           loading: false,
           corruptNotice: { recovered: true, path: noticePath },
         });
-        const latestIdx = this.index.get(id);
-        if (latestIdx) {
-          this.index.set(id, {
-            ...latestIdx,
-            turnCount: res.totalTurns,
-            recoveredComplete: res.complete,
-            hasMoreInTranscript: res.hasMoreInTranscript,
-          });
-          writeLocalIndex(this.storage, this.index);
-        }
+        const now = packed(this.store.get(id)!, this.store);
+        const entry: ChatHistoryIndexEntry = {
+          ...(this.index.get(id) ?? storedToIndexEntry(id, now, res.totalTurns)),
+          meta: now.meta as unknown as Record<string, unknown>,
+          sessionId: now.sessionId ?? sessionId,
+          turnCount: res.totalTurns,
+          recoveredComplete: res.complete,
+          hasMoreInTranscript: res.hasMoreInTranscript,
+        };
+        this.index.set(id, entry);
+        this.records.set(id, entryToRecord(entry));
+        writeLocalIndex(this.storage, this.index);
+        this.publish();
         return;
       }
     }
@@ -818,13 +1065,13 @@ export class KeptChats {
   };
 
   /** The conversation of Rozmowy with the latest message, of those in memory. */
-  private latest = () => this.loose().find((r) => this.store.get(r.id))?.id ?? "";
+  private latest = () => this.loose().find((r) => !r.voice && this.store.get(r.id))?.id ?? "";
 
   subscribe = (l: () => void) => {
     this.listeners.add(l);
     return () => void this.listeners.delete(l);
   };
-  /** The conversations of Rozmowy, newest first. */
+  /** The conversations of Rozmowy and those held by voice (`voice`), newest first. */
   loose = (): KeptRecord[] => this.snap;
 
   /** Everything Desk keeps or kept since it started, also of tiles closed meanwhile. */
@@ -1098,10 +1345,13 @@ export class KeptChats {
     };
   }
 
-  private seed(id: string, { meta, turns, usage, sessionId, owner, carryOver, moveFrom }: Stored) {
+  private seed(id: string, { meta: saved, turns, usage, sessionId, owner, carryOver, moveFrom }: Stored) {
+    const meta = wholeMeta(id, saved, { at: turns[0]?.at });
     this.knownClear.set(id, this.store.clearCount(id));
+    const { _preview: _p, _byMe: _b, _liveCommand: _lc, _liveDurationMs: _ld, _liveActions: _la, _liveBackfilled: _lb, _voiceChecked: _vc, ...cleanMeta } = meta;
     this.store.seed(
-      { ...meta, id, started: false, tile: meta.tile ?? null, mirror: false },
+      // Marked from now on: an older one is told apart only by its name, which the person can change.
+      { ...cleanMeta, id, started: false, mirror: false, ...(isVoiceConversation(meta) && { voice: true }) },
       { ...reopened(id, turns), usage, sessionId },
       owner,
       carryOver || moveFrom ? { ...(carryOver && { carryOver: true }), ...(moveFrom && { moveFrom }) } : undefined,
@@ -1270,7 +1520,7 @@ export class KeptChats {
   private readLegacy(id: string): Stored | null {
     try {
       const v = JSON.parse(this.storage?.getItem(PREFIX + id) ?? "null") as Stored | null;
-      return v?.meta && Array.isArray(v.turns) ? v : null;
+      return v?.meta && Array.isArray(v.turns) ? { ...v, meta: wholeMeta(id, v.meta, { at: v.turns[0]?.at }) } : null;
     } catch {
       return null;
     }
@@ -1286,7 +1536,7 @@ export class KeptChats {
   private openIds(): string[] {
     try {
       const v: unknown = JSON.parse(this.storage?.getItem(OPEN_KEY) ?? "[]");
-      return Array.isArray(v) ? v.filter((id) => typeof id === "string") : [];
+      return Array.isArray(v) ? v.filter((id) => typeof id === "string" && !id.startsWith(TILE_CHAT)) : [];
     } catch {
       return [];
     }
@@ -1295,8 +1545,9 @@ export class KeptChats {
   private load() {
     // 1. Fast path: compact metadata index (no turn bodies parsed at startup).
     if (this.history) {
-      for (const [id, entry] of readLocalIndex(this.storage)) {
-        if (entry.kind !== "loose" && entry.kind !== "tile") continue;
+      for (const [id, saved] of readLocalIndex(this.storage)) {
+        if (saved.kind !== "loose" && saved.kind !== "tile") continue;
+        const entry = wholeEntry(saved);
         this.index.set(id, entry);
         this.records.set(id, entryToRecord(entry));
       }
@@ -1318,6 +1569,14 @@ export class KeptChats {
     this.listeners.forEach((l) => l());
   }
 }
+
+/** An older session of Ekran na żywo, of which the list does not know yet what was done in it. */
+const lacksLiveWork = (meta: Stored["meta"]) =>
+  isLiveConversation(meta.title, meta.screen) && !meta._liveBackfilled && !meta._liveCommand && typeof meta._liveActions !== "number";
+
+/** Set as a held-Fn question is: without tools, a project and a folder. A talk begun on the phone may be too, so its first message decides. */
+const maybeVoice = (meta: Stored["meta"]) =>
+  !isVoiceConversation(meta) && !meta._voiceChecked && meta.perm === "read" && !meta.cwd && !meta.projectPath;
 
 function recoveryAgentOf(meta: ThreadMeta, owner?: SessionOwner): string {
   if (owner?.program === "agy") return "agy";
@@ -1359,13 +1618,31 @@ function buildStoredConversation(id: string, kind: "loose" | "tile" | "closed", 
   };
 }
 
-function packed({ meta, chat }: Thread, store?: Pick<ChatStore, "sessionOwner" | "needsCarryOver" | "pendingMove">): Stored {
+/** The settings of a conversation as they are written, with the few words that the list shows of it. */
+function keptMeta({ meta, chat }: Thread): Stored["meta"] {
   const kept = Object.fromEntries(META_KEYS.map((k) => [k, meta[k]])) as unknown as Stored["meta"];
+  const screenLive = isLiveConversation(meta.title, meta.screen);
+  const { preview, byMe } = conversationPreview(chat.turns, screenLive);
+  if (preview) {
+    kept._preview = preview;
+    kept._byMe = byMe;
+  }
+  if (screenLive && chat.turns.length) {
+    const live = liveSummaryFromTurns(chat.turns, meta.createdAt);
+    if (live.command) kept._liveCommand = live.command;
+    kept._liveDurationMs = live.durationMs;
+    kept._liveActions = live.actions;
+  }
+  return kept;
+}
+
+function packed(thread: Thread, store?: Pick<ChatStore, "sessionOwner" | "needsCarryOver" | "pendingMove">): Stored {
+  const { meta, chat } = thread;
   const owner = store?.sessionOwner(meta.id);
   const carryOver = store?.needsCarryOver(meta.id) || false;
   const moveFrom = store?.pendingMove(meta.id);
   return {
-    meta: kept,
+    meta: keptMeta(thread),
     sessionId: chat.sessionId,
     usage: chat.usage,
     turns: keptTurns(chat.turns),
@@ -1377,7 +1654,32 @@ function packed({ meta, chat }: Thread, store?: Pick<ChatStore, "sessionOwner" |
 
 function record(id: string, { meta, turns, sessionId }: Stored): KeptRecord {
   const agent = meta.autoModel ? "auto" : meta.selectedModel?.program === "agy" ? "agy" : threadModel(meta).agent;
-  return { id, title: meta.title, projectName: meta.projectName, tile: meta.tile ?? null, sessionId, at: lastAt(turns, meta.createdAt), agent, ...(meta.managerMode && { manager: true }) };
+  const screenLive = isLiveConversation(meta.title, meta.screen);
+  const fromTurns = turns.length ? conversationPreview(turns, screenLive) : null;
+  const preview = fromTurns?.preview || meta._preview || "";
+  const byMe = fromTurns?.preview ? fromTurns.byMe : !!meta._byMe;
+  const live = screenLive && turns.length ? liveSummaryFromTurns(turns, meta.createdAt) : null;
+  const liveCommand = live?.command || meta._liveCommand || "";
+  const liveDurationMs = live ? live.durationMs : meta._liveDurationMs;
+  const liveActions = live ? live.actions : meta._liveActions;
+  return {
+    id,
+    title: meta.title,
+    projectName: meta.projectName,
+    tile: meta.tile ?? null,
+    sessionId,
+    at: lastAt(turns, meta.createdAt),
+    agent,
+    ...(meta.managerMode && { manager: true }),
+    ...(preview ? { preview, byMe } : {}),
+    ...(isVoiceConversation(meta) ? { voice: true } : {}),
+    ...(screenLive ? {
+      screenLive: true,
+      ...(liveCommand ? { liveCommand } : {}),
+      ...(typeof liveDurationMs === "number" ? { liveDurationMs } : {}),
+      ...(typeof liveActions === "number" ? { liveActions } : {}),
+    } : {}),
+  };
 }
 
 export interface LooseRow {
@@ -1389,21 +1691,75 @@ export interface LooseRow {
   at: number;
   open: boolean;
   temporary: boolean;
+  /** Agent identifier for the conversation's Stworek face (same source as card `tb.av`). */
+  agent?: string;
+  /** Short one-line summary of the last visible message (up to 120 chars). */
+  preview?: string;
+  /** Whether the last visible message was written by the owner. */
+  byMe?: boolean;
+  /** Held by voice: only on the list in Głos. */
+  voice?: boolean;
+  /** True when the conversation belongs to "Ekran na żywo". */
+  screenLive?: boolean;
+  /** First user command spoken/typed in an "Ekran na żywo" conversation. */
+  liveCommand?: string;
+  /** Duration of an "Ekran na żywo" conversation in milliseconds. */
+  liveDurationMs?: number;
+  /** Number of actions executed in an "Ekran na żywo" conversation. */
+  liveActions?: number;
 }
 
 export const TRANSCRIPT_ROW = "session:";
 
-/** One list of Rozmowy: open tabs, conversations kept by Desk and those from the transcripts, each once, newest first. */
-export function looseRows(threads: Thread[], records: KeptRecord[], transcripts: Pick<HistorySession, "id" | "title" | "modifiedMs">[]): LooseRow[] {
-  const rows: LooseRow[] = threads.map(({ meta, chat }) => ({
-    id: meta.id, title: meta.title, projectName: meta.projectName, sessionId: chat.sessionId,
-    at: lastAt(chat.turns, meta.createdAt), open: true, temporary: !!meta.temporary,
-  }));
+type TranscriptRow = Pick<HistorySession, "id" | "title" | "modifiedMs" | "voice"> & { agent?: string };
+
+/** One list of Rozmowy: open tabs, conversations kept by Desk and those from the transcripts, each once, newest first. None held by voice. */
+export const looseRows = (threads: Thread[], records: KeptRecord[], transcripts: TranscriptRow[]): LooseRow[] =>
+  allRows(threads, records, transcripts).filter((r) => !r.voice);
+
+/** The list in Głos: the same conversations, but only those held by voice. */
+export const voiceRows = (threads: Thread[], records: KeptRecord[], transcripts: TranscriptRow[]): LooseRow[] =>
+  allRows(threads, records, transcripts).filter((r) => r.voice);
+
+/** Both lists together: a conversation left out of one before this would come back there as the row of its transcript. */
+function allRows(threads: Thread[], records: KeptRecord[], transcripts: TranscriptRow[]): LooseRow[] {
+  const byRecordId = new Map(records.map((r) => [r.id, r]));
+  const rows: LooseRow[] = threads.map(({ meta, chat }) => {
+    const rec = byRecordId.get(meta.id);
+    const screenLive = isLiveConversation(meta.title, meta.screen) || !!rec?.screenLive;
+    const fromTurns = chat.turns.length ? conversationPreview(chat.turns, screenLive) : null;
+    const preview = fromTurns?.preview || rec?.preview || "";
+    const byMe = fromTurns?.preview ? fromTurns.byMe : !!rec?.byMe;
+    const live = screenLive && chat.turns.length ? liveSummaryFromTurns(chat.turns, meta.createdAt) : null;
+    const liveCommand = live?.command || rec?.liveCommand || "";
+    const liveDurationMs = live ? live.durationMs : rec?.liveDurationMs;
+    const liveActions = live ? live.actions : rec?.liveActions;
+    return {
+      id: meta.id, title: meta.title, projectName: meta.projectName, sessionId: chat.sessionId,
+      at: lastAt(chat.turns, meta.createdAt), open: true, temporary: !!meta.temporary,
+      agent: meta.autoModel ? "auto" : meta.selectedModel?.program === "agy" ? "agy" : threadModel(meta).agent,
+      ...(preview ? { preview, byMe } : {}),
+      ...(isVoiceConversation(meta) || rec?.voice ? { voice: true } : {}),
+      ...(screenLive ? {
+        screenLive: true,
+        ...(liveCommand ? { liveCommand } : {}),
+        ...(typeof liveDurationMs === "number" ? { liveDurationMs } : {}),
+        ...(typeof liveActions === "number" ? { liveActions } : {}),
+      } : {}),
+    };
+  });
   const ids = new Set(rows.map((r) => r.id));
   for (const r of records) if (!ids.has(r.id)) rows.push({ ...r, open: false, temporary: false });
   const sessions = new Set(rows.map((r) => r.sessionId));
   for (const t of transcripts) {
-    if (!sessions.has(t.id)) rows.push({ id: TRANSCRIPT_ROW + t.id, title: t.title, projectName: "", sessionId: t.id, at: t.modifiedMs, open: false, temporary: false });
+    if (!sessions.has(t.id)) {
+      const screenLive = isLiveConversation(t.title);
+      rows.push({
+        id: TRANSCRIPT_ROW + t.id, title: t.title, projectName: "", sessionId: t.id, at: t.modifiedMs, open: false, temporary: false, agent: t.agent ?? "claude",
+        ...(t.voice || isVoiceConversation({ title: t.title }) ? { voice: true } : {}),
+        ...(screenLive ? { screenLive: true } : {}),
+      });
+    }
   }
   return rows.sort((a, b) => b.at - a.at);
 }

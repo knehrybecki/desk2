@@ -98,7 +98,7 @@ pub fn resume(
     let argv = args(&p, session, reserved as f64 / 1_000_000.0)?;
     let executable = crate::agents::which(crate::env::claude_bin())
         .ok_or("Zainstaluj CLI Claude przed wznowieniem.")?;
-    let key = super::vault::SystemVault.get(&p.credential_id)?;
+    let key = super::vault::SystemVault::Api.required(&p.credential_id)?;
     let mut cmd = crate::background::command(executable);
     cmd.args(argv).current_dir(&project);
     // Do not inherit alternate provider endpoints, OAuth or project MCP configuration.

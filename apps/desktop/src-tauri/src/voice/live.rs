@@ -16,7 +16,7 @@ use cpal::{
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
 use futures_util::{SinkExt, StreamExt};
-use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+use super::claude_live::{self, Failed, Outcome, Terminal};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::path::PathBuf;
@@ -433,16 +433,18 @@ fn claude_submit_step(since_release: Duration, transcribing: bool, has_text: boo
     }
 }
 
-pub(super) fn resolve_voice_cwd(app: &AppHandle, requested: Option<PathBuf>, home: &std::path::Path) -> PathBuf {
-    if let Some(dir) = requested.filter(|p| p.is_dir()) {
-        return dir;
+// The session that receives orders and notes is identified by Desk, never by
+// this path. In particular a peer's path must not be probed on this machine.
+fn resolve_voice_cwd(kind: PtyVoiceKind, requested: Option<PathBuf>, support: &std::path::Path) -> Result<PathBuf, String> {
+    if kind != PtyVoiceKind::Claude && let Some(path) = requested.filter(|p| p.is_dir()) {
+        return Ok(path);
     }
-    if let Some(state) = app.try_state::<crate::App>() {
-        if let Some(first_session) = state.sessions.list().into_iter().find(|s| PathBuf::from(&s.path).is_dir()) {
-            return PathBuf::from(first_session.path);
-        }
+    let dir = support.join("rozmowa").join("voice");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{} {e}", tr!("Nie można otworzyć folderu rozmowy.", "Could not open the voice folder.")))?;
+    if dir.is_symlink() || dir.join(".mcp.json").exists() || dir.join(".claude").exists() || dir.join("CLAUDE.md").exists() {
+        return Err(tr!("Folder rozmowy zawiera obcą konfigurację.", "The voice folder contains an unexpected configuration.").into());
     }
-    home.to_path_buf()
+    Ok(dir)
 }
 
 /// How loud the person speaks, for the light of the conversation. The command line tool has its own microphone
@@ -452,12 +454,33 @@ pub(super) struct VoiceMeter {
     over: Arc<AtomicBool>,
 }
 
+/// On Linux, PipeWire and PulseAudio share the microphone cleanly across processes;
+/// only bare hardware ALSA without a sound server is exclusive.
+fn linux_has_shared_audio_from(
+    xdg_runtime: Option<&std::path::Path>,
+    pulse_server: Option<&str>,
+) -> bool {
+    if pulse_server.is_some_and(|v| !v.trim().is_empty()) {
+        return true;
+    }
+    if let Some(dir) = xdg_runtime {
+        return dir.join("pipewire-0").exists() || dir.join("pulse").join("native").exists();
+    }
+    false
+}
+
+fn linux_has_shared_audio() -> bool {
+    let xdg = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
+    let pulse = std::env::var("PULSE_SERVER").ok();
+    linux_has_shared_audio_from(xdg.as_deref(), pulse.as_deref())
+}
+
 impl VoiceMeter {
     /// `transcribes`: the assistant's program does not show what the person said, so Desk has to know it itself.
     pub(super) fn start(app: &AppHandle, transcribes: bool) -> Self {
         let meter = Self { wanted: Arc::new(AtomicBool::new(false)), over: Arc::new(AtomicBool::new(false)) };
-        // ALSA may give the microphone to one program only, and the conversation needs it more than the light.
-        if !cfg!(target_os = "linux") {
+        // Raw ALSA without PipeWire/PulseAudio may give the microphone to one program only.
+        if !cfg!(target_os = "linux") || linux_has_shared_audio() {
             let (app, wanted, over) = (app.clone(), meter.wanted.clone(), meter.over.clone());
             let _ = std::thread::Builder::new()
                 .name("voice-live-meter".into())
@@ -570,33 +593,12 @@ fn run_pty_voice(
     wants: super::live_start::Wants,
     stop: Arc<AtomicBool>,
     input_rx: mpsc::Receiver<String>,
-) -> Result<(), String> {
+) -> Result<(), Failed> {
     if super::mic::is_denied() {
-        return Err("Brak dostępu do mikrofonu. Włącz go w Ustawieniach systemowych → Prywatność i bezpieczeństwo → Mikrofon.".into());
+        return Err(Failed::Setup(tr!("Włącz dostęp do mikrofonu w ustawieniach systemowych.", "Allow microphone access in system settings.").into()));
     }
-    let pty_system = native_pty_system();
-    let pair = pty_system
-        .openpty(PtySize {
-            rows: 40,
-            cols: 120,
-            pixel_width: 0,
-            pixel_height: 0,
-        })
-        .map_err(|e| format!("Nie udało się utworzyć PTY dla głosu: {e}"))?;
-
     let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
-    let cwd = resolve_voice_cwd(&app, requested_cwd, &home);
-    let mut cmd = CommandBuilder::new(&bin);
-    cmd.cwd(&cwd);
-    cmd.env("TERM", "xterm-256color");
-    cmd.env("LANG", "pl_PL.UTF-8");
-    cmd.env("LC_ALL", "pl_PL.UTF-8");
-    let home_bin = home.join(".local/bin");
-    let base_path = std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin:/usr/sbin:/sbin".into());
-    cmd.env(
-        "PATH",
-        format!("{}:/opt/homebrew/bin:/usr/local/bin:{base_path}", home_bin.display()),
-    );
+    let cwd = resolve_voice_cwd(kind, requested_cwd, &crate::env::support_dir())?;
     // Attach a live Desk MCP lease (including `open_session`, `focus_session`, `list_projects`,
     // `list_sessions`, `desk_state`, and `computer_control`) so native background voice sessions
     // operate directly INSIDE Desk with zero API keys.
@@ -606,59 +608,58 @@ fn run_pty_voice(
         PtyVoiceKind::Claude => "claude",
     };
     let start = super::live_start::begin(&app, agent, kind.engine_str(), &cwd, &home, &wants);
+    let mut args: Vec<String> = Vec::new();
+    if let Some((chat_mcp, _)) = &start.lease {
+        args.extend(chat_mcp.args.iter().cloned());
+    }
+    match kind {
+        PtyVoiceKind::Antigravity => {
+            args.extend(super::live_start::antigravity_args().into_iter().map(String::from));
+        }
+        PtyVoiceKind::Codex => {
+            args.extend(start.brief.codex_args());
+        }
+        PtyVoiceKind::Claude => {
+            // Full access where the company's policy allows it, otherwise "auto", as for every session.
+            args.extend(crate::agents::claude_full().split(' ').map(String::from));
+            args.extend(claude_model_args(model.as_deref()));
+            args.extend(start.brief.claude_args());
+        }
+    }
+    let mut cmd = super::live_start::voice_pty_command(&bin, &args, &cwd, &home);
     if let Some((chat_mcp, _)) = &start.lease {
         for (k, v) in &chat_mcp.env {
             cmd.env(k, v);
         }
-        for arg in &chat_mcp.args {
-            cmd.arg(arg);
-        }
     }
+    let mut claude = None;
     match kind {
-        PtyVoiceKind::Antigravity => {
-            cmd.args(super::live_start::antigravity_args());
-        }
+        PtyVoiceKind::Antigravity => {}
         PtyVoiceKind::Codex => {
             for (k, v) in super::native_dictate::best_codex_env() {
                 cmd.env(k, v);
             }
-            cmd.args(start.brief.codex_args());
         }
         PtyVoiceKind::Claude => {
-            for (k, v) in super::native_dictate::best_claude_env() {
-                cmd.env(k, v);
-            }
+            claude = Some(claude_live::Session::configure(&mut cmd, &home));
             cmd.env("DISABLE_AUTOUPDATER", "1");
-            // Full access where the company's policy allows it, otherwise "auto", as for every session.
-            cmd.args(crate::agents::claude_full().split(' '));
-            cmd.args(claude_model_args(model.as_deref()));
-            cmd.args(start.brief.claude_args(true));
         }
     }
 
-    let mut child = pair
-        .slave
-        .spawn_command(cmd)
-        .map_err(|e| format!("Nie udało się uruchomić procesu głosowego: {e}"))?;
-    drop(pair.slave);
-
-    let mut reader = pair
-        .master
-        .try_clone_reader()
-        .map_err(|e| format!("Błąd odczytu PTY głosu: {e}"))?;
-    let writer = Arc::new(Mutex::new(
-        pair.master
-            .take_writer()
-            .map_err(|e| format!("Błąd zapisu PTY głosu: {e}"))?,
-    ));
-
+    if stop.load(Ordering::Acquire) {
+        return Ok(());
+    }
+    let (mut term, mut reader) = Terminal::spawn(cmd, 40, 120)?;
+    let writer = term.writer.clone();
+    let call_screen = term.screen.clone();
+    let dictating = Arc::new(AtomicBool::new(false));
+    let reader_dictating = dictating.clone();
     let ready = Arc::new(AtomicBool::new(false));
     let shortcuts_seen = Arc::new(AtomicBool::new(false));
     let voice_started = Arc::new(AtomicBool::new(false));
     let voice_listening = Arc::new(AtomicBool::new(false));
     let claude_warming = Arc::new(AtomicBool::new(false));
     let claude_busy = Arc::new(AtomicBool::new(false));
-    let claude_trust_seen = Arc::new(Mutex::new(Option::<std::time::Instant>::None));
     let claude_prompt_state = Arc::new(Mutex::new((String::new(), Option::<std::time::Instant>::None)));
     let claude_reply_state = Arc::new(Mutex::new((String::new(), Option::<std::time::Instant>::None)));
     let fatal_error = Arc::new(Mutex::new(Option::<String>::None));
@@ -670,7 +671,6 @@ fn run_pty_voice(
     let reader_claude_busy = claude_busy.clone();
     let claude_transcribing = Arc::new(AtomicBool::new(false));
     let reader_claude_transcribing = claude_transcribing.clone();
-    let reader_claude_trust = claude_trust_seen.clone();
     let reader_claude_prompt = claude_prompt_state.clone();
     let reader_claude_reply = claude_reply_state.clone();
     let reader_fatal = fatal_error.clone();
@@ -679,7 +679,10 @@ fn run_pty_voice(
     let reader_app = app.clone();
     let engine_name = kind.engine_str();
     let log_path = crate::env::support_dir().join("voice-live-pty.log");
-    let _ = std::fs::write(&log_path, format!("=== start {engine_name} ===\n"));
+    if kind != PtyVoiceKind::Claude {
+        let _ = std::fs::write(&log_path, format!("=== start {engine_name} ===\n"));
+    }
+    let reader_cwd = cwd.clone();
     let _reader_thread = std::thread::Builder::new()
         .name("voice-live-pty-rx".into())
         .spawn(move || {
@@ -712,7 +715,13 @@ fn run_pty_voice(
                             }
                             s
                         };
-                        if let Ok(mut f) = std::fs::OpenOptions::new()
+                        // One VT and one child for the entire call, including fallback.
+                        // Never copy the call's transcript into the PTY diagnostic log.
+                        if kind == PtyVoiceKind::Claude && !reader_dictating.load(Ordering::Acquire) {
+                            *call_screen.lock().unwrap_or_else(|e| e.into_inner()) = vt.text();
+                            continue;
+                        }
+                        if kind != PtyVoiceKind::Claude && let Ok(mut f) = std::fs::OpenOptions::new()
                             .create(true)
                             .append(true)
                             .open(&log_path)
@@ -849,17 +858,7 @@ fn run_pty_voice(
                                     *reader_fatal.lock().unwrap_or_else(|e| e.into_inner()) = Some(err);
                                 }
                                 if let Some(reason) = claude_blocked_by_hook(&screen_text) {
-                                    *reader_fatal.lock().unwrap_or_else(|e| e.into_inner()) = Some(refused_by_hook(&reason, &cwd));
-                                }
-                                if flags.trust_dialog {
-                                    let mut ts = reader_claude_trust.lock().unwrap_or_else(|e| e.into_inner());
-                                    if ts.is_none() {
-                                        *ts = Some(std::time::Instant::now());
-                                    }
-                                } else if flags.prompt_ready {
-                                    *reader_claude_trust.lock().unwrap_or_else(|e| e.into_inner()) = None;
-                                    reader_ready.store(true, Ordering::Release);
-                                    reader_started.store(true, Ordering::Release);
+                                    *reader_fatal.lock().unwrap_or_else(|e| e.into_inner()) = Some(refused_by_hook(&reason, &reader_cwd));
                                 }
                                 reader_claude_warming.store(flags.warming_up, Ordering::Release);
                                 if flags.recording {
@@ -932,41 +931,36 @@ fn run_pty_voice(
                     Err(_) => break,
                 }
             }
-        });
+        }).map_err(|e| e.to_string())?;
+
+    if let Some(session) = claude {
+        match claude_live::run(&app, &mut term, session, &cwd, &stop, &input_rx)? {
+            Outcome::Done => return Ok(()),
+            Outcome::Dictate => {
+                if stop.load(Ordering::Acquire) {
+                    return Ok(());
+                }
+                emit_live(&app, json!({
+                    "kind": "status", "engine": "claude", "mode": "thinking",
+                    "text": tr!("Brak połączeń głosowych. Włączam dyktowanie Claude…", "Voice calls unavailable. Starting Claude dictation…"),
+                }));
+                ready.store(true, Ordering::Release);
+                voice_started.store(true, Ordering::Release);
+                dictating.store(true, Ordering::Release);
+            }
+        }
+    }
+    let child = &mut term.child;
 
     // Wait for CLI authentication & TUI prompt before triggering built-in `/voice`.
     let wait_start = std::time::Instant::now();
     let mut shortcuts_since: Option<std::time::Instant> = None;
-    let mut trust_attempts: u8 = 0;
-    let mut last_trust_action: Option<std::time::Instant> = None;
     while !stop.load(Ordering::Acquire)
         && !ready.load(Ordering::Acquire)
         && wait_start.elapsed() < Duration::from_secs(9)
     {
         if let Some(err) = fatal_error.lock().unwrap_or_else(|e| e.into_inner()).clone() {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(err);
-        }
-        if kind == PtyVoiceKind::Claude {
-            let seen_at = *claude_trust_seen.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(t) = seen_at
-                && trust_attempts < 2
-                && t.elapsed() >= super::native_dictate::CLAUDE_TRUST_ACCEPT_DELAY
-                && last_trust_action.is_none_or(|la| la.elapsed() >= Duration::from_millis(900))
-            {
-                trust_attempts += 1;
-                last_trust_action = Some(std::time::Instant::now());
-                if let Ok(mut w) = writer.lock() {
-                    let _ = w.write_all(b"\x1b[B");
-                    let _ = w.flush();
-                }
-                std::thread::sleep(Duration::from_millis(160));
-                if let Ok(mut w) = writer.lock() {
-                    let _ = w.write_all(b"\r");
-                    let _ = w.flush();
-                }
-            }
+            return Err(err.into());
         }
         if shortcuts_seen.load(Ordering::Acquire) {
             let since = *shortcuts_since.get_or_insert_with(std::time::Instant::now);
@@ -977,9 +971,7 @@ fn run_pty_voice(
         std::thread::sleep(Duration::from_millis(60));
     }
     if let Some(err) = fatal_error.lock().unwrap_or_else(|e| e.into_inner()).clone() {
-        let _ = child.kill();
-        let _ = child.wait();
-        return Err(err);
+        return Err(err.into());
     }
     let mut claude_last_spoken_reply = claude_reply_state
         .lock()
@@ -999,7 +991,7 @@ fn run_pty_voice(
                     "kind": "status",
                     "engine": engine_name,
                     "mode": "listening",
-                    "text": "Słucham, mów teraz",
+                    "text": tr!("Słucham, mów teraz", "Listening, speak now"),
                 }),
             );
         } else {
@@ -1024,9 +1016,7 @@ fn run_pty_voice(
                 && listen_wait.elapsed() < Duration::from_millis(5000)
             {
                 if let Some(err) = fatal_error.lock().unwrap_or_else(|e| e.into_inner()).clone() {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(err);
+                    return Err(err.into());
                 }
                 if !voice_started.load(Ordering::Acquire)
                     && listen_wait.elapsed() > Duration::from_millis(2200)
@@ -1067,9 +1057,7 @@ fn run_pty_voice(
 
     while !stop.load(Ordering::Acquire) {
         if let Some(err) = fatal_error.lock().unwrap_or_else(|e| e.into_inner()).clone() {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(err);
+            return Err(err.into());
         }
         if let Ok(Some(status)) = child.try_wait() {
             let err = fatal_error
@@ -1083,7 +1071,7 @@ fn run_pty_voice(
                         format!("Proces głosowy przerwał pracę (kod {}).", status.exit_code())
                     }
                 });
-            return Err(err);
+            return Err(err.into());
         }
         if kind == PtyVoiceKind::Claude {
             let now = std::time::Instant::now();
@@ -1313,9 +1301,6 @@ fn run_pty_voice(
     }
     std::thread::sleep(Duration::from_millis(250));
     drop(writer);
-    drop(pair.master);
-    let _ = child.kill();
-    let _ = child.wait();
     Ok(())
 }
 
@@ -1351,7 +1336,7 @@ fn start_pty_voice(
     let initial_text = match kind {
         PtyVoiceKind::Antigravity => "Łączę z Antigravity…",
         PtyVoiceKind::Codex => "Łączę z Codex…",
-        PtyVoiceKind::Claude => "Łączę z Claude…",
+        PtyVoiceKind::Claude => tr!("Uruchamiam Claude…", "Starting Claude…"),
     };
     emit_live(
         app,
@@ -1367,27 +1352,7 @@ fn start_pty_voice(
     std::thread::Builder::new()
         .name(format!("voice-live-pty-{engine}"))
         .spawn(move || {
-            let called = if kind == PtyVoiceKind::Claude {
-                super::claude_live::run(&handle, &bin, cwd.clone(), model.as_deref(), &wants, &stop, &rx)
-            } else {
-                Err(super::claude_live::Failed::NotStarted(String::new()))
-            };
-            let mut setup = false;
-            let res = match called {
-                Ok(()) => Ok(()),
-                Err(super::claude_live::Failed::Lost(reason)) => Err(reason),
-                Err(super::claude_live::Failed::Setup(what)) => {
-                    setup = true;
-                    Err(what)
-                }
-                // No calls on this account or computer: Claude listens through dictation, and Desk reads the answers.
-                Err(super::claude_live::Failed::NotStarted(reason)) => {
-                    if !reason.is_empty() {
-                        eprintln!("voice call: {reason}");
-                    }
-                    run_pty_voice(handle.clone(), kind, bin, cwd, model, wants, stop.clone(), rx)
-                }
-            };
+            let res = run_pty_voice(handle.clone(), kind, bin, cwd, model, wants, stop.clone(), rx);
             done.store(true, Ordering::Release);
             let is_current = handle
                 .try_state::<LiveHub>()
@@ -1402,12 +1367,16 @@ fn start_pty_voice(
                 })
                 .unwrap_or(false);
             if is_current && !stop.load(Ordering::Acquire) {
-                if let Err(err) = res {
+                if let Err(failure) = res {
+                    let (err, setup) = match failure {
+                        Failed::Setup(what) => (what, true),
+                        Failed::Lost(why) => (why, false),
+                    };
                     emit_live(
                         &handle,
                         json!({
                             "kind": "fallback",
-                            "engine": "local",
+                            "engine": engine,
                             "text": err,
                             "dropped": false,
                             "setup": setup,
@@ -1446,16 +1415,32 @@ fn current_status(app: &AppHandle) -> EngineStatus {
 
 pub(crate) fn cli_install_message(provider: &str) -> String {
     match provider {
-        "codex" | "codex-fast" | "openai" => tr!(
-            "Wymagana aplikacja/CLI: Codex (OpenAI). Zainstaluj przez: npm install -g @openai/codex (lub brew install --cask codex), zaloguj się przez `codex login` i spróbuj ponownie.",
-            "Required CLI/app: Codex (OpenAI). Install via `npm install -g @openai/codex` (or `brew install --cask codex`), sign in with `codex login`, and try again."
-        )
-        .into(),
-        "claude" => tr!(
-            "Wymagana aplikacja/CLI: Claude Code. Zainstaluj przez: brew install --cask claude-code (lub https://claude.ai/download), zaloguj się przez `claude` i spróbuj ponownie.",
-            "Required CLI/app: Claude Code. Install via `brew install --cask claude-code` (or https://claude.ai/download), sign in with `claude`, and try again."
-        )
-        .into(),
+        "codex" | "codex-fast" | "openai" => if cfg!(target_os = "macos") {
+            tr!(
+                "Wymagana aplikacja/CLI: Codex (OpenAI). Zainstaluj przez: npm install -g @openai/codex (lub brew install --cask codex), zaloguj się przez `codex login` i spróbuj ponownie.",
+                "Required CLI/app: Codex (OpenAI). Install via `npm install -g @openai/codex` (or `brew install --cask codex`), sign in with `codex login`, and try again."
+            )
+            .into()
+        } else {
+            tr!(
+                "Wymagana aplikacja/CLI: Codex (OpenAI). Zainstaluj przez: npm install -g @openai/codex, zaloguj się przez `codex login` i spróbuj ponownie.",
+                "Required CLI/app: Codex (OpenAI). Install via `npm install -g @openai/codex`, sign in with `codex login`, and try again."
+            )
+            .into()
+        },
+        "claude" => if cfg!(target_os = "macos") {
+            tr!(
+                "Wymagana aplikacja/CLI: Claude Code. Zainstaluj przez: brew install --cask claude-code (lub https://claude.ai/download), zaloguj się przez `claude` i spróbuj ponownie.",
+                "Required CLI/app: Claude Code. Install via `brew install --cask claude-code` (or https://claude.ai/download), sign in with `claude`, and try again."
+            )
+            .into()
+        } else {
+            tr!(
+                "Wymagana aplikacja/CLI: Claude Code. Zainstaluj przez: npm install -g @anthropic-ai/claude-code (lub https://claude.ai/download), zaloguj się przez `claude` i spróbuj ponownie.",
+                "Required CLI/app: Claude Code. Install via `npm install -g @anthropic-ai/claude-code` (or https://claude.ai/download), sign in with `claude`, and try again."
+            )
+            .into()
+        },
         "gemini" => tr!(
             "Wymagana aplikacja/CLI: Gemini CLI. Zainstaluj przez: npm install -g @google/gemini-cli, zaloguj się przez `gemini` i spróbuj ponownie.",
             "Required CLI/app: Gemini CLI. Install via `npm install -g @google/gemini-cli`, sign in with `gemini`, and try again."
@@ -2098,6 +2083,9 @@ pub fn voice_live_text(app: AppHandle, text: String) -> Result<String, String> {
     if !live.running.load(Ordering::Acquire) {
         return Err("live conversation is not running".into());
     }
+    if text != "__MUTE__" {
+        super::heard::note(&text);
+    }
     if let Some(tx) = live.pty_tx.lock().unwrap().as_ref() {
         tx.send(text)
             .map_err(|_| "Proces głosowy w tle został zakończony.".to_string())?;
@@ -2187,6 +2175,15 @@ mod tests {
     }
 
     #[test]
+    fn linux_shared_audio_detects_pipewire_and_pulse() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!linux_has_shared_audio_from(Some(dir.path()), None));
+        assert!(linux_has_shared_audio_from(None, Some("unix:/tmp/pulse")));
+        std::fs::write(dir.path().join("pipewire-0"), b"").unwrap();
+        assert!(linux_has_shared_audio_from(Some(dir.path()), None));
+    }
+
+    #[test]
     fn cli_install_messages_name_expected_packages() {
         assert!(cli_install_message("codex").contains("@openai/codex"));
         assert!(cli_install_message("claude").contains("claude-code"));
@@ -2272,6 +2269,18 @@ mod tests {
         for answer in ["Jestem Opus 5.6.", "Hmm… sprawdzę to.", "Już otwieram…"] {
             assert_eq!(extract_latest_claude_reply(&screen(&format!("● {answer}"))).as_deref(), Some(answer));
         }
+    }
+
+    #[test]
+    fn claude_never_uses_a_local_or_peer_project_as_its_voice_folder() {
+        let support = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let resolve = |requested| resolve_voice_cwd(PtyVoiceKind::Claude, requested, support.path());
+        let dir = resolve(None).unwrap();
+        assert!(dir.is_dir() && dir.starts_with(support.path()));
+        assert_eq!(resolve(Some(project.path().into())).unwrap(), dir);
+        std::fs::write(dir.join(".mcp.json"), "{}").unwrap();
+        assert!(resolve(None).is_err());
     }
 
     #[test]

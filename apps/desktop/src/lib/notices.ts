@@ -16,6 +16,11 @@ export const KINDS: Record<NoticeKind, { name: string; option?: string; hint?: s
 };
 export const KIND_IDS = Object.keys(KINDS) as NoticeKind[];
 
+/** Visual light tone of a notice: amber waits, rose failed, emerald finished. */
+export type NoticeTone = "wait" | "bad" | "ok";
+export const noticeTone = (n: Pick<Notice, "kind" | "part">): NoticeTone =>
+  n.kind === "failed" ? "bad" : n.part === "waiting" ? "wait" : "ok";
+
 /** What the one button of a kind says; the requests have their own answers beside „Otwórz”. */
 export const OPEN_TEXT: Record<NoticeKind, string> = {
   approval: "Otwórz",
@@ -54,6 +59,11 @@ export const NOTICE_DEFAULTS: NoticeSettings = { deskOff: [], macOff: [], phoneO
 export const noticeSettings = (layout: Pick<Layout, "notices"> | null | undefined): NoticeSettings => ({ ...NOTICE_DEFAULTS, ...layout?.notices });
 
 export const EMPTY_VIEW: NoticeView = { locked: false, rows: [], dots: [] };
+
+let inbox = EMPTY_VIEW;
+/** The list of this window as it is now, for what answers another computer outside the screens. */
+export const inboxNow = () => inbox;
+export const noteInbox = (view: NoticeView) => { inbox = view; };
 
 const URGENT: NoticeKind[] = ["approval", "question", "failed", "mockup"];
 /** First what one click settles; within a kind what has waited longest. */
@@ -142,6 +152,14 @@ export function answersOf(n: Notice): { allow: boolean; deny: boolean; ready: st
   // A request of Desk's own tools can be answered nowhere else, so its card scrolls and warns instead.
   const cut = n.cut || (n.via === "chat" && detailTooLong(n.command));
   return { allow: !cut || n.via === "tool", deny: true, ready: [], cut };
+}
+
+/** `field_line` of mcp.rs keeps the name in one line, so after it everything is the message, whatever its own lines look like. */
+const SPOKEN_ORDER = /^(?:Wyślij wiadomość do sesji|Send a message to a session) \([^\n]*\)\n(?:sesja|session): ([^\n]*)\n(?:tekst|text): ([\s\S]*)$/;
+/** A message that a live conversation wants to send: to which session, and the whole of it. Null: another request. */
+export function spokenOrder(n: Pick<Notice, "kind" | "via" | "command">): { session: string; text: string } | null {
+  const found = n.kind === "approval" && n.via === "tool" ? SPOKEN_ORDER.exec(n.command) : null;
+  return found && { session: found[1], text: found[2] };
 }
 
 /** The conversation of the page behind a notice; null: a terminal or no conversation. */

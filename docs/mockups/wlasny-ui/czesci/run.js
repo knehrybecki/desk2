@@ -1,0 +1,19 @@
+const SAY = {
+  btn: "Pięć rodzajów przycisków w siedmiu stanach. W grupie jest najwyżej jeden główny.", ctl: "Przełączniki, znaczniki i pola. Wszystko tu działa, spróbuj.", menu: "Menu wychodzi z przycisku, który je otworzył. Ptaszek mówi, co jest wybrane.", ctx: "Menu pod prawym przyciskiem na sesji, z drugim menu obok, i na projekcie z czerwonym usuwaniem.", pick: "Wybór z listy z szukaniem. Wpisz coś, na przykład „mag”.", win: "Zwykłe okno: światło w kolorze motywu u góry, znak mówi, czego dotyczy.", bad: "Błąd w oknie: zwykłe zdanie przy polu, a główny przycisk czeka na poprawkę.", busy: "Trwa: przycisk mówi, co robi, i nie da się kliknąć drugi raz.", del: "Usuwanie: czerwone światło, lista skutków i jedyny w Desku pełny czerwony przycisk.", pal: "Paleta ⌘K: pojawia się od razu, bez ruchu. Pisanie zawęża listę.", tip: "Podpowiedzi: ze skrótem, z powodem wyłączenia i z długą ścieżką.", thin: "Wąskie okno i długie słowa: przyciski przechodzą do nowej linii, nic się nie ucina.",
+};
+let state = "btn";
+function go(s) { state = s; $$(".states button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.s === s))); $(".say0").textContent = SAY[s]; $$(".k[data-scene]").forEach((k) => { k.innerHTML = VIEW[s](); }); }
+$("main").addEventListener("click", (e) => {
+  const b = e.target.closest(".k button"); if (!b) return;
+  if (b.matches("[data-sw]")) b.setAttribute("aria-checked", String(b.getAttribute("aria-checked") !== "true"));
+  if (b.matches("[data-flip]")) b.setAttribute("aria-pressed", String(b.getAttribute("aria-pressed") !== "true"));
+  if (b.matches("[data-one]")) for (const x of b.parentElement.children) x.setAttribute(x.role === "tab" ? "aria-selected" : "aria-pressed", String(x === b));
+  if (b.matches('[role="menuitemradio"]')) { let x = b; while (x.previousElementSibling?.matches('[role="menuitemradio"]')) x = x.previousElementSibling; for (; x?.matches('[role="menuitemradio"]'); x = x.nextElementSibling) { x.setAttribute("aria-checked", String(x === b)); $(".k-on", x)?.remove(); if (x === b) { const s = document.createElement("span"); s.className = "k-on"; s.innerHTML = kIc(KD.ok, 14, 2.4); const k = $("kbd", x); k ? k.before(s) : x.append(s); } } }
+});
+/* wskazana pozycja jest jedna: gdy mysz wejdzie do menu, pokazowe wskazanie znika */
+$("main").addEventListener("pointerover", (e) => { const m = e.target.closest(".k-menu, .k-list"); if (m && e.target.closest(".k-it")) $$('.k-it[data-f="hover"]', m).forEach((x) => delete x.dataset.f); });
+$("main").addEventListener("input", (e) => { if (!e.target.matches("[data-filter]")) return; const box = e.target.closest(".k-menu, .k-pal"), q = e.target.value.trim().toLowerCase(); let n = 0; $$(".k-it", box).forEach((x) => { x.hidden = !x.textContent.toLowerCase().includes(q); delete x.dataset.f; if (!x.hidden && !n++) x.dataset.f = "hover"; }); $(".k-none", box).hidden = n > 0; $$("h5", box).forEach((h) => { let x = h.nextElementSibling, any = false; for (; x?.matches(".k-it"); x = x.nextElementSibling) any ||= !x.hidden; h.hidden = !any; }); });
+$("main").addEventListener("keydown", (e) => { if (!["ArrowDown", "ArrowUp"].includes(e.key)) return; const box = e.target.closest(".k-menu, .k-pal"); if (!box) return; e.preventDefault(); const all = $$(".k-it:not(:disabled, [hidden])", box), at = all.indexOf(document.activeElement), i = at < 0 ? (e.key === "ArrowDown" ? 0 : all.length - 1) : (at + (e.key === "ArrowDown" ? 1 : -1) + all.length) % all.length; $$('.k-it[data-f="hover"]', box).forEach((x) => delete x.dataset.f); all[i]?.focus(); });
+$$(".states button").forEach((b) => { b.onclick = () => go(b.dataset.s); });
+$$("[data-variant]").forEach((b) => { b.onclick = () => { $$("[data-variant]").forEach((x) => x.setAttribute("aria-pressed", String(x === b))); $$(".k:not([data-fixed])").forEach((k) => { k.dataset.look = b.dataset.variant; }); go(state); }; });
+go("btn");

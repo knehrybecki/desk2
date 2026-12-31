@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { setReducedMotion } from "@desk2/ui/reducedMotion";
 import { detectLang, translate, type Lang, type MessageKey } from "@/i18n";
 import type { Screen } from "@/lib/nav";
 import { RAIL_PINS, readPins } from "@/lib/rail";
@@ -17,6 +18,8 @@ export interface Prefs {
   gesturesOff: string[];
   /** Typos are corrected while writing (`lib/autocorrect.ts`). On by default. */
   autocorrect: boolean;
+  /** The lights, circles and faces stand, also when the system does not ask for it (`@desk2/ui/reducedMotion`). Off by default. */
+  reduceMotion: boolean;
   /** Screens the owner keeps on the left rail besides the fixed ones (`lib/rail.ts`). */
   railPins: Screen[];
 }
@@ -42,6 +45,7 @@ export function readPrefs(): Prefs {
     gesturesEnabled: false,
     gesturesOff: [],
     autocorrect: true,
+    reduceMotion: false,
     railPins: RAIL_PINS,
   };
   try {
@@ -55,6 +59,7 @@ export function readPrefs(): Prefs {
       gesturesEnabled: raw.gesturesEnabled === true,
       gesturesOff: Array.isArray(raw.gesturesOff) ? raw.gesturesOff.filter((id) => typeof id === "string") : [],
       autocorrect: raw.autocorrect !== false,
+      reduceMotion: raw.reduceMotion === true,
       railPins: readPins(raw.railPins),
     };
   } catch {
@@ -80,6 +85,7 @@ export function applyPrefs(p: Prefs = current): void {
   applyWindowTheme(p.windowTheme);
   applyTerminalTheme(themeById(p.term));
   document.documentElement.lang = p.lang;
+  setReducedMotion(p.reduceMotion);
 }
 
 export function hasStored(key: keyof Prefs): boolean {

@@ -42,7 +42,7 @@ impl Drop for Seen<'_> {
 pub(crate) fn run(app: &AppHandle, node: &str, ask: Ask, alive: &dyn Fn() -> bool) -> Result<Value, String> {
     let _seen = ask.acts().then(|| Seen::begin(app, node));
     match ask {
-        Ask::Notices { after, wait } => Ok(notices(app, after.as_deref(), Duration::from_secs(wait.min(super::MAX_WAIT).into()), alive)),
+        Ask::Notices { after, wait, talks } => Ok(notices(app, after.as_deref(), Duration::from_secs(wait.min(super::MAX_WAIT).into()), talks, alive)),
         Ask::NoticeAnswer { id, allow, text } => {
             inbox::act(app, inbox::Act::Answer { id, allow, text }, "computer").map_err(|e| if e == inbox::STALE { "stale".into() } else { e })?;
             Ok(json!({}))
@@ -73,13 +73,16 @@ pub(crate) fn run(app: &AppHandle, node: &str, ask: Ask, alive: &dyn Fn() -> boo
             window(app, json!({ "kind": "peerOpened", "slug": slug }), WINDOW)?;
             Ok(json!({ "slug": slug }))
         }),
+        Ask::NewTalk { key } => once(&format!("{node}:{key}"), || window(app, json!({ "kind": "peerNewTalk" }), WINDOW)),
+        Ask::Talk { slug, act, project } => window(app, json!({ "kind": "peerTalk", "slug": slug, "act": act, "project": project }), WINDOW),
         Ask::Close { slug } => phone_host::run(app, node, Action::CloseSession { slug }),
         Ask::Upload { id, name, offset, data } => phone_host::run(app, node, Action::Upload { id, name, offset, data }),
         Ask::Picture { slug, path, width, offset } => phone_host::run(app, node, Action::Picture { slug, path, width, offset }),
-        Ask::Board { .. } | Ask::Chats { .. } | Ask::Older { .. } | Ask::Configure { .. } | Ask::Catalog => {
+        Ask::Board { .. } | Ask::Talks { .. } | Ask::Chats { .. } | Ask::Older { .. } | Ask::Configure { .. } | Ask::Catalog => {
             let mut what = json!(ask);
             let kind = match &ask {
                 Ask::Board { .. } => "peerBoard",
+                Ask::Talks { .. } => "peerTalks",
                 Ask::Chats { .. } => "peerChats",
                 Ask::Older { .. } => "peerOlder",
                 Ask::Configure { .. } => "peerConfigure",
@@ -105,20 +108,25 @@ fn window(app: &AppHandle, ask: Value, time: Duration) -> Result<Value, String> 
     Ok(if answer.is_null() { json!({ "terminal": true }) } else { answer })
 }
 
-/// What waits for the owner here and what has ended, of the sessions alone. Held until something changes.
-fn notices(app: &AppHandle, after: Option<&str>, wait: Duration, alive: &dyn Fn() -> bool) -> Value {
+/// Whether the other computer can show this conversation: it is told of nothing that it could not open. Bots and mockups
+/// have no screen there yet, and Rozmowy only where the Desk is new enough to ask for them.
+fn shown_there(chat: &str, talks: bool) -> bool {
+    !chat.is_empty() && (!chat.contains(':') || (talks && chat.strip_prefix("talk:").is_some_and(|id| !id.is_empty() && !id.contains(':'))))
+}
+
+/// What waits for the owner here and what has ended, of sessions and conversations. Held until something changes.
+fn notices(app: &AppHandle, after: Option<&str>, wait: Duration, talks: bool, alive: &dyn Fn() -> bool) -> Value {
     let until = Instant::now() + wait;
     let (mut seen, mut counted) = (inbox::changes(), Instant::now());
     loop {
         let mut view = inbox::for_phone(app);
-        // Rozmowy, bots and mockups cannot be opened from another computer yet, so it is not told of them.
-        let tile = |chat: &Value| chat.as_str().is_some_and(|c| !c.is_empty() && !c.contains(':'));
+        let shown = |chat: &Value| chat.as_str().is_some_and(|c| shown_there(c, talks));
         for (key, of) in [("rows", Some("chat")), ("dots", None)] {
             if let Some(all) = view[key].as_array_mut() {
-                all.retain(|row| tile(of.map_or(row, |of| &row[of])));
+                all.retain(|row| shown(of.map_or(row, |of| &row[of])));
             }
         }
-        let body = json!({ "working": working(app), "rows": view["rows"], "dots": view["dots"] });
+        let body = json!({ "working": working(app, talks), "rows": view["rows"], "dots": view["dots"] });
         let rev = rev_of(&body);
         if after != Some(rev.as_str()) || Instant::now() >= until || !alive() {
             let same = after == Some(rev.as_str());
@@ -132,9 +140,10 @@ fn notices(app: &AppHandle, after: Option<&str>, wait: Duration, alive: &dyn Fn(
     }
 }
 
-fn working(app: &AppHandle) -> usize {
-    let chats = app.state::<chat::Chats>().running().iter().filter(|(id, _)| id.starts_with("seschat:")).count();
-    chats + app.state::<crate::App>().states().iter().filter(|s| s.state == hooks::State::Working).count()
+fn working(app: &AppHandle, talks: bool) -> usize {
+    let chats = app.state::<chat::Chats>();
+    let answers = chats.running().iter().filter(|(id, _)| id.starts_with("seschat:") || (talks && id.starts_with("chat-"))).count();
+    answers + app.state::<crate::App>().states(&chats).iter().filter(|s| s.state == hooks::State::Working).count()
 }
 
 fn with_rev(mut body: Value, rev: &str) -> Value {
@@ -194,6 +203,16 @@ pub(crate) fn sent_here(file: &str, folder: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A Desk from before Rozmowy would open a session of that name, which is not there.
+    #[test]
+    fn an_older_desk_is_told_only_of_sessions() {
+        assert!(shown_there("shop-claude-1", false) && shown_there("shop-claude-1", true));
+        assert!(!shown_there("talk:chat-1", false) && shown_there("talk:chat-1", true));
+        for other in ["", "bot:b1", "mockup:m1", "talk:", "talk:session:x"] {
+            assert!(!shown_there(other, true), "{other}");
+        }
+    }
 
     /// A reply lost on the way makes the other side ask again: that must not open a second session.
     #[test]

@@ -1,13 +1,24 @@
 //! Runs a program that must not keep Desk waiting for ever: a stuck git or tmux
 //! would stop every workflow for the whole night.
-use std::io::Read;
+use std::io::{ErrorKind, Read};
 use std::process::{Command, Output, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 pub(crate) fn output(command: &mut Command, limit: Duration) -> Result<Output, String> {
+    run(command, limit).map_err(|e| {
+        if e.kind() != ErrorKind::TimedOut {
+            return e.to_string();
+        }
+        let s = limit.as_secs();
+        tr!(format!("program nie odpowiada od {s} s"), format!("the program has not answered for {s} s"))
+    })
+}
+
+/// The same for a caller that tells a missing program from one that hangs (`TimedOut`).
+pub(crate) fn run(command: &mut Command, limit: Duration) -> std::io::Result<Output> {
     let until = Instant::now() + limit;
-    let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
+    let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
     let (out, err) = (collect(child.stdout.take()), collect(child.stderr.take()));
     let ended = || -> Option<Output> {
         let left = || until.saturating_duration_since(Instant::now());
@@ -24,8 +35,7 @@ pub(crate) fn output(command: &mut Command, limit: Duration) -> Result<Output, S
     ended.ok_or_else(|| {
         let _ = child.kill();
         let _ = child.wait();
-        let s = limit.as_secs();
-        tr!(format!("program nie odpowiada od {s} s"), format!("the program has not answered for {s} s"))
+        ErrorKind::TimedOut.into()
     })
 }
 

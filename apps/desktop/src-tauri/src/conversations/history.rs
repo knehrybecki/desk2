@@ -51,6 +51,8 @@ pub struct Session {
     pub gone: bool,
     /// The project of a worktree that is gone.
     pub worktree_of: Option<String>,
+    /// Held by voice with the assistant of Desk: it has a list of its own in Głos.
+    pub voice: bool,
 }
 
 /// The last thing said, on one line.
@@ -95,6 +97,8 @@ struct Summary {
     branch: Option<String>,
     /// Manager mode was on at the beginning or at the end.
     manager: bool,
+    /// It began as a voice conversation.
+    voice: bool,
 }
 
 #[derive(Clone, Default)]
@@ -305,6 +309,7 @@ pub fn list(accounts: &[Account], own: &HashMap<String, String>, loose: &Path, c
             children: 0,
             gone: false,
             worktree_of: None,
+            voice: summary.voice,
             id: file.id.clone(),
             agent: file.agent.into(),
             account: file.account.clone(),
@@ -342,7 +347,53 @@ pub fn read(accounts: &[Account], agent: &str, account: &str, id: &str) -> Resul
     let file = transcripts(&own).into_iter().find(|t| t.id == id).ok_or_else(gone)?;
     let mut open = File::open(&file.path).map_err(|e| e.to_string())?;
     let (text, cut) = tail(&mut open, SHOWN_BYTES).map_err(|e| e.to_string())?;
+    let text = if agent == "claude" { spoken(text) } else { text };
     Ok(past(agent, id, &text, cut))
+}
+
+/// How Claude Code marks the words of a call. They are no messages for it, so the replay of a transcript skips them.
+const CALL_WORDS: &str = "\"voice_call_talk\"";
+
+/// The words of a call as messages of both sides.
+fn spoken(text: String) -> String {
+    if !text.contains(CALL_WORDS) {
+        return text;
+    }
+    let mut out = String::with_capacity(text.len());
+    for line in text.lines() {
+        match line.contains(CALL_WORDS).then(|| call_message(line)).flatten() {
+            Some(message) => out.push_str(&message),
+            None => out.push_str(line),
+        }
+        out.push('\n');
+    }
+    out
+}
+
+fn call_message(line: &str) -> Option<String> {
+    use crate::claude_call::Said as Call;
+    let (role, content, stop) = match crate::claude_call::said(line)? {
+        Call::Person(words) => ("user", Value::from(words), Value::Null),
+        Call::Claude(words) => ("assistant", serde_json::json!([{"type": "text", "text": words}]), Value::from("end_turn")),
+        Call::Written(_) | Call::TurnEnd => return None,
+    };
+    let entry = serde_json::from_str::<Value>(line).ok()?;
+    let message = serde_json::json!({"role": role, "content": content, "stop_reason": stop});
+    Some(serde_json::json!({"type": role, "uuid": entry["uuid"], "timestamp": entry["timestamp"], "message": message}).to_string())
+}
+
+/// What Desk's voice assistant is told at the start (`TALK` in voice/live_start.rs); Codex writes it down in the rollout.
+const VOICE_ASSISTANT: &str = "Jesteś asystentem głosowym Deska";
+
+/// Whether Desk opened a call with this message. The key that mutes the call may have left its letter before the words.
+fn opens_call(text: &str) -> bool {
+    text.find(crate::claude_call::IN_POLISH).is_some_and(|at| at <= 2)
+}
+
+/// `/voice call` typed as a command: older calls began with nothing more.
+fn starts_call(entry: &Value) -> bool {
+    entry["type"] == "user"
+        && message_text(entry).is_some_and(|raw| raw.contains("<command-name>/voice</command-name>") && raw.contains("<command-args>call</command-args>"))
 }
 
 /// Runs over the files on a few threads, results in order.
@@ -649,21 +700,30 @@ fn claude(file: &mut File, size: u64, scan: &mut RunScan, owner: Owner, dir: &st
     let mut first_id = None;
     let mut run_prompt = false;
     for line in BufReader::new(Read::by_ref(file).take(HEAD_BYTES)).lines().take(HEAD_LINES) {
-        let Some(entry) = line.ok().and_then(|line| serde_json::from_str::<Value>(&line).ok()) else { continue };
+        let Ok(line) = line else { continue };
+        let Ok(entry) = serde_json::from_str::<Value>(&line) else { continue };
         places.extend(entry["cwd"].as_str().map(str::to_string));
+        found.voice |= found.first.is_empty() && starts_call(&entry);
+        // A call is named after what the person said first, not after what Desk wrote to begin it.
+        if found.voice && let Some(crate::claude_call::Said::Person(words)) = crate::claude_call::said(&line) {
+            found.first = words;
+            break;
+        }
         if let Some(text) = claude_typed(&entry) {
             let text = topic(&text);
             found.manager |= message_text(&entry).is_some_and(|raw| has_manager_note(&raw));
+            let opening = opens_call(text);
+            found.voice |= found.first.is_empty() && opening;
             if found.first.is_empty() {
                 found.program = entry["entrypoint"].as_str().is_some_and(|e| e.starts_with("sdk"));
                 run_prompt = found.program && crate::automations::is_run_prompt(text);
                 found.branch = branch(&entry["gitBranch"]);
                 first_id = entry["uuid"].as_str().map(str::to_string);
             }
-            if found.first.is_empty() || tells(text) {
+            if found.first.is_empty() || (tells(text) && !opening) {
                 found.first = text.into();
             }
-            if tells(text) {
+            if tells(text) && !opening {
                 break;
             }
         }
@@ -720,7 +780,8 @@ fn claude(file: &mut File, size: u64, scan: &mut RunScan, owner: Owner, dir: &st
         }
         prompts.insert(first_id);
         found.answered = scan.continued || prompts.len() > 1;
-        found.title = custom.or(ai);
+        // Claude names a call after the words with which Desk began it ("Rozmowa wyłącznie po polsku").
+        found.title = custom.or(ai.filter(|_| !found.voice));
         found.last = last;
         found.model = model;
         found.branch = on.or(found.branch);
@@ -775,6 +836,8 @@ fn codex(file: &mut File, size: u64, scan: &mut RunScan, owner: Owner) -> Option
     let mut run_prompt = false;
     for line in lines.take(HEAD_LINES) {
         let Some(entry) = line.ok().and_then(|line| serde_json::from_str::<Value>(&line).ok()) else { continue };
+        found.voice |= found.first.is_empty() && entry["payload"]["role"] == "developer"
+            && codex_text(&entry).is_some_and(|text| text.contains(VOICE_ASSISTANT));
         if let Some((true, text)) = codex_message(&entry) {
             found.manager |= codex_text(&entry).is_some_and(|raw| has_manager_note(&raw));
             let text = topic(&text);
@@ -910,14 +973,41 @@ mod tests {
             Session {
                 id: B.into(), agent: "claude".into(), account: "claude-home".into(), path: crm.display().to_string(), title: "napraw logowanie".into(),
                 last: Some(Said { mine: true, text: "napraw logowanie".into() }), model: None, branch: Some("main".into()), messages: None, modified_ms: 20_000,
-                tile: None, manager: false, lead: None, children: 0, gone: false, worktree_of: None,
+                tile: None, manager: false, lead: None, children: 0, gone: false, worktree_of: None, voice: false,
             },
             Session {
                 id: A.into(), agent: "claude".into(), account: "claude-work".into(), path: shop.display().to_string(), title: "Koszyk w sklepie".into(),
                 last: Some(Said { mine: false, text: "Koszyk **działa**.".into() }), model: Some("claude-opus-5-6".into()), branch: Some("feat/x".into()),
-                messages: None, modified_ms: 10_000, tile: None, manager: false, lead: None, children: 0, gone: false, worktree_of: None,
+                messages: None, modified_ms: 10_000, tile: None, manager: false, lead: None, children: 0, gone: false, worktree_of: None, voice: false,
             },
         ]);
+    }
+
+    #[test]
+    fn a_call_is_marked_named_after_the_first_words_and_read_with_them() {
+        let desk = Desk::new();
+        let (claude, codex) = (desk.account("claude", "claude-default"), desk.account("codex", "codex-default"));
+        let app = desk.folder("app");
+        let talk = |n: u32, words: &str| json!({"type": "system", "subtype": "voice_call_talk", "uuid": format!("t{n}"), "cwd": app, "isMeta": true,
+            "timestamp": format!("2026-12-22T10:00:{n:02}Z"), "origin": {"kind": "voice-call"}, "content": format!("[TALK FROM A VOICE CALL - NOT USER INPUT]\n{words}")});
+        let begin = typed_line(1, &app, "cli", "<command-name>/voice</command-name>\n<command-message>voice</command-message>\n<command-args>call</command-args>");
+        let polish = crate::claude_call::IN_POLISH;
+        write(&claude_file(&claude, &app, A), 4, &[
+            begin.clone(), typed_line(2, &app, "cli", &format!("m{polish}")), answer(3, &app, "OK"),
+            talk(4, "User (voice): Otwórz przeglądarkę"), talk(5, "Claude (voice): Otwieram."),
+            json!({"type": "ai-title", "aiTitle": "Rozmowa wyłącznie po polsku"}),
+        ]);
+        write(&claude_file(&claude, &app, B), 3, &[begin, talk(2, "User (voice): Która godzina")]);
+        // A task that only quotes these words is not a call.
+        write(&claude_file(&claude, &app, C), 2, &[typed_line(1, &app, "cli", &format!("Popraw tekst w kodzie: {polish}")), answer(2, &app, "Gotowe.")]);
+        let accounts = [claude, codex];
+        let found = desk.list(&accounts, &[], false);
+        assert_eq!(found.iter().map(|s| (s.id.as_str(), s.voice)).collect::<Vec<_>>(), [(A, true), (B, true), (C, false)]);
+        assert_eq!((found[0].title.as_str(), found[1].title.as_str()), ("Otwórz przeglądarkę", "Która godzina"));
+
+        let said = read(&accounts, "claude", "claude-default", A).unwrap();
+        let texts: Vec<String> = said.iter().filter_map(|p| serde_json::to_value(p).unwrap()["text"].as_str().map(str::to_string)).collect();
+        assert!(texts.ends_with(&["Otwórz przeglądarkę".into(), "Otwieram.".into()]), "{texts:?}");
     }
 
     #[test]

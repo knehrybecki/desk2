@@ -13,12 +13,23 @@ zostali uprzedzeni. Polecenie „hej desk, transkrypcja” otwiera tę zgodę,
 nie zaczyna nagrywać w tle. Zgoda jest jednorazowa i wygasa po minucie.
 Globalny wskaźnik REC udostępnia pauzę i Stop także poza ekranem Głos.
 
-Źródła są niezależne: mikrofon przez cpal, dźwięk systemu macOS 13+ przez
-ScreenCaptureKit. Zaznaczenie mikrofon + system nigdy nie przełącza po cichu
-na sam mikrofon, jeśli system odmówi dostępu albo strumień się zerwie.
-Windows/Linux mają jawny brak
-obsługi dźwięku systemu; można wybrać sam mikrofon. Uprawnienie macOS
-Nagrywanie ekranu jest potrzebne dla systemu, Mikrofon dla wejścia.
+Mikrofon korzysta z cpal. Przy opcji „Mikrofon + dźwięk systemu” Desk
+osobno rozpoznaje mowę z wyjścia audio. Odmowa dostępu lub zerwanie
+strumienia przerywa transkrypcję. Sam mikrofon można wybrać ręcznie.
+
+- **macOS 13+** korzysta ze ScreenCaptureKit. Potrzebne są zgody na
+  nagrywanie ekranu i dostęp do mikrofonu.
+- **Windows** korzysta z WASAPI loopback przez cpal. Przed rozpoczęciem
+  ustaw wyjście spotkania jako domyślne. Zmiana domyślnego wyjścia
+  przerywa transkrypcję z komunikatem. Rozpocznij ją ponownie.
+- **Linux** korzysta z monitora domyślnego wyjścia. Desk szuka najpierw
+  `pactl` i `parec` z pakietu `pulseaudio-utils` (PulseAudio lub PipeWire-Pulse),
+  potem `wpctl` i `pw-record` (WirePlumber i PipeWire) w `/usr/bin`.
+  Wybierz wyjście przed nagraniem. Po doinstalowaniu narzędzi lub
+  uruchomieniu usługi kliknij „Sprawdź ponownie”.
+
+Sprawdzanie dostępności nie otwiera strumienia nagrywania. Na Windows
+i Linuksie na wybranym wyjściu słychać też inne aplikacje i samego Deska.
 
 Rozpoznawanie używa istniejącego lokalnego Parakeet. Pauza odrzuca audio
 z poprzedniej generacji, niedokończone VAD oraz wyniki rozpoznania z tej
@@ -71,7 +82,8 @@ nakładających się głosach, szumie ani różnych językach.
 
 - voice/transcription.rs: kontroler, archiwum, podsumowania i komendy Tauri.
 - voice/transcription_flow.rs: epoki pauzy, bariera zamknięcia i zgoda.
-- voice/system_audio.rs: macOS ScreenCaptureKit i dekodowanie PCM.
+- voice/system_audio.rs oraz voice/system_audio/{wasapi,linux}.rs obsługują
+  źródła systemowe i przekazują próbki mono 16 kHz do transkrypcji.
 - voice/diarize.rs: heurystyka mówców.
 - voice/stt.rs i mic.rs: wspólna kolejka Parakeet i oznaczone porcje audio.
 - TranscriptionPanel.tsx, TranscriptionIndicator.tsx: ekran i wskaźnik.

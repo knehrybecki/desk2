@@ -1,7 +1,7 @@
 // Runs the bar over the system from Desk's window: takes the orders of its page, steers the session and the microphone,
 // and sends back what the page should show. Everything outside is injected (see state/bar.tsx). No DOM, no Tauri.
 import type { Lang } from "@/i18n";
-import { barMarks, barView, quickFrame, quickMarks, type BarMarks, type BarOrder, type BarPermissionId, type BarView } from "./bar";
+import { barMarks, barView, quickFrame, quickMarks, type BarHoldState, type BarMarks, type BarOrder, type BarPermissionId, type BarView } from "./bar";
 import type { BarTalk } from "./barTalk";
 import type { EveningWords } from "./eveningWords";
 import type { LiveMic } from "./liveMic";
@@ -119,6 +119,10 @@ export class BarHost {
   private speechOverride: ClickSpeechMode | null = null;
   /** Quick-bar consent id already read aloud. */
   private quickAskedId: number | null = null;
+  /** Held Fn / global dictation session: shown over the system without taking keyboard focus. */
+  private hold: BarHoldState | null = null;
+  /** The bar came up only for `hold`, so it goes away cleanly when `hold` ends. */
+  private broughtForHold = false;
 
   constructor(private deps: BarHostDeps) {
     if (deps.quick) {
@@ -164,6 +168,39 @@ export class BarHost {
     this.offs.forEach((off) => off());
   }
 
+  /** Updates the held-Fn / global dictation view in the bar without taking keyboard focus. */
+  setHold(next: BarHoldState | null): void {
+    const prev = this.hold;
+    if (
+      prev?.phase === next?.phase &&
+      prev?.kind === next?.kind &&
+      prev?.toggle === next?.toggle &&
+      prev?.toggleKey === next?.toggleKey &&
+      prev?.heard === next?.heard
+    ) return;
+    if (!next) {
+      this.hold = null;
+      if (this.broughtForHold) this.shut();
+      else if (this.open) this.refresh();
+      return;
+    }
+    // If the user already opened the bar (e.g. dictating into its input or running a task),
+    // keep their open bar undisturbed and never steal focus from its field.
+    if (this.open && !this.broughtForHold) {
+      this.hold = null;
+      return;
+    }
+    this.hold = next;
+    if (!this.open) {
+      this.open = true;
+      this.broughtForHold = true;
+      this.fresh();
+      void this.look();
+      this.deps.appear?.();
+    }
+    this.refresh();
+  }
+
   /**
    * Right ⌘ held alone (voice://quick). `down`: it has been held long enough;
    * `up`: let go; `cancel`: another key made it an ordinary shortcut.
@@ -171,6 +208,7 @@ export class BarHost {
   quickKey(phase: "down" | "up" | "cancel"): void {
     const quick = this.quickBar;
     if (!quick) return;
+    if (this.hold) return;
     const { session, mic, settings } = this.deps;
     if (phase === "down") {
       const { consent } = session.getState();
@@ -241,7 +279,12 @@ export class BarHost {
     this.open = true;
     switch (order.type) {
       case "opened":
-        // The person calls the bar itself: the short command gives way.
+        // The person calls the bar itself: any short command or hold view gives way.
+        if (this.broughtForHold) {
+          this.broughtForHold = false;
+          this.hold = null;
+          mode = undefined;
+        }
         if (this.quickBar?.state) {
           this.brought = false;
           this.quickBar.close();
@@ -623,6 +666,8 @@ export class BarHost {
     const { mic } = this.deps;
     this.open = false;
     this.brought = false;
+    this.broughtForHold = false;
+    this.hold = null;
     this.answering = false;
     this.hadConsent = false;
     this.quickBar?.close();
@@ -643,7 +688,7 @@ export class BarHost {
   /** What the bar does by itself when nothing happens. */
   private wait() {
     clearTimeout(this.timer);
-    if (this.speaking) return;
+    if (this.speaking || this.hold) return;
     const { mic, talk } = this.deps;
     if (this.talking) {
       if (talk?.getState()?.mode === "listening") this.timer = setTimeout(() => talk.close(), UNANSWERED_MIC_MS);
@@ -681,6 +726,7 @@ export class BarHost {
         live,
         talk,
         quick: this.shownQuick(),
+        hold: this.open && this.broughtForHold ? this.hold : null,
         handed: this.handed,
         told: this.told,
         app: this.app,

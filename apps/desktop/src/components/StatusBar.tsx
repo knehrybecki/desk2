@@ -64,7 +64,7 @@ export function StatusBar({ coffee, locked }: { coffee: string; locked: boolean 
   const usage = usageQuery.data ?? [];
   const { data: status } = useQuery({ queryKey: ["status-runtime"], queryFn: routingApi.status, enabled, refetchInterval: 30_000 });
   const { data: servers } = useQuery({ queryKey: ["status-servers"], queryFn: api.serversLoad, enabled, refetchInterval: 60_000 });
-  const { data: docker } = useQuery({ queryKey: ["status-docker"], queryFn: api.dockerSnapshot, enabled, refetchInterval: 60_000, retry: false });
+  const { data: docker } = useQuery({ queryKey: ["status-docker"], queryFn: () => api.dockerSnapshot(), enabled, refetchInterval: 60_000, retry: false });
   const { data: thermal } = useThermal(awake);
   useThermalNews(awake ? thermal : null);
   const { data: work } = useWork(enabled);
@@ -93,6 +93,7 @@ export function StatusBar({ coffee, locked }: { coffee: string; locked: boolean 
     const content = (
       <>
         {p.agent && <AgentAvatar id={avatarForAgent(p.agent)} size="xs" live={atWork.has(p.agent)} />}
+        {p.agent && atWork.has(p.agent) && <span className="sr-only">{tr("pracuje")}</span>}
         {dotClass && <span className={dotClass} aria-hidden="true" />}
         <span style={tone ? { color: tone } : undefined}>{p.text}</span>
       </>

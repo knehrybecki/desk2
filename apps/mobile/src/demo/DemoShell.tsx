@@ -10,7 +10,7 @@ import { nightOf, planOf } from '../desk/eveningPlan';
 import { FrontMobileFlow } from '../desk/FrontScreens';
 import { HomeScreen } from '../desk/Home';
 import { BotsScreen, Tabs, UsageScreen, type Tab } from '../desk/ListScreens';
-import { agentName, greeting, places, sessionRows, talkRows, waits, type Wait } from '../desk/logic';
+import { agentName, greeting, places, sessionRows, talkRows, voiceDays, waits, type Wait } from '../desk/logic';
 import { MockupsScreen } from '../desk/Mockups';
 import { MoreScreen, SettingsScreen, type MorePlace } from '../desk/MoreScreens';
 import { ReportSheet } from '../desk/ReportSheet';
@@ -23,7 +23,7 @@ import { OptionsSheet } from '../desk/ChatSheets';
 import { Composer } from '../desk/Composer';
 import { ListSheet } from '../desk/Sheets';
 import { swarmTr } from '../desk/swarmLogic';
-import { TalksScreen } from '../desk/Talks';
+import { TalksScreen, type TalkView } from '../desk/Talks';
 import { C, ICON, IconButton } from '../desk/ui';
 import type { Frame } from '../desk/useRemote';
 import { useClock } from '../desk/usePoll';
@@ -67,6 +67,7 @@ export function DemoShell({ onExit }: { onExit: () => void }) {
   /** The sheet with what can be added to a message. */
   const [adding, setAdding] = useState(false);
   const [query, setQuery] = useState('');
+  const [talkView, setTalkView] = useState<TalkView>('talks');
   const [report, setReport] = useState<{ id: string; answer: Answer } | null>(null);
   const [reported, setReported] = useState<ReadonlySet<string>>(NOTHING);
   const [pointer, setPointer] = useState({ x: DRAWN.w * 0.62, y: DRAWN.h * 0.45 });
@@ -207,7 +208,7 @@ export function DemoShell({ onExit }: { onExit: () => void }) {
         onCopy={async () => { notHere(); return false; }} onQuote={(text) => setQuotes((all) => ({ ...all, [id]: quoteOf(text) }))} onStop={notHere} onRetry={notHere} onModel={notHere}
         reported={(started) => reported.has(`${id}:${started}`)} onReport={(turn, model) => setReport({ id: `${id}:${turn.started}`, answer: { text: answerOf(turn), agent: agentName(agent, w), model } })}
         chat={{
-          agent: bot ? '' : agent, bot, title: row?.title ?? bot?.name ?? talks.find((t) => t.talk.id === id)?.title ?? '',
+          agent: bot ? '' : agent, bot, title: row?.title ?? bot?.name ?? talks.find((t) => t.talk.id === id)?.title ?? data.voice.find((t) => t.id === id)?.title ?? '',
           turns: [...chat.turns, ...mine], busy: chat.busy && !mine.length, cut: false, from: row ? where : undefined, began: chat.began, model: DEMO_MODEL[agent], effort: w.effort.high, message: null, waiting: NONE, traces,
         }}
         composer={(
@@ -265,7 +266,7 @@ export function DemoShell({ onExit }: { onExit: () => void }) {
     switch (tab) {
       case 'sessions': return <SessionsScreen {...tree} banner={null} onSearch={notHere} />;
       case 'talks': return (
-        <TalksScreen w={w} locale={locale} now={now} banner={null} talks={talkRows(data.talks, w, query)} count={talks.length} query={query} onQuery={setQuery} message={null} online onOpen={openChat} onMore={notHere} onNew={notHere} />
+        <TalksScreen w={w} locale={locale} now={now} banner={null} view={talkView} onView={setTalkView} talks={talkRows(data.talks, w, query)} days={voiceDays(data.voice, now, w, query)} count={talkView === 'voice' ? data.voice.length : talks.length} query={query} onQuery={setQuery} message={null} online onOpen={openChat} onMore={notHere} onNew={notHere} />
       );
       case 'mockups': return <MockupsScreen w={w} locale={locale} now={now} mockups={NONE} message={null} banner={null} read={() => Promise.reject(new Error('demo'))} onOpen={notHere} />;
       case 'more': return <MoreScreen w={w} computer={data.computer.name} state={computerState(data.computer, w)} bots={data.bots.bots.length} swarms={{ name: swarmTr(locale)('Roje'), count: 0 }} unread={0} look={look} awake onAwake={notHere} onOpen={go} />;

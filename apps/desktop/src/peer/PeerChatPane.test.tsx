@@ -84,7 +84,8 @@ it("says that only a part was copied when the connection goes in the middle", as
 it("says at once why no file can be sent", async () => {
   await open({ files: false });
   const why = "Ten komputer nie ma prawa wysyłać plików. Zmienisz to na PC w domu: „Zdalnie i telefon”, „Twoje komputery”.";
-  const clip = host.querySelector<HTMLButtonElement>(".clip-tool")!;
+  await act(async () => host.querySelector<HTMLButtonElement>(".add-tool")!.click());
+  const clip = host.querySelector<HTMLButtonElement>(".plus-menu .choice")!;
   expect([clip.disabled, clip.title]).toEqual([true, why]);
   const e = new Event("paste", { bubbles: true, cancelable: true });
   Object.defineProperty(e, "clipboardData", { value: { files: [new File(["x"], "a.png", { type: "image/png" })], items: [], types: ["Files"], getData: () => "" } });

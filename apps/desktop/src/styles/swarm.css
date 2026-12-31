@@ -118,7 +118,8 @@
 /* ── The finished change ─────────────────────────────────────────────────── */
 .rj-wynik{display:flex;flex-direction:column;gap:20px;padding:20px}
 .rj-gotowa{display:flex;flex-direction:column;gap:20px;padding:20px 24px;border-radius:var(--radius-2xl)}
-.rj-zdanie{display:flex;flex-direction:column;gap:4px;max-width:620px}
+.rj-gotowa-head{display:flex;align-items:center;gap:16px}
+.rj-zdanie{display:flex;flex-direction:column;gap:4px;max-width:620px;min-width:0}
 .rj-zdanie h2{font-size:var(--text-body);line-height:20px;font-weight:600;overflow-wrap:anywhere;user-select:text}
 .rj-zdanie p{font-size:13px;line-height:20px}
 .rj-lista{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr));gap:8px 24px;font-size:13px;line-height:20px}
@@ -162,12 +163,8 @@
 /* ── The list of sessions ────────────────────────────────────────────────── */
 .rj-znak{display:grid;flex:none;grid-template-columns:1fr 1fr;gap:2px;width:24px;height:24px;padding:2px;border-radius:8px;background:var(--elevated);box-shadow:inset 0 0 0 1px var(--hairline-strong);color:var(--fg)}
 .se .rj-znak svg:not(.chat-tile svg){width:9px;height:9px;stroke:none;stroke-width:inherit}
-.se .rj-pomocnik{height:26px;padding:0 8px;gap:8px;width:calc(100% - 16px)}
-/* Under a swarm that itself stands under its Manager. */
-.se .rj-pomocnik[data-depth="2"]{padding-left:24px}
-.se .rj-pomocnik[data-depth="3"]{padding-left:40px}
-.se .rj-pomocnik[data-depth="4"]{padding-left:48px}
-.se .rj-pomocnik[aria-current="true"]{background:var(--hairline)}
+.se .rj-pomocnik{min-height:26px;gap:8px}
+.se .rj-pomocnik[aria-current="true"]{background:color-mix(in oklab,var(--fg) 7%,transparent);color:var(--fg)}
 .se .rj-pomocnik .av svg{stroke-width:inherit}
 .se .rj-pomocnik .fl-status{gap:6px}
 

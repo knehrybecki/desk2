@@ -71,7 +71,9 @@ async function summonAssistant(engine: CallEngine, question?: string): Promise<v
     if (question) await engine.sendUserMessage(question);
     return;
   }
-  const started = await api.voiceLiveStart(chosen, await api.chatDir());
+  const started = chosen === "claude"
+    ? await api.voiceLiveStart(chosen)
+    : await api.voiceLiveStart(chosen, await api.chatDir());
   if (started.active === "local") throw new Error(`Nie udało się uruchomić rozmowy (${chosen}).`);
   // Waits in the queue of the conversation until the assistant is ready.
   if (question) await api.voiceLiveText(question);

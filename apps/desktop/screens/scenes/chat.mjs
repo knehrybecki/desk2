@@ -27,9 +27,11 @@ export const CHATS = [
   { id: "czat: odpowiedź na zgodę", ...about, states: [
     { name: "zezwolono", steps: [say(CHAT, [reset, ...CHAT_STATES["zgoda na polecenie"]]), click("css:.kw-consent .btn-primary")] },
   ] },
+  { id: "czat: zgoda na cały plik", ...about, states: [{ name: "zapis", steps: [say(CHAT, [reset, asked("Napisz filtr od nowa."), start, { type: "permission_request", id: "w1", tool: "Write", summary: JSON.stringify({ file_path: "src/filter.ts", content: "export const filter = 1;\n" }), cwd: "/Users/adam/Documents/projects/acme-crm" }])] }] },
   { id: "czat: widok pełny", ...about, storage: { "desk2.chat.view": "full" }, states: ["kroki zakończone", "kilku pomocników", "myśli"].map((name) => ({ name, steps: [say(CHAT, [reset, ...CHAT_STATES[name]])] })) },
   { id: "czat: rozwinięte", ...about, states: [
-    { name: "kroki", steps: [say(CHAT, [reset, ...CHAT_STATES["kroki w toku"]]), click("css:.kw-trail-head")] },
+    { name: "skończone kroki", steps: [say(CHAT, [reset, ...CHAT_STATES["zmiany w plikach"]]), click("css:.kw-trail-head")] },
+    { name: "zwinięte wiersze", steps: [click("css:button.kw-item")] },
     { name: "okno pomocnika", steps: [say(CHAT, [reset, ...CHAT_STATES["kilku pomocników"]]), click("css:.kw-branch .kw-row", { nth: 1 })] },
   ] },
   { id: "czat w sesjach: zgoda", screen: "sesje", group: "czat", at: "/sessions?notices=none&view=chat", states: [
@@ -82,7 +84,7 @@ export const CHATS = [
     { name: "polecenia po ukośniku", steps: [type(FIELD, "/")] },
     { name: "długi tekst", steps: [key("Escape"), type(FIELD, "Pierwsza linia.\n".repeat(14))] },
     ...menus([
-      ["menu plusa", "Dodaj plik, skill albo narzędzie"], ["uprawnienia", "Uprawnienia"], ["wybór modelu", "css:.model-pick"], ["kontekst", "Kontekst"],
+      ["menu plusa", "Dodaj plik, załącznik, skill albo narzędzie"], ["uprawnienia", "Uprawnienia"], ["wybór modelu", "css:.model-pick"], ["kontekst", "Kontekst"],
       ["tryb wytrwały", "Tryb wytrwały"], ["widok kroków", "Ile kroków agenta widać"], ["gałąź", "Zmień gałąź"],
     ]),
   ] },

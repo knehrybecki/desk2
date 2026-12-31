@@ -5,7 +5,7 @@ import { CHAT_INDEX_KEY, getHistoryWindow, loadWholeHistory, type RecoverRequest
 import { migrateLegacyChatStorage } from "./chatHistoryMigration";
 import type { Turn } from "./chatModel";
 import { ChatStore, type ChatBackend } from "./chatStore";
-import { forgetTileChat, KeptChats } from "./keptChats";
+import { forgetTileChat, isLoose, KeptChats, looseRows } from "./keptChats";
 import { corruptHistoryText } from "@/components/chat/CorruptHistoryBar";
 import { makeTr } from "@/i18n/tpl";
 
@@ -574,6 +574,74 @@ describe("transcript recovery on open and scroll-up", () => {
     expect(corruptHistoryText(en, true)).toContain("recovered it from the agent");
     expect(corruptHistoryText(en, false)).toContain("damaged file has been kept");
     expect(en("Pokaż plik")).toBe("Show file");
+    stop();
+  });
+
+  it("gives the settings of a damaged conversation to the repair and keeps them, also when no index knew it", async () => {
+    const storage = makeStorage();
+    const fake = makeFakeHistoryBackend();
+    fake.backend.read = vi.fn(async () => {
+      throw new Error("corrupt history meta /support/chat-history/abc/meta.json: expected value at line 1");
+    });
+    const recover = vi.fn(async (_req: RecoverRequest): Promise<RecoverResult> => ({
+      prependedTurns: [userTurn("rec-u1", "PRZED1", 1000), agentTurn("rec-a1", "PRZED1", 1001)],
+      addedTotal: 2, totalTurns: 2, startOffset: 0, hasMoreOnDisk: false, hasMoreInTranscript: false, complete: true, foundTranscript: true,
+    }));
+    fake.backend.recover = recover;
+    const id = "seschat:proba-1";
+    const meta = { title: "Próba", createdAt: 1000, cwd: "/p/proba", projectPath: "/p/proba", projectName: "proba", modelIdx: 1, effort: 3, perm: "yolo", tile: "proba-1" };
+    storage.setItem(CHAT_INDEX_KEY, JSON.stringify({ [id]: { id, kind: "tile", meta, sessionId: SID, usage: null, at: 1001, turnCount: 2, byteSize: 1, updatedAt: 1001 } }));
+
+    const store = new ChatStore(makeChatBackend(), () => 3000);
+    const kept = new KeptChats(store, storage, fake.backend);
+    const stop = kept.connect();
+    kept.open(id);
+    (kept as unknown as { index: Map<string, unknown> }).index.delete(id);
+    await kept.ensureLoaded(id);
+
+    expect(recover.mock.calls[0]![0]).toMatchObject({ repairCorrupt: true, meta });
+    expect(JSON.parse(storage.getItem(CHAT_INDEX_KEY)!)[id]).toMatchObject({ kind: "tile", meta, sessionId: SID, turnCount: 2, recoveredComplete: true });
+    expect(kept.all().find((r) => r.id === id)).toMatchObject({ title: "Próba", projectName: "proba", tile: "proba-1" });
+    stop();
+  });
+
+  it("heals a session written with empty settings: it is a tile again, never a conversation of Rozmowy", async () => {
+    const storage = makeStorage();
+    const id = "seschat:foo";
+    const damaged = { id, kind: "loose" as const, meta: {}, sessionId: SID, usage: null, at: 1001, turnCount: 2, cwd: "/p/foo", recoveredComplete: true, byteSize: 1, updatedAt: 5000 };
+    storage.setItem(CHAT_INDEX_KEY, JSON.stringify({ [id]: damaged }));
+    storage.setItem("desk2.loose-open", JSON.stringify([id]));
+    storage.setItem("desk2.talk-last", id);
+    const fake = makeFakeHistoryBackend();
+    fake.backend.list = async () => [{ ...damaged, updatedAt: 6000 }];
+
+    const store = new ChatStore(makeChatBackend(), () => 9000);
+    const kept = new KeptChats(store, storage, fake.backend);
+    const stop = kept.connect();
+    await kept.syncFromDisk();
+    expect(store.get(id)).toBeUndefined();
+    expect(kept.tabs.get().ids).toEqual([]);
+
+    kept.revive("foo");
+    const { meta } = store.get(id)!;
+    expect(meta).toMatchObject({ tile: "foo", cwd: "/p/foo", projectName: "foo", title: "", modelIdx: 0, effort: 2, perm: "ask", createdAt: 1001 });
+    expect(kept.loose()).toEqual([]);
+    expect(looseRows(store.getSnapshot().filter(isLoose), kept.loose(), [])).toEqual([]);
+    expect(storage.getItem("desk2.loose-open")).toBe("[]");
+    stop();
+  });
+
+  it("does not replace known settings with the empty ones that the disk has", async () => {
+    const storage = makeStorage();
+    const meta = { title: "Znana", createdAt: 1000, cwd: "/p/znana", projectPath: "/p/znana", projectName: "znana", modelIdx: 1, effort: 1, perm: "yolo", tile: "znana", account: "claude-work" };
+    const entry = { id: "seschat:znana", kind: "tile" as const, meta, sessionId: SID, usage: null, at: 1001, turnCount: 2, byteSize: 1, updatedAt: 5000 };
+    storage.setItem(CHAT_INDEX_KEY, JSON.stringify({ "seschat:znana": entry }));
+    const fake = makeFakeHistoryBackend();
+    fake.backend.list = async () => [{ ...entry, meta: {}, turnCount: 3, updatedAt: 6000 }];
+    const kept = new KeptChats(new ChatStore(makeChatBackend(), () => 9000), storage, fake.backend);
+    const stop = kept.connect();
+    await kept.syncFromDisk();
+    expect(JSON.parse(storage.getItem(CHAT_INDEX_KEY)!)["seschat:znana"]).toMatchObject({ meta, turnCount: 3 });
     stop();
   });
 });

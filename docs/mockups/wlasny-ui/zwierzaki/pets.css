@@ -1,0 +1,41 @@
+/* Rysunki zwierząt. Bryła, oczy i stany są te same co w Stworkach (../awatary/avatars.css). */
+.a .pt { position: absolute; inset: 0; width: 100px; height: 100px; overflow: visible; }
+.a .bk { translate: 0 calc(var(--fy) - var(--ofy)); transition: translate .42s var(--out); } .a .fr { translate: 0 calc(50px - var(--ofy)); }
+.pt .m { fill: var(--k0); } .pt .d { fill: var(--pd); } .pt .l { fill: var(--pa); } .pt .w { fill: white; } .pt .n { fill: var(--pn); } .pt .x { fill: var(--px); } .pt .ring { stroke: color-mix(in oklab, var(--k3) 45%, transparent); }
+.a { --pa: color-mix(in oklab, var(--k1) 38%, white); --pd: oklch(from var(--k4) calc(l - .06) c h); --pn: oklch(.27 .03 var(--h)); --px: oklch(.73 .17 58); --xd: oklch(.52 .16 40); }
+/* jasność bryły: żubr ciemny, bocian prawie biały */
+.a:is([data-id="bobr"], [data-id="zubr"], [data-id="wiewiorka"], [data-id="sowa"], [data-id="bocian"]) { --k0: oklch(calc(.66 + var(--dl)) calc(.17 * var(--c)) var(--h)); --k1: oklch(calc(.8 + var(--dl) * .7) calc(.13 * var(--c)) calc(var(--h) + 12)); --k2: oklch(calc(.7 + var(--dl)) calc(.17 * var(--c)) calc(var(--h) + var(--w2) * .5)); --k3: oklch(calc(.52 + var(--dl) * 1.15) calc(.17 * var(--c)) calc(var(--h) + var(--w3) * .6)); --k4: oklch(calc(.42 + var(--dl) * .5) calc(.13 * var(--c)) calc(var(--h) - 12)); }
+.a[data-id="bobr"] { --dl: -.06; } .a[data-id="zubr"] { --dl: -.17; --pa: oklch(.84 .045 70); } .a[data-id="wiewiorka"] { --dl: 0; } .a[data-id="sowa"] { --dl: -.04; } .a[data-id="bocian"] { --dl: .24; --px: oklch(.64 .21 30); --pd: oklch(.3 .02 260); --pn: oklch(.27 .02 260); }
+/* sowa ma ciemne oczy na jasnych tarczach; pozostałe zostają przy białych */
+[data-pet]:not([data-pet="b"]) .a[data-id="sowa"] :is(.e, .joy) { color: var(--pn); } [data-pet]:not([data-pet="b"]) .a[data-id="sowa"] .e { background: var(--pn); }
+.a[data-id="sowa"] .e { left: 33px; } .a[data-id="sowa"] .e + .e { left: 67px; }
+[data-pet="b"] .a[data-id="bocian"] .e { background: var(--pn); } [data-pet="b"] .a[data-id="bocian"] .joy { color: var(--pn); }
+/* zwierzę zostaje sobą: przy pracy i myśleniu twarz nie wraca na środek */
+[data-v="a"] .a:is([data-id="bobr"], [data-id="zubr"], [data-id="wiewiorka"], [data-id="sowa"], [data-id="bocian"]):is([data-s="work"], [data-s="bg"], [data-s="think"], [data-s="wait"]) { --fy: var(--ofy); } [data-v="a"] .a:is([data-id="bobr"], [data-id="zubr"], [data-id="wiewiorka"], [data-id="sowa"], [data-id="bocian"])[data-s="err"] { --fy: calc(var(--ofy) + 14px); --px: oklch(.6 .03 40); --xd: oklch(.45 .02 40); }
+/* wzrok nie wchodzi na pysk ani poza tarcze */
+.a:is([data-id="bobr"], [data-id="zubr"], [data-id="wiewiorka"], [data-id="sowa"], [data-id="bocian"]) .e { height: 19px; margin-top: -9.5px; } .a[data-z="s"]:is([data-id="bobr"], [data-id="zubr"], [data-id="wiewiorka"], [data-id="sowa"], [data-id="bocian"]) .e { height: 21px; margin-top: -10.5px; }
+.a:is([data-id="bobr"], [data-id="zubr"], [data-id="wiewiorka"], [data-id="sowa"], [data-id="bocian"])[data-s="work"] .e { animation-name: p-read; } .a:is([data-id="bobr"], [data-id="zubr"], [data-id="wiewiorka"], [data-id="sowa"], [data-id="bocian"])[data-s="bg"] .e { animation-name: p-read; } .a:is([data-id="bobr"], [data-id="zubr"], [data-id="wiewiorka"], [data-id="sowa"], [data-id="bocian"])[data-s="think"] .e { animation-name: p-think; }
+@keyframes p-read { 0%, 100% { transform: translate(-5px, 1px); } 60% { transform: translate(5px, 1px); } 70% { transform: translate(5px, 1px) scaleY(.1); } 76% { transform: translate(4px, 1px); } } @keyframes p-think { 0%, 6%, 94%, 100% { transform: translate(0, -2px); } 18%, 44% { transform: translate(6px, -4px); } 46.5% { transform: translate(6px, -4px) scaleY(.1); } 49% { transform: translate(6px, -4px); } 60%, 84% { transform: translate(-6px, -4px); } }
+/* mały rozmiar: bez kresek, które i tak by się zlały */
+.a[data-z="s"] .dt { display: none; }
+/* głos: cały zwierzak rośnie razem z bryłą, bo .bk leży w .nod */
+
+/* B · SYLWETKI: sam obrys i oczy */
+[data-pet="b"] .pt { display: none; } [data-pet="b"] .a[data-id="bobr"] { --own: var(--p-bobr) !important; } [data-pet="b"] .a[data-id="zubr"] { --own: var(--p-zubr) !important; } [data-pet="b"] .a[data-id="wiewiorka"] { --own: var(--p-wiewiorka) !important; } [data-pet="b"] .a[data-id="sowa"] { --own: var(--p-sowa) !important; } [data-pet="b"] .a[data-id="bocian"] { --own: var(--p-bocian) !important; }
+/* C · MASKI: pysk na zwykłej bryle, bez uszu, rogów i ogona */
+[data-pet="c"] .bk { display: none; }
+
+/* otoczenie */
+.stage .hold.zoo { display: block; min-height: 0; padding: 0 0 20px; } .row5 { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; } .row5 button { display: flex; flex-direction: column; align-items: center; gap: 28px; padding: 40px 8px 16px; border: 0; border-radius: 16px; background: none; color: var(--fg); font: 600 14px/20px var(--font); cursor: pointer; transition: background-color .14s ease; } .row5 button:hover { background: color-mix(in oklab, var(--fg) 5%, transparent); } .row5 button[aria-pressed="true"] { background: var(--elevated); box-shadow: inset 0 0 0 1px var(--hairline-strong); --canvas: var(--elevated); } .row5 button:focus-visible { outline: 2px solid var(--focus-ring); }
+.sizes { display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-end; gap: 28px; padding: 28px 0 12px; } .sizes > div { display: flex; flex-direction: column; align-items: center; gap: 12px; font-size: 11px; line-height: 16px; color: var(--fg-muted); }
+.old5 { display: flex; flex-wrap: wrap; gap: 24px; justify-content: center; padding: 24px 0; } .old5 div { display: flex; flex-direction: column; align-items: center; gap: 12px; font-size: 12px; color: var(--fg-muted); } .cap2 { font-size: 12px; line-height: 16px; color: var(--fg-muted); padding: 8px 0; }
+.grid12 { display: grid; grid-template-columns: repeat(auto-fill, 60px); gap: 14px 10px; justify-content: center; padding: 16px 0; } .grid12 span.c { display: grid; place-items: center; height: 56px; border-radius: 12px; } .grid12 span.c[data-on] { box-shadow: inset 0 0 0 2px var(--accent); }
+.win.zlist { height: auto; } .win.zlist .t { padding: 8px 12px 16px; } .win .from { display: flex; gap: 14px; align-items: flex-start; } .win .from .t0 { flex: 1; min-width: 0; } .win .from b { font-weight: 600; } .win .from .muted { font-size: 12px; } .win .from > .a { margin-top: 6px; } .win.zchat { height: auto; min-height: 520px; }
+.refs.three { grid-template-columns: 1fr; } .refs.three > div { display: block; } .refs.three p { font-size: 13px; line-height: 20px; padding: 0 0 8px; }
+@media (max-width: 760px) { .row5 { grid-template-columns: repeat(2, 1fr); } }
+@media (prefers-reduced-motion: reduce) { .a * { animation: none !important; } }
+/* reguły znaków firm (rozmiar, bicie, kołysanie) nie dotyczą rysunku zwierzęcia */
+.a .fc > svg.pt.fr { width: 100px !important; height: 100px !important; scale: none !important; animation: none !important; }
+.zlist .t-sd { display: none !important; }
+/* gdy bryła się spłaszcza, kreski na brzuchu wyszłyby poza nią */
+.a[data-id="sowa"]:is([data-s="think"], [data-s="err"], [data-s="work"], [data-s="bg"]) .fr .dt { display: none; }

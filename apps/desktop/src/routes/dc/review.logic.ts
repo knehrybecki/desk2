@@ -313,7 +313,8 @@ export class Component extends DCLogic {
 
     const checks = checksRaw.map((ch) => {
       const outcome = summarizeCheck(ch);
-      const tone = outcome === "pass" ? "t-emerald" : outcome === "fail" ? "t-rose" : "t-amber";
+      // Amber says that a person has to do something; a check that runs asks for nothing.
+      const tone = outcome === "pass" ? "t-emerald" : outcome === "fail" ? "t-rose" : "muted";
       const icon = outcome === "pass" ? "✓" : outcome === "fail" ? "✕" : "●";
       const label = outcome === "pass" ? tr("ok") : outcome === "fail" ? tr("błąd") : tr("w toku");
       const detail = [ch.workflow, ch.description].filter(Boolean).join(" · ");
@@ -336,7 +337,7 @@ export class Component extends DCLogic {
     const prs = prsRaw.map((pr) => {
       const rollup = summarizeRollup(pr.statusCheckRollup);
       const checksText = rollup.total ? `${rollup.passed}/${rollup.total}` : "—";
-      const checksBadgeCls = rollup.failed > 0 ? "t-rose" : rollup.total > 0 && rollup.passed === rollup.total ? "badge--emerald" : "";
+      const checksBadgeCls = rollup.failed > 0 ? "badge--rose" : rollup.total > 0 && rollup.passed === rollup.total ? "badge--emerald" : "";
       const authorName = pr.author ? pr.author.name || pr.author.login : "—";
       const isSelected = selectedPrNumber === pr.number;
       return {
@@ -432,16 +433,16 @@ export class Component extends DCLogic {
             : st === "failure" || st === "timed_out" || st === "cancelled"
               ? "t-rose"
               : st === "in_progress"
-                ? "t-accent"
-                : "t-amber";
+                ? "t-emerald"
+                : "muted";
         const dotCls =
           st === "success"
             ? "dot dot--emerald"
             : st === "failure" || st === "timed_out" || st === "cancelled"
               ? "dot dot--rose is-bad"
               : st === "in_progress"
-                ? "dot dot--accent is-work"
-                : "dot dot--amber";
+                ? "dot dot--emerald is-work"
+                : "dot";
         const label =
           st === "success"
             ? tr("sukces")

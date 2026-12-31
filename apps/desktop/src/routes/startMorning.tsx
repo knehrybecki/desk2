@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
-import { ChevronDown, Lock, Undo2 } from "lucide-react";
+import { Check, ChevronDown, Lock, Undo2 } from "lucide-react";
 import type { EveningMorning, Notice } from "@desk2/protocol";
 import { Face, useCutText, useNoticeButtons, useSettled, type NoticeButton } from "@/components/notices/parts";
 import { useTr } from "@/dc/useTr";
@@ -10,7 +10,7 @@ import { useNotices } from "@/state/notices";
 import { countOf, decisionsOf, doneOf, keepSent, minutesOf, readSent, stoppedOf, wentOn, withSent, type Apart, type Batch, type Decisions, type Moved, type Result, type Sent, type WentOn } from "./morningModel";
 import { accountText } from "./startEveningCards";
 import type { StartSnapshot } from "./startModel";
-import { Buttons, Head, Mark } from "./startParts";
+import { Buttons, Head } from "./startParts";
 import type { QuestionCard } from "./startQuestions";
 import { called, clock, fill, morningTitle, spokeUp, testsNow, type Tr } from "./startText";
 
@@ -191,17 +191,19 @@ export function MorningColumn({ m, recent, onChat }: { m: Morning; recent?: Reac
       {noNews && !first && recent}
       {stopped.length > 0 && (
         <section className="kd-group" id="kd-stopped" tabIndex={-1} aria-label={tr("Stanęło")}>
-          <Head><Mark is="bad" />{stopped.every((n) => n.at <= m.morning.ended) ? tr("Stanęło w nocy") : tr("Stanęło")}: {stopped.length}</Head>
-          {stopped.map((n) => <Stopped key={n.id} n={n} m={m} />)}
+          <Head dot="bad">{stopped.every((n) => n.at <= m.morning.ended) ? tr("Stanęło w nocy") : tr("Stanęło")}: {stopped.length}</Head>
+          <div className="st-queue">
+            {stopped.map((n) => <Stopped key={n.id} n={n} m={m} />)}
+          </div>
         </section>
       )}
       {(count > 0 || m.batches.length > 0) && (
         <section className="kd-group" id="kd-decide" tabIndex={-1} aria-label={tr("Do decyzji")}>
-          <Head><Mark is={count ? "wait" : "done"} />{tr("Do decyzji")}: {count}</Head>
+          <Head dot={count ? "wait" : "done"}>{tr("Do decyzji")}: {count}</Head>
           {m.batches.map((b, i) => <Accepted key={i} batch={b} m={m} />)}
           {d.usual.length > 0 && <UsualQuestions list={d.usual} m={m} />}
           {d.apart.length > 0 && (
-            <Field title={<><Lock size={16} aria-hidden="true" />{tr("Zawsze osobno")}: {d.apart.length}</>} says={tr("Zgody, na przykład na publikację, płatność, wysłanie albo kasowanie.")}>
+            <Field lit icon={<Lock size={18} strokeWidth={1.8} />} title={`${tr("Zawsze osobno")}: ${d.apart.length}`} says={tr("Zgody, na przykład na publikację, płatność, wysłanie albo kasowanie.")}>
               {d.apart.map((a) => (a.card?.kind === "question" ? <Question key={a.n.id} c={a.card} m={m} /> : <Approval key={a.n.id} a={a} m={m} />))}
             </Field>
           )}
@@ -215,18 +217,22 @@ export function MorningColumn({ m, recent, onChat }: { m: Morning; recent?: Reac
       )}
       {m.on.length > 0 && (
         <section className="kd-group" aria-label={tr("Ruszyło dalej")}>
-          <Head><Mark is="done" />{tr("Ruszyło dalej w nocy")}: {m.on.length}</Head>
-          <div className="kd-field is-quiet">{m.on.map((w) => <GoneOn key={w.chat} w={w} m={m} />)}</div>
+          <Head dot="done">{tr("Ruszyło dalej w nocy")}: {m.on.length}</Head>
+          <div className="st-list">{m.on.map((w) => <GoneOn key={w.chat} w={w} m={m} />)}</div>
         </section>
       )}
     </div>
   );
 }
 
-function Field({ title, says, children }: { title: ReactNode; says?: string; children: ReactNode }) {
+function Field({ title, says, lit, icon, children }: { title: ReactNode; says?: string; lit?: boolean; icon?: ReactNode; children: ReactNode }) {
   return (
-    <section className="kd-field is-quiet">
-      <div className="kd-lead"><div className="st-grow"><h2>{title}</h2>{says && <p className="st-dim">{says}</p>}</div></div>
+    <section className={`kd-field${lit ? " s-lit" : ""}`}>
+      {lit && <i className="s-lamp" aria-hidden="true" />}
+      <div className="kd-lead">
+        {icon && <span className="s-sign" aria-hidden="true">{icon}</span>}
+        <div className="st-grow"><h2>{title}</h2>{says && <p className="st-dim">{says}</p>}</div>
+      </div>
       {children}
     </section>
   );
@@ -238,9 +244,10 @@ function Result({ n, m, onChat }: { n: Result; m: Morning; onChat: () => void })
   const place = placeText(n, tr);
   const who = n.agent && n.project && !n.chat.includes(":") ? fill(tr("{agent} w projekcie {name}"), { agent: agentName(n.agent), name: place }) : place;
   return (
-    <section className="st-hero" aria-label={nameOf(n, tr)}>
+    <section className="st-hero s-plain" aria-label={nameOf(n, tr)}>
+      <i className="s-lamp" aria-hidden="true" />
       <div className="st-who">
-        <span className="st-big"><Face n={n} size={40} /></span>
+        <span className="st-big"><Face n={n} size={40} state="done" /></span>
         <div className="st-grow"><h2>{nameOf(n, tr)}</h2><span className="st-dim">{[who, fill(tr("skończone o {time}"), { time: at(n.at) })].filter(Boolean).join(", ")}</span></div>
       </div>
       <p className="st-ask">{n.text}</p>
@@ -267,14 +274,17 @@ function Stopped({ n, m }: { n: Notice; m: Morning }) {
   const name = to && accountText(to.id, accounts);
   const own: NoticeButton[] = to && name ? [{ text: fill(tr("Dokończ na {name}"), { name }), does: "run", disabled: !m.ready, press: () => void m.finish(n, to.id, name) }] : [];
   return (
-    <section className="st-item" data-card={n.id} aria-label={nameOf(n, tr)}>
-      <div className="st-grow">
-        <h3>{nameOf(n, tr)} <span className="st-s">{fill(tr("stanęło o {time}"), { time: at(n.at) })}</span></h3>
-        <p className="st-dim is-short">{n.text}</p>
-        {from && <p className="st-dim">{fill(to ? tr("Skończył się limit konta {name}.") : tr("Skończył się limit konta {name}, a żadne inne konto nie ma teraz znanego wolnego miejsca."), { name: accountText(from, accounts) })}</p>}
-        <Failed text={m.errors[n.id]} />
+    <section className="st-row st-item" data-card={n.id} data-st="err" aria-label={nameOf(n, tr)}>
+      <Face n={n} size={28} state="error" />
+      <div className="st-in">
+        <div className="st-grow">
+          <h3>{nameOf(n, tr)} <span className="st-s">{fill(tr("stanęło o {time}"), { time: at(n.at) })}</span></h3>
+          <p className="st-dim is-short">{n.text}</p>
+          {from && <p className="st-dim">{fill(to ? tr("Skończył się limit konta {name}.") : tr("Skończył się limit konta {name}, a żadne inne konto nie ma teraz znanego wolnego miejsca."), { name: accountText(from, accounts) })}</p>}
+          <Failed text={m.errors[n.id]} />
+        </div>
+        <Buttons list={[...own, ...buttons.map((b) => (b.does === "open" ? { ...b, text: tr("Otwórz") } : b))]} />
       </div>
-      <Buttons list={[...own, ...buttons.map((b) => (b.does === "open" ? { ...b, text: tr("Otwórz") } : b))]} />
     </section>
   );
 }
@@ -293,7 +303,7 @@ function UsualQuestions({ list, m }: { list: Decisions["usual"]; m: Morning }) {
       </div>
       {list.map(({ card: c, pick }) => (folded ? (
         <details key={c.id} className="kd-fold" data-card={c.id} open={m.errors[c.id] ? true : undefined}>
-          <summary><span className="st-name st-grow">{c.text}</span><span className="kd-said">{c.options[pick].name}</span><ChevronDown size={16} aria-hidden="true" /></summary>
+          <summary><Face n={c.n} size={24} state="waiting-for-approval" /><span className="st-name st-grow">{c.text}</span><span className="kd-said">{c.options[pick].name}</span><ChevronDown size={16} aria-hidden="true" /></summary>
           <Question c={c} m={m} bare />
         </details>
       ) : <Question key={c.id} c={c} m={m} />))}
@@ -309,6 +319,7 @@ function Question({ c, m, bare }: { c: QuestionCard; m: Morning; bare?: boolean 
   const label = `${nameOf(c.n, tr)}: ${c.text}`;
   return (
     <div className="kd-row" role="group" aria-label={label} data-card={bare ? undefined : c.id}>
+      {!bare && <Face n={c.n} size={24} state="waiting-for-approval" />}
       <div className="st-grow">
         {!bare && <h3>{c.text}</h3>}
         <p className="st-s"><Who n={c.n} m={m} />{says[0] && `. ${says[0]}`}</p>
@@ -316,7 +327,7 @@ function Question({ c, m, bare }: { c: QuestionCard; m: Morning; bare?: boolean 
         <Failed text={m.errors[c.id]} />
       </div>
       <div className="st-acts">
-        {c.options.map((o, i) => <button key={o.text} type="button" className="kd-pick" disabled={!m.ready} onClick={() => void m.pick(c, i)}>{o.name}{o.rec && !c.consent && <em> {tr("zalecane")}</em>}</button>)}
+        {c.options.map((o, i) => <button key={o.text} type="button" className="st-b kd-pick" data-rec={o.rec && !c.consent ? "true" : undefined} disabled={!m.ready} onClick={() => void m.pick(c, i)}>{o.name}{o.rec && !c.consent && <em> {tr("zalecane")}</em>}</button>)}
       </div>
     </div>
   );
@@ -329,6 +340,7 @@ function Approval({ a: { n, card }, m }: { a: Apart; m: Morning }) {
   const command = card?.kind === "approval" ? card.command : n.command;
   return (
     <div className="kd-row" role="group" aria-label={`${nameOf(n, tr)}: ${n.text}`} data-card={n.id}>
+      <Face n={n} size={24} state="waiting-for-approval" />
       <div className="st-grow">
         <h3>{n.text}</h3>
         <p className="st-s"><Who n={n} m={m} />{placeOf(n, tr) && `, ${placeOf(n, tr)}`}</p>
@@ -346,6 +358,7 @@ function Inside({ n, m }: { n: Notice; m: Morning }) {
   const place = [n.agent && agentName(n.agent), placeOf(n, tr), n.via === "terminal" && !n.chat.includes(":") && tr("w terminalu")].filter(Boolean).join(", ");
   return (
     <div className="kd-row" role="group" aria-label={nameOf(n, tr)} data-card={n.id}>
+      <Face n={n} size={28} state="waiting-for-approval" />
       <div className="st-grow">
         <h3>{nameOf(n, tr)}{place && <> <span className="st-s">{place}</span></>}</h3>
         <p className="st-dim is-short">{n.text}</p>
@@ -364,21 +377,23 @@ function Accepted({ batch: b, m }: { batch: Batch; m: Morning }) {
   const lost = b.items.filter((s) => s.undone === false);
   const title = undone ? tr("Cofnięte: {n}") : b.all ? tr("Przyjęte zalecenia: {n}") : tr("Wysłane odpowiedzi: {n}");
   return (
-    <section className="st-item kd-accepted" data-card="sent" tabIndex={-1} aria-label={fill(title, { n: undone || b.items.length })}>
-      <Mark is="done" />
-      <div className="st-grow">
-        <h3>{fill(title, { n: undone || b.items.length })}</h3>
-        <p className="st-dim">
-          {undone ? tr("Agent dostał prośbę, żeby przerwać i zapytać jeszcze raz. Tego, co już zrobił, Desk nie cofa.")
-            : b.all ? tr("Odpowiedzi są już u agentów. Publikacji, płatności, wysyłania i kasowania to nie objęło.") : tr("Odpowiedzi są już u agentów.")}
-        </p>
-        {lost.length > 0 && <p className="kd-failed" role="alert">{fill(tr("Nie da się cofnąć: {names}. Tej rozmowy już nie ma."), { names: lost.map((s) => s.name).join(", ") })}</p>}
-        <details className="kd-rest">
-          <summary>{tr("Pokaż odpowiedzi")}</summary>
-          {b.items.map((s) => <p key={s.id} className="st-s"><Who n={{ name: s.name, agent: "", chat: s.chat }} m={m} />. {s.question} <b>{s.answer}</b></p>)}
-        </details>
+    <section className="st-row s-took kd-accepted" data-card="sent" tabIndex={-1} aria-label={fill(title, { n: undone || b.items.length })}>
+      <span className="s-okk" aria-hidden="true"><Check size={14} strokeWidth={2.4} /></span>
+      <div className="st-in">
+        <div className="st-grow">
+          <h3>{fill(title, { n: undone || b.items.length })}</h3>
+          <p className="st-dim">
+            {undone ? tr("Agent dostał prośbę, żeby przerwać i zapytać jeszcze raz. Tego, co już zrobił, Desk nie cofa.")
+              : b.all ? tr("Odpowiedzi są już u agentów. Publikacji, płatności, wysyłania i kasowania to nie objęło.") : tr("Odpowiedzi są już u agentów.")}
+          </p>
+          {lost.length > 0 && <p className="kd-failed" role="alert">{fill(tr("Nie da się cofnąć: {names}. Tej rozmowy już nie ma."), { names: lost.map((s) => s.name).join(", ") })}</p>}
+          <details className="kd-rest">
+            <summary>{tr("Pokaż odpowiedzi")}</summary>
+            {b.items.map((s) => <p key={s.id} className="st-s"><Who n={{ name: s.name, agent: "", chat: s.chat }} m={m} />. {s.question} <b>{s.answer}</b></p>)}
+          </details>
+        </div>
+        {b.items.some((s) => s.undone === undefined) && <div className="st-acts"><button type="button" className="st-b" disabled={m.busy} onClick={() => m.undo(b)}><Undo2 size={14} aria-hidden="true" />{tr("Cofnij")}</button></div>}
       </div>
-      {b.items.some((s) => s.undone === undefined) && <div className="st-acts"><button type="button" className="st-b" disabled={m.busy} onClick={() => m.undo(b)}><Undo2 size={14} aria-hidden="true" />{tr("Cofnij")}</button></div>}
     </section>
   );
 }
@@ -392,10 +407,13 @@ function GoneOn({ w, m }: { w: WentOn; m: Morning }) {
     return [fill(tr("Testy na GitHubie nie przeszły: {tests}. Desk odesłał je agentowi, próba {n}."), { tests, n: s.attempt }), testsNow(s.now, tr)].filter(Boolean).join(" ");
   };
   return (
-    <div className="kd-row">
+    <div className="st-row s-on">
+      <Face n={{ chat: w.chat, agent: w.agent }} size={28} state="idle" />
       <div className="st-grow">
         <h3><Who n={w} m={m} />{w.project && <> <span className="st-s">{w.project.split(/[\\/]/).filter(Boolean).at(-1)}</span></>}</h3>
-        {w.steps.map((s) => <p key={`${s.is} ${s.at}`} className="st-dim">{at(s.at)} {text(s)}</p>)}
+        <ol className="s-on-steps">
+          {w.steps.map((s) => <li key={`${s.is} ${s.at}`}><time>{at(s.at)}</time> <span>{text(s)}</span></li>)}
+        </ol>
       </div>
     </div>
   );
@@ -406,13 +424,13 @@ function MorningDoneRow({ n, m }: { n: Result; m: Morning }) {
   const place = placeText(n, tr);
   return (
     <details className="kd-result">
-      <summary>
-        <Mark is="done" />
+      <summary className="st-row">
+        <Face n={n} size={24} state="done" />
         <span className="st-grow">
-          <span className="st-name">{nameOf(n, tr)}</span>
-          <span className="st-s">{[place, at(n.at)].filter(Boolean).join(", ")}</span>
+          <span className="st-name st-cut">{nameOf(n, tr)}</span>
+          <span className="st-s st-cut">{[place, at(n.at)].filter(Boolean).join(", ")}</span>
         </span>
-        <ChevronDown size={16} aria-hidden="true" />
+        <ChevronDown size={14} aria-hidden="true" />
       </summary>
       <div>
         <p>{n.text}</p>
@@ -429,8 +447,8 @@ export function MorningDone({ m }: { m: Morning }) {
   if (!m.done.length) return null;
   const shown = all ? m.done : m.done.slice(0, DONE);
   return (
-    <section aria-label={tr("Gotowe")} id="kd-done" tabIndex={-1}>
-      <Head><Mark is="done" />{tr("Gotowe")}: {m.done.length}</Head>
+    <section className="st-sec s-res" aria-label={tr("Gotowe")} id="kd-done" tabIndex={-1}>
+      <Head dot="done">{tr("Gotowe")}: {m.done.length}</Head>
       <div className="kd-results">
         {shown.map((n) => (
           <MorningDoneRow key={n.id} n={n} m={m} />

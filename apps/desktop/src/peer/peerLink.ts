@@ -1,4 +1,4 @@
-import { PEER_AWAY, PEER_SETTINGS, type ChangeApplies, type PeerAsk, type PeerBoard, type PeerCatalog, type PeerChat, type PeerFault, type PeerOlder, type PeerRoute } from "@desk2/protocol";
+import { PEER_AWAY, PEER_SETTINGS, type ChangeApplies, type PeerAsk, type PeerBoard, type PeerCatalog, type PeerChat, type PeerFault, type PeerOlder, type PeerRoute, type PeerSkill, type PeerTalk, type PeerTalkAsk, type PeerTalks } from "@desk2/protocol";
 import type { Turn } from "@/lib/chatModel";
 import type { Catalog } from "@/lib/chatChoices";
 import type { PickedAttachment } from "@/lib/chatStore";
@@ -22,6 +22,8 @@ export interface PeerState {
   lostAt: number | null;
   back: Back | null;
   board: PeerBoard | null;
+  /** The list of its Rozmowy; null until it was asked for and came. */
+  talks: { rows: PeerTalk[]; cut: number } | null;
   outgoing: Outgoing[];
   /** The conversations that are on the screen. */
   watched: readonly string[];
@@ -42,12 +44,15 @@ const outboxKey = (id: string) => `desk2.peer-outbox.${id}`;
 /** The one computer whose work is on the screen: its list, the conversations that are open, and what goes there. */
 export class PeerLink {
   readonly threads: PeerThreads;
-  private state: PeerState = { link: "connecting", about: null, route: null, slow: false, lostAt: null, back: null, board: null, outgoing: [], watched: [] };
+  private state: PeerState = { link: "connecting", about: null, route: null, slow: false, lostAt: null, back: null, board: null, talks: null, outgoing: [], watched: [] };
   private listeners = new Set<() => void>();
   /** Raised by every start and stop: what was begun before counts no more. */
   private run = 0;
   private chatRun = 0;
   private wanted: string[] = [];
+  private listRun = 0;
+  private listed = false;
+  private listRev: string | null = null;
   /** The files that the owner chose in this window. A message taken back out of the other queue names files of that
    *  computer: such a path must never open a file here. */
   private chosen = new Set<string>();
@@ -88,6 +93,7 @@ export class PeerLink {
     this.running = false;
     this.run++;
     this.chatRun++;
+    this.listRun++;
     this.wake?.();
   }
   private running = false;
@@ -121,6 +127,7 @@ export class PeerLink {
         this.tries = 0;
         this.set({ link: "on", about, lostAt: null, ...this.speed(about.route) });
         void this.follow(++this.chatRun);
+        void this.followTalks(++this.listRun);
         void this.sendAgain();
         let first = true;
         while (on()) {
@@ -140,6 +147,7 @@ export class PeerLink {
         if (answered && faultOf(e).code === "forbidden") continue;
         this.failed(faultOf(e));
         this.chatRun++;
+        this.listRun++;
         await this.pause(TRIES_MS[Math.min(this.tries++, TRIES_MS.length - 1)]!);
       }
     }
@@ -149,8 +157,9 @@ export class PeerLink {
     // Locked here: the owner sees the lock, and nothing is asked until it is open again.
     if (code === "lockedHere") return;
     const link = FOR_GOOD[code] ?? (this.state.board ? "lost" : "off");
-    if (link === "gone") this.set({ board: null });
-    this.set({ link, back: null, lostAt: this.state.lostAt ?? this.now(), ...(link === "locked" && { board: null }) });
+    const hidden = link === "gone" || link === "locked";
+    if (hidden) this.listRev = null;
+    this.set({ link, back: null, lostAt: this.state.lostAt ?? this.now(), ...(hidden && { board: null, talks: null }) });
   }
 
   private speed(route: PeerRoute | null) {
@@ -174,6 +183,47 @@ export class PeerLink {
     if (route && (route.kind !== this.state.route?.kind || Math.abs(route.latencyMs - (this.state.route?.latencyMs ?? 0)) > Math.max(20, route.latencyMs / 3))) this.set(this.speed(route));
     return data as T;
   }
+
+  /** Whether Desk there knows this. Null until it has answered. */
+  can(skill: PeerSkill): boolean | null {
+    const { about } = this.state;
+    return about && !!about.peer.can?.includes(skill);
+  }
+
+  // ---- Rozmowy -----------------------------------------------------------------------------------------------
+
+  /** Asked for only while Rozmowy of that computer are on the screen. */
+  list(on: boolean) {
+    if (this.listed === on) return;
+    this.listed = on;
+    if (this.running && this.state.link === "on") void this.followTalks(++this.listRun);
+  }
+
+  private async followTalks(run: number) {
+    const on = () => run === this.listRun && this.running && this.listed;
+    while (on() && this.can("talks")) {
+      try {
+        const next = await this.ask<PeerTalks>({ kind: "talks", after: this.listRev, wait: this.state.talks ? WAIT_S : 0 });
+        if (!on()) return;
+        if (!next.same) this.takeTalks(next);
+      } catch {
+        // As in `follow`: whether the connection is lost, the list of sessions notices.
+        if (on()) await new Promise((done) => setTimeout(done, 1_000));
+      }
+    }
+  }
+
+  private takeTalks({ rev, rows, part, order, cut }: Exclude<PeerTalks, { same: true }>) {
+    const before = part ? this.state.talks?.rows ?? [] : [];
+    const all = new Map([...before, ...rows].map((r) => [r.slug, r]));
+    const next = (order ?? before.map((r) => r.slug)).flatMap((slug) => all.get(slug) ?? []);
+    this.listRev = rev;
+    this.set({ talks: { rows: next, cut } });
+  }
+
+  /** An empty conversation there; returns its slug. */
+  newTalk = () => this.once<{ slug: string }>({ kind: "newTalk", key: newKey() }).then((made) => made.slug);
+  talk = <T = unknown>(slug: string, what: { act: Exclude<PeerTalkAsk["act"], "move"> } | { act: "move"; project: string | null }) => this.ask<T>({ kind: "talk", slug, ...what });
 
   // ---- the open conversations --------------------------------------------------------------------------------
 
@@ -248,6 +298,9 @@ export class PeerLink {
   private patch = (key: string, patch: Partial<Outgoing>) => this.outbox((all) => all.map((o) => (o.key === key ? { ...o, ...patch } : o)));
 
   choose(files: readonly PickedAttachment[]) { for (const f of files) this.chosen.add(f.path); }
+
+  /** Of these files, those that are on this computer. */
+  own = (files: readonly PickedAttachment[]) => files.filter((f) => this.chosen.has(f.path));
 
   /** The message stands in the conversation at once and stays until the other side has it. */
   send(slug: string, text: string, files: readonly PickedAttachment[]) {
@@ -342,10 +395,14 @@ export class PeerLink {
 
   /** A new chat there; returns its slug. Asked again after a lost connection it opens nothing twice. */
   async open(what: { project: string; agent: string; branch?: string; account?: string }): Promise<string> {
-    const key = newKey();
+    return (await this.once<{ slug: string }>({ kind: "open", key: newKey(), ...what })).slug;
+  }
+
+  /** With a key: asked again after a lost connection it does nothing twice. */
+  private async once<T>(ask: Extract<PeerAsk, { key: string }>): Promise<T> {
     for (let again = 0; ; again++) {
       try {
-        return (await this.ask<{ slug: string }>({ kind: "open", key, ...what })).slug;
+        return await this.ask<T>(ask);
       } catch (e) {
         if (faultOf(e).code !== "offline" || again >= 2) throw e;
         await new Promise((done) => setTimeout(done, 1_500));

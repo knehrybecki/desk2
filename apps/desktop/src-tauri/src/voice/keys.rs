@@ -13,6 +13,7 @@ fn valid_account(account: &str) -> bool {
 }
 
 /// Quote a value for `security -i`. The secret never goes on argv.
+#[cfg(any(target_os = "macos", test))]
 fn quote_security(value: &str) -> String {
     let mut out = String::from("\"");
     for ch in value.chars() {
@@ -64,7 +65,11 @@ impl Keychain for OsKeychain {
                 Some(secret)
             }
         }
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        #[cfg(windows)]
+        {
+            win_cred::get(account)
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
         {
             let _ = account;
             None
@@ -134,7 +139,14 @@ impl Keychain for OsKeychain {
                 Err("could not store the voice key in the OS keychain".into())
             }
         }
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        #[cfg(windows)]
+        {
+            if secret.contains('\n') || secret.contains('\r') {
+                return Err("voice key must be a single line".into());
+            }
+            win_cred::set(account, secret)
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
         {
             let _ = secret;
             Err("OS keychain is not available on this platform".into())
@@ -163,10 +175,132 @@ impl Keychain for OsKeychain {
                 .status();
             Ok(())
         }
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        #[cfg(windows)]
+        {
+            win_cred::delete(account)
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
         {
             Ok(())
         }
+    }
+}
+
+#[cfg(windows)]
+mod win_cred {
+    use super::SERVICE;
+    use std::ffi::c_void;
+    use std::ptr;
+
+    const CRED_TYPE_GENERIC: u32 = 1;
+    const CRED_PERSIST_LOCAL_MACHINE: u32 = 2;
+
+    #[repr(C)]
+    struct FileTime {
+        low: u32,
+        high: u32,
+    }
+
+    #[repr(C)]
+    struct CredentialW {
+        flags: u32,
+        cred_type: u32,
+        target_name: *mut u16,
+        comment: *mut u16,
+        last_written: FileTime,
+        credential_blob_size: u32,
+        credential_blob: *mut u8,
+        persist: u32,
+        attribute_count: u32,
+        attributes: *mut c_void,
+        target_alias: *mut u16,
+        user_name: *mut u16,
+    }
+
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        fn CredReadW(
+            target_name: *const u16,
+            cred_type: u32,
+            flags: u32,
+            credential: *mut *mut CredentialW,
+        ) -> i32;
+        fn CredWriteW(credential: *const CredentialW, flags: u32) -> i32;
+        fn CredDeleteW(target_name: *const u16, cred_type: u32, flags: u32) -> i32;
+        fn CredFree(buffer: *mut c_void);
+    }
+
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    fn target(account: &str) -> Vec<u16> {
+        wide(&format!("{SERVICE}:{account}"))
+    }
+
+    pub fn get(account: &str) -> Option<String> {
+        let target = target(account);
+        let mut cred: *mut CredentialW = ptr::null_mut();
+        // SAFETY: target is null-terminated UTF-16; cred receives Windows-allocated memory freed by CredFree.
+        let ok = unsafe { CredReadW(target.as_ptr(), CRED_TYPE_GENERIC, 0, &mut cred) };
+        if ok == 0 || cred.is_null() {
+            return None;
+        }
+        let secret = unsafe {
+            let c = &*cred;
+            if c.credential_blob.is_null() || c.credential_blob_size == 0 {
+                None
+            } else {
+                let bytes = std::slice::from_raw_parts(
+                    c.credential_blob,
+                    c.credential_blob_size as usize,
+                );
+                String::from_utf8(bytes.to_vec())
+                    .ok()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+            }
+        };
+        unsafe { CredFree(cred.cast()) };
+        secret
+    }
+
+    pub fn set(account: &str, secret: &str) -> Result<(), String> {
+        let mut target = target(account);
+        let mut user = wide(account);
+        let mut blob = secret.as_bytes().to_vec();
+        let cred = CredentialW {
+            flags: 0,
+            cred_type: CRED_TYPE_GENERIC,
+            target_name: target.as_mut_ptr(),
+            comment: ptr::null_mut(),
+            last_written: FileTime { low: 0, high: 0 },
+            credential_blob_size: u32::try_from(blob.len())
+                .map_err(|_| "voice key is too long".to_string())?,
+            credential_blob: blob.as_mut_ptr(),
+            persist: CRED_PERSIST_LOCAL_MACHINE,
+            attribute_count: 0,
+            attributes: ptr::null_mut(),
+            target_alias: ptr::null_mut(),
+            user_name: user.as_mut_ptr(),
+        };
+        // SAFETY: all pointers stay valid for the duration of the synchronous CredWriteW call.
+        let ok = unsafe { CredWriteW(&cred, 0) };
+        blob.fill(0);
+        if ok != 0 {
+            Ok(())
+        } else {
+            Err("could not store the voice key in Windows Credential Manager".into())
+        }
+    }
+
+    pub fn delete(account: &str) -> Result<(), String> {
+        let target = target(account);
+        // SAFETY: null-terminated UTF-16 target name.
+        unsafe {
+            CredDeleteW(target.as_ptr(), CRED_TYPE_GENERIC, 0);
+        }
+        Ok(())
     }
 }
 

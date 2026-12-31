@@ -12,10 +12,14 @@ vi.mock("@/state/notices", () => ({ useNotices: () => fake.now }));
 vi.mock("@tanstack/react-query", () => ({ useQuery: () => ({ data: [] }) }));
 vi.mock("@/dc/useTr", () => ({ useTr: () => (text: string) => text }));
 const toast = vi.hoisted(() => vi.fn());
-vi.mock("../ui/toast", () => ({ useToast: () => toast }));
+vi.mock("../ui/toast", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../ui/toast")>();
+  return { ...actual, useToast: () => toast };
+});
 const run = vi.hoisted(() => vi.fn(async (_id: string) => {}));
 vi.mock("@/lib/api", () => ({ api: { automationsRunNow: run, automationsList: async () => [] } }));
 
+import { toastTone } from "../ui/toast";
 import { NoticeBox } from "./NoticeBox";
 import { NoticeCards } from "./NoticeStack";
 
@@ -62,9 +66,32 @@ describe("the cards", () => {
     set(noticeFixture("#/?notices=all"));
     await cards();
     expect([...host.querySelectorAll("[data-id]")].map((c) => c.getAttribute("data-id"))).toEqual(["n1", "n2"]);
+    expect(host.querySelector(".nz-row .nz-faces")).not.toBeNull();
     expect(host.textContent).toContain("Jeszcze 2 czekają");
     expect(host.textContent).toContain("Skończone: 5");
     expect(host.textContent).toContain("Jeszcze 2 w skrzynce");
+  });
+  it("lights failed cards in rose, waits in amber and finished in emerald, and holds short countdown on hover or focus", async () => {
+    const holdShort = vi.fn();
+    set(noticeFixture("#/?notices=short"), { holdShort });
+    await cards();
+    const card = host.querySelector<HTMLElement>('[data-id="n10"]')!;
+    expect(card.dataset.tone).toBe("ok");
+    await act(async () => { card.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })); });
+    expect(holdShort).toHaveBeenLastCalledWith("n10", true);
+    await act(async () => { card.dispatchEvent(new MouseEvent("mouseout", { bubbles: true })); });
+    expect(holdShort).toHaveBeenLastCalledWith("n10", false);
+    const openBtn = button("Otwórz");
+    await act(async () => { openBtn.focus(); });
+    expect(holdShort).toHaveBeenLastCalledWith("n10", true);
+    await act(async () => { openBtn.blur(); });
+    expect(holdShort).toHaveBeenLastCalledWith("n10", false);
+
+    const all = noticeFixture("#/?notices=all");
+    const failedOnly = { ...all, rows: [all.rows.find((r) => r.kind === "failed")!] };
+    set(failedOnly);
+    await cards();
+    expect(host.querySelector<HTMLElement>('[data-id="n3"]')!.dataset.tone).toBe("bad");
   });
   it("shows nothing while Desk is locked, on the screens with the list, and under the open list", async () => {
     set(noticeFixture("#/?notices=all"));
@@ -107,6 +134,74 @@ describe("the cards", () => {
     await click("Więcej: Kolejka webhooków");
     await click("Ustawienia powiadomień");
     expect(settings).toHaveBeenCalled();
+  });
+  it("re-arms the 700 ms click guard when the stack briefly shrinks and returns to the same order", async () => {
+    set(noticeFixture("#/?notices=all"));
+    await cards();
+    await act(async () => vi.advanceTimersByTime(800));
+    expect(button("Zezwól").disabled).toBe(false);
+
+    // 1280 -> 800 (1 whole waiting card) -> 1280 (back to 2 waiting cards) within 84 ms
+    await act(async () => {
+      window.innerWidth = 800;
+      window.dispatchEvent(new Event("resize"));
+    });
+    expect(button("Zezwól").disabled).toBe(true);
+    await act(async () => vi.advanceTimersByTime(84));
+    await act(async () => {
+      window.innerWidth = 1280;
+      window.dispatchEvent(new Event("resize"));
+    });
+    expect(button("Zezwól").disabled).toBe(true);
+    await act(async () => vi.advanceTimersByTime(600));
+    expect(button("Zezwól").disabled).toBe(true);
+    await act(async () => vi.advanceTimersByTime(150));
+    expect(button("Zezwól").disabled).toBe(false);
+  });
+  it("syncs the short-answer countdown bar to remaining time after remounting", async () => {
+    set(noticeFixture("#/?notices=short"), { shortLeft: () => 3000 });
+    await cards();
+    const clock = host.querySelector<HTMLElement>(".nz-clock")!;
+    expect(clock.style.getPropertyValue("--nz-clock-delay")).toBe("-5000ms");
+  });
+  it("uses quiet buttons for Open on ordinary approval/question and Mark as read, and plain Open on truncated approval", async () => {
+    const all = noticeFixture("#/?notices=all");
+    set(all);
+    await cards();
+    const n1Open = [...host.querySelectorAll('[data-id="n1"] button')].find((b) => b.textContent === "Otwórz")!;
+    const n2Open = [...host.querySelectorAll('[data-id="n2"] button')].find((b) => b.textContent === "Otwórz")!;
+    expect(n1Open.classList.contains("btn-quiet")).toBe(true);
+    expect(n2Open.classList.contains("btn-quiet")).toBe(true);
+
+    const cutApproval = { ...all, rows: [{ ...all.rows[0], cut: true }] };
+    set(cutApproval);
+    await cards();
+    const cutOpen = [...host.querySelectorAll('[data-id="n1"] button')].find((b) => b.textContent === "Otwórz")!;
+    expect(cutOpen.classList.contains("btn-ghost")).toBe(true);
+    expect(cutOpen.classList.contains("btn-quiet")).toBe(false);
+
+    set(all, { boxOpen: true });
+    await show(<NoticeBox locked={false} onSettings={settings} />);
+    expect(button("Oznacz jako przeczytane").classList.contains("btn-quiet")).toBe(true);
+  });
+  it("renders system icons (not an agent Stworek) for update: and restart: notices", async () => {
+    const base = noticeFixture("#/?notices=all").rows[0];
+    const rows = [
+      { ...base, id: "update:2.0.9:1", chat: "update:2.0.9", kind: "finished" as const, part: "finished" as const, agent: "", name: "Po aktualizacji do 2.0.9", request: "", command: "", answers: [] },
+      { ...base, id: "restart:1:2", chat: "restart:1", kind: "finished" as const, part: "finished" as const, agent: "", name: "Po restarcie Deska", request: "", command: "", answers: [] },
+    ];
+    set({ locked: false, rows, dots: [] }, { boxOpen: true });
+    await show(<NoticeBox locked={false} onSettings={settings} />);
+    expect(host.querySelectorAll(".ns .nz-face svg")).toHaveLength(2);
+    expect(host.querySelectorAll(".ns .nz-face-agent")).toHaveLength(0);
+  });
+  it("classifies PL and EN error toasts as bad without misclassifying success messages", () => {
+    for (const msg of ["Could not save: EACCES", "The answer could not be sent. Try again.", "Failed to download model", "Cannot discard file", "Error: timeout", "Nie udało się zapisać", "Nie ma już tego bota", "Ta prośba jest już nieaktualna."]) {
+      expect(toastTone(msg)).toBe("bad");
+    }
+    for (const msg of ["Skopiowano ścieżkę", "Uśpiono sesję „Filtry zamówień”", "Podsumowanie tygodnia jest zapisane. Bez błędów."]) {
+      expect(toastTone(msg)).toBe("ok");
+    }
   });
   it("sums up what came while the owner was away", async () => {
     set(noticeFixture("#/?notices=back"));

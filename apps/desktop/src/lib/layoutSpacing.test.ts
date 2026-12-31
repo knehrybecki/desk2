@@ -8,7 +8,11 @@ const TYPE = new Set([11, 12, 13, 14, 16, 18, 24]);
 const RADIUS = new Set([0, 1, 4, 8, 12, 16, 9999]);
 
 /** Every file under src with one of these endings, so a new screen is checked without a list to remember. */
-const files = (ending: RegExp) => (readdirSync(resolve(__dirname, ".."), { recursive: true }) as string[]).map((f) => f.replaceAll("\\", "/")).filter((f) => ending.test(f)).sort();
+const UI = "../../../packages/ui/src/";
+const files = (ending: RegExp) => ["", UI].flatMap((base) =>
+  (readdirSync(resolve(__dirname, "..", base), { recursive: true }) as string[])
+    .filter((f) => ending.test(f)).map((f) => base + f.replaceAll("\\", "/")),
+).sort();
 /** The bar over the system is a window of its own, with its own mockup. */
 const SHEETS = files(/\.css$/).filter((f) => f !== "styles/bar.css");
 const MARKUP = files(/(\.tpl\.html|(?<!\.test)\.tsx)$/).filter((f) => f !== "routes/bar.tsx");
@@ -74,7 +78,7 @@ describe("spacing and type of the rebuilt screens", () => {
   });
 
   it("no sheet gets a new colour of its own", () => {
-    const left = SHEETS.filter((f) => f !== "styles/desk-proto.css").reduce((n, f) => n + colours(read(f)), 0);
+    const left = SHEETS.filter((f) => f !== "styles/desk-proto.css" && f !== UI + "styles/tokens.css").reduce((n, f) => n + colours(read(f)), 0);
     expect(left, "take a role from docs/UI.md").toBeLessThanOrEqual(COLOURS_LEFT);
   });
 

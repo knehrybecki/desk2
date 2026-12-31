@@ -6,7 +6,7 @@ import {
   adoptDictationProvider, CLICK_GROUNDER_OPTIONS, TTS_MODE_OPTIONS, applyVoicePreset, getClickApprovalMode, getClickSpeechMode, getDictationProvider, rememberAsking,
   setClickApprovalMode, setClickSpeechMode, setDictationProvider, shouldSpeak, CLICK_GROUNDER_STORAGE_KEY, CLICK_MODEL_OPTIONS, CLICK_MODEL_STORAGE_KEY, detectVoicePreset,
   getClickGrounderMode, getDefaultClickModelIdx, getVoicePipelineConfig, setClickGrounderMode, setDefaultClickModelIdx, VOICE_PRESETS,
-  getDefaultVoiceAgent, rememberInstalledAgents, setDefaultVoiceAgent,
+  getDefaultVoiceAgent, getMicTriggerMode, getZonos3Voice, rememberInstalledAgents, rememberLocalClickModel, setDefaultVoiceAgent, setMicTriggerMode, setTtsOutputMode, setZonos3Voice,
   getTtsOutputMode, resolveTtsEngineForAgent, ttsEngineToSave, ttsModeOptions, TTS_MODE_STORAGE_KEY, voiceAgentOptions, voicePresets,
   getLiveModel, LIVE_MODEL_OPTIONS, LIVE_MODEL_STORAGE_KEY, setLiveModel,
 } from "./voiceDefaults";
@@ -19,7 +19,35 @@ beforeEach(() => localStorage.clear());
 
 it("starts with the recommended set when nobody has chosen anything", () => {
   expect(detectVoicePreset(getVoicePipelineConfig())).toBe("claude");
+  expect(getMicTriggerMode()).toBe("live");
+  expect(getDefaultVoiceAgent()).toBe("claude");
+  expect(getLiveModel()).toBe("opus");
+  expect(getClickGrounderMode()).toBe("subscription");
+  expect(getDefaultClickModelIdx()).toBe(0);
+  expect(getClickApprovalMode()).toBe("free");
+  expect(getTtsOutputMode()).toBe("auto");
+  expect(getZonos3Voice()).toBe("piotr");
   expect(getDictationProvider()).toBe("local");
+});
+
+it("defaults clicking model to Local only when the computer has it installed and ready, otherwise Claude", () => {
+  expect(getDefaultClickModelIdx()).toBe(0);
+  rememberLocalClickModel({ available: false, activeModel: null, pulling: false, error: null });
+  expect(getDefaultClickModelIdx()).toBe(0);
+  // Downloading (>1 GB) or errored never counts as ready.
+  rememberLocalClickModel({ available: true, activeModel: "qwen3-vl:2b", pulling: true, error: null });
+  expect(getDefaultClickModelIdx()).toBe(0);
+  rememberLocalClickModel({ available: true, activeModel: "qwen3-vl:2b", pulling: false, error: "unsupported" });
+  expect(getDefaultClickModelIdx()).toBe(0);
+  // Installed and ready: switches the default to Local (4) while keeping the preset matched.
+  rememberLocalClickModel({ available: true, activeModel: "qwen3-vl:2b", pulling: false, error: null });
+  expect(getDefaultClickModelIdx()).toBe(4);
+  expect(detectVoicePreset(getVoicePipelineConfig())).toBe("claude");
+  // Even without Claude/Antigravity, an uninstalled local click model falls back to Claude (0).
+  rememberInstalledAgents([{ id: "claude", installed: false }, { id: "codex", installed: true }]);
+  rememberLocalClickModel({ available: false, activeModel: null, pulling: false, error: null });
+  expect(getDefaultClickModelIdx()).toBe(0);
+  expect(detectVoicePreset(getVoicePipelineConfig())).toBe("local");
 });
 
 it("starts with a set that works when there is no Claude on the computer, and keeps local TinyASR dictation by default", () => {
@@ -35,14 +63,30 @@ it("starts with a set that works when there is no Claude on the computer, and ke
   expect(set()).toEqual(["claude", "local"]);
 });
 
-it("what the person has chosen stays, whatever is installed", () => {
+it("what the person has chosen stays, whatever is installed and across updates", () => {
+  setMicTriggerMode("ptt");
   setDefaultVoiceAgent("codex");
-  setDictationProvider("local");
+  setLiveModel("sonnet");
+  setDictationProvider("claude");
   setClickGrounderMode("ax");
-  setDefaultClickModelIdx(4);
+  setDefaultClickModelIdx(0);
+  setClickApprovalMode("ask");
+  setTtsOutputMode("piper");
+  setZonos3Voice("anna");
   for (const installed of [true, false]) {
     rememberInstalledAgents([{ id: "claude", installed }, { id: "agy", installed: true }]);
-    expect([getDefaultVoiceAgent(), getDictationProvider(), getClickGrounderMode(), getDefaultClickModelIdx()]).toEqual(["codex", "local", "ax", 4]);
+    rememberLocalClickModel({ available: installed, activeModel: installed ? "qwen3-vl:2b" : null, pulling: false, error: null });
+    expect([
+      getMicTriggerMode(),
+      getDefaultVoiceAgent(),
+      getLiveModel(),
+      getDictationProvider(),
+      getClickGrounderMode(),
+      getDefaultClickModelIdx(),
+      getClickApprovalMode(),
+      getTtsOutputMode(),
+      getZonos3Voice(),
+    ]).toEqual(["ptt", "codex", "sonnet", "claude", "ax", 0, "ask", "piper", "anna"]);
   }
 });
 
@@ -127,12 +171,12 @@ it("recommends one set, and one press sets voice while keeping TinyASR dictation
   expect(getDictationProvider()).toBe("claude");
 });
 
-it("a live conversation runs on the cheaper Sonnet until the person picks another Claude model", () => {
-  expect(getLiveModel()).toBe("sonnet");
-  setLiveModel("opus");
+it("a live conversation runs on Opus 5.6 until the person picks another Claude model", () => {
   expect(getLiveModel()).toBe("opus");
-  localStorage.setItem(LIVE_MODEL_STORAGE_KEY, "gpt-6.3-astra");
+  setLiveModel("sonnet");
   expect(getLiveModel()).toBe("sonnet");
+  localStorage.setItem(LIVE_MODEL_STORAGE_KEY, "gpt-6.3-astra");
+  expect(getLiveModel()).toBe("opus");
   expect(LIVE_MODEL_OPTIONS.map((o) => o.id)).toEqual(["opus", "sonnet"]);
 });
 

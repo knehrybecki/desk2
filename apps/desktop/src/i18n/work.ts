@@ -97,6 +97,8 @@ export const workEn: Record<string, string> = {
   "Dysk ze wspólnymi wynikami nie jest podłączony. Sesje kompilują osobno i wrócą do wspólnych wyników same.": "The disk with shared build results is not plugged in. Sessions build on their own and go back to shared results by themselves.",
   "Każda sesja kompiluje osobno, jak dotąd.": "Each session builds on its own, as before.",
   "Nowe kopie projektu biorą gotowe zależności Rusta z wcześniejszych kompilacji (APFS), zamiast budować wszystko od zera.": "New copies of a project reuse ready Rust dependencies from earlier builds (APFS) instead of building everything from scratch.",
+  "Liczę zajęte miejsce…": "Counting the space used…",
+  "Sprawdzam gotowe wzorce…": "Looking at the ready templates…",
   "Zajęte: {used} z {limit} GB": "Used: {used} of {limit} GB",
   "Zajęte {used} z {limit} GB": "Used {used} of {limit} GB",
   "Po dojściu do limitu Desk usuwa najdawniej używane wzorce. Pliki na APFS współdzielą bloki na dysku.": "At the limit Desk removes the least recently used templates. On APFS the files share disk blocks.",

@@ -1,4 +1,4 @@
-import type { PhoneBlock, PhoneBots, PhoneComputer, PhoneSession, PhoneTalk, PhoneTurn, PhoneUsage } from '@desk2/protocol';
+import type { PhoneBlock, PhoneBots, PhoneComputer, PhoneSession, PhoneTalk, PhoneTurn, PhoneUsage, PhoneVoiceTalk } from '@desk2/protocol';
 import { ALL_RIGHTS } from '../desk/logic';
 
 /** Everything the demo shows is made up here. No name, project or number comes from a real computer. */
@@ -11,7 +11,7 @@ export interface DemoTalk {
 
 export const DEMO_MODEL = { claude: 'Opus 5.6', codex: 'GPT-6.3-Astra' } as Record<string, string>;
 export const ASK = 'npm run deploy:preview';
-export const CART = 'demo-cart', BOUQUETS = 'demo-bouquets', RAIN = 'demo-rain', TALK = 'talk:demo-spring', MORNING = 'bot:demo-morning';
+export const CART = 'demo-cart', BOUQUETS = 'demo-bouquets', RAIN = 'demo-rain', TALK = 'talk:demo-spring', SPOKEN = 'talk:demo-roses', MORNING = 'bot:demo-morning';
 
 const MINUTE = 60_000;
 const step = (name: string): PhoneBlock => ({ kind: 'step', name, detail: '' });
@@ -35,6 +35,7 @@ export function demoData(locale: string, start: number, decision: Decision, deci
     session(RAIN, 'claude', weather, L('Wykres opadów', 'Rain chart'), 'idle', 12),
   ];
   const talks: PhoneTalk[] = [{ id: TALK, title: L('Pomysły na wiosenną ofertę', 'Ideas for a spring offer'), agent: 'claude', at: start - 84 * MINUTE, state: 'idle', said: '', project: '', canDelete: false }];
+  const voice: PhoneVoiceTalk[] = [{ id: SPOKEN, title: L('Ile róż zostało w magazynie?', 'How many roses are left in stock?'), agent: 'claude', at: start - 30 * MINUTE, state: 'idle', said: L('Zostało 240 róż.', 'There are 240 roses left.'), byMe: false }];
   const bots: PhoneBots = {
     dot: null,
     bots: [
@@ -85,6 +86,10 @@ export function demoData(locale: string, start: number, decision: Decision, deci
         text(L('Trzy pomysły: bukiet tygodnia, dostawa w sobotę rano i kartka pisana ręcznie w cenie.', 'Three ideas: a bouquet of the week, Saturday morning delivery and a handwritten card included.')),
       )],
     },
+    [SPOKEN]: {
+      busy: false,
+      turns: [turn(voice[0].title, start - 30 * MINUTE, start - 30 * MINUTE + 4000, text(voice[0].said))],
+    },
     [MORNING]: {
       busy: false, began: L('Dziś, 8:30', 'Today, 8:30'),
       turns: [turn(
@@ -93,7 +98,7 @@ export function demoData(locale: string, start: number, decision: Decision, deci
       )],
     },
   };
-  return { computer, sessions, talks, bots, usage, chats, shop: shop.name };
+  return { computer, sessions, talks, voice, bots, usage, chats, shop: shop.name };
 }
 
 /** What stands under everything that is written in the demo. No AI gives it, so it has no "Report". */

@@ -21,11 +21,12 @@ import { useCall } from "@/state/call";
 import { newSimulatedCall } from "@/lib/callModel";
 import { getPrefs, setPrefs, useT } from "@/state/prefs";
 import type { MessageKey } from "@/i18n";
-import type { CoffeeLevel, Notice, Project, RunTarget, SessionInfo } from "@desk2/protocol";
+import type { CoffeeLevel, Notice, Project, RunTarget, SessionInfo, Update } from "@desk2/protocol";
 import { NewProjectDialog, RunTargetsDialog } from "./dialogs";
 import { DeskLockedContext } from "./lockContext";
 import { LiveProvider } from "@/state/live";
 import { SystemBar, useBarButton } from "@/state/bar";
+import { FnHoldIndicator } from "./FnHoldIndicator";
 import { GestureProvider } from "@/state/gestures";
 import { WakeProvider } from "@/state/wake";
 import { askClose, restoreClosed, useClosing } from "@/lib/closing";
@@ -42,7 +43,9 @@ import { NoticesProvider, useNotices } from "@/state/notices";
 import { PeersProvider, usePeers } from "@/peer/peers";
 import { PeerDialogs, PeerScreen, PeerStrip } from "@/peer/PeerParts";
 import { newPeerSession, PeerSessions } from "@/peer/PeerSessions";
+import { PeerTalks } from "@/peer/PeerTalks";
 import { fill } from "@/peer/peerWords";
+import { sessionsHere } from "@/peer/sessionsHere";
 import { NoticeBox } from "./notices/NoticeBox";
 import { NoticeCards, TopRightStack } from "./notices/NoticeStack";
 import { SendSelection } from "./SendSelection";
@@ -60,7 +63,9 @@ import { ArtifactViewer } from "@/routes/artifacts/ArtifactViewer";
 import { useMockupsWaiting } from "@/routes/artifacts/artifactData";
 import { useFirstRun } from "@/state/onboarding";
 import { useUnreadVersions } from "@/state/whatsNew";
-import { ONBOARDING_ROUTE, onboardingAgentOptions } from "@/lib/onboarding";
+import { onboardingAgentOptions } from "@/lib/onboarding";
+import type { OptionTab } from "@/lib/optionTabs";
+import { SETTING_ROWS, TAB_ROWS, settingName, settingTitle } from "@/lib/settingsIndex";
 import { VoiceEngineNotice } from "./VoiceEnginePanel";
 import { ToastProvider, useToast } from "./ui/toast";
 import { onChatHistoryWriteError } from "@/lib/chatHistory";
@@ -69,7 +74,7 @@ import { useTitlebar } from "@/lib/titlebar";
 
 const LEVELS: CoffeeLevel[] = ["off", "awake", "lid"];
 
-type Dlg = { kind: "upd" } | { kind: "quit"; system?: boolean } | null;
+type Dlg = { kind: "upd"; update: Update } | { kind: "quit"; system?: boolean } | null;
 
 function ChatHistoryErrorNotice() {
   const tr = useTr();
@@ -100,7 +105,7 @@ export function AppShell() {
   );
 }
 
-/** `#/…?ov=lock|upd|quit|call` opens an overlay at start (parity screenshots, no backend needed). */
+/** `#/…?ov=lock|quit|call` opens an overlay at start, `ov=upd` looks for a new version (parity screenshots, no backend needed). */
 function initialOverlay(): string | null {
   if (isTauriRuntime()) return null;
   return new URLSearchParams(window.location.hash.split("?")[1] ?? "").get("ov");
@@ -127,7 +132,9 @@ function ShellInner() {
   } = desk;
 
   // With another computer on the screen the shortcuts and the palette do not start anything on this one.
-  const { on: afar, link: afarLink } = usePeers();
+  // Rozmowy have a computer of their own: while they are of this one, everything here works as usual.
+  const { on: sessionsOn, choose: chooseSessions, talks: { on: talksOn } } = usePeers();
+  const afar = active === "rozmowa" ? talksOn : sessionsOn;
   const onlyThere = useCallback(() => { if (afar) toast(fill(tr("Na razie tylko na {name}"), { name: afar.name })); }, [afar, toast, tr]);
 
   const [firstRun, setFirstRun] = useState(false);
@@ -145,12 +152,18 @@ function ShellInner() {
     accountSessionRef.current = desk.sessions.find((s) => s.slug === desk.accountSwitchSlug) ?? null;
   }
   const ov = useRef(initialOverlay()).current;
-  const [dlg, setDlg] = useState<Dlg>(ov === "upd" || ov === "quit" ? { kind: ov } : null);
+  const [dlg, setDlg] = useState<Dlg>(ov === "quit" ? { kind: ov } : null);
   const [kawa, setKawa] = useState<0 | 1 | 2>(0);
   const [listen, setListen] = useState<0 | 1 | 2>(0);
   const [heard, setHeard] = useState("");
   const { engine: callEngine, state: callState } = useCall();
-  const { update, notice: updateNotice, dismiss: dismissUpdate } = useUpdateNotice();
+  const { update, notice: updateNotice, dismiss: dismissUpdate, skip: skipUpdate, refresh: refreshUpdate } = useUpdateNotice(api.updateCheck, isTauriRuntime() || ov === "upd");
+  const openUpdate = () => {
+    if (!update) return;
+    dismissUpdate();
+    setDlg({ kind: "upd", update });
+    refreshUpdate();
+  };
   const timers = useRef<number[]>([]);
   const callOpen = callState.phase === "ringing" || callState.phase === "active";
   const historyOpen = !!useHistory();
@@ -201,6 +214,8 @@ function ShellInner() {
     },
     [navigate, setNewProjectOpen, setPaletteOpen],
   );
+  /** To a session of this computer that has just been opened, also when Sesje stood on another one. */
+  const goSessionsHere = useCallback(() => { sessionsHere(); go("sesje"); }, [go]);
 
   // Voice start only opens a per-recording consent prompt. Never start the
   // microphone automatically because a previous reminder was acknowledged.
@@ -305,11 +320,11 @@ function ShellInner() {
         .openProjectSession(projectPath, agentId)
         .then(() => {
           toast(t("toast.opened", { p: name, a: label }));
-          go("sesje");
+          goSessionsHere();
         })
         .catch((e) => toast(t("toast.failed", { e: String(e) })));
     },
-    [desk, go, locked, setPaletteOpen, t, toast],
+    [desk, goSessionsHere, locked, setPaletteOpen, t, toast],
   );
 
   const toggleAuto = useCallback(
@@ -347,7 +362,7 @@ function ShellInner() {
         setNewProjectOpen(false);
         await desk.openProjectSession(created, o.agent);
         toast(t("toast.created", { p: o.name, a: agentName(o.agent) }));
-        go("sesje");
+        goSessionsHere();
         return null;
       } catch (e) {
         const msg = String(e);
@@ -355,7 +370,7 @@ function ShellInner() {
         return msg;
       }
     },
-    [desk, go, layout, locked, setNewProjectOpen, t, toast],
+    [desk, goSessionsHere, layout, locked, setNewProjectOpen, t, toast],
   );
 
   const cloneProject = useCallback(
@@ -365,7 +380,7 @@ function ShellInner() {
         const cloned = await api.cloneProject(desk.projectsDir, name, repo);
         setNewProjectOpen(false);
         await desk.openProjectSession(cloned, agent);
-        go("sesje");
+        goSessionsHere();
         return null;
       } catch (e) {
         const msg = String(e);
@@ -373,7 +388,7 @@ function ShellInner() {
         return msg;
       }
     },
-    [desk, go, locked, setNewProjectOpen, t, toast],
+    [desk, goSessionsHere, locked, setNewProjectOpen, t, toast],
   );
 
   const openExisting = useCallback(
@@ -387,12 +402,12 @@ function ShellInner() {
         }
         setNewProjectOpen(false);
         await desk.openProjectSession(path, agent);
-        go("sesje");
+        goSessionsHere();
       } catch (e) {
         toast(t("toast.failed", { e: String(e) }));
       }
     },
-    [desk, go, locked, setNewProjectOpen, t, toast],
+    [desk, goSessionsHere, locked, setNewProjectOpen, t, toast],
   );
 
   const openNew = useCallback(
@@ -400,6 +415,8 @@ function ShellInner() {
       if (locked) return;
       if (afar) {
         setPaletteOpen(false);
+        // From Rozmowy of that computer; Sesje may stand on another one.
+        chooseSessions(afar.id);
         go("sesje");
         requestAnimationFrame(newPeerSession);
         return;
@@ -410,7 +427,7 @@ function ShellInner() {
       setNewProjectName(name);
       setNewProjectOpen(true);
     },
-    [afar, go, locked, setNewProjectName, setNewProjectOpen, setPaletteOpen, setRunOpen],
+    [afar, chooseSessions, go, locked, setNewProjectName, setNewProjectOpen, setPaletteOpen, setRunOpen],
   );
 
   useEffect(() => watchClipNotices((notice) => toast(
@@ -435,11 +452,11 @@ function ShellInner() {
         .openProjectSession(projectPath, "run", { command: target.command })
         .then(() => {
           toast(t("toast.opened", { p: name, a: target.command }));
-          go("sesje");
+          goSessionsHere();
         })
         .catch((e) => toast(t("toast.failed", { e: String(e) })));
     },
-    [desk, go, locked, setRunOpen, t, toast],
+    [desk, goSessionsHere, locked, setRunOpen, t, toast],
   );
 
   const bar = useBarButton();
@@ -456,8 +473,8 @@ function ShellInner() {
     if (afar) return onlyThere();
     const path = sessions.find((session) => session.slug === activeSlug)?.path || home;
     if (!path) return;
-    void openProjectSession(path, "shell").then(() => go("sesje")).catch((e) => toast(String(e)));
-  }, [activeSlug, afar, go, home, onlyThere, openProjectSession, sessions, toast]);
+    void openProjectSession(path, "shell").then(goSessionsHere).catch((e) => toast(String(e)));
+  }, [activeSlug, afar, goSessionsHere, home, onlyThere, openProjectSession, sessions, toast]);
   const openPreview = useCallback(() => {
     if (afar) return onlyThere();
     setPaletteOpen(false);
@@ -469,8 +486,8 @@ function ShellInner() {
       if (shortcut.defaultPrevented) return;
     }
     setSessionPreviewRequested(true);
-    go("sesje");
-  }, [active, afar, go, onlyThere, setNewProjectOpen, setPaletteOpen, setRunOpen, setSessionPreviewRequested]);
+    goSessionsHere();
+  }, [active, afar, goSessionsHere, onlyThere, setNewProjectOpen, setPaletteOpen, setRunOpen, setSessionPreviewRequested]);
   const closing = !!useClosing();
   const reopenTerminal = useCallback(() => { if (afar) onlyThere(); else restoreClosed(); }, [afar, onlyThere]);
 
@@ -632,6 +649,16 @@ function ShellInner() {
     };
   }, []);
 
+  const openSettings = (search: { tab: OptionTab; row?: string }) => {
+    setPaletteOpen(false);
+    void navigate({ to: SCREEN_ROUTE.opcje, search: search as never });
+  };
+  /** What only the screen of sessions can do: from another one the palette first goes there. */
+  const inSessions = (id: "second" | "arrange") => () => {
+    setPaletteOpen(false);
+    if (active === "sesje") window.dispatchEvent(new CustomEvent("desk-shortcut", { detail: id, cancelable: true }));
+    else go("sesje");
+  };
   const actions: PaletteAction[] = (
     [
       ["sesje", "G S", () => go("sesje")],
@@ -643,13 +670,14 @@ function ShellInner() {
       ["files", displayCombo("files", keys), () => go("pliki")],
       ["run", displayCombo("run", keys), openRun],
       ["prev", displayCombo("preview", keys), openPreview],
-      ["second", displayCombo("second", keys), () => go("sesje")],
+      ["second", displayCombo("second", keys), inSessions("second")],
+      ["arrange", displayCombo("arrange", keys), inSessions("arrange")],
       ["term", displayCombo("terminal", keys), openTerminal],
       ["wf", "G W", () => go("workflow")],
       ["bots", displayCombo("bots", keys), () => go("boty")],
       ["mockups", displayCombo("mockups", keys), () => go("makiety")],
       ["review", "G R", () => go("przeglad")],
-      ["voice", isMac() ? "⌥⌘Space" : "", () => go("glos")],
+      ["voice", isMac() ? "⌥⌘Space" : "Ctrl+Alt+Space", () => go("glos")],
       ["sync", "", () => go("skille")],
       ["pair", "", () => go("zdalnie")],
       ["kawa", displayCombo("coffee", keys), cycleKawa],
@@ -657,13 +685,19 @@ function ShellInner() {
       ["drop", displayCombo("dropdown", keys), toggleDrop],
       ["theme", "", nextTheme],
       ["opts", displayCombo("options", keys), () => go("opcje")],
-      ["keys", "", () => go("opcje")],
+      ["keys", "", () => openSettings({ tab: "shortcuts" })],
       ["call", "", () => { setPaletteOpen(false); setDlg(null); void callEngine.triggerIncoming(newSimulatedCall()); }],
       ["map", "", () => go("nowosci")],
     ] as [string, string, () => void][]
   ).filter(([id]) => !isTauriRuntime() || id !== "call").map(([id, key, run]) => ({ id, key, run, label: id === "newp" && afar ? tr("Nowa sesja") : t(`act.${id}` as MessageKey) }));
-  // The screens above have words of their own; these are found by the name they have in „Więcej”.
+  // The screens above have words of their own; these are found by the name they have in „Ekrany”.
   for (const s of ["start", "przegladarka", "automaty", "konta", "serwery", "docker"] as const) actions.push({ id: `nav-${s}`, key: "", run: () => go(s), label: t(`nav.${s}`) });
+
+  // Every setting by its name, once something is typed.
+  for (const { id, tab, name, words } of [...SETTING_ROWS, ...TAB_ROWS]) {
+    const title = settingTitle(settingName(name, t, tr));
+    actions.push({ id: `set-${tab}-${id}`, key: "", label: `${t("nav.opcje")}: ${title}`, words, run: () => openSettings({ tab, ...(name !== `opt.t.${tab}` && { row: id }) }) });
+  }
 
   const closeAll = () => {
     closeHistory();
@@ -685,22 +719,16 @@ function ShellInner() {
       <div className="body2" inert={locked || closing || historyOpen ||Boolean(desk.accountSwitchSlug || desk.accountAsk)} aria-hidden={locked || undefined}>
         <Rail
           active={active}
-          onboarding={onboarding.data}
-          onOnboarding={() => { closeAll(); void navigate({ to: ONBOARDING_ROUTE }); }}
           go={go}
           onSearch={() => { setDlg(null); setPaletteOpen(true); }}
           onLock={lock}
-          onDrop={toggleDrop}
-          onKawa={cycleKawa}
-          kawaLevel={kawa}
           listening={listen > 0}
           onToggleListen={toggleListen}
           bar={bar}
           update={update}
-          onUpdate={() => setDlg({ kind: "upd" })}
+          onUpdate={openUpdate}
           mockupsWaiting={mockupsWaiting}
           unread={unread}
-          canQuit={Boolean(layout?.dropdown)}
           onQuit={() => setDlg({ kind: "quit" })}
         />
         <div className="panel">
@@ -710,8 +738,10 @@ function ShellInner() {
               <GestureProvider>
                 <LiveProvider>
                   <SystemBar />
+                  <FnHoldIndicator />
                   <WakeProvider>
-                    <PeerScreen version={desk.version} sessions={() => afar && afarLink && <PeerSessions key={afar.id} computer={afar} link={afarLink} />}><Outlet /></PeerScreen>
+                    <PeerScreen version={desk.version} sessions={(on, link) => <PeerSessions key={on.id} computer={on} link={link} />}
+                      talks={(on, link) => <PeerTalks key={on.id} computer={on} link={link} />}><Outlet /></PeerScreen>
                   </WakeProvider>
                 </LiveProvider>
               </GestureProvider>
@@ -786,7 +816,8 @@ function ShellInner() {
           onOpen={(path, agent) => void openExisting(path, agent)}
         />
       )}
-      {dlg?.kind === "upd" && update && !locked && <UpdateDialog update={update} persistent={desk.persistent} sessions={[...desk.sessions, ...desk.hiddenSessions]} onClose={closeAll} toast={toast} />}
+      {dlg?.kind === "upd" && !locked && <UpdateDialog update={update ?? dlg.update} persistent={desk.persistent} sessions={[...desk.sessions, ...desk.hiddenSessions]} onClose={closeAll}
+        onSkip={(v) => { skipUpdate(v); closeAll(); toast(t("upd.skipped", { v })); }} toast={toast} />}
       {dlg?.kind === "quit" && !locked && (
         <QuitDialog persistent={desk.persistent} tmuxMissing={desk.tmuxMissing} onClose={closeAll} />
       )}
@@ -820,7 +851,7 @@ function ShellInner() {
       <SessionHistory locked={locked} />
       <ArtifactViewer locked={locked} />
       <RestoredSessions locked={locked} />
-      <ClosingHost locked={locked} onRestored={() => { if (active !== "sesje") go("sesje"); }} />
+      <ClosingHost locked={locked} onRestored={() => { if (active !== "sesje") goSessionsHere(); }} />
       <ComputerControl locked={locked} />
       <NoticeBox locked={locked} onSettings={openNoticeSettings} />
       <TopRightStack behind={historyOpen || paletteOpen}>
@@ -828,7 +859,7 @@ function ShellInner() {
         <CallVoiceConsentNotice locked={locked} />
         <BotCallConsentNotice locked={locked} />
         <SkillsSameNotice locked={locked} here={active === "skille"} onOpen={() => go("skille")} />
-        <UpdateNotice update={updateNotice} locked={locked} onOpen={() => { dismissUpdate(); setDlg({ kind: "upd" }); }} onLater={dismissUpdate} />
+        <UpdateNotice update={updateNotice} locked={locked} onOpen={openUpdate} onLater={dismissUpdate} />
         <WorktreeDiskNotice locked={locked} onOptions={() => void navigate({ to: SCREEN_ROUTE.opcje, search: { tab: "projects" } as never })} />
       </TopRightStack>
     </>

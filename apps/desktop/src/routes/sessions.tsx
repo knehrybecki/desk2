@@ -813,9 +813,9 @@ export function SessionsView() {
             list: swarms.map((run) => ({ id: run.id, projId: rootPathOf(run.project, projects), manager: run.manager })),
             shown: swarm ? { id: swarm.id, projId: rootPathOf(swarm.project, projects) } : null,
             show: (id: string) => showSwarm(id),
-            row: (id: string, shortcut: string, keyOn: boolean, onOpen: () => void, depth?: number) => {
+            row: (id: string, shortcut: string, keyOn: boolean, onOpen: () => void, depth?: number, rails?: number[]) => {
               const run = swarms.find((r) => r.id === id);
-              return run ? <SwarmRow key={id} run={run} shortcut={shortcut} keyOn={keyOn} onOpen={onOpen} depth={depth} /> : null;
+              return run ? <SwarmRow key={id} run={run} shortcut={shortcut} keyOn={keyOn} onOpen={onOpen} depth={depth} rails={rails} /> : null;
             },
             screen: (lead: ReactNode) => swarm && <SwarmScreen key={swarm.id} run={swarm} lead={lead} agent={shown.agent} onAgent={(agent) => showSwarm(swarm.id, agent)} />,
           },
@@ -842,6 +842,7 @@ export function SessionsView() {
           wakes: background.wakes,
           cloudStatus,
           openHistory: () => openHistory(pathOf(activeSlug ?? "") ?? ""),
+          openSettings: (tab: string) => void navigate({ to: SCREEN_ROUTE.opcje, search: { tab } as never }),
           changesOpen,
           toggleChanges: activeSlug && chatHosts[activeSlug] && activeThread ? () => toggleChanges(activeChat) : undefined,
           frontOpenByProj,

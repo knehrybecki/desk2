@@ -1037,13 +1037,19 @@ mod tests {
         assert!(saved.contains_key("refs/remotes/origin/alpha"), "accepted branch must advance");
         assert!(!saved.contains_key("refs/remotes/origin/beta"), "refused branch must stay rolled back");
         assert_eq!(e.wake_view(&target).unwrap().waiting, 2_000);
-        let notice = result(&mut rx).await;
-        assert!(notice.id.starts_with("wake-full-"));
+        // The notice of the used up daily limit comes on its own time, before this one or after it.
+        let mut notice = result(&mut rx).await;
+        if notice.id.starts_with("wake-limit-") {
+            notice = result(&mut rx).await;
+        }
+        assert!(notice.id.starts_with("wake-full-"), "expected one wake-full notice, got: {notice:?}");
 
         // Polling again while full must not lose `beta` and must not repeat the notice.
         prev = poll_once(&e, path, &prev, pushes, rollback_pushes, &seen_at).unwrap();
         assert!(!prev.as_ref().unwrap().contains_key("refs/remotes/origin/beta"));
-        assert!(timeout(Duration::from_millis(150), rx.recv()).await.is_err());
+        while let Ok(Some(more)) = timeout(Duration::from_millis(150), rx.recv()).await {
+            assert!(!more.id.starts_with("wake-full-"), "must not repeat the notice: {more:?}");
+        }
 
         // Free room: next poll queues `beta`, does not repeat `alpha`, and advances `beta`.
         e.wake_now(&target.id, None).unwrap();
@@ -1085,13 +1091,19 @@ mod tests {
         assert_eq!(prev, Some(BTreeSet::from([31, 32])), "PR 32 accepted, PR 33 rolled back");
         let saved: BTreeSet<u64> = serde_json::from_str(&fs::read_to_string(&seen_at).unwrap()).unwrap();
         assert_eq!(saved, BTreeSet::from([31, 32]));
-        let notice = result(&mut rx).await;
-        assert!(notice.id.starts_with("wake-full-"));
+        // The notice of the used up daily limit comes on its own time, before this one or after it.
+        let mut notice = result(&mut rx).await;
+        if notice.id.starts_with("wake-limit-") {
+            notice = result(&mut rx).await;
+        }
+        assert!(notice.id.starts_with("wake-full-"), "expected one wake-full notice, got: {notice:?}");
 
         // Polling again while full keeps PR 33 rolled back and does not repeat the notice.
         prev = poll_once(&e, project, &prev, |p, s| new_pulls(p, s, next_json), rollback_pulls, &seen_at).unwrap();
         assert_eq!(prev, Some(BTreeSet::from([31, 32])));
-        assert!(timeout(Duration::from_millis(150), rx.recv()).await.is_err());
+        while let Ok(Some(more)) = timeout(Duration::from_millis(150), rx.recv()).await {
+            assert!(!more.id.starts_with("wake-full-"), "must not repeat the notice: {more:?}");
+        }
 
         // Free room: next poll queues only PR 33, never PR 32 again.
         e.wake_now(&target.id, None).unwrap();

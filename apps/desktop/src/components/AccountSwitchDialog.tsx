@@ -1,7 +1,8 @@
 import { useState } from "react";
 import type { Account, SessionInfo } from "@desk2/protocol";
 import { useT } from "@/state/prefs";
-import { Dialog } from "./ui/dialog";
+import { Dialog, DialogFoot } from "./ui/dialog";
+import { ButtonSpinner } from "./ui/button";
 
 export function AccountSwitchDialog({ session, accounts, title, onSwitch, onClose }: {
   session: SessionInfo; accounts: Account[]; title: string;
@@ -35,9 +36,14 @@ export function AccountSwitchDialog({ session, accounts, title, onSwitch, onClos
         </div>}
       {error && <p role="alert" style={{ color: "var(--rose)" }}>{error}</p>}
     </div>
-    <div className="row" style={{ justifyContent: "flex-end", gap: "var(--space-2)" }}>
-      <button type="button" className="btn-ghost" disabled={busy} onClick={close}>{t("common.cancel")}</button>
-      {target && <button type="button" className="btn-primary" autoFocus disabled={busy} onClick={() => void submit()}>{t(busy ? "account.switching" : "account.switchAction")}</button>}
-    </div>
+    <DialogFoot>
+      <button type="button" className="btn-quiet" disabled={busy} onClick={close}>{t("common.cancel")}</button>
+      {target && (
+        <button type="button" className="btn-primary" autoFocus disabled={busy} data-busy={busy ? "true" : undefined} onClick={() => void submit()}>
+          {busy && <ButtonSpinner />}
+          {t(busy ? "account.switching" : "account.switchAction")}
+        </button>
+      )}
+    </DialogFoot>
   </Dialog>;
 }

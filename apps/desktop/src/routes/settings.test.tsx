@@ -8,6 +8,7 @@ import type { Layout } from "@desk2/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "@/lib/api";
 import { setPrefs } from "@/state/prefs";
+import { SETTING_ROWS } from "@/lib/settingsIndex";
 import { SettingsView } from "./settings";
 
 const desk = vi.hoisted(() => ({ layout: null as unknown as Layout, updateLayout: vi.fn(async (_patch: object) => {}) }));
@@ -32,7 +33,7 @@ async function open(address: string) {
   ));
   await wait();
   return {
-    go: async (search: { tab?: string }) => {
+    go: async (search: { tab?: string; row?: string }) => {
       await act(async () => router.navigate({ to: "/settings", search } as never));
       await wait();
     },
@@ -81,7 +82,7 @@ describe("Options", () => {
     expect(section()).toBe("Przeglądarka i komputer");
     await choose("Agenci");
     expect(section()).toBe("Agenci");
-    // The bar's "Włącz w Opcjach" for the second time.
+    // The bar's "Włącz w Ustawieniach" for the second time.
     await go({ tab: "browser" });
     expect(section()).toBe("Przeglądarka i komputer");
     await go({ tab: "shortcuts" });
@@ -97,8 +98,35 @@ describe("Options", () => {
     const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
     for (const words of ["komputer", "logowania", "dostępność", "nagrywanie ekranu", "ekran na żywo", "screen recording"]) {
       await act(async () => { set.call(box, words); box.dispatchEvent(new Event("input", { bubbles: true })); });
-      expect([...host.querySelectorAll(".opt-rail .nav-btn")].map((b) => b.textContent), words).toContain("Przeglądarka i komputer");
+      expect(host.querySelector(".opt-found")!.textContent, words).toContain("Przeglądarka i komputer");
     }
+  });
+
+  it("jump from the search to the setting itself, and from a link too", async () => {
+    const { go } = await open("/settings");
+    const box = host.querySelector<HTMLInputElement>(".opt-search")!;
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    // Without the Polish marks as well.
+    await act(async () => { set.call(box, "wysuwa z gory"); box.dispatchEvent(new Event("input", { bubbles: true })); });
+    await act(async () => host.querySelector<HTMLButtonElement>(".opt-hit")!.click());
+    expect(section()).toBe("Wysuwane okno");
+    expect(box.value).toBe("");
+    expect(host.querySelector("[data-hi]")!.textContent).toContain("wysuwa Desk z góry ekranu");
+    expect(document.activeElement).toBe(host.querySelector("[data-hi]"));
+    await go({ tab: "general", row: "tmux" });
+    expect(section()).toBe("Ogólne");
+    expect(host.querySelector("[data-hi]")!.textContent).toContain("Menu tmuxa pod prawym klikiem");
+  });
+
+  it("find only settings that are really on their sections", async () => {
+    const { go } = await open("/settings");
+    const lost: string[] = [];
+    for (const { id, tab } of SETTING_ROWS) {
+      await go({ tab, row: id });
+      if (!host.querySelector("[data-hi]")) lost.push(`${tab}/${id}`);
+    }
+    // These show only when the core sees compilers, the person at the computer or a shared disk.
+    expect(lost).toEqual(["smooth/builds", "smooth/you-first", "smooth/shared-build"]);
   });
 
   it("new keys call the bar first and are saved then; keys that cannot do it change nothing", async () => {
@@ -190,11 +218,11 @@ describe("Options", () => {
     expect(row("Desk bar")!.innerHTML).not.toContain("Spacja");
   });
 
-  it("offer no keys for the bar where there is no bar", async () => {
+  it("offers keys for the bar on Windows and Linux with Alt+Shift+Spacja", async () => {
     platform("Win32");
     await open("/settings?tab=shortcuts");
     expect(row("Dropdown")).toBeDefined();
-    expect(row("Pasek Desk")).toBeUndefined();
+    expect(row("Pasek Desk")!.textContent).toContain("Alt+Shift+Spacja");
   });
 
   it("offers Auto (default), ChatGPT via Codex, and platform-aware local voice with status and consent", async () => {
@@ -299,7 +327,7 @@ describe("Options", () => {
         setValue.call(search, q);
         search.dispatchEvent(new Event("input", { bubbles: true }));
       });
-      expect(host.querySelector("nav")?.textContent ?? "").not.toContain("Agenci");
+      expect(host.querySelector(".opt-found")!.textContent).not.toContain("Agenci");
     }
   });
 });

@@ -7,13 +7,14 @@ import { api, isTauriRuntime } from "@/lib/api";
 import type { PermissionDetails } from "@/lib/chatModel";
 import { askedBy, sendAnswer, type Answer, type Answered } from "@/lib/noticeAnswer";
 import { noticeFixture, noticeFixtureAct, noticeFixtureAsked } from "@/lib/noticeFixture";
-import { EMPTY_VIEW, partsOf, SHORT_MS, withKind, withMute, type Parts } from "@/lib/notices";
+import { EMPTY_VIEW, noteInbox, partsOf, SHORT_MS, withKind, withMute, type Parts } from "@/lib/notices";
 import { openChat } from "@/phone/useOwnerEvents";
 import { useToast } from "@/components/ui/toast";
 import { useTr } from "@/dc/useTr";
 import { usePeers } from "@/peer/peers";
 import { faultOf } from "@/peer/peerApi";
 import { faultText } from "@/peer/peerWords";
+import { sessionsHere } from "@/peer/sessionsHere";
 import { useChatsCore } from "./chats";
 import { useDesk } from "./deskContext";
 
@@ -32,6 +33,10 @@ export interface Notices {
   /** The whole request of a conversation behind a notice, as long as it waits. */
   asked: (n: Notice) => PermissionDetails | null;
   mute: (chat: string, on: boolean) => void;
+  /** Pauses or resumes the auto-hide countdown of a short-answer card while hovered or focused. */
+  holdShort?: (id: string, held: boolean) => void;
+  /** Remaining ms before a short-answer card leaves, so its bar stays in sync across remounts. */
+  shortLeft?: (id: string) => number;
 }
 
 const Context = createContext<Notices | null>(null);
@@ -39,7 +44,7 @@ const Context = createContext<Notices | null>(null);
 /** Outside the main window (a test, a window of one session) there is no list. */
 const NONE: Notices = {
   view: EMPTY_VIEW, parts: { waiting: [], finished: [], earlier: [] }, folded: new Set(), boxOpen: false,
-  setBoxOpen: () => {}, act: () => {}, open: () => {}, answer: async () => "old", asked: () => null, mute: () => {},
+  setBoxOpen: () => {}, act: () => {}, open: () => {}, answer: async () => "old", asked: () => null, mute: () => {}, holdShort: () => {}, shortLeft: () => SHORT_MS,
 };
 export const useNotices = (): Notices => useContext(Context) ?? NONE;
 
@@ -49,6 +54,7 @@ const isMain = () => isTauriRuntime() && getCurrentWebview().label === "main";
 /** The list of `inbox.rs`, as long as Desk is not locked. */
 function useView(locked: boolean): [NoticeView, (act: NoticeAct) => Promise<void>] {
   const [view, setView] = useState<NoticeView>(() => (isTauriRuntime() ? EMPTY_VIEW : noticeFixture()));
+  useEffect(() => noteInbox(view), [view]);
   useEffect(() => {
     if (!isMain()) return;
     if (locked) return setView(EMPTY_VIEW);
@@ -121,6 +127,7 @@ export function NoticesProvider({ children }: { children: ReactNode }) {
     openChat(chat, (slug) => {
       void restoreSessionTiles([slug]);
       setActiveSlug(slug);
+      sessionsHere();
       window.location.hash = "#/sessions";
     }, runId);
   }, [act, restoreSessionTiles, setActiveSlug]);
@@ -159,28 +166,69 @@ export function NoticesProvider({ children }: { children: ReactNode }) {
     return () => void off.then((fn) => fn()).catch(() => {});
   }, [answer]);
 
-  // A short answer leaves by itself, whether or not its card could be seen.
+  // A short answer leaves by itself, whether or not its card could be seen; hovering or focusing pauses both CSS and timer.
   const short = view.rows.filter((r) => r.card && r.kind === "short").map((r) => r.id).join("\n");
-  const timers = useRef(new Map<string, number>());
+  const timers = useRef(new Map<string, { remaining: number; startedAt: number | null; handle: number | null; held: boolean }>());
+  const startTimer = useCallback((id: string, entry: { remaining: number; startedAt: number | null; handle: number | null; held: boolean }) => {
+    if (entry.held || entry.handle !== null) return;
+    if (entry.remaining <= 0) {
+      act({ act: "lower", ids: [id] });
+      return;
+    }
+    entry.startedAt = Date.now();
+    entry.handle = window.setTimeout(() => {
+      entry.handle = null;
+      entry.startedAt = null;
+      entry.remaining = 0;
+      act({ act: "lower", ids: [id] });
+    }, entry.remaining);
+  }, [act]);
+  const holdShort = useCallback((id: string, held: boolean) => {
+    const entry = timers.current.get(id);
+    if (!entry || entry.held === held) return;
+    entry.held = held;
+    if (held) {
+      if (entry.handle !== null) {
+        window.clearTimeout(entry.handle);
+        entry.handle = null;
+      }
+      if (entry.startedAt !== null) {
+        entry.remaining = Math.max(0, entry.remaining - (Date.now() - entry.startedAt));
+        entry.startedAt = null;
+      }
+    } else {
+      startTimer(id, entry);
+    }
+  }, [startTimer]);
+  const shortLeft = useCallback((id: string): number => {
+    const entry = timers.current.get(id);
+    if (!entry) return SHORT_MS;
+    if (entry.held || entry.startedAt === null) return entry.remaining;
+    return Math.max(0, entry.remaining - (Date.now() - entry.startedAt));
+  }, []);
   useEffect(() => {
     const ids = short ? short.split("\n") : [];
-    for (const [id, timer] of timers.current) {
+    for (const [id, entry] of timers.current) {
       if (ids.includes(id)) continue;
-      window.clearTimeout(timer);
+      if (entry.handle !== null) window.clearTimeout(entry.handle);
       timers.current.delete(id);
     }
     for (const id of ids) {
-      if (!timers.current.has(id)) timers.current.set(id, window.setTimeout(() => act({ act: "lower", ids: [id] }), SHORT_MS));
+      if (!timers.current.has(id)) {
+        const entry = { remaining: SHORT_MS, startedAt: null as number | null, handle: null as number | null, held: false };
+        timers.current.set(id, entry);
+        startTimer(id, entry);
+      }
     }
-  }, [short, act]);
+  }, [short, startTimer]);
   useEffect(() => () => {
-    timers.current.forEach((timer) => window.clearTimeout(timer));
+    timers.current.forEach((entry) => { if (entry.handle !== null) window.clearTimeout(entry.handle); });
     timers.current.clear();
   }, []);
 
   useEffect(() => { if (locked) setBoxOpen(false); }, [locked]);
 
   const parts = useMemo(() => partsOf(view), [view]);
-  const value = useMemo<Notices>(() => ({ view, parts, folded, boxOpen, setBoxOpen, act, open, answer, asked, mute }), [view, parts, folded, boxOpen, act, open, answer, asked, mute]);
+  const value = useMemo<Notices>(() => ({ view, parts, folded, boxOpen, setBoxOpen, act, open, answer, asked, mute, holdShort, shortLeft }), [view, parts, folded, boxOpen, act, open, answer, asked, mute, holdShort, shortLeft]);
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }

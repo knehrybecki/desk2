@@ -1,72 +1,83 @@
-/* Copied 1:1 from desk_2.0-design/proto/project/Pliki.dc.html (source of truth: the mockup). */
+/* Pliki i podgląd. Buttons, fields, the menu and badges come from @desk2/ui (kit-coss.css): here is only their place. */
 .app .scr.dc-files, .app2 .scr.dc-files, .dropdown-win .scr.dc-files { height: auto; background: transparent; }
 .dc-files { container: files / inline-size; }
 .dc-files * { scrollbar-width: thin; scrollbar-color: var(--hairline-strong) transparent; }
 .dc-files .explorer { flex: 0 0 clamp(230px, 23%, 280px); display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-.dc-files .project { padding: 16px 16px 12px; gap: 10px; border-bottom: 1px solid var(--hairline); }
+.dc-files .project { padding: 12px; gap: 8px; border-bottom: 1px solid var(--hairline); }
 .dc-files .project label { position: relative; }
-.dc-files .project label svg { position: absolute; left: 11px; pointer-events: none; color: var(--fg-muted); z-index: 1; }
-.dc-files .project .field { padding: 8px 10px 8px 32px; }
-.dc-files .project select.field {
-  -webkit-appearance: none;
-  appearance: none;
-  font-size: 13px;
-  padding: 8px 28px 8px 32px;
-}
-.dc-files .project select.field option { background: var(--elevated); color: var(--fg); }
+.dc-files .project label svg { position: absolute; left: 10px; pointer-events: none; color: var(--fg-muted); z-index: 1; }
+.dc-files .project .field { padding-left: 32px; text-overflow: ellipsis; }
+.dc-files .project .hint { padding: 0 8px; font-size: 11px; }
 .dc-files .mono { font-size: 11px; }
+.dc-files :is(.mono, .ln, table.data, .recent-count) { font-variant-numeric: tabular-nums; }
 .dc-files .overline, .dc-files table.data th { font-size: 11px; color: var(--fg-muted); }
-.dc-files .recent { padding: 8px 10px 6px; border-bottom: 1px solid var(--hairline); display: flex; flex-direction: column; gap: 2px; max-height: 168px; overflow: auto; }
-.dc-files .recent-head { width: 100%; display: flex; align-items: center; justify-content: space-between; padding: 2px 6px; border-radius: var(--radius-md); color: var(--fg-muted); }
-.dc-files .recent-head:hover { color: var(--fg); background: var(--elevated); }
-.dc-files .recent-item { display: flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: var(--radius-md); color: var(--fg-muted); text-align: left; width: 100%; overflow: hidden; }
-.dc-files .recent-item:hover { background: var(--elevated); color: var(--fg); }
-.dc-files .recent-item[aria-current="true"] { background: color-mix(in oklab, var(--accent) 12%, transparent); color: var(--accent); font-weight: 600; }
+.dc-files table.data th { text-transform: none; letter-spacing: 0; }
+.dc-files .recent { padding: 8px 12px; border-bottom: 1px solid var(--hairline); display: flex; flex-direction: column; flex: none; gap: 2px; max-height: min(168px, 30%); overflow: auto; }
+.dc-files .recent-head { --press: 1; width: 100%; min-height: 24px; display: flex; flex: none; align-items: center; justify-content: space-between; padding: 2px 8px; border-radius: 8px; color: var(--fg-muted); }
+.dc-files .recent-count { font-size: 11px; }
+.dc-files .recent-item { --press: 1; display: flex; flex: none; align-items: center; gap: 8px; min-height: 28px; padding: 4px 8px; border-radius: 8px; color: var(--fg-muted); text-align: left; width: 100%; overflow: hidden; }
+.dc-files :is(.recent-head, .recent-item):hover { background: var(--elevated); color: var(--fg); }
+.dc-files :is(.recent-head, .recent-item):active { background: color-mix(in oklab, var(--fg) 10%, transparent); }
+.dc-files .recent-item[aria-current="true"] { background: var(--control-on); color: var(--fg); font-weight: 600; }
 .dc-files .recent-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dc-files .tree { overflow: auto; padding: 10px; gap: 1px; min-height: 0; }
-.dc-files .tree button { gap: 8px; padding: 6px 8px; min-height: 31px; }
+.dc-files .tree { overflow: auto; padding: 8px 12px; gap: 2px; min-height: 0; }
+.dc-files .tree button { gap: 8px; padding: 4px 8px; min-height: 28px; }
 .dc-files .tree .entry { position: relative; }
-.dc-files .entry .more { position: absolute; inset: 2px 3px auto auto; min-height: 26px; padding: 2px 6px; opacity: 0; }
-.dc-files .entry:hover .more, .dc-files .entry:focus-within .more, .dc-files .entry[data-focus="true"] .more { opacity: 1; }
+/* The actions of a folder are quiet, but always there. */
+.dc-files .tree .entry .more { position: absolute; inset: 2px 2px auto auto; width: 24px; min-height: 24px; padding: 0; justify-content: center; border-radius: 8px; color: var(--fg-subtle); }
+.dc-files .tree .entry .more:is(:hover, :focus-visible, [aria-expanded="true"]) { background: var(--control-hover); color: var(--fg); }
+.dc-files .entry:has(> .more) .open-item { padding-right: 32px; }
 .dc-files .entry:hover .open-item, .dc-files .entry[data-focus="true"] .open-item { background: var(--elevated); }
 .dc-files .tree .open-item { width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dc-files .tree .open-item[aria-current="true"] { background: color-mix(in oklab, var(--accent) 12%, transparent); color: var(--accent); font-weight: 600; }
+.dc-files .tree .open-item[aria-current="true"] { background: var(--control-on); color: var(--fg); font-weight: 600; }
 .dc-files .tree .entry-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.dc-files .tree .hit { align-items: flex-start; flex-direction: column; font-size: 11px; gap: 2px; border-bottom: 1px solid var(--hairline); padding: 10px 6px; flex: none; max-width: 100%; width: 100%; }
+.dc-files .tree .chevron { transition: transform var(--m-fast) var(--m-ease-out); }
+.dc-files .tree .between, .dc-files .tree .hint { padding: 6px 8px; color: var(--fg-muted); }
+.dc-files .tree .hit { align-items: flex-start; flex-direction: column; font-size: 11px; gap: 2px; border-radius: 8px; padding: 6px 8px; flex: none; max-width: 100%; width: 100%; }
+.dc-files .tree .hit:hover { background: var(--elevated); }
 .dc-files .tree .hit span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dc-files .tree svg, .dc-files .file-mark { flex: none; }
-.dc-files .file-mark { display: inline-grid; place-items: center; width: 17px; }
-.dc-files .launcher { margin: 12px; padding: 12px; text-align: left; border: 1px solid var(--hairline); border-radius: 12px; background: var(--elevated); }
+.dc-files .file-mark { display: inline-grid; place-items: center; width: 16px; }
+.dc-files .launcher { --press: 1; flex: none; margin: 8px 12px 12px; padding: 8px 12px; min-height: 36px; text-align: left; border-radius: 12px; }
+.dc-files .port-state { flex: none; gap: 4px; font-size: 11px; color: var(--fg-muted); }
+.dc-files .launcher:hover { background: var(--elevated-2); }
+.dc-files .launcher:active { background: color-mix(in oklab, var(--fg) 10%, var(--elevated)); }
 .dc-files .launcher[aria-pressed="true"] { border-color: var(--accent); }
-.dc-files .folder-actions { position: absolute; width: 246px; z-index: 12; background: var(--elevated); }
-.dc-files .folder-actions button { padding: 8px 10px; justify-content: flex-start; }
+.dc-files .folder-actions { width: 246px; }
+.dc-files .folder-actions .mono { padding: 6px 8px; overflow-wrap: anywhere; }
 .dc-files .viewer { display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative; container: viewer / inline-size; }
-.dc-files .tabstrip { display: flex; flex-wrap: wrap; background: var(--rail); border-bottom: 1px solid var(--hairline); }
-.dc-files .open-tab { gap: 1px; padding: 0 6px 0 0; border-right: 1px solid var(--hairline); border-bottom: 2px solid transparent; margin-bottom: -1px; }
-.dc-files .open-tab[aria-current="true"] { color: var(--fg); border-bottom-color: var(--accent); background: var(--canvas); }
+/* Tabs that do not fit scroll in one row: more rows would take the height from the file. */
+.dc-files .tabstrip { display: flex; flex: none; overflow-x: auto; scrollbar-width: none; background: var(--rail); border-bottom: 1px solid var(--hairline); }
+.dc-files .tabstrip:empty { display: none; }
+.dc-files .open-tab { position: relative; flex: none; gap: 2px; padding: 0 6px 0 0; border-right: 1px solid var(--hairline); }
+.dc-files .open-tab[aria-current="true"] { color: var(--fg); background: var(--canvas); }
+.dc-files .open-tab[aria-current="true"]::after { content: ""; position: absolute; inset: auto 0 0; height: 2px; background: linear-gradient(90deg, var(--kit-c1), var(--kit-c2)); }
 .dc-files .open-tab:hover { background: var(--elevated); }
-.dc-files .open-tab .row { padding: 12px 8px 10px 12px; gap: 6px; height: 43px; white-space: nowrap; }
+.dc-files .open-tab .row { --press: 1; padding: 0 8px 0 12px; gap: 6px; height: 40px; white-space: nowrap; }
+.dc-files .open-tab .row:focus-visible { outline-offset: -2px; }
+.dc-files .open-tab .tab-name { max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
 .dc-files .open-tab .icon-btn { width: 20px; height: 20px; }
-.dc-files .sbtn { padding: 0 10px; white-space: nowrap; font-size: 12px; }
-.dc-files button:disabled { opacity: .4; cursor: default; }
-.dc-files .file-head { padding: 10px 20px; border-width: 0 0 1px; flex-wrap: wrap; gap: 8px; }
+.dc-files :is(.sbtn, .btn-primary) { flex: none; white-space: nowrap; }
+.dc-files .file-head { padding: 8px 16px; border-width: 0 0 1px; flex: none; flex-wrap: wrap; gap: 8px; }
 .dc-files .file-head .row { gap: 6px; }
-.dc-files .path { font: 12px var(--font-mono); color: var(--fg-muted); overflow-wrap: anywhere; }
-.dc-files .primary { background: var(--cta-bg); color: var(--cta-fg); padding: 6px 12px; font-weight: 600; }
+.dc-files .path { min-width: 0; font: 12px var(--font-mono); color: var(--fg-muted); overflow-wrap: anywhere; }
+.dc-files .path svg { flex: none; }
 .dc-files .scroll { min-height: 0; overflow: auto; }
 .dc-files .doc { margin: auto; padding: 28px 24px 36px; max-width: 804px; font-size: 14px; }
-.dc-files .doc h1 { font-size: 24px; line-height: 37px; margin: 0 0 10px; }
+.dc-files .doc h1 { font-size: 24px; line-height: 32px; margin: 0 0 12px; }
 .dc-files .doc h2 { margin: 20px 0 8px; }
 .dc-files .doc p { margin-bottom: 12px; }
 .dc-files .doc a { font: 12px var(--font-mono); text-decoration: none; color: var(--accent); }
 .dc-files .doc a:hover { text-decoration: underline; }
-.dc-files .check { font-size: 13px; cursor: pointer; padding: 2px 0; gap: 10px; }
-.dc-files .check input { margin: 0; cursor: pointer; }
+.dc-files .doc .bar { width: 80px; }
+.dc-files .doc .bar i { background: var(--emerald); }
+.dc-files .doc pre.code { border-radius: 12px; padding: 12px 16px; margin: 12px 0; }
+.dc-files .check { font-size: 13px; gap: 8px; }
 .dc-files .check input:checked + span { text-decoration: line-through; color: var(--fg-muted); }
-.dc-files .flow { position: relative; border: 1px solid var(--hairline-strong); border-radius: 16px; padding: 20px 5% 12px; margin-top: 16px; overflow: hidden; isolation: isolate; }
-.dc-files .flow:before { content: ""; position: absolute; inset: 0; background: var(--elevated); z-index: -1; }
+.dc-files .flow { position: relative; border: 1px solid var(--hairline-strong); border-radius: 16px; padding: 20px 5%; margin: 16px 0 0; overflow: hidden; background: var(--rail); }
 .dc-files .flow-row { display: grid; grid-template-columns: minmax(0, 1fr) 12% minmax(0, 1fr) 12% minmax(0, 1fr); align-items: center; }
-.dc-files .point { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 12px 6px; border-radius: 12px; text-align: center; font-size: 13px; overflow-wrap: anywhere; }
+.dc-files .point { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 12px 6px; border-radius: 12px; text-align: center; font-size: 13px; overflow-wrap: anywhere; }
+.dc-files .point.is-queue { border-color: var(--accent); }
 .dc-files .point strong { font-weight: 600; }
 .dc-files .link-line { width: 100%; height: 18px; color: var(--accent); }
 .dc-files .link-line path { stroke: currentColor; stroke-width: 1.75; fill: none; }
@@ -75,32 +86,41 @@
 .dc-files table.data th { background: var(--elevated); }
 .dc-files table.data tr:last-child td { border-bottom: 0; }
 .dc-files table.data td, .dc-files table.data th { padding: 8px 12px; }
-.dc-files .code { padding: 20px 0; min-height: 0; line-height: 22px; tab-size: 2; }
+.dc-files .code { padding: 16px 0; min-height: 0; line-height: 22px; tab-size: 2; }
 .dc-files .code .source-line { display: block; min-width: max-content; padding: 0 16px; }
 .dc-files .code .source-line:hover, .dc-files .code .target { background: var(--hairline); }
 .dc-files .code .target { box-shadow: inset 0 0 0 1px var(--accent); }
 .dc-files .code .ln { text-align: right; width: 38px; margin-right: 16px; color: var(--fg-subtle); }
-.dc-files textarea.code { width: 100%; resize: none; border: 0; outline: none; padding: 20px 24px; font-size: 13px; white-space: pre; }
-.dc-files .editor-state { padding: 8px 16px; border-top: 1px solid var(--hairline); background: var(--rail); }
-.dc-files .pdf-sheet { width: min(calc(100% - 60px), 560px); margin: 28px auto; padding: 48px; min-height: 420px; box-shadow: var(--shadow-2xl); background: var(--elevated); color: var(--fg); border: 1px solid var(--hairline-strong); border-radius: 16px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; text-align: center; }
-.dc-files .pdf-sheet p { font-size: 13px; line-height: 1.65; margin: 0; }
-.dc-files .addr { padding: 8px 12px; gap: 6px; flex-wrap: wrap; }
-.dc-files .addr .field { min-width: 155px; padding: 6px 10px; font-size: 12px; }
+.dc-files textarea.code { width: 100%; resize: none; border: 0; outline: none; padding: 16px 24px; font-size: 13px; white-space: pre; }
+.dc-files .editor-state { flex: none; padding: 8px 16px; border-top: 1px solid var(--hairline); background: var(--rail); }
+.dc-files .empty { align-items: center; justify-content: safe center; min-height: 0; overflow: auto; padding: 24px; text-align: center; }
+.dc-files .empty h1 { margin: 0; }
+.dc-files .pdf-sheet { width: min(100%, 560px); margin: auto; padding: 32px 24px; background: var(--elevated); color: var(--fg); border: 1px solid var(--hairline); border-radius: 16px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; text-align: center; overflow-wrap: anywhere; }
+.dc-files .pdf-sheet p { font-size: 13px; line-height: 20px; margin: 0; }
+.dc-files .addr { flex: none; padding: 8px 12px; gap: 6px; flex-wrap: wrap; }
+.dc-files .addr .field { min-width: 155px; }
 .dc-files .web { position: relative; display: flex; flex-direction: column; min-height: 0; }
+.dc-files .web-load { position: absolute; left: 0; right: 0; top: 48px; z-index: 2; height: 2px; }
+.dc-files .web-load i { width: 100%; background: var(--accent); }
+.dc-files .web-note { padding: 8px 16px; border-bottom: 1px solid var(--hairline); background: var(--elevated); }
+.dc-files .web-note svg { flex: none; }
 .dc-files .native-slot { position: relative; flex: 1; min-height: 240px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 24px; color: var(--fg-muted); }
 .dc-files .site { background: var(--canvas); padding: 20px 6%; display: flex; flex-direction: column; gap: 16px; }
+.dc-files .site-mark { padding: 8px; border-radius: 8px; background: var(--accent); color: var(--stage); }
+.dc-files .site-foot { padding-top: 12px; border-top: 1px solid var(--hairline); }
 .dc-files .hero { display: flex; flex-direction: column; gap: 16px; width: min(100%, 386px); margin: auto; border-radius: 16px; padding: 32px; }
+.dc-files .hero.is-wide { width: min(100%, 520px); }
 .dc-files .hero h1 { font-size: 24px; line-height: 32px; letter-spacing: -.03em; margin: 0; }
-.dc-files .hero .field { margin-top: 4px; font-size: 14px; padding: 12px; }
+.dc-files .hero p { font-size: 13px; line-height: 20px; margin: 0; }
 .dc-files .hero .cta { width: 100%; background: var(--accent); color: var(--stage); padding: 12px 20px; border-radius: 8px; font-size: 14px; font-weight: 600; }
 .dc-files .hero .cta:hover { opacity: .9; }
 .dc-files .designing [data-inspect] { cursor: crosshair; }
 .dc-files .designing [data-inspect]:hover, .dc-files .designing [data-picked="true"] { outline: 2px solid var(--accent); outline-offset: 3px; }
 .dc-files .designing [data-inspect]:hover { background-color: color-mix(in oklab, var(--accent) 16%, var(--elevated)); }
-.dc-files .inspector { position: absolute; right: 20px; bottom: 20px; width: min(358px, calc(100% - 40px)); padding: 16px; z-index: 3; border-radius: 12px; box-shadow: var(--shadow-window); background: var(--elevated); overflow-wrap: anywhere; }
+.dc-files .inspector { position: absolute; right: 20px; bottom: 20px; width: min(358px, calc(100% - 40px)); padding: 16px; z-index: 3; border: 1px solid var(--hairline-strong); border-radius: 12px; box-shadow: var(--shadow-menu); background: var(--elevated); overflow-wrap: anywhere; }
 .dc-files .inspector code { font-size: 12px; }
 .dc-files .empty-recent { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; max-width: 520px; margin-top: 4px; }
-.dc-files .err-bar { padding: 8px 16px; border-bottom: 1px solid color-mix(in oklab, var(--rose) 32%, transparent); background: color-mix(in oklab, var(--rose) 8%, var(--elevated)); color: var(--fg); font-size: 12px; }
+.dc-files .err-bar { flex: none; flex-wrap: wrap; padding: 8px 16px; border-bottom: 1px solid color-mix(in oklab, var(--rose) 32%, transparent); background: color-mix(in oklab, var(--rose) 8%, var(--elevated)); color: var(--fg); font-size: 12px; overflow-wrap: anywhere; }
 @container viewer (min-width: 840px) {
   .dc-files .site.designing:has([data-picked="true"]) .hero { margin-left: 1%; max-width: calc(100% - 360px); }
   .dc-files .web .inspector { right: 5%; bottom: 18%; }
@@ -117,5 +137,7 @@
   .dc-files .explorer { flex-basis: 210px; }
   .dc-files .flow-row { grid-template-columns: 1fr; gap: 2px; }
   .dc-files .link-line { transform: rotate(90deg); width: 18px; margin: auto; }
-  .dc-files .project { padding: 12px 8px; }
+  .dc-files :is(.project, .recent, .tree) { padding-inline: 8px; }
+  .dc-files .launcher { margin-inline: 8px; padding-inline: 8px; gap: 6px; }
+  .dc-files .launcher > .row:first-child { gap: 6px; }
 }

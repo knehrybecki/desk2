@@ -44,7 +44,7 @@ describe.each<Lang>(["pl", "en"])("installed screens in %s", lang => {
   });
   it("does not announce fictional unread events", () => {
     state.lang = lang;
-    const rail = renderToStaticMarkup(<Rail active="start" go={vi.fn()} onSearch={vi.fn()} onLock={vi.fn()} onDrop={vi.fn()} onKawa={vi.fn()} kawaLevel={0} listening={false} onToggleListen={vi.fn()} />);
+    const rail = renderToStaticMarkup(<Rail active="start" go={vi.fn()} onSearch={vi.fn()} onLock={vi.fn()} onQuit={vi.fn()} listening={false} onToggleListen={vi.fn()} />);
     expect(rail).not.toMatch(/3 \/ 8|3\/8|74%|class="pip"/);
   });
   it("remote shows no invented devices, terminal output or conversations", () => {

@@ -1,11 +1,11 @@
 import type { UpdateProgress } from "@/lib/updateProgress";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, isTauriRuntime } from "@/lib/api";
 import { isDropPathSupported } from "@/lib/dropPath";
 import type { Layout } from "@desk2/protocol";
 import { THEMES as TERMINAL_THEMES, themeById } from "@/lib/themes";
-import { WINDOW_THEMES } from "@/lib/windowThemes";
+import { WINDOW_THEMES, windowThemeById } from "@/lib/windowThemes";
 import { displayCombo } from "@/lib/keys";
 import { fmtHint, isMac } from "@/lib/platform";
 import {
@@ -41,8 +41,8 @@ import { BrowserComputerSection } from "./BrowserComputerSection";
 import { ReverbNonCommercialBanner, ReverbNonCommercialNotice } from "@/components/ReverbNonCommercialBanner";
 import { Zonos3DownloadPanel } from "@/components/Zonos3DownloadPanel";
 import optionsTemplate from "./dc/options.tpl.html?raw";
-import { ONBOARDING_ROUTE } from "@/lib/onboarding";
 import { OPTION_GROUPS as GROUPS, linkedTab, type OptionTab as Tab } from "@/lib/optionTabs";
+import { findSettings, groupOf, linkedRow, settingElement, settingName, settingTitle, type SettingRow } from "@/lib/settingsIndex";
 import {
   CLICK_APPROVAL_OPTIONS,
   CLICK_GROUNDER_OPTIONS,
@@ -51,6 +51,7 @@ import {
   TTS_MODE_OPTIONS,
   ZONOS3_VOICE_OPTIONS,
   normalizeZonos3Voice,
+  rememberLocalClickModel,
   useVoiceDefaults,
   VOICE_AGENT_OPTIONS,
   LIVE_MODEL_OPTIONS,
@@ -65,6 +66,7 @@ import {
   type Zonos3VoiceId,
 } from "@/lib/voiceDefaults";
 import { DesignSkillsSection } from "./DesignSkillsSection";
+import { FirstStepsSection } from "./FirstStepsSection";
 import { LocalWorkerSection } from "./LocalWorkerSection";
 import { NoticesSection } from "./NoticesSection";
 import { WorktreeDiskSection } from "./WorktreeDiskSection";
@@ -104,96 +106,177 @@ function Stepper({
   );
 }
 
-const TAB_KEYWORDS: Record<Tab, string> = {
-  general: "ogólne język motyw terminal czcionka układ soczewki vpn prompt ai",
-  notices: "powiadomienia dzwonek karty skrzynka wycisz telefon mac zgoda pytanie skończone notifications bell mute phone",
-  dropdown: "dropdown wysuwane okno animacja wysokość",
-  shortcuts: "skróty klawisze kombinacje",
-  agents: "agenci wygląd czat terminal domyślny agent uprawnienia yolo auto zgody aktualizacje cli cache timer licznik lider skille animacje emil skills design",
-  chat: "czat głos wygląd kontrast dopasuj do terminala klikanie mikrofon tts piper reverb dyktowanie tinyasr claude antigravity freefall pasek hej desk zorza kula fala rozmowy telefon chatgpt codex",
-  browser: "przeglądarka komputer sterowanie fn profil logowania ciasteczka cookies chrome brave browseros zgody macos dostępność nagrywanie ekranu monitorowanie wprowadzania pełny dostęp do dysku ekran na żywo browser computer control profiles logins permissions accessibility screen recording input monitoring full disk access live screen",
-  orchestration: "orkiestracja mcp serwer worker limit",
-  projects: "projekty start foldery autostart dysk zewnętrzny worktree wysuń miejsce disk",
-  smooth: "płynna praca kolejka kompilacje testy cargo rust limit moc pamięć obciążenie zacina wolno smooth work queue builds tests power memory",
-  coffee: "kawa usypianie klapka bateria temperatura procesor przegrzanie wiatraki krzywa zwalnianie zatrzymanie panel kolory",
-  updates: "aktualizacje wersja github",
-  privacy: "prywatność dane blokada schowek",
-};
+/** How long the setting that a search or a link led to stays marked. */
+const MARKED_MS = 2600;
+/** A section may still be reading what it shows. */
+const LOOKS = 12;
+
+/** Goes to the row of a setting on the open section and marks it; without the row the section starts from its top. */
+function useJump(panel: RefObject<HTMLElement | null>, wanted: { name: string } | null) {
+  useEffect(() => {
+    if (!wanted) return;
+    let timer = 0;
+    let marked: HTMLElement | null = null;
+    const unmark = () => marked?.removeAttribute("data-hi");
+    const look = (left: number) => {
+      const el = panel.current && settingElement(panel.current, wanted.name);
+      if (!el) {
+        if (left) timer = window.setTimeout(() => look(left - 1), 100);
+        return;
+      }
+      marked = el;
+      el.setAttribute("data-hi", "");
+      el.scrollIntoView?.({ block: "center" });
+      // The next Tab goes on from here.
+      if (!el.hasAttribute("tabindex")) el.tabIndex = -1;
+      el.focus({ preventScroll: true });
+      timer = window.setTimeout(unmark, MARKED_MS);
+    };
+    look(LOOKS);
+    return () => {
+      window.clearTimeout(timer);
+      unmark();
+    };
+  }, [panel, wanted]);
+}
 
 export function SettingsView() {
   const t = useT();
   const tr = useTr();
-  const { lang, windowTheme, term } = usePrefs();
-  const { version, isDev } = useDesk();
+  const { lang, windowTheme, term, autocorrect, reduceMotion } = usePrefs();
+  const { version, isDev, layout } = useDesk();
   const location = useRouterState({ select: (s) => s.location });
+  const say = (name: string) => settingName(name, t, tr);
   const [tab, setTab] = useState<Tab>(linkedTab(location.search) ?? "general");
+  const [search, setSearch] = useState("");
+  const [jump, setJump] = useState<{ name: string } | null>(null);
+  const main = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLInputElement>(null);
+  const open = (next: Tab, name?: string) => {
+    setTab(next);
+    setSearch("");
+    setJump(name ? { name: say(name) } : null);
+  };
+  /** A whole section starts from its top. */
+  const openRow = (r: SettingRow) => open(r.tab, r.name === `opt.t.${r.tab}` ? undefined : r.name);
   // A new location comes with every link, also one to the address that is open already.
+  const openRef = useRef(open);
+  openRef.current = open;
   useEffect(() => {
     const linked = linkedTab(location.search);
-    if (linked) setTab(linked);
+    const row = linkedRow(location.search);
+    if (linked) openRef.current(linked, row?.tab === linked ? row.name : undefined);
   }, [location]);
-  const [search, setSearch] = useState("");
+  useJump(main, jump);
 
-  const q = search.trim().toLowerCase();
-  const filteredGroups = GROUPS.map((g) => ({
-    ...g,
-    items: g.items.filter(([id]) => {
-      if (!q) return true;
-      const label = t(`opt.t.${id}` as MessageKey).toLowerCase();
-      return label.includes(q) || id.includes(q) || TAB_KEYWORDS[id].includes(q);
-    }),
-  })).filter((g) => g.items.length > 0);
+  const query = search.trim();
+  const found = findSettings(query, say);
+  const onOff = (on: boolean) => t(on ? "opt.on" : "opt.off");
+  /** What is set now, for the settings that say it in a word. */
+  const values: Record<string, string | undefined> = {
+    language: LANGS.find((l) => l.id === lang)?.label,
+    theme: tr(windowThemeById(windowTheme).name),
+    "terminal-theme": themeById(term).name,
+    font: `${layout?.fontSize ?? 13} px`,
+    autocorrect: onOff(autocorrect),
+    "reduce-motion": onOff(reduceMotion),
+    "status-bar": onOff(layout?.statusBar !== false),
+    place: onOff(layout?.autoLayout ?? true),
+    "window-place": onOff(layout?.winPlace ?? true),
+    tmux: onOff(layout?.tmuxMenu ?? false),
+    lenses: onOff(layout?.lenses ?? true),
+    dropdown: onOff(!!layout?.dropdown),
+    "dropdown-on": onOff(!!layout?.dropdown),
+    mcp: onOff(layout?.mcpEnabled !== false),
+    updates: version || undefined,
+  };
 
   return (
     <div className="scr stage-bg desk-options" style={{ flexDirection: "row", overflow: "hidden" }}>
       <aside className="opt-rail glass stack">
-        <div className="between" style={{ padding: "0 8px" }}>
+        <div className="between opt-rail-head" style={{ padding: "0 8px" }}>
           <span className="title">{t("opt.title")}</span>
           <Kbd chord="⌘O" />
         </div>
         <div className="opt-search-wrap">
-          <svg className="opt-search-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8" /><path d="m21 21-4.35-4.35" /></svg>
+          <svg className="opt-search-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14M16 16l5 5" /></svg>
           <input
+            ref={box}
             type="search"
             className="opt-search" autoCorrect="off" autoCapitalize="none" autoComplete="off" spellCheck={false}
-            aria-label={tr("Szukaj w opcjach")}
-            placeholder={tr("Szukaj w opcjach…")}
+            aria-label={tr("Szukaj ustawień")}
+            placeholder={tr("Szukaj ustawień…")}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && found[0]) {
+                e.preventDefault();
+                openRow(found[0]);
+              } else if (e.key === "Escape" && search) {
+                e.preventDefault();
+                e.stopPropagation();
+                setSearch("");
+              }
+            }}
           />
+          {search && (
+            <button type="button" className="icon-btn opt-search-x" aria-label={tr("Wyczyść szukanie")} title={tr("Wyczyść szukanie")} onClick={() => { setSearch(""); box.current?.focus(); }}>
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6" /></svg>
+            </button>
+          )}
         </div>
         <nav aria-label={t("opt.categories")}>
-          {filteredGroups.map((g) => (
-            <div key={g.name}>
+          {GROUPS.map((g) => (
+            <div key={g.name} role="group" aria-label={t(g.name)}>
               <div className="overline">{t(g.name)}</div>
-              {g.items.map(([id, icon]) => (
-                <button key={id} type="button" className="nav-btn" aria-pressed={tab === id} data-active={tab === id} onClick={() => setTab(id)}>
-                  <span>
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={icon} /></svg>
-                    {t(`opt.t.${id}` as MessageKey)}
-                  </span>
-                  {tab === id && <span className="dot dot--accent" />}
-                </button>
-              ))}
+              {g.items.map(([id, icon]) => {
+                const on = !query && tab === id;
+                return (
+                  <button key={id} type="button" className="nav-btn" aria-pressed={on} data-active={on} onClick={() => open(id)}>
+                    <span>
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={icon} /></svg>
+                      {t(`opt.t.${id}` as MessageKey)}
+                    </span>
+                    {on && <span className="dot dot--accent" />}
+                  </button>
+                );
+              })}
             </div>
           ))}
-          {filteredGroups.length === 0 && (
-            <p className="muted opt-search-empty">{tr("Brak pasujących opcji.")}</p>
-          )}
         </nav>
         <div className="row muted" style={{ marginTop: "auto", padding: "28px 10px 0" }}>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3" /><path d="m6 9 3 3-3 3m6 0h5" /></svg>
           {isDev ? "Desk Dev" : "Desk"}{version ? <> <span className="mono">{version}</span></> : null}
         </div>
       </aside>
-      {tab === "general" ? <General lang={lang} windowTheme={windowTheme} term={term} /> : (
-        <div className="opt-panel">
-          {tab === "browser" ? <BrowserComputerSection /> : tab === "notices" ? <NoticesSection /> : tab === "smooth" ? <SmoothSettings /> : tab === "coffee" ? <HeatSettings /> : <OtherSections tab={tab} />}
-          {tab === "chat" && <div className="page" style={{ paddingTop: 0 }}><VoiceAndDictationSettings /></div>}
-          {tab === "agents" && <div className="page" style={{ paddingTop: 0 }}><DesignSkillsSection /><LocalWorkerSection /></div>}
-          {tab === "projects" && <div className="page" style={{ paddingTop: 0 }}><WorktreeDiskSection /></div>}
-        </div>
-      )}
+      <div className="opt-main" ref={main}>
+        {query ? (
+          <section className="opt-panel" aria-label={tr("Wyniki szukania")}>
+            <div className="page opt-found">
+              <h1 className="opt-found-title" role="status">{tr("Wyniki dla „{q}”").replace("{q}", () => query)} <span className="mono muted">{found.length}</span></h1>
+              {found.map((r) => {
+                const group = t(groupOf(r.tab));
+                const section = t(`opt.t.${r.tab}` as MessageKey);
+                const title = settingTitle(say(r.name));
+                return (
+                  <button key={`${r.tab}/${r.id}`} type="button" className="opt-hit" onClick={() => openRow(r)}>
+                    <span><b>{title}</b><small>{title === section ? group : `${group} · ${section}`}</small></span>
+                    {values[r.id] && <span className="opt-hit-now">{values[r.id]}</span>}
+                  </button>
+                );
+              })}
+              {!found.length && <p className="muted">{tr("Brak pasujących ustawień. Spróbuj: motyw, kawa, skróty, powiadomienia.")}</p>}
+            </div>
+          </section>
+        ) : tab === "general" ? <General lang={lang} windowTheme={windowTheme} term={term} /> : (
+          <div className="opt-panel">
+            {tab === "browser" ? <BrowserComputerSection /> : tab === "notices" ? <NoticesSection /> : tab === "smooth" ? <SmoothSettings /> : tab === "coffee" ? <HeatSettings /> : tab === "onboarding" ? <FirstStepsSection /> : <OtherSections tab={tab} />}
+            {tab === "chat" && <div className="page" style={{ paddingTop: 0 }}><VoiceAndDictationSettings /></div>}
+            {tab === "agents" && <div className="page" style={{ paddingTop: 0 }}><DesignSkillsSection /><LocalWorkerSection /></div>}
+            {tab === "projects" && <div className="page" style={{ paddingTop: 0 }}><WorktreeDiskSection /></div>}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -211,6 +294,14 @@ function VoiceAndDictationSettings() {
     refetchInterval: 2500,
     retry: false,
   });
+  const { data: grounderStatus } = useQuery({
+    queryKey: ["local-grounder"],
+    queryFn: () => api.localGrounderStatus(),
+    staleTime: 12_000,
+    retry: false,
+    enabled: typeof api.localGrounderStatus === "function",
+  });
+  useEffect(() => rememberLocalClickModel(grounderStatus), [grounderStatus]);
   const tinyPlModel = voiceModels?.models.find((m) => m.id === "tinyasr");
   const tinyEnModel = voiceModels?.models.find((m) => m.id === "tinyasr-en");
   const selectedTinyModel = speechLang === "en" ? tinyEnModel : tinyPlModel;
@@ -593,10 +684,9 @@ function VoiceAndDictationSettings() {
 }
 
 function General({ lang, windowTheme, term }: { lang: Lang; windowTheme: string; term: string }) {
-  const { autocorrect } = usePrefs();
+  const { autocorrect, reduceMotion } = usePrefs();
   const t = useT();
   const tr = useTr();
-  const navigate = useNavigate();
   const gestures = useGestures();
   const { layout, updateLayout, sessions } = useDesk();
   const qc = useQueryClient();
@@ -650,10 +740,6 @@ function General({ lang, windowTheme, term }: { lang: Lang; windowTheme: string;
         <div className="between">
           <div><h2 className="section">{t("gestures.option")}</h2><span className="opt-hint">{t("gestures.optionHint")}</span></div>
           <Switch checked={gestures.enabled} onChange={gestures.setEnabled} label={t("gestures.option")} />
-        </div>
-        <div className="between">
-          <div><h2 className="section">{t("nav.onb")}</h2></div>
-          <button type="button" className="btn-ghost btn-sm" onClick={() => void navigate({ to: ONBOARDING_ROUTE })}>{t("onboard.reopen")}</button>
         </div>
         <div className="between" style={{ borderBottom: "1px solid var(--hairline)", paddingBottom: 16}}>
           <div><h2 className="section">{t("opt.language")}</h2><span className="opt-hint">{t("opt.languageHint")}</span></div>
@@ -712,6 +798,10 @@ function General({ lang, windowTheme, term }: { lang: Lang; windowTheme: string;
               <Stepper value={columns} min={1} max={8} disabled={autoPlace} labels={{ down: t("opt.columnsLess"), up: t("opt.columnsMore"), input: t("opt.columns") }} onChange={(n) => void updateLayout({ columns: n })} />
             </div>
             {row(tr("Pasek stanu"), <Switch label={tr("Pasek stanu")} checked={layout?.statusBar !== false} onChange={(v) => void updateLayout({ statusBar: v })} />)}
+            <div className="between">
+              <div>{t("opt.reduceMotion")}<span className="opt-hint">{t("opt.reduceMotionHint")}</span></div>
+              <Switch label={t("opt.reduceMotion")} checked={reduceMotion} onChange={(v) => setPrefs({ reduceMotion: v })} />
+            </div>
             <div className="between">
               <div>{t("opt.autocorrect")}<span className="opt-hint">{fmtHint(t("opt.autocorrectHint"))}</span></div>
               <Switch label={t("opt.autocorrect")} checked={autocorrect} onChange={(v) => { if (!v) forgetKeptWords(); setPrefs({ autocorrect: v }); }} />
@@ -810,7 +900,7 @@ function General({ lang, windowTheme, term }: { lang: Lang; windowTheme: string;
   );
 }
 
-/** The Opcje sections without a component of their own: the mockup template (Opcje.dc.html) on the real backend. */
+/** The sections of Ustawienia without a component of their own: the mockup template (Opcje.dc.html) on the real backend. */
 function OtherSections({ tab }: { tab: Tab }) {
   const tr = useTr();
   const toast = useToast();

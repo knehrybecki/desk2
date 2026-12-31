@@ -5,7 +5,8 @@ import { treeStatusMeta } from "@/routes/dc/sessions.logic";
 
 // A clean-up of the look once took the motion of the states away (2.0.19), and nobody saw who works. The styles are real here.
 // The circle of a session (`.se-state`) has its test in routes/dc/sessions.logic.test.ts.
-const FILES = ["motion.css", "workflow.css", "desk-proto.css", "../routes/bots.css", "../components/front/front.css", "../components/bots/report.css"];
+const UI = "../../../../packages/ui/src/styles/";
+const FILES = [UI + "tokens.css", UI + "desk-proto.css", UI + "motion.css", UI + "kit-work.css", "workflow.css", "desk-proto.css", "../routes/bots.css", "../components/front/front.css", "../components/bots/report.css"];
 const sheets: HTMLStyleElement[] = [];
 beforeAll(() => {
   for (const file of FILES) {

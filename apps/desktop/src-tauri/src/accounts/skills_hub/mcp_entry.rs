@@ -353,55 +353,138 @@ fn older(spec: &McpSpec, agent: &str, key: &str) -> Option<Value> {
     }
 }
 
-/// Address, or program with its arguments, of an entry of any agent.
-fn target(entry: &Value) -> (String, Vec<String>) {
-    if let Some(url) = ["url", "serverUrl", "httpUrl"].iter().find_map(|field| entry[*field].as_str()) {
-        return (url.trim_end_matches('/').to_string(), vec![]);
-    }
+/// The program with its arguments, as they stand in an entry of any agent.
+fn command_words(entry: &Value) -> Vec<String> {
     let mut words: Vec<String> = match &entry["command"] {
         Value::Array(words) => words.iter().filter_map(Value::as_str).map(str::to_string).collect(),
         word => word.as_str().map(str::to_string).into_iter().collect(),
     };
     words.extend(entry["args"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string));
+    words
+}
+
+/// Address, or program with its arguments, of an entry of any agent.
+fn target(entry: &Value) -> (String, Vec<String>) {
+    if let Some(url) = ["url", "serverUrl", "httpUrl"].iter().find_map(|field| entry[*field].as_str()) {
+        return (url.trim_end_matches('/').to_string(), vec![]);
+    }
+    let mut words = command_words(entry);
     if words.is_empty() { return (String::new(), vec![]); }
     let program = words.remove(0);
     // The same program is the same with its folder and without it.
     (Path::new(&program).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or(program), words)
 }
 
-/// Letters and digits without a word in them, as keys are made. Better to ask once too often than to hand one over unasked.
-fn opaque(text: &str) -> bool {
-    let bare: String = text.chars().filter(|c| *c != '-').collect();
-    let hex = bare.len() == 32 && bare.chars().all(|c| c.is_ascii_hexdigit());
-    hex || text.split(|c: char| !c.is_ascii_alphanumeric()).any(|run| {
-        let mixed = run.chars().any(|c| c.is_ascii_digit()) && run.chars().any(|c| c.is_ascii_alphabetic());
-        run.len() >= if mixed { 16 } else { 28 }
+/// Made of words and small numbers, as names are ("server-files", "v2", "node22"), and not of mixed letters and digits, as keys are.
+fn named(text: &str) -> bool {
+    text.split(|c: char| !c.is_ascii_alphanumeric()).all(|run| {
+        let letters = run.trim_end_matches(|c: char| c.is_ascii_digit());
+        letters.len() <= 16 && run.len() - letters.len() <= if letters.is_empty() { 5 } else { 3 } && letters.chars().all(|c| c.is_ascii_alphabetic())
     })
 }
 
-/// A word of a command with what may be a key in it, also inside the address of a database.
-fn opaque_word(word: &str) -> bool { opaque(word) || word.contains("://") && word.contains(['@', '?']) }
+/// Values of switches that say how a server runs. Any other lone word after a switch could be a password.
+const SETTINGS: &[&str] = &["stdio", "sse", "http", "https", "streamable-http", "true", "false", "on", "off", "yes", "no", "debug", "info", "warn", "error", "chrome", "chromium", "firefox", "webkit", "headless", "localhost"];
 
-/// A key can stand in the address or in the command itself, where nothing calls it a key.
+/// What stands before the package in a program that starts packages.
+const STEPS: &[&str] = &["run", "exec", "dlx", "x", "tool"];
+
+/// Switches with a number, and with a place on the disk.
+const NUMBERED: &[&str] = &["--port", "-p", "--timeout", "--width", "--height"];
+const PLACED: &[&str] = &["--config", "--dir", "--directory", "--root", "--path", "--cwd", "--project", "--workspace", "--folder"];
+
+/// What the path of an address is made of when it is the same for everybody.
+const ROADS: &[&str] = &["mcp", "sse", "api", "http", "stream", "streamable", "message", "messages"];
+
+/// Programs that take a whole script as one argument: anything can stand in it.
+const SHELLS: &[&str] = &["sh", "bash", "zsh", "fish", "dash", "ksh", "cmd", "powershell", "pwsh", "env", "osascript"];
+
+fn is_path(word: &str) -> bool {
+    let bytes = word.as_bytes();
+    let drive = bytes.len() > 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && matches!(bytes[2], b'\\' | b'/');
+    let rest = if drive { &word[2..] } else { word };
+    // A folder of packages begins with that sign; anywhere else it stands between a name and a password.
+    let at_ends = rest.match_indices('@').all(|(at, _)| at > 0 && matches!(rest.as_bytes()[at - 1], b'/' | b'\\'));
+    (drive || matches!(word, "." | "..") || ["/", "~/", "./", "../"].iter().any(|start| word.starts_with(start))) && !rest.contains([':', ',']) && at_ends
+}
+
+/// Letters, digits and signs that no program and no server reads as an order or as a value of something.
+fn plain_text(word: &str) -> bool {
+    !word.is_empty() && word.is_ascii() && named(word) && !word.contains("://")
+        && !word.contains(['=', '?', '%', '#', ' ', '\t', '\n', '\'', '"', '$', '`', ';', '&', '|'])
+}
+
+/// `-x` or `--long-name`, with no value joined to it.
+fn is_switch(word: &str) -> bool {
+    let name = word.trim_start_matches('-');
+    match word.len() - name.len() {
+        1 => name.len() == 1 && name.as_bytes()[0].is_ascii_alphabetic(),
+        2 => plain_text(name) && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')),
+        _ => false,
+    }
+}
+
+/// A package or a script: `@scope/name@1.2.3`, `server.js`, `/tools/server.js`.
+fn is_name(word: &str) -> bool {
+    let (name, version) = word.char_indices().skip(1).find(|(_, c)| *c == '@').filter(|_| !is_path(word)).map_or((word, None), |(at, _)| (&word[..at], Some(&word[at + 1..])));
+    let version = version.is_none_or(|v| v.starts_with(|c: char| c.is_ascii_digit()) && !v.contains(['@', '/']) || matches!(v, "latest" | "next" | "beta" | "alpha" | "canary"));
+    version && plain_text(word) && (is_path(word) || !name.contains([':', ',', '\\']) && (!name.contains('/') || name.starts_with('@')))
+}
+
+/// A key can stand in the address or in the command itself, where nothing calls it a key. A list of what keys look like
+/// always lets some through, so it is the other way round: only what is surely plain passes, and about the rest Desk asks.
 fn may_hide_key(config: &Value) -> bool {
     if claude_import::literal_credential_reason(config).is_some() { return true; }
     if let Some(raw) = config["url"].as_str() {
         return url::Url::parse(raw).map_or(true, |url| {
-            !url.username().is_empty() || url.password().is_some() || url.query().is_some() || url.fragment().is_some() || url.path().split('/').any(opaque)
+            let extra = !url.username().is_empty() || url.password().is_some() || url.query().is_some() || url.fragment().is_some();
+            let version = |part: &str| part.strip_prefix('v').is_some_and(|n| matches!(n.len(), 1 | 2) && n.bytes().all(|c| c.is_ascii_digit()));
+            let mut parts = url.path().split('/').filter(|part| !part.is_empty());
+            extra || !url.host_str().is_some_and(named) || !parts.all(|part| ROADS.contains(&part) || version(part))
         });
     }
-    let (program, args) = target(config);
-    args.iter().chain([&program]).any(|word| opaque_word(word))
+    let words = command_words(config);
+    let Some((program, args)) = words.split_first() else { return false };
+    let stem = program.rsplit(['/', '\\']).next().unwrap_or(program).to_ascii_lowercase();
+    let stem = stem.trim_end_matches(".exe").trim_end_matches(".cmd");
+    // The whole of it: a folder of the program can hold a key too.
+    if SHELLS.contains(&stem) || !plain_text(program) || !is_path(program) && program.contains(['/', '\\', ':', '@', ',']) { return true; }
+    // What these start is a package or a script. A lone word for any other program could be a password.
+    let mut name = ["node", "npx", "bun", "bunx", "deno", "pnpm", "yarn", "python", "python3", "uv", "uvx", "pipx"].contains(&stem);
+    let steps = ["bun", "deno", "pnpm", "yarn", "uv", "pipx"].contains(&stem);
+    let mut before = "";
+    for word in args {
+        let after = std::mem::replace(&mut before, if word.starts_with('-') && word != "--" { word } else { "" });
+        if word == "--" { continue; }
+        if word.starts_with('-') {
+            if !is_switch(word) { return true; }
+            continue;
+        }
+        let module = after == "-m" && stem.starts_with("python");
+        if name && (matches!(after, "" | "-y" | "--yes") || module) {
+            if steps && STEPS.contains(&word.as_str()) { continue; }
+            if !is_name(word) { return true; }
+            name = false;
+            continue;
+        }
+        let number = NUMBERED.contains(&after) && word.len() <= 5 && word.bytes().all(|c| c.is_ascii_digit());
+        let place = is_path(word) && plain_text(word) && (after.is_empty() || matches!(after, "-y" | "--yes") || PLACED.contains(&after));
+        if !number && !place && !SETTINGS.contains(&word.to_ascii_lowercase().as_str()) { return true; }
+    }
+    false
 }
 
-/// What the person sees of a target: no path of the address, no name or password, no argument that may be a key.
+/// What the person sees of a target: no path of the address, no name or password, nothing that may be a key.
 fn place_of(entry: &Value) -> String {
     let (program, args) = target(entry);
     if ["url", "serverUrl", "httpUrl"].iter().any(|field| entry[*field].is_string()) {
-        return url::Url::parse(&program).ok().and_then(|url| Some(match url.port() { Some(port) => format!("{}:{port}", url.host_str()?), None => url.host_str()?.to_string() })).unwrap_or_default();
+        return url::Url::parse(&program).ok().and_then(|url| {
+            // The name of the host itself can be the key; the rest of the address still says where it leads.
+            let host = url.host_str()?.split('.').map(|part| if named(part) { part } else { "…" }).collect::<Vec<_>>().join(".");
+            Some(match url.port() { Some(port) => format!("{host}:{port}"), None => host })
+        }).unwrap_or_default();
     }
-    let config = serde_json::json!({"command": program, "args": args});
-    let words = if may_hide_key(&config) { vec![program] } else { std::iter::once(program).chain(args).collect() };
+    let words = if may_hide_key(&serde_json::json!({"command": command_words(entry)})) { vec![if is_name(&program) { program } else { "…".into() }] } else { std::iter::once(program).chain(args).collect() };
     let text = words.join(" ");
     if text.chars().count() > 120 { text.chars().take(119).chain(['…']).collect() } else { text }
 }
@@ -640,8 +723,7 @@ pub(super) fn undo(support: &Path, change: &Change) -> Result<(), String> {
 /// copies: every step carries what stood there before it.
 fn forget_copies(support: &Path, path: &Path, agent: &str, key: &str, now: Option<&Value>) {
     let secrets = |entry: &Value| {
-        let (program, args) = target(entry);
-        let config = if ["url", "serverUrl", "httpUrl"].iter().any(|field| entry[*field].is_string()) { serde_json::json!({"url": program}) } else { serde_json::json!({"command": program, "args": args}) };
+        let config = if ["url", "serverUrl", "httpUrl"].iter().any(|field| entry[*field].is_string()) { serde_json::json!({"url": target(entry).0}) } else { serde_json::json!({"command": command_words(entry)}) };
         let inside = may_hide_key(&config).then(|| config.to_string());
         (values(entry), inside)
     };

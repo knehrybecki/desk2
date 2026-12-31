@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { Account, AgentInfo, Layout, PeerComputer } from "@desk2/protocol";
-import { useQuery } from "@tanstack/react-query";
-import { Brain, GitBranch, Globe, NotebookPen, PanelRight } from "lucide-react";
+import type { PeerComputer } from "@desk2/protocol";
 import "@/components/file-panel/panel.css";
 import { AskFirst } from "@/components/AskFirst";
 import { Dialog } from "@/components/ui/dialog";
@@ -19,19 +17,14 @@ import { Component } from "@/routes/dc/sessions.logic";
 import template from "@/routes/dc/sessions.tpl.html?raw";
 import { buildSesModel, type SessionThreadOverride } from "@/routes/sessionsModel";
 import { waitingRows } from "@/routes/sessionsWaiting";
-import { DeskContext, useDesk, type DeskContextValue } from "@/state/deskContext";
+import { DeskContext, useDesk } from "@/state/deskContext";
 import { useSwarmWords } from "@/routes/flow/swarmOpen";
 import { InTerminal, PeerChatPane } from "./PeerChatPane";
-import { HostHead } from "./PeerParts";
+import { usePeerDesk } from "./peerDesk";
+import { ClosedPanel, HostHead } from "./PeerParts";
 import type { PeerLink } from "./peerLink";
 import { usePeers, usePeerState } from "./peers";
 import { faultText, fill } from "./peerWords";
-
-const BLANK: Layout = {
-  version: 1, lanes: [], autostart: [], extraFolders: [], notifications: false, colors: {}, agents: [], projectsDir: null, runs: {}, cards: {}, autoLayout: true, widths: [], heights: {},
-  sizes: {}, modes: {}, tabs: {}, theme: "", browser: "", fontSize: 12, minimized: [], titles: {}, saved: {}, dropdown: false, dropdownHeight: 0, dropdownAutohide: false, dropdownHotkey: "",
-  dropdownAnimation: 0, keys: {}, tmuxMenu: false, winPlace: false, dropPath: false,
-} as unknown as Layout;
 
 const NEW = "desk2:peer-new";
 /** ⌘N and the palette, when the work is on another computer. */
@@ -88,10 +81,7 @@ export function PeerSessions({ computer, link }: { computer: PeerComputer; link:
     return () => { window.removeEventListener(NEW, open); window.removeEventListener("desk-shortcut", press); window.removeEventListener("desk-open-project-file", file); };
   }, [only, toast]);
 
-  const layout = useMemo<Layout>(() => ({ ...BLANK, ...board.layout, keys: own.layout?.keys ?? {}, fontSize: own.layout?.fontSize || 12, chatContrast: own.layout?.chatContrast, chatMatchTerminal: own.layout?.chatMatchTerminal }),
-    [board.layout, own.layout?.keys, own.layout?.fontSize, own.layout?.chatContrast, own.layout?.chatMatchTerminal]);
-  const { data: there } = useQuery({ queryKey: ["peer", link.id, "about"], queryFn: () => link.catalog(), enabled: online, staleTime: 5 * 60_000, retry: false });
-  const accounts = useMemo(() => (there?.accounts ?? []).map((a) => ({ ...a, dir: "" })) as Account[], [there]);
+  const { layout, accounts, desk } = usePeerDesk(link, board, only, active, setActive);
   const tiles = useMemo(() => new Map(board.chats.map((c) => [c.slug, c])), [board.chats]);
   const model = useMemo(() => buildSesModel({
     projects: board.projects, sessions: board.sessions, hidden: board.hidden, states: board.states, branches: new Map(board.branches), dirtyCounts: new Map(board.dirty),
@@ -131,12 +121,6 @@ export function PeerSessions({ computer, link }: { computer: PeerComputer; link:
     closeWorktree: no, closeProject: no, sleepSession: no, restoreClosed: no, switchAccount: no, openRole: no, openBrowser: no, closeBrowser: () => {}, hideNativePreview: () => {}, closeNativePreview: () => {},
     reviewCloud: no, openCloudConsent: no,
   };
-  // Whatever inside asks for the sessions of Desk gets the ones that are on the screen.
-  const desk = useMemo<DeskContextValue>(() => ({
-    ...own, home: board.home, layout, projects: board.projects, sessions: board.sessions, hiddenSessions: board.hidden, states: board.states, agents: board.agents as AgentInfo[], accounts,
-    branches: new Map(board.branches), dirtyCounts: new Map(board.dirty), missingFolders: new Map(board.missing), activeSlug: active, setActiveSlug: setActive, startupRestoring: !!board.restoring,
-    switchAccount: refuse, moveAccount: refuse, openProjectSession: refuse, restoreSessionTiles: refuse, hideSessions: refuse, killSession: refuse, updateLayout: refuse,
-  }), [own, board, layout, accounts, active, setActive]); // eslint-disable-line react-hooks/exhaustive-deps
   // Until somebody chooses one, the screen shows the first.
   const shown = active && model.sessions.some((s) => s.slug === active) ? active : null;
   const openSlug = shown ?? Object.keys(hosts)[0] ?? null;
@@ -157,6 +141,7 @@ export function PeerSessions({ computer, link }: { computer: PeerComputer; link:
           model, actions, toast, tr, activeSlug: active, fontSize: layout.fontSize, home: board.home, layout, tileViews: views, place, keys: layout.keys, isTauri: false, overlayOpen: overlay,
           peer: { only }, hostHead: (head: { count: number; open: boolean; toggle: (e: unknown) => void }) => <HostHead {...head} />,
           go: (s: Screen) => { window.location.hash = `#${SCREEN_ROUTE[s]}`; },
+          openSettings: (tab: string) => { window.location.hash = `#${SCREEN_ROUTE.opcje}?tab=${tab}`; },
           startupRestoring: !!board.restoring, closed: [], waiting, workflows: [], workflowStatus: "ready", worktreesOnDisk: () => false, changesOpen, browserOpen: false,
           toggleChanges: openSlug && hosts[openSlug] ? () => toggleChanges(activeChat) : undefined,
           bindShortcutRef: (fn: ((id: string) => boolean) | null) => { shortcuts.current = fn; },
@@ -164,12 +149,7 @@ export function PeerSessions({ computer, link }: { computer: PeerComputer; link:
           openNew: () => setFresh({ project: "" }), openRun: no, openHelper: no, openHistory: no,
         }}
       /></div>
-        {/* The panel on the right needs the files of that computer: it stays in its place and says so. */}
-        <div className="fp-closed">
-          {([["Pliki", PanelRight], ["Przeglądarka", Globe], ["Pamięć projektu", Brain], ["Notatka", NotebookPen], ["Git", GitBranch]] as const).map(([label, Mark]) => (
-            <button key={label} type="button" className="icon-btn" disabled aria-label={tr(label)} title={only}><Mark size={16} aria-hidden="true" /></button>
-          ))}
-        </div>
+        <ClosedPanel only={only} />
       </div>
       <div style={{ display: "contents" }} onKeyDown={(e) => keys.current?.(e)}>
         {Object.entries(hosts).map(([slug, host]) => createPortal(

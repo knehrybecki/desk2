@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import type { VoiceModelInfo } from "@desk2/protocol";
+import type { AvatarState, VoiceModelInfo } from "@desk2/protocol";
+import { AgentAvatar } from "@/components/AgentAvatar";
 import { api, isTauriRuntime } from "@/lib/api";
 import { usePrefs } from "@/state/prefs";
 
@@ -111,6 +112,16 @@ export function Zonos3DownloadPanel({ initial, onReady }: { initial?: VoiceModel
         ? copy.stopped
         : copy.missing;
 
+  const avatarState: AvatarState = error || model?.error
+    ? "error"
+    : isReady
+      ? "done"
+      : isDownloading
+        ? "background"
+        : pct > 0
+          ? "asleep"
+          : "idle";
+
   return (
     <section className="reverb-panel stack" data-zonos3-download="true">
       <div className="reverb-copy">
@@ -126,24 +137,29 @@ export function Zonos3DownloadPanel({ initial, onReady }: { initial?: VoiceModel
           data-downloading={isDownloading ? "true" : "false"}
           data-ready={isReady ? "true" : "false"}
         >
-          <div className="between">
-            <span className="row" style={{ gap: 8 }}>
-              <span
-                className={`dot ${isReady ? "dot--emerald" : isDownloading ? "dot--accent live-dot" : ""}`}
-                aria-hidden="true"
-              />
-              <span className={isReady ? "ui-strong t-emerald" : "ui-strong"}>{statusLabel}</span>
-            </span>
-            {!isReady && <span className="mono reverb-pct">{pct}%</span>}
-          </div>
-          {!isReady && (
-            <>
-              <progress max={100} value={pct} aria-label="ZONOS3-Mini" className="reverb-sr-progress" />
-              <div className="reverb-track" aria-hidden="true">
-                <div className="reverb-fill" style={{ width: `${pct}%` }} />
+          <div className="reverb-progress-row">
+            <AgentAvatar id="bot-blob-teal" size="md" state={avatarState} />
+            <div className="reverb-progress-body">
+              <div className="between">
+                <span className="row" style={{ gap: 8 }}>
+                  <span
+                    className={`dot ${isReady ? "dot--emerald" : isDownloading ? "dot--accent live-dot" : ""}`}
+                    aria-hidden="true"
+                  />
+                  <span className={isReady ? "ui-strong t-emerald" : "ui-strong"}>{statusLabel}</span>
+                </span>
+                {!isReady && <span className="mono reverb-pct">{pct}%</span>}
               </div>
-            </>
-          )}
+              {!isReady && (
+                <>
+                  <progress max={100} value={pct} aria-label="ZONOS3-Mini" className="reverb-sr-progress" />
+                  <div className="reverb-track" aria-hidden="true">
+                    <div className="reverb-fill" style={{ width: `${pct}%` }} />
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
         </div>
       ) : (
         <span className="caption muted">{copy.checking}</span>

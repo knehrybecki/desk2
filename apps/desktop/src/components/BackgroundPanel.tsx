@@ -17,6 +17,7 @@ import { SCREEN_ROUTE } from "@/lib/nav";
 import { modelTitle } from "@/lib/modelPrice";
 import { isTauriRuntime } from "@/lib/runtime";
 import { fill } from "@/lib/work";
+import { sessionsHere } from "@/peer/sessionsHere";
 import { useChats } from "@/state/chats";
 import { ChatsCoreContext } from "@/state/chatsCoreContext";
 import { useDesk } from "@/state/deskContext";
@@ -143,6 +144,7 @@ export function BackgroundPanel({ anchor, slug, below, onClose }: { anchor: HTML
           <Group key={place.id} place={place} label={labelOf(place)} onGo={place.slug ? () => {
             onClose();
             setActiveSlug(place.slug!);
+            sessionsHere();
             void navigate({ to: SCREEN_ROUTE.sesje });
           } : undefined} />
         ))}

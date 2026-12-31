@@ -1,0 +1,21 @@
+@import "./tokens.css";
+@import "./desk-proto.css";
+@import "./motion.css";
+@import "./kit-coss.css";
+@import "./split-button.css";
+@import "./day-thread.css";
+@import "./branch.css";
+@import "./conversation.css";
+@import "./messages.css";
+@import "./rich-chat.css";
+@import "./composer-base.css";
+@import "./composer.css";
+@import "./fold.css";
+@import "./kit-work.css";
+@import "./notices.css";
+@import "./avatars.css";
+
+/* Helpers supplied by Tailwind preflight in Desk. */
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; white-space: nowrap; clip-path: inset(50%); border: 0; }
+:where(button, input, textarea, select) { font-family: inherit; }
+:where(.desk-ui) { position: relative; color: var(--fg); background: var(--canvas); }

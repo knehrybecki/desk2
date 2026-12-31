@@ -1,4 +1,5 @@
 import { isNaming } from "@/lib/naming";
+import { touchComposer } from "@/lib/composerDrafts";
 import { rememberChoice } from "@/lib/lastChoice";
 import { invoke } from "@tauri-apps/api/core";
 import { configureChat } from "@/lib/botThread";
@@ -21,13 +22,14 @@ import { usePrefs } from "@/state/prefs";
 import { useToast } from "@/components/ui/toast";
 import { useChangesPane, useChatView } from "@/lib/chatView";
 import { copyText } from "@/lib/clipboard";
+import { useTalkComputers } from "@/peer/talkComputers";
 import { isLoose, showLoose, startAfresh } from "@/lib/keptChats";
 import { getHistoryWindow, loadOlderHistory, loadWholeHistory, subscribeHistoryWindow } from "@/lib/chatHistory";
 import { SWARM_NOTE } from "@/lib/swarmAsk";
 import { chatPeers, isAcp, threadModel } from "@/lib/tileChat";
 import { openHistory, projectRoot } from "@/lib/sessionHistory";
 import { watchVisibleChat } from "@/lib/visibleChats";
-import { getDefaultVoiceAgent, getLiveScreen } from "@/lib/voiceDefaults";
+import { getDefaultVoiceAgent, hasSmarterVoiceAgent, getLiveScreen } from "@/lib/voiceDefaults";
 import { Component, type ChatPaneProps } from "./chat.logic";
 import { SessionLinksProvider } from "./SessionLinksProvider";
 import template from "./chat.tpl.html?raw";
@@ -97,6 +99,10 @@ export function ChatPane({
   const callCtx = useOptionalCall();
   const remarks = useOptionalRemarks();
   const view = useChatView();
+  const loose = !!thread && isLoose(thread) && !botName;
+  const talkComputers = useTalkComputers(!thread?.chat.turns.length);
+  // A temporary conversation is only of this computer.
+  const computers = loose && !thread.meta.temporary ? talkComputers : undefined;
   const { artifacts, newestOf } = useSessionArtifacts(thread?.meta.tile ?? null);
   const changesOpen = useChangesPane(threadId).open;
   const [persistentOpen, setPersistentOpen] = useState(false);
@@ -239,6 +245,7 @@ export function ChatPane({
     };
     return {
       thread,
+      computers,
       ownerFirstName,
       files,
       skills: (discover?.skills ?? []).map((s) => s.name),
@@ -295,8 +302,12 @@ export function ChatPane({
           ? queue.add(id, text, attachments)
           : store.send(id, text, attachments))),
         queue,
-        enqueue: (text, attachments, swarm) => told(text, () => queue.add(id, text, attachments, undefined, swarm ? { swarm } : { owner: true })),
-        interrupt: () => void store.interrupt(id),
+        enqueue: (text, attachments, swarm, when) => told(text, () => {
+          const marks = swarm ? { swarm } : { owner: true as const };
+          if (when === "after") return queue.add(id, text, attachments, "after", marks);
+          return queue.addNow(id, text, attachments, marks).id;
+        }),
+        interrupt: () => { queue.cancelPreempt(id); void store.interrupt(id); },
         answer: (rid, allow, always) => void store.answer(id, rid, allow, always),
         answerQuestion: (rid, answers) => store.answerQuestion(id, rid, answers),
         holdOption: isMac() && takesConsents(threadModel(thread.meta).agent) ? (rid, question, option) => api.chatHoldOption(id, rid, question, option) : undefined,
@@ -394,6 +405,8 @@ export function ChatPane({
             const targetEngine =
               defaultAgent === "gemini" ? "gemini" : defaultAgent === "claude" ? "claude" : "openai";
             nativeOwnedHereRef.current = true;
+            // "Write here" said in the conversation means this field.
+            touchComposer(id);
             window.dispatchEvent(new CustomEvent("desk2:inline-native-live", { detail: true }));
             setNativeLive({
               engine: targetEngine,
@@ -402,11 +415,11 @@ export function ChatPane({
                 defaultAgent === "gemini"
                   ? "Łączę z Antigravity…"
                   : defaultAgent === "claude"
-                    ? "Łączę z Claude…"
+                    ? (lang === "en" ? "Starting Claude…" : "Uruchamiam Claude…")
                     : "Łączę z Codex…",
             });
             void api
-              .voiceLiveStart(defaultAgent, thread.meta.projectPath || thread.meta.cwd || undefined, id)
+              .voiceLiveStart(defaultAgent, defaultAgent === "claude" ? undefined : thread.meta.projectPath || thread.meta.cwd || undefined, id)
               .then((liveSt) => {
                 if (liveSt.active !== "gemini" && liveSt.active !== "openai" && liveSt.active !== "claude") {
                   nativeOwnedHereRef.current = false;
@@ -424,6 +437,8 @@ export function ChatPane({
             return;
           }
           // Only runs when the user explicitly selected `Lokalny` in Settings (never as silent fallback).
+          touchComposer(id);
+          if (hasSmarterVoiceAgent()) toast(tr("Rozmawiasz z małym modelem na tym komputerze. Claude rozumie więcej i widzi ekran: ekran Głos, Rozmowa."));
           const m = threadModel(thread.meta);
           const callId = `live-${Date.now().toString(36)}`;
           setLocalCallId(callId);
@@ -534,7 +549,7 @@ export function ChatPane({
       toast: (t: string) => toast(t),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [thread, layout, updateLayout, ownerFirstName, files, discover, usesSharedMcp, sharedMcp, roots, gone, goneFrom, cleanDir, branch, dirtyCount, setAccountSwitchSlug, agyInstalled, availableAgents, brakedAgents, accounts, claudeAccounts, persistentOpen, persistentBar, liveNotice, artifacts, events, focusRun, view, changesOpen, tile, botAvatar, botName, historyWindow, threadId, onUserMessage, callCtx, remarks, nativeLive, localCallId, store, queue, tr, lang, cwd, qc]);
+  }, [thread, computers, layout, updateLayout, ownerFirstName, files, discover, usesSharedMcp, sharedMcp, roots, gone, goneFrom, cleanDir, branch, dirtyCount, setAccountSwitchSlug, agyInstalled, availableAgents, brakedAgents, accounts, claudeAccounts, persistentOpen, persistentBar, liveNotice, artifacts, events, focusRun, view, changesOpen, tile, botAvatar, botName, historyWindow, threadId, onUserMessage, callCtx, remarks, nativeLive, localCallId, store, queue, tr, lang, cwd, qc]);
 
   const paneRef = useRef<HTMLDivElement>(null);
   const ready = !!props;

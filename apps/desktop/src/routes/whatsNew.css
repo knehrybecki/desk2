@@ -1,10 +1,10 @@
-/* „Co nowego”: the rail and the panel are those of Opcje (styles/options.css). */
+/* „Co nowego”: the rail and the panel are those of Opcje (styles/options.css), with the card of a list (`.opt-list`). */
 .wn .opt-rail .overline { color: var(--fg-muted) }
 .wn .opt-rail nav { margin-top: var(--space-3) }
 .desk-options.wn .opt-rail .nav-btn { gap: var(--space-2) }
-.wn .nav-btn > span:first-child { gap: var(--space-2); min-width: 0 }
-.wn-date { color: var(--fg-muted); font-size: var(--text-caption); white-space: nowrap }
-.wn-dot { background: var(--fg-muted) }
+.wn .nav-btn > span:first-child { gap: var(--space-2); min-width: 0; font-variant-numeric: tabular-nums }
+.wn-date { color: var(--fg-muted); font-size: var(--text-caption); font-variant-numeric: tabular-nums; white-space: nowrap }
+.wn-dot { background: var(--accent) }
 .wn-panel .page { max-width: 760px }
 .wn-panel p,.wn-points { font-size: var(--text-body); line-height: 20px }
 .wn-head { display: flex; flex-direction: column; gap: var(--space-1) }
@@ -12,7 +12,7 @@
 .wn-head p { color: var(--fg-muted) }
 .wn-list,.wn-points { margin: 0; padding: 0; list-style: none }
 .wn-item { display: flex; align-items: flex-start; gap: var(--space-3); padding: var(--space-4) 0; border-top: 1px solid var(--hairline) }
-.wn-panel .page > .wn-list > .wn-item:first-child { border-top: 0; padding-top: 0 }
+.wn-item:first-child { border-top: 0 }
 .wn-item > .btn-sm { flex: none }
 .wn-icon { flex: none; display: grid; place-items: center; width: 20px; height: 20px; color: var(--fg-muted) }
 .wn-icon svg { width: 18px; height: 18px }
@@ -20,30 +20,33 @@
 .wn-text h3 { font-size: var(--text-section); line-height: 20px; font-weight: 600; text-wrap: pretty }
 .wn-text p { max-width: 64ch; text-wrap: pretty }
 .wn-text .wn-limit { color: var(--fg-muted); font-size: var(--text-ui); line-height: 18px }
-.wn-version { margin-left: var(--space-2); color: var(--fg-muted); font-size: var(--text-caption); font-weight: 400; white-space: nowrap }
-.wn-groups { display: flex; flex-direction: column; border-bottom: 1px solid var(--hairline) }
+.wn-version { margin-left: var(--space-2); padding-block: 0; line-height: 16px; vertical-align: 1px; font-variant-numeric: tabular-nums }
 .wn-fold { border-top: 1px solid var(--hairline) }
+.wn-fold:first-child { border-top: 0 }
 .wn-fold > summary { display: flex; align-items: center; gap: var(--space-3); min-height: 28px; padding: var(--space-3) 0; list-style: none; cursor: pointer }
 .wn-fold > summary::-webkit-details-marker { display: none }
-.wn-fold .chev { flex: none; width: 20px; height: 14px; color: var(--fg-muted); transform: rotate(-90deg); transition: transform .16s }
-.wn-fold[open] .chev { transform: none }
+.wn-fold .chev { flex: none; width: 20px; height: 14px; color: var(--fg-muted); rotate: -90deg; transition: rotate var(--m-fast) var(--m-ease-out) }
+.wn-fold[open] .chev { rotate: none }
 .wn-name { font-size: var(--text-section); line-height: 20px; font-weight: 600 }
-.wn-count { color: var(--fg-muted); font-size: var(--text-ui) }
-.wn-fold > .wn-list { padding-bottom: var(--space-2) }
-.wn-fold > .wn-list > .wn-item:first-child { border-top: 0; padding-top: var(--space-1) }
+.wn-count { font-variant-numeric: tabular-nums }
+.wn-fold > .wn-list > .wn-item:first-child { padding-top: var(--space-1) }
 .wn-fold > .wn-points { padding: 0 0 var(--space-4) var(--space-8) }
 .wn-points { display: flex; flex-direction: column; gap: var(--space-2) }
 .wn-points li { max-width: 72ch; text-wrap: pretty }
-.wn-link { min-height: 28px; color: var(--fg-muted); font-size: var(--text-ui); text-decoration: underline; text-underline-offset: 3px }
-.wn-link:hover { color: var(--fg) }
 .wn-actions { display: flex; flex-wrap: wrap; gap: var(--space-2) }
+/* Everything is read: the one of Desk sleeps beside the words. */
+.wn-none { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-5) }
+.wn-none > div { flex: 1 1 280px; min-width: 0; display: flex; flex-direction: column; gap: var(--space-4) }
 .wn-back { align-self: flex-start }
+.wn-error { display: flex; align-items: flex-start; gap: var(--space-2); padding: var(--space-3); border: 1px solid color-mix(in oklab,var(--rose) 30%,transparent); border-radius: var(--radius-xl); background: color-mix(in oklab,var(--rose) 10%,var(--elevated)); color: var(--fg) }
+.wn-error svg { flex: none; margin-top: var(--space-0\.5); color: var(--rose) }
+.wn-error span { min-width: 0; overflow-wrap: anywhere }
 .wn-technical { display: flex; flex-direction: column; gap: var(--space-5); user-select: text; -webkit-user-select: text }
 .wn-technical section { display: flex; flex-direction: column; gap: var(--space-3) }
 .wn-technical h2 { font-size: var(--text-section); line-height: 20px; font-weight: 600 }
 .wn-technical .wn-points { color: var(--fg-muted); font-size: var(--text-ui); line-height: 18px }
 .wn-technical li { overflow-wrap: anywhere }
 .wn-technical code { font-family: var(--font-mono); font-size: var(--text-caption) }
-.wn :is(button,summary):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; border-radius: var(--radius-md) }
-@container options (max-width: 720px) { .wn-panel .page { padding-top: var(--space-7) } .wn-item { gap: var(--space-2) } }
+.wn summary:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; border-radius: var(--radius-md) }
+@container options (max-width: 720px) { .wn-item { gap: var(--space-2) } .wn .opt-list { padding-inline: var(--space-4) } }
 @media (prefers-reduced-motion: reduce) { .wn-fold .chev { transition: none } }

@@ -51,7 +51,7 @@ pub fn open_in_terminal(path: &Path) -> Result<(), String> {
             ("x-terminal-emulator", vec!["--working-directory"]),
         ] {
             if crate::agents::which(bin).is_some() {
-                return std::process::Command::new(bin)
+                return crate::background::command(bin)
                     .args(args)
                     .arg(path)
                     .spawn()

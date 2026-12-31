@@ -20,6 +20,9 @@ mod tree;
 mod volume;
 #[cfg(target_os = "macos")]
 mod windows;
+/// Windows and Linux: the same commands over `ScreenPlatform`.
+#[cfg(not(target_os = "macos"))]
+mod cross;
 
 use crate::screen::{begin_unlocked, platform};
 use serde_json::{Value as Json, json};
@@ -467,8 +470,11 @@ pub async fn screen_risk(app: AppHandle, action: Json) -> Result<Json, String> {
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (app, action);
-        Ok(Json::Null)
+        let act = serde_json::from_value(action).map_err(|e| e.to_string())?;
+        tauri::async_runtime::spawn_blocking(move || cross::risk(&app, &act))
+            .await
+            .map_err(|e| e.to_string())?
+            .map(|risk| serde_json::json!(risk))
     }
 }
 
@@ -483,8 +489,10 @@ pub async fn screen_quick_plan(app: AppHandle, intent: Json) -> Result<Json, Str
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (app, intent);
-        Ok(Json::Null)
+        let intent = serde_json::from_value(intent).map_err(|e| e.to_string())?;
+        tauri::async_runtime::spawn_blocking(move || cross::plan(&app, &intent))
+            .await
+            .map_err(|e| e.to_string())?
     }
 }
 
@@ -516,8 +524,9 @@ pub async fn screen_quick_numbers(app: AppHandle, id: Option<u64>, part: Option<
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (app, id, part);
-        Ok(Json::Null)
+        tauri::async_runtime::spawn_blocking(move || cross::numbers(&app, id.zip(part)))
+            .await
+            .map_err(|e| e.to_string())?
     }
 }
 
@@ -530,8 +539,9 @@ pub async fn screen_quick_pick(app: AppHandle, id: u64, n: usize) -> Result<Json
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (app, id, n);
-        Ok(Json::Null)
+        tauri::async_runtime::spawn_blocking(move || cross::pick(&app, id, n))
+            .await
+            .map_err(|e| e.to_string())?
     }
 }
 
@@ -553,7 +563,15 @@ pub async fn screen_quick_run(app: AppHandle, id: u64) -> Result<Json, String> {
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (app, id);
-        Err(super::UNSUPPORTED.into())
+        let own = app.clone();
+        super::act(app, move |app, check| {
+            let check = || {
+                check()?;
+                crate::computer::require_not_paused(&own)
+            };
+            check()?;
+            cross::run(app, id, &check)
+        })
+        .await
     }
 }

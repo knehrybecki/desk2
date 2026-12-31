@@ -4,7 +4,7 @@ mod commands;
 mod control;
 mod fallback;
 pub mod state;
-mod vault;
+pub(crate) mod vault;
 pub mod wire;
 pub use commands::*;
 pub(crate) use control::RequestControl;
@@ -119,7 +119,7 @@ pub(crate) fn run_profile_with_control(
         &crate::env::support_dir(),
         name,
         prompt,
-        &vault::SystemVault,
+        &vault::SystemVault::Api,
         &wire::Http,
         control,
     )
@@ -136,7 +136,7 @@ fn run_with(
     let p = selected(support, name)?;
     wire::request(p.provider, &p.model, prompt, p.max_output)?;
     control.check()?;
-    let mut key = vault.get(&p.credential_id)?;
+    let mut key = vault.required(&p.credential_id)?;
     let reserve = p.cost((prompt.len() + 2048) as u64, p.max_output as u64);
     let request = id("call");
     let period = month();
@@ -198,13 +198,13 @@ mod tests {
     use super::*;
     struct FakeVault;
     impl vault::Vault for FakeVault {
-        fn put(&self, _: &str, _: &str) -> Result<(), String> {
+        fn put(&self, _: &str, _: &str) -> Result<(), vault::VaultError> {
             Ok(())
         }
-        fn get(&self, _: &str) -> Result<String, String> {
-            Ok("fixture-not-a-real-key".into())
+        fn get(&self, _: &str) -> Result<Option<String>, vault::VaultError> {
+            Ok(Some("fixture-not-a-real-key".into()))
         }
-        fn delete(&self, _: &str) -> Result<(), String> {
+        fn delete(&self, _: &str) -> Result<(), vault::VaultError> {
             Ok(())
         }
     }

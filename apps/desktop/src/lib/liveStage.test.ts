@@ -12,6 +12,7 @@ describe("the words of a live conversation", () => {
     expect(nextCaption(said, { mode: "thinking", text: "Claude odpowiada…" })).toBe(said);
     expect(nextCaption(said, { mode: "listening", text: "Słucham, mów teraz" })).toBe(said);
     expect(nextCaption(said, { mode: "muted", text: "Mikrofon wyciszony" })).toBe(said);
+    expect(nextCaption(said, { mode: "muted", text: "Microphone muted" })).toBe(said);
   });
 
   it("shows why the voice does not work", () => {

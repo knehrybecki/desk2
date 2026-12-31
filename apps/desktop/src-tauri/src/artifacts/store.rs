@@ -1,13 +1,13 @@
 //! Files of the artifacts, in Desk's own folder: `artifacts/<id>/meta.json` and
 //! one file for each version. Nobody but Desk names a file here.
-use super::{Artifact, Author, Decision, Format, Kind, News, Told, Verdict, Version, Waits};
+use super::{Artifact, Author, Decision, Format, Kind, News, Told, Verdict, Version, Via, Waits};
 use crate::accounts::write_atomic;
 use crate::automations::{redact, redact_markup};
 use crate::flow::def::slug;
 use crate::orchestrator::safe_id;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 pub const MAX_TEXT: usize = 5 * 1024 * 1024;
 pub const MAX_IMAGE: usize = 15 * 1024 * 1024;
@@ -22,6 +22,8 @@ pub struct Store {
     dir: PathBuf,
     /// Read from the disk at the first use; every change goes to the disk first.
     all: Mutex<Option<BTreeMap<String, Artifact>>>,
+    /// Artifacts that only repeat another one (`set_copies_aside`): which one, and which of its versions.
+    copies: OnceLock<BTreeMap<String, (String, u32)>>,
     max_total: u64,
     max_versions: usize,
 }
@@ -123,14 +125,76 @@ fn missing(id: &str) -> String {
     tr!(format!("Nie ma artefaktu „{id}”."), format!("There is no artifact \"{id}\"."))
 }
 
+/// The newest version with this content.
+fn version_with(a: &Artifact, sha: &str) -> Option<u32> {
+    a.versions.iter().rev().find(|v| v.sha == sha).map(|v| v.n)
+}
+
+/// Takes out of `all` the artifacts that Desk made of its own copies: a file that repeats a version of an older
+/// artifact, and that nobody has worked on or decided about since. Until 2.0.24 every copy in a worktree came
+/// back like that, to be reviewed again, when the disk of the worktree had been away. Their files stay on the disk.
+fn set_copies_aside(all: &mut BTreeMap<String, Artifact>) -> BTreeMap<String, (String, u32)> {
+    let mut order: Vec<&Artifact> = all.values().collect();
+    order.sort_by(|a, b| (a.created_ms, &a.id).cmp(&(b.created_ms, &b.id)));
+    // By the project, the kind, the format and the content: the oldest artifact that has it, and its newest such version.
+    let mut first: HashMap<(&str, u8, &str, String), (&str, u32)> = HashMap::new();
+    let mut copies = BTreeMap::new();
+    for a in order {
+        let key = |v: &Version| (a.project.as_str(), a.kind as u8, a.format.extension(), v.sha.clone());
+        let latest = a.latest();
+        let untouched = a.versions.len() == 1 && latest.author.via == Via::File && latest.decision.is_none() && a.news.is_none();
+        if let Some((of, n)) = first.get(&key(latest)).filter(|_| untouched) {
+            copies.insert(a.id.clone(), (of.to_string(), *n));
+            continue;
+        }
+        for v in &a.versions {
+            let known = first.entry(key(v)).or_insert((a.id.as_str(), v.n));
+            if known.0 == a.id {
+                known.1 = v.n;
+            }
+        }
+    }
+    drop(first);
+    all.retain(|id, _| !copies.contains_key(id));
+    copies
+}
+
 impl Store {
     pub fn new(dir: PathBuf) -> Self {
-        Self { dir, all: Mutex::new(None), max_total: MAX_TOTAL, max_versions: MAX_VERSIONS }
+        Self { dir, all: Mutex::new(None), copies: OnceLock::new(), max_total: MAX_TOTAL, max_versions: MAX_VERSIONS }
     }
 
     #[cfg(test)]
     pub fn with_limits(dir: PathBuf, max_total: u64, max_versions: usize) -> Self {
-        Self { dir, all: Mutex::new(None), max_total, max_versions }
+        Self { max_total, max_versions, ..Self::new(dir) }
+    }
+
+    /// The artifact that `id` only repeats, and the version it repeats.
+    pub fn copy_of(&self, id: &str) -> Option<(String, u32)> {
+        self.with(|_| ());
+        self.copies.get()?.get(id).cloned()
+    }
+
+    /// The ids that only repeat another artifact.
+    pub fn copies(&self) -> Vec<String> {
+        self.with(|_| ());
+        self.copies.get().map(|c| c.keys().cloned().collect()).unwrap_or_default()
+    }
+
+    /// Conversations and files may still name a copy: it leads to the artifact it repeats.
+    fn real(&self, id: &str) -> String {
+        self.copy_of(id).map_or_else(|| id.into(), |(of, _)| of)
+    }
+
+    /// The artifact of the project that already has this content, and in which version; `named` goes before others.
+    pub fn with_content(&self, project: &str, kind: Option<Kind>, draft: &Draft, named: &str) -> Option<(String, u32)> {
+        let sha = check(draft).ok()?.sha;
+        let named = self.real(named);
+        self.with(|all| {
+            let fits = all.values().filter(|a| a.project == project && a.format == draft.format && kind.is_none_or(|k| k == a.kind));
+            let same = fits.filter_map(|a| Some((a, version_with(a, &sha)?)));
+            same.min_by_key(|(a, _)| (a.id != named, a.created_ms)).map(|(a, n)| (a.id.clone(), n))
+        })
     }
 
     fn with<T>(&self, f: impl FnOnce(&mut BTreeMap<String, Artifact>) -> T) -> T {
@@ -140,7 +204,7 @@ impl Store {
 
     fn load(&self) -> BTreeMap<String, Artifact> {
         let folders = std::fs::read_dir(&self.dir).into_iter().flatten().flatten();
-        folders
+        let mut all = folders
             .filter_map(|f| {
                 let id = f.file_name().into_string().ok().filter(|id| safe_id(id))?;
                 let read = std::fs::read(f.path().join("meta.json")).ok()?;
@@ -149,7 +213,9 @@ impl Store {
                     .ok()?;
                 (artifact.id == id && !artifact.versions.is_empty()).then_some((id, artifact))
             })
-            .collect()
+            .collect();
+        let _ = self.copies.set(set_copies_aside(&mut all));
+        all
     }
 
     pub(crate) fn file(&self, id: &str, n: u32, format: Format) -> Result<PathBuf, String> {
@@ -217,6 +283,7 @@ impl Store {
     /// `base`: the version the author worked on, when they said it.
     pub fn update(&self, id: &str, base: Option<u32>, name: Option<&str>, draft: Draft) -> Result<(Artifact, bool), String> {
         let checked = check(&draft)?;
+        let id = &self.real(id);
         self.with(|all| {
             let old = all.get(id).ok_or_else(|| missing(&line(id, 80)))?;
             if old.format != draft.format {
@@ -268,6 +335,7 @@ impl Store {
         }
         let draft = Draft { bytes, format: artifact.format, note: String::new(), author, token: None };
         let checked = check(&draft)?;
+        let id = &artifact.id;
         self.with(|all| {
             let mut artifact = all.get(id).cloned().ok_or_else(|| missing(&line(id, 80)))?;
             self.add(all, &mut artifact, &draft, &checked, Some(n))?;
@@ -282,6 +350,7 @@ impl Store {
         if verdict == Some(Verdict::Changes) && note.is_empty() {
             return Err(tr!("Napisz, co poprawić.", "Write what to change.").into());
         }
+        let id = &self.real(id);
         self.with(|all| {
             let mut artifact = all.get(id).cloned().ok_or_else(|| missing(&line(id, 80)))?;
             if artifact.kind != Kind::Mockup {
@@ -351,7 +420,8 @@ impl Store {
     }
 
     pub fn get(&self, id: &str) -> Result<Artifact, String> {
-        self.with(|all| all.get(id).cloned()).ok_or_else(|| missing(&line(id, 80)))
+        let real = self.real(id);
+        self.with(|all| all.get(&real).cloned()).ok_or_else(|| missing(&line(id, 80)))
     }
 
     /// The most recently changed first.
@@ -368,7 +438,7 @@ impl Store {
         if artifact.version(n).is_none() {
             return Err(tr!(format!("Ten artefakt nie ma wersji {n}."), format!("This artifact has no version {n}.")));
         }
-        let bytes = read_plain(&self.file(id, n, artifact.format)?, artifact.format)?;
+        let bytes = read_plain(&self.file(&artifact.id, n, artifact.format)?, artifact.format)?;
         Ok((artifact, bytes))
     }
 }
@@ -513,6 +583,33 @@ pub(crate) mod tests {
         let doc = store.create("/p", "D", Kind::Document, html("<p>1</p>")).unwrap();
         assert_eq!(doc.state(), None);
         assert!(store.decide(&doc.id, 1, Some(Verdict::Accepted), "").is_err());
+    }
+
+    /// What Desk 2.0.24 left behind: copies of reviewed mockups that wait for a review of their own.
+    #[test]
+    fn copies_made_of_reviewed_mockups_do_not_wait_and_real_ones_do() {
+        let (tmp, store) = store();
+        let file = |text: &str| Draft { author: Author { via: Via::File, ..by("antigravity") }, ..html(text) };
+        let a = store.create("/p", "A", Kind::Mockup, html("<p>1</p>")).unwrap();
+        store.update(&a.id, None, None, html("<p>2</p>")).unwrap();
+        store.decide(&a.id, 2, Some(Verdict::Accepted), "").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        let made = |project: &str, kind, draft| store.create(project, "A", kind, draft).unwrap().id;
+        let copies = [made("/p", Kind::Mockup, file("<p>2</p>")), made("/p", Kind::Mockup, file("<p>2</p>")), made("/p", Kind::Mockup, file("<p>1</p>"))];
+        let new = made("/p", Kind::Mockup, file("<p>nowa</p>"));
+        let kept = [new, made("/q", Kind::Mockup, file("<p>2</p>")), made("/p", Kind::Document, file("<p>2</p>")), made("/p", Kind::Mockup, html("<p>2</p>"))];
+        let changed = made("/p", Kind::Mockup, file("<p>2</p>"));
+        store.update(&changed, None, None, file("<p>2, poprawiona</p>")).unwrap();
+
+        let again = Store::new(tmp.path().join("artifacts"));
+        let shown: Vec<String> = again.list().into_iter().map(|a| a.id).collect();
+        assert_eq!(shown.len(), 6);
+        assert!(kept.iter().chain([&a.id, &changed]).all(|id| shown.contains(id)));
+        assert_eq!([again.copy_of(&copies[0]), again.copy_of(&copies[2]), again.copy_of(&a.id)], [Some((a.id.clone(), 2)), Some((a.id.clone(), 1)), None]);
+        // An old conversation may still name a copy: it leads to the decision of the owner.
+        let (read, bytes) = again.read(&copies[2], None).unwrap();
+        assert_eq!((read.id.as_str(), read.state(), bytes.as_slice()), (a.id.as_str(), Some("accepted"), b"<p>2</p>".as_slice()));
+        assert_eq!(again.update(&copies[0], None, None, html("<p>3</p>")).unwrap().0.id, a.id);
     }
 
     #[test]

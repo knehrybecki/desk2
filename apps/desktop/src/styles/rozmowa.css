@@ -1,43 +1,80 @@
-/* Rozmowy: helmet CSS of Rozmowa.dc.html, verbatim, then app additions. */
-.dc-talk { container: conversations / inline-size; flex:1; min-height:0; height:auto }
+@import "@desk2/ui/styles/split-button.css";
+@import "@desk2/ui/styles/conversation.css";
+@import "@desk2/ui/styles/messages.css";
+@import "@desk2/ui/styles/composer-base.css";
+
+/* Rozmowy: "Gałązka rozmów" (Własny UI 9) + shared chat pane. */
+.dc-talk { container: conversations / inline-size; flex:1; min-height:0; height:auto; --lum:.72; --c-lum:.72; --am:var(--amber); --c1:oklch(from var(--accent) var(--c-lum) min(calc(c * 2.5), .17) h); --c2:oklch(from var(--accent) var(--c-lum) min(calc(c * 2.5), .17) calc(h + 58)) }
+:is([data-theme="light"], [data-theme="mgla"], [data-theme="sakura"]) .dc-talk { --lum:.62; --c-lum:.66; --am:oklch(from var(--amber) .78 .15 h) }
+.dc-talk :is(.conv, .saved, .c-row, .c-kid, .ptab) { --k:oklch(from var(--av-base, var(--accent)) var(--lum) min(calc(c * 1.8), .17) h); --kk:oklch(from var(--av-base, var(--accent)) var(--lum) min(calc(c * 1.8), .16) calc(h + var(--av-k2, 55))) }
 .dc-talk * { scrollbar-width:thin; scrollbar-color:var(--hairline-strong) transparent }
 .dc-talk .threads { flex:0 0 clamp(232px,23vw,272px); padding:var(--space-3); overflow:auto; display:flex; flex-direction:column; border-right:1px solid var(--hairline) }
 .dc-talk .send { background:var(--cta-bg); color:var(--cta-fg); font-weight:600 }
 /* The bar over the conversation and the top of the list of Rozmowy share these, so they form one line. */
-.dc-talk { --bar-h:46px; --bar-control:30px }
+.dc-talk { --bar-h:46px; --bar-control:28px }
 /* Only Rozmowy: Boty have `.threads` too. The head and the search stay, the list alone scrolls, as in Sesje. */
-.dc-talk .threads.talk-side { padding:0; overflow:hidden }
-.dc-talk .list-head { flex:none; height:var(--bar-h); gap:var(--space-1); padding:0 var(--space-3) }
-.dc-talk .list-tools { flex:none; display:flex; flex-direction:column; gap:var(--space-2); padding:0 var(--space-3) var(--space-2) }
-.dc-talk .list-scroll { flex:1; min-height:0; overflow-y:auto; display:flex; flex-direction:column; padding:0 var(--space-3) var(--space-3) }
-/* With the space under the search, the first group stands as far from it as the groups from each other (20 px). */
-.dc-talk .list-scroll > .thread-group:first-child { margin-top:var(--space-3) }
-.dc-talk .talk-side :is(.new-chat,.temp-chat,.find input,.list-head .icon-btn) { flex-shrink:0; height:var(--bar-control) }
-.dc-talk .list-head .icon-btn { width:var(--bar-control) }
-.dc-talk .new-chat { flex:1; min-width:0; justify-content:flex-start; gap:var(--space-2); padding:0 var(--space-2) }
-.dc-talk .new-chat .mono { margin-left:auto; opacity:.65; font-size:11px }
-.dc-talk .temp-chat { padding:0 var(--space-3) }
-.dc-talk .find { display:flex; align-items:center; position:relative }
-.dc-talk .find svg { position:absolute; left:var(--space-2); pointer-events:none }
-.dc-talk .find input { padding:0 var(--space-3) 0 var(--space-8) }
+.dc-talk .threads.talk-side { container:rozmowy / inline-size; --pad:var(--space-3); --line:color-mix(in oklab, var(--fg) 17%, var(--rail)); padding:0; overflow:hidden; background:var(--rail) }
+/* Avatar state-badge cutout matches the surface behind it (`--rail` at rest, `--elevated` when open). */
+.dc-talk .talk-side .desk-av { --on:var(--rail) }
+.dc-talk .talk-side :is(.c-row[data-active="true"], .c-kid[data-active="true"]) .desk-av { --on:var(--elevated) }
+.dc-talk .talk-side .desk-av__badge { box-shadow:0 0 0 clamp(1.5px, calc(var(--av) * .04), 4px) var(--on, var(--rail)) }
+
+/* Header: one line, title + split "+ Nowa" + hide sidebar */
+.dc-talk .c-top { position:relative; flex:none; display:flex; align-items:center; gap:var(--space-1); height:var(--bar-h); padding:0 var(--space-2) 0 var(--space-5) }
+.dc-talk .c-top h3 { flex:1; min-width:0; margin:0; font-size:16px; line-height:24px; font-weight:600; letter-spacing:-.01em; color:var(--fg) }
+
+/* With more than one computer of the owner: whose conversations these are (HostHead, as in Sesje) */
+.dc-talk .c-host { flex:none; padding:0 var(--pad) var(--space-2) }
+.dc-talk .c-cut { padding-top:var(--space-3) }
+
+/* Quiet search field with Zorza light on focus or non-empty query */
+.dc-talk .c-find { flex:none; display:flex; align-items:center; gap:var(--space-2); height:32px; margin:2px var(--pad) 8px; padding:0 4px 0 8px; border-radius:8px; color:var(--fg-muted); background:color-mix(in oklab, var(--fg) 5%, transparent); transition:background-color var(--m-fast, 140ms) ease, box-shadow var(--m-fast, 140ms) ease }
+.dc-talk .c-find:hover { background:color-mix(in oklab, var(--fg) 8%, transparent) }
+.dc-talk .c-find > svg { flex:none }
+.dc-talk .c-find input { flex:1; min-width:0; padding:0; border:0; outline:none; background:none; box-shadow:none; font:inherit; font-size:13px; color:var(--fg); appearance:none }
+.dc-talk .c-find input::placeholder { color:var(--fg-muted); opacity:1 }
+.dc-talk .c-find input::-webkit-search-cancel-button { display:none }
+.dc-talk .c-find:is(:focus-within, [data-has-query="true"]) { background:radial-gradient(70% 90% at 30% 130%, color-mix(in oklab, var(--c1) 34%, transparent), transparent), radial-gradient(60% 80% at 80% 135%, color-mix(in oklab, var(--c2) 28%, transparent), transparent), color-mix(in oklab, var(--fg) 4%, var(--canvas)); box-shadow:inset 0 0 0 1px var(--hairline-strong) }
+:is([data-theme="light"], [data-theme="mgla"], [data-theme="sakura"]) .dc-talk .c-find:is(:focus-within, [data-has-query="true"]) { background:radial-gradient(70% 90% at 30% 130%, color-mix(in oklab, var(--c1) 26%, transparent), transparent), radial-gradient(60% 80% at 80% 135%, color-mix(in oklab, var(--c2) 22%, transparent), transparent), var(--elevated) }
+.dc-talk .c-find:focus-within { box-shadow:inset 0 0 0 1px var(--focus-ring), 0 0 0 3px color-mix(in oklab, var(--focus-ring) 22%, transparent) }
+.dc-talk .c-list mark { background:color-mix(in oklab, var(--c1) 34%, transparent); color:inherit; border-radius:4px; box-shadow:0 0 0 1px color-mix(in oklab, var(--c1) 34%, transparent) }
+.dc-talk .c-found { margin:0; padding:0 8px 4px; font-size:11px; line-height:16px; color:var(--fg-muted) }
+
+/* Scrollable list & sections */
+.dc-talk .list-scroll.c-list { flex:1; min-height:0; overflow-y:auto; display:flex; flex-direction:column; padding:0 var(--pad) var(--space-3) }
+.dc-talk .c-sec + .c-sec { margin-top:16px }
+.dc-talk .c-sec h4 { margin:0; padding:0 8px 4px; font-size:11px; line-height:16px; font-weight:500; color:var(--fg-muted) }
+.dc-talk .c-sec[data-wait="true"] h4 { color:var(--amber) }
+.dc-talk .c-ib { flex:none; display:grid; place-items:center; width:24px; height:24px; border:0; border-radius:8px; background:transparent; color:var(--fg-muted); cursor:pointer }
+.dc-talk .c-ib:hover { background:color-mix(in oklab, var(--fg) 10%, transparent); color:var(--fg) }
+
+/* Row hover/focus tools */
+.dc-talk .c-tools { position:absolute; right:6px; top:50%; translate:0 -50%; display:flex; border-radius:8px; background:var(--elevated-2); opacity:0; pointer-events:none; transition:opacity var(--m-fast, 140ms) ease }
+.dc-talk .c-row:is(:hover, :focus-within) .c-tools { opacity:1; pointer-events:auto }
+.dc-talk .c-row:is(:hover, :focus-within):has(.c-tools) .c-tx { padding-right:48px }
+.dc-talk .c-row:is(:hover, :focus-within):has(.c-tools) :is(.conv-time, .c-new-wrap) { display:none }
+
+/* Inline rename row for Saved */
+.dc-talk .c-ed { display:flex; align-items:center; gap:var(--space-1); min-height:44px; padding:0 4px 0 8px }
+.dc-talk .c-ed .c-ed-in { flex:1; min-width:0; margin-left:4px; min-height:30px; padding:4px 8px; font-size:13px }
+
+/* Empty state & no search results */
+.dc-talk .c-none { display:grid; justify-items:center; gap:var(--space-3); padding:64px 16px 0; text-align:center; color:var(--fg-muted) }
+.dc-talk .c-none p { margin:0; font-size:13px; line-height:20px }
+
+/* Compact sidebar <= 250px */
+@container rozmowy (max-width:250px) {
+  .dc-talk .c-top { padding-left:var(--space-4) }
+  .dc-talk .c-top h3 { font-size:14px }
+  .dc-talk .c-split > .new-chat span { display:none }
+  .dc-talk .c-split > .new-chat { padding:var(--space-1) var(--space-2) }
+}
+
 .dc-talk .rz-strip { display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:var(--space-1\.5) var(--space-4); border-bottom:1px solid var(--hairline); font-size:var(--text-caption); background:color-mix(in oklab, var(--rail) 45%, transparent) }
 .dc-talk .rz-empty { align-items:center; text-align:center; gap:var(--space-3) }
 .dc-talk .rz-empty-cta { padding:var(--space-2) var(--space-4); font-size:13px }
 .dc-talk .rz-empty-ghost { padding:var(--space-2) var(--space-4); font-size:13px }
 .dc-talk .overline { font-size:11px; color:var(--fg-muted) }
-.dc-talk .thread-group { margin:var(--space-5) var(--space-2) var(--space-2); gap:6px }
-.dc-talk .saved,.dc-talk .conv { display:flex; align-items:center; width:100%; gap:4px; padding:var(--space-1) var(--space-2); border:1px solid transparent; border-radius:var(--radius-lg) }
-.dc-talk .saved .icon-btn,.dc-talk .conv .icon-btn { width:23px; height:23px }
-.dc-talk .conv { position:relative; padding:0 8px 0 0; min-height:36px }
-.dc-talk .conv-main { flex:1; min-width:0; display:flex; flex-direction:column; gap:2px; padding:var(--space-2) var(--space-1) var(--space-2) var(--space-2); text-align:left }
-.dc-talk .conv-time { font-size:11px; white-space:nowrap }
-.dc-talk .conv-tools { display:flex; opacity:0; position:absolute; right:6px; pointer-events:none }
-.dc-talk .conv:hover .conv-tools,.dc-talk .conv:focus-within .conv-tools { opacity:1; pointer-events:auto; background:var(--elevated-2); border-radius:var(--radius-md) }
-.dc-talk .conv:hover .conv-time,.dc-talk .conv:focus-within .conv-time { visibility:hidden }
-/* The buttons that come over the time are wider than it: the state stays beside them. */
-.dc-talk .conv[data-status]:not([data-status=""]):hover .conv-time,.dc-talk .conv[data-status]:not([data-status=""]):focus-within .conv-time { min-width:44px }
-.dc-talk .conv:hover,.dc-talk .saved:hover { background:var(--elevated) }
-.dc-talk .conv[data-active="true"],.dc-talk .saved[data-active="true"] { border-color:var(--hairline-strong); background:var(--elevated-2); box-shadow:var(--specular) }
 .dc-talk .clip { overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
 .dc-talk .mono { font-size:11px }
 .dc-talk .sheet { flex:1; min-width:0; display:flex; flex-direction:column; min-height:0; container: thread / inline-size }
@@ -58,11 +95,11 @@
 .dc-talk .dc-scroll-down:hover { background:var(--elevated-2) }
 .dc-talk .dc-scroll-down svg { flex:none }
 .dc-talk .turns > * { min-width:0; max-width:100% }
-.dc-talk .turns { margin-block:auto; flex:none; gap:var(--space-4); padding:12px 0 10px }
+.dc-talk .turns { margin-block:auto; flex:none; gap:var(--space-5); padding:12px 0 10px }
 /* Suggestion of AI Elements */
 .dc-talk .chat-empty .sbtn { height:32px; padding:0 var(--space-4); border-radius:9999px }
 .dc-talk .chat-origin { font-size:12px; color:var(--fg-subtle); padding:0 0 4px; align-self:flex-start }
-.dc-talk .user-turn { align-items:flex-end; gap:4px }
+.dc-talk .user-turn { align-items:flex-end; gap:6px }
 .dc-talk .user-turn.is-sent { animation:dcSendIn var(--m-enter, 240ms) var(--m-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both }
 @keyframes dcSendIn { from { opacity:0; transform:translateY(16px) } to { opacity:1; transform:none } }
 /* Written somewhere else (the phone, another session), and the first line of a new answer. Its steps come in by themselves. */
@@ -72,46 +109,29 @@
 /* No line beside an answer (owner 2026-12-22); its text starts where the text in the composer does. */
 .dc-talk .turn-body { display:flex; flex-direction:column; gap:var(--space-2); margin-left:0; padding:0 0 0 calc(var(--space-3) + 1px); border-left:0 }
 .dc-talk .turn-foot { min-height:28px; display:flex; flex-direction:column; justify-content:center }
-.dc-talk .say { overflow-wrap:anywhere; white-space:pre-wrap; font-size:var(--text-section); line-height:22px; color:var(--fg) }
-/* Message of AI Elements: a quiet field without a frame, never as wide as the conversation. */
-.dc-talk .bubble.say { max-width:min(80%,36rem); padding:var(--space-3) var(--space-4); border:0; border-radius:var(--radius-xl); background:var(--elevated-2) }
 /* The answer clips what sticks out of it (content-visibility), so the ring around the avatar needs room here. */
 .dc-talk .work-line { min-height:22px; padding-block:4px; font-size:12px; color:var(--fg-subtle); gap:6px; align-items:center }
 .dc-talk .work-elapsed { display:inline-flex; align-items:center; gap:6px; font-variant-numeric:tabular-nums }
 /* What can be done with a message is always there. Under older ones it is quieter, and the last answer says it in words. */
-.dc-talk .msg-actions { display:flex; align-items:center; gap:var(--space-1); min-height:28px; color:var(--fg-subtle) }
+.dc-talk .msg-actions { display:flex; flex-wrap:wrap; align-items:center; gap:var(--space-1); min-height:28px; color:var(--fg-subtle) }
 .dc-talk .msg-actions.is-agent.is-enter { animation:dcEndIn var(--m-base, 200ms) var(--m-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) 60ms both }
 @keyframes dcEndIn { from { opacity:0; transform:translateY(3px) } to { opacity:1; transform:none } }
 .dc-talk .msg-actions.is-user { justify-content:flex-end; padding-right:2px }
 .dc-talk .msg-actions.is-agent { justify-content:flex-start; margin-left:-8px }
 .dc-talk .msg-icon-btn { display:inline-flex; align-items:center; justify-content:center; gap:var(--space-1\.5); min-width:28px; height:28px; padding:0; border-radius:var(--radius-lg); color:var(--fg-muted); font-size:12px; line-height:16px; font-weight:500; white-space:nowrap }
-.dc-talk .msg-icon-btn:hover { background:var(--elevated-2); color:var(--fg) }
+.dc-talk .msg-icon-btn:hover { background:color-mix(in oklab,var(--fg) 8%,transparent); color:var(--fg) }
 .dc-talk :is(.user-turn, .agent-turn:not(:last-child)):not(:hover, :focus-within) .msg-icon-btn { opacity:.65 }
 .dc-talk .msg-word { display:none }
 @container thread (min-width:620px) {
   .dc-talk .agent-turn:last-child .msg-icon-btn { padding:0 var(--space-2) }
   .dc-talk .agent-turn:last-child .msg-word { display:inline }
 }
-.dc-talk .msg-copy { display:grid }
-.dc-talk .msg-copy > svg { grid-area:1 / 1; transition:opacity var(--m-fast) ease, scale var(--m-base) var(--m-ease-out) }
-.dc-talk .msg-copy[data-done] > svg:first-child, .dc-talk .msg-copy:not([data-done]) > svg:last-child { opacity:0; scale:.6 }
-.dc-talk .msg-copy > svg:last-child { color:var(--emerald) }
-.dc-talk .msg-time { font-size:11px; color:var(--fg-subtle); padding:0 4px; font-variant-numeric:tabular-nums }
-.dc-talk .msg-model-tag { display:inline-flex; align-items:center; gap:var(--space-1); font-size:var(--text-micro); color:var(--fg-subtle) }
-.dc-talk .msg-model-tag .av { --av:12px }
 .dc-talk .quota-card { display:flex; align-items:center; gap:var(--space-2); padding:8px 12px; border-radius:12px; border:1px solid color-mix(in oklab, var(--rose) 32%, var(--hairline-strong)); background:var(--elevated-2); font-size:var(--text-body); color:var(--fg-muted) }
 .dc-talk .quota-card svg { color:var(--rose); flex:none }
 .dc-talk .quota-card-btn { padding:4px 10px; font-size:var(--text-caption); flex:none }
 .dc-talk .chip { font-size:11px; align-items:center; gap:6px; padding:var(--space-1) var(--space-1\.5); border:1px solid var(--hairline) }
 @keyframes dcCardIn { from { opacity:0; transform:translateY(10px) } to { opacity:1; transform:none } }
 .dc-talk .composer-wrap { display:flex; flex-direction:column; gap:6px; margin-bottom:10px; position:relative; z-index:3 }
-/* Prompt Input of AI Elements: the text over one row of tools. */
-.dc-talk .composer { display:flex; flex-direction:column; align-items:stretch; padding:var(--space-3) var(--space-3) var(--space-2); gap:var(--space-2); border-radius:var(--radius-2xl); background:var(--elevated); border:1px solid var(--hairline-strong); box-shadow:var(--shadow-control); position:relative }
-.dc-talk .composer:focus-within { border-color:color-mix(in oklab,var(--fg) 36%,transparent) }
-.dc-talk .composer textarea { width:100%; background:transparent; color:var(--fg); border:none; font:inherit; font-size:var(--text-section); padding:0; line-height:20px; min-height:36px; resize:none; outline:none; field-sizing:content; height:auto; max-height:min(40vh,320px); overflow-y:auto }
-.dc-talk .composer textarea.is-shrinking { transition:height var(--m-enter, 240ms) var(--m-ease-out, cubic-bezier(0.22, 1, 0.36, 1)), opacity var(--m-enter, 240ms) ease }
-.dc-talk .composer textarea[data-streaming="true"] { font-style:italic; color:color-mix(in oklab, var(--fg) 84%, var(--fg-muted)) }
-.dc-talk .composer[data-dictating="true"] { border-color:color-mix(in oklab, var(--accent) 42%, var(--hairline-strong)) }
 .dc-talk .composer:is([data-shell="true"], [data-swarm="true"]) { border-color:color-mix(in oklab, var(--accent) 42%, var(--hairline-strong)) }
 .dc-talk .shell-mode-bar { display:flex; align-items:center; gap:var(--space-2); font-size:var(--text-ui); line-height:18px; color:var(--fg-muted); min-width:0 }
 .dc-talk .shell-mode-label { flex:none; color:var(--fg); font-weight:500 }
@@ -129,7 +149,6 @@
 .dc-talk .ctools > div:has(> .model-pick) { flex:0 1 auto; min-width:0 }
 .dc-talk .ctool { width:32px; height:32px; border-radius:var(--radius-lg); display:grid; place-items:center; color:var(--fg-muted); flex:none }
 .dc-talk .ctool.has-text { display:inline-flex; align-items:center; justify-content:center; gap:var(--space-1\.5); width:auto; min-width:32px; padding:0 var(--space-2); font-size:12px; line-height:16px; font-weight:500; white-space:nowrap; font-variant-numeric:tabular-nums }
-.dc-talk .clip-tool:disabled { opacity:.45; cursor:default }
 .dc-talk .ctool:hover,.dc-talk .ctool[aria-expanded="true"] { background:var(--elevated-2); color:var(--fg) }
 .dc-talk .ctool[data-mode="full"] { color:var(--amber) }
 .dc-talk .model-pick { height:32px; padding:0 var(--space-2); border-radius:var(--radius-lg); border:1px solid transparent; display:inline-flex; align-items:center; gap:var(--space-1\.5); font-size:var(--text-body); font-weight:500; color:var(--fg); min-width:0; max-width:100%; flex:0 1 auto; overflow:hidden }
@@ -202,22 +221,31 @@
   .dc-talk .model-pick .model-pick-prof { display:none }
   .dc-talk .model-pick .model-pick-name { max-width:92px }
 }
-/* With less room the words go first, those of the switches before the rest; the buttons stay. The clip is under the plus as well. */
-.dc-talk :is(.ctools:has(.price-mark, .model-pick-prof, .model-pick-mgr), .composer[data-improving="true"]) .pm-tool .ctool-text { display:none }
+/* With less room the words go first, those of the switches before the rest; the buttons stay. */
+/* A word is there whole or not at all: when the row is too narrow, it falls to a second line that is not seen. Wytrwały gives way
+   before Rój, and both before the name and the effort of the model. */
+.dc-talk .pm-tool.has-text { flex:0 1000 auto; flex-wrap:wrap; align-content:flex-start; gap:0 var(--space-1\.5); overflow:hidden }
+.dc-talk .pm-tool.has-text:has(+ .pm-tool) { flex-shrink:1000000 }
+.dc-talk .pm-tool.has-text > * { height:32px }
+.dc-talk .pm-tool.has-text > .ctool-text { line-height:32px }
+.dc-talk .ctools:has(.price-mark, .model-pick-prof, .model-pick-mgr) .pm-tool .ctool-text { display:none }
 /* The English names of the rights are longer. */
 .dc-talk .ctools:has([data-mode="ask"], [data-mode="read"]):lang(en) .pm-tool .ctool-text { display:none }
 @container thread (max-width:720px) {
-  .dc-talk .pm-tool .ctool-text, .dc-talk .ctools:has(.price-mark) .ctool-text { display:none }
+  .dc-talk :is(.pm-tool, .add-tool) .ctool-text, .dc-talk .ctools:has(.price-mark) .ctool-text { display:none }
+  .dc-talk .add-tool.has-text { width:32px; padding:0 }
 }
-@container thread (max-width:600px) {
+/* The head of the tile has the face already; here the name needs the room. */
+@container deskPane (max-width:390px) { .dc-talk .model-pick > :is(.desk-av, .eff) { display:none } }
+@container thread (max-width:690px) {
   .dc-talk .ctool-text { display:none }
   .dc-talk .ctool.has-text { width:32px; padding:0 }
 }
 @container thread (max-width:560px) {
   .dc-talk .model-pick:has(.price-mark, .model-pick-prof, .model-pick-mgr) .eff { display:none }
-  .dc-talk .clip-tool { display:none }
   .dc-talk .ctools { gap:var(--space-0\.5) }
   .dc-talk .ctool, .dc-talk .ctool.has-text, .dc-talk .send { width:28px; min-width:28px; height:28px }
+  .dc-talk .pm-tool.has-text > * { height:28px }
 }
 @container thread (max-width:380px) {
   .dc-talk .ctool, .dc-talk .ctool.has-text { width:26px; min-width:26px }
@@ -234,11 +262,13 @@
 }
 /* The list hides as the work tree in Sesje does, at the same width (sessions.css, deskSessions). */
 .dc-talk .threads[data-show="false"] { display:none }
+.dc-talk .list-open { position:relative }
+.dc-talk .list-open em { position:absolute; right:-4px; top:-4px; min-width:16px; padding:0 var(--space-1); border-radius:8px; font:600 11px/16px var(--font-sans); font-style:normal; font-variant-numeric:tabular-nums; text-align:center; color:var(--stage); background:var(--amber); pointer-events:none }
 .dc-talk .list-open[data-hidden="false"] { display:none }
 @container conversations (max-width:810px) {
   .dc-talk .threads { position:absolute; inset:0 auto 0 0; width:min(290px,90%); z-index:20; background:var(--rail); box-shadow:var(--shadow-window) }
   .dc-talk .threads[data-drawer="false"] { display:none }
-  .dc-talk .list-open[data-hidden] { display:grid }
+  .dc-talk .list-open[data-hidden] { display:inline-flex }
 }
 .dc-talk { position:relative }
 .dc-talk .nb-scrim { position:absolute; inset:0; background:var(--scrim); display:grid; grid-template-rows:minmax(0,1fr); place-items:center; z-index:60 }
@@ -263,7 +293,7 @@
 .dc-talk .nb-link { display:inline-flex; gap:8px; align-items:center; height:34px; padding:0 var(--space-3); border-radius:9999px; border:1px dashed var(--hairline-strong); color:var(--fg-muted) }
 .dc-talk .nb-avlabel { font-size:var(--text-caption); font-weight:600; color:var(--fg-muted); padding:6px 8px 2px }
 .dc-talk .nb-avlabel span { font-weight:400 }
-.dc-talk .nb-avgrid { display:grid; grid-template-columns:repeat(5,1fr); row-gap:4px; gap:6px; padding:4px }
+.dc-talk .nb-avgrid { display:grid; grid-template-columns:repeat(4,1fr); row-gap:4px; gap:6px; padding:4px }
 .dc-talk .nb-avgrid button { padding:4px; border-radius:12px; border:1px solid transparent; justify-content:center }
 .dc-talk .nb-avgrid button[aria-checked="true"] { border-color:var(--fg-muted); background:transparent }
 .dc-talk .nb-foot .btn-primary { height:40px; padding:0 16px; gap:10px }
@@ -281,22 +311,26 @@
 .dc-talk .ptab-strip { gap:4px }
 /* A card keeps room for its title and ×: more cards than fit scroll, as the sessions in Sesje do. */
 .dc-talk .ptabs { gap:4px; min-width:0; overflow-x:auto; scrollbar-width:none; align-items:center }
-.dc-talk .ptab { display:flex; align-items:center; height:32px; border-radius:8px; border:1px solid transparent; min-width:132px; max-width:220px; flex:0 0 auto }
-.dc-talk .ptab[data-on="true"] { background:var(--elevated-2); border-color:var(--hairline-strong) }
-.dc-talk .ptab-main { display:flex; flex:1; align-items:center; gap:8px; padding:0 6px 0 8px; height:100%; min-width:0; font-size:13px; color:var(--fg) }
-.dc-talk .ptab[data-on="false"] .ptab-main { color:var(--fg-muted) }
-.dc-talk .ptab-x { width:22px; height:22px; border-radius:8px; display:grid; place-items:center; color:var(--fg-subtle); margin-right:4px; flex:none }
-.dc-talk .ptab-x:hover { background:var(--elevated); color:var(--fg) }
+.dc-talk .ptab { position:relative; display:flex; align-items:center; height:34px; border-radius:12px; border:0; min-width:132px; flex:0 0 auto; color:var(--fg-muted) }
+.dc-talk .ptab:not([data-on="true"]):hover { background-color:color-mix(in oklab, var(--fg) 7%, transparent) }
+.dc-talk .ptab[data-status="waiting"]:not([data-on="true"]) { background-image:radial-gradient(110px 26px at 36px 0, color-mix(in oklab, var(--am) 24%, transparent), transparent); box-shadow:inset 0 1px 0 color-mix(in oklab, var(--am) 50%, transparent) }
+.dc-talk .ptab[data-on="true"] { color:var(--fg); background:radial-gradient(130px 30px at 30px 116%, color-mix(in oklab, var(--k) 40%, transparent), transparent), radial-gradient(110px 26px at 70% 124%, color-mix(in oklab, var(--kk) 36%, transparent), transparent), linear-gradient(180deg, color-mix(in oklab, var(--fg) 9%, var(--elevated)), var(--elevated)); box-shadow:inset 0 0 0 1px var(--hairline-strong), inset 0 1px 0 color-mix(in oklab, white 9%, transparent) }
+:is([data-theme="light"], [data-theme="mgla"], [data-theme="sakura"]) .dc-talk .ptab[data-on="true"] { background:radial-gradient(130px 30px at 30px 116%, color-mix(in oklab, var(--k) 30%, transparent), transparent), var(--elevated); box-shadow:inset 0 0 0 1px var(--hairline-strong) }
+.dc-talk .ptab-main { display:flex; flex:1; align-items:center; gap:var(--space-1\.5); padding:0 var(--space-1) 0 var(--space-2\.5); height:100%; min-width:0; border-radius:12px; font-size:13px; color:inherit }
+.dc-talk .ptab .clip { max-width:200px; font-weight:500 }
+.dc-talk .ptab[data-on="true"] .clip { font-weight:600 }
+.dc-talk .ptab-x { width:24px; height:24px; border-radius:8px; display:grid; place-items:center; color:var(--fg-muted); margin-right:4px; flex:none }
+.dc-talk .ptab-x:hover { background:color-mix(in oklab, var(--fg) 9%, transparent); color:var(--fg) }
+.dc-talk .ptab-tip { position:fixed; left:0; top:0; z-index:200; width:max-content; max-width:260px; padding:var(--space-1) var(--space-2); border-radius:8px; border:1px solid var(--hairline-strong); background:var(--elevated); color:var(--fg); box-shadow:var(--shadow-menu); font:12px/16px var(--font-sans); overflow-wrap:anywhere; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; pointer-events:none }
 .dc-talk .pane-bar .icon-btn { width:var(--bar-control); height:var(--bar-control); flex:none }
 /* Pressed all day, so it says what it is. */
 .dc-talk .pane-bar .changes-btn { width:auto; gap:var(--space-1\.5); padding:0 var(--space-2); font-size:12px }
 @container conversations (max-width:700px) { .dc-talk .changes-btn .cut { display:none } }
 .dc-talk .p2-models { background:var(--elevated); border:1px solid var(--hairline-strong); box-shadow:var(--shadow-menu) }
-.dc-talk .gear-pop { position:absolute; right:0; top:36px; width:270px; z-index:40; padding:6px }
-.dc-talk .gear-pop .gp-head { display:flex; justify-content:space-between; padding:8px 10px 4px; font-size:12px; color:var(--fg-muted) }
-.dc-talk .gear-pop button { display:flex; align-items:center; gap:10px; width:100%; padding:var(--space-1\.5) var(--space-2\.5); text-align:left; position:relative }
-.dc-talk .gear-pop button:not(:has(svg)) { padding-left:var(--space-8) }
-.dc-talk .gear-pop button[aria-checked="true"]::before { content:""; position:absolute; left:14px; top:50%; width:7px; height:7px; transform:translateY(-50%); border-radius:50%; background:var(--fg) }
+.dc-talk .view-btn { flex:none; height:var(--bar-control); padding:0 var(--space-2); white-space:nowrap }
+.dc-talk .gear-pop { position:absolute; right:0; top:36px; width:256px; z-index:40; padding:var(--space-1) }
+.dc-talk .gear-pop .gp-head { display:flex; justify-content:space-between; padding:var(--space-1) var(--space-2); font-size:11px; line-height:16px; font-weight:500; color:var(--fg-muted) }
+.dc-talk .gear-pop button { display:flex; align-items:center; gap:var(--space-2); width:100%; padding:var(--space-1) var(--space-2); text-align:left; position:relative }
 .dc-talk .gear-pop .kbd { margin-left:auto }
 .dc-talk .turns { zoom:var(--chat-zoom, 1) }
 .dc-talk .content { width:min(calc(100% - 48px), var(--chat-w, 780px)) }
@@ -312,8 +346,9 @@
 .dc-talk .se-small { font-size:11px; line-height:16px }
 .dc-talk .cut { min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 .dc-talk .chev { width:12px; height:12px; color:var(--fg-muted) }
-.dc-talk .chat-err { display:flex; gap:10px; align-items:flex-start; padding:var(--space-3); border-radius:12px; border:1px solid color-mix(in oklab,var(--rose) 40%,transparent); background:var(--elevated); color:var(--rose); font-size:13px; line-height:19px; overflow-wrap:anywhere }
-.dc-talk .chat-err-raw { display:block; margin-top:4px; color:var(--fg-muted); font-size:11px; line-height:16px }
+.dc-talk .chat-err { display:flex; gap:10px; align-items:flex-start; padding:var(--space-3); border:0; border-radius:12px; background:color-mix(in oklab,var(--rose) 9%,var(--elevated)); box-shadow:inset 0 0 0 1px color-mix(in oklab,var(--rose) 40%,transparent); color:var(--fg); font-size:13px; line-height:20px; overflow-wrap:anywhere }
+.dc-talk .chat-err > svg { flex:none; color:var(--rose); margin-top:2px }
+.dc-talk .chat-err-raw { display:block; margin-top:4px; font:11px/16px var(--font-mono,monospace); color:var(--fg-muted) }
 .dc-talk .meta-btn[disabled], .dc-talk .choice:disabled { opacity:.45; cursor:default }
 .dc-talk .composer-wrap { flex:none }
 .dc-talk .menu { z-index:30 }
@@ -362,16 +397,6 @@
 :is([data-theme="light"], [data-theme="mgla"], [data-theme="sakura"]) .dc-talk .chat-appearance :is(.muted, .stamp, .comp-meta, .work-line, .chat-origin, .msg-time, .composer textarea::placeholder) {
   color: var(--fg-muted);
 }
-.dc-talk .composer[data-live-state="speaking"] .live-call-btn[aria-pressed="true"] {
-  background: color-mix(in oklab, var(--emerald) 14%, transparent);
-  color: var(--emerald);
-  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--emerald) 40%, transparent);
-}
-.dc-talk .composer[data-live-state="muted"] .live-call-btn[aria-pressed="true"] {
-  background: color-mix(in oklab, var(--amber) 14%, transparent);
-  color: var(--amber);
-  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--amber) 40%, transparent);
-}
 .dc-talk .live-bars {
   display: inline-flex;
   align-items: center;
@@ -400,104 +425,9 @@
 .dc-talk .live-call-btn[aria-pressed="true"] .live-bars i:nth-child(4) { animation-delay: .36s; }
 .dc-talk .live-call-btn[aria-pressed="true"] .live-bars i:nth-child(5) { animation-delay: .48s; }
 
-.dc-talk .composer[data-live-state="listening"],
-.dc-talk .composer[data-live-state="thinking"],
-.dc-talk .composer[data-live-state="speaking"],
-.dc-talk .composer[data-live-state="muted"] {
-  transition: border-color .28s ease, box-shadow .35s ease;
-}
-/* A talk or a better prompt: one still line in the colour of the state. */
-.dc-talk .chat-appearance .composer:is([data-live-state="listening"], [data-live-state="thinking"], [data-improving="true"]):is(*, :focus-within) {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
-}
-.dc-talk .chat-appearance .composer[data-live-state="speaking"]:is(*, :focus-within) {
-  border-color: var(--emerald);
-  box-shadow: 0 0 0 3px color-mix(in oklab, var(--emerald) 12%, transparent);
-}
-.dc-talk .chat-appearance .composer[data-live-state="muted"]:is(*, :focus-within) {
-  border-color: color-mix(in oklab, var(--amber) 50%, transparent);
-  box-shadow: 0 0 0 3px color-mix(in oklab, var(--amber) 12%, transparent);
-}
-.dc-talk .live-inline-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: var(--space-1) var(--space-2\.5);
-  border-radius: 12px;
-  background: color-mix(in oklab, var(--elevated-2) 84%, transparent);
-  border: 1px solid var(--hairline-strong);
-  font-size: 12px;
-  transition: background-color .24s ease, border-color .24s ease;
-}
-.dc-talk .live-inline-bar[data-state="listening"] {
-  background: color-mix(in oklab, var(--elevated-2) 82%, color-mix(in oklab, var(--accent) 14%, transparent));
-  border-color: color-mix(in oklab, var(--accent) 32%, transparent);
-}
-.dc-talk .live-inline-bar[data-state="thinking"] {
-  background: color-mix(in oklab, var(--elevated-2) 82%, var(--accent-soft));
-  border-color: var(--accent-line);
-}
-.dc-talk .live-inline-bar[data-state="speaking"] {
-  background: color-mix(in oklab, var(--elevated-2) 82%, color-mix(in oklab, var(--emerald) 16%, transparent));
-  border-color: color-mix(in oklab, var(--emerald) 38%, transparent);
-}
-.dc-talk .live-inline-bar[data-state="muted"] {
-  background: color-mix(in oklab, var(--elevated-2) 86%, color-mix(in oklab, var(--amber) 12%, transparent));
-  border-color: color-mix(in oklab, var(--amber) 30%, transparent);
-}
-.dc-talk .live-inline-label {
-  font-weight: 500;
-  color: var(--fg);
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.dc-talk .live-inline-bar[data-state="listening"] .live-inline-label { color: var(--accent); }
-.dc-talk .live-inline-bar[data-state="thinking"] .live-inline-label { color: var(--accent); }
-.dc-talk .live-inline-bar[data-state="speaking"] .live-inline-label { color: var(--emerald); }
-.dc-talk .live-inline-bar[data-state="muted"] .live-inline-label { color: var(--amber); }
-.dc-talk .live-inline-err {
-  color: var(--rose);
-  font-size: var(--text-caption);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 240px;
-}
-.dc-talk .live-inline-btn {
-  height: 24px;
-  padding: 0 8px;
-  border-radius: 9999px;
-  border: 1px solid var(--hairline-strong);
-  background: var(--elevated);
-  color: var(--fg-muted);
-  font-size: var(--text-caption);
-  cursor: pointer;
-}
-.dc-talk .live-inline-btn:hover {
-  color: var(--fg);
-  background: var(--elevated-2);
-}
-.dc-talk .live-inline-btn.is-end:hover {
-  border-color: color-mix(in oklab, var(--rose) 55%, transparent);
-  color: var(--rose);
-}
-
 /* The prompt is being improved (mockup accepted 2026-12-26). */
 .dc-talk .composer textarea { transition:opacity .25s ease }
 .dc-talk .composer[data-improving="true"] textarea { opacity:.55 }
-.dc-talk .improving { display:flex; align-items:center; gap:6px; flex:0 1 auto; min-width:0; color:var(--accent); font-size:12px; font-weight:500 }
-.dc-talk .improving i { flex:none; width:7px; height:7px; margin-left:4px; border-radius:50%; background:currentColor }
-.dc-talk .improving:not(:empty) { flex:none; max-width:60% }
-/* For these few seconds a narrow field gives the words the place of the effort and the third button, a tile that of the model. */
-@container conversations (max-width:600px) {
-  .dc-talk .composer[data-improving="true"] .ctools :is(.pm-tool, .eff) { display:none }
-}
-@container conversations (max-width:430px) {
-  .dc-talk .composer[data-improving="true"] .model-pick { display:none }
-}
 
 @media (prefers-reduced-motion: reduce) {
   .dc-talk .live-bars i,
@@ -508,6 +438,8 @@
   }
   .dc-talk .dc-scroll-down,
   .dc-talk .composer textarea.is-shrinking,
+  .dc-talk .c-find,
+  .dc-talk .c-tools,
   .dc-talk .msg-copy > svg {
     transition: none !important;
   }

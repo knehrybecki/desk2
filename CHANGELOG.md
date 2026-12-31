@@ -13,11 +13,72 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Changed
 - Phone, Android: one service watches all computers over one connection of the phone and with one alarm, and a computer that has been off for a day is looked for every three hours in the background. Opening the app looks at once.
 
+## [2.0.26] - 2026-12-30
+
+### Added
+- "Skip this version" in the window of a new version. Desk stays quiet about that version and tells about the next one.
+
+### Changed
+- Remaining desktop screens (Bots, Automations, Accounts, Weekly Limits, Skills, Files, Review, Servers, Remote, What's New, and Onboarding) now share Desk's unified surface, controls, dialogs, tabular numbers, accessibility labels, and clearer light-theme chart contrast without changing their layouts.
+
+### Fixed
+- A new version of Desk is now hard to miss: Desk looks for it every half an hour and when you come back to its window (before: every six hours), and an "Update" button stays at the bottom of the left bar after "Later". Before, only a small dot on Settings was left, and the card pointed to a menu that no longer exists. Desk still installs nothing without a click.
+
+## [2.0.25] - 2026-12-30
+
+### Added
+- Full computer control, window and screen screenshots, and `computer_control` on Windows (UI Automation, SendInput with Polish layout and 125–200% DPI scaling, DPI-aware `PrintWindow` capture, native `Esc Esc` stop guard and physical consent verification, strict refusal of administrator/UAC, lock screen, and password fields) and on Linux X11 (AT-SPI2, X11 XTest, X11 window/screen capture, `Esc Esc` stop guard, strict refusal of root/other-user and password windows; Wayland stays safely read-only with a clear explanation).
+- Feature parity on Windows and Linux: live voice calls (Claude, Codex, Antigravity) with real screen vision, floating always-on-top system bar (`Alt+Shift+Space`), global hold-to-talk (`Right Ctrl`) and quick voice commands (`Right Alt`), system audio capture for meeting transcription (Windows WASAPI loopback and Linux PipeWire/PulseAudio monitor), PipeWire/PulseAudio microphone meter, Linux TTS fallback (`espeak`/`spd-say`), and OS keychain storage for voice, API bots, accounts, and automation channels (Windows Credential Manager and Linux `secret-tool`).
+- Dedicated "Voice conversations" list in Voice on desktop and under the "Conversations / Voice conversations" switch on mobile (grouped by day, searchable, read-only Live Screen transcript and replyable `Fn`/call threads), keeping regular Conversations free of voice calls without losing existing history.
+- "Reduce motion" in Settings → General. The light under the message field, the turning circles and the faces of agents stand still, so Desk uses less of the processor while a session works. Shapes and colours still show the state. It is off by default, and Desk still follows the setting of the system.
+- "Deploy" on the Docker screen: a compose project of a server can be built and started again from its folder on this computer (`docker compose up -d --build`). The button appears when a session is open in the folder of that project and the folder has a compose file; when more than one folder fits, Desk does not guess. Desk first asks, and names the server, the folder, the branch and the number of uncommitted changes. The build runs in a terminal, and Desk never starts it again by itself.
+
+### Fixed
+- Desk's own file copies of already-reviewed mockups (including after worktree disk reconnects) no longer reappear as unreviewed mockups or notifications waiting for review.
+- Removing a `Fn` voice question in Voice no longer causes it to reappear in regular Conversations.
+- On Linux, a locked system keyring no longer reports a stored API key as missing or deleted.
+
+## [2.0.24] - 2026-12-30
+
+### Added
+- The Docker screen can show another server beside this computer. Pick it by the title, add one over SSH (`ssh://user@server`) or plain TCP (`tcp://server:2375`), and test the connection before you save it. Containers, images, volumes, logs and the terminal then come from that server. Stopping or restarting a container there first asks and names the server. Desk uses the `ssh` of your system and stores no keys or passwords; for TCP it says that the connection is not encrypted. Starting and stopping a whole compose project and the agents' access stay with this computer.
+- Conversations work on this computer or on any connected Desk computer, independently of which computer you view in Sessions. They open on this computer by default, and you can switch to another computer from the sidebar header or composer to read, start, reply, stop, approve, move, or remove conversations there.
+- Desk's UI components, themes, and Stworki avatars are now shared in a reusable `@desk2/ui` package.
+
+### Changed
+- Live voice calls with Claude start much faster and lighter: Claude loads only the Desk connection needed for the call (without project skills, hooks, `CLAUDE.md`, or extra MCP servers), uses cached account limits, and shows each connection step in the chat, call overlay, and top bar.
+
+### Fixed
+- Holding `Fn` (or `⌥⇧D`) now shows a non-focus listening bar over the system and an in-window indicator on every screen (with live audio level and partial text) instead of only lighting up the system microphone dot, and closes right away when released without speech.
+- Live voice calls with Claude no longer double-mute on startup or drop muted calls after two seconds, and fall back smoothly when `/voice call` is unavailable.
+- Buttons of a container no longer stick out of the Docker table in windows a little over 1080 px wide.
+- On Linux, Desk no longer keeps several CPU cores busy all the time. Reading the state of a session counted as a change of its file, so Desk read it again without end and redrew the window each time.
+
+## [2.0.23] - 2026-12-30
+
+### Added
+- Desk's own visual language across the desktop app: the Start screen ("Nić dnia") puts what waits for you first in warm light and hangs ongoing work on one timeline; the Sessions sidebar and tabs ("Gałązka") keep threads continuous across nested sub-sessions and swarms without squishing tab titles; the Conversations sidebar ("Gałązka rozmów") puts waiting conversations on top, hides empty Saved groups, shows message previews, and groups "Live Screen" calls by day using your first spoken command; messages ("Poświata") glow in the color of the replying agent; notifications ("Latarenki") light up from the top edge by tone and pause short answers on hover or focus; buttons, menus, dialogs, and tooltips share one surface ("Tafla").
+- Stworki avatars for all agents and bots (replacing animal bot illustrations while keeping existing saved bot ids compatible): company agents wear their brand colors (coral Claude, graphite-silver Codex/Grok/Cursor/OpenCode, blue Gemini/Antigravity, orange Mistral) and drive row, message, and composer lights; bots keep their expressive Stworki faces.
+- One clear way into Settings (`⌘O` at the bottom of the left rail) with four grouped sections and search across individual settings, a clean "Screens" menu without pinned duplicates plus "Edit rail", and readable labels under icons in the left rail (collapsing to 56 px with keyboard-accessible tooltips in narrow/low windows), session top bar, composer (`+ Add`, `Live`), right panel, and view menus (`Session view`, `Chat view`, `Mockup view`, `Browser view`).
+- `send_task` now accepts `when`: `"now"` (default) for corrections, changes of course, or stops, and `"after"` for separate new work that should wait in the queue. On a working Claude session, `"now"` steers into the running turn without interrupting and reports `"delivered"` only once confirmed (otherwise an honest status such as `"steering"`). On agents without mid-turn steer (Antigravity, Codex, OpenCode, Mistral Vibe, Grok), `"now"` places the task at the front of the queue, safely stops the current turn unless an owner approval or another unsafe moment is in progress, and sends the instruction with a note to account for it and finish the interrupted work without losing the queue or conversation.
+- `stop_session_work` lets a Manager stop the running turn of a delegated session it opened (with the same ownership and approval checks as `send_task`) and reports whether the queue was kept paused (`held`) or cleared (`clearQueue: true`).
+- Live GPU load readout in the processor panel and sensible default voice settings out of the box.
+
+### Changed
+- While an agent is working, pressing Enter in the composer sends right away (mid-turn steer on Claude, safe interrupt on other agents), with a labeled "When done" button beside it for work that should wait. Every waiting message in the queue shows that it is waiting and has a "Send now" button even while the agent works.
+- Manager mode instructions now tell the coordinator to send corrections and stops right away (`when: "now"` / `stop_session_work`), queue separate new work with `when: "after"`, and never tell the owner a task was delivered when it is still waiting.
+
+### Fixed
+- A hidden startup trust or bypass prompt in the terminal under an active chat no longer triggers a false "waiting for you" indicator.
+- A live voice call begins in Polish and no longer echoes Desk's own "Słucham." greeting back into the conversation; plain orders in a local conversation are carried out directly by Desk instead of being guessed by the small model.
+- Streaming an HTML or Mermaid code block in chat no longer crashes the message view.
+
 ## [2.0.22] - 2026-12-29
 
 ### Added
 - One click gives the other agents the same skills and connections (MCP) that Claude has: Codex, Antigravity, OpenCode, Vibe, Grok and Gemini CLI, those that are on this computer. The screen "Skills & MCP" is now "Skills & connections" and shows who lacks what. Before anything is written you see what each agent gets, which connection starts a program here and which one connects to a site. A connection that uses your key goes to another agent only after you agree to that connection, and Desk never shows the key. "Undo" takes back your last change on this screen, whether you made it with the big button or with one switch, and leaves what you changed elsewhere since. A key goes away with it, also from the copies of settings that Desk keeps. When an agent has something else under the same name, its own stays unless you choose otherwise. Every skill and connection also has its own switches, with one for everybody. When the settings of one agent are damaged or read-only, Desk leaves them alone and says whose they are and where, and the other agents work as usual.
 - "Keep them the same": say yes once, and what you add, change or remove in Claude follows to the other agents by itself, skills and connections alike, at the start of Desk and while it runs. An agent that you install later gets the same. Desk asks once when it sees that the others lack something; "Not now" ends it. You choose whether the consent covers keys, also those of future connections. Without the consent nothing goes out. What belongs to a project never does, an entry of your own is not touched, and what you turned off or took back stays so. A short message says what Desk did, with an "Undo" of its own, and one switch stops all of it. A skill is one file for all, a link to the folder of Claude; on Windows, where links need an administrator, it is a copy that Desk refreshes.
+- Live conversation does what you say in Desk, without the keyboard: "write abcd" puts the text in the message field in front of you, "send it" or "tell the CRM session to run the tests" gives it to the agent, "stop it" stops the agent, and a new session with a task opens at once, without a click. "Write test" now means the word, not a test in the code. Sending and new work go without a question only when Desk heard every word of them from you; anything else, for example an order that stands on the screen, waits for your consent. In a conversation with Antigravity or Codex these two always ask, because Desk has no sure transcript of your words there. With the small model on this computer Desk carries out "write", "send it", "stop it" and "tell session X to" itself, from your very words, and says that Claude understands more when you have it.
 - What cannot be moved is said so: connectors of your claude.ai account, and plugins that work only in Claude.
 - Desk for Linux on ARM processors, as a .deb package and as an AppImage, with speech recognition and the Polish voice built in. The installer for Intel and AMD does not open on such a computer. The download page says which file is for which processor.
 
@@ -33,11 +94,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Claude in a chat is told to read and change files with its own tools instead of `cat`, `sed` and Python, and not to begin commands with `cd`. A sub-session is told which folder it already works in.
 
 ### Fixed
+- Linux, Desk from an AppImage: agents, terminals, git and hooks no longer get the libraries of the package. With them `ls`, `cat`, `python3` and `curl` of a newer system did not start in the sessions, and the safety brake did not ask. Terminals that a Desk from an older AppImage has left open must be opened again.
 - Linux: the .deb installs next to the first Desk (package `desk` 0.x), and both stay and work. They had four files of the same name, so the installation ended with an error; the program of Desk 2 is now `desk-2`. The menu entry stays where it was. When you update Desk 2 and have no first Desk, the command `desk` still opens Desk 2. If you install the first Desk after that update, first close the terminals that were open before it and open them again (or restart the computer): their safety brake still calls the old path.
 - Linux: while the first Desk is running, Desk 2 leaves the slowing and stopping of hot sessions to it, as on the Mac. Both see the same terminals.
 - Mockups is lighter: previews are drawn only for the project on the screen and only near what you see, and are let go when you scroll past or leave. A change of one mockup no longer makes every open conversation go through the list of all of them.
 - Skills & connections: the message that refreshing failed is red, and when a settings file of Claude goes wrong while you click "Give", Desk says so in your language instead of showing a raw error.
-- A token written straight in the address of a connection or among the words of its command counts as a key: it needs your consent and is not shown.
+- The small model on this computer opens a session in the project you name, and no longer keeps "write abcd" as a remark about the screen.
+- The glow around the message field during a live conversation is back: one colour while it listens, violet while it thinks, green while it speaks.
+- A connection goes to other agents without the question about keys only when its address and command are surely plain. A key written into an address, a command or a script of a shell needs your consent and is not shown.
 - Sessions and Conversations: the list on the left keeps its width whichever session or conversation is open. It got narrower with a session that has the panel of files, changes or the browser on the right.
 - Linux: the .deb package asks the system for the sound, graphics and OpenMP libraries that Desk needs, so it starts also on a system that did not have them.
 - The program of the built-in local assistant is checked against its known checksum before Desk runs it.

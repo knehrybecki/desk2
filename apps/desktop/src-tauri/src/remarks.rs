@@ -659,15 +659,25 @@ pub fn remarks_live(app: AppHandle, chat: Option<String>, screen: bool) -> Resul
 #[tauri::command(async)]
 pub fn remarks_heard(app: AppHandle, text: String) -> Result<bool, String> {
     unlocked(&app)?;
-    let Some((chat, command)) = app.state::<Remarks>().due(&text, None) else { return Ok(false) };
+    let remarks = app.state::<Remarks>();
+    // "Send it" with no remark waiting is about the message field (`voice/orders.rs`).
+    let chat = remarks.hold().live.as_ref().map(|live| live.chat.clone());
+    if command(&text) == Some(Command::Send) && chat.is_some_and(|chat| remarks.list(&chat, None).is_empty()) {
+        return Ok(false);
+    }
+    let Some((chat, command)) = remarks.due(&text, None) else { return Ok(false) };
     carry_out(&app, &chat, command);
     Ok(true)
 }
 
+/// The chat that the live conversation was started from.
+pub fn chat_of_live(app: &AppHandle) -> Option<String> {
+    app.try_state::<Remarks>().and_then(|remarks| remarks.hold().live.as_ref().map(|live| live.chat.clone()))
+}
+
 /// The words of the local conversation are known exactly, so its small model only says that they are a remark.
 pub fn note_local(app: &AppHandle, said: &str) -> bool {
-    let chat = app.try_state::<Remarks>().and_then(|remarks| remarks.hold().live.as_ref().map(|live| live.chat.clone()));
-    chat.is_some_and(|chat| note(app, &chat, said).map_err(|e| eprintln!("remarks: {e}")).is_ok())
+    chat_of_live(app).is_some_and(|chat| note(app, &chat, said).map_err(|e| eprintln!("remarks: {e}")).is_ok())
 }
 
 #[cfg(test)]

@@ -74,18 +74,36 @@ if (typeof window !== "undefined") {
 }
 
 type EditDraft = (edit: (old: string) => string) => void;
-const composers = new Map<string, EditDraft>();
+const composers = new Map<string, { put: EditDraft; submit?: () => void }>();
+let touched = "";
 
 /** The composer on the screen takes text itself: it holds the draft, and would write over one changed behind it. */
-export function registerComposer(id: string, put: EditDraft): () => void {
-  composers.set(id, put);
-  return () => { if (composers.get(id) === put) composers.delete(id); };
+export function registerComposer(id: string, put: EditDraft, submit?: () => void): () => void {
+  const composer = { put, submit };
+  composers.set(id, composer);
+  return () => { if (composers.get(id) === composer) composers.delete(id); };
+}
+
+/** The person writes here, or started a live conversation from here. */
+export const touchComposer = (id: string) => { touched = id; };
+
+/** The composer that "write here" means: the last one used, else `usual`, else the last one drawn. */
+export const currentComposer = (usual?: string | null): string | null =>
+  composers.has(touched) ? touched : usual ?? [...composers.keys()].at(-1) ?? null;
+
+/** Sends what the composer holds, like its button. False: it is not on the screen, or it is empty. */
+export function submitComposer(id: string): boolean {
+  const submit = composers.get(id)?.submit;
+  const { text, attachments } = readDraft(id);
+  if (!submit || (!text.trim() && !attachments.length)) return false;
+  submit();
+  return true;
 }
 
 /** Adds text at the end of a message being written, whether its composer is open or not. False: it did not get there. */
 export function addToDraft(id: string, text: string, gap = "\n\n"): boolean {
   const join = (old: string) => [old.trimEnd(), text].filter(Boolean).join(gap);
-  const put = composers.get(id);
+  const put = composers.get(id)?.put;
   if (put) {
     put(join);
     return true;

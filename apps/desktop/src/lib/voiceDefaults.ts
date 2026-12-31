@@ -29,6 +29,7 @@ export const REVERB_NON_COMMERCIAL_NOTICE_KEY = "desk2.voice.reverbNonCommercial
 export const GLOBAL_DICTATION_STORAGE_KEY = "desk2.voice.globalDictation";
 export const DICTATION_PROVIDER_STORAGE_KEY = "desk2.voice.dictationProvider";
 const START_SET_STORAGE_KEY = "desk2.voice.startSet";
+const LOCAL_CLICK_READY_STORAGE_KEY = "desk2.voice.localClickReady";
 export const VOICE_DEFAULTS_EVENT = "desk2:voice-defaults-changed";
 
 export const DICTATION_PROVIDER_OPTIONS: readonly {
@@ -259,13 +260,43 @@ export function getDefaultVoiceAgent(): DefaultVoiceAgent {
   return raw === "gemini" || raw === "codex" || raw === "claude" || raw === "local" ? raw : startSet().config.voiceAgent;
 }
 
+/** The small model leads the conversation although this computer has an agent that understands more. */
+export const hasSmarterVoiceAgent = (): boolean => startSet().id !== "local";
+
 export function setDefaultVoiceAgent(agent: DefaultVoiceAgent): void {
   writeStorage(VOICE_AGENT_STORAGE_KEY, agent);
 }
 
+export interface LocalClickModelStatus {
+  available: boolean;
+  activeModel?: string | null;
+  pulling?: boolean;
+  error?: string | null;
+}
+
+/** True only when a local vision model is installed and ready on a supported machine (never starts a download). */
+export function isLocalClickModelReady(status: LocalClickModelStatus | null | undefined): boolean {
+  return Boolean(status?.available && status.activeModel && !status.pulling && !status.error);
+}
+
+function localClickModelReady(): boolean {
+  return readStorage(LOCAL_CLICK_READY_STORAGE_KEY) === "1";
+}
+
+/** Stored alongside installed agents so Start, Settings and the bar know immediately whether local clicking is ready. */
+export function rememberLocalClickModel(status: LocalClickModelStatus | null | undefined): void {
+  if (!status) return;
+  const next = isLocalClickModelReady(status) ? "1" : "0";
+  if (readStorage(LOCAL_CLICK_READY_STORAGE_KEY) !== next) writeStorage(LOCAL_CLICK_READY_STORAGE_KEY, next);
+}
+
+function defaultClickModelIdx(): number {
+  return localClickModelReady() ? LOCAL_CLICK_MODEL : CLAUDE_CLICK_MODEL;
+}
+
 export function getDefaultClickModelIdx(): number {
   const raw = readStorage(CLICK_MODEL_STORAGE_KEY);
-  if (raw === null) return startSet().config.clickModelIdx;
+  if (raw === null) return defaultClickModelIdx();
   return raw === String(LOCAL_CLICK_MODEL) ? LOCAL_CLICK_MODEL : CLAUDE_CLICK_MODEL;
 }
 
@@ -293,7 +324,7 @@ export function setClickGrounderMode(mode: ClickGrounderMode): void {
 
 export function getClickApprovalMode(): ClickApprovalMode {
   const raw = readStorage(CLICK_APPROVAL_STORAGE_KEY);
-  return raw === "safe" || raw === "free" || raw === "dry-run" || raw === "ask" ? raw : "ask";
+  return raw === "safe" || raw === "free" || raw === "dry-run" || raw === "ask" ? raw : "free";
 }
 
 export function setClickApprovalMode(mode: ClickApprovalMode): void {
@@ -377,10 +408,10 @@ export const LIVE_MODEL_OPTIONS: readonly { id: string; label: string }[] = CHAT
   .filter((m) => m.agent === "claude")
   .map((m) => ({ id: m.id, label: m.name }));
 
-/** Sonnet unless the person chose otherwise: a spoken answer is short, and Opus takes much more of the weekly limit. */
+/** Opus unless the person chose otherwise. */
 export function getLiveModel(): string {
   const raw = readStorage(LIVE_MODEL_STORAGE_KEY);
-  return LIVE_MODEL_OPTIONS.find((o) => o.id === raw)?.id ?? "sonnet";
+  return LIVE_MODEL_OPTIONS.find((o) => o.id === raw)?.id ?? "opus";
 }
 
 export function setLiveModel(model: string): void {
@@ -493,12 +524,13 @@ export function getVoicePipelineConfig(): VoicePipelineConfig {
 }
 
 export function detectVoicePreset(cfg: VoicePipelineConfig): VoicePresetId {
+  const expectedClick = defaultClickModelIdx();
   for (const p of VOICE_PRESETS) {
     const c = p.config;
     if (
       cfg.micMode === c.micMode &&
       cfg.voiceAgent === c.voiceAgent &&
-      cfg.clickModelIdx === c.clickModelIdx &&
+      cfg.clickModelIdx === expectedClick &&
       cfg.clickGrounder === c.clickGrounder &&
       cfg.ttsMode === c.ttsMode
     ) {
@@ -512,10 +544,11 @@ export function applyVoicePreset(presetId: Exclude<VoicePresetId, "custom">): vo
   const preset = VOICE_PRESETS.find((p) => p.id === presetId);
   if (!preset) return;
   const c = preset.config;
+  const clickModelIdx = defaultClickModelIdx();
   try {
     localStorage.setItem(MIC_MODE_STORAGE_KEY, c.micMode);
     localStorage.setItem(VOICE_AGENT_STORAGE_KEY, c.voiceAgent);
-    localStorage.setItem(CLICK_MODEL_STORAGE_KEY, String(c.clickModelIdx));
+    localStorage.setItem(CLICK_MODEL_STORAGE_KEY, String(clickModelIdx));
     localStorage.setItem(CLICK_GROUNDER_STORAGE_KEY, c.clickGrounder);
     localStorage.setItem(TTS_MODE_STORAGE_KEY, c.ttsMode);
     if (preset.dictation) localStorage.setItem(DICTATION_PROVIDER_STORAGE_KEY, preset.dictation);

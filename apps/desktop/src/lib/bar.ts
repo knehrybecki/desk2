@@ -137,6 +137,16 @@ export type BarOrder =
   /** Desk's Options: the switch for control of the computer, or the keys that open the bar. */
   | { type: "settings"; tab: "browser" | "shortcuts" };
 
+/** Held Fn or global dictation state shown in the bar without taking keyboard focus. */
+export interface BarHoldState {
+  phase: "listening" | "recognizing";
+  kind: "dictate" | "question";
+  toggle: boolean;
+  /** Shortcut label when `toggle` is true (e.g. "⌥⇧D" or "Alt+Shift+D"). */
+  toggleKey?: string;
+  heard: string;
+}
+
 export interface BarState {
   live: LiveState;
   /** The application in front. */
@@ -165,6 +175,8 @@ export interface BarState {
   handed?: boolean;
   /** What Desk itself has answered ("Done for today"). It needs no control of the computer. */
   told?: string;
+  /** Held Fn or global dictation session (state/live.tsx). Needs no control of the computer. */
+  hold?: BarHoldState | null;
 }
 
 type Tr = (text: string, vars?: Record<string, string | number>) => string;
@@ -300,6 +312,31 @@ function quickView(q: QuickState, tr: Tr): [BarMode, Partial<BarView>] {
   }
 }
 
+/** Held Fn or global dictation on the bar: non-focus, works even when computer control is off. */
+function holdView(h: BarHoldState, tr: Tr): [BarMode, Partial<BarView>] {
+  const corner = h.kind === "question" ? tr("Zapytaj Desk") : tr("Dyktowanie");
+  if (h.phase === "recognizing") {
+    const busy = h.kind === "question" ? tr("Wysyłam pytanie") : tr("Rozpoznaję mowę");
+    return ["quick", {
+      listening: true,
+      corner,
+      text: h.heard || busy,
+      detail: h.heard ? busy : "",
+    }];
+  }
+  const detail = h.toggle
+    ? tr("Naciśnij {x}, żeby zakończyć", { x: h.toggleKey || "⌥⇧D" })
+    : h.kind === "question"
+      ? tr("Puść Fn, żeby wysłać")
+      : tr("Puść Fn, żeby wpisać");
+  return ["quick", {
+    listening: true,
+    corner,
+    text: h.heard || (h.kind === "question" ? tr("Słucham i widzę ekran") : tr("Słucham")),
+    detail,
+  }];
+}
+
 export function barView(s: BarState, tr: Tr): BarView {
   const { live } = s;
   const { ask, free, takeover, draw } = live.options;
@@ -310,6 +347,7 @@ export function barView(s: BarState, tr: Tr): BarView {
     queued: waitingLine(live.waiting ?? [], tr),
     ...more,
   });
+  if (s.hold) return show(...holdView(s.hold, tr));
   if (s.told && !live.consent) return show(s.told.length <= ONE_LINE ? "done" : "answer", { corner: "Desk", text: s.told, ok: true, app: s.app });
   if (s.off) {
     return show("off", { text: tr("Sterowanie komputerem jest wyłączone"), detail: tr("Desk nie patrzy teraz na ekran i niczego nie klika.") });
@@ -347,9 +385,9 @@ export function barView(s: BarState, tr: Tr): BarView {
     return show("working", { ...(live.source && { corner: live.source }), text: s.handed ? tr("Przekazuję Claude") : activity(live, tr) });
   }
   if (s.talk) {
-    const { mode, you, claude } = s.talk;
+    const { mode, you, claude, stage } = s.talk;
     const app = s.app;
-    if (mode === "thinking") return show("working", { app, text: you || claude ? tr("Claude pracuje") : tr("Łączę z Claude") });
+    if (mode === "thinking") return show("working", { app, text: stage || (you || claude ? tr("Claude pracuje") : tr("Łączę z Claude")) });
     if (claude) return show("answer", { app, text: claude });
     return show("listening", { app, text: you });
   }

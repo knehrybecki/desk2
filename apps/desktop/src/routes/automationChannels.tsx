@@ -3,7 +3,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { AutomationChannels, AutomationChannelsStatus } from "@desk2/protocol";
 import { api, isTauriRuntime } from "@/lib/api";
 import { useTr } from "@/dc/useTr";
-import { Button } from "@/components/ui/button";
+import { Button, Check } from "@desk2/ui";
+import { ChevronDown } from "lucide-react";
 
 export const EMPTY_CHANNELS: AutomationChannels = { smtp: null, grokModel: "" };
 const SMTP = { host: "", port: 465, username: "", from: "", tls: "implicit" as const };
@@ -51,7 +52,7 @@ export function AutomationChannelsForm({ initial, save, sendTest, tr }: {
     <p className="caption muted">{tr("Hasło SMTP i klucz xAI trafiają wyłącznie do systemowego pęku kluczy. Zapis nie wysyła wiadomości.")}</p>
     <fieldset disabled={busy} className="stack">
       <legend>{tr("E-mail")}</legend>
-      <label className="check"><input type="checkbox" checked={!!settings.smtp} onChange={(e) => setSettings((s) => ({ ...s, smtp: e.target.checked ? { ...SMTP } : null }))} />{tr("Włącz kanał e-mail")}</label>
+      <Check checked={!!settings.smtp} onChange={(e) => setSettings((s) => ({ ...s, smtp: e.target.checked ? { ...SMTP } : null }))}>{tr("Włącz kanał e-mail")}</Check>
       {settings.smtp && <>
         <div className="pair">
           <label className="lbl">{tr("Serwer SMTP")}<input className="field" value={settings.smtp.host} maxLength={253} onChange={(e) => patch({ host: e.target.value })} /></label>
@@ -88,7 +89,7 @@ export function AutomationChannelsPanel() {
   const qc = useQueryClient();
   const { data, isError } = useQuery({ queryKey: ["automation-channels"], queryFn: api.automationsChannels });
   return <details className="surface card automation-channels-box">
-    <summary>{tr("Kanały automatyzacji")}</summary>
+    <summary>{tr("Kanały automatyzacji")}<ChevronDown size={14} className="arrow" aria-hidden="true" /></summary>
     {isError ? <p role="alert">{tr("Nie można odczytać ustawień kanałów automatyzacji.")}</p> : !native
       ? <p className="caption muted">{tr("Kanały można skonfigurować w aplikacji Desk. Podgląd przeglądarkowy niczego nie wysyła.")}</p>
       : data && <AutomationChannelsForm initial={data} tr={tr} sendTest={api.automationsTestEmail} save={async (input) => {

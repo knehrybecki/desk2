@@ -37,6 +37,7 @@ const api = vi.hoisted(() => {
     onVoiceState: listen("state"),
     onVoicePartial: listen("partial"),
     onVoiceFinal: listen("final"),
+    onVoiceLevel: listen("level"),
     onVoiceError: listen("error"),
     onVoiceSpeaking: listen("speaking"),
     onVoiceBargeIn: listen("barge-in"),
@@ -65,6 +66,7 @@ const api = vi.hoisted(() => {
     screenQuickLook: vi.fn(async (): Promise<unknown> => null),
     screenRisk: vi.fn(async (): Promise<unknown> => null),
     screenClick: vi.fn(async (..._args: unknown[]) => {}),
+    screenDictateInsert: vi.fn(async (_text: string) => true),
     freefallOrders: vi.fn(async () => world.orders.splice(0)),
     freefallShow: async (view: string) => void world.views.push(JSON.parse(view)),
     freefallDraw: vi.fn(async (_marks: unknown) => {}),
@@ -124,7 +126,9 @@ vi.mock("./evening", () => ({ useEvening: () => evening }));
 vi.mock("./deskContext", () => ({ useDesk: () => ({ layout: world.layout, updateLayout: async () => {} }) }));
 
 import { CHAT_MODELS } from "@/lib/chatCatalog";
-import { CLICK_MODEL_STORAGE_KEY, setDefaultVoiceAgent, setMicTriggerMode, setTtsOutputMode } from "@/lib/voiceDefaults";
+import { FN_GRACE_MS } from "@/lib/fnQuestion";
+import { CLICK_MODEL_STORAGE_KEY, setClickApprovalMode, setDefaultVoiceAgent, setGlobalDictationEnabled, setMicTriggerMode, setTtsOutputMode } from "@/lib/voiceDefaults";
+import { FnHoldIndicator } from "@/components/FnHoldIndicator";
 import { SystemBar, useBarButton } from "./bar";
 import { LiveProvider, useScreenLive, type ScreenLiveValue } from "./live";
 import { setPrefs } from "./prefs";
@@ -139,7 +143,7 @@ const Glos = () => {
 };
 const wait = (ms = 0) => act(async () => void (await new Promise((r) => setTimeout(r, ms))));
 const render = (bar = true) => act(async () => root.render(
-  <QueryClientProvider client={new QueryClient()}><LiveProvider>{bar && <SystemBar />}<Glos /></LiveProvider></QueryClientProvider>,
+  <QueryClientProvider client={new QueryClient()}><LiveProvider>{bar && <SystemBar />}{bar && <FnHoldIndicator />}<Glos /></LiveProvider></QueryClientProvider>,
 ));
 const emit = async (name: string, payload?: unknown) => {
   await act(async () => world.listeners[name]?.forEach((l) => l(payload)));
@@ -159,6 +163,7 @@ const hear = async (text: string, captureId: number, durationMs = 10) => {
 
 beforeEach(async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  Object.defineProperty(navigator, "platform", { value: "MacIntel", configurable: true });
   vi.clearAllMocks();
   localStorage.clear();
   // The one move to TinyASR is behind this window: a cloud choice in the settings is the person's own.
@@ -173,6 +178,7 @@ beforeEach(async () => {
   api.screenQuickRun.mockReset().mockResolvedValue({ state: "done", text: "" });
   setPrefs({ lang: "pl" });
   setMicTriggerMode("ptt");
+  setClickApprovalMode("ask");
   // Claude does not dictate, it talks: see the test of its own.
   setDefaultVoiceAgent("codex");
   page = document.createElement("div");
@@ -187,7 +193,7 @@ describe("the bar over the system", () => {
     setDefaultVoiceAgent("claude");
     await render();
     await order({ type: "opened", voice: true });
-    expect(api.voiceLiveStart).toHaveBeenCalledWith("claude", "/tmp/chat");
+    expect(api.voiceLiveStart).toHaveBeenCalledWith("claude");
     expect(api.voiceStart).not.toHaveBeenCalled();
     await emit("live", { kind: "status", mode: "speaking", text: "Claude: Cześć." });
     expect(view()).toMatchObject({ mode: "answer", text: "Cześć." });
@@ -466,7 +472,7 @@ describe("the bar over the system", () => {
     expect(view()).toMatchObject({ mode: "idle", app: "" });
   });
 
-  it("has a button in Desk's window, on a Mac only", async () => {
+  it("has a button in Desk's window on macOS, Windows, and Linux", async () => {
     let bar: ReturnType<typeof useBarButton>;
     const Button = () => {
       bar = useBarButton();
@@ -477,7 +483,9 @@ describe("the bar over the system", () => {
       await act(async () => root.render(<Button key={platform} />));
     };
     await on("Win32");
-    expect(bar).toBeUndefined();
+    expect(bar!.keys).toBe("Alt+Shift+Spacja");
+    await on("Linux x86_64");
+    expect(bar!.keys).toBe("Alt+Shift+Spacja");
     await on("MacIntel");
     expect(bar!.keys).toBe("⌥⇧Spacja");
     api.freefallOpen.mockRejectedValueOnce("Pasek nie odpowiada");
@@ -527,5 +535,82 @@ describe("the bar over the system", () => {
     await render();
     await wait(20);
     expect(api.freefallOrders).not.toHaveBeenCalled();
+  });
+
+  describe("holding Fn shows both the system bar and the in-window indicator without stealing focus", () => {
+    it("shows live listening, partial words, voice level and recognizing on Fn hold, then hides cleanly on final", async () => {
+      // Works even when computer control is switched off in Options.
+      world.layout = { computerUse: false };
+      setGlobalDictationEnabled(true);
+      document.body.appendChild(page);
+      const input = document.body.appendChild(document.createElement("input"));
+      input.focus();
+      try {
+        await render();
+        expect(page.querySelector("[data-fn-hold]")).toBeNull();
+
+        await emit("state", { listening: true, held: true, owner: "hold", captureId: 11, holdId: 1 });
+        expect(api.freefallAppear).toHaveBeenCalledOnce();
+        expect(view()).toMatchObject({ mode: "quick", listening: true, corner: "Dyktowanie", text: "Słucham", detail: "Puść Fn, żeby wpisać" });
+        const pill = () => page.querySelector<HTMLElement>("[data-fn-hold]");
+        expect(pill()?.dataset.phase).toBe("listening");
+        expect(pill()?.textContent).toContain("Słucham");
+        expect(document.activeElement).toBe(input);
+
+        await emit("level", { level: 0.65, rms: 0.05, muted: false });
+        expect(pill()?.style.getPropertyValue("--fn-level")).toBe("0.650");
+
+        await emit("partial", { text: "sprawdź ten błąd", owner: "hold", captureId: 11, holdId: 1 });
+        expect(view()).toMatchObject({ mode: "quick", text: "sprawdź ten błąd" });
+        expect(pill()?.textContent).toContain("sprawdź ten błąd");
+
+        await emit("state", { listening: false, held: true, owner: "hold", captureId: 11, holdId: 1 });
+        expect(view()).toMatchObject({ mode: "quick", text: "sprawdź ten błąd", detail: "Rozpoznaję mowę" });
+        expect(pill()?.dataset.phase).toBe("recognizing");
+        expect(api.freefallClose).not.toHaveBeenCalled();
+
+        await emit("final", { text: "sprawdź ten błąd", durationMs: 600, owner: "hold", captureId: 11, holdId: 1 });
+        expect(api.screenDictateInsert).toHaveBeenCalledWith("sprawdź ten błąd");
+        expect(api.freefallClose).toHaveBeenCalledOnce();
+        expect(pill()).toBeNull();
+        expect(document.activeElement).toBe(input);
+      } finally {
+        input.remove();
+        page.remove();
+      }
+    });
+
+    it("closes immediately when Fn is released without speaking", async () => {
+      setGlobalDictationEnabled(true);
+      await render();
+      await emit("state", { listening: true, held: true, owner: "hold", captureId: 12, holdId: 2 });
+      expect(api.freefallAppear).toHaveBeenCalledOnce();
+      await emit("state", { listening: false, held: true, owner: "hold", captureId: 12, holdId: 2 });
+      await emit("final", { text: "", durationMs: 0, owner: "hold", captureId: 12, holdId: 2 });
+      expect(api.screenDictateInsert).not.toHaveBeenCalled();
+      expect(api.freefallClose).toHaveBeenCalledOnce();
+      expect(page.querySelector("[data-fn-hold]")).toBeNull();
+    });
+
+    it("shows the screenshot question flow when global dictation is off and closes once sent", async () => {
+      setGlobalDictationEnabled(false);
+      api.voiceShortcut = async () => ({ active: "Fn" });
+      try {
+        await render();
+        await wait(20);
+        await emit("state", { listening: true, held: true, owner: "hold", captureId: 13, holdId: 3 });
+        expect(api.freefallAppear).toHaveBeenCalledOnce();
+        expect(view()).toMatchObject({ mode: "quick", corner: "Zapytaj Desk", text: "Słucham i widzę ekran", detail: "Puść Fn, żeby wysłać" });
+        await emit("state", { listening: false, held: true, owner: "hold", captureId: 13, holdId: 3 });
+        await emit("final", { text: "co widać na ekranie?", durationMs: 700, owner: "hold", captureId: 13, holdId: 3 });
+        expect(view()).toMatchObject({ mode: "quick", corner: "Zapytaj Desk", text: "co widać na ekranie?", detail: "Wysyłam pytanie" });
+        await wait(FN_GRACE_MS + 50);
+        expect(chats.create).toHaveBeenCalledOnce();
+        expect(api.freefallClose).toHaveBeenCalledOnce();
+        expect(page.querySelector("[data-fn-hold]")).toBeNull();
+      } finally {
+        api.voiceShortcut = async () => ({ active: "off" });
+      }
+    });
   });
 });

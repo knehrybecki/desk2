@@ -1160,7 +1160,7 @@ impl DictJob {
             return;
         }
         // Somebody waits for the last sentence, also when there is none.
-        let awaited = !self.partial && self.session.owner == Some(MicOwner::Live);
+        let awaited = awaits_empty_final(self.partial, self.session.owner);
         let known = if self.samples.is_empty() {
             Some(String::new())
         } else if self.partial {
@@ -1995,6 +1995,12 @@ pub(crate) fn silence(text: &str) -> bool {
     text.trim_matches(|c: char| !c.is_alphanumeric()).is_empty()
 }
 
+/// True when the consumer waits for an empty final after release/silence so its
+/// listening bar closes immediately when nothing was spoken.
+fn awaits_empty_final(partial: bool, owner: Option<MicOwner>) -> bool {
+    !partial && matches!(owner, Some(MicOwner::Live | MicOwner::Hold))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2346,5 +2352,16 @@ mod tests {
                 by_word: false,
             }
         );
+    }
+
+    #[test]
+    fn live_and_hold_await_empty_final_on_silence() {
+        assert!(awaits_empty_final(false, Some(MicOwner::Live)));
+        assert!(awaits_empty_final(false, Some(MicOwner::Hold)));
+        assert!(!awaits_empty_final(true, Some(MicOwner::Hold)));
+        assert!(!awaits_empty_final(false, Some(MicOwner::Chat)));
+        assert!(!awaits_empty_final(false, Some(MicOwner::Call)));
+        assert!(!awaits_empty_final(false, Some(MicOwner::Wake)));
+        assert!(!awaits_empty_final(false, None));
     }
 }

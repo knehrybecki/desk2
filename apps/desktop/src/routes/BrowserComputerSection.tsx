@@ -179,7 +179,22 @@ export function BrowserComputerSection() {
   };
 
   const connected = BROWSER_CLIENTS.filter(([id]) => status?.agents[id]);
-  const mac = pc.supported;
+  const canControl = pc.supported;
+  const mac = pc.supported && pc.isMac;
+  /** No agent looks at the screen here: Desk clicks and types only what the person tells it to. */
+  const words = canControl && !pc.isMac && !pc.hasScreenshots && pc.capabilities.some((cap) => cap.id === "click" && cap.tone === "emerald");
+  const openLive = () => {
+    if (!mac) sessionStorage.setItem("desk.openLiveTab", "1");
+    void navigate({ to: SCREEN_ROUTE.glos });
+    // The screen may be there already, only out of sight; a new one reads the note above.
+    if (!mac) window.dispatchEvent(new Event("desk-open-live"));
+  };
+  const giveCommand = (
+    <div className="between">
+      <div><span className="section">{t(words ? "opt.live.wordsTitle" : "opt.live.title")}</span><span className="opt-hint">{t(words ? "opt.live.wordsHint" : "opt.live.hint")}</span></div>
+      <Btn main={words} about={t(words ? "opt.live.wordsTitle" : "opt.live.title")} onClick={openLive}>{t("opt.live.open")}</Btn>
+    </div>
+  );
 
   return (
     <section className="opt-panel opt-browser" aria-label={t("opt.t.browser")}>
@@ -193,17 +208,23 @@ export function BrowserComputerSection() {
             facts={[[t("opt.browser.program"), web.program], [t("opt.browser.profile"), web.profile], [t("opt.browser.access"), web.access]]}
           />
           <Card
-            icon={SCREEN} title={t("opt.computer.use")} card={pc} on={pc.on} busy={false} canToggle={mac && !!perms.data}
+            icon={SCREEN} title={t(words ? "opt.computer.useWords" : "opt.computer.use")} card={pc} on={pc.on} busy={false} canToggle={pc.canToggle && !!perms.data}
             onToggle={() => void patch({ computerUse: !pc.on })} onTodo={onComputerTodo}
             facts={[
+              ...(words ? [
+                [t("opt.computer.can"), t("opt.computer.canText")], [t("opt.computer.cannot"), t("opt.computer.cannotText")], [t("opt.computer.dictate"), t("opt.computer.dictateText")],
+              ] as [string, ReactNode][] : []),
               ...(mac ? [[t("opt.computer.perms"), pc.permissions]] as [string, ReactNode][] : []),
+              ...(!mac && canControl && !words ? [[t("opt.computer.systemStatus"), pc.permissions]] as [string, ReactNode][] : []),
               [t("opt.browser.access"), pc.access],
               ...(pc.on ? [[t("opt.computer.stop"), <><span className="kbd">Esc</span> <span className="kbd">Esc</span> {t("opt.computer.stopHint")}</>]] as [string, ReactNode][] : []),
             ]}
           >
             {pc.on && (
               <div className="can-opts">
-                <div className="between"><span>{t("opt.computer.ask")}</span><Switch label={t("opt.computer.ask")} checked={layout.computerAsk !== false} onChange={(v) => void patch({ computerAsk: v })} /></div>
+                {words && giveCommand}
+                {/* About agents, which do not act here. */}
+                {!words && <div className="between"><span>{t("opt.computer.ask")}</span><Switch label={t("opt.computer.ask")} checked={layout.computerAsk !== false} onChange={(v) => void patch({ computerAsk: v })} /></div>}
                 <div className="between"><span>{t("opt.computer.pause")}</span><Switch label={t("opt.computer.pause")} checked={layout.computerPause !== false} onChange={(v) => void patch({ computerPause: v })} /></div>
               </div>
             )}
@@ -245,6 +266,28 @@ export function BrowserComputerSection() {
                 <div className="row"><Btn onClick={recheckPerms}>{t("opt.browser.check")}</Btn></div>
               </Fold>
             )}
+            {!mac && pc.capabilities.length > 0 && (
+              <Fold
+                title={t("opt.computer.systemStatus")}
+                sum={pc.lacking === 0 ? t("opt.computer.systemOk") : pc.lacking === 1 ? t("opt.computer.systemMissing1") : t("opt.computer.systemMissing", { n: pc.lacking })}
+              >
+                <div className="group">
+                  {pc.capabilities.map((cap) => (
+                    <div className="line" key={cap.id}>
+                      <span className="who">
+                        <span className="row">
+                          <span className={`dot ${cap.tone ? `dot--${cap.tone}` : ""}`} aria-hidden="true" />
+                          <strong>{cap.name}</strong>
+                          <span className="muted">{cap.status}</span>
+                        </span>
+                        <span className="caption muted">{cap.hint}</span>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                <div className="row"><Btn onClick={recheckPerms}>{t("opt.browser.check")}</Btn></div>
+              </Fold>
+            )}
             {mac && (
               <div className="between">
                 <div>
@@ -255,20 +298,15 @@ export function BrowserComputerSection() {
                 <Switch label={t("opt.fn.label")} checked={fnOn} disabled={!fn.data} onChange={() => void toggleFn()} />
               </div>
             )}
-            {mac && (
-              <div className="between">
-                <div><span className="section">{t("opt.live.title")}</span><span className="opt-hint">{t("opt.live.hint")}</span></div>
-                <Btn about={t("opt.live.title")} onClick={() => void navigate({ to: SCREEN_ROUTE.glos })}>{t("opt.live.open")}</Btn>
-              </div>
-            )}
+            {canControl && !words && giveCommand}
             <Fold title={t("opt.browser.limitsTitle")}>
               <ul>
                 <li>{t("opt.browser.limitCopy")}</li>
                 <li>{t("opt.browser.limitPasswords")}</li>
                 <li>{t("opt.browser.limitExtensions")}</li>
                 <li>{t(`opt.browser.limitKeys.${status?.platform ?? "macos"}`)}</li>
-                <li>{t(mac ? "opt.browser.limitFields" : "opt.browser.limitLogins")}</li>
-                {mac && <li>{t("opt.browser.limitApps")}</li>}
+                <li>{t(canControl ? "opt.browser.limitFields" : "opt.browser.limitLogins")}</li>
+                {canControl && <li>{t("opt.browser.limitApps")}</li>}
               </ul>
             </Fold>
             <Fold title={t("opt.browser.try")}>

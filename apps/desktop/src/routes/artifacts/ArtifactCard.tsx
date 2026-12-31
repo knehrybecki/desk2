@@ -1,12 +1,14 @@
-import { AppWindow, FileText, Image, LayoutTemplate, PanelRight } from "lucide-react";
+import { AppWindow, FileText, Image, PanelRight } from "lucide-react";
 import type { ArtifactKind, ArtifactState } from "@desk2/protocol";
+import { IconMockup } from "@/components/icons";
 import { useTr } from "@/dc/useTr";
 import { fill } from "@/routes/flow/flowModel";
 import { KIND_NAME, PLACE_NAME, STATE_LOOK, openArtifact, otherPlace, useArtifact, useShowing } from "./artifactData";
 import { ArtifactThumb } from "./ArtifactFrame";
 
 export function KindIcon({ kind }: { kind: ArtifactKind }) {
-  const Icon = kind === "mockup" ? LayoutTemplate : kind === "document" ? FileText : Image;
+  if (kind === "mockup") return <IconMockup width={16} height={16} />;
+  const Icon = kind === "document" ? FileText : Image;
   return <Icon size={16} aria-hidden="true" />;
 }
 
@@ -30,7 +32,7 @@ export function ArtifactCard({ id }: { id: string }) {
   if (!artifact) {
     return (
       <section className="art-card art-card--note surface muted" aria-busy={!ready && !error}>
-        <LayoutTemplate size={16} aria-hidden="true" />
+        <IconMockup width={16} height={16} />
         <span>{error ? `${tr("Nie udało się wczytać artefaktu:")} ${error}` : ready ? tr("Tego artefaktu nie ma już w Desku.") : tr("Wczytuję artefakt…")}</span>
       </section>
     );

@@ -30,7 +30,7 @@ export function AskFirst({ label, question, yes, onYes, onNo, busy, children }: 
         <button type="button" className="btn-primary btn-sm" disabled={busy} onClick={onYes}>
           {yes}
         </button>
-        <button type="button" className="btn-ghost btn-sm" autoFocus onClick={onNo}>
+        <button type="button" className="btn-quiet btn-sm" autoFocus onClick={onNo}>
           {tr("Anuluj")}
         </button>
       </div>

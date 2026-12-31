@@ -7,9 +7,14 @@
 export const AVATAR_STATES = [
   "idle",
   "thinking",
+  "working",
+  "background",
+  "listening",
   "speaking",
-  "error",
   "waiting-for-approval",
+  "done",
+  "error",
+  "asleep",
 ] as const;
 
 export type AvatarState = (typeof AVATAR_STATES)[number];
@@ -150,27 +155,38 @@ const STATUS_TO_STATE: Record<string, AvatarState> = {
   ringing: "waiting-for-approval",
   consent: "waiting-for-approval",
 
-  // Thinking / working states
+  // Thinking: nothing to show yet
   thinking: "thinking",
-  working: "thinking",
-  running: "thinking",
   starting: "thinking",
   connecting: "thinking",
-  busy: "thinking",
-  streaming: "thinking",
-  listening: "thinking",
-  looking: "thinking",
-  acting: "thinking",
-  active: "thinking",
-  live: "thinking",
 
-  // Idle / completed states
+  // Working states
+  working: "working",
+  running: "working",
+  busy: "working",
+  streaming: "working",
+  looking: "working",
+  acting: "working",
+  active: "working",
+  live: "working",
+  background: "background",
+
+  listening: "listening",
+
+  // The work has ended well
+  completed: "done",
+  done: "done",
+  finished: "done",
+  ok: "done",
+
+  // Wakes by itself later
+  asleep: "asleep",
+  wakes: "asleep",
+
+  // Idle states
   idle: "idle",
   paused: "idle",
   ready: "idle",
-  completed: "idle",
-  done: "idle",
-  ok: "idle",
   skipped: "idle",
   queued: "idle",
   ended: "idle",
@@ -179,7 +195,7 @@ const STATUS_TO_STATE: Record<string, AvatarState> = {
 
 /**
  * Normalises heterogeneous desktop and mobile flags/statuses into one of the
- * five canonical avatar animation states.
+ * canonical avatar states.
  *
  * Precedence:
  * 1. Explicit valid `state`
@@ -218,7 +234,7 @@ export function mapAvatarState(input: AvatarStateInput | null | undefined): Avat
   }
 
   if (input.busy === true || input.working === true || input.live === true) {
-    return "thinking";
+    return "working";
   }
 
   return "idle";
@@ -281,39 +297,77 @@ const CORE_SPECS: Record<string, AvatarVisualSpec> = {
     shimmerDurationMs: 7400,
     breatheDurationMs: 5200,
   }),
-  codex: makeSpec("codex", "squircle", "#22D3EE", "#A6DFE9", "#306D7C", "#1B282C", {
+  codex: makeSpec("codex", "squircle", "#60636C", "#8C909B", "#3E4047", "#222328", {
     colorVar: "--agent-codex",
+    eyeColor: "#F4F5F7",
     eyeLayout: { e1x: 38, e2x: 62, ey: 46, ew: 8.5, eh: 12 },
     blinkDelayMs: 1700,
     wanderDelayMs: 1400,
     shimmerDurationMs: 8000,
     breatheDurationMs: 5600,
   }),
-  gemini: makeSpec("gemini", "star", "#60A5FA", "#B8D7FE", "#3667B8", "#1B2533", {
+  gemini: makeSpec("gemini", "star", "#3186FF", "#8CB9FF", "#1B55B5", "#182436", {
+    colorVar: "--agent-gemini",
     eyeLayout: { e1x: 40.5, e2x: 59.5, ey: 48, ew: 8, eh: 12 },
     blinkDelayMs: 2500,
     wanderDelayMs: 2600,
     shimmerDurationMs: 7000,
     breatheDurationMs: 4900,
   }),
-  grok: makeSpec("grok", "shield", "#818CF8", "#C4C9FD", "#4C56B3", "#202234", {
+  antigravity: makeSpec("antigravity", "star", "#4F7DF0", "#98B5FA", "#2B4EA8", "#1B2235", {
+    colorVar: "--agent-antigravity",
+    eyeLayout: { e1x: 40.5, e2x: 59.5, ey: 48, ew: 8, eh: 12 },
+    blinkDelayMs: 2300,
+    wanderDelayMs: 2400,
+    shimmerDurationMs: 7200,
+    breatheDurationMs: 5000,
+  }),
+  mistral: makeSpec("mistral", "squircle", "#FA500F", "#FF9D73", "#B03204", "#2F1D16", {
+    colorVar: "--agent-mistral",
+    eyeLayout: { e1x: 39, e2x: 61, ey: 47, ew: 8.5, eh: 12 },
+    blinkDelayMs: 1900,
+    wanderDelayMs: 1600,
+    shimmerDurationMs: 7600,
+    breatheDurationMs: 5200,
+  }),
+  amp: makeSpec("amp", "pebble", "#567B42", "#92B37E", "#345026", "#1E261B", {
+    colorVar: "--agent-amp",
+    eyeLayout: { e1x: 39.5, e2x: 60.5, ey: 48, ew: 8.5, eh: 12 },
+    blinkDelayMs: 2200,
+    wanderDelayMs: 1900,
+    shimmerDurationMs: 7800,
+    breatheDurationMs: 5300,
+  }),
+  grok: makeSpec("grok", "shield", "#5B5E68", "#888B96", "#3A3C43", "#202126", {
     colorVar: "--agent-grok",
+    eyeColor: "#F4F5F7",
     eyeLayout: { e1x: 39, e2x: 61, ey: 45, ew: 8.5, eh: 12 },
     blinkDelayMs: 3400,
     wanderDelayMs: 3100,
     shimmerDurationMs: 8200,
     breatheDurationMs: 5400,
   }),
-  aider: makeSpec("aider", "sprout", "#E6B44C", "#F6D992", "#A97D21", "#2B261A", {
-    colorVar: "--amber",
+  cursor: makeSpec("cursor", "squircle", "#646158", "#918E83", "#413F39", "#24231F", {
+    colorVar: "--agent-cursor",
+    eyeColor: "#F4F5F7",
+    eyeLayout: { e1x: 39, e2x: 61, ey: 47, ew: 8.5, eh: 12 },
+    blinkDelayMs: 2700,
+    wanderDelayMs: 2200,
+    shimmerDurationMs: 8100,
+    breatheDurationMs: 5400,
+  }),
+  aider: makeSpec("aider", "sprout", "#666972", "#9396A1", "#43454C", "#232429", {
+    colorVar: "--agent-codex",
+    eyeColor: "#F4F5F7",
     eyeLayout: { e1x: 39.5, e2x: 60.5, ey: 50, ew: 8.5, eh: 12 },
     blinkDelayMs: 1200,
     wanderDelayMs: 900,
     shimmerDurationMs: 7800,
     breatheDurationMs: 5300,
   }),
-  opencode: makeSpec("opencode", "bloom", "#E07AA8", "#F4B8D3", "#A44671", "#2C1E25", {
-    colorVar: "--rose",
+  opencode: makeSpec("opencode", "bloom", "#666972", "#9396A1", "#43454C", "#232429", {
+    colorVar: "--agent-codex",
+    eyeColor: "#F4F5F7",
     eyeLayout: { e1x: 40, e2x: 60, ey: 48, ew: 8.5, eh: 12 },
     blinkDelayMs: 2100,
     wanderDelayMs: 2000,
@@ -384,21 +438,83 @@ const CORE_SPECS: Record<string, AvatarVisualSpec> = {
 const ALIAS_MAP: Record<string, string> = {
   lider: "claude",
   lead: "claude",
+  anthropic: "claude",
   "claude-code": "claude",
   worker: "codex",
-  antigravity: "gemini",
-  agy: "gemini",
+  openai: "codex",
+  chatgpt: "codex",
+  dot: "codex",
+  agy: "antigravity",
+  "mistral-vibe": "mistral",
+  vibe: "mistral",
+  "cursor-agent": "cursor",
+  opencode2: "opencode",
   krytyk: "grok",
   critic: "grok",
+  xai: "grok",
+  cline: "opencode",
+  copilot: "opencode",
+  devin: "opencode",
+  droid: "opencode",
+  goose: "opencode",
+  kimi: "opencode",
+  "kimi-code": "opencode",
+  kiro: "opencode",
+  "kiro-cli": "opencode",
+  "qwen-code": "opencode",
+  qwen: "opencode",
+  crush: "opencode",
+  continue: "opencode",
+  cn: "opencode",
+  aug: "opencode",
+  auggie: "opencode",
+  codebuff: "opencode",
+  freebuff: "opencode",
+  pi: "opencode",
+  omp: "opencode",
+  hermes: "opencode",
+  trae: "opencode",
+  traecli: "opencode",
+  qoder: "opencode",
+  qodercli: "opencode",
+  "qoder-cn": "opencode",
+  qoderclicn: "opencode",
+  qodercn: "opencode",
+  kilo: "opencode",
+  codebuddy: "opencode",
+  cbc: "opencode",
+  openclaude: "opencode",
+  autohand: "opencode",
+  ante: "opencode",
+  "mimo-code": "opencode",
+  mimo: "opencode",
+  "minimax-code": "opencode",
+  mcode: "opencode",
+  "command-code": "opencode",
+  rovo: "opencode",
+  acli: "opencode",
+  openclaw: "opencode",
+  muse: "opencode",
+  zcode: "opencode",
+  "prime-agent": "opencode",
+  dsh: "opencode",
+  "dsh-tui": "opencode",
+  dst: "opencode",
+  reasonix: "opencode",
+  jcode: "opencode",
   "bot-crm": "bot-blob-orange",
   "bot-pr": "bot-blob-blue",
   "bot-fix": "bot-blob-green",
   "bot-morning": "bot-blob-pink",
   "bot-sec": "bot-blob-violet",
+  "bot-pet-beaver": "bot-blob-orange",
+  "bot-pet-bison": "bot-blob-green",
+  "bot-pet-squirrel": "bot-blob-yellow",
+  "bot-pet-owl": "bot-blob-violet",
+  "bot-pet-stork": "bot-blob-teal",
   "bot-pet-cat": "bot-blob-orange",
   "bot-pet-dog": "bot-blob-yellow",
   "bot-pet-fox": "bot-blob-orange",
-  "bot-pet-owl": "bot-blob-violet",
   "bot-pet-panda": "bot-blob-grey",
   "bot-pet-frog": "bot-blob-green",
   "bot-pet-bear": "bot-blob-blue",
@@ -488,8 +604,11 @@ export function resolveAvatarSpec(rawId: string | null | undefined): AvatarVisua
 
   // Soft substring checks for names like "claude-opus", "codex-cli", etc.
   if (normalized.includes("claude")) return { ...CORE_SPECS.claude, id: normalized };
-  if (normalized.includes("codex")) return { ...CORE_SPECS.codex, id: normalized };
+  if (normalized.includes("codex") || normalized.includes("chatgpt")) return { ...CORE_SPECS.codex, id: normalized };
+  if (normalized.includes("antigravity")) return { ...CORE_SPECS.antigravity, id: normalized };
   if (normalized.includes("gemini")) return { ...CORE_SPECS.gemini, id: normalized };
+  if (normalized.includes("mistral")) return { ...CORE_SPECS.mistral, id: normalized };
+  if (normalized.includes("cursor")) return { ...CORE_SPECS.cursor, id: normalized };
   if (normalized.includes("grok")) return { ...CORE_SPECS.grok, id: normalized };
   if (normalized.includes("aider")) return { ...CORE_SPECS.aider, id: normalized };
   if (normalized.includes("opencode")) return { ...CORE_SPECS.opencode, id: normalized };

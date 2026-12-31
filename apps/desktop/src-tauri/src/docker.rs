@@ -2,7 +2,8 @@
 //! strings). Lists containers grouped by Compose project alongside Compose
 //! metadata, images, volumes, and live resource stats; runs lifecycle actions
 //! (start, stop, restart, remove stopped-only, compose up/down); streams logs
-//! via Tokio; and persists per-project agent access rules as JSON.
+//! via Tokio; and persists per-project agent access rules as JSON. Each command
+//! goes to an `Engine`: the local Docker or a server from `docker_hosts`.
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -12,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 use tokio::task::JoinHandle;
 
 const COMPOSE_PROJECT_LABEL: &str = "com.docker.compose.project";
@@ -22,6 +24,10 @@ const STANDALONE_GROUP: &str = "standalone";
 const AGENT_ACCESS_FILE: &str = "docker-agent-access.json";
 const MAX_PORT_RANGE_EXPAND: u16 = 64;
 const MAX_LOG_ERR_TAIL_BYTES: usize = 4096;
+/// Time for a server to answer a question. Covers the SSH login and `stats`, which measures for about 2 s.
+const REMOTE_READ_LIMIT: Duration = Duration::from_secs(10);
+/// Time for a server to stop or restart a container; Docker itself waits 10 s before it kills one.
+const REMOTE_ACTION_LIMIT: Duration = Duration::from_secs(60);
 
 /// Errors returned by Docker CLI operations and persistence helpers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -29,6 +35,8 @@ const MAX_LOG_ERR_TAIL_BYTES: usize = 4096;
 pub enum DockerError {
     NotInstalled,
     DaemonDown,
+    /// A server from the list did not answer in time.
+    NoAnswer,
     Other(String),
 }
 
@@ -37,6 +45,9 @@ impl fmt::Display for DockerError {
         match self {
             Self::NotInstalled => write!(f, "docker CLI is not installed"),
             Self::DaemonDown => write!(f, "docker daemon is not running"),
+            Self::NoAnswer => {
+                f.write_str(tr!("serwer nie odpowiada", "the server does not answer"))
+            }
             Self::Other(msg) => write!(f, "{msg}"),
         }
     }
@@ -319,84 +330,249 @@ struct RawStats {
     pids: String,
 }
 
+/// Answer of a server to the connection test.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EngineCheck {
+    pub version: String,
+    pub containers: usize,
+}
+
+/// The Docker that a command goes to: this computer (default) or a server.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Engine {
+    url: Option<String>,
+}
+
+impl Engine {
+    /// A server under `ssh://` or `tcp://`.
+    pub fn remote(url: &str) -> Result<Self, DockerError> {
+        let url = crate::docker_hosts::validate_url(url)?;
+        Ok(Self {
+            url: Some(url.to_string()),
+        })
+    }
+
+    fn cmd(&self) -> Command {
+        let mut cmd = docker_cmd();
+        if let Some(url) = &self.url {
+            // Desk asks every few seconds: a missing key must be an error, not a password window each time.
+            cmd.env("SSH_ASKPASS_REQUIRE", "never").args(["-H", url]);
+        }
+        cmd
+    }
+
+    fn output(&self, args: &[&str], limit: Duration) -> Result<Output, DockerError> {
+        let mut cmd = self.cmd();
+        cmd.args(args);
+        if self.url.is_none() {
+            return cmd.output().map_err(map_io_error);
+        }
+        crate::within::run(&mut cmd, limit).map_err(|e| match e.kind() {
+            std::io::ErrorKind::TimedOut => DockerError::NoAnswer,
+            _ => map_io_error(e),
+        })
+    }
+
+    fn read(&self, args: &[&str]) -> Result<String, DockerError> {
+        self.finish(self.output(args, REMOTE_READ_LIMIT)?)
+    }
+
+    fn act(&self, args: &[&str]) -> Result<(), DockerError> {
+        self.finish(self.output(args, REMOTE_ACTION_LIMIT)?)
+            .map(|_| ())
+    }
+
+    fn finish(&self, out: Output) -> Result<String, DockerError> {
+        if out.status.success() {
+            Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+        } else {
+            Err(self.error(&String::from_utf8_lossy(&out.stderr)))
+        }
+    }
+
+    /// "The daemon is not running" is about this computer. For a server the owner
+    /// needs the reason, for example a refused key.
+    fn error(&self, stderr: &str) -> DockerError {
+        match classify_error(stderr) {
+            DockerError::DaemonDown | DockerError::Other(_) if self.url.is_some() => {
+                DockerError::Other(connection_reason(stderr).to_string())
+            }
+            other => other,
+        }
+    }
+}
+
+/// The part of a connection error that says what went wrong, without the inner request
+/// of the CLI: over SSH it stands after `stderr=`, over TCP after the quoted address.
+fn connection_reason(stderr: &str) -> &str {
+    let text = stderr.trim();
+    if text.is_empty() {
+        return "docker command failed";
+    }
+    if !text.starts_with("error during connect") {
+        return text;
+    }
+    text.split_once("stderr=")
+        .or_else(|| text.split_once("\": "))
+        .map(|(_, reason)| reason.trim())
+        .filter(|reason| !reason.is_empty())
+        .unwrap_or(text)
+}
+
 /// Fetches containers, Compose projects, images, volumes, stats, and saved
 /// agent access settings into a single payload for the Docker screen.
-pub fn snapshot(data_dir: &Path) -> Result<DockerSnapshot, DockerError> {
-    let projects = list_compose_projects()?;
-    let containers = list_containers()?;
-    let stats = list_stats()?;
-    let mut images = list_images()?;
-    let mut volumes = list_volumes()?;
+pub fn snapshot(engine: &Engine, data_dir: &Path) -> Result<DockerSnapshot, DockerError> {
+    if let Some(url) = &engine.url {
+        return remote_snapshot(engine, url);
+    }
+    let projects = list_compose_projects(engine)?;
+    let containers = list_containers(engine)?;
+    let stats = list_stats(engine)?;
+    let images = list_images(engine)?;
+    let volumes = list_volumes(engine)?;
     let access = load_agent_access(data_dir);
     let groups = group_containers(&projects, containers, &stats, &access);
+    Ok(joined_snapshot(groups, images, volumes))
+}
+
+/// Asks everything at once, because each question to a server is a new connection.
+/// Agent access is only about projects of this computer, so it stays at `None`.
+fn remote_snapshot(engine: &Engine, url: &str) -> Result<DockerSnapshot, DockerError> {
+    std::thread::scope(|s| {
+        let projects = s.spawn(|| list_compose_projects(engine));
+        let containers = s.spawn(|| list_containers(engine));
+        let stats = s.spawn(|| list_stats(engine));
+        let images = s.spawn(|| list_images(engine));
+        let volumes = s.spawn(|| list_volumes(engine));
+        let mut groups = group_containers(
+            &answer(projects)?,
+            answer(containers)?,
+            &answer(stats)?,
+            &BTreeMap::new(),
+        );
+        let host = crate::docker_hosts::host_part(url);
+        for container in groups.iter_mut().flat_map(|g| g.containers.iter_mut()) {
+            for port in &mut container.ports {
+                move_port_to(port, host);
+            }
+        }
+        Ok(joined_snapshot(groups, answer(images)?, answer(volumes)?))
+    })
+}
+
+fn answer<T>(
+    thread: std::thread::ScopedJoinHandle<'_, Result<T, DockerError>>,
+) -> Result<T, DockerError> {
+    thread
+        .join()
+        .unwrap_or_else(|_| Err(DockerError::Other("docker: a query failed".into())))
+}
+
+fn joined_snapshot(
+    groups: Vec<ComposeGroup>,
+    mut images: Vec<ImageInfo>,
+    mut volumes: Vec<VolumeInfo>,
+) -> DockerSnapshot {
     annotate_usage(&groups, &mut images, &mut volumes);
-    Ok(DockerSnapshot {
+    DockerSnapshot {
         groups,
         images,
         volumes,
+    }
+}
+
+/// `localhost` in a port of a server would open a page of this computer.
+fn move_port_to(port: &mut PortMapping, host: &str) {
+    let Some(host_port) = port.host_port else {
+        return;
+    };
+    let suffix = if port.protocol == "tcp" {
+        String::new()
+    } else {
+        format!("/{}", port.protocol)
+    };
+    port.preview_url = None;
+    if is_wildcard_ip(port.host_ip.as_deref()) {
+        port.label = format!(":{host_port}{suffix}");
+        if port.protocol == "tcp" {
+            port.preview_url = Some(format!("http://{host}:{host_port}"));
+        }
+    } else if is_local_host_ip(port.host_ip.as_deref()) {
+        // Open only on the server itself.
+        port.label = format!("127.0.0.1:{host_port}{suffix}");
+    }
+}
+
+/// Asks an engine for its version and the number of containers.
+pub fn check(engine: &Engine) -> Result<EngineCheck, DockerError> {
+    std::thread::scope(|s| {
+        let version = s.spawn(|| engine.read(&["version", "--format", "{{.Server.Version}}"]));
+        let containers = s.spawn(|| engine.read(&["ps", "-aq"]));
+        Ok(EngineCheck {
+            version: answer(version)?.trim().to_string(),
+            containers: answer(containers)?.lines().count(),
+        })
     })
 }
 
 /// Lists all containers via `docker ps -a --format '{{json .}}'`.
-pub fn list_containers() -> Result<Vec<ParsedContainer>, DockerError> {
+pub fn list_containers(engine: &Engine) -> Result<Vec<ParsedContainer>, DockerError> {
     // Pass the format template without shell quotes; Command invokes docker directly.
-    let out = run_docker(&["ps", "-a", "--format", "{{json .}}"])?;
+    let out = engine.read(&["ps", "-a", "--format", "{{json .}}"])?;
     Ok(parse_ps(&out))
 }
 
 /// Lists Compose projects via `docker compose ls --format json`.
-pub fn list_compose_projects() -> Result<Vec<ComposeProject>, DockerError> {
-    let out = run_docker(&["compose", "ls", "--format", "json"])?;
+pub fn list_compose_projects(engine: &Engine) -> Result<Vec<ComposeProject>, DockerError> {
+    let out = engine.read(&["compose", "ls", "--format", "json"])?;
     Ok(parse_compose_ls(&out))
 }
 
-/// Lists local images via `docker images --format '{{json .}}'`.
-pub fn list_images() -> Result<Vec<ImageInfo>, DockerError> {
-    let out = run_docker(&["images", "--format", "{{json .}}"])?;
+/// Lists images via `docker images --format '{{json .}}'`.
+pub fn list_images(engine: &Engine) -> Result<Vec<ImageInfo>, DockerError> {
+    let out = engine.read(&["images", "--format", "{{json .}}"])?;
     Ok(parse_images(&out))
 }
 
 /// Lists volumes via `docker volume ls --format '{{json .}}'`.
-pub fn list_volumes() -> Result<Vec<VolumeInfo>, DockerError> {
-    let out = run_docker(&["volume", "ls", "--format", "{{json .}}"])?;
+pub fn list_volumes(engine: &Engine) -> Result<Vec<VolumeInfo>, DockerError> {
+    let out = engine.read(&["volume", "ls", "--format", "{{json .}}"])?;
     Ok(parse_volumes(&out))
 }
 
 /// Fetches one-shot container metrics via `docker stats --no-stream --format '{{json .}}'`.
-pub fn list_stats() -> Result<Vec<ContainerStats>, DockerError> {
-    let out = run_docker(&["stats", "--no-stream", "--format", "{{json .}}"])?;
+pub fn list_stats(engine: &Engine) -> Result<Vec<ContainerStats>, DockerError> {
+    let out = engine.read(&["stats", "--no-stream", "--format", "{{json .}}"])?;
     Ok(parse_stats(&out))
 }
 
 /// Starts a container (`docker start <id>`).
-pub fn start_container(id: &str) -> Result<(), DockerError> {
-    let id = validate_container_ref(id)?;
-    run_docker(&["start", id]).map(|_| ())
+pub fn start_container(engine: &Engine, id: &str) -> Result<(), DockerError> {
+    engine.act(&["start", validate_container_ref(id)?])
 }
 
 /// Stops a container (`docker stop <id>`).
-pub fn stop_container(id: &str) -> Result<(), DockerError> {
-    let id = validate_container_ref(id)?;
-    run_docker(&["stop", id]).map(|_| ())
+pub fn stop_container(engine: &Engine, id: &str) -> Result<(), DockerError> {
+    engine.act(&["stop", validate_container_ref(id)?])
 }
 
 /// Restarts a container (`docker restart <id>`).
-pub fn restart_container(id: &str) -> Result<(), DockerError> {
-    let id = validate_container_ref(id)?;
-    run_docker(&["restart", id]).map(|_| ())
+pub fn restart_container(engine: &Engine, id: &str) -> Result<(), DockerError> {
+    engine.act(&["restart", validate_container_ref(id)?])
 }
 
 /// Removes a stopped container (`docker rm <id>` without `--force`).
-pub fn remove_container(id: &str) -> Result<(), DockerError> {
+pub fn remove_container(engine: &Engine, id: &str) -> Result<(), DockerError> {
     let id = validate_container_ref(id)?;
-    let state = run_docker(&["inspect", "--format", "{{.State.Status}}", id])?;
+    let state = engine.read(&["inspect", "--format", "{{.State.Status}}", id])?;
     let state = state.trim();
     if !is_stopped_state(state) {
         return Err(DockerError::Other(format!(
             "container {id} is {state}; stop it before removing"
         )));
     }
-    run_docker(&["rm", id]).map(|_| ())
+    engine.act(&["rm", id])
 }
 
 /// Builds `docker compose` arguments for a selected project name (`-p`) and
@@ -421,6 +597,22 @@ pub fn compose_args(
     Ok(args)
 }
 
+/// The files that `docker compose` finds in a folder by itself.
+const COMPOSE_FILES: [&str; 4] = [
+    "compose.yaml",
+    "compose.yml",
+    "docker-compose.yaml",
+    "docker-compose.yml",
+];
+
+/// The given folders that a Compose project can be deployed from. Only a look at the files.
+pub fn compose_dirs(paths: Vec<String>) -> Vec<String> {
+    paths
+        .into_iter()
+        .filter(|p| COMPOSE_FILES.iter().any(|f| Path::new(p).join(f).is_file()))
+        .collect()
+}
+
 /// Starts a specific Compose project detached (`docker compose [-p <name>] [-f <file>...] up -d`).
 pub fn compose_up_project(
     project_dir: &Path,
@@ -434,7 +626,7 @@ pub fn compose_up_project(
         .args(&args)
         .output()
         .map_err(map_io_error)?;
-    finish_output(out).map(|_| ())
+    Engine::default().finish(out).map(|_| ())
 }
 
 /// Starts a Compose project detached (`docker compose up -d`).
@@ -456,7 +648,7 @@ pub fn compose_down_project(
         .args(&args)
         .output()
         .map_err(map_io_error)?;
-    finish_output(out).map(|_| ())
+    Engine::default().finish(out).map(|_| ())
 }
 
 /// Stops and removes a Compose project's containers without deleting volumes
@@ -467,15 +659,12 @@ pub fn compose_down(project_dir: &Path) -> Result<(), DockerError> {
 
 /// Returns the last `tail` log lines for a container (`docker logs --tail <N> <id>`).
 /// Stdout lines are returned before stderr lines; use `follow_logs` for live interleaving.
-pub fn container_logs(id: &str, tail: u32) -> Result<Vec<String>, DockerError> {
+pub fn container_logs(engine: &Engine, id: &str, tail: u32) -> Result<Vec<String>, DockerError> {
     let id = validate_container_ref(id)?;
     let tail_arg = tail.to_string();
-    let out = docker_cmd()
-        .args(["logs", "--tail", &tail_arg, id])
-        .output()
-        .map_err(map_io_error)?;
+    let out = engine.output(&["logs", "--tail", &tail_arg, id], REMOTE_READ_LIMIT)?;
     if !out.status.success() {
-        return Err(classify_error(&String::from_utf8_lossy(&out.stderr)));
+        return Err(engine.error(&String::from_utf8_lossy(&out.stderr)));
     }
     let mut lines = split_lines(&out.stdout);
     lines.extend(split_lines(&out.stderr));
@@ -484,7 +673,12 @@ pub fn container_logs(id: &str, tail: u32) -> Result<Vec<String>, DockerError> {
 
 /// Streams `docker logs -f --tail <tail> <id>` using the current Tokio runtime,
 /// calling `on_line` for each line from stdout and stderr.
-pub fn follow_logs<F>(id: &str, tail: u32, on_line: F) -> Result<LogStream, DockerError>
+pub fn follow_logs<F>(
+    engine: &Engine,
+    id: &str,
+    tail: u32,
+    on_line: F,
+) -> Result<LogStream, DockerError>
 where
     F: FnMut(String) + Send + 'static,
 {
@@ -492,7 +686,8 @@ where
     let handle = tokio::runtime::Handle::try_current()
         .map_err(|e| DockerError::Other(format!("no tokio runtime: {e}")))?;
     let tail_arg = tail.to_string();
-    let mut child = docker_cmd()
+    let mut child = engine
+        .cmd()
         .args(["logs", "-f", "--tail", &tail_arg, id])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -506,6 +701,7 @@ where
     let callback = Arc::new(Mutex::new(on_line));
 
     let stop_bg = stop.clone();
+    let engine = engine.clone();
     let child_bg = child_slot.clone();
     let task = handle.spawn_blocking(move || {
         let err_handle = stderr.and_then(|err| {
@@ -532,7 +728,7 @@ where
         if stop_bg.load(Ordering::SeqCst) || status.success() {
             Ok(())
         } else {
-            Err(classify_error(&err_tail))
+            Err(engine.error(&err_tail))
         }
     });
 
@@ -665,7 +861,7 @@ fn acquire_fs_lock(lock_path: &Path) -> Result<FsLockGuard, DockerError> {
     }
 }
 
-fn with_store_lock<T>(
+pub(crate) fn with_store_lock<T>(
     dir: &Path,
     name: &str,
     f: impl FnOnce() -> Result<T, DockerError>,
@@ -678,7 +874,7 @@ fn with_store_lock<T>(
     f()
 }
 
-fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), DockerError> {
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), DockerError> {
     let dir = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -1168,19 +1364,6 @@ fn docker_cmd() -> Command {
     let mut cmd = crate::background::command("docker");
     cmd.stdin(Stdio::null());
     cmd
-}
-
-fn run_docker(args: &[&str]) -> Result<String, DockerError> {
-    let out = docker_cmd().args(args).output().map_err(map_io_error)?;
-    finish_output(out)
-}
-
-fn finish_output(out: Output) -> Result<String, DockerError> {
-    if out.status.success() {
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
-    } else {
-        Err(classify_error(&String::from_utf8_lossy(&out.stderr)))
-    }
 }
 
 fn map_io_error(err: std::io::Error) -> DockerError {
@@ -1739,6 +1922,45 @@ mod tests {
         assert_eq!(
             map_io_error(std::io::Error::new(std::io::ErrorKind::NotFound, "missing")),
             DockerError::NotInstalled
+        );
+    }
+
+    #[test]
+    fn an_error_of_a_server_gives_its_reason_and_never_blames_this_computer() {
+        let server = Engine::remote("ssh://deploy@192.0.2.10").unwrap();
+        let ssh = "error during connect: Get \"http://docker.example.com/v1.52/containers/json?all=1\": command [ssh -l deploy -- 192.0.2.10 docker system dial-stdio] has exited with exit status 255, make sure the URL is valid, and Docker 18.09 or later is installed on the remote host: stderr=deploy@192.0.2.10: Permission denied (publickey).\n";
+        assert_eq!(
+            server.error(ssh),
+            DockerError::Other("deploy@192.0.2.10: Permission denied (publickey).".into())
+        );
+        let tcp = "error during connect: Get \"http://192.0.2.30:2375/v1.52/containers/json?all=1\": dial tcp 192.0.2.30:2375: connect: network is unreachable";
+        assert_eq!(
+            server.error(tcp),
+            DockerError::Other(
+                "dial tcp 192.0.2.30:2375: connect: network is unreachable".into()
+            )
+        );
+        assert_eq!(Engine::default().error(tcp), DockerError::DaemonDown);
+    }
+
+    #[test]
+    fn a_port_of_a_server_never_opens_this_computer() {
+        let ports = |raw: &str| {
+            let mut ports = parse_ports(raw);
+            ports.iter_mut().for_each(|p| move_port_to(p, "192.0.2.10"));
+            ports
+                .into_iter()
+                .map(|p| (p.label, p.preview_url))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            ports("0.0.0.0:8080->80/tcp, 127.0.0.1:9090->90/tcp, 0.0.0.0:53->53/udp, 5432/tcp"),
+            vec![
+                (":8080".to_string(), Some("http://192.0.2.10:8080".to_string())),
+                ("127.0.0.1:9090".to_string(), None),
+                (":53/udp".to_string(), None),
+                ("5432".to_string(), None),
+            ]
         );
     }
 

@@ -128,6 +128,15 @@ const pl = {
   newTalk: 'Nowa rozmowa', noProject: 'Bez projektu', noProjectSmall: 'bez projektu', talkTitle: 'Od czego zaczynamy?', talkText: 'Zapytaj o cokolwiek. Rozmowa nie potrzebuje projektu.', writeMessage: 'Napisz wiadomość',
   backToList: 'Wróć do listy', defaultAgent: 'Domyślny agent', rename: 'Zmień nazwę', talkName: 'Nazwa rozmowy', toProject: 'Przenieś do projektu', deleteTalk: 'Usuń rozmowę', deleteTalkAsk: 'Usunąć tę rozmowę?', deleteTalkText: 'Zniknie też z Deska na komputerze.', moved: 'Rozmowa przeniesiona', save: 'Zapisz', saving: 'Zapisuję…',
   onlyRecord: 'Tę rozmowę trzyma sam agent. Napisz w niej, a potem usuniesz ją tutaj.',
+  /** The conversations held by voice. The same words as in Głos on the computer. */
+  voice: {
+    tab: 'Rozmowy głosowe', screen: 'Ekran na żywo', untitled: 'Bez polecenia', me: (text: string) => `Ty: ${text}`,
+    work: (minutes: number, actions: number) => `${minutes} min · ${actions} ${actions === 1 ? 'czynność' : 'czynności'}`, atOnce: 'zakończona od razu',
+    days: { today: 'Dzisiaj', yesterday: 'Wczoraj', week: 'Ostatnie 7 dni', older: 'Starsze' } as Record<'today' | 'yesterday' | 'week' | 'older', string>,
+    noneTitle: 'Nie ma jeszcze rozmów głosowych', noneText: 'Tu pojawią się pytania zadane z klawiszem Fn, połączenia i „Ekran na żywo”.',
+    empty: 'W tej rozmowie nic nie padło.', onlyRead: '„Ekran na żywo” można tylko przeczytać.',
+    deleteText: 'Zniknie z listy, także w Desku na komputerze. Zapisu, który należy do Claude albo Codexa, Desk nie kasuje.',
+  },
 
   yourBots: 'Twoje boty', team: 'Kanał zespołu', teamNote: (n: number) => (n === 1 ? 'Wspólna rozmowa z 1 botem' : `Wspólna rozmowa z ${n} botami`), teamHint: (name: string) => `Napisz do botów, np. @${name}`, teamEmpty: 'Napisz do wszystkich botów naraz. Żeby zapytać jednego, zacznij od @ i jego nazwy.',
   dotNote: 'Ta sama rozmowa co w ChatGPT', dotOff: 'Połącz konto ChatGPT w Desku na komputerze', dotHint: 'Napisz do Dota', dotEmpty: 'Napisz do Dota. Zobaczysz tu tę samą rozmowę co w ChatGPT.', refresh: 'Odśwież rozmowę', dotAccount: 'Konto ChatGPT', dotOn: 'Połączone na komputerze',
@@ -389,6 +398,14 @@ const en: Words = {
   newTalk: 'New chat', noProject: 'No project', noProjectSmall: 'no project', talkTitle: 'Where do we start?', talkText: 'Ask about anything. A chat needs no project.', writeMessage: 'Write a message',
   backToList: 'Back to the list', defaultAgent: 'Default agent', rename: 'Rename', talkName: 'Name of the chat', toProject: 'Move to a project', deleteTalk: 'Delete the chat', deleteTalkAsk: 'Delete this chat?', deleteTalkText: 'It also disappears from Desk on the computer.', moved: 'Chat moved', save: 'Save', saving: 'Saving…',
   onlyRecord: 'Only the agent keeps this chat. Write in it, then you can delete it here.',
+  voice: {
+    tab: 'Voice conversations', screen: 'Live Screen', untitled: 'No command', me: (text) => `You: ${text}`,
+    work: (minutes, actions) => `${minutes} min · ${actions} ${actions === 1 ? 'action' : 'actions'}`, atOnce: 'ended immediately',
+    days: { today: 'Today', yesterday: 'Yesterday', week: 'Last 7 days', older: 'Older' },
+    noneTitle: 'No voice conversations yet', noneText: 'Questions asked with the Fn key, calls and “Live Screen” will appear here.',
+    empty: 'Nothing was said in this conversation.', onlyRead: '“Live Screen” can only be read.',
+    deleteText: 'It leaves the list, also in Desk on the computer. The record that belongs to Claude or Codex is not deleted.',
+  },
 
   yourBots: 'Your bots', team: 'Team channel', teamNote: (n) => (n === 1 ? 'A shared chat with 1 bot' : `A shared chat with ${n} bots`), teamHint: (name) => `Write to the bots, e.g. @${name}`, teamEmpty: 'Write to all bots at once. To ask one, start with @ and its name.',
   dotNote: 'The same chat as in ChatGPT', dotOff: 'Connect the ChatGPT account in Desk on the computer', dotHint: 'Write to Dot', dotEmpty: 'Write to Dot. This is the same chat as in ChatGPT.', refresh: 'Refresh the chat', dotAccount: 'ChatGPT account', dotOn: 'Connected on the computer',

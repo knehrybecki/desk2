@@ -20,7 +20,7 @@ test("readWorkspace discovers all Desk 2.0 workspace packages and workspace deps
   assert.ok(byName.has("@desk2/front-check"));
   assert.ok(byName.has("@desk2/front-shots"));
 
-  assert.deepEqual(byName.get("@desk2/desktop").deps.sort(), ["@desk2/front-shots", "@desk2/protocol"]);
+  assert.deepEqual(byName.get("@desk2/desktop").deps.sort(), ["@desk2/front-shots", "@desk2/protocol", "@desk2/ui"]);
   assert.deepEqual(byName.get("@desk2/mobile").deps, ["@desk2/protocol"]);
   assert.equal(byName.get("@desk2/front-shots").hasTypecheck, false);
   assert.equal(byName.get("@desk2/front-shots").hasTest, true);
@@ -147,9 +147,9 @@ test("protocol changes propagate to dependent desktop and mobile packages", () =
   const { outputs } = decide(["packages/protocol/src/index.ts"], packages);
   assert.equal(outputs.full, false);
   assert.equal(outputs.build_web, true);
-  // @desk2/desktop is covered by build:web; @desk2/mobile and @desk2/protocol stay in typecheck_packages.
-  assert.deepEqual(outputs.typecheck_packages.split(" ").sort(), ["@desk2/mobile", "@desk2/protocol"]);
-  assert.deepEqual(outputs.test_packages.split(" ").sort(), ["@desk2/desktop", "@desk2/mobile", "@desk2/protocol"]);
+  // @desk2/desktop is covered by build:web; @desk2/mobile, @desk2/protocol and @desk2/ui stay in typecheck_packages.
+  assert.deepEqual(outputs.typecheck_packages.split(" ").sort(), ["@desk2/mobile", "@desk2/protocol", "@desk2/ui"]);
+  assert.deepEqual(outputs.test_packages.split(" ").sort(), ["@desk2/desktop", "@desk2/mobile", "@desk2/protocol", "@desk2/ui"]);
   assert.equal(outputs.rust, false);
   assert.equal(outputs.android, false);
 });
@@ -157,7 +157,7 @@ test("protocol changes propagate to dependent desktop and mobile packages", () =
 test("packages/protocol/push-server.json propagates to dependents and triggers Rust desktop", () => {
   const { outputs } = decide(["packages/protocol/push-server.json"], packages);
   assert.equal(outputs.rust, true);
-  assert.deepEqual(outputs.test_packages.split(" ").sort(), ["@desk2/desktop", "@desk2/mobile", "@desk2/protocol"]);
+  assert.deepEqual(outputs.test_packages.split(" ").sort(), ["@desk2/desktop", "@desk2/mobile", "@desk2/protocol", "@desk2/ui"]);
   assert.equal(outputs.android, false);
 });
 

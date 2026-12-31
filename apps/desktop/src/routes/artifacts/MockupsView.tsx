@@ -1,8 +1,9 @@
 import type { Artifact, ArtifactKind, ArtifactState } from "@desk2/protocol";
-import { LayoutTemplate } from "lucide-react";
 import { useRef, useState } from "react";
 import { AgentAvatar } from "@/components/AgentAvatar";
+import { IconMockup } from "@/components/icons";
 import { useDeskLocked } from "@/components/lockContext";
+import { ViewMenu } from "@/components/ViewMenu";
 import { useTr } from "@/dc/useTr";
 import { fill } from "@/routes/flow/flowModel";
 import { normalizeProjectPath } from "@/routes/sessionsModel";
@@ -32,6 +33,7 @@ const KINDS: [ArtifactKind, string][] = [
 let kept: Pick<Filter, "kind" | "state"> & { of: string | null } = { kind: "mockup", state: null, of: null };
 let keptOpen: Open | null = null;
 
+const CANCELLED = "desk2.mockups.cancelled";
 const CHOSEN = "desk2.mockups.project";
 const lastChosen = (): Choice | null => {
   try {
@@ -65,6 +67,15 @@ function Mockups() {
   const [keptOne, setOpenHere] = useState(keptOpen);
   const [target, setTarget] = useState<{ id: string } | null>(null);
   const [runs, setRuns] = useState(0);
+  const [cancelled, setCancelled] = useState(() => localStorage.getItem(CANCELLED) === "1");
+  const showCancelled = (on: boolean) => {
+    setCancelled(on);
+    try {
+      localStorage.setItem(CANCELLED, on ? "1" : "0");
+    } catch {
+      /* The choice lasts until the screen is left. */
+    }
+  };
   const work = useWorkProject(artifacts);
   // What is on the screen stays there when another project gets something new.
   const chosen = useRef(useState(lastChosen)[0]);
@@ -100,10 +111,15 @@ function Mockups() {
     kind: kinds.some(([kind]) => kind === filter.kind) ? filter.kind : (kinds[0]?.[0] ?? "mockup"),
     state: filter.of === project ? filter.state : null,
     project,
+    cancelled,
   };
-  const onCanvas = open ? here.filter((a) => a.kind === "mockup").sort((a, b) => a.createdMs - b.createdMs) : [];
+  const onCanvas = open ? here.filter((a) => a.kind === "mockup" && (cancelled || a.state !== "cancelled" || a.id === open.id)).sort((a, b) => a.createdMs - b.createdMs) : [];
   // The one on the canvas stays in the list, also when the review has just changed its state.
   const shown = here.filter((a) => matches(a, now) || (open && a.id === open.id));
+  const board = here.find((a) => a.kind === "mockup" && matches(a, { ...now, kind: "mockup" }));
+  const radio = (label: string, on: boolean, pick: () => void, disabled = false) => (
+    <button type="button" role="menuitemradio" aria-checked={on} disabled={disabled} onClick={pick}>{tr(label)}</button>
+  );
   return (
     <div className="scr mk">
       <header className="mk-head">
@@ -134,6 +150,19 @@ function Mockups() {
             )}
           </p>
         </div>
+        <ViewMenu className="mk-view" label={tr("Widok makiet")} link={tr("Wszystkie ustawienia")}>
+          {(close) => (
+            <>
+              <div className="gp-head">{tr("Układ")}</div>
+              {radio("Siatka kart", !open, () => { close(); setOpen(null); })}
+              {radio("Plansza", !!open, () => { close(); if (!open && board) show(board); }, !board)}
+              <div className="sep" />
+              <div className="gp-head">{tr("Pokazuj")}</div>
+              {radio("Tylko czekające i przyjęte", !cancelled, () => showCancelled(false))}
+              {radio("Pokaż także odrzucone", cancelled, () => showCancelled(true))}
+            </>
+          )}
+        </ViewMenu>
         {(now.kind === "mockup" || kinds.length > 1) && artifacts.length > 0 && (
           <div className="row mk-filters">
             {now.kind === "mockup" && (
@@ -243,7 +272,7 @@ function Empty() {
   const ask = tr("Zanim zbudujesz ten ekran, pokaż mi jego makietę w Desku.");
   return (
     <div className="muted mk-empty">
-      <LayoutTemplate size={24} aria-hidden="true" />
+      <IconMockup width={24} height={24} />
       <h2 className="heading">{tr("Nie ma jeszcze żadnej makiety")}</h2>
       <p>{tr("Poproś agenta w rozmowie o makietę ekranu. Pojawi się tutaj, a Ty ją zaakceptujesz albo napiszesz, co poprawić.")}</p>
       <blockquote className="surface">

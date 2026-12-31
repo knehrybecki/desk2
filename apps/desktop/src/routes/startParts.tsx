@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+export { DayHeading as Head } from "@desk2/ui";
 import { Check, Play, X } from "lucide-react";
 import type { Notice } from "@desk2/protocol";
 import type { NoticeButton } from "@/components/notices/parts";
@@ -9,15 +9,6 @@ type State = "wait" | "work" | "bad" | "done" | "miss" | "idle" | "bez";
 export function Mark({ is }: { is: State }) {
   const Icon = is === "work" ? Play : is === "done" ? Check : is === "bad" || is === "miss" ? X : null;
   return <span className={`st-i is-${is}`} aria-hidden="true">{Icon ? <Icon size={12} strokeWidth={3} /> : is === "wait" ? "!" : is === "bez" ? "?" : null}</span>;
-}
-
-export function Head({ children, link, onLink }: { children: ReactNode; link?: string; onLink?: () => void }) {
-  return (
-    <div className="st-head">
-      <h2>{children}</h2>
-      {link && <button type="button" className="st-b is-text" onClick={onLink}>{link}</button>}
-    </div>
-  );
 }
 
 /** In the first field its answers are the main buttons; below they are quiet. Opening is main only where nothing else can be done. */

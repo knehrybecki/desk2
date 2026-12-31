@@ -1,0 +1,70 @@
+/* Oprawa makiety: nie wchodzi do aplikacji. */
+html, body { height: auto; min-height: 100%; overflow: auto; }
+body { background: var(--stage); color: var(--fg); font: 13px/20px Inter, system-ui, sans-serif; }
+.mk { display: flex; flex-direction: column; gap: 16px; padding: 24px; }
+.mk > header h1 { font-size: 18px; line-height: 24px; font-weight: 600; }
+.mk > header p { color: var(--fg-muted); }
+.mk-bar, .mk-states { display: flex; flex-wrap: wrap; gap: 8px; }
+.mk-bar .seg button { padding: 6px 12px; font-size: 12px; white-space: nowrap; }
+#frame { position: relative; height: 760px; width: 100%; border: 1px solid var(--hairline-strong); border-radius: 12px; overflow: hidden; background: var(--canvas); }
+#screen { position: absolute; inset: 0; display: flex; flex-direction: column; animation: none; }
+
+/* Nowe na ekranie Docker. */
+.dkr .page { display: flex; flex-direction: column; margin: 0 auto; width: 100%; }
+.dkr .muted { color: var(--fg-muted); }
+.dkr .ds-cols { flex: 1; min-height: 0; display: flex; }
+.dkr .ds-cols > .dkr-scroll { min-width: 0; }
+.dkr .ds-left { display: flex; align-items: center; gap: 16px; min-width: 0; max-width: 100%; }
+.dkr .ds-pick { min-width: 0; }
+.dkr button.ds-pick-btn { display: inline-flex; align-items: center; gap: 8px; max-width: 260px; min-width: 0; }
+.dkr .ds-pick-btn > svg { flex: none; color: var(--fg-muted); }
+.dkr .ds-pick-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dkr .menu.ds-menu { top: calc(100% + 6px); left: 0; width: 400px; max-width: calc(100cqw - 32px); }
+.dkr button.ds-host { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 6px 8px; border-radius: 8px; text-align: left; font-size: 13px; --press: 1; }
+.dkr .ds-host > svg { flex: none; color: var(--fg-muted); }
+.dkr .ds-host-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.dkr .ds-host-name { font-weight: 500; line-height: 20px; }
+.dkr .ds-host-sub { font-size: 11px; line-height: 16px; color: var(--fg-muted); }
+.dkr :is(.ds-host-name, .ds-host-sub) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dkr .ds-host-state { flex: none; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--fg-muted); font-variant-numeric: tabular-nums; }
+/* Ptaszek ma stałe miejsce, więc stany stoją w jednej kolumnie. */
+.dkr .menu button.ds-host[aria-checked="false"] { padding-right: 34px; }
+.dkr .menu button.ds-host[aria-checked="true"]::after { margin-left: 0; }
+.dkr .ds-bad { color: var(--rose); }
+.dkr .ds-good { color: var(--emerald); }
+.dkr .ds-how { display: inline-flex; align-items: center; gap: 4px; padding-left: 8px; border-left: 1px solid var(--hairline-strong); color: var(--fg-muted); }
+.dkr .ds-spin { display: grid; color: var(--fg-muted); }
+.dkr .ds-layers { color: var(--fg-subtle); flex: none; }
+.dkr .ds-two { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.dkr .ds-strong { color: var(--fg); font-weight: 600; }
+.dkr .dlg-title, .dkr .dialog .mono { overflow-wrap: anywhere; }
+
+.dkr .ds-field { display: flex; flex-direction: column; gap: 6px; font-size: 12px; line-height: 16px; font-weight: 500; }
+.dkr .ds-field .field { font-weight: 400; }
+.dkr .ds-kind { align-self: flex-start; }
+.dkr .ds-addr { display: flex; align-items: center; gap: 8px; }
+.dkr .dialog .ds-prefix { flex: none; white-space: nowrap; color: var(--fg-muted); font-weight: 400; font-size: 13px; }
+.dkr .ds-note { display: flex; gap: 8px; font-size: 12px; line-height: 16px; color: var(--fg-muted); }
+.dkr .ds-note > svg { flex: none; }
+.dkr .ds-note b { color: var(--fg); font-weight: 600; }
+.dkr .ds-test { display: flex; align-items: center; gap: 6px; font-size: 12px; line-height: 16px; }
+.dkr .ds-test-btn { margin-right: auto; }
+
+/* Wiersz kontenera potrzebuje około 1125 px, a docker.css zwija go dopiero przy 1080 px. */
+@container (max-width: 1130px) {
+  .dkr .dkr-col-head--c { display: none; }
+  .dkr .dkr-c-row { grid-template-columns: minmax(0, 1fr) auto; gap: 10px 12px; padding: 12px 16px; }
+  .dkr .dkr-c-actions { grid-column: 1 / -1; justify-content: flex-start; padding-top: 4px; border-top: 1px dashed var(--hairline); }
+}
+
+/* Wariant B. Lista zabiera miejsce, więc progi tabeli liczą się od reszty, nie od całego ekranu. */
+.dkr .ds-cols:has(.ds-side) > .dkr-scroll { container-type: inline-size; }
+.dkr .ds-side { flex: none; width: 260px; padding: 12px; display: flex; flex-direction: column; gap: 2px; overflow: auto; border-right: 1px solid var(--hairline); background: var(--rail); }
+.dkr .ds-side-head { display: flex; align-items: center; justify-content: space-between; padding: 0 0 8px 8px; }
+.dkr .ds-side .ds-host:hover { background: var(--control-hover); }
+.dkr .ds-side .ds-host[aria-current="true"] { background: var(--control-on); }
+.dkr .ds-side .ds-host-state { font-size: 0; gap: 0; }
+@container (max-width: 780px) {
+  .dkr .ds-cols:has(.ds-side) { flex-direction: column; }
+  .dkr .ds-side { width: auto; max-height: 180px; border-right: 0; border-bottom: 1px solid var(--hairline); }
+}

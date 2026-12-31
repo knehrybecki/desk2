@@ -30,14 +30,14 @@ const ignore = () => {};
 function useBarKeys(): string {
   const { layout } = useDesk();
   const tr = useTr();
-  return displayCombo("freefall", layout?.keys, true).replace("Spacja", tr("Spacja"));
+  return displayCombo("freefall", layout?.keys).replace("Spacja", tr("Spacja"));
 }
 
-/** For a button in Desk's window that opens the bar. The bar is there on macOS only (freefall.rs). */
+/** For a button in Desk's window that opens the bar (macOS panel; Windows/Linux always-on-top window). */
 export function useBarButton(): { keys: string; open: () => void } | undefined {
   const keys = useBarKeys();
   const toast = useToast();
-  if (!isTauriRuntime() || !isMac()) return undefined;
+  if (!isTauriRuntime()) return undefined;
   return { keys, open: () => void api.freefallOpen().catch((e) => toast(String(e))) };
 }
 
@@ -72,7 +72,7 @@ export function SystemBar() {
     const talk = new BarTalk({
       chosen: () => getDefaultVoiceAgent() === "claude",
       start: async () => {
-        const { active } = await api.voiceLiveStart("claude", await api.chatDir());
+        const { active } = await api.voiceLiveStart("claude");
         if (active !== "claude") throw new Error("no conversation");
       },
       stop: () => void api.voiceLiveStop().catch(ignore),
@@ -126,6 +126,7 @@ export function SystemBar() {
       tr: (text, vars = {}) => latest.current.tr(text).replace(/\{(\w+)\}/g, (slot, name) => String(vars[name] ?? slot)),
     });
     host.current = bar;
+    if (latest.current.live.fnState) bar.setHold(latest.current.live.fnState);
 
     // A conversation in which the agent hears by itself, in the bar or in Desk's window.
     const heard = new SettledWords((text) => {
@@ -176,6 +177,7 @@ export function SystemBar() {
   }, [session, mic, evening]);
 
   useEffect(() => host.current?.refresh(), [enabled, muted, shortcut, tr, clickSpeech]);
+  useEffect(() => host.current?.setHold(live.fnState ?? null), [live.fnState]);
   useEffect(() => {
     if (locked) host.current?.lock();
   }, [locked]);
@@ -188,7 +190,7 @@ function QuickAccess() {
   const [missing, setMissing] = useState(false);
   const [closed, setClosed] = useState(false);
   useEffect(() => {
-    if (!isTauriRuntime()) return;
+    if (!isTauriRuntime() || !isMac()) return;
     let alive = true;
     const look = () => void api.screenPermissions().then((p) => alive && setMissing(p.supported && p.inputMonitoring === false)).catch(ignore);
     look();

@@ -209,6 +209,9 @@ async function loadOlderBotTurns(store: ChatStore, id: string, history: ChatHist
   }
 }
 
+/** What the history keeps of a bot's settings: the rest comes from the bot itself. */
+const botMeta = ({ title, createdAt, cwd }: ThreadMeta): Record<string, unknown> => ({ title, createdAt, cwd });
+
 async function handleCorruptBotRead(
   store: ChatStore,
   id: string,
@@ -234,6 +237,7 @@ async function handleCorruptBotRead(
       olderChunk: false,
       limit: INITIAL_DISK_WINDOW,
       repairCorrupt: true,
+      meta: botMeta(cur.meta),
     }).catch(() => null);
     if (!store.get(id) || (store.clearCount?.(id) ?? 0) !== expectedClear) return;
     if (res && res.foundTranscript && (res.addedTotal > 0 || res.prependedTurns.length > 0)) {
@@ -287,6 +291,7 @@ function recoverBotIfNeeded(
         sessionId,
         olderChunk: false,
         limit: INITIAL_DISK_WINDOW,
+        meta: botMeta(cur.meta),
       }).catch(() => null);
       if (!res || !store.get(id) || (store.clearCount?.(id) ?? 0) !== expectedClear) return;
       botRecoveredSession.set(id, sessionId);
@@ -450,7 +455,7 @@ function buildBotRecord(store: ChatStore, meta: ThreadMeta, turns: Turn[], sessi
     version: 1,
     id: meta.id,
     kind: "bot",
-    meta: { title: meta.title, createdAt: meta.createdAt, cwd: meta.cwd },
+    meta: botMeta(meta),
     sessionId,
     usage: null,
     turns: merged,

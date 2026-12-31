@@ -1,26 +1,33 @@
-.api-bots { padding: 16px 24px 28px; max-width: 1040px; margin: 0 auto; line-height: 1.5; color: var(--fg); display: flex; flex-direction: column; gap: 12px; font-size: 12px; }
-.api-bots h2 { font-family: var(--font-display); font-size: 16px; line-height: 21px; font-weight: 600; letter-spacing: -0.02em; margin: 4px 0 0; }
+/* The fields, buttons and cards come from `@desk2/ui`; here is only their place. */
+.api-bots { padding: 20px 24px 28px; max-width: 1040px; margin: 0 auto; line-height: 1.5; color: var(--fg); display: flex; flex-direction: column; gap: 12px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.api-bots h2 { font-family: var(--font-display); font-size: 16px; line-height: 24px; font-weight: 600; letter-spacing: -0.02em; margin: 0; }
+.api-bots h2:not(:first-child) { margin-top: 8px; }
 .api-bots p { margin: 0; color: var(--fg-muted); overflow-wrap: anywhere; font-size: 12px; }
-.api-bots fieldset, .api-bots-card { background: var(--elevated); border: 1px solid var(--hairline); border-radius: 12px; padding: 12px 16px; margin: 0; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
-.api-bots legend { font-weight: 600; font-size: 13px; padding: 0 4px; color: var(--fg); }
-.api-bots-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
-.api-bots label { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--fg-muted); }
-.api-bots input:not([type=checkbox]), .api-bots select, .api-bots textarea { width: 100%; min-width: 0; padding: 6px 8px; border: 1px solid var(--hairline-strong); border-radius: 8px; background: var(--canvas); color: var(--fg); font: inherit; font-size: 12px; }
-.api-bots textarea { min-height: 68px; resize: vertical; }
-.api-bots button { align-self: flex-start; padding: 6px 10px; border: 1px solid var(--hairline-strong); border-radius: 8px; background: var(--elevated-2); color: var(--fg); font-size: 12px; font-weight: 500; cursor: pointer; transition: background-color 0.14s ease, border-color 0.14s ease; }
-.api-bots button:hover:not(:disabled) { background: var(--hairline-strong); }
-.api-bots button:disabled { opacity: .45; cursor: not-allowed; }
-.api-bots .api-bots-check { flex-direction: row; align-items: flex-start; gap: 8px; font-size: 12px; color: var(--fg); cursor: pointer; }
-.api-bots .api-bots-check input { width: 15px; height: 15px; margin-top: 1px; accent-color: var(--accent); flex: none; }
-.api-bots details { border: 1px solid var(--hairline); border-radius: 8px; padding: 8px 12px; background: var(--rail); }
-.api-bots summary { cursor: pointer; font-weight: 500; font-size: 12px; color: var(--fg); }
-.api-bots pre { white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: 11px; background: var(--terminal-bg); padding: 8px 10px; border-radius: 8px; border: 1px solid var(--hairline); }
-@media (max-width: 600px) { .api-bots { padding: 12px; } .api-bots input, .api-bots select, .api-bots textarea { font-size: 16px; } }
+.api-bots .api-bots-notice { padding: 8px 12px; border: 1px solid var(--hairline-strong); border-radius: 8px; color: var(--fg); }
+.api-bots strong { min-width: 0; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.api-bots fieldset, .api-bots .api-bots-card { background: var(--elevated); border: 1px solid var(--hairline); border-radius: 12px; padding: 12px; margin: 0; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+/* Inside a fold that already is a card. */
+.api-bots details fieldset { padding: 0; border: 0; background: none; }
+/* `float` takes the title off the frame of the card and puts it inside. */
+.api-bots legend { float: left; width: 100%; padding: 0; font-weight: 600; font-size: 14px; line-height: 20px; color: var(--fg); }
+.api-bots-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); align-items: end; gap: 12px; }
+.api-bots .row { gap: 8px; }
+.api-bots button { align-self: flex-start; }
+.api-bots .api-bots-check { align-items: flex-start; font-size: 12px; line-height: 16px; min-height: 20px; }
+.api-bots .field[type="number"] { max-width: 240px; }
+.api-bots-fields .field[type="number"] { max-width: none; }
+.api-bots details { border: 1px solid var(--hairline); border-radius: 12px; padding: 8px 12px; background: var(--elevated); }
+.api-bots fieldset details { border-radius: 8px; background: var(--rail); }
+.api-bots details[open] { padding-bottom: 12px; }
+.api-bots details > :not(summary) { margin-top: 12px; }
+.api-bots summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 24px; border-radius: 8px; list-style: none; cursor: pointer; font-weight: 500; font-size: 12px; color: var(--fg); }
+.api-bots summary::-webkit-details-marker { display: none; }
+.api-bots summary:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.api-bots summary svg { flex: none; color: var(--fg-muted); transition: transform var(--m-fast) var(--m-ease-out); }
+.api-bots details[open] > summary svg { transform: rotate(180deg); }
+.api-bots pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: 11px; background: var(--rail); color: var(--fg); padding: 8px 12px; border-radius: 8px; border: 1px solid var(--hairline); }
+@media (max-width: 600px) { .api-bots { padding: 12px; } }
 
 .accounts-with-api { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; }
 .accounts-api-content { flex: 1; min-height: 0; overflow: auto; background: var(--canvas); }
-.accounts-api-tabs { display: flex; flex-wrap: wrap; gap: 4px; padding: 8px 24px 0; background: var(--canvas); color: var(--fg); border-bottom: 1px solid var(--hairline); }
-.accounts-api-tabs button { padding: 6px 10px; color: var(--fg-muted); border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; font-size: 12px; font-weight: 500; transition: color 0.14s ease, border-color 0.14s ease; }
-.accounts-api-tabs button:hover { color: var(--fg); }
-.accounts-api-tabs button[aria-pressed=true] { color: var(--fg); border-bottom-color: var(--accent); font-weight: 600; }
 .accounts-with-api > .scr { flex: 1; min-height: 0; height: auto; }

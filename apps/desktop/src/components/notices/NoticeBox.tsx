@@ -1,8 +1,9 @@
 import { useEffect, useRef, type ReactNode } from "react";
-import { Bell, SlidersHorizontal, X } from "lucide-react";
+import { SlidersHorizontal, X } from "lucide-react";
 import type { Notice } from "@desk2/protocol";
 import { useTr } from "@/dc/useTr";
 import { useNotices } from "@/state/notices";
+import { AgentAvatar } from "../AgentAvatar";
 import { NoticeRow, useSettled } from "./parts";
 import "./notices.css";
 
@@ -48,21 +49,21 @@ export function NoticeBox({ locked, onSettings }: { locked: boolean; onSettings:
         <div className="between ns-top">
           <span className="subheading">{tr("Powiadomienia")}</span>
           <span className="row" style={{ gap: 4 }}>
-            <button type="button" className="icon-btn" aria-label={tr("Ustawienia powiadomień")} title={tr("Ustawienia powiadomień")} onClick={settings}><SlidersHorizontal size={14} aria-hidden="true" /></button>
+            <button type="button" className="btn-quiet btn-sm ns-settings" onClick={settings}><SlidersHorizontal size={14} aria-hidden="true" />{tr("Ustawienia powiadomień")} →</button>
             <button type="button" className="icon-btn" aria-label={tr("Zamknij")} title={tr("Zamknij")} onClick={() => setBoxOpen(false)}><X size={14} aria-hidden="true" /></button>
           </span>
         </div>
         <div className="ns-body">
           {!parts.waiting.length && !parts.finished.length && (
             <div className="ns-empty">
-              <span className="nz-face" aria-hidden="true"><Bell size={20} /></span>
+              <AgentAvatar id="bot-blob-blue" size={80} state="asleep" />
               <strong>{tr("Nic na Ciebie nie czeka")}</strong>
               <p className="muted">{tr("Gdy agent skończy albo będzie Cię potrzebował, zobaczysz to tutaj.")}</p>
             </div>
           )}
           <Part title={tr("Czeka na Ciebie")} list={parts.waiting} onSettings={settings} />
           <Part title={tr("Skończone")} list={parts.finished} onSettings={settings}>
-            <button type="button" className="btn-ghost btn-sm" onClick={() => act({ act: "readFinished" })}>{tr("Oznacz jako przeczytane")}</button>
+            <button type="button" className="btn-quiet btn-sm" onClick={() => act({ act: "readFinished" })}>{tr("Oznacz jako przeczytane")}</button>
           </Part>
           <Part title={tr("Wcześniej")} list={parts.earlier} onSettings={settings} />
         </div>

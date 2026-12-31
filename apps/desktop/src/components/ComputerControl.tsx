@@ -1,6 +1,7 @@
 import { useEffect, useState, type MouseEvent } from "react";
 import { X } from "lucide-react";
 import { useTr } from "@/dc/useTr";
+import { isMac } from "@/lib/platform";
 import { computer, computerGesture, idleComputer } from "@/lib/computer";
 import { useDesk } from "@/state/deskContext";
 import { useToast } from "./ui/toast";
@@ -84,9 +85,11 @@ export function ComputerControl({ locked }: { locked: boolean }) {
     <div className="row wrap" style={{ marginTop: 10, gap: 8 }}>
       {status.guardError ? (
         <>
-          <button type="button" className="btn-ghost btn-sm" onClick={() => void computer.settings("inputMonitoring").catch(e => toast(String(e)))}>
-            {tr("Otwórz ustawienia macOS")}
-          </button>
+          {isMac() && (
+            <button type="button" className="btn-ghost btn-sm" onClick={() => void computer.settings("inputMonitoring").catch(e => toast(String(e)))}>
+              {tr("Otwórz ustawienia macOS")}
+            </button>
+          )}
           <button type="button" className="btn-ghost btn-sm" onClick={disableControl}>
             {tr("Wyłącz sterowanie")}
           </button>

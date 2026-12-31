@@ -2,6 +2,8 @@
 //! Releasing the key closes the input stream but must still deliver its final.
 pub(crate) mod claude_live;
 pub mod engine;
+pub(crate) mod heard;
+pub(crate) mod orders;
 pub mod keys;
 pub mod live;
 mod live_start;
@@ -13,8 +15,6 @@ pub(crate) mod reverb_session;
 pub mod model;
 pub(crate) mod playback;
 pub mod shortcuts;
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-#[cfg(any(target_os = "macos", test))]
 mod quick_key;
 pub(crate) mod stt;
 mod tools;

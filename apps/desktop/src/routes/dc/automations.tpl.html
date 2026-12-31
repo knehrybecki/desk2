@@ -1,37 +1,39 @@
 <div class="scr stage-bg desk-auto">
 <div class="page" aria-hidden="{{modal}}">
   <header class="page-head">
-    <h1 class="hero-title">{{pageTitle}}</h1>
+    <div class="row wrap auto-title">
+      <h1 class="hero-title">{{pageTitle}}</h1>
+      <sc-if value="{{hasItems}}"><span class="row caption muted"><span class="dot {{countDot}}"></span>Włączone <span class="num">{{enabledCount}}</span></span></sc-if>
+    </div>
     <button class="btn-primary" onClick="{{newJob}}">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>{{addLabel}}
     </button>
   </header>
   <sc-slot value="{{channelsPanel}}"></sc-slot>
-  <div class="tabs" role="group" aria-label="Widok">
-    <sc-if value="{{legacyTabs}}">
-      <button class="row" aria-pressed="{{showJobs}}" onClick="{{jobsTab}}">Automatyzacje <span class="badge mono">{{jobCount}}</span></button>
-      <button class="row" aria-pressed="{{showBots}}" onClick="{{botsTab}}">Boty <span class="badge mono">{{botCount}}</span></button>
-    </sc-if>
-    <span class="row caption muted"><span class="dot {{countDot}}"></span>Włączone <span class="mono">{{enabledCount}}</span></span>
-  </div>
+  <sc-if value="{{legacyTabs}}">
+    <div class="tabs" role="group" aria-label="Widok">
+      <button class="row" aria-pressed="{{showJobs}}" onClick="{{jobsTab}}">Automatyzacje <span class="badge num">{{jobCount}}</span></button>
+      <button class="row" aria-pressed="{{showBots}}" onClick="{{botsTab}}">Boty <span class="badge num">{{botCount}}</span></button>
+    </div>
+  </sc-if>
   <sc-if value="{{loading}}"><p role="status" class="muted">Wczytuję boty…</p></sc-if>
   <sc-if value="{{loadError}}"><div class="card surface stack" role="alert"><p>Nie udało się wczytać botów.</p><p class="muted">{{loadError}}</p><button class="btn-ghost" onClick="{{retry}}">Spróbuj ponownie</button></div></sc-if>
-  <sc-if value="{{empty}}"><div class="card surface stack"><h2 class="heading">{{emptyText}}</h2><p class="muted">Dodaj nazwę, polecenie i folder projektu. Bot uruchomi się dopiero według wybranego wyzwalacza.</p><button class="btn-primary" onClick="{{newJob}}">{{addLabel}}</button></div></sc-if>
+  <sc-if value="{{empty}}"><div class="card surface stack auto-empty"><desk-avatar id="bot-blob-blue" size="48" state="asleep"></desk-avatar><h2 class="heading">{{emptyText}}</h2><p class="muted">Dodaj nazwę, polecenie i folder projektu. Bot uruchomi się dopiero według wybranego wyzwalacza.</p><button class="btn-primary" onClick="{{newJob}}">{{addLabel}}</button></div></sc-if>
 
-  <sc-if value="{{showJobs}}" hint-placeholder-val="{{true}}">
+  <sc-if value="{{hasJobs}}" hint-placeholder-val="{{true}}">
     <div class="auto-list-wrap">
       <div class="job-grid col-labels overline" aria-hidden="true">
         <span>Automatyzacja</span><span>Wyzwalacz</span><span>Agent</span><span>Ostatnio</span><span></span>
       </div>
       <div class="auto-list">
         <sc-for list="{{jobs}}" as="job" hint-placeholder-count="5">
-          <article class="job {{job.classes}}" data-enabled="{{job.enabled}}">
+          <article class="job" data-enabled="{{job.enabled}}">
             <div class="job-grid job-body">
               <div class="row job-main">
                 <span class="dot {{job.dot}}" aria-hidden="true"></span>
                 <div class="job-name-col">
                   <h2 class="section clip">{{job.name}}</h2>
-                  <span class="mono muted clip job-proj" title="{{job.projectHint}}">{{job.project}} · {{job.access}}</span>
+                  <span class="muted clip job-proj" title="{{job.projectHint}}">{{job.project}} · {{job.access}}</span>
                 </div>
               </div>
               <div class="when">
@@ -44,27 +46,24 @@
               </div>
               <div class="last" aria-live="polite">
                 <span class="badge {{job.statusClass}}">{{job.status}}</span>
-                <span class="muted mono-caption">{{job.lastTime}}</span>
+                <span class="muted caption num">{{job.lastTime}}</span>
               </div>
               <div class="row controls">
-                <button class="btn-ghost btn-sm run" disabled="{{job.cannotRun}}" onClick="{{job.run}}" title="Uruchom teraz">
+                <button class="btn-ghost btn-sm run" disabled="{{job.cannotRun}}" data-busy="{{job.running}}" onClick="{{job.run}}" title="Uruchom teraz">
                   <sc-if value="{{job.ready}}" hint-placeholder-val="{{true}}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4a1 1 0 0 1 1.5-.9l13 8a1 1 0 0 1 0 1.8l-13 8A1 1 0 0 1 6 20z"/></svg>Uruchom</sc-if>
-                  <sc-if value="{{job.running}}" hint-placeholder-val="{{false}}"><span class="thinking">Pracuję</span></sc-if>
+                  <sc-if value="{{job.running}}" hint-placeholder-val="{{false}}"><span class="dot dot--emerald is-work" style="--dot:10px" aria-hidden="true"></span>Pracuję</sc-if>
                 </button>
-                <button class="icon-btn history-btn" onClick="{{job.toggleHistory}}" aria-expanded="{{job.expanded}}" title="Historia i opcje" aria-label="Historia i opcje">
-                  <svg class="arrow" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                <button class="btn-quiet btn-sm history-btn" onClick="{{job.toggleHistory}}" aria-expanded="{{job.expanded}}" title="Historia i opcje" aria-label="Historia i opcje">
+                  Historia<svg class="arrow" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
                 </button>
                 <button class="switch" role="switch" disabled="{{job.disabled}}" aria-label="{{job.name}}" aria-checked="{{job.enabled}}" title="{{job.toggleHint}}" onClick="{{job.toggle}}"></button>
               </div>
             </div>
-            <sc-if value="{{job.running}}" hint-placeholder-val="{{false}}">
-              <div class="bar progress" role="progressbar" aria-label="{{job.name}}"><i></i></div>
-            </sc-if>
             <sc-if value="{{job.expanded}}" hint-placeholder-val="{{false}}">
               <div class="activity stack">
                 <div class="between wrap"><h3 class="ui-strong">Historia uruchomień</h3><div class="row wrap">
                   <button class="btn-ghost btn-sm" disabled="{{job.editDisabled}}" onClick="{{job.edit}}">Edytuj</button>
-                  <button class="btn-ghost btn-sm" disabled="{{job.removeDisabled}}" onClick="{{job.remove}}">Usuń</button>
+                  <button class="btn-ghost btn-sm danger" disabled="{{job.removeDisabled}}" onClick="{{job.remove}}">Usuń</button>
                   <button class="btn-ghost btn-sm" disabled="{{job.busy}}" aria-expanded="{{job.open}}" onClick="{{job.toggleMemory}}">{{job.memoryLabel}}</button>
                 </div></div>
                 <p class="muted">{{job.prompt}}</p>
@@ -91,18 +90,18 @@
               <div class="between wrap">
                 <span class="caption muted" role="status">{{job.saveState}}</span>
                 <div class="row">
-                  <button class="btn-ghost btn-sm" disabled="{{job.busy}}" onClick="{{job.cancel}}">Anuluj</button>
+                  <button class="btn-quiet btn-sm" disabled="{{job.busy}}" onClick="{{job.cancel}}">Anuluj</button>
                   <button class="btn-primary btn-sm" disabled="{{job.cannotSave}}" onClick="{{job.save}}">Zapisz</button>
                 </div>
               </div>
             </div>
           </sc-if>
-                <sc-if value="{{job.noRuns}}" hint-placeholder-val="{{false}}"><p class="muted" style="padding:8px 0">Brak uruchomień. Możesz uruchomić automatyzację teraz.</p></sc-if>
+                <sc-if value="{{job.noRuns}}" hint-placeholder-val="{{false}}"><p class="muted">Brak uruchomień. Możesz uruchomić automatyzację teraz.</p></sc-if>
                 <div class="list">
                   <sc-for list="{{job.history}}" as="run" hint-placeholder-count="2">
                     <div class="history-line">
-                      <span class="mono-caption">{{run.time}}</span>
-                      <span class="mono-caption muted">{{run.duration}}</span>
+                      <span class="num">{{run.time}}</span>
+                      <span class="num muted">{{run.duration}}</span>
                       <span class="row outcome"><span class="{{run.tone}}">{{run.status}}</span><span class="muted">{{run.result}}</span></span>
                       <button class="log" onClick="{{run.openLog}}">Pokaż log <span aria-hidden="true">↗</span></button>
                     </div>
@@ -120,13 +119,13 @@
     <p class="muted body">Boty działają lokalnie, gdy Desk jest uruchomiony.</p>
     <div class="bot-grid">
       <sc-for list="{{bots}}" as="bot" hint-placeholder-count="2">
-        <article class="card surface stack bot {{bot.classes}}">
-          <div class="row" style="gap:10px">
+        <article class="card surface stack bot">
+          <div class="row" style="gap:12px">
             <desk-avatar id="{{bot.avatar}}" size="md" state="{{bot.avatarState}}" live="{{bot.running}}"></desk-avatar>
             <div class="grow stack" style="gap:2px">
               <h2 class="heading">{{bot.name}}</h2>
               <div class="row muted caption wrap">
-                <desk-avatar id="{{bot.agent}}" size="xs" state="{{bot.avatarState}}"></desk-avatar>{{bot.agent}}
+                <desk-avatar id="{{bot.agent}}" size="xs"></desk-avatar>{{bot.agent}}
                 <span class="dot {{bot.dot}}"></span>{{bot.status}}
               </div>
             </div>
@@ -151,16 +150,16 @@
             </sc-if>
             <div class="row wrap">
               <span class="bot-label">Odpowiedzi</span>
-              <sc-for list="{{bot.channels}}" as="channel" hint-placeholder-count="2"><span class="badge mono">{{channel.name}}</span></sc-for>
+              <sc-for list="{{bot.channels}}" as="channel" hint-placeholder-count="2"><span class="badge">{{channel.name}}</span></sc-for>
             </div>
             <div class="row wrap"><span class="bot-label">Uprawnienia</span><span class="badge {{bot.accessClass}}">{{bot.access}}</span></div>
-            <div class="row wrap"><span class="bot-label">Ostatnia akcja</span><span>{{bot.last}}</span><span class="mono-caption muted">{{bot.time}}</span></div>
+            <div class="row wrap"><span class="bot-label">Ostatnia akcja</span><span>{{bot.last}}</span><span class="caption num muted">{{bot.time}}</span></div>
           </div>
           <div class="row wrap">
           <button class="btn-ghost btn-sm" disabled="{{bot.cannotRun}}" onClick="{{bot.run}}">Uruchom teraz</button>
           <button class="btn-ghost btn-sm" disabled="{{bot.editDisabled}}" onClick="{{bot.edit}}">Edytuj</button>
           <button class="btn-ghost btn-sm" onClick="{{bot.toggleHistory}}" aria-expanded="{{bot.expanded}}">Historia</button>
-          <button class="btn-ghost btn-sm" disabled="{{bot.removeDisabled}}" onClick="{{bot.remove}}">Usuń</button>
+          <button class="btn-ghost btn-sm danger" disabled="{{bot.removeDisabled}}" onClick="{{bot.remove}}">Usuń</button>
           <button class="btn-ghost btn-sm" disabled="{{bot.busy}}" aria-expanded="{{bot.open}}" onClick="{{bot.toggleMemory}}">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19V5a2 2 0 0 1 2-2h12v18H7a2 2 0 0 1 0-4h12M9 7h6m-6 4h4"/></svg>
             {{bot.memoryLabel}}
@@ -174,7 +173,7 @@
               <sc-if value="{{bot.noRuns}}"><p class="muted">Brak uruchomień. Możesz uruchomić bota teraz.</p></sc-if>
               <sc-for list="{{bot.history}}" as="run">
                 <div class="history-line">
-                  <span class="mono-caption">{{run.time}}</span><span class="mono-caption muted">{{run.duration}}</span>
+                  <span class="num">{{run.time}}</span><span class="num muted">{{run.duration}}</span>
                   <span class="row outcome"><span class="{{run.tone}}">{{run.status}}</span><span class="muted">{{run.result}}</span></span>
                   <button class="log" onClick="{{run.openLog}}">Pokaż log</button>
                 </div>
@@ -195,7 +194,7 @@
               <div class="between wrap">
                 <span class="caption muted" role="status">{{bot.saveState}}</span>
                 <div class="row">
-                  <button class="btn-ghost btn-sm" disabled="{{bot.busy}}" onClick="{{bot.cancel}}">Anuluj</button>
+                  <button class="btn-quiet btn-sm" disabled="{{bot.busy}}" onClick="{{bot.cancel}}">Anuluj</button>
                   <button class="btn-primary btn-sm" disabled="{{bot.cannotSave}}" onClick="{{bot.save}}">Zapisz</button>
                 </div>
               </div>
@@ -211,7 +210,7 @@
           <div class="row feed-row">
             <desk-avatar id="{{entry.avatar}}" size="32" state="{{entry.avatarState}}"></desk-avatar>
             <div class="grow stack" style="gap:4px">
-              <div class="row wrap"><strong>{{entry.name}}</strong><span class="mono-caption muted">{{entry.time}}</span></div>
+              <div class="row wrap"><strong>{{entry.name}}</strong><span class="caption num muted">{{entry.time}}</span></div>
               <p class="body"><span class="muted">{{entry.request}}</span> <span class="t-accent">→</span> {{entry.result}}</p>
             </div>
             <button class="btn-ghost btn-sm" onClick="{{entry.openLog}}">Pokaż log <span aria-hidden="true">↗</span></button>
@@ -225,11 +224,12 @@
     <summary class="between">
       <span class="row" style="gap:8px">
         <span class="auto-mcp-title">Dziennik akcji MCP</span>
-        <span class="badge mono">{{mcpLogCount}}</span>
+        <span class="badge num">{{mcpLogCount}}</span>
       </span>
-      <sc-if value="{{hasMcpReads}}" hint-placeholder-val="{{false}}">
-        <span class="caption muted mono">Odczyty: {{mcpReadTotal}}</span>
-      </sc-if>
+      <span class="row" style="gap:8px">
+        <sc-if value="{{hasMcpReads}}" hint-placeholder-val="{{false}}"><span class="caption muted num">Odczyty: {{mcpReadTotal}}</span></sc-if>
+        <svg class="arrow" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+      </span>
     </summary>
     <div class="auto-mcp-body">
       <sc-if value="{{noMcpLog}}" hint-placeholder-val="{{true}}">
@@ -238,11 +238,11 @@
       <sc-if value="{{hasMcpLog}}" hint-placeholder-val="{{false}}">
         <div class="list">
           <sc-for list="{{mcpRows}}" as="entry" hint-placeholder-count="2">
-            <div class="history-line" style="grid-template-columns:76px minmax(110px,.9fr) minmax(120px,.9fr) minmax(0,1.4fr) auto">
-              <span class="mono-caption muted">{{entry.time}}</span>
-              <span class="mono-caption" style="overflow-wrap:anywhere">{{entry.agent}} · {{entry.session}}</span>
-              <span class="mono-caption ui-strong" style="overflow-wrap:anywhere">{{entry.tool}}</span>
-              <span class="caption muted" style="overflow-wrap:anywhere">{{entry.argsSummary}} — <span class="{{entry.resultTone}}">{{entry.result}}</span></span>
+            <div class="mcp-line">
+              <span class="num muted">{{entry.time}}</span>
+              <span>{{entry.agent}} · {{entry.session}}</span>
+              <span class="mono-caption mcp-tool">{{entry.tool}}</span>
+              <span class="muted mcp-args">{{entry.argsSummary}} — <span class="{{entry.resultTone}}">{{entry.result}}</span></span>
               <span class="badge {{entry.decisionTone}}">{{entry.decisionText}}</span>
             </div>
           </sc-for>
@@ -254,24 +254,27 @@
 
 <sc-if value="{{deleting}}">
   <div class="scrim" onClick="{{closeDialog}}" onKeyDown="{{dialogKey}}">
-    <div class="dialog glass" role="dialog" aria-modal="true" aria-label="{{removeTitle}}" onClick="{{stop}}">
-      <h2 class="heading">{{removeTitle}}</h2>
+    <div class="dialog" data-tone="bad" data-small="true" role="dialog" aria-modal="true" aria-label="{{removeTitle}}" onClick="{{stop}}">
+      <div class="dlg-head">
+        <span class="dlg-sign" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/></svg></span>
+        <div class="dlg-head-copy"><h2 class="dlg-title">{{removeTitle}}</h2></div>
+      </div>
       <p class="ui-strong">{{deleting.name}}</p>
       <p>{{removeText}}</p>
       <sc-if value="{{hasError}}"><p role="alert" class="t-rose">{{error}}</p></sc-if>
-      <div class="row"><button class="btn-ghost" autoFocus="{{true}}" disabled="{{saving}}" onClick="{{closeDialog}}">Anuluj</button><button class="btn-primary" disabled="{{saving}}" onClick="{{confirmRemove}}">{{removeLabel}}</button></div>
+      <div class="dlg-foot"><button class="btn-quiet" autoFocus="{{true}}" disabled="{{saving}}" onClick="{{closeDialog}}">Anuluj</button><button class="btn-danger-solid" disabled="{{saving}}" data-busy="{{saving}}" onClick="{{confirmRemove}}"><sc-if value="{{saving}}" hint-placeholder-val="{{false}}"><span class="btn-spin" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg></span></sc-if>{{removeLabel}}</button></div>
     </div>
   </div>
 </sc-if>
 
 <sc-if value="{{log}}">
   <div class="scrim" onClick="{{closeDialog}}" onKeyDown="{{dialogKey}}">
-    <div class="dialog glass" role="dialog" aria-modal="true" aria-label="Wynik uruchomienia" onClick="{{stop}}">
-      <div class="between">
-        <h2 class="heading">Wynik uruchomienia</h2>
-        <button class="icon-btn" autoFocus="{{true}}" onClick="{{closeDialog}}" aria-label="Zamknij okno">✕</button>
+    <div class="dialog" role="dialog" aria-modal="true" aria-label="Wynik uruchomienia" onClick="{{stop}}">
+      <div class="dlg-head">
+        <div class="dlg-head-copy"><h2 class="dlg-title">Wynik uruchomienia</h2></div>
+        <button class="icon-btn" autoFocus="{{true}}" onClick="{{closeDialog}}" title="Zamknij okno" aria-label="Zamknij okno"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
       </div>
-      <span class="mono muted">{{log.time}} · {{log.trigger}} · {{log.duration}}</span>
+      <span class="caption num muted">{{log.time}} · {{log.trigger}} · {{log.duration}}</span>
       <sc-if value="{{log.head}}"><p class="mono caption muted result">{{log.head}}</p></sc-if>
       <p class="body result">{{log.result}}</p>
     </div>
@@ -280,19 +283,19 @@
 
 <sc-if value="{{dialog}}" hint-placeholder-val="{{false}}">
   <div class="scrim" onClick="{{leaveDialog}}" onKeyDown="{{dialogKey}}">
-    <div class="dialog glass auto-studio-modal" role="dialog" aria-modal="true" aria-label="{{title}}" onClick="{{stop}}">
+    <div class="dialog auto-studio-modal" role="dialog" aria-modal="true" aria-label="{{title}}" onClick="{{stop}}">
       <header class="auto-studio-head between">
-        <h2 class="auto-studio-title">{{title}}</h2>
+        <h2 class="dlg-title">{{title}}</h2>
         <div class="row" style="gap:8px">
-          <button type="button" class="btn-ghost btn-sm" onClick="{{toggleTemplatePick}}">✦ Szablony</button>
-          <button type="button" class="icon-btn" onClick="{{leaveDialog}}" aria-label="Zamknij okno">✕</button>
+          <button type="button" class="btn-ghost" aria-expanded="{{showTemplatePick}}" onClick="{{toggleTemplatePick}}">✦ Szablony</button>
+          <button type="button" class="icon-btn" onClick="{{leaveDialog}}" title="Zamknij okno" aria-label="Zamknij okno"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
         </div>
       </header>
 
       <sc-if value="{{showTemplatePick}}" hint-placeholder-val="{{false}}">
         <div class="auto-studio-tplbar">
           <label class="lbl grow">Wybierz gotowy szablon
-            <select class="auto-select" value="{{draft.templateId}}" onChange="{{pickTemplate}}">
+            <select class="field" value="{{draft.templateId}}" onChange="{{pickTemplate}}">
               <option value="">Bez szablonu</option>
               <sc-for list="{{templates}}" as="tpl"><option value="{{tpl.id}}">{{tpl.name}}</option></sc-for>
             </select>
@@ -307,7 +310,7 @@
           <input class="auto-name-hero" autoFocus="{{true}}" value="{{draft.name}}" onChange="{{typeName}}" placeholder="Nazwa automatyzacji, np. Poranny audyt repo" maxlength="80" aria-label="Nazwa">
           <label class="auto-prompt-wrap">
             <span class="auto-field-kicker">Polecenie</span>
-            <textarea class="auto-prompt-area" rows="10" value="{{draft.prompt}}" onChange="{{typePrompt}}" placeholder="Opisz, co agent ma regularnie robić (np. sprawdź otwarte PR, uruchom testy i podsumuj ryzykowne zmiany)."></textarea>
+            <textarea class="field auto-prompt-area" rows="10" value="{{draft.prompt}}" onChange="{{typePrompt}}" placeholder="Opisz, co agent ma regularnie robić (np. sprawdź otwarte PR, uruchom testy i podsumuj ryzykowne zmiany)."></textarea>
           </label>
           <span class="caption muted">Obsługuje ścieżki plików, /skille oraz komendy CLI.</span>
         </div>
@@ -318,7 +321,7 @@
             <span class="auto-field-kicker">Agent</span>
             <div class="auto-agent-select-row">
               <desk-avatar id="{{draft.agent}}" size="xs"></desk-avatar>
-              <select class="auto-select grow" disabled="{{remoteSelected}}" value="{{draft.agent}}" onChange="{{pickAgent}}" aria-label="Agent">
+              <select class="field grow" disabled="{{remoteSelected}}" value="{{draft.agent}}" onChange="{{pickAgent}}" aria-label="Agent">
                 <sc-for list="{{agents}}" as="agent"><option value="{{agent.id}}">{{agent.name}}</option></sc-for>
               </select>
             </div>
@@ -327,12 +330,12 @@
           <div class="auto-field-group">
             <span class="auto-field-kicker">Projekt</span>
             <sc-if value="{{localSelected}}" hint-placeholder-val="{{true}}">
-              <div class="row" style="gap:6px">
-                <select class="auto-select grow" value="{{draft.project}}" onChange="{{pickProject}}" aria-label="Projekt">
+              <div class="row" style="gap:8px">
+                <select class="field grow" value="{{draft.project}}" onChange="{{pickProject}}" aria-label="Projekt">
                   <option value="">Wybierz folder projektu…</option>
                   <sc-for list="{{projectOptions}}" as="po" hint-placeholder-count="5"><option value="{{po.id}}">{{po.name}}</option></sc-for>
                 </select>
-                <button class="btn-ghost btn-sm" type="button" disabled="{{saving}}" onClick="{{chooseProject}}" title="Wybierz folder z dysku">…</button>
+                <button class="btn-ghost btn-icon" type="button" disabled="{{saving}}" onClick="{{chooseProject}}" title="Wybierz folder z dysku" aria-label="Wybierz folder z dysku"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg></button>
               </div>
             </sc-if>
             <sc-if value="{{remoteSelected}}" hint-placeholder-val="{{false}}">
@@ -351,13 +354,13 @@
             </div>
 
             <sc-if value="{{timed}}" hint-placeholder-val="{{true}}">
-              <div class="row wrap" style="gap:4px;margin-top:6px" role="group" aria-label="Harmonogram">
+              <div class="row wrap" style="gap:4px;margin-top:4px" role="group" aria-label="Harmonogram">
                 <sc-for list="{{presets}}" as="preset" hint-placeholder-count="5">
                   <button type="button" class="chip" aria-pressed="{{preset.selected}}" onClick="{{preset.pick}}">{{preset.name}}</button>
                 </sc-for>
               </div>
               <sc-if value="{{custom}}" hint-placeholder-val="{{false}}">
-                <input class="field mono" style="margin-top:6px" autoCorrect="off" autoCapitalize="none" autoComplete="off" spellCheck="{{false}}" value="{{draft.cron}}" onChange="{{typeCron}}" placeholder="*/15 * * * *" maxlength="80" aria-label="Własny cron">
+                <input class="field mono" style="margin-top:4px" autoCorrect="off" autoCapitalize="none" autoComplete="off" spellCheck="{{false}}" value="{{draft.cron}}" onChange="{{typeCron}}" placeholder="*/15 * * * *" maxlength="80" aria-label="Własny cron">
               </sc-if>
               <sc-if value="{{showCron}}" hint-placeholder-val="{{true}}">
                 <span class="caption muted mono" style="margin-top:4px">Cron: <code>{{presetCron}}</code></span>
@@ -365,21 +368,21 @@
             </sc-if>
 
             <sc-if value="{{eventBased}}" hint-placeholder-val="{{false}}">
-              <div class="row wrap" style="gap:4px;margin-top:6px" role="group" aria-label="Zdarzenie">
+              <div class="row wrap" style="gap:4px;margin-top:4px" role="group" aria-label="Zdarzenie">
                 <sc-for list="{{events}}" as="event" hint-placeholder-count="4">
                   <button type="button" class="chip" aria-pressed="{{event.selected}}" onClick="{{event.pick}}">{{event.name}}</button>
                 </sc-for>
               </div>
               <sc-if value="{{gitPr}}"><span class="caption muted">Sprawdza otwarte PR co 2 minuty (wymaga gh).</span></sc-if>
-              <sc-if value="{{gitPush}}"><input class="field mono" style="margin-top:6px" autoCorrect="off" autoCapitalize="none" autoComplete="off" spellCheck="{{false}}" value="{{draft.branch}}" onChange="{{typeBranch}}" placeholder="Gałąź (puste = wszystkie)" aria-label="Gałąź"></sc-if>
-              <sc-if value="{{webhook}}"><input class="field mono" style="margin-top:6px" autoCorrect="off" autoCapitalize="none" autoComplete="off" spellCheck="{{false}}" value="{{draft.path}}" onChange="{{typePath}}" placeholder="/webhook" aria-label="Ścieżka webhooka"></sc-if>
-              <sc-if value="{{fileChange}}"><input class="field mono" style="margin-top:6px" autoCorrect="off" autoCapitalize="none" autoComplete="off" spellCheck="{{false}}" value="{{draft.glob}}" onChange="{{typeGlob}}" placeholder="src/**/*.ts" aria-label="Wzorzec plików"></sc-if>
+              <sc-if value="{{gitPush}}"><input class="field mono" style="margin-top:4px" autoCorrect="off" autoCapitalize="none" autoComplete="off" spellCheck="{{false}}" value="{{draft.branch}}" onChange="{{typeBranch}}" placeholder="Gałąź (puste = wszystkie)" aria-label="Gałąź"></sc-if>
+              <sc-if value="{{webhook}}"><input class="field mono" style="margin-top:4px" autoCorrect="off" autoCapitalize="none" autoComplete="off" spellCheck="{{false}}" value="{{draft.path}}" onChange="{{typePath}}" placeholder="/webhook" aria-label="Ścieżka webhooka"></sc-if>
+              <sc-if value="{{fileChange}}"><input class="field mono" style="margin-top:4px" autoCorrect="off" autoCapitalize="none" autoComplete="off" spellCheck="{{false}}" value="{{draft.glob}}" onChange="{{typeGlob}}" placeholder="src/**/*.ts" aria-label="Wzorzec plików"></sc-if>
             </sc-if>
 
             <sc-if value="{{hasAdditional}}" hint-placeholder-val="{{false}}">
-              <div class="row wrap" style="gap:4px;margin-top:6px">
+              <div class="row wrap" style="gap:4px;margin-top:4px">
                 <sc-for list="{{additionalTriggers}}" as="extra">
-                  <span class="badge row">{{extra.label}} <button class="icon-btn" type="button" aria-label="Usuń wyzwalacz" onClick="{{extra.remove}}">✕</button></span>
+                  <span class="badge row">{{extra.label}} <button class="icon-btn auto-extra-x" type="button" title="Usuń wyzwalacz" aria-label="Usuń wyzwalacz" onClick="{{extra.remove}}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></span>
                 </sc-for>
               </div>
             </sc-if>
@@ -387,7 +390,7 @@
 
           <div class="auto-field-group">
             <span class="auto-field-kicker">Uprawnienia</span>
-            <select class="auto-select" disabled="{{remoteSelected}}" value="{{draft.permissions.mode}}" onChange="{{pickMode}}" aria-label="Uprawnienia">
+            <select class="field" disabled="{{remoteSelected}}" value="{{draft.permissions.mode}}" onChange="{{pickMode}}" aria-label="Uprawnienia">
               <option value="ask">Bez automatycznej zgody</option>
               <option value="yolo">Działa bez pytania</option>
               <option value="read">Tylko odczyt</option>
@@ -395,10 +398,10 @@
           </div>
 
           <details class="auto-adv-fold">
-            <summary>Więcej ustawień (host, model, limit, powiadomienia)</summary>
-            <div class="stack" style="gap:10px;padding-top:10px">
+            <summary class="between">Więcej ustawień (host, model, limit, powiadomienia)<svg class="arrow" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+            <div class="stack" style="padding-top:12px">
               <label class="lbl">Miejsce pracy
-                <select class="auto-select" value="{{draft.host}}" onChange="{{pickHost}}">
+                <select class="field" value="{{draft.host}}" onChange="{{pickHost}}">
                   <option value="local">Ten komputer</option>
                   <sc-for list="{{remoteHosts}}" as="host"><option value="{{host}}">{{host}}</option></sc-for>
                 </select>
@@ -447,8 +450,8 @@
       <footer class="auto-studio-foot between">
         <span class="caption muted">✦ Po zapisaniu działa automatycznie w tle, dopóki nie wstrzymasz.</span>
         <div class="row" style="gap:8px">
-          <button type="button" class="btn-ghost" onClick="{{closeDialog}}">Anuluj</button>
-          <button type="button" class="btn-primary nb-create-btn" disabled="{{saving}}" onClick="{{saveJob}}">{{saveBtnLabel}} <span class="kbd">⌘↵</span></button>
+          <button type="button" class="btn-quiet" onClick="{{closeDialog}}">Anuluj</button>
+          <button type="button" class="btn-primary" disabled="{{saving}}" data-busy="{{saving}}" onClick="{{saveJob}}"><sc-if value="{{saving}}" hint-placeholder-val="{{false}}"><span class="btn-spin" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg></span></sc-if>{{saveBtnLabel}} <span class="kbd">⌘↵</span></button>
         </div>
       </footer>
       </sc-if>

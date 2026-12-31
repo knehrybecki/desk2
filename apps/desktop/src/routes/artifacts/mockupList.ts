@@ -6,10 +6,12 @@ export interface Filter {
   kind: ArtifactKind;
   state: ArtifactState | null;
   project: string;
+  /** With the cancelled ones, also when no state is chosen. */
+  cancelled?: boolean;
 }
 
 export const inProject = (a: Artifact, { kind, project }: Pick<Filter, "kind" | "project">) => a.kind === kind && a.project === project;
-export const matches = (a: Artifact, filter: Filter) => inProject(a, filter) && (filter.kind !== "mockup" || !filter.state || a.state === filter.state);
+export const matches = (a: Artifact, filter: Filter) => inProject(a, filter) && (filter.kind !== "mockup" || (filter.state ? a.state === filter.state : filter.cancelled || a.state !== "cancelled"));
 
 /** Every project that has something, by name and with what waits in it for the owner. The loose conversations come last. */
 export function projectsOf(all: Artifact[]): { id: string; name: string; waiting: number }[] {

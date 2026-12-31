@@ -2,30 +2,25 @@ import { Fragment, memo, useEffect, useMemo, useRef, useState, type ReactNode } 
 import type { AvatarState } from "@desk2/protocol";
 import { AgentAvatar } from "@/components/AgentAvatar";
 import { CondensedBar } from "@/components/kit/work/CondensedBar";
-import { HelperGroup } from "@/components/kit/work/HelperGroup";
 import { PlanRail } from "@/components/kit/work/PlanRail";
-import { WorkTrail, type TrailStep } from "@/components/kit/work/WorkTrail";
 import { useTr } from "@/dc/useTr";
-import { answerParts, lasted, plural, previewRows, totals, within, type AnswerPart, type ChatView, type QuietStep } from "@/lib/answerParts";
+import { answerParts, lasted, plural, totals, within, type AnswerPart, type ChatView, type WorkPart } from "@/lib/answerParts";
 import { MOTION_MS, useChatMotionActive } from "@/lib/chatMotion";
 import { workedLabel, type Block, type ShellTurn, type ToolStatus } from "@/lib/chatModel";
 import { openChanges } from "@/lib/chatView";
 import { usePrefs } from "@/state/prefs";
-import { Counts, DiffLine, FileName } from "./DiffLines";
+import { Counts, FileName } from "./DiffLines";
 import { Fold, linkedName, Toggle, useOpen } from "./fold";
-import { HelperWindow, HelperWork } from "./HelperDialog";
 import { Chevron, D, Icon } from "./icons";
 import { PictureCard } from "./PictureCard";
 import { RichMarkdown } from "./RichMarkdown";
 import { ChatCardProvider, useChatCardEnv } from "./cards/ChatCardContext";
 import { MentionedAt, SlugText } from "./SessionLink";
+import { WorkThread } from "./WorkThread";
 import "./parts.css";
 
 /** What Claude says when there is nothing to condense yet. */
 export const TOO_SHORT = "Not enough messages to compact.";
-
-/** Very large file previews open and close immediately so huge diffs never stutter height layout. */
-const MAX_ANIMATED_DIFF_ROWS = 24;
 
 interface AnswerProps {
   chatId: string;
@@ -45,6 +40,12 @@ interface AnswerProps {
   /** Whose answer it is, for the row of its helpers. */
   agent?: string;
   agentName?: string;
+  /** Who works: "Claude", or the name of a bot. */
+  who?: string;
+  /** Since when the agent works on this answer. */
+  since?: number;
+  /** The agent stands until the owner answers. */
+  waits?: boolean;
 }
 
 type Tr = (text: string) => string;
@@ -191,162 +192,6 @@ function State({ status, tr, time, motionActive, wasRunning = false }: { status:
   );
 }
 
-/** What a step was about; a step about a session names it with a link. */
-const StepText = ({ step }: { step: QuietStep }) => (
-  <>
-    <span className="cx-verb">{step.verb}</span>
-    {step.what && <span className="cx-what" title={step.what}>{step.kind === "session" ? <SlugText text={step.what} /> : step.what}</span>}
-  </>
-);
-
-/** Steps of one kind that came one after another are one step of the trail, with what each of them was about. */
-function trailSteps(steps: QuietStep[]): TrailStep[] {
-  const out: (TrailStep & { verb: string; sources: string[] })[] = [];
-  for (const step of steps) {
-    // Without a consent nothing was done, which is no error.
-    const state = step.status === "running" ? "run" : step.status === "error" && step.kind !== "denied" ? "bad" : "done";
-    const last = out.at(-1);
-    const named = step.kind === "session" && step.what;
-    if (!named && last && last.verb === step.verb && last.kind === step.kind && last.state === state && step.what) last.sources.push(step.what);
-    else out.push({ key: step.key, kind: step.kind, state, verb: step.verb, text: named ? <StepText step={step} /> : step.verb, sources: !named && step.what ? [step.what] : [] });
-  }
-  return out;
-}
-
-function Quiet({ part, view, tr, motionActive }: { part: Extract<AnswerPart, { kind: "quiet" }>; view: ChatView; tr: Tr; motionActive: boolean }) {
-  const { steps, line, running, failed } = part;
-  const [first] = steps;
-  const everRanRef = useRef(running);
-  if (running) everRanRef.current = true;
-
-  if (view === "full") {
-    const told = first.output.trim() || (first.kind === "mcp" || first.kind === "other" || first.kind === "denied" ? first.input.trim() : "");
-    return (
-      <WorkTrail
-        icon={first.kind}
-        title={<StepText step={first} />}
-        name={first.kind === "session" ? linkedName(`${first.verb} ${first.what}`) : undefined}
-        end={first.kind !== "denied" && <State status={first.status} tr={tr} motionActive={motionActive} wasRunning={everRanRef.current} />}
-        animate={motionActive}
-      >
-        {told && <pre className="cx-out">{told}</pre>}
-      </WorkTrail>
-    );
-  }
-  const about = steps.some((step) => step.kind === "session");
-  return (
-    <WorkTrail
-      icon={first.kind}
-      sign={running ? <StepStateIcon status="running" wasRunning /> : motionActive && everRanRef.current && !failed ? <StepStateIcon status="ok" wasRunning /> : undefined}
-      title={about ? <span><SlugText text={line} /></span> : <span>{line}</span>}
-      name={about ? linkedName(line) : undefined}
-      end={failed > 0 && <span className="kw-bad">{failed > 1 ? tr("błędy: {n}").replace("{n}", String(failed)) : tr("błąd")}</span>}
-      steps={trailSteps(steps)}
-      animate={motionActive}
-    />
-  );
-}
-
-function Thinking({ part, tr, lang, motionActive }: { part: Extract<AnswerPart, { kind: "thinking" }>; tr: Tr; lang: string; motionActive: boolean }) {
-  const [liveSec, setLiveSec] = useState(() => Math.max(1, Math.floor(part.ms / 1000)));
-  useEffect(() => {
-    if (!part.running) return;
-    setLiveSec(Math.max(1, Math.floor(part.ms / 1000)));
-    const id = window.setInterval(() => setLiveSec((s) => s + 1), 1000);
-    return () => window.clearInterval(id);
-  }, [part.running, part.ms]);
-
-  const time = part.ms >= 1000 ? lasted(part.ms, lang) : "";
-  return (
-    <WorkTrail
-      title={<span>{part.running ? tr("Myśli…") : time ? tr("Myślał {t}").replace("{t}", time) : tr("Myślał")}</span>}
-      end={part.running && <RollingSeconds seconds={liveSec} animate={motionActive} />}
-      steps={part.text ? [{ key: "said", kind: "think", state: part.running ? "run" : "done", text: part.text }] : []}
-      defaultOpen
-      animate={motionActive}
-    />
-  );
-}
-
-function File({
-  part,
-  chatId,
-  turnId,
-  root,
-  view,
-  tr,
-  motionActive,
-  liveCounts,
-  enter,
-}: {
-  part: Extract<AnswerPart, { kind: "file" }>;
-  view: ChatView;
-  tr: Tr;
-  motionActive: boolean;
-  liveCounts: boolean;
-  enter: boolean;
-} & Pick<AnswerProps, "chatId" | "turnId" | "root">) {
-  const { change, status, output } = part;
-  const path = within(part.path, root);
-  const { rows, more } = useMemo(() => (change ? previewRows(change, view === "full" ? 60 : 8) : { rows: [], more: false }), [change, view]);
-  const everRanRef = useRef(status === "running");
-  if (status === "running") everRanRef.current = true;
-  const animateFold = motionActive && rows.length <= MAX_ANIMATED_DIFF_ROWS;
-  const head = (
-    <>
-      <Icon d={D.edit} />
-      <FileName path={path} kind={change?.kind} from={change?.moved && change.path} tr={tr} />
-      <span className="grow" />
-      {change && status !== "error" && <Counts {...change} animate={liveCounts} />}
-      <State status={status} tr={tr} motionActive={motionActive} wasRunning={everRanRef.current} />
-    </>
-  );
-  if (status === "error") return <Card head={head} open={view === "full"} animateFold={motionActive} enter={enter}>{output.trim() && <pre className="cx-out">{output}</pre>}</Card>;
-  return (
-    <Card head={head} open={part.preview} animateFold={animateFold} enter={enter}>
-      {rows.length > 0 && (
-        <>
-          <div className="cx-diff"><div className="cx-lines">{rows.map((row, i) => <DiffLine key={i} row={row} path={path} numbers={[row.now ?? row.old]} />)}</div></div>
-          {/* The pane shows what is done; a step that still runs is not there yet. */}
-          {more && status === "ok" && <button type="button" className="cx-more" onClick={() => openChanges(chatId, turnId, part.path)}>{tr("Pokaż całość")}</button>}
-        </>
-      )}
-    </Card>
-  );
-}
-
-function Command({
-  part,
-  view,
-  tr,
-  lang,
-  motionActive,
-  enter,
-}: {
-  part: Extract<AnswerPart, { kind: "command" }>;
-  view: ChatView;
-  tr: Tr;
-  lang: string;
-  motionActive: boolean;
-  enter: boolean;
-}) {
-  const { command, output, status, ms } = part;
-  const long = command.includes("\n") || command.length > 90;
-  const told = [long ? `$ ${command}` : "", output.replace(/\s+$/, "")].filter(Boolean).join("\n\n");
-  const firstLine = command.trim().split("\n")[0] ?? "";
-  const everRanRef = useRef(status === "running");
-  if (status === "running") everRanRef.current = true;
-  const head = (
-    <>
-      <Icon d={D.shell} />
-      <span className="cx-what cx-command" title={shorten(command, 600)}>{firstLine}</span>
-      <span className="grow" />
-      <State status={status} tr={tr} time={lasted(ms, lang)} motionActive={motionActive} wasRunning={everRanRef.current} />
-    </>
-  );
-  return <Card head={head} open={view === "full"} animateFold={motionActive} enter={enter}>{told && <pre className="cx-out">{told}</pre>}</Card>;
-}
-
 /** Owner-run "!" shell command card reusing the exact command card look, with live output, exit code, and Stop. */
 export const OwnerShellCard = memo(function OwnerShellCard({
   turn,
@@ -440,35 +285,6 @@ function Peer({ part, root, tr, motionActive, enter }: { part: Extract<AnswerPar
   );
 }
 
-const brandOf = (agent: string) => (/gemini|antigravity|agy/i.test(agent) ? "antigravity" : /codex|gpt/i.test(agent) ? "codex" : "claude");
-
-/** Up to so many helpers are seen from the start; a longer row is opened by the person. */
-const HELPERS_OPEN = 4;
-
-/** Everyone the agent called to help at that moment. Their work opens in a window, and in the full view it is right there. */
-function Helpers({ parts, lead, leadAvatar, view, root, motionActive, ...ids }: { parts: HelperPart[]; lead: string; leadAvatar: string; motionActive: boolean } & Pick<AnswerProps, "chatId" | "turnId" | "root" | "view">) {
-  const [shown, show] = useState<string | null>(null);
-  const workOf = (id: string) => {
-    const part = parts.find((p) => p.card.id === id);
-    return part && { turnId: ids.turnId, children: part.children, card: part.card };
-  };
-  const full = view === "full";
-  return (
-    <>
-      <HelperGroup
-        lead={lead}
-        leadAvatar={leadAvatar}
-        helpers={parts.map(({ card }) => ({ id: card.id, avatar: brandOf(card.agent), name: card.agent, task: card.task, step: card.step, status: card.status }))}
-        defaultOpen={full || parts.length <= HELPERS_OPEN}
-        animate={motionActive}
-        onOpen={show}
-        detail={full ? (id) => <HelperWork chatId={ids.chatId} root={root} work={workOf(id)!} /> : undefined}
-      />
-      {shown && <HelperWindow chatId={ids.chatId} root={root} work={workOf(shown) ?? null} onClose={() => show(null)} />}
-    </>
-  );
-}
-
 function Changes({
   part,
   chatId,
@@ -504,30 +320,47 @@ function Changes({
   );
 }
 
-type HelperPart = Extract<AnswerPart, { kind: "agent" }>;
-type ShownPart = Exclude<AnswerPart, HelperPart> | { kind: "helpers"; key: string; parts: HelperPart[] };
+type ShownPart = Exclude<AnswerPart, WorkPart> | { kind: "work"; key: string; parts: WorkPart[] };
 
-/** Helpers called one after another are one group, under the key of the first, so that the group stays when one more comes. */
+/** Steps that came one after another, helpers among them, are one thread, under the key of the first, so that it stays when one more comes. */
 function together(parts: AnswerPart[]): ShownPart[] {
   const out: ShownPart[] = [];
   for (const part of parts) {
     const last = out.at(-1);
-    if (part.kind !== "agent") out.push(part);
-    else if (last?.kind === "helpers") last.parts.push(part);
-    else out.push({ kind: "helpers", key: part.key, parts: [part] });
+    switch (part.kind) {
+      case "thinking": case "quiet": case "file": case "command": case "agent":
+        if (last?.kind === "work") last.parts.push(part);
+        else out.push({ kind: "work", key: part.key, parts: [part] });
+        break;
+      default:
+        out.push(part);
+    }
   }
   return out;
 }
 
-const KIT = new Set<ShownPart["kind"]>(["thinking", "quiet", "plan", "helpers", "compaction"]);
+/** From the first of these steps to the end of the last one; 0 when it is not known. A key of a part is "view-index.n". */
+function tookOf(parts: WorkPart[], blocks: Block[]): number {
+  const times = parts.flatMap((part) => {
+    const keys = part.kind === "quiet" ? part.steps.map((step) => step.key) : [part.key.slice(part.key.indexOf("-") + 1)];
+    return keys.map((key) => blocks[parseInt(key, 10)]).flatMap((b) => {
+      if (b?.kind === "tool" && b.at !== undefined && b.ms !== undefined) return [b.at, b.at + b.ms];
+      if (b?.kind === "subagent" && b.from !== undefined && b.to !== undefined) return [b.from, b.to];
+      return b?.kind === "thinking" && b.from !== undefined && b.to !== undefined ? [b.from, b.to] : [];
+    });
+  });
+  return times.length ? Math.max(...times) - Math.min(...times) : 0;
+}
+
+const KIT = new Set<ShownPart["kind"]>(["work", "plan", "compaction"]);
 
 /** What the agent said and did, in the order in which it happened. */
-export const AnswerParts = memo(function AnswerParts({ chatId, turnId, blocks, view, root, running, noText, nested, at, stale = false, agent = "claude", agentName }: AnswerProps) {
+export const AnswerParts = memo(function AnswerParts({ chatId, turnId, blocks, view, root, running, noText, nested, at, stale = false, agent = "claude", agentName, who, since, waits }: AnswerProps) {
   const tr = useTr();
-  const { lang } = usePrefs();
   const motionActive = useChatMotionActive(chatId);
   const parentCardEnv = useChatCardEnv();
   const parts = useMemo(() => answerParts(blocks, { view, root, running, tr, noText, nested }), [blocks, view, root, running, tr, noText, nested]);
+  const groups = useMemo(() => together(parts), [parts]);
   const tooShort = blocks.some((b) => b.kind === "text" && b.text.trim() === TOO_SHORT);
   const ids = { chatId, turnId };
 
@@ -561,27 +394,25 @@ export const AnswerParts = memo(function AnswerParts({ chatId, turnId, blocks, v
   );
 
   const lastTextKey = running && motionActive ? parts.findLast((p) => p.kind === "text")?.key ?? null : null;
+  const lastLiveTailKey = running && !waits && groups.at(-1)?.kind === "text" ? groups.at(-1)!.key : null;
 
   const draw = (part: ShownPart, enter: boolean): ReactNode => {
     switch (part.kind) {
       case "text":
         return tooShort && part.text.trim() === TOO_SHORT
           ? null
-          : <div className="say"><RichMarkdown text={part.text} root={root} streaming={part.key === lastTextKey} /></div>;
-      case "thinking":
-        return <Thinking part={part} tr={tr} lang={lang} motionActive={motionActive} />;
-      case "quiet":
-        return <Quiet part={part} view={view} tr={tr} motionActive={motionActive} />;
-      case "file":
-        return <File part={part} {...ids} root={root} view={view} tr={tr} motionActive={motionActive} liveCounts={motionActive && running} enter={enter} />;
-      case "command":
-        return <Command part={part} view={view} tr={tr} lang={lang} motionActive={motionActive} enter={enter} />;
+          : <div className="say"><RichMarkdown text={part.text} root={root} streaming={part.key === lastTextKey} live={part.key === lastLiveTailKey} /></div>;
+      case "work":
+        return (
+          <WorkThread
+            parts={part.parts} last={part === groups.at(-1)} waits={waits} who={who || agentName || tr("Agent")} agent={agent} since={since}
+            took={tookOf(part.parts, blocks)} nested={nested} motion={motionActive} {...ids} root={root} view={view} running={running}
+          />
+        );
       case "picture":
         return <PictureCard part={part} tr={tr} enter={enter} label={<><span>{tr("Rysuje obrazek")}</span><StepStateIcon status="running" wasRunning /></>} />;
       case "plan":
-        return <PlanRail steps={part.steps} />;
-      case "helpers":
-        return <Helpers parts={part.parts} lead={agentName || tr("Agent")} leadAvatar={agent} {...ids} root={root} view={view} motionActive={motionActive} />;
+        return <PlanRail steps={part.steps} live={running && !waits && part.steps.some((step) => step.status === "running")} agent={agent} />;
       case "peer":
         return <Peer part={part} root={root} tr={tr} motionActive={motionActive} enter={enter} />;
       case "compaction":
@@ -604,7 +435,7 @@ export const AnswerParts = memo(function AnswerParts({ chatId, turnId, blocks, v
   const shown = (
     <ChatCardProvider value={cardEnv}>
       <div className="cx-parts">
-        {together(parts).map((part) => {
+        {groups.map((part) => {
           const enter = mountRef.current!.entered.has(part.key);
           // A part of the kit is not told that it is new: the place around it comes in.
           return KIT.has(part.kind) ? <div key={part.key} className={enter ? "cx-part-enter" : undefined}>{draw(part, enter)}</div> : <Fragment key={part.key}>{draw(part, enter)}</Fragment>;

@@ -222,7 +222,7 @@ To samo dzieje się, gdy w `tauri.conf.json` nadal jest placeholder `REPLACE_WIT
 ## Jak działają aktualizacje (bez CLI `gh`)
 
 1. Aplikacja używa wtyczki `tauri-plugin-updater`, a w runtime przypina endpoint wyłącznie do `https://github.com/knehrybecki/desk2/` (inne hosty lub ścieżki są odrzucane nawet przy nadpisaniu konfiguracji przez `--config`).
-2. Desk sprawdza sam 15 s po starcie i co 6 godzin. Nową wersję pokazuje dymek w prawym górnym rogu; po „Później” zostaje w menu „Więcej”, a dymek wraca dopiero przy następnej wersji. Ręcznie: **„Sprawdź teraz”** w **Opcje → Aktualizacje**.
+2. Desk sprawdza sam 15 s po starcie, potem co około 30 minut i po powrocie do okna (najwyżej raz na 10 minut). Brak sieci pomija bez słowa i próbuje znowu po 10–15 minutach. Nową wersję pokazuje dymek w prawym górnym rogu i przycisk „Aktualizuj” na dole lewego paska. Po „Później” dymek wraca dopiero przy następnej wersji, a przycisk zostaje. „Pomiń tę wersję” w oknie nowej wersji chowa oba, aż wyjdzie następna. Ręcznie: **„Sprawdź teraz”** w **Opcje → Aktualizacje**.
 3. Wynik pokazuje prawdziwą nową wersję i prawdziwy opis zmian (`notes` z `latest.json`).
 4. Instalacja następuje dopiero po kliknięciu użytkownika. Jeśli działają sesje agentów (również z zamkniętym/ukrytym kafelkiem — lista jest łączona z `hiddenSessions` i odświeżana z backendu przez `list_sessions`), Desk najpierw wyświetla pełną listę tych sesji i wymaga jawnego potwierdzenia.
 5. Na Linuxie AppImage podmienia się sam, plikiem dla swojego procesora (`linux-x86_64` albo `linux-aarch64` w `latest.json`). Desk z pakietu `.deb` nie podmienia się sam: „Pobierz” prowadzi prosto do nowego `.deb` dla tego procesora. `Desk Dev` też się nie aktualizuje i pokazuje link do GitHub Releases.

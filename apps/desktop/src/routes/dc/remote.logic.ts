@@ -271,7 +271,7 @@ export class Component extends DCLogic {
       routeNow: fastest ? this.tr('W domu: {route}, {ms} ms',{route: fastest.route, ms: fastest.latencyMs}) : this.tr('Brak połączonych telefonów'), routes: NET_ROUTES.map(r => ({...r, name:this.tr(r.name), note:this.tr(r.note), rec: !!r.rec, addr: addrOf(r.id), on: s.route === r.id, pick: () => { clearInterval(this.routeTimer); this.setState({route: r.id, testStep: -1}); }})),
       routeIroh: s.route === 'iroh', ownRelay: !!settings.relayUrl, toggleRelay: () => this.props.actions.toggleRelay(),
       testRoute, testing: s.testStep >= 0 && s.testStep < 3, showSteps: s.testStep >= 0, routeLatency: s.testStep >= 3 && route.ms != null ? this.tr('z internetu: {ms} ms',{ms: route.ms}) : '',
-      steps: NET_STEPS[s.route].map((label, i) => ({label:this.tr(label), state: s.testStep > i ? 'ok' : s.testStep === i ? 'run' : 'wait'})),
+      steps: NET_STEPS[s.route].map((label, i) => ({label:this.tr(label), run: s.testStep === i, still: s.testStep !== i, state: s.testStep > i ? 'ok' : s.testStep === i ? 'run' : 'wait'})),
       pushDevices: (isBrowserPreview() ? [
         {id: 'ios', name: 'iPhone 17 Pro', detail: unavailable},
         {id: 'android', name: 'Pixel 10', detail: unavailable}
@@ -283,7 +283,8 @@ export class Component extends DCLogic {
       bannerOpen: () => { this.setState({banner: false}); go('sesje'); },
       delivery: s.delivery, hasDelivery: !!s.delivery,
       online,total: devices.length,devices,empty: !devices.length,
-      networkDot: online ? 'dot dot--lg dot--emerald' : 'dot dot--lg',
+      networkDot: online ? 'dot dot--emerald' : 'dot',
+      wayBadge: info.running ? 'badge badge--emerald' : 'badge', wayDot: info.running ? 'dot dot--emerald' : 'dot',
       qrPath: qr.path, qrView: qr.view, valid,expired: !valid,
       codeLabel: this.tr(valid ? 'Kod ważny' : 'Wygeneruj nowy kod'),
       countdown: valid ? Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2,'0') : '',
@@ -293,7 +294,7 @@ export class Component extends DCLogic {
       waiting, decided: !waiting, result, desktopStatus: waiting ? this.tr('Czeka na Twoją zgodę') : result,
       resultClass: waiting ? 't-amber' : approved ? 't-emerald' : 't-rose',
       outcome: this.tr(approved ? 'Testy logowania uruchomione.' : 'Polecenie nie zostało uruchomione.'),
-      requestClass: waiting ? 'remote-box amber-glow live-border is-amber' : 'remote-box surface',
+      requestClass: waiting ? 'remote-box is-waiting' : 'remote-box surface',
       requestDot: waiting ? 'dot dot--amber is-ask' : approved ? 'dot dot--emerald' : 'dot dot--rose',
       approve: () => decide(true), reject: () => decide(false), resetRequest: set({decision: '',tab: 'start',notice: ''}),
       chatSent: s.chat, chatReady: !s.chat, sendChat: isBrowserPreview() ? set({chat: true}) : soon,
@@ -312,6 +313,7 @@ export class Component extends DCLogic {
         ...channel, on: false, disabled: true, title: unavailable, icon: REMOTE_ICONS[channel.kind], toggle: soon
       })),
       modal: !!s.dialog,confirming: !!target,addingSSH: s.dialog === 'ssh',
+      dialogTone: target ? 'bad' : 'plain', dialogSmall: !!target,
       dialogTitle: target ? 'Odłączyć ' + target.name + '?' : 'Dodaj host SSH',
       cancel,
       dialogKey: e => {

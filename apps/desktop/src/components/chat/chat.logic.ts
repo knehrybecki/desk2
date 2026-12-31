@@ -8,7 +8,11 @@ import { ModelPicker, type PickerSource } from "./ModelPicker";
 import { AnswerParts, OwnerShellCard, WorkStatusLine } from "./AnswerParts";
 import { ChangesPane } from "./ChangesPane";
 import { CopyButton } from "./CopyButton";
+import { UserMessageText } from "./UserMessageText";
 import { DictationWaveform } from "./DictationWaveform";
+import { ComposerCaption, ComposerLight, ComposerWork } from "@/components/kit/composer/Composer";
+import { lightState, workStep } from "@/lib/composerLight";
+import { nextCaption } from "@/lib/liveStage";
 import { ConsentAnswer, ConsentCard } from "@/components/kit/work/ConsentCard";
 import { PriceMark } from "@/components/PriceMark";
 import { isChatMotionActive, MOTION_MS } from "@/lib/chatMotion";
@@ -26,8 +30,8 @@ import { isQuestionTool } from "@/lib/attention";
 import { asksOnly, isAcp, isGenericAcp, threadModel } from "@/lib/tileChat";
 import { CHAT_EFFORTS, CHAT_MODELS, CHAT_PERMS, NO_BRAKE_NOTE, effortArg } from "@/lib/chatCatalog";
 import { brandAvatarId, effortLabel, effortTier, type DiscoveredModel, type SelectedModel } from "@/lib/chatChoices";
-import { changedFiles, type ChatView } from "@/lib/answerParts";
-import { alwaysText, answeredWhat, approvalSummary, askNeedsRaw, askTitle, contextPercent, workedLabel, type AgentTurn, type Block, type Turn } from "@/lib/chatModel";
+import { askedChange, writesWholeFile, changedFiles, type ChatView } from "@/lib/answerParts";
+import { alwaysText, answeredWhat, approvalSummary, askNeedsRaw, askTitle, contextPercent, describeTool, workedLabel, type AgentTurn, type Block, type Turn } from "@/lib/chatModel";
 import { CHAT_VIEWS, nextChatView, setChatView, toggleChanges } from "@/lib/chatView";
 import { hasDeskModifier } from "@/lib/platform";
 import { chatOwnsSelectAll, formatChatTranscript, isChatSelectAllKey, isTextField, shouldSelectComposerFirst } from "@/lib/chatSelection";
@@ -35,7 +39,7 @@ import { commandRows, deskCommands, findCommand, matching, parseCommand, typedCo
 import { parseOwnerShell } from "@/lib/ownerShell";
 import type { PickedAttachment, Thread, ThreadMeta } from "@/lib/chatStore";
 import { insertMark, isImage, pastedFiles, previewOf, renumberMarks } from "@/lib/attachments";
-import { flushDrafts, keepDraft, readDraft, registerComposer } from "@/lib/composerDrafts";
+import { flushDrafts, keepDraft, readDraft, registerComposer, touchComposer } from "@/lib/composerDrafts";
 import { canAskSwarm } from "@/lib/swarmAsk";
 import { displayCombo, polishesPrompt, type KeyMap } from "@/lib/keys";
 import { asDraft, keepSentImages, recallable } from "@/lib/messageRecall";
@@ -64,9 +68,14 @@ export interface ChatPeer {
   source: PickerSource;
 }
 
+/** A computer in the menu under the message field. `pick` gets what is written in the field. */
+export interface ComputerChoice { name: string; note: string; on: boolean; pick: (draft: { text: string; attachments: PickedAttachment[] }) => void }
+
 export interface ChatPaneProps {
   thread: Thread;
   peer?: ChatPeer;
+  /** Where the conversation can go on, when the owner has more than one computer. */
+  computers?: ComputerChoice[];
   ownerFirstName?: string;
   /** Project files for the @ menu and installed skills for the / menu. */
   files: string[];
@@ -130,7 +139,7 @@ export interface ChatPaneProps {
     send: (text: string, attachments: PickedAttachment[], swarm?: true) => void;
     /** Messages written while the agent works; without a queue the composer waits for the end of the turn. */
     queue?: MessageQueue;
-    enqueue?: (text: string, attachments: PickedAttachment[], swarm?: true) => void;
+    enqueue?: (text: string, attachments: PickedAttachment[], swarm?: true, when?: "now" | "after") => void;
     /** The owner clicked on a card in the conversation: its words come from the agent, so they are not the owner's own. */
     sendFromCard?: (text: string, attachments: PickedAttachment[]) => void;
     interrupt: () => void;
@@ -196,11 +205,17 @@ const VIEW_TEXT: Record<ChatView, { name: string; note: string }> = {
   full: { name: "Pełny", note: "Każdy krok osobno, z poleceniami i wynikami" },
 };
 
+/** The sign of a request; a plan has none of its own. */
+const kindOf = (tool: string, summary: string) => {
+  const { kind } = describeTool(tool, summary);
+  return kind === "plan" ? "other" : kind;
+};
+
 const hhmm = (ms: number) => {
   const d = new Date(ms);
   return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
 };
-const base = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
+const base = (p: string | null | undefined) => (p ? p.split(/[\\/]/).filter(Boolean).pop() ?? p : "");
 /** `@file` or `/skill` being typed at the end of the message; a path is neither. */
 const MENTION = /(^|\s)(@\S*|\/[\w:.-]*)$/;
 
@@ -273,6 +288,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
   private caretOf = "";
   /** The first focus in a conversation puts the cursor behind the draft. A click then moves it to its own place. */
   private onFieldFocus = () => {
+    touchComposer(this.id);
     if (this.caretOf === this.id) return;
     this.caretOf = this.id;
     this.field?.setSelectionRange(this.field.value.length, this.field.value.length);
@@ -739,13 +755,24 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       : this.tr("Skopiowano tylko część rozmowy. Wiadomości: {n}. Wcześniejszych nie udało się wczytać.", { n: count }));
   }
 
+  private pickComputer(to: ComputerChoice) {
+    const id = this.id;
+    const draft = { text: this.draft, attachments: this.atts() };
+    this.setState({ menu: "" });
+    if (to.on) return;
+    to.pick(draft);
+    // Only an empty conversation goes there with its words; else they stay in this one.
+    if (this.props.thread.chat.turns.length) return;
+    this.setState((s) => ({ drafts: { ...s.drafts, [id]: "" }, attachments: { ...s.attachments, [id]: [] } }));
+  }
+
   /** Lines sent here from a file go into the message that is being written. */
   private bindDraft() {
     this.unregisterDraft?.();
     this.unregisterDraft = registerComposer(this.id, (edit) => {
       this.untypedDrafts.add(this.id);
       this.setDraft(edit(this.draft));
-    });
+    }, () => this.submit(false, true));
   }
 
   componentDidMount() {
@@ -907,12 +934,15 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       return { text: raw, raw: "" };
     }
     const { kind, minutes } = humanError(raw);
+    const serverErr = kind === "other" && raw.trim().length <= 400
+      && /\b(?:500|502|503|504|529)\b|internal server error|bad gateway|service unavailable|overloaded|server_error|api_error/i.test(raw);
     const said = kind === "silent" ? this.tr("Model nie odpowiedział w {n} min. Wyślij wiadomość jeszcze raz albo wybierz inny model.", { n: minutes })
       : kind === "limit"
         ? this.props.autoSwitchAccounts === false
           ? this.tr("Konto wyczerpało limit. Automatyczne przełączanie jest wyłączone — wybierz inne konto lub model w selektorze albo włącz je w Konta i limity.")
           : this.tr("Konto wyczerpało limit. Poczekaj na odnowienie albo wybierz inne konto lub model.")
       : kind === "login" ? this.tr("Konto nie jest zalogowane. Zaloguj je w Ustawieniach i wyślij wiadomość jeszcze raz.")
+      : serverErr ? this.tr("Serwer modelu nie odpowiada. To, co powstało do tej pory, zostaje.")
       : "";
     return said ? { text: said, raw } : { text: raw, raw: "" };
   }
@@ -1148,12 +1178,16 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
   }
 
   /** Now, or after the answer that is being written. */
-  private deliver(text: string, attachments: PickedAttachment[], swarm = false) {
+  private deliver(text: string, attachments: PickedAttachment[], swarm = false, when: "now" | "after" = "now") {
     const { thread: { chat }, actions } = this.props;
     const how = swarm ? [true] as const : [] as const;
     keepSentImages(attachments);
     this.animateComposerShrink();
-    if (chat.busy) return actions.enqueue?.(text, attachments, ...how);
+    if (chat.busy) {
+      return when === "after"
+        ? actions.enqueue?.(text, attachments, swarm ? true : undefined, "after")
+        : actions.enqueue?.(text, attachments, ...how);
+    }
     this.pendingLocalSend = { threadId: this.id, prevCount: chat.turns.length };
     if (this.scrollKeeper) {
       this.scrollKeeper.goToBottom(false);
@@ -1187,12 +1221,12 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     this.submit(false, true);
   }
 
-  private submit(asked = false, heard = false) {
+  private submit(asked = false, heard = false, when: "now" | "after" = "now") {
     const { thread: { meta, chat }, actions } = this.props;
     if (this.state.listening && this.dictation && !heard && this.lastWords === undefined) return this.awaitLastWords();
     // Pressed again, it does not wait any more.
     this.forgetLastWords();
-    if (this.reading) return void this.reading.then(() => this.submit());
+    if (this.reading) return void this.reading.then(() => this.submit(asked, heard, when));
     const rawDraft = this.state.partialDraft
       ? [this.draft.trimEnd(), this.state.partialDraft.trim()].filter(Boolean).join(" ")
       : this.draft;
@@ -1223,7 +1257,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     const command = this.swarming ? parseCommand(combined) : null;
     const swarm = this.swarming && !command;
     if (command) this.props.toast(this.tr("„/{name}” poszło bez roju. Rój czeka na następną wiadomość.", { name: command.name }));
-    this.deliver(combined, atts, swarm);
+    this.deliver(combined, atts, swarm, when);
     this.setState((s) => ({
       ...(swarm ? { swarm: { ...s.swarm, [this.id]: false } } : {}),
       drafts: { ...s.drafts, [this.id]: "" },
@@ -1274,7 +1308,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     }
   }
 
-  private turnVals(t: AgentTurn, last: boolean, fallbackAvatar: string, fallbackModel: string, thinkLabel: string, flowCards: Vals[]): Vals {
+  private turnVals(t: AgentTurn, last: boolean, fallbackAvatar: string, fallbackModel: string, thinkLabel: string, who: string, flowCards: Vals[]): Vals {
     const s = this.state;
     const { thread, actions } = this.props;
     const text = textOf(t.blocks);
@@ -1295,8 +1329,8 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     const turnAvatar = this.props.botAvatar || (t.agent ? brandAvatarId(t.agent, turnProg) : fallbackAvatar);
     const turnModel = this.props.botName || t.model || fallbackModel;
     const view = this.props.view ?? "normal";
-    const avatarState = mapAvatarState({ error: t.error, waitingForApproval: ask, working: running });
     const thinking = live && (!lastBlock || lastBlock.kind === "thinking");
+    const avatarState = mapAvatarState({ error: t.error, waitingForApproval: ask, status: thinking ? "thinking" : undefined, working: running });
     const working = live && !!lastBlock && lastBlock.kind !== "thinking";
     const workStatus = thinking
       ? createElement(WorkStatusLine, {
@@ -1319,11 +1353,13 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
         : null;
     const resolved = !ask ? s.resolvedAsks[t.id] : undefined;
     const metaEnter = this.settledLiveTurns.has(t.id);
+    const agentColor = (t.agent ?? this.agent ?? "").toLowerCase();
     return {
       key: t.id,
       agentTurnClass: this.newTurnIds.has(t.id) ? "agent-turn is-new" : "agent-turn",
       agentTurn: true, user: false, running, at: t.at, time: hhmm(t.at),
       agent: turnAvatar,
+      agentColor,
       model: turnModel,
       hasModelTag: Boolean(turnModel),
       avatarState,
@@ -1342,7 +1378,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
             chatId: thread.meta.id, turnId: t.id, blocks: t.blocks, view, root: thread.meta.cwd, running, noText: sameAsError,
             at: running ? undefined : t.endedAt ?? t.seen ?? t.at,
             stale: !last,
-            agent: turnAvatar, agentName: turnModel,
+            agent: turnAvatar, agentName: turnModel, who, since: t.at, waits: last && running && !!pend,
           })
         : null,
       copyButton: copyText ? createElement(CopyButton, { onCopy: () => this.copy(copyText) }) : null,
@@ -1358,7 +1394,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
   }
 
   /** The request the agent waits with, over the message field. Typing does not make it anew. */
-  private consentCard(avatar: string, turnId: string | undefined): ReactNode {
+  private consentCard(who: string, turnId: string | undefined): ReactNode {
     if (this.consent?.from === this.props) return this.consent.card;
     const { thread, actions } = this.props;
     const pend = thread.chat.pending;
@@ -1380,7 +1416,10 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       if (click.detail && !document.activeElement?.matches("input, textarea, select, [contenteditable]:not([contenteditable=false])")) this.field?.focus();
     };
     const card = createElement(ConsentCard, {
-      key: pend.id, avatar, title: askTitle(pend, tr), place: this.props.peer ? [this.props.peer.name, pend.cwd].filter(Boolean).join(" · ") : pend.cwd, disabled: !!this.props.peer?.off || !!this.props.peer?.noConsents, why: this.props.peer?.noConsents, request, raw: pend.summary, rawOpen: askNeedsRaw(pend.tool, pend.summary), brake,
+      // Whether the file is there already is not looked up: the agent chose the path and nobody has agreed yet. On Windows
+      // a look at `\\host\share`, also through a link in the project, would already connect to that computer.
+      note: writesWholeFile(pend.tool) && createElement("span", { className: "kw-replaces" }, tr("Może zastąpić cały plik")),
+      key: pend.id, who, kind: pend.tool === "commandExecution" ? "shell" : pend.tool === "fileChange" ? "edit" : kindOf(pend.tool, pend.summary), change: brake.length ? null : askedChange(pend.tool, pend.summary), title: askTitle(pend, tr), place: this.props.peer ? [this.props.peer.name, pend.cwd].filter(Boolean).join(" · ") : pend.cwd, disabled: !!this.props.peer?.off || !!this.props.peer?.noConsents, why: this.props.peer?.noConsents, request, raw: pend.summary, rawOpen: askNeedsRaw(pend.tool, pend.summary), brake,
       always: pend.alwaysRule ? alwaysText(pend.alwaysRule, tr) : undefined, enter: this.enteredAskIds.has(pend.id),
       onAllow: (e) => answer(true, false, e), onAlways: (e) => answer(true, true, e), onDeny: (e) => answer(false, false, e), onReview: actions.openReview,
     });
@@ -1431,7 +1470,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
   }
 
   /** The messages in the window of the conversation. All they depend on is in `from` in `renderVals`. */
-  private listTurns(lastAgent: Turn | undefined, avatar: string, modelName: string, thinkLabel: string): { turns: Vals[]; hiddenTurns: number; changesPane: ReactNode } {
+  private listTurns(lastAgent: Turn | undefined, avatar: string, modelName: string, thinkLabel: string, who: string): { turns: Vals[]; hiddenTurns: number; changesPane: ReactNode } {
     const { thread: { meta, chat }, actions } = this.props;
     const s = this.state;
     const flowCards = this.flowCards();
@@ -1469,22 +1508,29 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
               }),
             }
           : t.role === "user"
-            ? {
-                key: t.id,
-                user: true,
-                agentTurn: false,
-                userTurnClass: this.sentHereIds.has(t.id) ? "user-turn stack is-sent" : this.newTurnIds.has(t.id) ? "user-turn stack is-new" : "user-turn stack",
-                at: t.at,
-                text: t.text,
-                hasText: !!t.text,
-                files: t.attachments.filter((p) => !previewOf(p)).map(base),
-                images: t.attachments.filter(previewOf).map((p) => ({ name: base(p), src: previewOf(p) })),
-                hasImages: t.attachments.some(previewOf),
-                time: hhmm(t.at),
-                copyButton: createElement(CopyButton, { onCopy: () => this.copy(t.text) }),
-                quote: () => this.quote(t.text),
-              }
-            : this.turnVals(t, t === lastAgent, avatar, modelName, thinkLabel, flowCards[i]),
+            ? (() => {
+                const files = t.attachments.filter((p) => !previewOf(p)).map(base);
+                return {
+                  key: t.id,
+                  user: true,
+                  agentTurn: false,
+                  userTurnClass: this.sentHereIds.has(t.id) ? "user-turn stack is-sent" : this.newTurnIds.has(t.id) ? "user-turn stack is-new" : "user-turn stack",
+                  agentColor: (this.agent ?? "").toLowerCase(),
+                  at: t.at,
+                  text: t.text,
+                  textSlot: t.text ? createElement(UserMessageText, { text: t.text }) : null,
+                  hasText: !!t.text,
+                  files,
+                  hasFiles: files.length > 0,
+                  images: t.attachments.filter(previewOf).map((p) => ({ name: base(p), src: previewOf(p) })),
+                  hasImages: t.attachments.some(previewOf),
+                  during: !!t.during,
+                  time: hhmm(t.at),
+                  copyButton: createElement(CopyButton, { onCopy: () => this.copy(t.text) }),
+                  quote: () => this.quote(t.text),
+                };
+              })()
+            : this.turnVals(t, t === lastAgent, avatar, modelName, thinkLabel, who, flowCards[i]),
       ];
     });
     turns.push(...eventsBefore(Infinity));
@@ -1530,7 +1576,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     const from = [this.props, chat.turns, s.visibleLimit, s.resolvedAsks, s.tick];
     if (!this.shownTurns || from.some((x, i) => x !== this.shownTurns!.from[i])) {
       const thinkLabel = this.tr("{who} myśli…", { who: this.props.botName || (tileAgent ? author : model.short) });
-      this.shownTurns = { from, ...this.listTurns(lastAgent, displayAvatar, displaySub, thinkLabel) };
+      this.shownTurns = { from, ...this.listTurns(lastAgent, displayAvatar, displaySub, thinkLabel, displayName) };
     }
     const { turns, hiddenTurns, changesPane } = this.shownTurns;
     const draft = this.draft;
@@ -1545,6 +1591,12 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     const skillList = (mention[0] === "/" ? skills.filter((f) => f.toLowerCase().includes(q)) : skills).slice(0, 6);
     const atts = this.atts();
     const queueing = chat.busy && !!actions.queue && (!!displayDraft.trim() || atts.length > 0);
+    const improving = s.improving !== null && s.improving === this.draft;
+    const light = lightState({
+      live: actions.liveActive ? actions.liveState : null, dictating: s.listening, improving, busy: chat.busy, waits: !!chat.pending,
+      ready: !!displayDraft.trim() || atts.length > 0,
+    });
+    const atWork = light === "working" && lastAgent?.role === "agent" && lastAgent.running ? lastAgent : null;
     const pct = contextPercent(chat.usage);
     const limit = chat.usage?.contextLimit ?? 200_000;
     const stampTime = chat.turns[0] ? hhmm(chat.turns[0].at) : "";
@@ -1700,6 +1752,8 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       shellModeCwd: meta.projectName || base(meta.cwd || cleanDir),
       promptHint: s.listening
         ? this.tr("Mów teraz — słowa pojawią się tutaj…")
+        : chat.busy && actions.queue
+          ? this.tr("Napisz polecenie — Enter wyśle od razu")
         : actions.runShell
           ? this.tr("Zapytaj o cokolwiek, @ plik, / polecenie albo ! w powłoce")
           : this.tr("Zapytaj o cokolwiek, @ plik albo / polecenie"),
@@ -1812,7 +1866,14 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       })), noConnectors: !mcp.length || !!this.props.ownMcp,
       noConnectorsText: this.tr(this.props.ownMcp ? "Ten agent używa połączeń z własnych ustawień. Zobaczysz je na ekranie „Skille i połączenia”." : "Brak serwerów MCP."),
       rewrite: () => void this.rewrite(),
-      improving: s.improving !== null && s.improving === this.draft,
+      improving,
+      light,
+      composerLight: createElement(ComposerLight, { state: light }),
+      composerWork: createElement(ComposerWork, {
+        title: light === "improving" ? this.tr("Poprawiam prompt…") : atWork ? this.tr("{who} pracuje", { who: displayName }) : "",
+        step: atWork ? workStep(atWork.blocks, (text) => this.tr(text)) : undefined,
+        since: atWork?.at,
+      }),
       rewriteKey: displayCombo("polish", this.props.keys).replace("Spacja", this.tr("Spacja")),
       workflow: actions.workflow,
       canConfigure: !meta.mirror && !asksOnly(model.agent, effectiveProgram),
@@ -1981,8 +2042,10 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       liveState: actions.liveState ?? "",
       liveMuted: actions.liveState === "muted",
       liveMuteLabel: actions.liveState === "muted" ? this.tr("Odcisz") : this.tr("Wycisz"),
+      // What was said is the caption; beside the sign stands the state.
+      liveCaption: actions.liveState ? createElement(ComposerCaption, { key: meta.id, text: actions.liveText ?? "", mode: actions.liveState }) : null,
       liveStatusLabel:
-        actions.liveText ||
+        (nextCaption(null, { text: actions.liveText ?? "" }) ? "" : actions.liveText) ||
         (actions.liveState === "muted"
           ? this.tr("Wyciszony")
           : actions.liveState === "speaking"
@@ -2019,6 +2082,10 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       stop: () => actions.interrupt(),
       stopLabel: this.tr("Zatrzymaj odpowiedź"),
       stopClass: queueing ? "ctool" : "btn-round send",
+      showSendAfter: queueing && !s.listening && !shellMode && !submittingMcp && !this.props.peer,
+      sendAfter: () => this.submit(false, false, "after"),
+      sendAfterText: this.tr("Po skończeniu"),
+      sendAfterLabel: this.tr("Wyślij po skończeniu obecnej pracy"),
       showSend: submittingMcp || shellMode || !chat.busy || queueing || (s.listening && !!actions.queue),
       disabled: shellMode ? !shellCommand : !submittingMcp && (!!meta.mcpChanging || (!displayDraft.trim() && !atts.length && !s.listening)),
       sendLabel: shellMode
@@ -2026,9 +2093,9 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
         : submittingMcp
           ? this.tr("Pokaż serwery MCP")
           : chat.busy
-            ? this.tr("Dodaj do kolejki (Enter)")
+            ? this.tr("Wyślij od razu (Enter)")
             : this.tr("Wyślij (Enter)"),
-      consentBar: this.consentCard(displayAvatar, lastAgent?.id),
+      consentBar: this.consentCard(displayName, lastAgent?.id),
       questionBar: actions.answerQuestion
         ? createElement(QuestionBar, {
             key: meta.id, threadId: meta.id, pending: chat.pending, mirror: !!meta.mirror,
@@ -2058,8 +2125,8 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
         pick: () => { setChatView(id); this.setState({ menu: "" }); },
       })),
       // meta line
-      host: this.props.peer?.name ?? this.tr("Ten Mac"), showHosts: s.menu === "hosts", hostMenu: menu("hosts"),
-      hosts: [
+      host: this.props.computers?.find((c) => c.on)?.name ?? this.props.peer?.name ?? this.tr("Ten Mac"), showHosts: s.menu === "hosts", hostMenu: menu("hosts"),
+      hosts: this.props.computers?.map((c) => ({ ...c, off: false, pick: () => this.pickComputer(c) })) ?? [
         { name: this.props.peer?.name ?? this.tr("Ten Mac"), note: this.props.peer ? "" : this.tr("lokalnie"), on: true, off: false, pick: () => this.setState({ menu: "" }) },
       ],
       folder: meta.projectName || (this.props.botName ? this.tr("Prywatny folder bota") : this.tr("rozmowa")), folderTitle: folderFixed ? this.tr("Pokaż w plikach") : this.tr("Wybierz folder rozmowy"),
@@ -2075,7 +2142,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       staticBranch: !!meta.projectPath && !!branch && !canSwitchBranch,
       showBranches: s.menu === "branch" && canSwitchBranch,
       branchMenu: this.openBranchMenu,
-      branchHeader: `git switch · ${meta.projectName || base(meta.cwd)}`,
+      branchHeader: `git switch · ${meta.projectName || base(meta.cwd || cleanDir)}`,
       branchDirty,
       branchDirtyText: branchDirty ? this.tr("Niezapisane zmiany: {n}", { n: dirtyCount! }) : "",
       branchesLoading: s.branchesLoading,

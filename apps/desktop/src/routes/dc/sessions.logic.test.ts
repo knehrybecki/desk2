@@ -207,8 +207,7 @@ describe("sessions.logic controller regressions", () => {
     expect(row.nodes).toEqual([]);
     const html = renderToStaticMarkup(renderTemplate(compile(template), vals, tr));
     expect(html).toContain(restore);
-    expect(html).toContain(`data-tip="${tip}"`);
-    expect(html).not.toContain(`title="${tip}"`);
+    expect(html).toContain(`title="${tip}"`);
     row.remove();
     expect(removeProject).toHaveBeenCalledWith("/p/app", "app");
   });
@@ -1109,5 +1108,6 @@ describe("sessions.logic controller regressions", () => {
 // 2.0.19 went out with circles that stood still, so nobody saw who was working.
 it("the circle of a working session turns, and the one of work in the background turns too", () => {
   for (const status of ["working", "background"]) expect(styles).toMatch(new RegExp(`\\.se-state\\[data-status=${status}\\] svg\\{[^}]*animation:se-spin [^}]*infinite`));
-  expect(styles).toContain("@keyframes se-spin{to{transform:rotate(360deg)}}");
+  const motion = readFileSync(new URL("../../../../../packages/ui/src/styles/motion.css", import.meta.url), "utf8");
+  expect(motion).toContain("@keyframes se-spin{to{transform:rotate(360deg)}}");
 });

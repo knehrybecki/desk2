@@ -125,6 +125,31 @@ fn default_kind_for_id(id: &str) -> String {
     }
 }
 
+/// Settings for a record that is written anew. `sources`, the best first: a later one only adds what is still missing.
+/// What follows from the id and the folder is always there, because a chat without it cannot be shown.
+fn rescued_meta(id: &str, cwd: Option<&str>, sources: &[Option<&Value>]) -> Value {
+    let mut out = serde_json::Map::new();
+    for source in sources.iter().flatten().filter_map(|v| v.as_object()) {
+        for (key, value) in source {
+            out.entry(key.clone()).or_insert_with(|| value.clone());
+        }
+    }
+    let empty = |out: &serde_json::Map<String, Value>, key: &str| {
+        out.get(key).and_then(Value::as_str).is_none_or(str::is_empty)
+    };
+    if let Some(slug) = id.strip_prefix("seschat:")
+        && empty(&out, "tile")
+    {
+        out.insert("tile".into(), slug.into());
+    }
+    if let Some(cwd) = cwd.filter(|c| !c.is_empty())
+        && empty(&out, "cwd")
+    {
+        out.insert("cwd".into(), cwd.into());
+    }
+    Value::Object(out)
+}
+
 fn is_corrupt_backup_name(name: &str) -> bool {
     name.contains(".corrupt-")
 }
@@ -364,6 +389,9 @@ pub struct RecoverRequest {
     pub limit: Option<usize>,
     #[serde(default)]
     pub repair_corrupt: bool,
+    /// Settings of the conversation as the window knows them, for a record that has to be written anew.
+    #[serde(default)]
+    pub meta: Option<Value>,
 }
 
 /// Outcome of read-only transcript recovery.
@@ -1998,6 +2026,23 @@ impl ChatHistory {
                 }
             };
 
+            let on_disk = fresh_meta.meta.as_object().is_some_and(|m| !m.is_empty());
+            let indexed = self
+                .ensure_index_loaded(&mut state)
+                .ok()
+                .and_then(|idx| idx.entries.get(&req.id))
+                .map(|e| e.meta.clone());
+            let sources = if on_disk {
+                [Some(&fresh_meta.meta), None]
+            } else {
+                [indexed.as_ref(), req.meta.as_ref()]
+            };
+            let meta = rescued_meta(&req.id, fresh_meta.cwd.as_deref(), &sources);
+            if is_temporary_meta(&meta) {
+                return Err("temporary conversations are not stored".into());
+            }
+            fresh_meta.meta = meta;
+
             // Move damaged dir/file to `.corrupt-<ts>` (never deleted or overwritten).
             let quarantined = self.quarantine_corrupt(&req.id);
             let quarantined_path = quarantined.as_ref().map(|q| {
@@ -2071,7 +2116,7 @@ impl ChatHistory {
                     version: SCHEMA_VERSION,
                     id: req.id.clone(),
                     kind: default_kind_for_id(&req.id),
-                    meta: Value::Object(Default::default()),
+                    meta: rescued_meta(&req.id, req.cwd.as_deref(), &[req.meta.as_ref()]),
                     session_id: Some(req.session_id.clone()),
                     usage: None,
                     owner: None,
@@ -2724,6 +2769,7 @@ mod tests {
                     older_chunk: false,
                     limit: Some(60),
                     repair_corrupt: true,
+                    meta: None,
                 },
             )
             .unwrap();
@@ -2775,6 +2821,7 @@ mod tests {
                     older_chunk: false,
                     limit: Some(60),
                     repair_corrupt: true,
+                    meta: None,
                 },
             )
             .unwrap();
@@ -2789,6 +2836,62 @@ mod tests {
         assert!(healthy.corrupt_path.is_none());
         assert_eq!(healthy.turns.len(), 2);
         assert_eq!(healthy.turns[0]["text"], "Napisz jedno slowo: PRZED1");
+    }
+
+    #[test]
+    fn repair_without_an_index_entry_keeps_the_settings_from_the_request() {
+        let dir = tempfile::tempdir().unwrap();
+        let sid = "0f096eef-0a11-4750-93d4-7f09562dc824";
+        let claude_dir = dir.path().join("claude-cfg");
+        let proj = crate::conversations::folder(&claude_dir.join("projects"), Path::new("/proj"));
+        fs::create_dir_all(&proj).unwrap();
+        let line = json!({
+            "type": "user", "uuid": "u1", "sessionId": sid, "timestamp": "2026-01-01T00:00:01Z",
+            "message": { "role": "user", "content": "PRZED1" }
+        });
+        fs::write(proj.join(format!("{sid}.jsonl")), format!("{line}\n")).unwrap();
+        let acc = Account {
+            id: "claude-default".into(),
+            agent: "claude".into(),
+            name: "Claude".into(),
+            dir: claude_dir.display().to_string(),
+            is_default: true,
+            builtin: true,
+            api_provider: None,
+            api_model: None,
+        };
+        let store = ChatHistory::new(dir.path());
+        let repair = |id: &str, meta: Option<Value>| {
+            let chat_dir = store.chat_dir(id);
+            ensure_dir(&chat_dir).unwrap();
+            fs::write(chat_dir.join(META_FILE), b"{BROKEN").unwrap();
+            let done = store
+                .recover(
+                    std::slice::from_ref(&acc),
+                    dir.path(),
+                    RecoverRequest {
+                        id: id.into(),
+                        agent: "claude".into(),
+                        account: Some("claude-default".into()),
+                        cwd: Some("/proj".into()),
+                        session_id: sid.into(),
+                        older_chunk: false,
+                        limit: Some(60),
+                        repair_corrupt: true,
+                        meta,
+                    },
+                )
+                .unwrap();
+            assert!(done.found_transcript);
+            let listed = store.list().unwrap().into_iter().find(|e| e.id == id).unwrap();
+            assert_eq!(store.read_page(id, None, None).unwrap().unwrap().meta, listed.meta);
+            listed.meta
+        };
+
+        let known = repair("seschat:a", Some(json!({ "title": "Praca", "createdAt": 5, "cwd": "/elsewhere", "tile": null })));
+        assert_eq!(known, json!({ "title": "Praca", "createdAt": 5, "cwd": "/elsewhere", "tile": "a" }));
+        // An older window sends no settings: what follows from the id and the folder is still written.
+        assert_eq!(repair("seschat:b", None), json!({ "cwd": "/proj", "tile": "b" }));
     }
 
     #[test]

@@ -4,6 +4,8 @@
 
 Wzorem jest tylko to, co widać w publicznym podglądzie na www.affectui.com (oglądane 28.12.2026, styl „Clean”). Kod, nazwy, ikony i teksty są nasze. Płatnego kodu nie pobieraliśmy ani nie czytaliśmy, więc nie ma też wpisu w `THIRD_PARTY_NOTICES.md`.
 
+> **29.12.2026:** `WorkTrail`, `PlanRail` i `HelperGroup` mają nowy wygląd „Nić” (makieta „Własny UI 2”; `HelperGroup` to teraz `HelperBranch`, gałąź na nici), a pole pisania „Zorza” („Własny UI 1”). Aktualne zasady są w [UI.md](../UI.md). Opisy tych elementów niżej są historyczne.
+
 ## Zbudowane
 
 Kod: `apps/desktop/src/components/kit/work`, wygląd: `kit-work.css` w tym samym folderze. Zdjęcia: `pnpm screens --only "element"`.

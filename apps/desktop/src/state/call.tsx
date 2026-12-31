@@ -28,7 +28,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     () =>
       new CallEngine(
         {
-          create: (opts) => store.create(opts),
+          create: (opts) => store.create({ ...opts, voice: true }),
           openBot: (id, greeting) => phone.openBotCall(id, greeting),
           send: (chatId, text, attachments, written, botCall) => store.send(chatId, text, attachments, false, written ? undefined : CALL_HINT, botCall),
           interrupt: (chatId) => store.interrupt(chatId),

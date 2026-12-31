@@ -422,13 +422,19 @@ impl Tmux {
         let Ok(out) = self.run(&["show-environment", "-g"]) else {
             return; // no server yet: it starts from desk's cleaned environment
         };
-        let names = out
-            .lines()
-            .filter_map(|l| l.split('=').next())
-            .filter(|n| !n.starts_with('-'))
-            .map(str::to_string);
-        for name in crate::env::inherited_session_vars(names) {
+        let vars: Vec<(&str, &str)> = out.lines().filter(|l| !l.starts_with('-')).map(|l| l.split_once('=').unwrap_or((l, ""))).collect();
+        for name in crate::env::inherited_session_vars(vars.iter().map(|(name, _)| name.to_string())) {
             let _ = self.run(&["set-environment", "-g", "-u", &name]);
+        }
+        // Also of an AppImage that is gone by now: the server knows its folder.
+        if cfg!(target_os = "linux") {
+            for (name, value) in front_check::background::without_appimage(vars.iter().map(|(name, value)| (name.into(), value.into()))) {
+                let (name, value) = (name.to_string_lossy(), value.as_ref().map(|value| value.to_string_lossy()));
+                let _ = match &value {
+                    Some(value) => self.run(&["set-environment", "-g", &name, value]),
+                    None => self.run(&["set-environment", "-g", "-u", &name]),
+                };
+            }
         }
     }
 
@@ -2066,6 +2072,17 @@ bind-key -T root M-MouseDown3Status        display-menu -O -T y
             "{env}"
         );
         assert!(env.contains("KEEP_ME=1"));
+
+        // One started by a Desk from an AppImage hands its libraries to every new session.
+        #[cfg(target_os = "linux")]
+        {
+            for (k, v) in [("APPDIR", "/tmp/.mount_old"), ("LD_LIBRARY_PATH", "/tmp/.mount_old/usr/lib/:"), ("XDG_DATA_DIRS", "/tmp/.mount_old/usr/share:/usr/share/gnome")] {
+                t.run(&["set-environment", "-g", k, v]).unwrap();
+            }
+            t.clean_global_env();
+            let env = t.run(&["show-environment", "-g"]).unwrap();
+            assert!(!env.contains(".mount_old") && env.contains("XDG_DATA_DIRS=/usr/share/gnome\n") && env.contains("KEEP_ME=1"), "{env}");
+        }
 
         // Right click: tmux's menu is gone, also from a server started before.
         let right_click = |t: &Tmux| t.run(&["list-keys", "-T", "root"]).unwrap();

@@ -92,6 +92,16 @@ it("is one row, and the sessions of its agents do not stand next to it", async (
   expect(desk.sessions.length).toBeGreaterThan(5);
   await render();
   expect([...rows()].sort()).toEqual(["kino-1", "kino-2", `rój ${run.id}`]);
+  // A swarm under Manager keeps rail 0 beside its unfolded agents while kino-2 follows below.
+  flows.runs = [{ ...run, manager: "kino-1" }];
+  await render();
+  const sw = host.querySelector<HTMLElement>(`[data-swarm-row="${run.id}"]`)!;
+  expect([sw.dataset.depth, sw.dataset.rails]).toEqual(["1", "0"]);
+  await click(sw.querySelector(".se-fold"));
+  const agents = [...host.querySelectorAll<HTMLElement>(".rj-pomocnik")];
+  expect(agents.length).toBeGreaterThan(1);
+  expect(agents[0].dataset.rails).toBe("0 1");
+  expect(agents.at(-1)!.dataset.rails).toBe("0");
   // Without the swarm they are ordinary sessions again.
   flows.runs = [];
   await render();

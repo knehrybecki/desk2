@@ -1,0 +1,62 @@
+{
+  "top": [
+    {
+      "show": "docker",
+      "pl": {
+        "title": "Docker: podgląd i sterowanie zdalnymi serwerami",
+        "text": "Na ekranie Docker możesz przełączyć się z tego komputera na serwer przez SSH albo TCP, przetestować połączenie przed zapisaniem i przeglądać kontenery, obrazy, wolumeny, logi oraz terminal. Zatrzymanie lub restart zdalnego kontenera najpierw pyta i podaje nazwę serwera."
+      },
+      "en": {
+        "title": "Docker: view and control remote servers",
+        "text": "Switch from this computer to a remote server over SSH or TCP right on the Docker screen, test the connection before saving, and inspect containers, images, volumes, logs, and the terminal. Stopping or restarting a remote container asks first and names the server."
+      }
+    },
+    {
+      "show": "rozmowa",
+      "pl": {
+        "title": "Rozmowy na tym komputerze lub na drugim połączonym",
+        "text": "Rozmowy otwierają się domyślnie na komputerze, na którym działa ten Desk — niezależnie od tego, który komputer masz otwarty w Sesjach. Jednym wyborem przy nagłówku lub polu pisania przełączysz się na rozmowy drugiego komputera."
+      },
+      "en": {
+        "title": "Conversations on this computer or a connected one",
+        "text": "Conversations open on the computer running this Desk by default, regardless of which computer you view in Sessions. Switch to another connected computer from the sidebar header or composer to read, start, or answer conversations there."
+      }
+    },
+    {
+      "show": "glos",
+      "pl": {
+        "title": "Szybszy, lżejszy start rozmowy głosowej z Claude",
+        "text": "Rozmowa na żywo ładuje tylko połączenie Deska — bez ciężkich skilli, hooków i dodatkowych serwerów MCP — korzysta z zapisanych limitów kont i na bieżąco pokazuje etapy łączenia."
+      },
+      "en": {
+        "title": "Faster, lighter startup for live voice calls with Claude",
+        "text": "Live voice calls load only the Desk connection—skipping project skills, hooks, and extra MCP servers—use cached account limits, and show each step while connecting."
+      }
+    },
+    {
+      "show": "glos",
+      "pl": {
+        "title": "Widoczny pasek rozmowy po przytrzymaniu Fn",
+        "text": "Gdy trzymasz Fn (lub ⌥⇧D), nad systemem pojawia się pasek słuchania bez zabierania fokusu, a w oknie Deska wskaźnik z poziomem głosu i rozpoznawanym tekstem — zamiast samej kropki mikrofonu."
+      },
+      "en": {
+        "title": "Visible listening bar while holding Fn",
+        "text": "Holding Fn (or ⌥⇧D) now opens a non-focus listening bar over the system and an in-window indicator with live audio level and text instead of only lighting up the system microphone dot."
+      }
+    }
+  ],
+  "fixes": [
+    {
+      "pl": "Na Linuxie Desk nie obciąża już stale procesora przez pętlę odczytu własnego pliku stanu sesji.",
+      "en": "On Linux, Desk no longer keeps CPU cores busy in a loop reading its own session state file."
+    },
+    {
+      "pl": "Rozmowa głosowa z Claude nie wycisza się już podwójnie przy starcie i nie zrywa wyciszonego połączenia po dwóch sekundach.",
+      "en": "Live voice calls with Claude no longer double-mute on startup or drop muted calls after two seconds."
+    },
+    {
+      "pl": "Przyciski kontenera nie wystają już poza tabelę Dockera w oknach nieco szerszych niż 1080 px.",
+      "en": "Container buttons no longer overflow the Docker table in windows just over 1080 px wide."
+    }
+  ]
+}

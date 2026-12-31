@@ -1,7 +1,7 @@
 <sc-if value="{{is.dropdown}}" hint-placeholder-val="{{false}}">
-<section class="opt-panel" aria-label="Dropdown">
+<section class="opt-panel" aria-label="Wysuwane okno">
 <div class="page">
-<div class="page-head"><h1 class="hero-title">Dropdown</h1><span class="kbd">⌘`</span></div>
+<div class="page-head"><h1 class="hero-title">Wysuwane okno</h1><span class="kbd">⌘`</span></div>
 <div class="surface card opt-wide">
 <div class="stack" style="gap: 16px">
 <div class="between"><h2 class="section">⌘` wysuwa Desk z góry ekranu</h2><button class="switch" role="switch" aria-label="⌘` wysuwa Desk z góry ekranu" aria-checked="{{s.dropOn}}" onClick="{{toggleDrop}}"></button></div>
@@ -307,7 +307,7 @@
 <div class="surface list opt-list">
 <sc-for list="{{chat.agents}}" as="agent">
 <div class="between" style="gap: 16px">
-<div class="row" style="gap: 12px; min-width: 0"><span class="av av--{{agent.art}}" aria-hidden="true"></span><div class="stack" style="gap: 4px; min-width: 0">
+<div class="row" style="gap: 12px; min-width: 0"><desk-avatar id="{{agent.art}}" size="32"></desk-avatar><div class="stack" style="gap: 4px; min-width: 0">
 <span class="ui-strong">{{agent.name}}</span>
 <sc-if value="{{agent.hint}}"><span class="opt-hint">{{agent.hint}}</span></sc-if>
 </div></div>

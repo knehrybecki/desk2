@@ -102,6 +102,8 @@ export interface RecoverRequest {
   limit?: number;
   /** When true, bypasses prior completion markers, quarantines damaged files, and recovers from transcript. */
   repairCorrupt?: boolean;
+  /** Settings of the conversation as this window knows them, for a record that has to be written anew. */
+  meta?: Record<string, unknown>;
 }
 
 export interface RecoverResult {

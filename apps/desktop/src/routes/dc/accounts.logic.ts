@@ -2,6 +2,7 @@
 import { createElement } from "react";
 import { nativePl } from "@/i18n/native";
 import { DCLogic } from "@/dc/logic";
+import { listMotion } from "@/lib/listMotion";
 import { WeeklyLimits } from "../WeeklyLimits";
 import {
   accountWeek,
@@ -30,6 +31,8 @@ const sources = [
   // The CLI keeps one sign-in of its own: no account is added for it.
   { name: 'Antigravity', avatar: 'antigravity', agent: 'agy', plan: 'Google', period: 'Okno 5 h', fixed: true }
 ];
+/** An account that was added or signed out moves its neighbours; a search does not. */
+const accountsMotion = listMotion(".account");
 /** From this age on a card says when its numbers are from. */
 const OLD_SECONDS = 15 * 60;
 const sourceIndex = (agent, provider) => Math.max(0, sources.findIndex((x) => provider ? x.provider === provider : x.agent === agent && !x.api));
@@ -40,12 +43,12 @@ function when(seconds, now) {
   return at.toDateString() === new Date(now * 1000).toDateString() ? time : at.toLocaleDateString('pl-PL', { day: '2-digit', month: '2-digit' }) + ' ' + time;
 }
 function blankLogin() {
-  return { source: 0, name: '', secret: '', model: '', connected: false, error: '', busy: false };
+  return { source: 0, name: '', secret: '', model: '', connected: false, error: '', busy: '' };
 }
 export class Component extends DCLogic {
   constructor(props) {
     super(props);
-    this.state = { menu: null, suggest: true, dismissed: false, dialog: false, search: '', autoSwitchLocal: undefined, ...blankLogin() };
+    this.state = { menu: null, suggest: true, dismissed: false, dialog: false, search: '', refreshing: false, autoSwitchLocal: undefined, ...blankLogin() };
   }
   renderVals() {
     const toast = this.props.toast || (() => {});
@@ -214,20 +217,27 @@ export class Component extends DCLogic {
       hasReadAt: readAt > 0, readAt: readAt ? this.tr('Odczyt {when}', { when: when(readAt, nowSec) }) : '',
       typeSearch: e => this.setState({ search: e.target.value }),
       refreshAccounts: async () => {
+        if (this.state.refreshing) return;
+        this.setState({ refreshing: true });
         try { await actions.refresh?.(); toast(this.tr('Odświeżono konta i limity.')); }
         catch (e) { toast(String(e)); }
+        finally { this.setState({ refreshing: false }); }
       },
-      usageUnavailable:!!this.props.historyError || !week.some(d => d.value !== null), usageNote:this.tr(this.props.historyError ? 'Nie udało się odczytać historii zużycia.' : 'Brak zapisanych odczytów. Historia uzupełni się po odczycie limitów.'), limits, accounts, count: accounts.length, empty: !accounts.length,
+      refreshing: s.refreshing, refreshIcon: s.refreshing ? 'is-loading-icon' : '',
+      noneText: this.tr('Brak') + ': ' + (s.search || '').trim(), clearSearch: () => this.setState({ search: '' }), accountsMotion,
+      usageUnavailable:!!this.props.historyError || !week.some(d => d.value !== null), usageNote:this.tr(this.props.historyError ? 'Nie udało się odczytać historii zużycia.' : 'Brak zapisanych odczytów. Historia uzupełni się po odczycie limitów.'), limits, accounts, count: accounts.length, empty: !allRows.length, noResults: allRows.length > 0 && !accounts.length,
+      chartColor: chartWindow ? quotaColor(chartWindow.percent) : 'var(--fg-muted)',
       chartPercent: chartWindow ? chartWindow.percent + '%' : this.tr(nativePl["native.unknown"]), chartName: chartRow ? chartRow.name : '—', chartAvatar: chartRow ? sources[sourceIndex(chartRow.agent, chartRow.apiProvider)].avatar : 'claude',
-      days: week.map(({label,day,value},i) => {
+      days: week.map(({label,day,value}) => {
         const readout = value === null ? this.tr('brak') : value + '%';
         return { label: this.tr(label), readout, hint: this.tr(day) + ' · ' + (value === null ? this.tr('Brak danych') : this.tr('{readout} limitu', { readout })),
-          labelClass: 'muted', height: (value || 0) + '%', delay: 50*i + 'ms',
+          labelClass: 'muted', height: (value || 0) + '%',
           color: value === null ? 'var(--fg-subtle)' : quotaColor(value) };
       }),
       chartLabel: chartRow ? this.tr('limitu w oknie 5 h') : this.tr('Ostatni odczyt'),
       chartNote: chartReset ? this.tr('Reset za {t}', { t: chartReset }) : chartWindow ? this.tr('Nieznany czas odnowienia') : this.tr('Brak odczytu limitów'),
       suggest: s.suggest, showAdvice, hideAdvice: !showAdvice, adviceClass: showAdvice ? 'amber-glow' : '',
+      adviceAvatar: advice ? sources[sourceIndex(advice.to.agent, advice.to.apiProvider)].avatar : 'claude',
       adviceText: advice ? this.tr('{from} przekroczy limit niedługo. Przełączyć nowe sesje na {to}?', { from: advice.from.name, to: advice.to.name }) : '',
       adviceState: !s.suggest ? this.tr('Sugestie są wyłączone.') : s.dismissed && advice ? this.tr('Konto {name} pozostaje aktywne.', { name: advice.from.name }) :
         active ? this.tr('Nowe sesje korzystają z konta {name}.', { name: active.name }) : this.tr('Wybierz konto do nowych sesji.'),
@@ -249,7 +259,7 @@ export class Component extends DCLogic {
         pick: () => { if (i !== s.source) this.setState({ source: i, secret: '', model: '', connected: false, error: '' }); }
       })).filter((provider) => !provider.fixed),
       providerName: source.name, providerAvatar: source.avatar, exampleName,
-      name: s.name, secret: s.secret, model: s.model, needsModel: source.provider === 'grok', busy:s.busy, error: s.error, hasError: !!s.error, connected: s.connected,
+      name: s.name, secret: s.secret, model: s.model, needsModel: source.provider === 'grok', busy: !!s.busy, loginBusy: s.busy === 'login', addBusy: s.busy === 'add', error: s.error, hasError: !!s.error, connected: s.connected,
       browserLogin: !source.api && !s.connected, apiLogin: !!source.api,
       typeName: e => this.setState({ name: e.target.value, error: '' }),
       typeKey: e => this.setState({ secret: e.target.value, error: '' }),
@@ -258,12 +268,12 @@ export class Component extends DCLogic {
       login: async () => {
         const name = s.name.trim() || exampleName;
         if (inUse(name)) return this.setState({ error: this.tr('Wybierz inną nazwę. Takie konto już istnieje.') });
-        this.setState({ busy: true, error: '' });
+        this.setState({ busy: 'login', error: '' });
         try {
           const started = await actions.startLogin(source.agent, name);
-          if (started === false) { this.setState({ busy: false }); return; }
-          this.setState({ connected: true, busy: false, name });
-        } catch (e) { this.setState({ busy: false, error: String(e) }); }
+          if (started === false) { this.setState({ busy: '' }); return; }
+          this.setState({ connected: true, busy: '', name });
+        } catch (e) { this.setState({ busy: '', error: String(e) }); }
       },
       addAccount: async () => {
         if (s.busy) return;
@@ -272,12 +282,20 @@ export class Component extends DCLogic {
           if (!s.secret.trim()) return this.setState({ error: this.tr('Wpisz klucz API.') });
           if (source.provider === 'grok' && !/^xai\/[a-zA-Z0-9._:-]+$/.test(s.model.trim())) return this.setState({ error: this.tr('Wpisz model w formacie xai/nazwa-modelu.') });
           const secret = s.secret;
-          this.setState({ secret: '', busy: true, error: '' });
+          this.setState({ secret: '', busy: 'add', error: '' });
           try {
             await actions.addApi(source.provider, name, secret, source.provider === 'grok' ? s.model.trim() : null);
             closeDialog();
             toast(this.tr('Dodano konto {name}', { name }));
-          } catch { this.setState({ busy: false, error: this.tr('Nie udało się zapisać konta w pęku kluczy. Sprawdź dostęp do pęku kluczy i spróbuj ponownie.') }); }
+          } catch (e) {
+            // Never reflect arbitrary errors from a command that receives the secret.
+            const hint = [
+              'Brakuje programu secret-tool. Zainstaluj pakiet libsecret-tools.',
+              'Uruchom usługę Secret Service i odblokuj systemowy pęk kluczy.',
+              'Klucz jest za długi dla Menedżera poświadczeń Windows (maks. 2560 bajtów).',
+            ].find(text => e === text || e === this.tr(text));
+            this.setState({ busy: '', error: this.tr(hint || 'Nie udało się zapisać konta w pęku kluczy. Sprawdź dostęp do pęku kluczy i spróbuj ponownie.') });
+          }
           return;
         }
         if (!s.connected) return this.setState({ error: this.tr('Najpierw zaloguj się w przeglądarce.') });

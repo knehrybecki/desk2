@@ -13,28 +13,38 @@ mod control;
 #[cfg(target_os = "macos")]
 mod desktop;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-mod frame;
+pub(crate) mod frame;
 pub mod guard;
 #[cfg(any(target_os = "macos", test))]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod handover;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-mod keys;
+pub(crate) mod keys;
 #[cfg(target_os = "macos")]
 mod input;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod input_target;
+#[cfg(target_os = "linux")]
+pub(crate) mod linux;
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) mod linux_logic;
 #[cfg(target_os = "macos")]
 mod ocr;
 #[cfg(target_os = "macos")]
 mod picture;
 pub(crate) mod platform;
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub(crate) mod programs;
 #[cfg(target_os = "macos")]
 mod remote_hand;
 pub(crate) mod quick;
 #[cfg(any(target_os = "macos", test))]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod unlock;
+#[cfg(target_os = "windows")]
+pub(crate) mod win;
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub(crate) mod win_logic;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod windows;
 
@@ -61,6 +71,12 @@ pub struct Ocr {
     text: String,
     engine: &'static str,
     confidence: f32,
+}
+
+/// Before Desk shows a question over another program.
+#[cfg(target_os = "windows")]
+pub(crate) fn may_take_front() {
+    win::may_take_front();
 }
 
 /// Where the pointer is and how long the keyboard has been quiet.
@@ -112,6 +128,14 @@ pub enum Button {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct Capabilities {
+    pub read: bool,
+    pub click: bool,
+    pub stop: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Permissions {
     pub supported: bool,
     pub accessibility: bool,
@@ -119,9 +143,17 @@ pub struct Permissions {
     /// Without it no key is heard while another application is in front.
     pub input_monitoring: bool,
     pub reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub platform: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capabilities: Option<Capabilities>,
 }
 
-#[tauri::command]
+// On Linux this asks other programs, which must not hold the window of Desk.
+#[cfg_attr(not(target_os = "linux"), tauri::command)]
+#[cfg_attr(target_os = "linux", tauri::command(async))]
 pub fn screen_permissions() -> Permissions {
     platform::backend().permissions()
 }
@@ -258,7 +290,9 @@ pub(crate) fn phone_input(app: &AppHandle, events: &[crate::phone::Input]) -> Re
 pub(crate) fn computer_locked() -> bool {
     #[cfg(target_os = "macos")]
     return unlock::locked();
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    return linux::is_screen_locked();
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     false
 }
 
@@ -339,7 +373,12 @@ pub async fn screen_click(
 #[tauri::command]
 pub async fn screen_front(app: AppHandle) -> Result<Front, String> {
     unlocked(&app)?;
-    platform::backend().front()
+    #[cfg(target_os = "macos")]
+    return platform::backend().front();
+    #[cfg(not(target_os = "macos"))]
+    tauri::async_runtime::spawn_blocking(|| platform::backend().front())
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// The window that a click at this point goes to, for the question about it.
@@ -365,11 +404,29 @@ pub fn look(app: &AppHandle, whole: bool) -> Result<capture::Capture, String> {
         let hidden = crate::freefall::own_windows();
         capture::capture_with_fence(&crate::env::support_dir(), &hidden, whole, check)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    {
+        let check = || app.state::<crate::lock::Lock>().still_unlocked(epoch);
+        linux::capture_screen(&crate::env::support_dir(), whole, &check)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        win::capture_screen(app, whole, epoch)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
         let _ = (epoch, whole);
-        Err(UNSUPPORTED.into())
+        Err(no_pictures())
     }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+fn no_pictures() -> String {
+    tr!(
+        "Na tym systemie Desk nie robi jeszcze zrzutów ekranu, więc agent nic nie widzi. Działają krótkie polecenia, na przykład „kliknij Zapisz”.",
+        "On this system Desk does not take pictures of the screen yet, so an agent sees nothing. Short commands work, for example \"click Save\"."
+    )
+    .into()
 }
 
 /// What the person points at now, for a remark said in a live conversation. Nothing goes to the disk. Blocking.
@@ -380,7 +437,12 @@ pub(crate) fn look_under_pointer(app: &AppHandle) -> Result<capture::Pointed, St
         let check = || app.state::<crate::lock::Lock>().still_unlocked(epoch);
         capture::under_pointer(&crate::freefall::own_windows(), check)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    {
+        let check = || app.state::<crate::lock::Lock>().still_unlocked(epoch);
+        linux::capture_under_pointer(&check)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         let _ = epoch;
         Err(UNSUPPORTED.into())
@@ -403,7 +465,9 @@ pub async fn screen_type(app: AppHandle, text: String) -> Result<(), String> {
 /// - If Desk itself is frontmost, returns `Ok(false)` so the Desk webview inserts into the focused input.
 /// - If any other app is frontmost (Safari, Chrome, Slack, Mail, VS Code, Terminal, Notes...),
 ///   types the cleaned Unicode Polish text directly at the cursor and returns `Ok(true)`.
-#[tauri::command]
+// Outside macOS the question what has the keyboard goes to another program, which may take its time.
+#[cfg_attr(target_os = "macos", tauri::command)]
+#[cfg_attr(not(target_os = "macos"), tauri::command(async))]
 pub fn screen_dictate_insert(app: AppHandle, text: String) -> Result<bool, String> {
     unlocked(&app)?;
     if text.trim().is_empty() {
@@ -411,6 +475,11 @@ pub fn screen_dictate_insert(app: AppHandle, text: String) -> Result<bool, Strin
     }
     let backend = platform::backend();
     if !backend.supported() || backend.desk_is_frontmost() {
+        return Ok(false);
+    }
+    // Nothing is typed there, so the words stay in Desk.
+    #[cfg(target_os = "linux")]
+    if linux::on_wayland() {
         return Ok(false);
     }
     backend.type_text(&text, &|| unlocked(&app))?;
@@ -422,7 +491,8 @@ pub async fn screen_key(app: AppHandle, combo: String) -> Result<(), String> {
     act(app, move |_, check| platform::backend().press_key(&combo, check)).await
 }
 
-#[tauri::command]
+#[cfg_attr(not(target_os = "linux"), tauri::command)]
+#[cfg_attr(target_os = "linux", tauri::command(async))]
 pub fn screen_activity(app: AppHandle) -> Result<Activity, String> {
     unlocked(&app)?;
     crate::computer::require_live_watch(&app)?;
@@ -512,7 +582,9 @@ pub async fn screen_open_app(app: AppHandle, name: String) -> Result<String, Str
         Ok(resolved)
     })
     .await;
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    return act(app, move |_, _| win::open_app(&resolved)).await;
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = (app, resolved);
         Err(UNSUPPORTED.into())
@@ -660,7 +732,38 @@ pub async fn screen_ground_target(
         .await
         .map_err(|e| e.to_string())?
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        let _ = use_local;
+        let handle = app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let started = std::time::Instant::now();
+            handle.state::<crate::lock::Lock>().still_unlocked(epoch)?;
+            if let Ok(snap) = platform::backend().ax_snapshot()
+                && let Some(el) = match_ax_element(&snap.elements, &target)
+            {
+                return Ok(Some(GroundedTarget {
+                    app: snap.app,
+                    window: snap.window,
+                    label: if el.title.trim().is_empty() {
+                        target
+                    } else {
+                        el.title.clone()
+                    },
+                    x: (el.x + el.w / 2.0).round(),
+                    y: (el.y + el.h / 2.0).round(),
+                    width: el.w.max(24.0),
+                    height: el.h.max(24.0),
+                    source: "ax",
+                    ms: started.elapsed().as_millis() as u64,
+                }));
+            }
+            Ok(None)
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = (epoch, target, use_local);
         Ok(None)
@@ -713,6 +816,9 @@ mod tests {
             screen_recording: true,
             input_monitoring: false,
             reason: Some("missing accessibility".into()),
+            platform: None,
+            session: None,
+            capabilities: None,
         })
         .unwrap();
         assert_eq!(

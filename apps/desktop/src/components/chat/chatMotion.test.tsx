@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FileChange } from "@desk2/protocol";
 import { DcView } from "@/dc/logic";
+import { api } from "@/lib/api";
 import { answerParts } from "@/lib/answerParts";
 import { emptyChat, type Block, type ToolBlock } from "@/lib/chatModel";
 import type { Thread } from "@/lib/chatStore";
@@ -217,13 +218,13 @@ describe("old conversations, reduced motion, and hidden tiles", () => {
 
   it("marks huge diffs (>24 rows) instant and unmounts folded content after collapse transition", async () => {
     await draw([makeEdit("/p/huge.ts", 30)], { view: "full", running: false });
-    const fold = host.querySelector(".cx-fold");
+    const fold = host.querySelector(".kw-steps .cx-fold");
     expect(fold?.getAttribute("data-instant")).toBe("true");
 
     // Small diff with active CSS transition stays mounted with inert while closing, then unmounts on transitionend.
     const spy = vi.spyOn(window, "getComputedStyle").mockReturnValue({ transitionDuration: "0.24s" } as CSSStyleDeclaration);
-    await draw([makeEdit("/p/small.ts", 3)], { running: false });
-    const headBtn = host.querySelector<HTMLButtonElement>(".cx-head")!;
+    await draw([makeEdit("/p/small.ts", 3)], { view: "full", running: false });
+    const headBtn = host.querySelector<HTMLButtonElement>(".kw-trail-head")!;
     await act(async () => headBtn.click());
     const closingFold = host.querySelector(".cx-fold");
     expect(closingFold?.getAttribute("data-open")).toBe("false");
@@ -263,19 +264,19 @@ describe("old conversations, reduced motion, and hidden tiles", () => {
     await draw([cmdRunning, { kind: "text", text: "Zobacz wynik" }], { chatId: cid, view: "normal", running: true });
     await draw([cmdRunning, { kind: "text", text: imgText }], { chatId: cid, view: "normal", running: true });
 
-    // User opens the remote image and expands the command card.
+    // User opens the remote image and the output of the command.
     const showImgBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Pokaż obraz"));
     expect(showImgBtn).toBeTruthy();
     await act(async () => showImgBtn!.click());
     const imgEl = host.querySelector("img");
     expect(imgEl).toBeTruthy();
 
-    const cardBtn = host.querySelector("button.cx-head") as HTMLButtonElement;
+    const cardBtn = host.querySelector("button.kw-item") as HTMLButtonElement;
     expect(cardBtn.getAttribute("aria-expanded")).toBe("false");
     await act(async () => cardBtn.click());
     expect(cardBtn.getAttribute("aria-expanded")).toBe("true");
     const outEl = host.querySelector(".cx-out");
-    const cardEl = host.querySelector(".cx-card");
+    const cardEl = host.querySelector(".kw-steps > li");
     expect(outEl).toBeTruthy();
     expect(cardEl).toBeTruthy();
 
@@ -289,7 +290,7 @@ describe("old conversations, reduced motion, and hidden tiles", () => {
     // While hidden, DOM nodes remain mounted and expanded.
     expect(host.querySelector("img")).toBe(imgEl);
     expect(host.querySelector(".cx-out")).toBe(outEl);
-    expect(host.querySelector(".cx-card")).toBe(cardEl);
+    expect(host.querySelector(".kw-steps > li")).toBe(cardEl);
 
     // Restore window and tile, then finish the response.
     if (hiddenDesc) Object.defineProperty(document, "hidden", hiddenDesc);
@@ -303,8 +304,8 @@ describe("old conversations, reduced motion, and hidden tiles", () => {
     // Exact same DOM elements: nothing remounted, image stays loaded, card stays expanded.
     expect(host.querySelector("img")).toBe(imgEl);
     expect(host.querySelector(".cx-out")).toBe(outEl);
-    expect(host.querySelector(".cx-card")).toBe(cardEl);
-    expect(host.querySelector("button.cx-head")?.getAttribute("aria-expanded")).toBe("true");
+    expect(host.querySelector(".kw-steps > li")).toBe(cardEl);
+    expect(host.querySelector("button.kw-item")?.getAttribute("aria-expanded")).toBe("true");
   });
 
   it("animates only new messages, handles first-frame approval with focus recovery, and shows a living face and one mark for a working agent", async () => {
@@ -433,6 +434,21 @@ describe("old conversations, reduced motion, and hidden tiles", () => {
     expect(host.querySelector(".kw-consent")).toBeNull();
     expect(host.querySelector(".turns .kw-answered")?.textContent).toBe("Zezwolono: ls");
 
+    // A request to write a file warns, and until it is allowed nothing looks at the path that the agent chose.
+    const spies = (Object.keys(api) as (keyof typeof api)[]).filter((key) => typeof api[key] === "function").map((key) => vi.spyOn(api, key as "projectDir"));
+    for (const [i, path] of [
+      "/p/chosen.ts", "chosen.ts", "../chosen.ts", "/p/../etc/chosen.ts", "/p/link/chosen.ts", "C:\\other\\chosen.ts",
+      "\\\\host\\share\\chosen.ts", "//host/share/chosen.ts", "\\\\?\\UNC\\host\\share\\chosen.ts", "\\\\.\\pipe\\chosen.ts",
+    ].entries()) {
+      thread = makeThread(thread.chat.turns, { busy: true, pending: { id: `write-${i}`, tool: "Write", summary: JSON.stringify({ file_path: path, content: i ? "a" : "" }), cwd: "/p" } });
+      await renderPane();
+      expect(host.querySelector(".kw-consent .kw-replaces")?.textContent, path).toBe("Może zastąpić cały plik");
+    }
+    expect(spies.flatMap((spy) => spy.mock.calls).filter((args) => JSON.stringify(args).includes("chosen"))).toEqual([]);
+    thread = makeThread(thread.chat.turns, { busy: true, pending: { id: "edit", tool: "Edit", summary: '{"file_path":"/p/a.ts","old_string":"a","new_string":"b"}' } });
+    await renderPane();
+    expect(host.querySelector(".kw-consent .kw-replaces")).toBeNull();
+
     // 5. The face works and one mark moves beside it, however many steps are running.
     const runningToolBlocks: Block[] = [{ kind: "tool", id: "t-run", name: "Read", input: '{"file_path":"/p/a.ts"}', status: "running" }];
     await act(async () =>
@@ -487,6 +503,12 @@ describe("old conversations, reduced motion, and hidden tiles", () => {
       root.render(<QueueBar queue={fakeQueue} threadId="q-thread" root="/p" busy onEdit={vi.fn()} />),
     );
     expect(host.querySelectorAll(".queue-item.is-enter")).toHaveLength(0);
+    // Even while busy, each waiting item shows that it waits and offers "Wyślij teraz".
+    expect(host.querySelector(".queue-item")?.textContent).toContain("Czeka w kolejce.");
+    const sendNowBtn = host.querySelector<HTMLButtonElement>(".queue-send");
+    expect(sendNowBtn?.textContent).toContain("Wyślij teraz");
+    await act(async () => sendNowBtn?.click());
+    expect(fakeQueue.sendNow).toHaveBeenCalledWith("q-thread", "q1");
 
     list = [...list, { id: "q2", text: "Świeżo dopisana", attachments: [], mode: "during" }];
     await act(async () => { for (const fn of listeners) fn(); });

@@ -30,11 +30,12 @@ const details: CpuDetails = {
   celsius: 78.4,
   cores: 18,
   load: [6.72, 7.6, 7.22],
-  history: [{ at: 1, user: 20, system: 9 }, { at: 6, user: 12, system: 7 }],
+  gpu: null,
+  history: [{ at: 1, user: 20, system: 9, gpu: null }, { at: 6, user: 12, system: 7, gpu: null }],
   top: [
-    { name: "WindowServer", percent: 72.1, owner: null },
-    { name: "node", percent: 25, owner: "s2" },
-    { name: "codex", percent: 14, owner: "bot:7" },
+    { name: "WindowServer", percent: 72.1, gpu: null, owner: null },
+    { name: "node", percent: 25, gpu: null, owner: "s2" },
+    { name: "codex", percent: 14, gpu: null, owner: "bot:7" },
   ],
   busiest: { owner: "s2", program: "$& node", percent: 27 },
 };
@@ -118,6 +119,32 @@ describe("the temperature in the status bar", () => {
     await click(panel()!.querySelector<HTMLElement>("header button")!);
     expect(panel()).toBeNull();
     expect(fake.navigate).toHaveBeenCalledWith({ to: "/settings", search: { tab: "coffee" } });
+  });
+
+  it("says that the graphics card heats, and which program keeps it busy", async () => {
+    fake.layout = { cpuHidden: [] };
+    const top = [{ name: "WindowServer", percent: 52, gpu: 16, owner: null }, { name: "Chrome", percent: 34, gpu: 41, owner: "s2" }, { name: "node", percent: 25, gpu: 0, owner: null }];
+    const hot = { ...details, gpu: 63, top, history: [{ at: 1, user: 20, system: 5, gpu: 40 }, { at: 6, user: 18, system: 7, gpu: 63 }] };
+    fake.invoke.mockImplementation(async (name: string) => (name === "cpu_details" ? hot : undefined));
+    await show({ ...thermal, celsius: 88, cpuBusy: 25, gpuBusy: 63 });
+    expect(chip().textContent).toBe("88° karta 63%");
+    await open();
+    const why = panel()!.querySelector(".cpu-why")!;
+    expect(why.textContent).toMatch(/Grzeje karta graficzna.*Zajęta w 63%, procesor tylko w 25%.*Chrome/);
+    const rows = () => [...panel()!.querySelectorAll("ol li")].map((li) => li.querySelector(".clip")!.textContent);
+    expect(rows()).toEqual(["Chrome", "WindowServer", "node"]);
+    await click([...panel()!.querySelectorAll("button")].find((b) => b.textContent === "% rdzenia")!);
+    expect(rows()).toEqual(["WindowServer", "Chrome", "node"]);
+  });
+
+  it("does not guess where it cannot read the graphics card", async () => {
+    fake.layout = {};
+    await show({ ...thermal, celsius: 88, cpuBusy: 25 });
+    expect(chip().textContent).toBe("88°");
+    await open();
+    expect(panel()!.textContent).toMatch(/brak odczytu/);
+    expect(panel()!.textContent).toMatch(/nie wie, czy to ona grzeje/);
+    expect(panel()!.textContent).not.toMatch(/Grzeje|% karty/);
   });
 
   it("asks for no processes when their part is hidden", async () => {

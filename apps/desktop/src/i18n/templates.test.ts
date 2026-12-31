@@ -20,6 +20,7 @@ const loadRaw = (patterns: string[]) =>
 const templates = loadRaw(["../components/chat/chat.tpl.html", "../routes/dc/*.tpl.html"]);
 const sources = loadRaw([
   "../components/chat/AnswerParts.tsx",
+  "../components/chat/WorkThread.tsx",
   "../components/chat/ChangesPane.tsx",
   "../components/chat/DiffLines.tsx",
   "../components/chat/RichMarkdown.tsx",
@@ -29,6 +30,7 @@ const sources = loadRaw([
   "../routes/*.tsx",
   "../routes/dc/*.logic.ts",
   "../lib/answerParts.ts",
+  "../lib/composerLight.ts",
   "../lib/chatModel.ts",
   "../lib/notices.ts",
   "../components/notices/*.tsx",
@@ -42,7 +44,7 @@ const SAME = new Set([
   // Names, terms and units
   "ACP", "API_KEY", "Actions", "Alias", "Android", "· Android", "App", "Auto", "Auto · {{availableCount}}", "Beta", "Branch:", "Browser", "CLI", "CPU", "ChatGPT Dot", "ChatGPT Dot · sync",
   "ChatGPT OAuth", "Claude", "Claude Code", "Codex", "Commit", "Desk", "Desk Relay E2E", "Docker", "Dropdown", "E-mail", "Effort", "Finder", "GitHub Actions", "GitHub ↗", "HEAD", "Host",
-  "Host / IP", "Info", "LAN", "Pixel 10", "ProxyJump", "RAM", "Read", "Relay E2E", "SKILL.md", "Session", "Stage", "Stage hunk", "Standalone", "Stop", "Tag", "Terminal", "Terminal SSH",
+  "Host / IP", "Info", "LAN", "Pixel 10", "ProxyJump", "RAM", "Read", "Relay E2E", "SKILL.md", "SSH", "TCP", "Session", "Stage", "Stage hunk", "Standalone", "Stop", "Tag", "Terminal", "Terminal SSH",
   "Terminal {{pane.name}}", "Transport", "Unstage", "desk", "docker compose", "docker compose · {path}", "iOS", "· iOS", "iPhone 17 Pro", "known_hosts", "known_hosts: {n}", "min", "offline",
   "ok", "servers.json", "shell", "ssh", "staged", "{{online}} online", "{wake}, …", "1 host", "git switch · {{branchMenuFrame}}", "git switch · {{frame.branch}}",
   // Keys

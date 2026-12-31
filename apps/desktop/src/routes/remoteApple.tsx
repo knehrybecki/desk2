@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { open } from "@tauri-apps/plugin-dialog";
+import { Badge, Button, Input, Label } from "@desk2/ui";
 import { api } from "@/lib/api";
 import { AskFirst } from "@/components/AskFirst";
 import { useTr } from "@/dc/useTr";
@@ -76,10 +77,10 @@ function ApplePush({ phones, run }: Props) {
   };
 
   return (
-    <div className="stack" style={{ gap: 8 }}>
+    <div className="stack">
       <div className="between wrap">
         <span className="ui-strong">{key.data?.server ? tr("Własny klucz Apple") : "iPhone"}</span>
-        {ready && <span className="mono-caption muted">{tr("Klucz")} {key.data?.keyId}</span>}
+        {ready && <Badge>{tr("Klucz")} <span className="mono">{key.data?.keyId}</span></Badge>}
       </div>
       <p className="caption muted">
         {tr(
@@ -95,36 +96,35 @@ function ApplePush({ phones, run }: Props) {
       {unnamed && (
         <form
           className="stack"
-          style={{ gap: 8 }}
           onSubmit={(e) => {
             e.preventDefault();
             void add(unnamed, keyId);
           }}
         >
-          <label className="lbl">
+          <Label>
             {tr("Key ID (10 znaków, na stronie klucza w Apple)")}
-            <input className="field mono" value={keyId} maxLength={10} autoFocus onChange={(e) => setKeyId(e.target.value)} />
-          </label>
+            <Input className="mono" value={keyId} maxLength={10} autoFocus onChange={(e) => setKeyId(e.target.value)} />
+          </Label>
           <div>
-            <button type="submit" className="btn-primary btn-sm" disabled={keyId.trim().length !== 10}>
+            <Button type="submit" variant="primary" size="sm" disabled={keyId.trim().length !== 10}>
               {tr("Zapisz klucz")}
-            </button>
+            </Button>
           </div>
         </form>
       )}
-      <div className="row wrap" style={{ gap: 8 }}>
-        <button type="button" className={ready || key.data?.server ? "btn-ghost btn-sm" : "btn-primary btn-sm"} onClick={() => void pick()}>
+      <div className="row wrap">
+        <Button variant={ready || key.data?.server ? "ghost" : "primary"} size="sm" onClick={() => void pick()}>
           {tr(ready ? "Zmień klucz" : "Dodaj klucz Apple")}
-        </button>
+        </Button>
         {ready && key.data?.server && !asking && (
-          <button type="button" className="btn-ghost btn-sm" onClick={() => setAsking(true)}>
+          <Button variant="destructive" size="sm" onClick={() => setAsking(true)}>
             {tr("Usuń klucz")}
-          </button>
+          </Button>
         )}
         {!ready && (
-          <button type="button" className="btn-ghost btn-sm" onClick={() => void run(() => api.openExternal(KEYS_PAGE))}>
+          <Button size="sm" onClick={() => void run(() => api.openExternal(KEYS_PAGE))}>
             {tr("Utwórz klucz na stronie Apple")}
-          </button>
+          </Button>
         )}
       </div>
       {asking && ready && key.data?.server && (

@@ -1,12 +1,12 @@
-//! Desk's bar over the system. It grows out of the notch, or hangs from the top
-//! edge of a display without one, and does on the screen what the person asks.
+//! Desk's bar over the system. On macOS it grows out of the notch (or hangs
+//! from the top edge of a display without one) inside an `NSPanel`. On Windows
+//! and Linux it runs as a borderless, transparent, always-on-top Tauri window
+//! hanging from the top edge of the active display.
 //!
 //! The bar's page only shows things and passes on what the person did, through
 //! the mailbox. The work is a Live session in Desk's own window (state/bar.tsx),
 //! which also asks, stops and keeps the history. So the page needs no command
 //! but its own three, and none of them reaches the screen, a model or a file.
-//!
-//! For now the bar is there on macOS only. Elsewhere its commands show Desk.
 
 #[cfg(target_os = "macos")]
 mod bar;
@@ -24,15 +24,14 @@ mod page;
 mod panel;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod shape;
-#[cfg(any(target_os = "macos", test))]
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod shortcut;
+#[cfg(not(target_os = "macos"))]
+mod window;
 
 use mailbox::Mailbox;
 use marks::{Board, Marks};
 use serde::Serialize;
 use std::collections::BTreeMap;
-#[cfg(target_os = "macos")]
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use tauri::{
@@ -40,7 +39,6 @@ use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
 };
-#[cfg(target_os = "macos")]
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 /// The webview with the bar's page.
@@ -51,14 +49,12 @@ const MARKS: &str = "freefall-marks";
 const ORDERS: &str = "freefall://orders";
 const VIEW: &str = "freefall://view";
 /// "Look at the board": to the drawing.
-#[cfg(target_os = "macos")]
 const MARKS_CHANGED: &str = "freefall://marks";
 
 static MAIL: Mutex<Mailbox> = Mutex::new(Mailbox::new());
 static BOARD: Mutex<Board> = Mutex::new(Board::new());
 /// Goes up when the bar is put away or Desk's page starts: a drawing asked for
 /// before that is for nobody.
-#[cfg(target_os = "macos")]
 static ROUND: AtomicU64 = AtomicU64::new(0);
 
 fn mail() -> MutexGuard<'static, Mailbox> {
@@ -84,6 +80,8 @@ pub fn setup(app: &AppHandle) {
             overlay::setup(app);
         }
         page::keep_time(app);
+    }
+    if !crate::dropdown::is_wayland() {
         let layout = crate::layout::load(&app.state::<crate::App>().layout_path);
         if let Err(e) = apply_shortcuts(app, &layout.keys) {
             eprintln!("bar: {e}");
@@ -95,9 +93,7 @@ fn setup_tray(app: &AppHandle) {
     let item = |id: &str, text: &str| MenuItem::with_id(app, id, text, true, None::<&str>);
     let menu = || -> tauri::Result<Menu<_>> {
         let menu = Menu::new(app)?;
-        if cfg!(target_os = "macos") {
-            menu.append(&item("tray-bar", tr!("Otwórz pasek Desk", "Open the Desk bar"))?)?;
-        }
+        menu.append(&item("tray-bar", tr!("Otwórz pasek Desk", "Open the Desk bar"))?)?;
         menu.append(&item("tray-window", tr!("Otwórz okno Desk", "Open the Desk window"))?)?;
         menu.append(&PredefinedMenuItem::separator(app)?)?;
         menu.append(&item("tray-quit", tr!("Zakończ Desk", "Quit Desk"))?)?;
@@ -135,11 +131,12 @@ fn setup_tray(app: &AppHandle) {
 }
 
 /// The keys registered now.
-#[cfg(target_os = "macos")]
 static SHORTCUTS: Mutex<Vec<Shortcut>> = Mutex::new(Vec::new());
 
-#[cfg(target_os = "macos")]
 fn apply_shortcuts(app: &AppHandle, keys: &BTreeMap<String, String>) -> Result<(), String> {
+    if crate::dropdown::is_wayland() {
+        return Ok(());
+    }
     let wanted = shortcut::wanted(keys)?;
     let shortcuts = app.global_shortcut();
     shortcut::swap(
@@ -169,6 +166,8 @@ pub(crate) fn show_desk(app: AppHandle) {
     if let Some(window) = crate::main_window(&app) {
         let _ = window.show();
         let _ = window.unminimize();
+        #[cfg(target_os = "windows")]
+        crate::screen::may_take_front();
         let _ = window.set_focus();
     }
 }
@@ -204,15 +203,13 @@ pub fn open(app: &AppHandle, voice: bool) -> Result<(), String> {
     {
         let handle = app.clone();
         crate::screen::on_main(app, move |main| bar::open(&handle, main, true))??;
-        let _ = app.emit_to(LABEL, VIEW, ());
-        give(app, serde_json::json!({ "type": "opened", "voice": voice }).to_string())
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = voice;
-        show_desk(app.clone());
-        Ok(())
+        window::open(app, true)?;
     }
+    let _ = app.emit_to(LABEL, VIEW, ());
+    give(app, serde_json::json!({ "type": "opened", "voice": voice }).to_string())
 }
 
 /// Shows the bar while the person works elsewhere: the keyboard stays where it
@@ -225,26 +222,32 @@ fn appear(app: &AppHandle) -> Result<(), String> {
     {
         let handle = app.clone();
         crate::screen::on_main(app, move |main| bar::open(&handle, main, false))??;
-        let _ = app.emit_to(LABEL, VIEW, ());
     }
+    #[cfg(not(target_os = "macos"))]
+    {
+        window::open(app, false)?;
+    }
+    let _ = app.emit_to(LABEL, VIEW, ());
     Ok(())
 }
 
 /// Puts the bar away, and everything that Desk has drawn over the other
 /// applications. What runs in it is stopped by Desk's window.
 pub fn close(app: &AppHandle) -> Result<(), String> {
+    ROUND.fetch_add(1, Ordering::SeqCst);
     #[cfg(target_os = "macos")]
     {
-        ROUND.fetch_add(1, Ordering::SeqCst);
         let handle = app.clone();
         crate::screen::on_main(app, move |main| {
             bar::close(&handle);
             overlay::draw(&handle, None, main)
         })??;
-        let _ = app.emit_to(LABEL, VIEW, ());
     }
     #[cfg(not(target_os = "macos"))]
-    let _ = app;
+    {
+        window::close(app);
+    }
+    let _ = app.emit_to(LABEL, VIEW, ());
     Ok(())
 }
 
@@ -255,13 +258,16 @@ pub fn toggle(app: &AppHandle) -> Result<(), String> {
     if crate::screen::on_main(app, |_| bar::state().0 && panel::release_keyboard())? {
         return give(app, r#"{"type":"leave"}"#.into());
     }
+    #[cfg(not(target_os = "macos"))]
+    if window::is_open() {
+        return give(app, r#"{"type":"leave"}"#.into());
+    }
     open(app, false)
 }
 
 /// Desk's page starts, so what the bar shows is no longer true. It stays open
 /// only when an order waits for this page: the person has just called it.
 pub fn page_started(app: &AppHandle) {
-    #[cfg(target_os = "macos")]
     ROUND.fetch_add(1, Ordering::SeqCst);
     if !mail().has_orders() {
         mail().show(String::new());
@@ -275,6 +281,8 @@ pub fn forget(app: &AppHandle) {
     let _ = close(app);
     #[cfg(target_os = "macos")]
     let _ = crate::screen::on_main(app, bar::forget);
+    #[cfg(not(target_os = "macos"))]
+    window::forget();
     for label in [LABEL, MARKS] {
         if let Some(window) = app.get_webview_window(label) {
             let _ = window.destroy();
@@ -321,7 +329,7 @@ pub(crate) fn freefall_view() -> Page {
     #[cfg(target_os = "macos")]
     let (open, notch) = bar::state();
     #[cfg(not(target_os = "macos"))]
-    let (open, notch) = (false, None);
+    let (open, notch) = window::state();
     Page { open, notch, view }
 }
 
@@ -337,7 +345,9 @@ pub(crate) fn freefall_fit(app: AppHandle, width: f64, height: f64, keyboard: bo
         }
     }
     #[cfg(not(target_os = "macos"))]
-    let _ = (app, width, height, keyboard);
+    {
+        window::fit(&app, width, height, keyboard);
+    }
 }
 
 /// For Desk's window: what the person did in the bar since the last time.
@@ -358,12 +368,12 @@ pub(crate) fn freefall_show(app: AppHandle, view: String) {
 /// was there. Only while the bar is open.
 #[tauri::command]
 pub(crate) async fn freefall_draw(app: AppHandle, marks: Option<Marks>) -> Result<(), String> {
+    if marks.is_some() {
+        app.state::<crate::lock::Lock>().require_unlocked()?;
+    }
+    let round = ROUND.load(Ordering::SeqCst);
     #[cfg(target_os = "macos")]
     {
-        if marks.is_some() {
-            app.state::<crate::lock::Lock>().require_unlocked()?;
-        }
-        let round = ROUND.load(Ordering::SeqCst);
         tauri::async_runtime::spawn_blocking(move || {
             let handle = app.clone();
             let Some(mut marks) = marks else {
@@ -392,8 +402,8 @@ pub(crate) async fn freefall_draw(app: AppHandle, marks: Option<Marks>) -> Resul
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (app, marks);
-        Ok(())
+        let still = marks.is_some() && window::is_open() && ROUND.load(Ordering::SeqCst) == round;
+        window::draw(&app, marks.filter(|_| still))
     }
 }
 
@@ -417,11 +427,5 @@ pub(crate) fn freefall_close(app: AppHandle) -> Result<(), String> {
 /// still do and Options tell why.
 #[tauri::command]
 pub(crate) fn freefall_shortcut(app: AppHandle, keys: BTreeMap<String, String>) -> Result<(), String> {
-    #[cfg(target_os = "macos")]
-    return apply_shortcuts(&app, &keys);
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = (app, keys);
-        Ok(())
-    }
+    apply_shortcuts(&app, &keys)
 }

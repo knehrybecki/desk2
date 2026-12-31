@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { TranscriptionLiveStatus } from "@desk2/protocol";
 import { api } from "@/lib/api";
+import { useTr } from "@/dc/useTr";
 import { formatTimestamp } from "@/lib/transcriptionModel";
 import { useToast } from "./ui/toast";
 
@@ -15,6 +16,7 @@ interface TranscriptionIndicatorProps {
  */
 export function TranscriptionIndicator({ locked, onOpen }: TranscriptionIndicatorProps) {
   const toast = useToast();
+  const tr = useTr();
   const [status, setStatus] = useState<TranscriptionLiveStatus | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -46,7 +48,7 @@ export function TranscriptionIndicator({ locked, onOpen }: TranscriptionIndicato
 
   const isPaused = status.phase === "paused";
   const isSummarizing = status.phase === "summarizing";
-  const sourceLabel = status.source === "micAndSystem" ? "Mikrofon + system" : "Mikrofon";
+  const sourceLabel = status.source === "micAndSystem" ? tr("Mikrofon + system") : tr("Mikrofon");
 
   const togglePause = () => {
     setBusy(true);

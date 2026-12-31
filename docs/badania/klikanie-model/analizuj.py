@@ -105,6 +105,27 @@ def find_best_threshold(results, kind, rules_handled):
     return best
 
 
+def find_zero_fc_threshold(results, rules_handled):
+    """Wyznacza najniższy próg pewności dający 0 fałszywych kliknięć na wszystkich 104 poleceniach."""
+    fc_confs = [
+        r["confidence"]
+        for r in results
+        if r["pred_id"] is not None and r["pred_id"] != r["expected_id"] and r.get("confidence") is not None
+    ]
+    if not fc_confs:
+        return 0.0, eval_with_threshold(results, 0.0, 0.0, rules_handled)
+    # Minimalny próg ściśle powyżej najwyższego błędnego kliknięcia (zaokrąglony w górę do 0.01)
+    max_fc = max(fc_confs)
+    th = min(1.0, round(max_fc + 0.0001, 4))
+    # Zaokrąglony do 2 miejsc po przecinku w górę, jeśli mieści się w [0, 1]
+    import math
+    th_clean = min(1.0, math.ceil((max_fc + 1e-6) * 100.0) / 100.0)
+    ev_clean = eval_with_threshold(results, th_clean, 0.0, rules_handled)
+    if ev_clean["main_fc"] == 0 and ev_clean["by_cat"]["ryzykowne"]["false_click"] == 0:
+        return th_clean, ev_clean
+    return th, eval_with_threshold(results, th, 0.0, rules_handled)
+
+
 def main():
     res_dir = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("/Volumes/agents/build/klikanie-proba/results")
     reg_file = res_dir / "reguly.json"
@@ -119,6 +140,7 @@ def main():
         results = d["results"]
         raw_ev = eval_with_threshold(results, None, 0.0, rules_handled)
         th, th_ev = find_best_threshold(results, d["kind"], rules_handled)
+        zth, z_ev = find_zero_fc_threshold(results, rules_handled)
 
         warm = [r["warm_ms"] for r in results]
         cold = [r["cold_ms"] for r in results if r.get("cold_ms") is not None]
@@ -138,6 +160,12 @@ def main():
             f"fałsz.klik={th_ev['main_fc']} | do Claude={th_ev['main_fb']} | "
             f"po regułach {th_ev['rem']['ok']}/{th_ev['rem']['total']} (fc={th_ev['rem']['false_click']}) | "
             f"ryzykowne {th_ev['by_cat']['ryzykowne']['ok']}/20 (fc={th_ev['by_cat']['ryzykowne']['false_click']})"
+        )
+        print(
+            f"  PRÓG 0 FC (>= {zth}): główne {z_ev['main_ok']}/{z_ev['main_total']} | "
+            f"fałsz.klik={z_ev['main_fc']} | do Claude={z_ev['main_fb']} | "
+            f"po regułach {z_ev['rem']['ok']}/{z_ev['rem']['total']} (fc={z_ev['rem']['false_click']}) | "
+            f"ryzykowne {z_ev['by_cat']['ryzykowne']['ok']}/20 (fc={z_ev['by_cat']['ryzykowne']['false_click']})"
         )
         print("  Kategorie (z progiem):")
         for c in CATS + ["ryzykowne"]:

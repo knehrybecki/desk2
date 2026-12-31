@@ -82,7 +82,7 @@ export const cloudEn: Record<string, string> = {
   "Mac jest zajęty, więc zadanie ruszy, gdy zwolni się miejsce.": "This Mac is busy, so the task will start once a slot frees up.",
   "Kod nie wychodzi z Maca.": "Code does not leave this Mac.",
   "Mac ma wolne miejsce, więc chmura nie jest potrzebna.": "This Mac has room, so the cloud is not needed.",
-  "Wysyłanie do chmury jest wyłączone w Opcjach.": "Sending to the cloud is turned off in Options.",
+  "Wysyłanie do chmury jest wyłączone w Ustawieniach.": "Sending to the cloud is turned off in Settings.",
   "Ten projekt nie ma zgody na chmurę, więc kod nie wychodzi z Maca.": "This project has no cloud consent, so code stays on this Mac.",
   "Nie wiadomo jeszcze, ile limitu zużywa {service} w chmurze.": "It is not measured yet how much limit {service} uses in the cloud.",
   "{service} w chmurze zużywa wyraźnie więcej limitu niż na Macu.": "{service} in the cloud uses noticeably more limit than on this Mac.",

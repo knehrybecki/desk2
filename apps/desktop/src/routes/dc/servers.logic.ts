@@ -18,8 +18,6 @@ import {
   removeHostFromInventory,
   removeServiceFromHost,
   seedTouchFeed,
-  serviceKindBadgeClass,
-  tagBadgeClass,
   tagCounts,
   totalServices,
   updateHostTags,
@@ -313,7 +311,7 @@ export class Component extends DCLogic {
     const links = topo.edges.map((e) => {
       const hasPend = !!pendingByHost[e.to];
       const highlighted = s.highlightEdge === e.id || s.selected === e.to;
-      const edgeColor = hasPend ? "var(--amber)" : highlighted ? "var(--accent)" : "var(--emerald)";
+      const edgeColor = hasPend ? "var(--amber)" : highlighted ? "var(--accent)" : isBrowserPreview() ? "var(--emerald)" : "var(--fg-subtle)";
       return {
         id: e.id,
         path: e.path,
@@ -373,7 +371,6 @@ export class Component extends DCLogic {
         ? ALL_TAGS.map((tg) => ({
             label: tg,
             on: selectedHost.tags.includes(tg),
-            cls: tagBadgeClass(tg),
             toggle: () => {
               const next = this.withChange(updateHostTags(inv, selectedHost.alias, tg), selectedHost.alias, this.tr("Zmieniono tag {tag}", { tag: tg }));
               void this.saveInventory(next);
@@ -383,7 +380,6 @@ export class Component extends DCLogic {
       services: (selectedHost?.services || []).map((svc, idx) => ({
         name: svc.name,
         kindLabel: svc.kind,
-        kindCls: serviceKindBadgeClass(svc.kind),
         hasPort: svc.port > 0,
         portText: `:${svc.port}`,
         hasPath: !!svc.deployPath,
@@ -419,7 +415,7 @@ export class Component extends DCLogic {
       alias: h.alias,
       icon: ICONS[inferHostIcon(h)] || ICONS.server,
       sub: `${h.user ? `${h.user}@` : ""}${hostSubtitle(h)}${h.proxyJump ? ` · via ${h.proxyJump}` : ""}`,
-      tags: h.tags.map((tg) => ({ label: tg, cls: tagBadgeClass(tg) })),
+      tags: h.tags.map((tg) => ({ label: tg })),
       serviceLabel: this.pluralServices(h.services.length),
       selected: s.selected === h.alias,
       pick: () => this.setState({ selected: h.alias, highlightEdge: `e-${h.alias}`, nodeMenuOpen: false }),
@@ -568,7 +564,12 @@ export class Component extends DCLogic {
       loadMapResult: () => {
         if (selectedHost) void this.runLoadMapResult(selectedHost);
       },
+      mapBusy: s.mapBusy,
+      mapResultBusy: s.mapResultBusy,
+      /** Desk knows that a host is written down, not that it answers: outside the preview it is not green. */
+      configuredDotCls: isBrowserPreview() ? "dot dot--emerald" : "dot",
       syncBusy: s.syncBusy,
+      syncIconCls: s.syncBusy ? "is-loading-icon" : "",
       syncLabel: s.syncBusy ? this.tr("Skanuję ~/.ssh/config…") : this.tr("Synchronizuj ~/.ssh/config"),
       syncSsh: () => void this.runSync(),
       syncSshFromMenu: () => void this.runSync(),
@@ -677,7 +678,6 @@ export class Component extends DCLogic {
       formTags: ALL_TAGS.map((tg) => ({
         label: tg,
         on: s.form.tags.includes(tg),
-        cls: tagBadgeClass(tg),
         toggle: () =>
           this.setState((st) => ({
             form: {

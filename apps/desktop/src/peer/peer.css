@@ -9,7 +9,7 @@
 .pk-strip.is-used b { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 900px) { .pk-strip.is-used .pk-more { visibility: hidden; height: 16px; overflow: hidden; } }
 .pk-head { position: relative; display: flex; align-items: center; gap: 2px; }
-.se .pk-head .se-host { flex: 1; min-width: 0; }
+.pk-head .se-host.se-host { flex: 1; min-width: 0; }
 .pk-head .se-host > span:first-of-type { white-space: nowrap; }
 .pk-head .menu { left: 0; right: 0; top: 40px; }
 .pk-pick { min-height: 44px !important; }
@@ -52,8 +52,8 @@
 .pk-note[data-bad] > svg { color: var(--rose); }
 .pk-term { font-family: var(--font-sans); background: var(--canvas); color: var(--fg); flex: 1; min-height: 0; display: grid; place-items: center; padding: 24px; }
 @media (max-width: 640px) { .pk-rights { grid-template-columns: 1fr; } }
-.se .pk-head .dot { background: var(--amber); }
-.se .pk-head .menu { width: auto; max-width: none; max-height: none; overflow: visible; }
+:is(.se, .dc-talk) .pk-head .dot { background: var(--amber); }
+:is(.se, .dc-talk) .pk-head .menu { width: auto; max-width: none; max-height: none; overflow: visible; }
 /* The cards of the notices leave the way back to this computer free. */
 .app2:has(.pk-strip) .nz-stack { top: 48px; max-height: calc(100vh - 64px); }
 .app2:has(.pk-strip + .pk-strip) .nz-stack { top: 84px; max-height: calc(100vh - 100px); }

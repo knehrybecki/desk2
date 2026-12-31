@@ -14,6 +14,25 @@
 .cpu-panel section{padding:12px 16px}
 .cpu-wait{padding:48px 16px!important;text-align:center;color:var(--fg-muted)}
 
+/* What heats the computer. The light stands still: at rest nothing moves in a loop (docs/UI.md). */
+/* Violet in every theme, as light as its accent: the second accent is the same as the first in all of them. */
+.cpu-main{--cpu-card:oklch(from var(--accent) l .15 318);container-type:inline-size}
+.cpu-panel .cpu-why{--k:var(--accent);display:flex;gap:12px;border-bottom:1px solid var(--hairline)}
+.cpu-why[data-heat=calm]{--k:var(--emerald)}
+.cpu-why[data-heat=idle]{--k:var(--fg-subtle)}
+.cpu-why:is([data-heat=gpu],[data-heat=both]){--k:var(--cpu-card)}
+.cpu-why:is([data-heat=cpu],[data-heat=gpu],[data-heat=both]){background:radial-gradient(300px 130% at 29px 25px,color-mix(in oklab,var(--k) 26%,transparent),transparent)}
+.cpu-why-node{flex:none;display:grid;place-items:center;width:26px;height:26px;border-radius:var(--radius-full);color:var(--k);background:color-mix(in oklab,var(--k) 16%,var(--canvas));box-shadow:inset 0 0 0 1px color-mix(in oklab,var(--k) 34%,transparent)}
+.cpu-why:is([data-heat=cpu],[data-heat=gpu],[data-heat=both]) .cpu-why-node{color:var(--canvas);background:var(--k);box-shadow:0 0 18px color-mix(in oklab,var(--k) 55%,transparent)}
+.cpu-why>div{min-width:0}
+.cpu-panel .cpu-why strong{display:block;font-size:14px;line-height:20px;font-weight:600}
+.cpu-why p,.cpu-panel .cpu-blind p{color:var(--fg-muted);font-size:12px}
+.cpu-why-who,.cpu-why-one{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
+.cpu-why-who{margin-top:6px;color:var(--fg-muted)}
+.cpu-why-chip,.cpu-why .cpu-owner{max-width:100%;padding:0 8px;border-radius:var(--radius-md);color:var(--fg);font-size:12px;line-height:22px;overflow-wrap:anywhere}
+.cpu-why-chip{background:color-mix(in oklab,var(--k) 9%,var(--elevated));box-shadow:0 0 0 1px color-mix(in oklab,var(--k) 24%,var(--hairline))}
+.cpu-why .cpu-owner{border:1px solid var(--hairline-strong)}
+
 .cpu-rings{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:16px 16px 4px}
 .cpu-ring{position:relative;display:grid;justify-items:center;gap:6px}
 .cpu-ring svg{width:68px;height:68px;transform:rotate(-90deg)}
@@ -40,8 +59,29 @@ button.cpu-owner:focus-visible{outline:2px solid var(--focus-ring);outline-offse
 .cpu-most .cpu-owner{display:inline;white-space:normal;font-weight:600;text-align:left}
 @media (prefers-reduced-motion:reduce){.cpu-ring circle{transition:none}}
 .cpu-panel header{gap:8px}
-.cpu-panel header .cpu-cores{margin-left:auto}
+.cpu-panel header .cpu-cores{margin-left:auto;white-space:nowrap}
+.cpu-panel header .cpu-settings{flex:none;gap:var(--space-1\.5);padding:var(--space-1) var(--space-2);white-space:nowrap}
 .cpu-panel .cpu-state{border-bottom:1px solid var(--hairline);line-height:17px}
 .cpu-panel .cpu-state[data-halted]{background:color-mix(in oklab,var(--rose) 9%,transparent)}
 .cpu-panel .cpu-state[data-halted]>p{color:var(--fg)}
 .cpu-panel .cpu-state .heat-resume{margin-top:8px}
+.cpu-main .cpu-rings{grid-template-columns:repeat(auto-fit,minmax(76px,1fr))}
+.cpu-ring small{max-width:48px;font-size:11px;line-height:13px;font-weight:400;text-align:center;color:var(--fg-muted)}
+.cpu-chart polyline{fill:none;stroke:var(--cpu-card);stroke-width:2;stroke-linejoin:round}
+.cpu-key{display:flex;flex-wrap:wrap;gap:0 8px}
+.cpu-key i{display:inline-block;width:8px;height:8px;margin-right:4px;border-radius:var(--radius-full)}
+.cpu-heads{display:flex}
+.cpu-heads button{width:74px;min-height:20px;text-align:right;white-space:nowrap;color:var(--fg-subtle);border-radius:var(--radius-sm)}
+.cpu-heads button:hover{color:var(--fg)}
+.cpu-heads button[aria-pressed=true]{color:var(--fg);font-weight:600}
+.cpu-heads button[aria-pressed=true]::before{content:"↓ "}
+.cpu-heads button:focus-visible{outline:2px solid var(--focus-ring);outline-offset:1px}
+.cpu-both .cpu-row{gap:0}
+.cpu-both .clip{flex:1}
+.cpu-both .cpu-row .cpu-owner{max-width:32%;margin-left:0}
+.cpu-both .cpu-row>b{width:74px;min-width:74px;margin-left:0;color:var(--fg-subtle)}
+.cpu-both[data-by=cpu] .cpu-row>b:nth-last-child(2),.cpu-both[data-by=gpu] .cpu-row>b:last-child{color:var(--fg)}
+@container (max-width:339px){
+  .cpu-main .cpu-rings{grid-template-columns:1fr 1fr;row-gap:12px}
+  .cpu-main .cpu-columns{grid-template-columns:1fr;gap:8px}
+}

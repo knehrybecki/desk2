@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import type { Smooth } from "@desk2/protocol";
 import { IconCheck } from "@/components/icons";
@@ -26,6 +26,10 @@ export function SmoothSettings() {
   const { data: work } = useWork();
   const { data: thermal } = useThermal();
   const [clearing, setClearing] = useState(false);
+  const { data: size } = useQuery({
+    queryKey: [...WORK_KEY, "shared-usage"], queryFn: workApi.sharedUsage, enabled: !!work?.shared && work.shared.state !== "disk",
+    refetchInterval: ({ state }) => (state.data?.counting ? 1_500 : 10_000), retry: false,
+  });
   const hint = usePowerHint(work ?? { power: null, queue: true });
   if (!layout) return null;
   const { saved, mode, builds, tests, sharedBuild, sharedLimitGb, own } = smoothOf(layout);
@@ -106,7 +110,7 @@ export function SmoothSettings() {
           {row("Za gorąco", slows(heat.mode)
             ? fill(tr("Od {limit}°C Desk zwalnia programy w sesjach. Progi i wiatraki zostają tam, gdzie dotąd."), { limit: heat.limit })
             : tr("Desk nie zwalnia sesji przy przegrzaniu. Zmienisz to w ustawieniach temperatury."),
-          <button type="button" className="btn-ghost btn-sm" onClick={() => void navigate({ to: SCREEN_ROUTE.opcje, search: { tab: "coffee" } as never })}>{tr("Ustawienia temperatury")}</button>, true)}
+          <button type="button" className="btn-ghost btn-sm" onClick={() => void navigate({ to: SCREEN_ROUTE.opcje, search: { tab: "coffee" } as never })}>{tr("Ustawienia temperatury")} →</button>, true)}
         </div>
         <p className="opt-hint">
           {work?.cpu != null && queue && `${tr("Gdy komputer jest przeciążony, Desk sam wpuszcza mniej zadań. W trybie Pełna moc tego nie robi.")} `}
@@ -131,14 +135,15 @@ export function SmoothSettings() {
               <Switch label={tr("Wspólna kompilacja")} checked={!off && sharedBuild} disabled={off} onChange={(next) => save({ ...saved, sharedBuild: next })} />,
             )}
             {shared.state !== "disk" && (() => {
-              const usedGb = formatGb(shared.usedBytes);
-              const pct = Math.min(100, Math.round((shared.usedBytes / (sharedLimitGb * 1_000_000_000)) * 100));
+              const used = size?.usedBytes ?? null;
+              const usedGb = formatGb(used ?? 0);
+              const pct = Math.min(100, Math.round(((used ?? 0) / (sharedLimitGb * 1_000_000_000)) * 100));
               const stepLimit = (delta: number) => save({ ...saved, sharedLimitGb: Math.min(SHARED_LIMIT_MAX, Math.max(SHARED_LIMIT_MIN, sharedLimitGb + delta)) });
               return (
                 <div className="between pp-line">
                   <div className="grow">
-                    <span>{fill(tr("Zajęte: {used} z {limit} GB"), { used: usedGb, limit: sharedLimitGb })}</span>
-                    <div className="pp-bar" role="img" aria-label={fill(tr("Zajęte {used} z {limit} GB"), { used: usedGb, limit: sharedLimitGb })}>
+                    <span>{used === null ? tr("Liczę zajęte miejsce…") : fill(tr("Zajęte: {used} z {limit} GB"), { used: usedGb, limit: sharedLimitGb })}</span>
+                    <div className="pp-bar" role="img" aria-label={used === null ? tr("Liczę zajęte miejsce…") : fill(tr("Zajęte {used} z {limit} GB"), { used: usedGb, limit: sharedLimitGb })}>
                       <i style={{ width: `${pct}%` }} />
                     </div>
                     <span className="opt-hint">{tr("Po dojściu do limitu Desk usuwa najdawniej używane wzorce. Pliki na APFS współdzielą bloki na dysku.")}</span>
@@ -149,7 +154,7 @@ export function SmoothSettings() {
                       <input readOnly aria-label={tr("Limit miejsca")} value={`${sharedLimitGb} GB`} disabled={off} />
                       <button type="button" className="icon-btn" aria-label={tr("Więcej miejsca")} disabled={off || sharedLimitGb >= SHARED_LIMIT_MAX} onClick={() => stepLimit(SHARED_LIMIT_STEP)}>+</button>
                     </div>
-                    <button type="button" className="btn-ghost btn-sm" disabled={clearing || shared.usedBytes === 0} onClick={() => void clearShared()}>{tr("Wyczyść")}</button>
+                    <button type="button" className="btn-ghost btn-sm" disabled={clearing || used === 0} onClick={() => void clearShared()}>{tr("Wyczyść")}</button>
                   </div>
                 </div>
               );
@@ -160,8 +165,10 @@ export function SmoothSettings() {
                   <span>
                     {shared.reusedToday > 0
                       ? fill(tr(shared.reusedToday === 1 ? "Dziś użyto gotowych zależności {n} raz" : "Dziś użyto gotowych zależności {n} razy"), { n: shared.reusedToday })
-                      : shared.templates > 0
-                        ? fill(tr("Gotowe wzorce: {n}"), { n: shared.templates })
+                      : !size || size.usedBytes === null
+                        ? tr("Sprawdzam gotowe wzorce…")
+                      : size.templates > 0
+                        ? fill(tr("Gotowe wzorce: {n}"), { n: size.templates })
                         : tr("Czeka na pierwszą kompilację w projekcie Rusta.")}
                   </span>
                   <span className="opt-hint">{tr("Kompilacje działają tak samo, gdy Desk jest zamknięty albo usunięty.")}</span>

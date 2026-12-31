@@ -180,8 +180,7 @@ export class Component extends DCLogic {
         disabled: !changed && !editing, resetLabel: this.tr('Przywróć {name} · {combo}', { name: label, combo: initial ? read(initial) : this.tr('brak') }),
         reset: () => this.changeKey(i, initial)
       };
-      // The bar over the system is there on macOS only.
-    }).filter((_, i) => isMac() || OPTION_KEYS[i][0] !== 'freefall');
+    });
     const setLeader = (agentId) => {
       const target = availableAgents.find(a => a.id === agentId);
       const title = target ? (AGENT_NAME[target.id] || target.name || target.id) : agentId;

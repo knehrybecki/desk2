@@ -14,6 +14,19 @@
       }
     },
     {
+      "show": "glos",
+      "pl": {
+        "title": "Mówisz, a Desk robi",
+        "text": "W rozmowie na żywo powiedz „wpisz…”, „wyślij”, „powiedz sesji…” albo „zatrzymaj to”, a Desk zrobi to bez klawiatury. Pole wiadomości znów świeci, gdy Cię słucha.",
+        "limit": "Słuchaj, co odpowiada: źle usłyszane polecenie też może się wykonać."
+      },
+      "en": {
+        "title": "You speak, Desk does it",
+        "text": "In a live conversation say \"write…\", \"send it\", \"tell the session…\" or \"stop it\", and Desk does it without the keyboard. The message field glows again while it listens.",
+        "limit": "Listen to what it answers: an order it misheard may be carried out too."
+      }
+    },
+    {
       "show": "makiety",
       "pl": {
         "title": "Makiety osobno w każdym projekcie",

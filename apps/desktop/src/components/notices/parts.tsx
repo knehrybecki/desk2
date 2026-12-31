@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { BellOff, Check, CircleAlert, HardDrive, MoreHorizontal, ShieldCheck } from "lucide-react";
-import type { Notice } from "@desk2/protocol";
+import { BellOff, Check, CircleAlert, Download, HardDrive, MessageSquare, MoreHorizontal, RotateCw, ShieldCheck } from "lucide-react";
+import type { AvatarState, Notice } from "@desk2/protocol";
 import { api } from "@/lib/api";
-import { answersOf, canMute, KINDS, nameOf, openNotice, openText, placeOf } from "@/lib/notices";
+import { answersOf, canMute, KINDS, nameOf, noticeTone, openNotice, openText, placeOf, spokenOrder } from "@/lib/notices";
 import { useTr } from "@/dc/useTr";
 import { ageText } from "@/routes/sessionsModel";
 import { useNotices } from "@/state/notices";
@@ -30,24 +30,38 @@ const THINGS: [string, ReactNode][] = [
   ["flow:", <IconWorkflow key="f" width={16} height={16} />],
   ["disk:", <HardDrive key="d" size={16} />],
   ["guardian:", <ShieldCheck key="g" size={16} />],
+  ["update:", <Download key="u" size={16} />],
+  ["restart:", <RotateCw key="r" size={16} />],
 ];
 
 /** Whose notice it is: the agent, the bot with its own face, or a thing: a mockup, a workflow, a disk, Guardian. */
-export function Face({ n, size = 28 }: { n: Pick<Notice, "chat" | "agent"> & Partial<Pick<Notice, "part" | "kind">>; size?: number }) {
+export function Face({ n, size = 28, state, once }: { n: Pick<Notice, "chat" | "agent"> & Partial<Pick<Notice, "part" | "kind">>; size?: number; state?: AvatarState; once?: boolean }) {
   const bot = n.chat.startsWith("bot:");
   const { data } = useQuery({ queryKey: ["automations"], queryFn: api.automationsList, enabled: bot, staleTime: 60_000, retry: false });
   const thing = THINGS.find(([of]) => n.chat.startsWith(of));
-  if (thing) return <span className="nz-face" aria-hidden="true">{thing[1]}</span>;
+  const tone = n.kind || n.part ? noticeTone({ kind: n.kind ?? "finished", part: n.part ?? "finished" }) : undefined;
+  if (thing) {
+    const vars = size !== 28 ? ({ "--nz-s": `${size}px` } as CSSProperties) : undefined;
+    return <span className="nz-face" data-tone={tone} style={vars} aria-hidden="true">{thing[1]}</span>;
+  }
   const face = bot ? data?.find((b) => `bot:${b.id}` === n.chat)?.avatar || (n.agent.startsWith("bot-") ? n.agent : "bot-blob-yellow") : n.agent || "claude";
-  return <span className="nz-face-agent" aria-hidden="true"><AgentAvatar id={face} size={size} waitingForApproval={n.part === "waiting" && n.kind !== "failed"} /></span>;
+  const resolved: AvatarState = state
+    ?? (n.kind === "failed"
+      ? "error"
+      : n.part === "waiting"
+        ? "waiting-for-approval"
+        : n.part === "finished"
+          ? "done"
+          : "idle");
+  return <span className="nz-face-agent" data-once={once || undefined} aria-hidden="true"><AgentAvatar id={face} size={size} state={resolved} /></span>;
 }
 
 export function KindLine({ n }: { n: Notice }) {
   const tr = useTr();
-  const tone = n.kind === "failed" ? "bad" : n.part === "waiting" ? "waits" : "ok";
+  const tone = noticeTone(n);
   return (
     <span className="nz-kind" data-tone={tone}>
-      {tone === "bad" ? <CircleAlert size={14} aria-hidden="true" /> : tone === "waits" ? <i aria-hidden="true" /> : <Check size={14} aria-hidden="true" />}
+      {tone === "bad" ? <CircleAlert size={13} aria-hidden="true" /> : tone === "wait" ? <i aria-hidden="true" /> : <Check size={13} aria-hidden="true" />}
       {tr(KINDS[n.kind].name)}
     </span>
   );
@@ -59,13 +73,18 @@ const SETTLE_MS = 700;
 /** Whether these requests, in this order, have stood still long enough to be answered. */
 export function useSettled(list: readonly Notice[], shown = true): boolean {
   const now = shown ? list.map((n) => n.id).join("\n") : "";
-  const [still, setStill] = useState("");
+  const [state, setState] = useState(() => ({ key: now, token: 0, settled: -1 }));
+  let { token } = state;
+  if (state.key !== now) {
+    token = state.token + 1;
+    setState({ key: now, token, settled: state.settled });
+  }
   useEffect(() => {
-    if (!now) return setStill("");
-    const id = window.setTimeout(() => setStill(now), SETTLE_MS);
+    if (!now) return;
+    const id = window.setTimeout(() => setState((s) => (s.token === token ? { ...s, settled: token } : s)), SETTLE_MS);
     return () => window.clearTimeout(id);
-  }, [now]);
-  return now !== "" && still === now;
+  }, [now, token]);
+  return now !== "" && state.key === now && state.settled === token;
 }
 
 export interface NoticeButton { text: string; does: "allow" | "deny" | "ready" | "run" | "open"; disabled: boolean; press: () => void }
@@ -110,16 +129,27 @@ export function Body({ n, actions = true, ready }: { n: Notice; actions?: boolea
   const tr = useTr();
   const buttons = useNoticeButtons(n, ready);
   const cut = useCutText(n);
-  const primary = (b: NoticeButton) => b.does === "allow" || b.does === "run" || (b.does === "open" && buttons.length === 1 && n.kind !== "approval" && n.kind !== "question");
+  const order = spokenOrder(n);
+  const kindOf = (b: NoticeButton): "btn-primary" | "btn-ghost" | "btn-quiet" => {
+    if (b.does === "allow" || b.does === "run" || (b.does === "open" && buttons.length === 1 && n.kind !== "approval" && n.kind !== "question")) return "btn-primary";
+    if (b.does === "open" && buttons.length > 1 && ((n.kind === "approval" && !cut) || (n.kind === "question" && buttons.some((x) => x.does === "ready")))) return "btn-quiet";
+    return "btn-ghost";
+  };
   return (
     <>
       <KindLine n={n} />
       <p>{n.text}</p>
-      {n.command && <pre className="mono" tabIndex={0} aria-label={tr("Treść prośby")}>{n.command}</pre>}
-      {cut && <p className="t-amber" role="note">{cut}</p>}
+      {order && (
+        <>
+          <p className="muted">{tr("Desk nie usłyszał od Ciebie tego polecenia.")}</p>
+          <p className="nz-to"><MessageSquare size={14} aria-hidden="true" /><span>{tr("Do sesji")}</span><strong>{order.session}</strong></p>
+        </>
+      )}
+      {n.command && <pre className="mono" tabIndex={0} aria-label={tr("Treść prośby")}>{order ? order.text : n.command}</pre>}
+      {cut && <p className="nz-cut" role="note">{cut}</p>}
       {actions && (
         <div className="row nz-acts">
-          {buttons.map((b) => <button key={b.does + b.text} type="button" className={`${primary(b) ? "btn-primary" : "btn-ghost"} btn-sm`} disabled={b.disabled} onClick={b.press}>{b.text}</button>)}
+          {buttons.map((b) => <button key={b.does + b.text} type="button" className={`${kindOf(b)} btn-sm`} disabled={b.disabled} onClick={b.press}>{b.text}</button>)}
         </div>
       )}
     </>
@@ -191,9 +221,10 @@ export function NoticeRow({ n, ready, onSettings }: { n: Notice; ready: boolean;
   const { open } = useNotices();
   const old = n.part === "earlier";
   const place = placeOf(n, tr);
+  const tone = old ? undefined : noticeTone(n);
   return (
-    <div className="ns" data-old={old || undefined} data-chat={n.chat}>
-      <Face n={n} />
+    <div className="ns" data-old={old || undefined} data-tone={tone} data-chat={n.chat}>
+      <Face n={n} once />
       <div className="ns-text">
         <div className="ns-head">
           <button type="button" className="ns-name cut" onClick={() => openNotice(open, n)}>{nameOf(n, tr)}</button>

@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { QueryClient } from "@tanstack/react-query";
-import type { AgentInfo, Account, Bot, Layout, SessionState, PhoneAccount, PhoneAction, PhoneBotChoices, PhoneBots, PhoneModels, PhoneTalk, Project, SessionInfo } from "@desk2/protocol";
+import type { AgentInfo, Account, Bot, Layout, SessionState, PhoneAccount, PhoneAction, PhoneBotChoices, PhoneBots, PhoneModels, PhoneTalk, PhoneVoiceTalk, Project, SessionInfo } from "@desk2/protocol";
 import { api } from "@/lib/api";
 import { botThreadId, botThreadSettings, configureChat, deleteBotHistory, ensureBotLoaded, manageByMessage, markSavedBotSwitched, readyBotThread, saveBotMemory, type BotWorld } from "@/lib/botThread";
 import { effortLabel, type Catalog, type SelectedModel } from "@/lib/chatChoices";
@@ -12,13 +12,16 @@ import { preparePicked } from "@/lib/attachments";
 import { initialTileView, sessionTileViews } from "@/lib/chatUi";
 import { awaitsDot, dotHistoryKey, dotOutgoingKey, readDotPage, sendToDot, withNewest, type DotOutgoing, type DotPage } from "@/lib/dotChat";
 import { earlierSlugs, forgetTileChat, isLoose, looseRows, TRANSCRIPT_ROW, type KeptChats } from "@/lib/keptChats";
-import type { MessageQueue } from "@/lib/messageQueue";
+import type { MessageQueue, UnsafeInterruptReason } from "@/lib/messageQueue";
 import { fetchModelBenchmarks, FALLBACK_BENCHMARKS_SNAPSHOT } from "@/lib/modelBenchmarks";
 import { fetchChatCatalogCached, readCachedCatalog } from "@/lib/modelCatalogCache";
 import { nearestEffort, pickModel, rateOf, type ModelRate } from "@/lib/modelFit";
 import { modelTitle } from "@/lib/modelPrice";
+import { addToDraft, currentComposer, readDraft, submitComposer } from "@/lib/composerDrafts";
 import type { RoutingSize } from "@/lib/routing";
+import { isDeskOpening, isLiveConversation, isVoiceConversation, loadHistory } from "@/lib/screenLive";
 import { pastChat, resumeModel } from "@/lib/sessionHistory";
+import { heldByVoice, heldOnScreen, hiddenVoice, hideVoice, spokenTurns, voiceTalks } from "@/lib/voiceTalks";
 import { teamTargets, type TeamChannel } from "@/lib/teamChannel";
 import { asksOnly, chatPeers, supportsTileChat,threadEffort, threadModel, tileChatId, tileChatOptions } from "@/lib/tileChat";
 import { BOT_AVATARS } from "@/lib/botPresets";
@@ -27,7 +30,7 @@ import { branchRows, type SesModel } from "@/routes/sessionsModel";
 import { formOf, phoneAgents, phoneBot, phoneBotRun, phoneTemplates, specFromForm } from "./bots";
 import { PeerHost, type PeerHostAsk } from "./peerHost";
 import { swarmAnswer } from "./swarms";
-import { chatState, dotChat, lastSaid, phoneAsk, stepOutput, teamChat, threadAgent, threadChat } from "./phoneChat";
+import { chatState, dotChat, lastSaid, oneLine, pastVoiceChat, phoneAsk, stepOutput, teamChat, threadAgent, threadChat } from "./phoneChat";
 
 /** What Desk's window knows now. Read again for each request. */
 export interface PhoneDesk {
@@ -64,6 +67,8 @@ export interface PhoneParts {
   team: TeamChannel;
   qc: QueryClient;
   desk: () => PhoneDesk;
+  /** Short wait windows for `assign(when: "now")` to observe steer replay / interrupt settle; tests pass smaller values. */
+  assignWaitMs?: { steer?: number; interrupt?: number };
 }
 
 /** Files come from Rust with the bytes of the pictures. */
@@ -82,7 +87,8 @@ export type PhoneAskAction = Picked<PhoneAction>
   | { kind: "keepAccount"; path: string; account: string }
   /** Answered once the session is on the list; an error when it does not get there. */
   | { kind: "shown"; slug: string }
-  | { kind: "assign"; slug: string; text: string }
+  | { kind: "assign"; slug: string; text: string; when?: "now" | "after" }
+  | { kind: "stopWork"; slug: string; clearQueue?: boolean }
   /** The owner's decision about a mockup; `key` names this one message. */
   | { kind: "decision"; slug: string; text: string; key: string }
   | { kind: "tune"; slug: string; model?: string | null; effort?: string | null }
@@ -95,7 +101,9 @@ export type PhoneAskAction = Picked<PhoneAction>
   /** Said while the bot still works on `botCallSay`. `note`: the same words with an explanation, for a bot that has the
    *  request already. After `until` (ms) nobody waits for the answer, and the words go out in another way. */
   | { kind: "botCallAdd"; call: string; text: string; note: string; until: number }
-  | { kind: "botCallStop"; call: string };
+  | { kind: "botCallStop"; call: string }
+  /** Said in the live conversation. No `slug`: the message field that the person uses, else the one of `usual`. */
+  | { kind: "spoken"; do: "look" | "write" | "send" | "stop"; slug?: string | null; usual?: string | null; text?: string | null };
 
 /** One request in the call of a bot, as long as it runs. */
 interface BotTurn {
@@ -125,6 +133,10 @@ const later = <T>(ms: number, value: T) => new Promise<T>((done) => setTimeout((
 /** The conversations whose model list on the desktop has Kierownik: not a bot's, and not the mirror of a terminal. */
 const canLead = (slug: string, { meta }: Thread) => !slug.startsWith("bot:") && !meta.mirror;
 
+/** Whether this chat of the list was held by voice, and whether on the screen: that one can only be read. */
+const voiceOf = (slug: string, { meta }: Thread): "talk" | "screen" | undefined =>
+  !slug.startsWith("talk:") || !isVoiceConversation(meta) ? undefined : isLiveConversation(meta.title, meta.screen) ? "screen" : "talk";
+
 /** How many of the given messages the agent has not read: each read one stands in the conversation. */
 function unreadOf(given: string[], turns: Thread["chat"]["turns"]): number {
   const read = turns.flatMap((t) => (t.role === "user" ? [t.text] : []));
@@ -148,8 +160,11 @@ export class PhoneBridge {
 
   private peer: PeerHost;
 
-  constructor(private p: PhoneParts, storage: Pick<Storage, "getItem" | "setItem"> | null = null) {
-    this.peer = new PeerHost(p, { tile: (slug) => this.tile(slug), deliver: (id, text, files) => this.deliver(id, text, files), shown: (slug) => this.shown(slug), catalog: () => this.catalog() }, storage);
+  constructor(private p: PhoneParts, private storage: Pick<Storage, "getItem" | "setItem"> | null = null) {
+    this.peer = new PeerHost(p, {
+      chat: async (slug) => (slug.startsWith("talk:") ? this.talk(slug) : this.tile(slug)), history: () => this.talkHistory(60_000), newTalk: () => this.emptyTalk(), moveTalk: (slug, path) => this.moveTalk(slug, path),
+      tile: (slug) => this.tile(slug), deliver: (id, text, files) => this.deliver(id, text, files), shown: (slug) => this.shown(slug), catalog: () => this.catalog(),
+    }, storage);
   }
 
   async answer(ask: PhoneAskAction): Promise<unknown> {
@@ -159,9 +174,12 @@ export class PhoneBridge {
       case "overview": return this.overview();
       case "chat": return this.chat(ask.slug, ask.after);
       case "step": {
+        const past = await this.pastVoice(ask.slug);
+        if (past) return stepOutput(spokenTurns(past.turns), ask.turn, ask.id);
         const id = await this.thread(ask.slug);
         const thread = id && this.p.store.get(id);
-        return thread ? stepOutput(thread.chat.turns, ask.turn, ask.id) : null;
+        // Counted in the same turns that the phone got.
+        return thread ? stepOutput(voiceOf(ask.slug, thread) ? spokenTurns(thread.chat.turns) : thread.chat.turns, ask.turn, ask.id) : null;
       }
       case "say": return this.say(ask.slug, ask.text, ask.files, ask.quote);
       case "interrupt": return this.interrupt(ask.slug);
@@ -192,8 +210,10 @@ export class PhoneBridge {
       }
       case "rate": return this.rate(ask);
       case "fit": return this.fit(ask);
-      case "assign": return this.assign(ask.slug, ask.text);
+      case "assign": return this.assign(ask.slug, ask.text, ask.when ?? "now");
+      case "stopWork": return this.stopWork(ask.slug, !!ask.clearQueue);
       case "decision": return this.decision(ask);
+      case "spoken": return this.spoken(ask);
       case "tune": return this.tune(ask);
       case "botCallSay": return { text: await this.botCallSay(ask) };
       case "botCallAdd": return { how: await this.botCallAdd(ask) };
@@ -201,7 +221,7 @@ export class PhoneBridge {
         await this.botCallStop(ask.call);
         return {};
       }
-      case "talks": return { talks: await this.talks() };
+      case "talks": return { talks: await this.talks(), ...(ask.voice && { voice: await this.voice() }) };
       case "newTalk": return this.newTalk(ask);
       case "renameTalk": {
         const id = await this.talk(ask.id);
@@ -231,7 +251,7 @@ export class PhoneBridge {
         return {};
       }
       case "swarms": case "swarm": case "swarmPlan": case "startSwarm": case "swarmAct": return swarmAnswer(ask, this.p.desk().tr);
-      case "peerBoard": case "peerChats": case "peerOlder": case "peerSay": case "peerAnswer": case "peerConfigure": case "peerQueueSend": case "peerCatalog": case "peerOpened": return this.peer.answer(ask);
+      case "peerBoard": case "peerTalks": case "peerNewTalk": case "peerTalk": case "peerChats": case "peerOlder": case "peerSay": case "peerAnswer": case "peerConfigure": case "peerQueueSend": case "peerCatalog": case "peerOpened": return this.peer.answer(ask);
       default: throw new Error("not a valid request");
     }
   }
@@ -429,6 +449,8 @@ ${said}` : said;
     const { tr } = desk();
     if (slug === "team:") return teamChat(team.list(), team.busy(), tr("Kanał zespołu"), after);
     if (slug.startsWith("dot:")) return this.dot(slug.slice(4), after);
+    const past = await this.pastVoice(slug);
+    if (past) return pastVoiceChat(past.session, past.turns, heldOnScreen(past.session.title), desk().layout?.permDefault === "yolo" ? "yolo" : "ask", tr, after);
     const id = await this.thread(slug);
     if (id) {
       if (id.startsWith("bot:")) await ensureBotLoaded(id.slice(4));
@@ -437,7 +459,12 @@ ${said}` : said;
     const thread = id && store.get(id);
     if (!thread) return null;
     const row = desk().model()?.sessions.find((s) => s.slug === slug);
-    return threadChat(thread, row?.title ?? "", queue.list(thread.meta.id), tr, after);
+    return threadChat(thread, row?.title ?? "", queue.list(thread.meta.id), tr, after, voiceOf(slug, thread));
+  }
+
+  /** The chat of Ekran na żywo has no tools because it sees the screen: nothing from a phone may go into it or change it. */
+  private onlyRead(slug: string, thread: Thread | undefined) {
+    if (thread && voiceOf(slug, thread) === "screen") throw new Error(this.p.desk().tr("Ekran na żywo można tylko przeczytać."));
   }
 
   private async say(slug: string, text: string, files: PickedAttachment[] = [], quote = false) {
@@ -454,6 +481,7 @@ ${said}` : said;
     }
     const id = await this.thread(slug);
     if (!id) return null;
+    this.onlyRead(slug, store.get(id));
     // A report quoted back may name hours and days: those are no order to set a routine.
     if (slug.startsWith("bot:") && !quote) {
       const bot = await this.findBot(slug.slice(4));
@@ -480,6 +508,7 @@ ${said}` : said;
     if (slug.startsWith("dot:")) return {};
     const id = await this.thread(slug);
     if (!id) return null;
+    this.p.queue.cancelPreempt(id);
     void this.p.store.interrupt(id);
     return {};
   }
@@ -581,6 +610,7 @@ ${said}` : said;
     const id = await this.thread(slug);
     const thread = id ? this.p.store.get(id) : undefined;
     if (!thread) throw new Error(this.p.desk().tr(elsewhere));
+    this.onlyRead(slug, thread);
     return thread;
   }
 
@@ -762,18 +792,165 @@ ${said}` : said;
   }
 
   /**
-   * A further task for a session, from the one that opened it. `waiting`: its place among what waits for the agent,
-   * 0 when the agent has it already. Null: the tile shows its terminal.
+   * A further task for a session, from the one that opened it. Null: the tile shows its terminal.
+   * `when === "now"` (default): delivers immediately (steer on Claude without interrupting; safe interrupt +
+   * front-of-queue + continuation note on agents without steer; front-of-queue without interrupting if unsafe).
+   * `when === "after"`: queues behind the current turn.
    */
-  private async assign(slug: string, text: string) {
-    const { queue } = this.p;
+  private async assign(slug: string, text: string, when: "now" | "after" = "now") {
+    const { queue, store } = this.p;
     const id = this.tile(slug);
     if (!id) return null;
-    const task = queue.add(id, text, [], "after");
-    // The queue gives a free agent its message right after this.
-    await Promise.resolve();
-    const waits = queue.list(id).filter((m) => m.mode === "after" || m.mode === "during");
-    return { waiting: waits.findIndex((m) => m.id === task) + 1 };
+    const positionOf = (taskId: string) =>
+      queue.list(id).filter((m) => m.mode === "after" || m.mode === "during").findIndex((m) => m.id === taskId) + 1;
+    if (when === "after") {
+      const task = queue.add(id, text, [], "after");
+      // The queue gives a free agent its message right after this.
+      await Promise.resolve();
+      const outcome = queue.outcomeOf(task);
+      if (outcome === "sent_direct" || outcome === "sent_after_interrupt" || outcome === "taken_by_steer") {
+        return { status: "delivered", via: "direct", waiting: 0 };
+      }
+      const position = positionOf(task);
+      return { status: "queued", waiting: position, position };
+    }
+    const added = queue.addNow(id, text, []);
+    if (added.action === "idle") {
+      await Promise.resolve();
+      const outcome = queue.outcomeOf(added.id);
+      if (outcome === "sent_direct" || outcome === "sent_after_interrupt" || outcome === "taken_by_steer") {
+        return { status: "delivered", via: "direct", waiting: 0 };
+      }
+      const position = positionOf(added.id);
+      return { status: "queued", waiting: position, position };
+    }
+    if (added.action === "blocked") {
+      const position = positionOf(added.id);
+      if (added.reason === "approval") {
+        return {
+          status: "waiting_for_approval",
+          waiting: position,
+          position,
+          reason: "approval",
+          note: "Session is waiting for the owner's approval or answer, so Desk did not interrupt it. The task is queued at the front and will start right after.",
+        };
+      }
+      return {
+        status: "queued",
+        waiting: position,
+        position,
+        reason: added.reason ?? "command",
+        note: blockedReasonNote(added.reason),
+      };
+    }
+    if (added.action === "steer") {
+      const waitMs = this.p.assignWaitMs?.steer ?? 1200;
+      const outcome = await queue.waitForDelivery(added.id, waitMs);
+      if (outcome === "taken_by_steer") return { status: "delivered", via: "steer", waiting: 0 };
+      if (outcome === "sent_direct" || outcome === "sent_after_interrupt") return { status: "delivered", via: "direct", waiting: 0 };
+      if (outcome === "removed") throw new Error("the task was removed from the queue before the agent read it");
+      const cur = queue.list(id).find((m) => m.id === added.id);
+      if (cur?.state === "sent") {
+        return {
+          status: "steering",
+          via: "steer",
+          waiting: 0,
+          note: "Sent to the running Claude turn; the agent has not confirmed reading it yet and will take it at its next step. Do not tell the owner it was applied yet.",
+        };
+      }
+      if (store.get(id)?.chat.pending) {
+        const position = positionOf(added.id);
+        return {
+          status: "waiting_for_approval",
+          waiting: position,
+          position,
+          reason: "approval",
+          note: "Session is waiting for the owner's approval or answer, so Desk did not interrupt it. The task is queued at the front and will start right after.",
+        };
+      }
+      const position = positionOf(added.id);
+      return { status: "queued", waiting: position, position, ...(cur?.held ? { held: true } : {}) };
+    }
+    // added.action === "interrupt"
+    const waitMs = this.p.assignWaitMs?.interrupt ?? 2500;
+    const outcome = await queue.waitForDelivery(added.id, waitMs);
+    if (outcome === "sent_after_interrupt") {
+      return { status: "delivered", via: "interrupt", interruptedPreviousTurn: true, waiting: 0 };
+    }
+    if (outcome === "sent_direct") {
+      return { status: "delivered", via: "direct", interruptedPreviousTurn: false, waiting: 0 };
+    }
+    if (outcome === "taken_by_steer") return { status: "delivered", via: "steer", waiting: 0 };
+    if (outcome === "removed") throw new Error("the task was removed from the queue before the agent read it");
+    const cur = queue.list(id).find((m) => m.id === added.id);
+    const position = positionOf(added.id);
+    if (cur?.held) {
+      return { status: "queued", waiting: position, position, held: true, note: "The task is paused in the queue." };
+    }
+    if (!queue.isPreempting(id)) {
+      return {
+        status: "queued",
+        waiting: position,
+        position,
+        note: "An earlier urgent task started first; this task waits next in the queue.",
+      };
+    }
+    return {
+      status: "interrupting",
+      via: "interrupt",
+      waiting: position,
+      position,
+      note: "Stopping the running turn; the task is at the front of the queue and will start automatically once the turn stops. Do not tell the owner it has started yet.",
+    };
+  }
+
+  /** Stops the running turn of a delegated session and either holds (default) or clears its waiting queue. */
+  private async stopWork(slug: string, clearQueue = false) {
+    const { queue, store } = this.p;
+    const id = this.tile(slug);
+    if (!id) return null;
+    const thread = store.get(id);
+    const wasBusy = !!thread?.chat.busy;
+    const hadPending = !!thread?.chat.pending;
+    const cleared = clearQueue ? queue.clearWaiting(id) : 0;
+    if (!clearQueue) queue.holdWaiting(id);
+    if (wasBusy) await store.interrupt(id);
+    const queued = queue.list(id).filter((m) => m.mode === "after" || m.mode === "during").length;
+    return {
+      slug,
+      stopped: wasBusy,
+      ...(hadPending ? { cancelledPendingApproval: true } : {}),
+      queue: clearQueue ? (cleared > 0 ? "cleared" : "empty") : (queued > 0 ? "held" : "empty"),
+      queued,
+      ...(clearQueue && cleared > 0 ? { cleared } : {}),
+    };
+  }
+
+  /** Answers with the conversation it was done in; "look" also with its title and what its message field holds. Null: that session shows its terminal. */
+  private async spoken({ do: act, slug, usual, text }: Extract<PhoneAskAction, { kind: "spoken" }>) {
+    const { tr } = this.p.desk();
+    const id = slug ? await this.thread(slug) : currentComposer(usual);
+    if (!id) {
+      if (slug) return null;
+      throw new Error(tr("Nie ma otwartej rozmowy, w której można pisać."));
+    }
+    const tile = tileChatId("");
+    const place = id.startsWith(tile) ? id.slice(tile.length) : id.startsWith("bot:") ? id : `talk:${id}`;
+    const words = text?.trim() ?? "";
+    if (act === "look") {
+      const title = this.p.desk().model()?.sessions.find((s) => s.slug === place)?.title ?? this.p.store.get(id)?.meta.title;
+      return { slug: place, text: readDraft(id).text, title: title ?? "" };
+    }
+    if (act === "stop") {
+      this.p.queue.cancelPreempt(id);
+      void this.p.store.interrupt(id);
+    }
+    else if (act === "write") {
+      if (!addToDraft(id, words, " ")) throw new Error(tr("Tekst nie trafił do pola wiadomości."));
+    } else if (!words) {
+      if (!submitComposer(id)) throw new Error(tr("W polu wiadomości nie ma nic do wysłania."));
+    } else if (await this.say(place, words) === null) return null;
+    return { slug: place };
   }
 
   /** Goes the way of `assign`, also to Rozmowy and bots. Asked again when the first answer came too late: it is one message. */
@@ -898,12 +1075,60 @@ ${said}` : said;
 
   private cleanDir = () => this.p.qc.fetchQuery({ queryKey: ["chat-dir"], queryFn: () => api.chatDir(), staleTime: Infinity });
 
-  private async talkHistory() {
+  private async talkHistory(fresh = 10_000) {
     const [dir, all] = await Promise.all([
       this.cleanDir(),
-      this.p.qc.fetchQuery({ queryKey: ["session-history"], queryFn: () => api.sessionHistoryListing(false), staleTime: 10_000 }).catch(() => undefined),
+      this.p.qc.fetchQuery({ queryKey: ["session-history"], queryFn: () => api.sessionHistoryListing(false), staleTime: fresh }).catch(() => undefined),
     ]);
-    return { transcripts: (all?.sessions ?? []).filter((s) => s.path === dir), botSessions: new Set(all?.botSessions) };
+    const sessions = all?.sessions ?? [];
+    // The record of a held-Fn question does not say what it was: one taken off the list in Głos must not come to Rozmowy.
+    const hidden = hiddenVoice(this.storage);
+    return { sessions, transcripts: sessions.filter((s) => s.path === dir && !hidden.has(s.id)), botSessions: new Set(all?.botSessions) };
+  }
+
+  /** The conversations held by voice, as Głos lists them. None of them is among `talks`. */
+  private async voice(): Promise<PhoneVoiceTalk[]> {
+    const { store, kept, desk } = this.p;
+    const { sessions, botSessions } = await this.talkHistory();
+    const saved = new Map(Object.values(desk().layout?.saved ?? {}).flatMap((names) => Object.entries(names)));
+    return voiceTalks({
+      threads: store.getSnapshot().filter(isLoose), records: kept.loose(), sessions, botSessions, hidden: hiddenVoice(this.storage), saved, log: loadHistory(this.storage),
+    }).filter((t) => t.sessionId || t.title).map((t) => {
+      const thread = store.get(t.id);
+      return {
+        id: `talk:${t.id}`, title: t.title, agent: thread ? threadAgent(thread) : t.agent, at: t.at, state: thread ? chatState(thread.chat) : "idle", said: oneLine(t.preview, 160), byMe: t.byMe,
+        ...(t.screen && { screen: true as const }), ...(t.durationMs !== undefined && { ms: t.durationMs }), ...(t.actions !== undefined && { actions: t.actions }),
+      };
+    });
+  }
+
+  /** The chat that goes on with a conversation known from its transcript. */
+  private goesOn(sessionId: string): string | undefined {
+    const { store, kept } = this.p;
+    return this.resumed.get(sessionId)
+      ?? store.getSnapshot().find((t) => isLoose(t) && !t.meta.temporary && t.chat.sessionId === sessionId)?.meta.id
+      ?? kept.loose().find((r) => r.sessionId === sessionId)?.id;
+  }
+
+  /**
+   * A conversation held by voice that only the agent's program has written down; null: any other. It is read from there:
+   * somebody who only looks at it on a phone must not open a chat in this window.
+   */
+  private async pastVoice(slug: string) {
+    if (!slug.startsWith(`talk:${TRANSCRIPT_ROW}`)) return null;
+    const { store, kept, qc } = this.p;
+    const id = slug.slice(`talk:${TRANSCRIPT_ROW}`.length);
+    const { sessions, botSessions } = await this.talkHistory();
+    const session = sessions.find((s) => s.id === id);
+    if (!session || botSessions.has(id) || !heldByVoice(session)) return null;
+    const chat = this.goesOn(id);
+    if (chat && (store.get(chat) || kept.loose().some((r) => r.id === chat))) return null;
+    // The phone asks every few seconds; the file is read again only after it has changed.
+    const events = await qc.fetchQuery({
+      queryKey: ["phone-voice", session.agent, session.account, id, session.modifiedMs], staleTime: Infinity,
+      queryFn: () => api.sessionTranscript(session.agent, session.account, id),
+    });
+    return { session, turns: pastChat(events, session).turns };
   }
 
   private async talks(): Promise<PhoneTalk[]> {
@@ -944,8 +1169,8 @@ ${said}` : said;
 
   private async openTalk(id: string): Promise<string> {
     const { store, kept, desk } = this.p;
-    const { tr, layout } = desk();
-    const { transcripts, botSessions } = await this.talkHistory();
+    const { tr, layout, projects } = desk();
+    const { sessions, transcripts, botSessions } = await this.talkHistory();
     const known = id.startsWith(TRANSCRIPT_ROW) ? undefined : id;
     if (known) {
       // Only a conversation from this list: a tile or a bot has a slug of its own, and a temporary one is for nobody else.
@@ -957,17 +1182,23 @@ ${said}` : said;
     }
     const sessionId = id.slice(TRANSCRIPT_ROW.length);
     if (botSessions.has(sessionId)) throw new Error(tr("Nie ma już zapisu tej rozmowy."));
-    const before = this.resumed.get(sessionId)
-      ?? store.getSnapshot().find((t) => isLoose(t) && !t.meta.temporary && t.chat.sessionId === sessionId)?.meta.id
-      ?? kept.loose().find((r) => r.sessionId === sessionId)?.id;
+    const before = this.goesOn(sessionId);
     if (before && kept.open(before)) return before;
-    const session = transcripts.find((s) => s.id === sessionId);
+    // One held by voice may have been held in the folder of a project.
+    const session = transcripts.find((s) => s.id === sessionId) ?? sessions.find((s) => s.id === sessionId && heldByVoice(s));
     if (!session) throw new Error(tr("Nie ma już zapisu tej rozmowy."));
     const { agent, account, path, title } = session;
+    const voice = heldByVoice(session);
+    if (voice) {
+      if (heldOnScreen(title)) throw new Error(tr("Ekran na żywo można tylko przeczytać."));
+      // Two agents must not go on with one conversation.
+      if (session.tile || await api.conversationTile(sessionId)) throw new Error(tr("Ta rozmowa działa w sesji. Pisz w niej."));
+    }
+    const project = transcripts.includes(session) ? undefined : projects.find((p) => p.path === path);
     const { turns, usage } = pastChat(await api.sessionTranscript(agent, account, sessionId), session);
     const made = store.create({
-      cwd: path, projectPath: null, projectName: "", perm: layout?.permDefault === "yolo" ? "yolo" : "ask", account,
-      title, sessionId, turns, usage, ...resumeModel(session),
+      cwd: path, projectPath: project?.path ?? null, projectName: project?.name ?? "", perm: layout?.permDefault === "yolo" ? "yolo" : "ask", account,
+      title: isDeskOpening(title) ? "" : title, sessionId, turns, usage, ...resumeModel(session), ...(voice && { voice: true }),
     });
     kept.continuePast(made);
     this.resumed.set(sessionId, made);
@@ -987,6 +1218,13 @@ ${said}` : said;
     return { id: `talk:${id}` };
   }
 
+  /** As „+ Nowa” in Rozmowy, only that this window does not turn to it. */
+  private async emptyTalk(): Promise<string> {
+    const { store, desk } = this.p;
+    const { layout, home } = desk();
+    return store.create({ cwd: (await this.cleanDir()) || home || "/", projectPath: null, projectName: "", perm: layout?.permDefault === "yolo" ? "yolo" : "ask" });
+  }
+
   private async moveTalk(slug: string, path: string) {
     const { store, desk } = this.p;
     const id = await this.talk(slug);
@@ -999,11 +1237,29 @@ ${said}` : said;
     return {};
   }
 
-  private deleteTalk(slug: string) {
+  private async deleteTalk(slug: string): Promise<object> {
     const id = slug.replace(/^talk:/, "");
     const { store, kept, desk } = this.p;
+    const { tr } = desk();
+    if (id.startsWith(TRANSCRIPT_ROW)) {
+      const sessionId = id.slice(TRANSCRIPT_ROW.length);
+      const session = (await this.talkHistory()).sessions.find((s) => s.id === sessionId);
+      if (!session || !heldByVoice(session)) throw new Error(tr("Nie ma już zapisu tej rozmowy."));
+      const chat = this.goesOn(sessionId);
+      if (chat && (store.get(chat) || kept.loose().some((r) => r.id === chat))) await this.deleteTalk(chat);
+      // As in Głos: the transcript belongs to the agent's program, so it only leaves the list.
+      hideVoice(this.storage, sessionId, true);
+      return {};
+    }
     const thread = store.get(id);
-    if (thread ? !isLoose(thread) : !kept.loose().some((r) => r.id === id)) throw new Error(desk().tr("Nie ma już zapisu tej rozmowy."));
+    const record = kept.loose().find((r) => r.id === id);
+    if (thread ? !isLoose(thread) : !record) throw new Error(tr("Nie ma już zapisu tej rozmowy."));
+    if (thread ? isVoiceConversation(thread.meta) : record?.voice) {
+      if (thread?.chat.busy) throw new Error(tr("Poczekaj, aż agent skończy odpowiedź"));
+      const sessionId = thread?.chat.sessionId ?? record?.sessionId;
+      // Without this its transcript would come back to the list as a row of its own.
+      if (sessionId) hideVoice(this.storage, sessionId, true);
+    }
     kept.remove(id);
     return {};
   }
@@ -1133,4 +1389,19 @@ function botTurnActivity(blocks: Block[], tr: (text: string) => string): string 
     if (b.kind === "thinking" && b.to === undefined) return tr("Analizuję");
   }
   return null;
+}
+
+function blockedReasonNote(reason?: UnsafeInterruptReason): string {
+  switch (reason) {
+    case "compaction":
+      return "Conversation compaction is in progress, so Desk did not interrupt it. The task is queued at the front and will start right after.";
+    case "mcp":
+      return "MCP servers are being updated in this session, so Desk did not interrupt it. The task is queued at the front and will start right after.";
+    case "suspended":
+      return "The session's disk is currently disconnected, so the task waits at the front of the queue.";
+    case "mirror":
+      return "This session mirrors a terminal, so Desk did not send an interrupt automatically. The task is queued at the front.";
+    default:
+      return "The task waits in the queue until the current turn finishes.";
+  }
 }

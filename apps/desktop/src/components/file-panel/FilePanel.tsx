@@ -3,7 +3,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import {
   ArrowLeft,
-  Brain,
+  BookOpen,
   ChevronDown,
   ChevronRight,
   ExternalLink,
@@ -12,7 +12,6 @@ import {
   FolderOpen,
   GitBranch,
   Globe,
-  PanelRight,
   Plus,
   RefreshCw,
   Sparkles,
@@ -292,7 +291,7 @@ export function FilePanelLayout({
  * Shows and hides the browser beside a session. It stands at the right edge of the window, beside the pane, so the page
  * never lies over it.
  */
-function BrowserToggle({ session = DESK_SESSION, disabled }: { session?: string; disabled?: boolean }) {
+function BrowserToggle({ session = DESK_SESSION, disabled, word }: { session?: string; disabled?: boolean; /** With its word, on the closed panel. */ word?: boolean }) {
   const t = useT();
   const keys = useDesk().layout?.keys;
   const wanted = useLinks().open.has(session);
@@ -302,10 +301,11 @@ function BrowserToggle({ session = DESK_SESSION, disabled }: { session?: string;
   const label = t(shown ? "link.hidePane" : "link.showPane");
   const combo = displayCombo("preview", keys);
   return (
-    <button type="button" className="icon-btn" aria-pressed={shown} aria-label={label}
+    <button type="button" className={word ? "fp-rk" : "icon-btn"} aria-pressed={shown} aria-label={label}
       title={combo ? `${label} · ${combo}` : label} disabled={disabled}
       onClick={() => (shown ? closeBeside(session) : void openBeside())}>
-      <Globe size={16} />
+      <Globe size={16} aria-hidden="true" />
+      {word && <span>{t("fp.word.page")}</span>}
     </button>
   );
 }
@@ -563,9 +563,10 @@ function FilePanel({
 
   if (!open) {
     return (
-      <div className="fp-closed">
+      <div className="fp-closed" data-tips="left">
         <button
-          className="icon-btn"
+          type="button"
+          className="fp-rk"
           title={`${t("filePanel.toggle")} · ${filePanelToggleHint(isMac())}`}
           aria-label={t("filePanel.toggle")}
           disabled={!root || blocked}
@@ -574,14 +575,16 @@ function FilePanel({
             patch({ open: true });
           }}
         >
-          <PanelRight size={18} />
+          <Folder size={16} aria-hidden="true" />
+          <span>{t("fp.word.files")}</span>
         </button>
-        <BrowserToggle session={sessionBrowserId(sessionKey)} disabled={blocked} />
+        <BrowserToggle session={sessionBrowserId(sessionKey)} disabled={blocked} word />
         {root && (
           <button
-            className="icon-btn fp-mem-rail-btn"
-            title={`Pamięć projektu (${totalMemoryCount})`}
-            aria-label="Pamięć projektu"
+            type="button"
+            className="fp-rk fp-mem-rail-btn"
+            title={`${t("fp.projectMemory")} (${totalMemoryCount})`}
+            aria-label={t("fp.projectMemory")}
             disabled={blocked}
             data-has-items={(memState.items.length > 0 && memState.enabled) || rejectedCount > 0}
             onClick={() => {
@@ -589,7 +592,8 @@ function FilePanel({
               patch({ open: true });
             }}
           >
-            <Brain size={16} />
+            <BookOpen size={16} aria-hidden="true" />
+            <span>{t("fp.word.memory")}</span>
           </button>
         )}
         {showSessionTools && (
@@ -600,14 +604,16 @@ function FilePanel({
               session={sessionKey}
               conversation={conversation}
               temporary={temporary}
+              word
             />
             {review && onReview && (
-              <button className="icon-btn" type="button" title="Git" aria-label="Git" disabled={blocked}
+              <button className="fp-rk" type="button" title="Git" aria-label="Git" disabled={blocked}
                 onClick={() => {
                   setDrawerMode("git");
                   patch({ open: true });
                 }}>
-                <GitBranch size={16} />
+                <GitBranch size={16} aria-hidden="true" />
+                <span>Git</span>
               </button>
             )}
           </div>
@@ -618,7 +624,7 @@ function FilePanel({
   }
 
   return (
-    <aside className="file-panel-open" aria-label={drawerMode === "memory" ? "Pamięć projektu" : drawerMode === "git" ? "Git" : t("filePanel.title")} data-narrow={settings.width < 340} style={{ width: settings.width }}>
+    <aside className="file-panel-open" aria-label={drawerMode === "memory" ? t("fp.projectMemory") : drawerMode === "git" ? "Git" : t("filePanel.title")} data-narrow={settings.width < 340} style={{ width: settings.width }}>
       <div
         className="fp-resize"
         role="separator"
@@ -646,25 +652,25 @@ function FilePanel({
             type="button"
             role="tab"
             aria-selected={drawerMode === "files"}
-            aria-label="Pliki"
-            title="Pliki"
+            aria-label={t("fp.word.files")}
+            title={t("fp.word.files")}
             className={drawerMode === "files" ? "active" : ""}
             onClick={() => setDrawerMode("files")}
           >
             <Folder size={13} aria-hidden="true" />
-            <span>Pliki</span>
+            <span>{t("fp.word.files")}</span>
           </button>
           <button
             type="button"
             role="tab"
             aria-selected={drawerMode === "memory"}
-            aria-label="Pamięć"
-            title="Pamięć"
+            aria-label={t("fp.word.memory")}
+            title={t("fp.word.memory")}
             className={drawerMode === "memory" ? "active" : ""}
             onClick={() => setDrawerMode("memory")}
           >
-            <Brain size={13} aria-hidden="true" />
-            <span>Pamięć</span>
+            <BookOpen size={13} aria-hidden="true" />
+            <span>{t("fp.word.memory")}</span>
             {totalMemoryCount > 0 && <span className="fp-mem-count mono">{totalMemoryCount}</span>}
           </button>
           {showSessionTools && review && onReview && (
@@ -684,12 +690,12 @@ function FilePanel({
         </div>
         <span className="grow" />
         {drawerMode === "files" && (
-          <button className="icon-btn" aria-label={t("filePanel.refresh")} onClick={() => void snapshot.refetch()}>
+          <button type="button" className="icon-btn" aria-label={t("filePanel.refresh")} title={t("filePanel.refresh")} onClick={() => void snapshot.refetch()}>
             <RefreshCw size={15} />
           </button>
         )}
         <BrowserToggle session={sessionBrowserId(sessionKey)} />
-        <button className="icon-btn" aria-label={t("filePanel.close")} onClick={() => patch({ open: false })}>
+        <button type="button" className="icon-btn" aria-label={t("filePanel.close")} title={t("filePanel.close")} onClick={() => patch({ open: false })}>
           <X size={17} />
         </button>
       </header>

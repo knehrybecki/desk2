@@ -1,4 +1,4 @@
-import type { PhoneAsk, PhoneChat, PhoneOutput, PhoneTurn, RemoteSession } from "@desk2/protocol";
+import type { HistorySession, PhoneAsk, PhoneChat, PhoneOutput, PhoneTurn, RemoteSession } from "@desk2/protocol";
 import type { TeamMessage } from "@/lib/botTeam";
 import { isConsent, isQuestionTool, parseQuestions, passText, takesConsents, type Question } from "@/lib/attention";
 import { alwaysText, approvalText, contextPercent, describeTool, sentMessage, subagentCards, type AgentTurn, type ChatState, type PermissionDetails, type Turn } from "@/lib/chatModel";
@@ -6,6 +6,8 @@ import { isLimitErrorMessage, type Thread } from "@/lib/chatStore";
 import type { DotOutgoing, DotPage } from "@/lib/dotChat";
 import { pictureStep } from "@/lib/madePicture";
 import type { QueuedMessage } from "@/lib/messageQueue";
+import { isDeskOpening } from "@/lib/screenLive";
+import { spokenTurns, STEP_WORD, voiceLines } from "@/lib/voiceTalks";
 import { threadEffort, threadModel } from "@/lib/tileChat";
 
 // Conversations of the window as the phone reads them. The limits are those of `phone.rs`, which does the same
@@ -200,7 +202,34 @@ function answer(content: Omit<Full, "rev" | "state" | "cut" | "found">, state: S
 export const threadAgent = ({ meta }: Pick<Thread, "meta">): string =>
   meta.autoModel ? "auto" : meta.selectedModel?.program === "agy" ? "agy" : threadModel(meta).agent;
 
-export function threadChat(thread: Thread, title: string, queued: readonly QueuedMessage[], tr: Tr, after?: string | null): PhoneChat {
+/** A conversation held by voice as the phone reads it: what was said and done, without what Desk wrote to the agent. */
+export function voiceTurns(turns: readonly Turn[], screen: boolean, tr: Tr): PhoneTurn[] {
+  if (!screen) return phoneTurns(spokenTurns(turns), tr);
+  const out: PhoneTurn[] = [];
+  for (const { mine, text, at, steps, error } of voiceLines(turns, true)) {
+    if (mine) {
+      out.push(turnOf(text, at));
+      continue;
+    }
+    if (!out.length) out.push(turnOf("", at));
+    const last = out.at(-1)!;
+    last.ended = at;
+    if (text) last.blocks.push({ kind: "text", text });
+    for (const step of steps) last.blocks.push({ kind: "step", name: tr(STEP_WORD[step.type] ?? "Czynność"), detail: oneLine(step.what, MAX_DETAIL) });
+    if (error) last.blocks.push({ kind: "text", text: error });
+  }
+  return out;
+}
+
+/** One that only the agent's program has written down. `permission`: what it gets when somebody writes in it. */
+export function pastVoiceChat(session: Pick<HistorySession, "agent" | "title" | "model">, turns: readonly Turn[], screen: boolean, permission: string, tr: Tr, after?: string | null): PhoneChat {
+  return answer({
+    permission, agent: session.agent, title: screen || isDeskOpening(session.title) ? "" : session.title, model: session.model, effort: null, turns: voiceTurns(turns, screen, tr),
+    window: true, pending: null, queued: [], queue: [], context: null, error: null, voice: screen ? "screen" : "talk",
+  }, "idle", after);
+}
+
+export function threadChat(thread: Thread, title: string, queued: readonly QueuedMessage[], tr: Tr, after?: string | null, voice?: "talk" | "screen"): PhoneChat {
   const { meta, chat } = thread;
   const model = threadModel(meta);
   return answer({
@@ -209,7 +238,8 @@ export function threadChat(thread: Thread, title: string, queued: readonly Queue
     title: title || meta.title,
     model: meta.autoModel ? "Auto" : meta.selectedModel?.name ?? model.name,
     effort: threadEffort(meta),
-    turns: phoneTurns(chat.turns, tr),
+    turns: voice ? voiceTurns(chat.turns, voice === "screen", tr) : phoneTurns(chat.turns, tr),
+    ...(voice && { voice }),
     window: true,
     pending: phoneAsk(chat.pending, tr, model.agent),
     queued: queued.filter((m) => m.mode !== "now").map((m) => m.text),

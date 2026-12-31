@@ -23,7 +23,8 @@ export type QuickCommand =
   | { kind: "number"; n: number; click: boolean }
   | { kind: "stop" };
 
-const LONGEST = 140;
+/** A longer sentence is not a short command. */
+export const LONGEST = 140;
 const VOLUME_STEP = 10;
 
 const FOLDED: Record<string, string> = { ą: "a", ć: "c", ę: "e", ł: "l", ń: "n", ó: "o", ś: "s", ź: "z", ż: "z" };

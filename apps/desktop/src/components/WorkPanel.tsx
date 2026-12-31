@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "@tanstack/react-router";
-import { Settings2 } from "lucide-react";
+import { SlidersHorizontal } from "lucide-react";
 import { useTr } from "@/dc/useTr";
 import { SCREEN_ROUTE } from "@/lib/nav";
-import { LEVEL_COLOR, actionText, colorsOf, heatOf, levelOf, type ThermalStatus } from "@/lib/thermal";
+import { LEVEL_COLOR, actionText, cardText, colorsOf, heatOf, levelOf, type ThermalStatus } from "@/lib/thermal";
 import { cpuWord, fill, heatWord, kindName, memoryWord, onOpenWorkPanel, reasonText, smoothOf, timeText, workState, type Tone, type WorkStatus, type WorkTask } from "@/lib/work";
+import { sessionsHere } from "@/peer/sessionsHere";
 import { useDesk } from "@/state/deskContext";
 import { useToast } from "@/components/ui/toast";
 import { BarPanel, CpuPanel, Ring, useOwner } from "./CpuPanel";
@@ -34,7 +35,8 @@ export function WorkChip({ work, heat }: { work: WorkStatus; heat: ThermalStatus
   const doing = !state.lead && heat ? actionText(heat, tr) : "";
   const nothing = !state.lead && celsius === null && !doing;
   const color = LEVEL_COLOR[heat?.halted ? "hot" : levelOf(celsius, colorsOf(heatOf(layout)))];
-  const text = [state.lead || tr("Płynna praca wyłączona"), state.more, celsius !== null && `${celsius}°C`, doing].filter(Boolean).join(" · ");
+  const card = heat ? cardText(heat, colorsOf(heatOf(layout)), tr) : "";
+  const text = [state.lead || tr("Płynna praca wyłączona"), state.more, celsius !== null && `${celsius}°C`, card, doing].filter(Boolean).join(" · ");
   return (
     <>
       {!nothing && (
@@ -46,7 +48,7 @@ export function WorkChip({ work, heat }: { work: WorkStatus; heat: ThermalStatus
               <span>{state.lead}{state.more && <span className="pp-more"> · {state.more}</span>}</span>
             </>
           )}
-          {celsius !== null && <span style={{ color }}>{celsius}°</span>}
+          {celsius !== null && <span style={{ color }}>{celsius}°{card && ` ${card}`}</span>}
           {doing && <span>{doing}</span>}
         </button>
       )}
@@ -94,8 +96,8 @@ function WorkPanel({ anchor, last, heat, cloudRuns, onClose, onCpu }: { anchor: 
       <header>
         <h2>{tr("Płynna praca")}</h2>
         <span className="cpu-cores">{tr(!work.on ? "Wyłączona" : work.queue ? mode.name : "Włączona")}</span>
-        <button type="button" className="icon-btn" aria-label={tr("Ustawienia płynnej pracy")} title={tr("Ustawienia płynnej pracy")} onClick={() => { onClose(); openSettings(); }}>
-          <Settings2 size={14} aria-hidden="true" />
+        <button type="button" className="btn-quiet btn-sm cpu-settings" aria-label={tr("Ustawienia płynnej pracy")} onClick={() => { onClose(); openSettings(); }}>
+          <SlidersHorizontal size={14} aria-hidden="true" />{tr("Ustawienia")} →
         </button>
       </header>
       <section className="cpu-state" data-halted={heat?.halted || undefined}>
@@ -142,6 +144,7 @@ function WorkPanel({ anchor, last, heat, cloudRuns, onClose, onCpu }: { anchor: 
                       onClick={() => {
                         onClose();
                         setActiveSlug(run.slug);
+                        sessionsHere();
                         void navigate({ to: SCREEN_ROUTE.sesje });
                       }}
                     >

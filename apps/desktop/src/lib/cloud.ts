@@ -259,7 +259,7 @@ export function cloudNote(a: CloudAssessment, projectName: string, tr: Tr, branc
     chosen: a.busy ? tr("Mac jest zajęty, więc zadanie ruszy, gdy zwolni się miejsce.") : tr("Kod nie wychodzi z Maca."),
     free: tr("Mac ma wolne miejsce, więc chmura nie jest potrzebna."),
     needsComputer: `${tr("To zadanie wymaga tego Maca.")}${queueTail}`,
-    autoOff: `${tr("Wysyłanie do chmury jest wyłączone w Opcjach.")}${queueTail}`,
+    autoOff: `${tr("Wysyłanie do chmury jest wyłączone w Ustawieniach.")}${queueTail}`,
     noConsent: `${tr("Ten projekt nie ma zgody na chmurę, więc kod nie wychodzi z Maca.")}${queueTail}`,
     notMeasured: `${fill(tr("Nie wiadomo jeszcze, ile limitu zużywa {service} w chmurze."), { service: svc })}${queueTail}`,
     costsMore: `${fill(tr("{service} w chmurze zużywa wyraźnie więcej limitu niż na Macu."), { service: svc })}${queueTail}`,

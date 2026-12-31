@@ -1,6 +1,6 @@
 export const onboardingPl = {
   "onboard.title": "Pierwsze uruchomienie",
-  "onboard.intro": "Ustaw Desk po swojemu. Każdy krok zapisuje się po zatwierdzeniu. Możesz wrócić tutaj z Opcji.",
+  "onboard.intro": "Ustaw Desk po swojemu. Każdy krok zapisuje się po zatwierdzeniu. Możesz wrócić tutaj z Ustawień.",
   "onboard.reopen": "Otwórz kreator pierwszego uruchomienia",
   "onboard.owner": "Twoje imię",
   "onboard.agents": "Agenci i konta",
@@ -53,6 +53,7 @@ export const onboardingPl = {
   "onboard.gestures": "Włącz gesty",
   "onboard.gesturesHint": "Włączenie zezwala na użycie kamery do gestów, gdy Desk jest odblokowany. Nie włącza dostępu do ekranu ani Dostępności.",
   "onboard.featureHint": "Obie funkcje są początkowo wyłączone. Brak zgody lub modelu jest pokazywany na ekranie Głos, nie zastępowany demonstracją.",
+  "onboard.clickFreeHint": "Gdy włączysz sterowanie ekranem, Desk domyślnie klika bez pytania — w każdej chwili zatrzymasz go przyciskiem Stop albo dwa razy Esc.",
   "onboard.themeHint": "Wybierz motyw okna. Zmiana zapisze się po kliknięciu Zapisz i dalej.",
   "onboard.phoneHint": "Kod jest jednorazowy i ważny przez 5 minut. Zeskanuj go w aplikacji mobilnej Desk. Sam kod nie oznacza połączenia telefonu.",
   "onboard.makeQr": "Wygeneruj kod QR",
@@ -137,6 +138,7 @@ export const onboardingEn: Record<keyof typeof onboardingPl, string> = {
   "onboard.gestures": "Enable gestures",
   "onboard.gesturesHint": "Enabling allows the camera to be used for gestures while Desk is unlocked. It does not grant screen capture or Accessibility access.",
   "onboard.featureHint": "Both start off. Missing permission or models are reported on the Voice screen, never replaced with a demonstration.",
+  "onboard.clickFreeHint": "When screen control is enabled, Desk clicks without asking by default — stop it anytime with the Stop button or by pressing Esc twice.",
   "onboard.themeHint": "Choose a window theme. Save and continue applies the change.",
   "onboard.phoneHint": "The single-use code is valid for 5 minutes. Scan it in the Desk mobile app. Displaying a code does not mean a phone has paired.",
   "onboard.makeQr": "Generate a QR code",

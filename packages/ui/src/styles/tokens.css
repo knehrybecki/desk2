@@ -1,0 +1,172 @@
+/* Copied 1:1 from desk_2.0-design/proto/project/desk-proto.css (source of truth: the mockup).
+   Only deliberate changes are marked DELIBERATE. */
+/* Desk 2.0 — generated from tokens.json */
+:root, [data-theme="obsidian"] {
+  --stage: #050608;
+  --canvas: #08090B;
+  --rail: #0C0E13;
+  --elevated: #11141A;
+  --elevated-2: #171B23;
+  --hairline: rgba(255,255,255,0.075);
+  --hairline-strong: rgba(255,255,255,0.14);
+  --fg: #F4F5F7;
+  --fg-muted: #B3B3BB;
+  --fg-subtle: #95959C;
+  --accent: #38BDF8;
+  --accent-2: #818CF8;
+  --emerald: #34D399;
+  --amber: #FBBF24;
+  --rose: #FB7185;
+  --cta-bg: #F4F5F7;
+  --cta-fg: #08090B;
+  --agent-claude: #E89272;
+  --agent-codex: #BCBDC2;
+  --agent-grok: #BCBDC2;
+  --agent-gemini: #7EB4FF;
+  --agent-antigravity: #8DB6F0;
+  --agent-mistral: #FF9366;
+  --agent-amp: #9CBB83;
+  --agent-cursor: #BFBDB7;
+  --terminal-bg: #060709;
+  --terminal-fg: #D4D4D8;
+  --diff-add-bg: rgba(16,185,129,0.10);
+  --diff-remove-bg: rgba(244,63,94,0.10);
+  --focus-ring: var(--accent);
+  --specular: inset 0 1px 0 rgba(255,255,255,0.07);
+  --shadow-window: 0 40px 120px -25px rgba(0,0,0,0.85), 0 0 0 1px rgba(255,255,255,0.03), inset 0 1px 0 rgba(255,255,255,0.07);
+  --glow-amber: 0 12px 36px -18px rgba(251,191,36,0.45), inset 0 1px 0 rgba(251,191,36,0.22);
+  --glow-cyan: 0 0 0 3px rgba(56,189,248,0.06), 0 18px 42px -18px rgba(56,189,248,0.45), inset 0 1px 0 rgba(125,211,252,0.26);
+  --shadow-lg: 0 10px 15px -3px rgba(0,0,0,0.1), 0 4px 6px -4px rgba(0,0,0,0.1);
+  --shadow-2xl: 0 25px 50px -12px rgba(0,0,0,0.25);
+}
+[data-theme="tokyo"] {
+  --stage: #0F1017;
+  --canvas: #14161F;
+  --rail: #181A24;
+  --elevated: #1D202C;
+  --elevated-2: #242838;
+  --hairline: rgba(192,202,245,0.09);
+  --hairline-strong: rgba(192,202,245,0.18);
+  --fg: #D5DCF8;
+  --fg-muted: #B4B4C4;
+  --fg-subtle: #9595A6;
+  --accent: #7AA2F7;
+  --accent-2: #BB9AF7;
+  --cta-bg: #D5DCF8;
+  --cta-fg: #14161F;
+  --agent-codex: #BCBDC2;
+  --focus-ring: var(--accent);
+}
+[data-theme="light"] {
+  --stage: #EAECEF;
+  --canvas: #FAFAFB;
+  --rail: #F2F4F7;
+  --elevated: #FFFFFF;
+  --elevated-2: #F4F5F8;
+  --hairline: rgba(15,23,42,0.08);
+  --hairline-strong: rgba(15,23,42,0.16);
+  --fg: #0D1117;
+  --fg-muted: #43434B;
+  --fg-subtle: #61616A;
+  --accent: #0284C7;
+  --accent-2: #4F46E5;
+  --emerald: #276F4B;
+  --amber: #7F4D05;
+  --rose: #B22B2B;
+  --cta-bg: #0D1117;
+  --cta-fg: #FFFFFF;
+  --agent-claude: #993C1C;
+  --agent-codex: #4B4C51;
+  --agent-grok: #4B4C51;
+  --agent-gemini: #1B58B8;
+  --agent-antigravity: #2F5AA0;
+  --agent-mistral: #A33206;
+  --agent-amp: #435E2E;
+  --agent-cursor: #4E4D48;
+  --focus-ring: var(--accent);
+  --specular: inset 0 1px 0 rgba(255,255,255,0.9);
+  --shadow-window: 0 32px 90px -28px rgba(15,23,42,0.22), 0 0 0 1px rgba(15,23,42,0.06);
+}
+:root {
+  --space-0\.5: 2px;
+  --space-1: 4px;
+  --space-1\.5: 6px;
+  --space-2: 8px;
+  --space-2\.5: 10px;
+  --space-3: 12px;
+  --space-3\.5: 14px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 28px;
+  --space-8: 32px;
+  --space-9: 36px;
+  /* DELIBERATE: the sizes of the type classes below as tokens. When to use which: docs/LAYOUT.md. */
+  --text-micro: 11px;
+  --text-caption: 11px;
+  --text-ui: 12px;
+  --text-body: 13px;
+  --text-section: 14px;
+  --text-subheading: 16px;
+  --text-heading: 18px;
+  --text-title: 24px;
+  --text-display: 24px;
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+  --radius-2xl: 16px;
+  --radius-full: 9999px;
+  --radius-device-ios: 38px;
+  --radius-device-android: 30px;
+  --titlebar-height: 48px;
+  --statusbar-height: 28px;
+  --rail-width: 212px;
+  --preview-width: 320px;
+  --window-max-width: 1440px;
+  --palette-max-width: 512px;
+  --device-width: 248px;
+  --command-pill-width: 310px;
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+}
+/* ---------- 12 app themes (calm, owner 2026-12-19: "stonowana i poważna") ---------- */
+[data-theme="obsidian"] { --stage: #0A0A0B; --canvas: #0E0E10; --panel: #0E0E10; --rail: #121215; --elevated: #17171B; --elevated-2: #1F1F24; --hairline: rgba(255,255,255,0.08); --hairline-strong: rgba(255,255,255,0.15); --fg: #F2F2F5; --fg-muted: #B8B8C2; --fg-subtle: #9A9AA6; --accent: #8EA8CF; --accent-2: #8EA8CF; --focus-ring: #8EA8CF; --emerald: #5CC292; --amber: #DEB055; --rose: #E5827E; --cta-bg: #F2F2F5; --cta-fg: #0A0A0B; --agent-claude: #E89272; --agent-codex: #BCBDC2; --agent-gemini: #7EB4FF; --agent-antigravity: #8DB6F0; --agent-mistral: #FF9366; --agent-amp: #9CBB83; --agent-cursor: #BFBDB7; --aurora-1: transparent; --aurora-2: transparent; --aurora-3: transparent; --glow-cyan: none; --glow-amber: none; --accent-soft: rgba(142,168,207,0.13); --accent-line: rgba(142,168,207,0.36); --agent-grok: #BCBDC2; color-scheme: dark; }
+[data-theme="zorza"] { --stage: #090B10; --canvas: #0D1016; --panel: #0D1016; --rail: #11151C; --elevated: #161B23; --elevated-2: #1D232E; --hairline: rgba(255,255,255,0.08); --hairline-strong: rgba(255,255,255,0.15); --fg: #ECF0F5; --fg-muted: #B5BDC8; --fg-subtle: #97A0AD; --accent: #82A0D4; --accent-2: #82A0D4; --focus-ring: #82A0D4; --emerald: #5CC292; --amber: #DEB055; --rose: #E5827E; --cta-bg: #ECF0F5; --cta-fg: #090B10; --agent-claude: #E89272; --agent-codex: #BCBDC2; --agent-gemini: #7EB4FF; --agent-antigravity: #8DB6F0; --agent-mistral: #FF9366; --agent-amp: #9CBB83; --agent-cursor: #BFBDB7; --aurora-1: transparent; --aurora-2: transparent; --aurora-3: transparent; --glow-cyan: none; --glow-amber: none; --accent-soft: rgba(130,160,212,0.13); --accent-line: rgba(130,160,212,0.36); --agent-grok: #BCBDC2; color-scheme: dark; }
+[data-theme="zachod"] { --stage: #0C0A09; --canvas: #110F0D; --panel: #110F0D; --rail: #151311; --elevated: #1B1816; --elevated-2: #231F1C; --hairline: rgba(255,255,255,0.08); --hairline-strong: rgba(255,255,255,0.15); --fg: #F2EEEA; --fg-muted: #BEB8B3; --fg-subtle: #A19B95; --accent: #C7A672; --accent-2: #C7A672; --focus-ring: #C7A672; --emerald: #5CC292; --amber: #DEB055; --rose: #E5827E; --cta-bg: #F2EEEA; --cta-fg: #0C0A09; --agent-claude: #E89272; --agent-codex: #BCBDC2; --agent-gemini: #7EB4FF; --agent-antigravity: #8DB6F0; --agent-mistral: #FF9366; --agent-amp: #9CBB83; --agent-cursor: #BFBDB7; --aurora-1: transparent; --aurora-2: transparent; --aurora-3: transparent; --glow-cyan: none; --glow-amber: none; --accent-soft: rgba(199,166,114,0.13); --accent-line: rgba(199,166,114,0.36); --agent-grok: #BCBDC2; color-scheme: dark; }
+[data-theme="glebia"] { --stage: #0A0D12; --canvas: #0E121A; --panel: #0E121A; --rail: #121722; --elevated: #171D29; --elevated-2: #1E2534; --hairline: rgba(255,255,255,0.08); --hairline-strong: rgba(255,255,255,0.15); --fg: #EBF0F7; --fg-muted: #B5BDCA; --fg-subtle: #97A0B0; --accent: #82A0DB; --accent-2: #82A0DB; --focus-ring: #82A0DB; --emerald: #5CC292; --amber: #DEB055; --rose: #E68682; --cta-bg: #EBF0F7; --cta-fg: #0A0D12; --agent-claude: #E89272; --agent-codex: #BCBDC2; --agent-gemini: #7EB4FF; --agent-antigravity: #8DB6F0; --agent-mistral: #FF9366; --agent-amp: #9CBB83; --agent-cursor: #BFBDB7; --aurora-1: transparent; --aurora-2: transparent; --aurora-3: transparent; --glow-cyan: none; --glow-amber: none; --accent-soft: rgba(130,160,219,0.13); --accent-line: rgba(130,160,219,0.36); --agent-grok: #BCBDC2; color-scheme: dark; }
+[data-theme="neon"] { --stage: #0B0C0E; --canvas: #101215; --panel: #101215; --rail: #14171B; --elevated: #1A1D22; --elevated-2: #21252C; --hairline: rgba(255,255,255,0.08); --hairline-strong: rgba(255,255,255,0.15); --fg: #EEF1F4; --fg-muted: #B9BFC7; --fg-subtle: #9BA2AB; --accent: #8FB2B9; --accent-2: #8FB2B9; --focus-ring: #8FB2B9; --emerald: #5CC292; --amber: #DEB055; --rose: #E68682; --cta-bg: #EEF1F4; --cta-fg: #0B0C0E; --agent-claude: #E89272; --agent-codex: #BCBDC2; --agent-gemini: #7EB4FF; --agent-antigravity: #8DB6F0; --agent-mistral: #FF9366; --agent-amp: #9CBB83; --agent-cursor: #BFBDB7; --aurora-1: transparent; --aurora-2: transparent; --aurora-3: transparent; --glow-cyan: none; --glow-amber: none; --accent-soft: rgba(143,178,185,0.13); --accent-line: rgba(143,178,185,0.36); --agent-grok: #BCBDC2; color-scheme: dark; }
+[data-theme="tokyo"] { --stage: #0C0C12; --canvas: #101018; --panel: #101018; --rail: #14141E; --elevated: #191A25; --elevated-2: #20212F; --hairline: rgba(255,255,255,0.08); --hairline-strong: rgba(255,255,255,0.15); --fg: #ECECF4; --fg-muted: #B8B8C8; --fg-subtle: #9B9BAD; --accent: #9597DB; --accent-2: #9597DB; --focus-ring: #9597DB; --emerald: #5CC292; --amber: #DEB055; --rose: #E5827E; --cta-bg: #ECECF4; --cta-fg: #0C0C12; --agent-claude: #E89272; --agent-codex: #BCBDC2; --agent-gemini: #7EB4FF; --agent-antigravity: #8DB6F0; --agent-mistral: #FF9366; --agent-amp: #9CBB83; --agent-cursor: #BFBDB7; --aurora-1: transparent; --aurora-2: transparent; --aurora-3: transparent; --glow-cyan: none; --glow-amber: none; --accent-soft: rgba(149,151,219,0.13); --accent-line: rgba(149,151,219,0.36); --agent-grok: #BCBDC2; color-scheme: dark; }
+[data-theme="las"] { --stage: #0A0C0B; --canvas: #0E110F; --panel: #0E110F; --rail: #121614; --elevated: #171C19; --elevated-2: #1E2420; --hairline: rgba(255,255,255,0.08); --hairline-strong: rgba(255,255,255,0.15); --fg: #ECF1ED; --fg-muted: #B4BEB8; --fg-subtle: #96A299; --accent: #8BB39A; --accent-2: #8BB39A; --focus-ring: #8BB39A; --emerald: #5CC292; --amber: #DEB055; --rose: #E5827E; --cta-bg: #ECF1ED; --cta-fg: #0A0C0B; --agent-claude: #E89272; --agent-codex: #BCBDC2; --agent-gemini: #7EB4FF; --agent-antigravity: #8DB6F0; --agent-mistral: #FF9366; --agent-amp: #9CBB83; --agent-cursor: #BFBDB7; --aurora-1: transparent; --aurora-2: transparent; --aurora-3: transparent; --glow-cyan: none; --glow-amber: none; --accent-soft: rgba(139,179,154,0.13); --accent-line: rgba(139,179,154,0.36); --agent-grok: #BCBDC2; color-scheme: dark; }
+[data-theme="grafit"] { --stage: #0B0B0B; --canvas: #101010; --panel: #101010; --rail: #141414; --elevated: #191919; --elevated-2: #212121; --hairline: rgba(255,255,255,0.08); --hairline-strong: rgba(255,255,255,0.16); --fg: #F2F2F2; --fg-muted: #C0C0C0; --fg-subtle: #A1A1A1; --accent: #CCCCCC; --accent-2: #CCCCCC; --focus-ring: #CCCCCC; --emerald: #5CC292; --amber: #DEB055; --rose: #E68682; --cta-bg: #F2F2F2; --cta-fg: #0B0B0B; --agent-claude: #E89272; --agent-codex: #BCBDC2; --agent-gemini: #7EB4FF; --agent-antigravity: #8DB6F0; --agent-mistral: #FF9366; --agent-amp: #9CBB83; --agent-cursor: #BFBDB7; --aurora-1: transparent; --aurora-2: transparent; --aurora-3: transparent; --glow-cyan: none; --glow-amber: none; --accent-soft: rgba(204,204,204,0.13); --accent-line: rgba(204,204,204,0.36); --agent-grok: #BCBDC2; color-scheme: dark; }
+[data-theme="light"] { --stage: #ECECEF; --canvas: #F7F7F8; --panel: #F7F7F8; --rail: #F1F1F4; --elevated: #FFFFFF; --elevated-2: #EFEFF3; --hairline: rgba(15,23,42,0.09); --hairline-strong: rgba(15,23,42,0.17); --fg: #111114; --fg-muted: #44444D; --fg-subtle: #5E5E68; --accent: #365694; --accent-2: #365694; --focus-ring: #365694; --emerald: #226845; --amber: #7B4A04; --rose: #AC2828; --cta-bg: #111114; --cta-fg: #FFFFFF; --agent-claude: #993C1C; --agent-codex: #4B4C51; --agent-gemini: #1B58B8; --agent-antigravity: #2F5AA0; --agent-mistral: #A33206; --agent-amp: #435E2E; --agent-cursor: #4E4D48; --aurora-1: transparent; --aurora-2: transparent; --aurora-3: transparent; --glow-cyan: none; --glow-amber: none; --accent-soft: rgba(54,86,148,0.13); --accent-line: rgba(54,86,148,0.36); --agent-grok: #4B4C51; color-scheme: dark; }
+[data-theme="mgla"] { --stage: #E6E9ED; --canvas: #F2F4F7; --panel: #F2F4F7; --rail: #EBEFF3; --elevated: #FBFCFD; --elevated-2: #EAEFF4; --hairline: rgba(15,23,42,0.09); --hairline-strong: rgba(15,23,42,0.17); --fg: #0F1419; --fg-muted: #3B444D; --fg-subtle: #56606B; --accent: #395B8F; --accent-2: #395B8F; --focus-ring: #395B8F; --emerald: #226643; --amber: #794904; --rose: #A92828; --cta-bg: #0F1419; --cta-fg: #FFFFFF; --agent-claude: #993C1C; --agent-codex: #4B4C51; --agent-gemini: #1B58B8; --agent-antigravity: #2F5AA0; --agent-mistral: #A33206; --agent-amp: #435E2E; --agent-cursor: #4E4D48; --aurora-1: transparent; --aurora-2: transparent; --aurora-3: transparent; --glow-cyan: none; --glow-amber: none; --accent-soft: rgba(57,91,143,0.13); --accent-line: rgba(57,91,143,0.36); --agent-grok: #4B4C51; color-scheme: dark; }
+[data-theme="sakura"] { --stage: #EDE9E3; --canvas: #F7F4EF; --panel: #F7F4EF; --rail: #F0ECE6; --elevated: #FFFDFA; --elevated-2: #EFEAE2; --hairline: rgba(26,23,20,0.09); --hairline-strong: rgba(26,23,20,0.17); --fg: #1A1714; --fg-muted: #47413B; --fg-subtle: #625C55; --accent: #72552E; --accent-2: #72552E; --focus-ring: #72552E; --emerald: #216542; --amber: #784804; --rose: #A82828; --cta-bg: #1A1714; --cta-fg: #FFFFFF; --agent-claude: #993C1C; --agent-codex: #4B4C51; --agent-gemini: #1B58B8; --agent-antigravity: #2F5AA0; --agent-mistral: #A33206; --agent-amp: #435E2E; --agent-cursor: #4E4D48; --aurora-1: transparent; --aurora-2: transparent; --aurora-3: transparent; --glow-cyan: none; --glow-amber: none; --accent-soft: rgba(114,85,46,0.13); --accent-line: rgba(114,85,46,0.36); --agent-grok: #4B4C51; color-scheme: dark; }
+[data-theme="kontrast"] { --stage: #000000; --canvas: #000000; --panel: #000000; --rail: #0A0A0A; --elevated: #121212; --elevated-2: #1C1C1C; --hairline: rgba(255,255,255,0.26); --hairline-strong: rgba(255,255,255,0.52); --fg: #FFFFFF; --fg-muted: #D8D8D8; --fg-subtle: #ADADAD; --accent: #FFD60A; --accent-2: #FFD60A; --focus-ring: #FFD60A; --emerald: #4ADE80; --amber: #FFD60A; --rose: #FF6B6B; --cta-bg: #FFFFFF; --cta-fg: #000000; --agent-claude: #F49A79; --agent-codex: #D5D6DA; --agent-gemini: #8CC0FF; --agent-antigravity: #9BC0F5; --agent-mistral: #FF9B70; --agent-amp: #A7C88D; --agent-cursor: #D8D6D0; --aurora-1: transparent; --aurora-2: transparent; --aurora-3: transparent; --glow-cyan: none; --glow-amber: none; --accent-soft: rgba(255,214,10,0.12); --accent-line: rgba(255,214,10,0.36); --agent-grok: #D5D6DA; color-scheme: dark; }
+/* What the parts of styles/kit-coss.css are made of. Counted from the roles, so a new theme needs nothing here. */
+:root, [data-theme] {
+  /* Desk thinks: the light of the message field, never a text. */
+  --violet: #A855F7;
+  --control: color-mix(in oklab, var(--hairline-strong) 32%, transparent);
+  --control-hover: color-mix(in oklab, var(--hairline-strong) 64%, transparent);
+  --control-on: var(--hairline-strong);
+  --control-raised: var(--hairline-strong);
+  --control-field: color-mix(in oklab, var(--hairline-strong) 32%, var(--canvas));
+  --control-track: color-mix(in oklab, var(--fg) 26%, transparent);
+  --control-thumb: #FFFFFF;
+  --scrim: rgb(0 0 0 / 48%);
+  --shadow-control: 0 1px 2px rgb(0 0 0 / 16%);
+  --shadow-menu: 0 12px 32px -12px rgb(0 0 0 / 56%);
+  --shadow-dialog: 0 24px 48px -12px rgb(0 0 0 / 48%);
+}
+[data-theme="light"], [data-theme="mgla"], [data-theme="sakura"] {
+  --control: var(--elevated);
+  --control-hover: color-mix(in oklab, var(--elevated-2) 60%, var(--elevated));
+  --control-on: color-mix(in oklab, var(--fg) 10%, var(--elevated));
+  --control-raised: var(--elevated);
+  --control-field: var(--elevated);
+  --scrim: rgb(0 0 0 / 32%);
+  --shadow-control: 0 1px 2px rgb(0 0 0 / 6%);
+  --shadow-menu: 0 12px 32px -12px rgb(15 23 42 / 28%);
+  --shadow-dialog: 0 24px 48px -12px rgb(15 23 42 / 28%);
+}

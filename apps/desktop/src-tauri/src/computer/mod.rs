@@ -9,8 +9,14 @@ use std::{
 };
 
 mod local_gesture;
+#[cfg(target_os = "linux")]
+pub(crate) mod linux;
 pub(crate) mod native;
 mod tauri_bridge;
+#[cfg(target_os = "windows")]
+pub(crate) mod win;
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub(crate) mod win_logic;
 pub(crate) use local_gesture::{GestureKind, LIVE_EVENT_TAG, physical_input};
 use local_gesture::{LocalGesture, LocalIntent};
 pub use tauri_bridge::*;
@@ -27,15 +33,32 @@ pub enum Action {
         observation: String,
         element: String,
     },
+    DoubleClick {
+        observation: String,
+        element: String,
+    },
+    RightClick {
+        observation: String,
+        element: String,
+    },
     Type {
         observation: String,
         element: String,
         text: String,
     },
+    Key {
+        observation: String,
+        element: String,
+        key: String,
+    },
     Scroll {
         observation: String,
         element: String,
         direction: Direction,
+    },
+    Focus {
+        observation: String,
+        element: String,
     },
     Open {
         app: String,
@@ -54,12 +77,20 @@ impl Action {
     fn validate(&self) -> Result<(), String> {
         match self {
             Self::Observe { app, .. } | Self::Open { app } => {
-                if app.len() > 200
-                    || !app.starts_with(|c: char| c.is_ascii_alphanumeric())
-                    || !app.contains('.')
-                    || !app
-                        .bytes()
+                let needs_dot = cfg!(target_os = "macos");
+                let valid_chars = if cfg!(target_os = "macos") {
+                    app.bytes()
                         .all(|c| c.is_ascii_alphanumeric() || b".-".contains(&c))
+                } else {
+                    app.bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || b".-_".contains(&c))
+                };
+                if app.is_empty()
+                    || app.len() > 200
+                    || app.contains("..")
+                    || !app.starts_with(|c: char| c.is_ascii_alphanumeric())
+                    || (needs_dot && !app.contains('.'))
+                    || !valid_chars
                 {
                     return Err("Podaj identyfikator aplikacji, nie ścieżkę ani polecenie.".into());
                 }
@@ -72,6 +103,17 @@ impl Action {
                     return Err("Tekst musi mieć 1-2000 znaków, bez znaków sterujących.".into());
                 }
             }
+            Self::Key { key, .. } => {
+                if key.is_empty()
+                    || key.len() > 64
+                    || key.chars().any(char::is_control)
+                {
+                    return Err("Podaj poprawny skrót klawiszowy, np. return lub ctrl+s.".into());
+                }
+                crate::screen::keys::parse_combo(key)?;
+                #[cfg(not(target_os = "macos"))]
+                crate::screen::keys::refuse_stop_key(&crate::screen::keys::key_name(key))?;
+            }
             _ => {}
         }
         Ok(())
@@ -82,7 +124,20 @@ impl Action {
                 observation,
                 element,
             }
+            | Self::DoubleClick {
+                observation,
+                element,
+            }
+            | Self::RightClick {
+                observation,
+                element,
+            }
             | Self::Type {
+                observation,
+                element,
+                ..
+            }
+            | Self::Key {
                 observation,
                 element,
                 ..
@@ -91,6 +146,10 @@ impl Action {
                 observation,
                 element,
                 ..
+            }
+            | Self::Focus {
+                observation,
+                element,
             } => Some((observation, element)),
             _ => None,
         }
@@ -290,13 +349,32 @@ impl Controller {
         }
         let p = backend.permissions();
         if !p.supported {
-            return Err("Sterowanie jest dostępne tylko na macOS.".into());
+            #[cfg(target_os = "linux")]
+            {
+                return Err(if crate::screen::linux::on_wayland() {
+                    crate::screen::linux_logic::wayland_read_only_reason()
+                } else {
+                    "Nie wykryto sesji graficznej X11. Sterowanie komputerem na Linuksie wymaga X11.".into()
+                });
+            }
+            #[cfg(not(target_os = "linux"))]
+            return Err("Sterowanie komputerem nie jest dostępne na tym systemie.".into());
         }
         if !p.accessibility {
+            #[cfg(target_os = "linux")]
+            return Err("Włącz ułatwienia dostępu (AT-SPI) i upewnij się, że serwer X11 udostępnia rozszerzenie XTest.".into());
+            #[cfg(target_os = "macos")]
             return Err("Włącz Dostępność dla Desk w ustawieniach macOS.".into());
+            #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+            return Err("Brak dostępu do ułatwień dostępu systemu dla Desk.".into());
         }
         if screenshot && !p.screen_recording {
+            #[cfg(target_os = "linux")]
+            return Err("Zrzuty okien i ekranu na Linuksie wymagają sesji X11.".into());
+            #[cfg(target_os = "macos")]
             return Err("Włącz Nagrywanie ekranu dla Desk w ustawieniach macOS.".into());
+            #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+            return Err("Zrzuty ekranu są niedostępne na tym systemie.".into());
         }
         Ok(())
     }
@@ -493,12 +571,16 @@ impl Controller {
 }
 
 pub fn tool_definition() -> Value {
-    json!({"name":"computer_control","description":"Control one explicitly approved macOS app. First observe its bundle id, then use returned observation and element ids. Every click, text change, screenshot or app launch requires human approval in Desk. Read mode does not grant control. Use background AX only; do not retry an uncertain action.","inputSchema":{"type":"object","oneOf":[
+    json!({"name":"computer_control","description":"Control one explicitly approved desktop app (macOS, Windows, or Linux X11). First observe its app id (macOS bundle id, Windows process name such as notepad.exe, or Linux app id), then use returned observation and element ids. Every click, double-click, right-click, key press, text change, focus, screenshot or app launch requires human approval in Desk. Read mode does not grant control; do not retry an uncertain action.","inputSchema":{"type":"object","oneOf":[
         {"type":"object","properties":{"action":{"const":"observe"},"app":{"type":"string"},"screenshot":{"type":"boolean"}},"required":["action","app"],"additionalProperties":false},
         {"type":"object","properties":{"action":{"const":"open"},"app":{"type":"string"}},"required":["action","app"],"additionalProperties":false},
         {"type":"object","properties":{"action":{"const":"click"},"observation":{"type":"string"},"element":{"type":"string"}},"required":["action","observation","element"],"additionalProperties":false},
+        {"type":"object","properties":{"action":{"const":"doubleClick"},"observation":{"type":"string"},"element":{"type":"string"}},"required":["action","observation","element"],"additionalProperties":false},
+        {"type":"object","properties":{"action":{"const":"rightClick"},"observation":{"type":"string"},"element":{"type":"string"}},"required":["action","observation","element"],"additionalProperties":false},
         {"type":"object","properties":{"action":{"const":"type"},"observation":{"type":"string"},"element":{"type":"string"},"text":{"type":"string","maxLength":2000}},"required":["action","observation","element","text"],"additionalProperties":false},
-        {"type":"object","properties":{"action":{"const":"scroll"},"observation":{"type":"string"},"element":{"type":"string"},"direction":{"enum":["up","down","left","right"]}},"required":["action","observation","element","direction"],"additionalProperties":false}
+        {"type":"object","properties":{"action":{"const":"key"},"observation":{"type":"string"},"element":{"type":"string"},"key":{"type":"string","maxLength":64}},"required":["action","observation","element","key"],"additionalProperties":false},
+        {"type":"object","properties":{"action":{"const":"scroll"},"observation":{"type":"string"},"element":{"type":"string"},"direction":{"enum":["up","down","left","right"]}},"required":["action","observation","element","direction"],"additionalProperties":false},
+        {"type":"object","properties":{"action":{"const":"focus"},"observation":{"type":"string"},"element":{"type":"string"}},"required":["action","observation","element"],"additionalProperties":false}
     ]}})
 }
 

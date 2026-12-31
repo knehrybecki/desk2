@@ -1,4 +1,5 @@
 import { useEffect, useRef, type ReactNode } from "react";
+import { onReducedMotion, prefersReducedMotion } from "@desk2/ui";
 import { api } from "@/lib/api";
 import { paintLive } from "@/lib/livePaint";
 import { GUIDE_MS, LIVE_GUIDE_EVENT, LiveLevel, stageShown, type LiveCaption, type LiveMode } from "@/lib/liveStage";
@@ -50,7 +51,6 @@ function Light({ mode }: { mode: LiveMode }) {
       paintLive(c, look, { t, on: Math.min(1, t / 0.7) * (mode === "muted" ? 0.45 : 1), level, thinking: mode === "thinking", w: el.width, h: el.height, from });
     };
 
-    const media = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : null;
     let raf = 0;
     let last = 0;
     const tick = (at: number) => {
@@ -61,18 +61,18 @@ function Light({ mode }: { mode: LiveMode }) {
     };
     const begin = () => {
       cancelAnimationFrame(raf);
-      if (media?.matches) paint(performance.now(), true);
+      if (prefersReducedMotion()) paint(performance.now(), true);
       else raf = requestAnimationFrame(tick);
     };
-    repaint.current = () => { if (media?.matches) paint(performance.now(), true); };
+    repaint.current = () => { if (prefersReducedMotion()) paint(performance.now(), true); };
     const resized = () => { fit(); repaint.current(); };
     begin();
-    media?.addEventListener("change", begin);
+    const offMotion = onReducedMotion(begin);
     window.addEventListener("resize", resized);
     return () => {
       over = true;
       cancelAnimationFrame(raf);
-      media?.removeEventListener("change", begin);
+      offMotion();
       window.removeEventListener("resize", resized);
       offs.forEach((off) => off());
     };

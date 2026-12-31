@@ -2,7 +2,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChatEvent, FileChange } from "@desk2/protocol";
 import type { AgentTurn, Block, ToolBlock, Turn } from "./chatModel";
 import { ChatStore, type ChatBackend } from "./chatStore";
-import { forgetTileChat, keptTurns, KeptChats, looseRows, moveTileChat, pastTiles, reopened, startAfresh, takeLoose } from "./keptChats";
+import { conversationPreview, forgetTileChat, keptTurns, KeptChats, looseRows, moveTileChat, pastTiles, reopened, startAfresh, takeLoose, voiceRows } from "./keptChats";
+import { fnThreadOptions, liveThreadOptions } from "./screenLive";
+import type { ChatHistoryBackend, ChatHistoryIndexEntry } from "./chatHistory";
 import { tileChatId } from "./tileChat";
 
 const memory = (limit = Infinity) => {
@@ -439,6 +441,167 @@ describe("looseRows", () => {
     expect(rows.map((r) => [r.id, r.title, r.open])).toEqual([
       ["c3", "", true], ["c1", "Otwarta", true], ["session:s9", "Z terminala", false], ["c2", "Zamknięta", false],
     ]);
+  });
+
+  it("persists preview/byMe and live screen command, duration and actions across close", async () => {
+    const { store, create, talk, kept, at } = mk();
+    create("c1");
+    await talk("c1", "Czym różni się faktura od paragonu", "Paragon bez NIP nie wystarczy.", "s1", 2_000);
+    await store.close("c1");
+
+    at(10_000);
+    create("live-1", { title: "Ekran na żywo", screen: true });
+    await store.send("live-1", "Zegar komputera: dziś.\n\nUżytkownik: Otwórz Brave i znajdź lot do Rzymu");
+    at(190_000);
+    for (const e of [
+      { type: "turn_start" },
+      { type: "text_delta", text: '{"actions":[{"type":"open","app":"Brave","why":"lot"},{"type":"click","x":10,"y":20,"why":"Szukaj"}],"done":true,"say":"Gotowe."}' },
+      { type: "turn_end", sessionId: "s-live", interrupted: false },
+    ]) store.handleEvent({ chatId: "live-1", ...e } as ChatEvent);
+    store.flush();
+    await store.close("live-1");
+
+    const transcripts = [{ id: "s-live", title: "Ekran", modifiedMs: 190_000 }];
+    const rows = looseRows(store.getSnapshot(), kept.loose(), transcripts);
+    expect(rows.map((r) => r.id)).toEqual(["c1"]);
+    expect(rows[0]).toMatchObject({ preview: "Paragon bez NIP nie wystarczy.", byMe: false });
+    expect(voiceRows(store.getSnapshot(), kept.loose(), transcripts)).toHaveLength(1);
+    expect(voiceRows(store.getSnapshot(), kept.loose(), transcripts)[0]).toMatchObject({
+      id: "live-1",
+      screenLive: true,
+      liveCommand: "Otwórz Brave i znajdź lot do Rzymu",
+      liveDurationMs: 180_000,
+      liveActions: 2,
+      preview: "Gotowe.",
+      byMe: false,
+    });
+  });
+
+  it("shows a conversation held by voice only on the voice list, however it is known", async () => {
+    const first = mk();
+    first.create("c1");
+    await first.talk("c1", "Plan urlopu", "ok", "s1", 1_000);
+    first.create("fn", fnThreadOptions("/chat", "Co to za błąd?"));
+    await first.talk("fn", "Co to za błąd?", "Brak uprawnień.", "s-fn", 2_000);
+    first.create("live", liveThreadOptions("/chat"));
+    await first.talk("live", "Użytkownik: Otwórz pocztę", "{}", "s-live", 3_000);
+    const transcripts = [
+      { id: "s-fn", title: "Co to za błąd?", modifiedMs: 2_000 },
+      { id: "s-live", title: "Jesteś agentem", modifiedMs: 3_000 },
+      { id: "s-call", title: "Otwórz przeglądarkę", modifiedMs: 4_000, voice: true },
+      { id: "s-old", title: "mRozmawiamy wyłącznie po polsku, od pierwszego słowa, także wtedy, gdy…", modifiedMs: 5_000 },
+      { id: "s9", title: "Z terminala", modifiedMs: 6_000 },
+    ];
+    const lists = ({ store, kept }: ReturnType<typeof mk>) =>
+      [looseRows, voiceRows].map((of) => of(store.getSnapshot(), kept.loose(), transcripts).map((r) => r.id));
+    const apart = [["session:s9", "c1"], ["session:s-old", "session:s-call", "live", "fn"]];
+    expect(lists(first)).toEqual(apart);
+    // Closed, and after a restart.
+    await first.store.close("live");
+    expect(lists(first)).toEqual(apart);
+    const again = mk(first.storage);
+    expect(lists(again)).toEqual(apart);
+    // More rights given to it later do not bring it to Rozmowy.
+    again.kept.open("fn");
+    await again.store.configure("fn", { perm: "ask", cwd: "/chat" });
+    expect(looseRows(again.store.getSnapshot(), again.kept.loose(), []).map((r) => r.id)).toEqual(["c1"]);
+  });
+
+  it("finds the held-Fn questions kept from before they had a mark, but not a read-only talk begun on the phone", async () => {
+    const entry = (id: string): ChatHistoryIndexEntry => ({
+      id, kind: "loose", meta: { title: id, projectName: "", projectPath: null, cwd: "", perm: "read", createdAt: 1 },
+      sessionId: `s-${id}`, usage: null, at: 2, turnCount: 1, byteSize: 1, updatedAt: 2,
+    });
+    const shot = { fn: ["/support/desk/live/live-17.png"], phone: ["/support/desk/files/zdjecie.png"] };
+    const all = { fn: entry("fn"), phone: entry("phone") };
+    const history = {
+      list: async () => Object.values(all),
+      read: async (id: "fn" | "phone") => ({
+        ...all[id], startOffset: 0, totalTurns: 1, hasMore: false, hasMoreInTranscript: false, recoveredComplete: true,
+        turns: [{ id: "u1", role: "user", text: "Co to?", attachments: shot[id], at: 1 }] as Turn[],
+      }),
+      patchMeta: vi.fn(async () => null),
+    } as unknown as ChatHistoryBackend;
+    const store = new ChatStore({ start: async () => {}, send: async () => {}, interrupt: async () => {}, answer: async () => {}, close: async () => {} }, () => 10);
+    const kept = new KeptChats(store, memory(), history);
+    const stop = kept.connect();
+    try {
+      await kept.syncFromDisk();
+      await kept.backfillLiveMetadata();
+      expect(looseRows([], kept.loose(), []).map((r) => r.id)).toEqual(["phone"]);
+      expect(voiceRows([], kept.loose(), []).map((r) => r.id)).toEqual(["fn"]);
+      expect(history.patchMeta).toHaveBeenCalledWith("fn", { meta: expect.objectContaining({ title: "fn", voice: true }) });
+    } finally {
+      stop();
+    }
+  });
+
+  it("gives no card in Rozmowy to one held by voice that was looked at last before the update", async () => {
+    const first = mk();
+    first.create("live", { title: "Ekran na żywo", screen: true });
+    await first.talk("live", "Użytkownik: Otwórz pocztę", "{}", "s-live", 3_000);
+    first.kept.tabs.show("live");
+    expect(mk(first.storage).kept.tabs.get()).toEqual({ ids: [], active: "" });
+  });
+
+  it("preserves filenames and math in preview while stripping paired Markdown", () => {
+    const turns: Turn[] = [{
+      id: "a1", role: "agent", at: 1, endedAt: 2, running: false, interrupted: false, error: null,
+      blocks: [{ kind: "text", text: "Sprawdź **ważny** plik `raport_sprzedazy_2026.xlsx`, wynik 2*3*4 i _kursywę_ oraz ~~stare~~ (~100 zł)." }],
+    }];
+    expect(conversationPreview(turns)).toEqual({
+      preview: "Sprawdź ważny plik raport_sprzedazy_2026.xlsx, wynik 2*3*4 i kursywę oraz stare (~100 zł).",
+      byMe: false,
+    });
+  });
+
+  it("lazily backfills first command, duration and action count for legacy Ekran na żywo index entries", async () => {
+    const entry: ChatHistoryIndexEntry = {
+      id: "live-old", kind: "loose", meta: { title: "Ekran na żywo", projectName: "", createdAt: 10_000 },
+      sessionId: "s-old", usage: null, at: 70_000, turnCount: 2, byteSize: 500, updatedAt: 70_000,
+    };
+    const patchMeta = vi.fn(async () => entry);
+    const historyBackend: ChatHistoryBackend = {
+      list: vi.fn(async () => [entry]),
+      read: vi.fn(async () => ({
+        ...entry,
+        startOffset: 0,
+        totalTurns: 2,
+        hasMore: false,
+        hasMoreInTranscript: false,
+        recoveredComplete: true,
+        turns: [
+          { id: "u1", role: "user", text: "Zegar.\n\nUżytkownik: Zmień tapetę na ciemną", attachments: [], at: 10_000 },
+          { id: "a1", role: "agent", at: 12_000, endedAt: 70_000, running: false, interrupted: false, error: null, blocks: [{ kind: "text", text: '{"actions":[{"type":"click","x":1,"y":2,"why":"OK"}],"done":true,"say":"Zmienione."}' }] },
+        ] as Turn[],
+      })),
+      write: vi.fn(async () => entry),
+      patchMeta,
+      copy: vi.fn(async () => entry),
+      delete: vi.fn(async () => true),
+      stats: vi.fn(async () => null),
+    };
+    const storage = memory();
+    const b = { start: vi.fn(async () => {}), send: vi.fn(async () => {}), interrupt: vi.fn(async () => {}), answer: vi.fn(async () => {}), close: vi.fn(async () => {}) } satisfies ChatBackend;
+    const store = new ChatStore(b, () => 80_000);
+    const kept = new KeptChats(store, storage, historyBackend);
+    const stop = kept.connect();
+    try {
+      await kept.syncFromDisk();
+      const n = await kept.backfillLiveMetadata();
+      expect(n).toBe(1);
+      expect(kept.loose()[0]).toMatchObject({
+        id: "live-old",
+        screenLive: true,
+        liveCommand: "Zmień tapetę na ciemną",
+        liveDurationMs: 60_000,
+        liveActions: 1,
+        preview: "Zmienione.",
+      });
+      expect(patchMeta).toHaveBeenCalledWith("live-old", expect.objectContaining({ meta: expect.objectContaining({ _liveCommand: "Zmień tapetę na ciemną", _liveActions: 1, _liveBackfilled: true }) }));
+    } finally {
+      stop();
+    }
   });
 });
 

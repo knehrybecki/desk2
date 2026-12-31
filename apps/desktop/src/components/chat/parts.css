@@ -1,9 +1,6 @@
+@import "@desk2/ui/styles/fold.css";
+
 /* The pieces of the new chat (`cx-*` of Czat.dc.html on the canvas). */
-.cx-chev { flex:none; color:var(--fg-subtle); transition:transform var(--m-fast, 140ms) var(--m-ease-std, cubic-bezier(0.2, 0, 0, 1)) }
-[aria-expanded="true"] > .cx-chev { transform:rotate(90deg) }
-/* A card opens downwards and closes upwards. */
-:is(.cx-head, .kw-head) > .cx-chev { transform:rotate(90deg) }
-:is(.cx-head, .kw-head)[aria-expanded="true"] > .cx-chev, .cx-head.cx-linked[data-open] > .cx-chev { transform:rotate(-90deg) }
 .cx-tag { flex:none; font-family:var(--font-sans); font-size:11px; font-weight:400; line-height:18px; padding:0 var(--space-1\.5); border-radius:8px; border:1px solid var(--hairline-strong); color:var(--fg-muted) }
 
 /* the conversation and, beside it, the changes the agent made */
@@ -12,11 +9,6 @@
 
 /* an answer: its parts in the order in which they happened */
 .cx-parts { display:flex; flex-direction:column; gap:12px; min-width:0 }
-/* A row that opens and names a session: the button lies under its content, so that the name can be clicked by itself. */
-.cx-linked { position:relative }
-.cx-over { position:absolute; inset:0; border-radius:inherit; cursor:pointer }
-.cx-linked > .cx-over:focus-visible { outline-offset:-2px }
-.cx-linked[data-open] > .cx-chev { transform:rotate(90deg) }
 .cx-head.cx-linked:hover { background:var(--cx-hover) }
 .cx-verb { flex:none }
 .cx-what { font-family:var(--font-mono); font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0 }
@@ -137,12 +129,6 @@ figure.cx-card { margin:0 }
 .cx-ctx small { font-size:12px; line-height:17px; color:var(--fg-muted) }
 .cx-ctx .sbtn { justify-content:center; height:32px }
 
-/* Smooth disclosure fold, live step entrance, single active shimmer, spinner->check, rolling digits */
-.cx-fold { display:grid; grid-template-rows:0fr; opacity:0; transition:grid-template-rows var(--m-enter, 240ms) var(--m-ease-std, cubic-bezier(0.2, 0, 0, 1)), opacity var(--m-fast, 140ms) ease }
-.cx-fold[data-open="true"] { grid-template-rows:1fr; opacity:1 }
-.cx-fold[data-instant="true"] { transition:none }
-.cx-fold[aria-hidden="true"] { user-select:none; -webkit-user-select:none }
-.cx-fold-in { overflow:hidden; min-height:0 }
 
 .cx-part-enter { animation:cxPartIn var(--m-enter, 240ms) var(--m-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both }
 @keyframes cxPartIn { from { opacity:0; transform:translateY(8px) } to { opacity:1; transform:none } }

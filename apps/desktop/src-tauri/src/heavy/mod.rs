@@ -559,10 +559,6 @@ impl Work {
         self.smooth = smooth;
     }
 
-    pub fn clear_shared(&mut self) -> u64 {
-        shared::clear()
-    }
-
     /// The work in the sessions should go slower, for the person.
     pub fn eases(&self) -> bool {
         self.powered() || self.pace.you()

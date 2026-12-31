@@ -626,6 +626,13 @@ impl LocalGrounder {
         user_text: &str,
         image_path: Option<&Path>,
     ) -> Result<String, String> {
+        // Too small to be trusted with orders: it took "write abcd" for a remark about the screen (2026-12-29).
+        if let Some(app) = app
+            && let Some(order) = crate::voice::orders::read(user_text)
+        {
+            let usual = crate::remarks::chat_of_live(app);
+            return Ok(crate::phone_host::carry_out(app, usual.as_deref(), order).unwrap_or_else(|why| why));
+        }
         let base = self.ensure_server_running()?;
         let live_ctx = app
             .map(|a| build_live_desk_context(a, user_text))
@@ -647,7 +654,7 @@ Zasady:\n\
 5. Gdy użytkownik wyraźnie prosi o otwarcie aplikacji, sesję lub automatyzację, dopisz na końcu jedną linię:\n\
 [AKCJA: open_app {{\"app\":\"Safari\"}}]\n\
 [AKCJA: focus_session {{\"slug\":\"<slug>\"}}]\n\
-[AKCJA: open_session {{\"project\":\"<nazwa>\",\"agent\":\"codex\"}}]\n\
+[AKCJA: open_session {{\"project\":\"<nazwa>\",\"agent\":\"claude\"}}]\n\
 [AKCJA: run_workflow {{\"name\":\"<nazwa>\"}}]\n\
 {notes}{live_ctx}"
         );
@@ -944,6 +951,19 @@ fn build_live_desk_context(app: &tauri::AppHandle, user_text: &str) -> String {
     lines.join("\n")
 }
 
+/// The model knows a project by its name, Desk opens it by its folder.
+fn with_project_path(args: &Value, projects: &Value) -> Value {
+    let mut args = args.clone();
+    let Some(name) = args.as_object_mut().and_then(|fields| fields.remove("project")) else { return args };
+    let name = name.as_str().unwrap_or_default().trim().to_lowercase();
+    let rows = projects.as_array().or_else(|| projects["projects"].as_array());
+    let path = rows.into_iter().flatten().find(|p| p["name"].as_str().is_some_and(|n| n.to_lowercase() == name)).and_then(|p| p["path"].as_str());
+    if let Some(path) = path {
+        args["projectPath"] = path.into();
+    }
+    args
+}
+
 /// `said`: the person's words. The second answer: they were kept as a remark.
 fn strip_think_and_run_actions(app: Option<&tauri::AppHandle>, raw: &str, said: &str) -> (String, bool) {
     use tauri::Manager;
@@ -993,6 +1013,7 @@ fn strip_think_and_run_actions(app: Option<&tauri::AppHandle>, raw: &str, said: 
                     && let Some(handle) = app
                     && let Some(mcp) = handle.try_state::<crate::mcp::AppMcp>()
                 {
+                    let args = if tool == "open_session" { with_project_path(&args, &mcp.0.call_from_voice("list_projects", &json!({})).unwrap_or_default()) } else { args };
                     let _ = mcp.0.call_from_voice(tool, &args);
                 }
             }
@@ -1008,6 +1029,14 @@ fn strip_think_and_run_actions(app: Option<&tauri::AppHandle>, raw: &str, said: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_project_named_by_the_model_gets_its_folder() {
+        let projects = json!([{ "name": "Sklep", "path": "/p/sklep" }]);
+        assert_eq!(with_project_path(&json!({ "project": "sklep", "agent": "claude" }), &projects), json!({ "projectPath": "/p/sklep", "agent": "claude" }));
+        assert_eq!(with_project_path(&json!({ "project": "nic" }), &projects), json!({}));
+        assert_eq!(with_project_path(&json!({ "slug": "x" }), &projects), json!({ "slug": "x" }));
+    }
 
     #[test]
     fn prefers_tiny_2b_3b_vision_models_first() {

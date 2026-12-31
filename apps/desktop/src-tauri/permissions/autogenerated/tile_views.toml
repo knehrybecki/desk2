@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-tile-views"
+description = "Enables the tile_views command without any pre-configured scope."
+commands.allow = ["tile_views"]
+
+[[permission]]
+identifier = "deny-tile-views"
+description = "Denies the tile_views command without any pre-configured scope."
+commands.deny = ["tile_views"]

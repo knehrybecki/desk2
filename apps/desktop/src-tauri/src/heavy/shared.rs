@@ -30,8 +30,11 @@ pub const DEFAULT_LIMIT_GB: u32 = 40;
 /// Do not clone when less free space than this remains on the destination volume.
 const MIN_FREE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const CLONE_TIMEOUT: Duration = Duration::from_secs(30);
-/// Cached size of the template store is reused for this long so `work_status` stays cheap.
-const USAGE_TTL: Duration = Duration::from_secs(30);
+/// Counting the space means looking at every file of every build (half a million on a busy Mac), so it happens only
+/// while Options shows it: after a change of Desk's own, but not more often than this,
+const COUNT_GAP: Duration = Duration::from_secs(60);
+/// and without one after this long, because builds grow by themselves.
+const COUNT_STALE: Duration = Duration::from_secs(600);
 const STORE_SUBDIR: &str = "shared-targets";
 const EXTERNAL_SUBDIR: &str = ".desk-shared-targets";
 /// Hidden folder beside `.desk-shared-targets` / `shared-targets` holding per-worktree Rust build targets
@@ -47,13 +50,74 @@ const GIT_EXCLUDE_COMMENT: &str = "# Desk: Spotlight-excluded Rust target symlin
 pub struct SharedView {
     /// "on", "off" or "disk" (chosen external worktree disk is unplugged).
     pub state: String,
-    /// Logical bytes kept in Desk's template store.
-    pub used_bytes: u64,
     pub limit_gb: u32,
-    /// Number of ready templates in Desk's store.
-    pub templates: u32,
     /// Times Desk cloned a target today.
     pub reused_today: u32,
+}
+
+/// The space taken, for Options. Only for the eyes: the limit is kept by `prune_store`, which counts for itself.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SharedUsage {
+    /// Logical bytes of the templates and of the hidden worktree targets; null until they are counted.
+    pub used_bytes: Option<u64>,
+    /// Number of ready templates in Desk's store.
+    pub templates: u32,
+    /// Being counted right now; until then the numbers are the last ones.
+    pub counting: bool,
+}
+
+/// When to count again. `changes` grows with every change Desk makes in the folders.
+#[derive(Debug, Default)]
+struct Meter {
+    /// When it ended, which change it saw, the bytes and the templates.
+    last: Option<(Instant, u64, u64, u32)>,
+    /// Where it was counted; another disk is another number.
+    places: Vec<PathBuf>,
+    changes: u64,
+    /// What was counted before this change says nothing any more.
+    since: u64,
+    counting: bool,
+}
+
+impl Meter {
+    /// Somebody looks. Some: count now, and hand the number to `end`.
+    fn begin(&mut self, places: &[PathBuf], now: Instant) -> Option<u64> {
+        if self.places != places {
+            self.places = places.to_vec();
+            self.forget();
+        }
+        if self.counting {
+            return None;
+        }
+        if let Some((at, seen, _, _)) = self.last {
+            let wait = if seen == self.changes { COUNT_STALE } else { COUNT_GAP };
+            if now.saturating_duration_since(at) < wait {
+                return None;
+            }
+        }
+        self.counting = true;
+        Some(self.changes)
+    }
+
+    /// `found` None: the counting broke off.
+    fn end(&mut self, seen: u64, found: Option<(u64, u32)>, now: Instant) {
+        self.counting = false;
+        if let Some((bytes, templates)) = found.filter(|_| seen >= self.since) {
+            self.last = Some((now, seen, bytes, templates));
+        }
+    }
+
+    /// The old number is wrong, not only old.
+    fn forget(&mut self) {
+        self.changes += 1;
+        self.since = self.changes;
+        self.last = None;
+    }
+
+    fn usage(&self) -> SharedUsage {
+        SharedUsage { used_bytes: self.last.map(|l| l.2), templates: self.last.map_or(0, |l| l.3), counting: self.counting }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,8 +163,7 @@ struct Hub {
     limit_gb: u32,
     support_dir: Option<PathBuf>,
     stats: DailyStats,
-    /// `(measured_at, used_bytes, templates)`
-    usage: Option<(Instant, u64, u32)>,
+    meter: Meter,
 }
 
 impl Default for Hub {
@@ -111,7 +174,7 @@ impl Default for Hub {
             limit_gb: DEFAULT_LIMIT_GB,
             support_dir: None,
             stats: DailyStats::default(),
-            usage: None,
+            meter: Meter::default(),
         }
     }
 }
@@ -160,7 +223,7 @@ pub fn init(support_dir: &Path, spotlight_targets: bool, enabled: bool, limit_gb
     g.enabled = SUPPORTED && spotlight_targets && enabled;
     g.limit_gb = normalize_limit(limit_gb);
     g.stats = load_stats(support_dir);
-    g.usage = None;
+    g.meter.forget();
 }
 
 /// Updates settings when Options or standby changes.
@@ -188,10 +251,46 @@ pub fn normalize_limit(gb: u32) -> u32 {
     gb.clamp(MIN_LIMIT_GB, MAX_LIMIT_GB)
 }
 
+/// Desk changed something in the folders: the next look at Options counts again.
 fn invalidate_usage() {
-    if let Ok(mut g) = hub().lock() {
-        g.usage = None;
+    hub().lock().unwrap_or_else(|e| e.into_inner()).meter.changes += 1;
+}
+
+/// The space taken, for the person who looks at it now. Answers at once with what is known and, when that is old,
+/// counts again beside.
+pub fn usage() -> SharedUsage {
+    let support = hub().lock().unwrap_or_else(|e| e.into_inner()).support_dir.clone();
+    let stores = stores_for(support.as_deref());
+    let mut g = hub().lock().unwrap_or_else(|e| e.into_inner());
+    if SUPPORTED && let Some(seen) = g.meter.begin(&stores, Instant::now()) {
+        let work = move || {
+            // Slower than the work of the person and of the agents.
+            #[cfg(target_os = "macos")]
+            // SAFETY: changes only the priority of this thread.
+            unsafe {
+                libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_UTILITY, 0);
+            }
+            let found = std::panic::catch_unwind(|| count(&stores)).ok();
+            hub().lock().unwrap_or_else(|e| e.into_inner()).meter.end(seen, found, Instant::now());
+        };
+        if std::thread::Builder::new().name("shared-size".into()).spawn(work).is_err() {
+            g.meter.end(seen, None, Instant::now());
+        }
     }
+    g.meter.usage()
+}
+
+fn count(stores: &[PathBuf]) -> (u64, u32) {
+    let (mut bytes, mut templates) = (0u64, 0u32);
+    for store in stores {
+        let (b, n) = store_usage(store);
+        bytes = bytes.saturating_add(b);
+        templates = templates.saturating_add(n);
+        if let Some(targets) = target_dir_for_store(store) {
+            bytes = bytes.saturating_add(worktree_targets_usage(&targets));
+        }
+    }
+    (bytes, templates)
 }
 
 fn record_reuse() {
@@ -261,40 +360,14 @@ pub fn view(enabled: bool, limit_gb: u32) -> SharedView {
     } else {
         "on"
     };
-    let (reused_today, cached, support) = {
-        let mut g = hub().lock().unwrap_or_else(|e| e.into_inner());
-        if g.stats.day != today_day() {
-            g.stats = DailyStats { day: today_day(), reused: 0 };
-        }
-        let fresh = g.usage.filter(|(at, _, _)| at.elapsed() < USAGE_TTL).map(|(_, b, t)| (b, t));
-        (g.stats.reused, fresh, g.support_dir.clone())
-    };
-    let (used_bytes, templates) = match cached {
-        Some(pair) => pair,
-        None => {
-            let stores = stores_for(support.as_deref());
-            let mut bytes = 0u64;
-            let mut count = 0u32;
-            for store in &stores {
-                let (b, c) = store_usage(store);
-                bytes = bytes.saturating_add(b);
-                count = count.saturating_add(c);
-                if let Some(tdir) = target_dir_for_store(store) {
-                    bytes = bytes.saturating_add(worktree_targets_usage(&tdir));
-                }
-            }
-            if let Ok(mut g) = hub().lock() {
-                g.usage = Some((Instant::now(), bytes, count));
-            }
-            (bytes, count)
-        }
-    };
+    let mut g = hub().lock().unwrap_or_else(|e| e.into_inner());
+    if g.stats.day != today_day() {
+        g.stats = DailyStats { day: today_day(), reused: 0 };
+    }
     SharedView {
         state: state.into(),
-        used_bytes,
         limit_gb,
-        templates,
-        reused_today,
+        reused_today: g.stats.reused,
     }
 }
 
@@ -310,7 +383,7 @@ pub fn clear() -> u64 {
             freed = freed.saturating_add(prune_orphaned_worktree_targets(&tdir));
         }
     }
-    invalidate_usage();
+    hub().lock().unwrap_or_else(|e| e.into_inner()).meter.forget();
     freed
 }
 
@@ -828,7 +901,7 @@ fn seed_one_crate_with_mode(
         if clone_target(src_target, clone_dest, min_free) == CloneOutcome::Cloned {
             if let Some(s) = &store {
                 if save_template(s, project, rel, &lock, clone_dest, min_free) {
-                    prune_store(s, limit_gb);
+                    prune_beside(s, limit_gb);
                 }
             }
             if into_hidden {
@@ -986,6 +1059,15 @@ fn store_usage(store: &Path) -> (u64, u32) {
         count = count.saturating_add(1);
     }
     (bytes, count)
+}
+
+/// `prune_store` for a caller that must not wait: the queue of heavy work stands while a target is prepared.
+fn prune_beside(store: &Path, limit_gb: u32) {
+    let store = store.to_path_buf();
+    std::thread::spawn(move || {
+        prune_store(&store, limit_gb);
+        invalidate_usage();
+    });
 }
 
 /// Removes orphaned hidden worktree targets and least-recently-used templates while combined Desk build storage
@@ -1291,6 +1373,38 @@ mod tests {
         std::fs::write(root.join("target/nested/Cargo.toml"), "[package]\nname = \"ignored\"\n").unwrap();
         let found = rust_roots(root);
         assert_eq!(found, vec![PathBuf::from(""), PathBuf::from("apps/desktop/src-tauri")]);
+    }
+
+    #[test]
+    fn counts_the_space_only_for_a_reason_and_never_twice_at_once() {
+        let (disk, other) = ([PathBuf::from("/a")], [PathBuf::from("/b")]);
+        let start = Instant::now();
+        let at = |secs: u64| start + Duration::from_secs(secs);
+        let mut m = Meter::default();
+        let seen = m.begin(&disk, at(0)).expect("nothing is known yet");
+        assert_eq!(m.begin(&disk, at(3)), None, "one at a time");
+        assert_eq!(m.usage(), SharedUsage { used_bytes: None, templates: 0, counting: true });
+        m.end(seen, Some((70, 2)), at(12));
+        // Somebody looks for minutes and nothing changes.
+        assert!((13..600).all(|s| m.begin(&disk, at(s)).is_none()));
+        // Many changes one after another: one more counting, after the gap, and the old number stays until then.
+        (0..20).for_each(|_| m.changes += 1);
+        let mut m2 = Meter { last: Some((at(100), 0, 70, 2)), changes: 20, places: disk.to_vec(), ..Meter::default() };
+        assert_eq!(m2.begin(&disk, at(159)), None);
+        let seen = m2.begin(&disk, at(160)).unwrap();
+        assert_eq!(m2.usage().used_bytes, Some(70));
+        // Cleared while it is being counted: what was found is of the time before.
+        m2.forget();
+        m2.end(seen, Some((70, 2)), at(170));
+        assert_eq!(m2.usage(), SharedUsage::default());
+        let seen = m2.begin(&disk, at(171)).expect("after clearing at once");
+        m2.end(seen, Some((5, 0)), at(172));
+        // Another disk is another number, and a counting that broke off may be tried again.
+        let seen = m2.begin(&other, at(173)).unwrap();
+        m2.end(seen, None, at(174));
+        assert!(m2.begin(&other, at(175)).is_some());
+        // Builds grow by themselves.
+        assert!(m.begin(&disk, at(612)).is_some());
     }
 
     #[cfg(target_os = "macos")]

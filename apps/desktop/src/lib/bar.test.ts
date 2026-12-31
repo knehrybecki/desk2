@@ -200,6 +200,30 @@ describe("what the bar shows", () => {
   it("never carries the picture of the screen", () => {
     expect(JSON.stringify(view(consent(click())))).not.toContain("xxxx");
   });
+
+  it("shows held Fn dictation and screenshot question even when computer control is off", () => {
+    expect(view({}, { off: true, hold: { phase: "listening", kind: "dictate", toggle: false, heard: "" } })).toMatchObject({
+      mode: "quick", listening: true, corner: "Dyktowanie", text: "Słucham", detail: "Puść Fn, żeby wpisać",
+    });
+    expect(view({}, { off: true, hold: { phase: "listening", kind: "dictate", toggle: false, heard: "cześć" } })).toMatchObject({
+      mode: "quick", listening: true, corner: "Dyktowanie", text: "cześć", detail: "Puść Fn, żeby wpisać",
+    });
+    expect(view({}, { off: true, hold: { phase: "recognizing", kind: "dictate", toggle: false, heard: "cześć" } })).toMatchObject({
+      mode: "quick", listening: true, corner: "Dyktowanie", text: "cześć", detail: "Rozpoznaję mowę",
+    });
+    expect(view({}, { off: true, hold: { phase: "recognizing", kind: "dictate", toggle: false, heard: "" } })).toMatchObject({
+      mode: "quick", listening: true, corner: "Dyktowanie", text: "Rozpoznaję mowę", detail: "",
+    });
+    expect(view({}, { off: true, hold: { phase: "listening", kind: "dictate", toggle: true, toggleKey: "⌥⇧D", heard: "" } })).toMatchObject({
+      mode: "quick", listening: true, corner: "Dyktowanie", text: "Słucham", detail: "Naciśnij ⌥⇧D, żeby zakończyć",
+    });
+    expect(view({}, { off: true, hold: { phase: "listening", kind: "question", toggle: false, heard: "" } })).toMatchObject({
+      mode: "quick", listening: true, corner: "Zapytaj Desk", text: "Słucham i widzę ekran", detail: "Puść Fn, żeby wysłać",
+    });
+    expect(view({}, { off: true, hold: { phase: "recognizing", kind: "question", toggle: false, heard: "co to?" } })).toMatchObject({
+      mode: "quick", listening: true, corner: "Zapytaj Desk", text: "co to?", detail: "Wysyłam pytanie",
+    });
+  });
 });
 
 describe("what Desk draws over the other applications", () => {

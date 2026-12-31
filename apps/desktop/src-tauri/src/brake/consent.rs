@@ -258,12 +258,12 @@ static PRESS: Mutex<Option<(Instant, Option<Instant>)>> = Mutex::new(None);
 /// The window asks for 0.8 s (`HOLD_MS` in QuestionBar.tsx).
 const HELD: Duration = Duration::from_millis(700);
 
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
 pub fn pressed(now: Instant) {
     *PRESS.lock().unwrap() = Some((now, None));
 }
 
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
 pub fn released(now: Instant) {
     if let Some((_, up)) = PRESS.lock().unwrap().as_mut() {
         up.get_or_insert(now);
@@ -271,7 +271,7 @@ pub fn released(now: Instant) {
 }
 
 /// Anything else that happened in the window ends the press.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
 pub fn no_press() {
     *PRESS.lock().unwrap() = None;
 }

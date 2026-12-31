@@ -130,6 +130,10 @@ pub fn init() {
                 None => std::env::remove_var("ZDOTDIR"),
             }
         }
+        // Desk looks for programs of the computer in PATH and hands it on; its own window does not need it.
+        if let Some(path) = crate::background::path_outside() {
+            std::env::set_var("PATH", path);
+        }
     }
     if cfg!(windows) {
         // Apps on Windows get the user's PATH from the environment already.
@@ -184,6 +188,9 @@ pub fn init_cli() {
                 Some(orig) => std::env::set_var("ZDOTDIR", orig),
                 None => std::env::remove_var("ZDOTDIR"),
             }
+        }
+        if let Some(path) = crate::background::path_outside() {
+            std::env::set_var("PATH", path);
         }
     }
     let h = home();

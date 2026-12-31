@@ -56,7 +56,7 @@ After a change to the tool itself run `pnpm --filter @desk2/desktop screens:test
 
 ## What it does not see
 
-- Anything that the browser preview leaves out, because it needs the real application: the status bar and its panels (background work, temperature, heavy work), the external disk, the update window, native windows (the quick bar, marks on the screen) and the web pages in the browser panel.
+- Anything that the browser preview leaves out, because it needs the real application: the status bar and its panels (background work, temperature, heavy work), the external disk, the download of an update, native windows (the quick bar, marks on the screen) and the web pages in the browser panel.
 - Movement: animations are off, so only the state after them is checked.
 - WebKit. Desk on macOS draws with WebKit, the tool with Chrome. `--browser webkit` works after `pnpm --filter @desk2/front-shots exec playwright-core install webkit` (about 320 MB). It takes about three times as long, so keep it for a look before a release, not for every change.
 - The phone app.

@@ -163,9 +163,9 @@ export function AccountsView() {
   };
 
   return <div className="accounts-with-api">
-    <nav className="accounts-api-tabs" aria-label={tr("Rodzaj kont")}>
-      <button aria-pressed={!apiTab} onClick={() => setApiTab(false)}>{tr("Konta CLI")}</button>
-      <button aria-pressed={apiTab} onClick={() => setApiTab(true)}>{tr("Boty API i czaty")}</button>
+    <nav className="tabs acct-tabs" aria-label={tr("Rodzaj kont")}>
+      <button type="button" aria-pressed={!apiTab} onClick={() => setApiTab(false)}>{tr("Konta CLI")}</button>
+      <button type="button" aria-pressed={apiTab} onClick={() => setApiTab(true)}>{tr("Boty API i czaty")}</button>
     </nav>
     {apiTab ? <div className="accounts-api-content"><ApiBotsPanel /></div> : <DcView template={template} logic={Component} props={{ rows, history, historyError: !!historyError, autoSwitch: !!desk.layout?.autoSwitchAccounts, actions, toast, tr }} tr={tr} />}
     {pendingInstall && (

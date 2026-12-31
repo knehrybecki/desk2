@@ -4,6 +4,9 @@ import type { Thread, ThreadMeta } from "@/lib/chatStore";
 import type { QueuedMessage } from "@/lib/messageQueue";
 import { tileChatId } from "@/lib/tileChat";
 
+/** A conversation of Rozmowy on the other computer; else a session. */
+export const isTalk = (slug: string) => slug.startsWith("talk:");
+
 /** A conversation on the other computer, as this window keeps it. */
 export interface PeerThread {
   thread: Thread;
@@ -36,7 +39,7 @@ export class PeerThreads {
   private tell() { this.listeners.forEach((l) => l()); }
 
   get(slug: string): PeerThread | null { return this.kept.get(slug)?.view ?? null; }
-  /** Known to be open as a terminal there. */
+  /** Known to be open as a terminal there. For one of Rozmowy: it is not there any more. */
   isTerminal(slug: string): boolean { return !!this.kept.get(slug)?.terminal; }
 
   /** What the next request says about this conversation. */
@@ -101,13 +104,13 @@ export class PeerThreads {
     const { meta, chat, queue, cut } = kept.full;
     const waiting = this.outgoing.filter((o) => o.slug === slug && this.count(slug, o.text) <= o.before).map((o): UserTurn => ({ id: `out-${o.key}`, role: "user", text: o.text, attachments: o.files, at: o.at }));
     kept.view = {
-      thread: { meta: { ...(meta as unknown as ThreadMeta), id: this.idOf(slug), tile: slug }, chat: { ...emptyChat(), ...(chat as Partial<ChatState>), turns: [...kept.older, ...kept.server, ...waiting] } },
+      thread: { meta: { ...(meta as unknown as ThreadMeta), id: this.idOf(slug), tile: isTalk(slug) ? null : slug }, chat: { ...emptyChat(), ...(chat as Partial<ChatState>), turns: [...kept.older, ...kept.server, ...waiting] } },
       queue: queue as unknown as QueuedMessage[], more: cut,
     };
   }
 
-  /** Sessions that are not there any more. */
+  /** Sessions that are not there any more. Conversations of Rozmowy have a list of their own. */
   retain(slugs: ReadonlySet<string>) {
-    for (const slug of this.kept.keys()) if (!slugs.has(slug)) this.kept.delete(slug);
+    for (const slug of this.kept.keys()) if (!slugs.has(slug) && !isTalk(slug)) this.kept.delete(slug);
   }
 }

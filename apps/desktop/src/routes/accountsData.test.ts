@@ -33,7 +33,10 @@ describe("real account data", () => {
     expect(logic.state.dialog).toBe(false);
   });
   it("shows failed API persistence without retaining or reflecting a secret", async () => {
-    const logic = new Component({ rows: [], history: [], actions: {addApi: async () => { throw new Error("synthetic-test-secret"); }} });
+    const addApi = vi.fn().mockRejectedValueOnce("Brakuje programu secret-tool. Zainstaluj pakiet libsecret-tools. synthetic-test-secret")
+      .mockRejectedValueOnce("Brakuje programu secret-tool. Zainstaluj pakiet libsecret-tools.")
+      .mockRejectedValueOnce("Uruchom usługę Secret Service i odblokuj systemowy pęk kluczy.");
+    const logic = new Component({ rows: [], history: [], actions: {addApi} });
     logic.renderVals().providers.find((p: {name: string}) => p.name === "Anthropic API")!.pick();
     logic.setState({name:"API fixture",secret:"synthetic-test-secret",dialog:true});
     await logic.renderVals().addAccount();
@@ -41,6 +44,13 @@ describe("real account data", () => {
     expect(logic.state.secret).toBe("");
     expect(logic.state.error).toContain("pęku kluczy");
     expect(logic.state.error).not.toContain("synthetic-test-secret");
+    for (const hint of ["libsecret-tools", "odblokuj"]) {
+      logic.setState({secret:"synthetic-test-secret"});
+      await logic.renderVals().addAccount();
+      expect(logic.state.secret).toBe("");
+      expect(logic.state.error).toContain(hint);
+      expect(logic.state.error).not.toContain("synthetic-test-secret");
+    }
   });
   it("uses only the selected account's five-hour observations with daily maxima", () => {
     const date=new Date(2026,11,14,12), recordedAt=date.getTime()/1000;

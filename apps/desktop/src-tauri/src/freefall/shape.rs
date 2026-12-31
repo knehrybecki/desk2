@@ -30,6 +30,20 @@ pub fn hanging(display: Frame, size: Size) -> Frame {
     }
 }
 
+/// The window of a bar of this size, hanging from the top edge of the display
+/// in top-down coordinates (Windows and Linux, where `display.y` is the top edge).
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub fn hanging_top_down(display: Frame, size: Size) -> Frame {
+    let w = (size.0.max(0.).ceil() + 2. * CORNER).min(PAGE.0);
+    let h = size.1.max(1.).ceil().min(PAGE.1);
+    Frame {
+        x: (display.x + (display.w - w) / 2.).round(),
+        y: display.y.round(),
+        w,
+        h,
+    }
+}
+
 /// The place of the notch on its display.
 pub fn notch(display: Frame, (w, h): Size) -> Frame {
     Frame { x: display.x + (display.w - w) / 2., y: display.y + display.h - h, w, h }
@@ -95,6 +109,9 @@ mod tests {
         // 14 points on each side for the corners that join it with the edge.
         assert_eq!(hanging(BUILT_IN, (540., 100.)), Frame { x: 472., y: 882., w: 568., h: 100. });
         assert_eq!(hanging(LEFT_OF_IT, (540., 100.)), Frame { x: -2004., y: 1340., w: 568., h: 100. });
+        // Top-down coordinates (Windows / Linux): y stays at the top edge of the display.
+        assert_eq!(hanging_top_down(BUILT_IN, (540., 100.)), Frame { x: 472., y: 0., w: 568., h: 100. });
+        assert_eq!(hanging_top_down(LEFT_OF_IT, (540., 100.)), Frame { x: -2004., y: 0., w: 568., h: 100. });
     }
 
     #[test]

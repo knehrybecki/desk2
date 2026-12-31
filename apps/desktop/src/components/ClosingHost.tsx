@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { Bell, Folder, MessageSquare, Trash2, X } from "lucide-react";
 import type { SessionInfo, SleptSession } from "@desk2/protocol";
 import { useToast } from "@/components/ui/toast";
 import { api } from "@/lib/api";
@@ -424,11 +425,25 @@ export function CloseDialog({ request, name, facts, slept, onHide, onSleep, onEn
 
   return (
     <div className="scrim" onClick={clearClose}>
-      <div ref={box} className="dialog close-ask" role="alertdialog" aria-modal="true" aria-labelledby={`${id}-t`} aria-describedby={`${id}-d`}
+      <div ref={box} className="dialog close-ask" data-tone={remove ? "bad" : "plain"} data-small={remove ? "true" : undefined} role="alertdialog" aria-modal="true" aria-labelledby={`${id}-t`} aria-describedby={`${id}-d`}
         onKeyDown={onKeyDown} onClick={(e) => e.stopPropagation()}>
-        <div className="subheading" id={`${id}-t`}>{t(remove ? "close.remove" : project ? "close.project" : "close.session", { name })}</div>
+        <div className="dlg-head">
+          <span className="dlg-sign" aria-hidden="true">
+            {remove ? <Trash2 size={18} strokeWidth={1.8} /> : project ? <Folder size={18} strokeWidth={1.8} /> : <MessageSquare size={18} strokeWidth={1.8} />}
+          </span>
+          <div className="dlg-head-copy">
+            <h2 className="dlg-title" id={`${id}-t`}>{t(remove ? "close.remove" : project ? "close.project" : "close.session", { name })}</h2>
+          </div>
+        </div>
         <div id={`${id}-d`} className="close-about">
-          <ul>{lines.filter(Boolean).map((line, i) => <li key={i}>{line}</li>)}</ul>
+          <ul className={remove ? "dlg-will" : undefined}>
+            {lines.filter(Boolean).map((line, i) => (
+              <li key={i}>
+                {remove && (i === 0 ? <X size={14} strokeWidth={1.8} aria-hidden="true" /> : <Bell size={14} strokeWidth={1.8} aria-hidden="true" />)}
+                <span>{line}</span>
+              </li>
+            ))}
+          </ul>
           <div className="muted">
             {facts.sessions > 0 && <p>{t("close.aboutHide")}</p>}
             {facts.sessions > 0 && !remove && <p>{t("close.aboutSleep")}</p>}
@@ -436,12 +451,15 @@ export function CloseDialog({ request, name, facts, slept, onHide, onSleep, onEn
           </div>
           {project && !request.worktree && !remove && <p>{t("close.alsoRemove")}</p>}
         </div>
-        <div className="row close-ways">
-          <button ref={remove ? first : undefined} type="button" className="btn-ghost" onClick={clearClose}>{t("common.cancel")}</button>
+        <div className="dlg-foot close-ways">
+          <button ref={remove ? first : undefined} type="button" className="btn-quiet" onClick={clearClose}>{t("common.cancel")}</button>
           {facts.sessions > 0 && <button type="button" className="btn-ghost" onClick={onHide}>{t(project ? "close.hideProject" : "close.hideSession")}</button>}
           {facts.sessions > 0 && !remove && <button type="button" className="btn-ghost" onClick={onSleep}>{t("ctx.sleep")}</button>}
           {project && !request.worktree && !remove && <button type="button" className="btn-ghost" onClick={onRemove}>{t("close.endRemoveList")}</button>}
-          <button ref={remove ? undefined : first} type="button" className="btn-primary" onClick={onEnd}>{t(remove ? "close.endRemove" : project ? "close.endProject" : "close.endSession")}</button>
+          <button ref={remove ? undefined : first} type="button" className={remove ? "btn-danger-solid" : "btn-primary"} onClick={onEnd}>
+            {remove && <Trash2 size={14} strokeWidth={1.8} aria-hidden="true" />}
+            {t(remove ? "close.endRemove" : project ? "close.endProject" : "close.endSession")}
+          </button>
         </div>
       </div>
     </div>

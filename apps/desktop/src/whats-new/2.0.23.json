@@ -1,0 +1,77 @@
+{
+  "top": [
+    {
+      "show": "start",
+      "pl": {
+        "title": "Nowy wygląd całego Deska: Start, Sesje, Rozmowy i powiadomienia",
+        "text": "Najważniejsza sprawa czeka zawsze na górze Startu, sesje i podsesje wiszą na ciągłej nici, wiadomości i karty świecą kolorem swojego agenta, a powiadomienia, przyciski i okna mówią jednym językiem."
+      },
+      "en": {
+        "title": "A new look across Desk: Start, Sessions, Conversations and notices",
+        "text": "What needs you most sits at the top of Start, sessions and sub-sessions hang on one thread, messages and tabs glow in the color of their agent, and notices, buttons and dialogs share one look."
+      }
+    },
+    {
+      "show": "rozmowa",
+      "pl": {
+        "title": "Czytelny pasek Rozmów i nazwy rozmów „Ekran na żywo”",
+        "text": "Czekające rozmowy są na górze, puste „Zapisane” znika, widać ostatnie zdanie, a rozmowy „Ekran na żywo” grupują się po dniach i biorą nazwę z tego, co powiedziałeś."
+      },
+      "en": {
+        "title": "A clearer Conversations sidebar and names for Live Screen calls",
+        "text": "Waiting conversations sit on top, empty Saved disappears, you see the latest line, and Live Screen calls group by day and take their name from what you said."
+      }
+    },
+    {
+      "show": "opcje",
+      "pl": {
+        "title": "Jedno wejście do Ustawień i podpisane ikony",
+        "text": "Na dole paska jest jedno wejście do Ustawień z wyszukiwarką konkretnych opcji, w „Ekranach” nie powtarzają się przypięte ikony, a niejasne przyciski dostały krótkie podpisy i dymki także dla klawiatury."
+      },
+      "en": {
+        "title": "One way into Settings and icons with words",
+        "text": "One Settings entry sits at the bottom of the rail with search across single settings, Screens no longer repeats pinned items, and unclear buttons now carry short labels and keyboard tooltips."
+      }
+    },
+    {
+      "show": "sesje",
+      "pl": {
+        "title": "Polecenie wysłane w trakcie pracy dociera od razu",
+        "text": "Gdy agent pracuje, Enter wysyła poprawkę od razu (do Claude w locie, innych bezpiecznie zatrzymuje i uruchamia z nową instrukcją), a osobna praca może poczekać przez „Po skończeniu”. Kierownik też wysyła poprawki od razu i może zatrzymać własną podsesję."
+      },
+      "en": {
+        "title": "An order sent mid-work lands right away",
+        "text": "While an agent works, Enter sends a correction at once (steered live on Claude, safely interrupted and restarted on other agents), while separate work can wait with \"When done\". A Manager also sends corrections right away and can stop its own sub-session."
+      }
+    },
+    {
+      "show": "sesje",
+      "pl": {
+        "title": "Stworki w kolorach swoich marek",
+        "text": "Claude jest koralowy, ChatGPT i Codex grafitowo-srebrne, Gemini i Antigravity niebieskie, a Mistral pomarańczowy — od razu widać, kto pracuje. Boty zostają przy swoich Stworkach."
+      },
+      "en": {
+        "title": "Stworki in the colors of their makers",
+        "text": "Claude is coral, ChatGPT and Codex are graphite-silver, Gemini and Antigravity are blue, and Mistral is orange — you tell at a glance who is working. Bots keep their own Stworki."
+      }
+    }
+  ],
+  "fixes": [
+    {
+      "pl": "Ukryte pytanie terminala pod czatem nie wywołuje już fałszywego „czeka na Ciebie”.",
+      "en": "A hidden terminal prompt under an active chat no longer triggers a false \"waiting for you\"."
+    },
+    {
+      "pl": "Rozmowa głosowa zaczyna się po polsku i nie powtarza własnego „Słucham.”, a proste polecenia wykonuje sam Desk.",
+      "en": "A live voice call begins in Polish without echoing Desk's own greeting, and Desk carries out plain orders directly."
+    },
+    {
+      "pl": "Zaczynający się blok kodu HTML lub Mermaid w odpowiedzi nie wyłącza już rozmowy.",
+      "en": "An HTML or Mermaid code block streaming in a reply no longer crashes the conversation."
+    },
+    {
+      "pl": "W panelu procesora widać też obciążenie karty graficznej.",
+      "en": "The processor panel now shows graphics card load as well."
+    }
+  ]
+}

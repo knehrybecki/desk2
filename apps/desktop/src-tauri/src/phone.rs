@@ -181,8 +181,9 @@ pub enum Action {
     SetModel { slug: String, agent: String, model: String, effort: String },
     /// Manager mode of a conversation: its agent gives the work to others.
     SetManager { slug: String, on: bool },
-    /// Conversations without a project (Rozmowy).
-    Talks,
+    /// Conversations without a project (Rozmowy). `voice`: also those held by voice, which have a list of their own.
+    /// A phone asks for them only while it shows them; an older Desk leaves the word out and answers without that list.
+    Talks { #[serde(default, skip_serializing_if = "std::ops::Not::not")] voice: bool },
     NewTalk {
         text: String, #[serde(default)] files: Vec<String>,
         #[serde(default)] agent: String, #[serde(default)] model: String, #[serde(default)] effort: String,
@@ -291,7 +292,7 @@ impl Action {
     pub fn in_window(&self) -> bool {
         match self {
             Self::Chat { slug, .. } | Self::Step { slug, .. } | Self::Say { slug, .. } | Self::Interrupt { slug } => slug.contains(':'),
-            Self::Answer { .. } | Self::SetPermission { .. } | Self::Queue { .. } | Self::Models { .. } | Self::SetModel { .. } | Self::SetManager { .. } | Self::Talks | Self::NewTalk { .. } | Self::RenameTalk { .. }
+            Self::Answer { .. } | Self::SetPermission { .. } | Self::Queue { .. } | Self::Models { .. } | Self::SetModel { .. } | Self::SetManager { .. } | Self::Talks { .. } | Self::NewTalk { .. } | Self::RenameTalk { .. }
             | Self::MoveTalk { .. } | Self::DeleteTalk { .. } | Self::Bots | Self::BotChoices | Self::SaveBot { .. } | Self::DeleteBot { .. }
             | Self::PauseBot { .. } | Self::BotRun { .. } | Self::BotMemory { .. } | Self::SaveBotMemory { .. } | Self::ChatAccount { .. } | Self::SetChatAccount { .. }
             | Self::Swarms | Self::Swarm { .. } | Self::SwarmPlan { .. } | Self::StartSwarm { .. } | Self::SwarmAct { .. } => true,
@@ -324,7 +325,7 @@ impl Action {
             Self::SaveBot { bot, .. } if !matches!(bot["permission"].as_str(), Some("read" | "ask")) => Right::Approvals,
             Self::Overview | Self::Chat { .. } | Self::Step { .. } | Self::Say { .. } | Self::Interrupt { .. } | Self::Key { .. } | Self::CloseSession { .. }
             | Self::Choices | Self::NewSession { .. } | Self::Bots | Self::RunBot { .. } | Self::Usage | Self::Models { .. } | Self::SetModel { .. }
-            | Self::SetManager { .. } | Self::Talks | Self::NewTalk { .. } | Self::RenameTalk { .. } | Self::MoveTalk { .. } | Self::DeleteTalk { .. }
+            | Self::SetManager { .. } | Self::Talks { .. } | Self::NewTalk { .. } | Self::RenameTalk { .. } | Self::MoveTalk { .. } | Self::DeleteTalk { .. }
             | Self::BotChoices | Self::SaveBot { .. } | Self::DeleteBot { .. } | Self::PauseBot { .. } | Self::BotRun { .. } | Self::BotMemory { .. }
             | Self::SaveBotMemory { .. } | Self::Queue { .. } | Self::Mockups | Self::Mockup { .. } | Self::ChatAccount { .. } | Self::SetChatAccount { .. } => Right::Sessions,
             Self::Answer { .. } | Self::SetPermission { .. } | Self::DecideMockup { .. } => Right::Approvals,
@@ -1018,6 +1019,11 @@ mod tests {
         assert!(read(json!({ "kind": "newTalk", "text": " " })).check().is_err());
         assert!(read(json!({ "kind": "saveBot", "bot": { "name": "A" } })).check().is_ok());
         assert!(read(json!({ "kind": "saveBot", "bot": "A" })).check().is_err());
+        // An older phone does not ask for the conversations held by voice; the window hears when a newer one does.
+        assert_eq!(json!(read(json!({ "kind": "talks" }))), json!({ "kind": "talks" }));
+        let voice = read(json!({ "kind": "talks", "voice": true }));
+        assert_eq!(json!(voice), json!({ "kind": "talks", "voice": true }));
+        assert!(voice.in_window() && voice.right() == Right::Sessions && !voice.while_locked());
     }
 
     #[test]

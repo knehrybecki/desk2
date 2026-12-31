@@ -37,11 +37,12 @@ export function EveningCard({ card: c, pick, failed, busy, now, until, accounts,
   const consent = c.kind === "approval" || (c.kind === "question" && c.consent);
   const toName = c.kind === "limit" ? accounts.find((a) => a.id === c.to.id)?.name ?? c.to.id : "";
   return (
-    <fieldset className="kd-ask" data-card={c.id} disabled={busy}>
+    <fieldset className={`kd-ask${consent ? " s-lit" : ""}`} data-card={c.id} disabled={busy}>
+      {consent && <i className="s-lamp" aria-hidden="true" />}
       <legend>
         <span className="kd-who">
-          {consent && <span className="kd-sort"><Lock size={14} aria-hidden="true" />{tr("Zgoda")}</span>}
-          {c.kind === "limit" ? <><span className="kd-sort"><TriangleAlert size={14} aria-hidden="true" />{tr("Limit")}</span>{accountText(c.from, accounts)}</> : nameOf(c.n, tr)}
+          {consent && <span className="kd-sort"><Lock size={13} aria-hidden="true" />{tr("Zgoda")}</span>}
+          {c.kind === "limit" ? <><span className="kd-sort"><TriangleAlert size={13} aria-hidden="true" />{tr("Limit")}</span>{accountText(c.from, accounts)}</> : nameOf(c.n, tr)}
         </span>
         {c.kind === "limit" ? fill(tr("Limit skończy się około {time}, a odnowi {when}. Na czym pracować dalej?"), { time: clock(c.out.at), when: renewsAt(c.out.renews, now, tr) }) : c.text}
       </legend>
@@ -53,9 +54,9 @@ export function EveningCard({ card: c, pick, failed, busy, now, until, accounts,
           {withoutMove(c.slugs.length, c.out.renews < until ? c.out.renews - c.out.at : null, tr)} {fill(tr("Na koncie {name} zostało {n}%."), { name: toName, n: c.to.left })} {tr("Zgoda dotyczy tylko tej nocy.")}
         </p>
       )}
-      <div className="st-acts">
+      <div className="st-acts" role="group">
         {choicesOf(c, until, accounts, tr).map((x) => (
-          <button key={x.id} type="button" className="kd-pick" aria-pressed={pick === x.id} onClick={() => onPick(pick === x.id ? null : x.id)}>
+          <button key={x.id} type="button" className="chip kd-pick" data-rec={x.rec ? "true" : undefined} aria-pressed={pick === x.id} onClick={() => onPick(pick === x.id ? null : x.id)}>
             {x.text}{x.rec && <em> {tr("zalecane")}</em>}
           </button>
         ))}

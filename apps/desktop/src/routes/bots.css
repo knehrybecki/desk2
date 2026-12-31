@@ -1,3 +1,4 @@
+.bots-num { font-variant-numeric: tabular-nums; }
 .bots-workspace .bots-side {
   padding: var(--space-3);
   gap: 8px;
@@ -12,14 +13,7 @@
   color: var(--fg);
 }
 .bots-add-btn {
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
   color: var(--fg-muted);
-}
-.bots-add-btn:hover {
-  background: var(--elevated-2);
-  color: var(--fg);
 }
 .bots-list {
   display: flex;
@@ -30,57 +24,103 @@
   min-height: 0;
 }
 .bots-hint {
-  padding: 10px 8px;
+  padding: 8px;
   margin: 0;
   font-size: 12px;
 }
 .bots-row {
+  --k: oklch(from var(--av-base, var(--accent)) var(--lum, .72) min(calc(c * 1.8), .17) h);
+  --kk: oklch(from var(--av-base, var(--accent)) var(--lum, .72) min(calc(c * 1.8), .16) calc(h + var(--av-k2, 55)));
   display: flex;
   align-items: center;
-  border-radius: var(--radius-lg);
+  min-height: 44px;
+  border-radius: 12px;
   position: relative;
 }
+.bots-row:not([data-active="true"]):hover {
+  background-color: color-mix(in oklab, var(--fg) 7%, transparent);
+}
+.bots-row[data-status="working"]:not([data-active="true"]) {
+  background-image: radial-gradient(20px 20px at 20px 50%, color-mix(in oklab, var(--k) 60%, transparent), transparent);
+}
+.bots-row[data-status="error"]:not([data-active="true"]) {
+  background-image: radial-gradient(150px 60px at 12px 50%, color-mix(in oklab, var(--rose) 15%, transparent), transparent);
+}
+.bots-row[data-status="asleep"] :is(.ui-strong, .bots-row-sub) {
+  color: var(--fg-muted);
+}
 .bots-row[data-active="true"] {
-  background: var(--elevated-2);
+  background:
+    radial-gradient(190px 52px at 14px 112%, color-mix(in oklab, var(--k) 40%, transparent), transparent),
+    radial-gradient(150px 40px at 62% 125%, color-mix(in oklab, var(--kk) 36%, transparent), transparent),
+    linear-gradient(180deg, color-mix(in oklab, var(--fg) 9%, var(--elevated)), var(--elevated));
+  box-shadow:
+    inset 0 0 0 1px var(--hairline-strong),
+    inset 0 1px 0 color-mix(in oklab, white 9%, transparent),
+    0 10px 22px -16px color-mix(in oklab, black 70%, transparent);
 }
-.bots-row:hover {
-  background: var(--elevated);
-}
-.bots-row[data-active="true"]:hover {
-  background: var(--elevated-2);
+:is([data-theme="light"], [data-theme="mgla"], [data-theme="sakura"]) .bots-row[data-active="true"] {
+  background:
+    radial-gradient(190px 52px at 14px 112%, color-mix(in oklab, var(--k) 30%, transparent), transparent),
+    radial-gradient(150px 40px at 62% 125%, color-mix(in oklab, var(--kk) 20%, transparent), transparent),
+    var(--elevated);
+  box-shadow:
+    inset 0 0 0 1px var(--hairline-strong),
+    0 8px 18px -14px color-mix(in oklab, black 34%, transparent);
 }
 /* The whole row is marked; the button in it draws no frame of its own (rozmowa.css gives it one). */
 .bots-workspace .bots-list .bots-row .bot-item {
-  padding: 8px 8px;
-  gap: 10px;
+  min-height: 44px;
+  padding: var(--space-1) var(--space-2);
+  gap: var(--space-2);
   min-width: 0;
   border: 0;
+  border-radius: 12px;
   background: transparent !important;
+  --press: 1;
+}
+.bots-row .ui-strong {
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+}
+.bots-row[data-active="true"] .ui-strong {
+  font-weight: 600;
 }
 .bots-row-meta {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
   min-width: 0;
 }
 .bots-row-sub {
   font-size: 11px;
+  line-height: 16px;
+}
+.bots-row[data-active="true"] .bots-row-sub:not(.bots-row-sub--dot):not(.bz-teraz) {
+  color: color-mix(in oklab, var(--fg) 55%, var(--fg-muted));
 }
 .bots-row-acts {
+  position: absolute;
+  right: 6px;
   display: flex;
   align-items: center;
-  gap: 2px;
-  padding-right: 4px;
+  border-radius: 8px;
+  background: var(--elevated-2);
   opacity: 0;
-  transition: opacity 0.12s ease;
+  pointer-events: none;
+  transition: opacity var(--m-fast) ease;
 }
 .bots-row:hover .bots-row-acts,
 .bots-row:focus-within .bots-row-acts {
   opacity: 1;
+  pointer-events: auto;
 }
 .bots-row-acts .icon-btn {
   width: 24px;
   height: 24px;
+  border-radius: 8px;
+  color: var(--fg-muted);
 }
 /* The question before a bot is removed: under its row, or under the header of the open bot. */
 .bots-ask {
@@ -91,142 +131,22 @@
 .bots-main-head {
   padding: 0 var(--space-3) !important;
   gap: 8px;
+  container: bots-head / inline-size;
 }
-.bots-group {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+.bots-main-head .btn-ghost {
+  padding-inline: var(--space-2);
+  white-space: nowrap;
 }
-.bots-subtabs {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  padding: 2px 4px 6px var(--space-6);
+.bots-main-head .btn-ghost .badge {
+  padding-block: 0;
 }
-.bots-subtab {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1\.5);
-  height: 28px;
-  padding: 0 8px;
-  border-radius: 8px;
-  border: 0;
-  background: transparent;
-  color: var(--fg-muted);
-  font-size: 12px;
-  text-align: left;
-  cursor: pointer;
+@container bots-head (max-width: 640px) {
+  .bots-word--run { display: none; }
 }
-.bots-subtab:hover {
-  background: var(--elevated);
-  color: var(--fg);
+@container bots-head (max-width: 560px) {
+  .bots-word { display: none; }
 }
-.bots-subtab[data-active="true"] {
-  background: var(--elevated-2);
-  color: var(--fg);
-  font-weight: 500;
-}
-.bots-tabbar {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-.bots-tabbar::-webkit-scrollbar { display: none; }
-.bots-tab {
-  display: inline-flex;
-  align-items: center;
-  height: 30px;
-  max-width: 180px;
-  border-radius: 8px;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--fg-muted);
-  flex: 0 0 auto;
-}
-.bots-tab:hover {
-  background: var(--elevated);
-  color: var(--fg);
-}
-.bots-tab[data-on="true"] {
-  background: var(--elevated-2);
-  border-color: var(--hairline-strong);
-  color: var(--fg);
-}
-.bots-tab-pick {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1\.5);
-  height: 100%;
-  padding: 0 10px;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  font-size: var(--text-ui);
-  font-weight: 500;
-  min-width: 0;
-  cursor: pointer;
-}
-.bots-tab-x {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  margin-right: 4px;
-  border-radius: 4px;
-  border: 0;
-  background: transparent;
-  color: var(--fg-subtle);
-  cursor: pointer;
-}
-.bots-tab-x:hover {
-  background: var(--elevated);
-  color: var(--fg);
-}
-.bots-tab-add {
-  width: 28px;
-  height: 28px;
-  flex: none;
-  color: var(--fg-muted);
-}
-.bots-tab-add:hover {
-  color: var(--fg);
-  background: var(--elevated-2);
-}
-
-/* Grok-Bot-style right inspector (Informacje + Rutyny + Aktywność) */
-.bots-routines-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  height: 28px;
-  padding: 0 var(--space-2);
-  border-radius: 8px;
-  border: 1px solid var(--hairline);
-  background: transparent;
-  color: var(--fg-muted);
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-}
-.bots-routines-btn:hover,
-.bots-routines-btn[aria-pressed="true"] {
-  background: var(--elevated-2);
-  color: var(--fg);
-  border-color: var(--hairline-strong);
-}
-.bots-routines-count {
-  padding: 0 var(--space-1\.5);
-  border-radius: 9999px;
-  background: color-mix(in srgb, var(--accent) 18%, transparent);
-  color: var(--accent);
-  font-size: var(--text-micro);
-  line-height: 16px;
-}
-
+/* The details of a bot on the right (Informacje, Rutyny, Aktywność) */
 .bots-body-split {
   display: flex;
   flex: 1;
@@ -242,13 +162,8 @@
   gap: 16px;
   padding: 12px 16px 24px;
   border-left: 1px solid var(--hairline);
-  background: var(--surface);
+  background: var(--rail);
   overflow-y: auto;
-}
-
-.bots-insp-top .icon-btn {
-  width: 30px;
-  height: 30px;
 }
 
 .bots-insp-hero {
@@ -285,6 +200,7 @@
   align-items: center;
   gap: 4px;
   border: 0;
+  border-radius: 8px;
   background: transparent;
   color: var(--accent);
   font-size: var(--text-caption);
@@ -326,7 +242,7 @@
 .bots-routine-meta {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
   min-width: 0;
 }
 .bots-routine-meta strong {
@@ -344,11 +260,7 @@
   color: var(--fg-subtle);
 }
 .bots-routine-del:hover {
-  color: var(--danger, var(--rose));
-}
-
-.bots-switch[aria-checked="true"]::after {
-  transform: translateX(15px);
+  color: var(--rose);
 }
 
 .bots-routine-empty {
@@ -368,19 +280,23 @@
   gap: var(--space-1);
 }
 .bots-routine-chip {
-  padding: 4px 8px;
-  border-radius: 8px;
-  border: 1px solid var(--hairline-strong);
-  background: var(--canvas);
-  color: var(--fg-muted);
+  min-height: 24px;
+  padding: 2px var(--space-2\.5);
+  border: 0;
+  border-radius: 9999px;
+  background: color-mix(in oklab, var(--fg) 7%, var(--elevated));
+  box-shadow: inset 0 0 0 1px var(--hairline);
+  color: var(--fg);
   font-size: 11px;
   font-weight: 500;
   cursor: pointer;
 }
+.bots-routine-chip:hover {
+  background: color-mix(in oklab, var(--fg) 12%, var(--elevated));
+}
 .bots-routine-chip[aria-pressed="true"] {
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
-  border-color: var(--accent);
-  color: var(--accent);
+  background: color-mix(in oklab, var(--kit-c1) 20%, var(--elevated));
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--kit-c1) 60%, transparent);
 }
 .bots-routine-input {
   width: 100%;
@@ -394,7 +310,7 @@
   padding: var(--space-1\.5) var(--space-2);
   outline: none;
 }
-.bots-routine-input:focus { border-color: var(--accent); }
+.bots-workspace .bots-routine-input:focus-visible { border-color: var(--focus-ring); box-shadow: 0 0 0 3px color-mix(in oklab, var(--focus-ring) 22%, transparent); outline: 2px solid transparent; }
 
 .bots-status-card {
   display: flex;
@@ -434,31 +350,60 @@
   font-size: 13px;
   line-height: 1.55;
 }
-.bots-empty-cta {
-  display: inline-flex;
+/* The form of a bot: a dialog of the kit. Only its fields scroll, so the button that saves stays in sight. */
+.bots-workspace .bots-form-scrim {
+  z-index: 60;
   align-items: center;
-  gap: var(--space-1\.5);
-  padding: var(--space-2) var(--space-4);
-  border-radius: 12px;
-  background: var(--cta-bg);
-  color: var(--cta-fg);
-  font-size: 13px;
-  font-weight: 600;
+  padding-block: var(--space-3);
 }
-
-/* Modal tweaks on top of rozmowa.css .nb-* */
-.bots-workspace .nb-dlg {
-  width: min(500px, 92%);
-  padding: var(--space-5);
-  gap: var(--space-4);
+.bots-workspace .bots-form {
+  width: 540px;
+  overflow: hidden;
+}
+.bots-workspace .bots-form > :not(.nb-body) {
+  flex: none;
+}
+.bots-workspace .bots-form .nb-name {
+  padding: 0 0 6px;
+  border-bottom: 1px solid var(--hairline-strong);
+  font-size: var(--text-heading);
+  line-height: 28px;
+}
+.bots-workspace .bots-form .nb-name::placeholder {
+  color: var(--fg-muted);
+  font-weight: 500;
+  opacity: 1;
+}
+.bots-workspace .bots-form .nb-name:focus-visible {
+  outline: 2px solid transparent;
+  border-bottom-color: var(--focus-ring);
+  box-shadow: 0 1px 0 var(--focus-ring);
+}
+.bots-workspace .bots-form .nb-desc {
+  min-height: 92px;
+  padding: var(--space-2) var(--space-3);
+  border-radius: 8px;
+  font-size: 13px;
+}
+.bots-workspace .bots-form .field.grow {
+  width: auto;
+  min-width: 0;
+}
+.bots-workspace .bots-form .nb-tpl-chip {
+  padding: 4px var(--space-2\.5);
+  border: 0;
+  font-size: 12px;
+}
+.bots-form-tpl {
+  margin-right: auto;
 }
 .bots-workspace .nb-select {
   -webkit-appearance: none;
   appearance: none;
   width: 100%;
-  height: 38px;
+  height: 32px;
   padding: 0 var(--space-7) 0 var(--space-3);
-  border-radius: 12px;
+  border-radius: 8px;
   border: 1px solid var(--hairline-strong);
   background-color: var(--canvas);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%239ca3af' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
@@ -482,50 +427,23 @@
   padding: 8px;
   border-radius: 12px;
 }
-.bots-workspace .nb-tpl-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 36px;
-  padding: 0 12px;
-  border-radius: 8px;
-  color: var(--fg-muted);
-  font-size: 13px;
-  font-weight: 500;
-}
-.bots-workspace .nb-tpl-btn:hover {
-  color: var(--fg);
-  background: var(--elevated-2);
-}
 .bots-workspace .nb-tpls {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-}
-.bots-workspace .nb-tpl-chip {
-  padding: var(--space-1) var(--space-2\.5);
-  border-radius: 9999px;
-  border: 1px solid var(--hairline-strong);
-  background: var(--canvas);
-  color: var(--fg-muted);
-  font-size: 12px;
-}
-.bots-workspace .nb-tpl-chip:hover {
-  color: var(--fg);
-  border-color: var(--accent);
+  gap: 4px;
 }
 .bots-workspace .nb-select:disabled {
-  opacity: 0.55;
+  opacity: 0.5;
   cursor: not-allowed;
 }
 
-/* Bot model badge, BrowserOS shortcut, and inspector metadata rows */
+/* The model of a bot and the rows of its details */
 .bots-model-pill {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   padding: 1px var(--space-2);
-  border-radius: 9999px;
+  border-radius: 4px;
   border: 1px solid var(--hairline);
   background: var(--elevated);
   color: var(--fg-muted);
@@ -536,33 +454,14 @@
 }
 .bots-model-pill--btn {
   margin-top: 2px;
-  padding: var(--space-0\.5) var(--space-2);
+  min-height: 24px;
+  padding: 2px var(--space-2);
+  border-radius: 8px;
   cursor: pointer;
 }
 .bots-model-pill--btn:hover {
   border-color: var(--hairline-strong);
   background: var(--elevated-2);
-  color: var(--fg);
-}
-
-.bots-browser-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  height: 28px;
-  padding: 0 var(--space-2);
-  border-radius: 8px;
-  border: 1px solid var(--hairline);
-  background: transparent;
-  color: var(--fg-muted);
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-  white-space: nowrap;
-}
-.bots-browser-btn:hover {
-  background: var(--elevated-2);
-  border-color: var(--hairline-strong);
   color: var(--fg);
 }
 
@@ -577,7 +476,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
   font-size: 12px;
   color: var(--fg);
 }
@@ -593,10 +492,7 @@
 
 /* Pinned ChatGPT Dot sidebar item & dedicated synced chat surface */
 .bots-row--dot {
-  margin-bottom: 6px;
-  padding-bottom: 6px;
-  border-bottom: 1px solid var(--hairline);
-  border-radius: var(--radius-lg);
+  margin-bottom: 4px;
 }
 .bots-row-sub--dot {
   color: var(--emerald);
@@ -614,7 +510,7 @@
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  border: 1.5px solid var(--rail, var(--surface));
+  border: 1.5px solid var(--rail);
   background: var(--fg-subtle);
 }
 .bots-dot-live-dot[data-on="true"] {
@@ -625,7 +521,7 @@
   align-items: center;
   gap: 4px;
   padding: 1px var(--space-2);
-  border-radius: 9999px;
+  border-radius: 4px;
   border: 1px solid var(--hairline);
   background: var(--elevated);
   color: var(--fg-muted);
@@ -635,8 +531,8 @@
   flex: none;
 }
 .bots-dot-pill[data-on="true"] {
-  border-color: color-mix(in srgb, var(--emerald) 36%, var(--hairline));
-  background: color-mix(in srgb, var(--emerald) 12%, var(--elevated));
+  border-color: color-mix(in oklab, var(--emerald) 36%, var(--hairline));
+  background: color-mix(in oklab, var(--emerald) 12%, var(--elevated));
   color: var(--emerald);
 }
 
@@ -664,7 +560,7 @@
   flex-direction: column;
   align-items: center;
   text-align: center;
-  gap: 10px;
+  gap: 12px;
   max-width: 390px;
   padding: 36px 20px;
 }
@@ -673,34 +569,24 @@
   font-size: 13px;
   line-height: 1.55;
 }
-.bots-dot-hero-badge {
-  width: 42px;
-  height: 42px;
-  border-radius: 12px;
-  display: grid;
-  place-items: center;
-  background: color-mix(in srgb, var(--emerald) 14%, var(--elevated-2));
-  border: 1px solid color-mix(in srgb, var(--emerald) 34%, var(--hairline));
-  color: var(--emerald);
-}
 .bots-dot-banner {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 10px 16px;
+  padding: 12px 16px;
   border-bottom: 1px solid var(--hairline);
-  background: color-mix(in srgb, var(--amber, var(--amber)) 8%, var(--elevated));
+  background: color-mix(in oklab, var(--amber) 8%, var(--elevated));
 }
 .bots-dot-error {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
   padding: 8px 16px;
-  border-bottom: 1px solid color-mix(in srgb, var(--rose, var(--rose)) 35%, var(--hairline));
-  background: color-mix(in srgb, var(--rose, var(--rose)) 10%, var(--elevated));
-  color: var(--rose, var(--rose));
+  border-bottom: 1px solid color-mix(in oklab, var(--rose) 35%, var(--hairline));
+  background: color-mix(in oklab, var(--rose) 10%, var(--elevated));
+  color: var(--rose);
   font-size: 12px;
 }
 .bots-dot-chat .bubble.say.is-pending {
@@ -719,7 +605,7 @@
 .bots-dot-failed {
   gap: 6px;
   justify-content: flex-end;
-  color: var(--rose, var(--rose));
+  color: var(--rose);
   font-size: 12px;
 }
 .bots-dot-sync-note {
@@ -740,6 +626,9 @@
   border: 1px solid var(--hairline);
   background: var(--elevated);
 }
+.bots-search-wrap:focus-within { border-color: var(--focus-ring); box-shadow: 0 0 0 3px color-mix(in oklab, var(--focus-ring) 22%, transparent); outline: 2px solid transparent; }
+.bots-workspace .bots-search-input:focus-visible { outline: 2px solid transparent; }
+.bots-search-input::placeholder { color: var(--fg-muted); opacity: 1; }
 .bots-search-input {
   flex: 1;
   min-width: 0;
@@ -753,9 +642,6 @@
 
 .bots-row--team {
   margin-bottom: 6px;
-  padding-bottom: 6px;
-  border-bottom: 1px solid var(--hairline);
-  border-radius: var(--radius-lg);
 }
 .bots-team-side-ic {
   width: 28px;
@@ -764,40 +650,13 @@
   display: grid;
   place-items: center;
   flex: none;
-  background: color-mix(in srgb, var(--accent) 14%, var(--elevated-2));
+  background: color-mix(in oklab, var(--accent) 14%, var(--elevated-2));
   color: var(--accent);
-}
-.bots-state-dot {
-  position: absolute;
-  right: -1px;
-  bottom: -1px;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  border: 1.5px solid var(--rail, var(--surface));
-  background: var(--fg-subtle);
-}
-.bots-state-dot[data-state="active"] {
-  background: var(--emerald);
-}
-/* Works: the turning ring of motion.css, on a plate of its own so that it reads over the face. */
-.bots-state-dot[data-state="busy"] {
-  right: -3px;
-  bottom: -3px;
-  width: 13px;
-  height: 13px;
-  background: var(--rail, var(--surface));
-}
-.bots-state-dot[data-state="busy"]::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: 50%;
-  border: 2px solid var(--amber);
-  border-right-color: transparent;
 }
 
 .bots-model-pill--head {
+  min-height: 20px;
+  border-radius: 8px;
   cursor: pointer;
 }
 .bots-model-pill--head:hover {
@@ -851,16 +710,17 @@
   color: var(--fg);
 }
 .bots-insp-tab[aria-selected="true"] {
-  background: var(--surface);
+  background: var(--control-on);
   color: var(--fg);
   box-shadow: var(--shadow-control);
 }
 .bots-insp-tab-badge {
-  font-size: var(--text-micro);
+  font: 500 var(--text-micro)/16px var(--font-sans);
+  font-variant-numeric: tabular-nums;
   padding: 0 4px;
-  border-radius: 9999px;
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-  color: var(--accent);
+  border-radius: 4px;
+  background: var(--elevated-2);
+  color: var(--fg-muted);
 }
 .bots-insp-tab-dot {
   width: 6px;
@@ -869,7 +729,7 @@
   flex: none;
 }
 .bots-insp-tab-dot.is-err { background: var(--rose); }
-.bots-insp-tab-dot.is-live { background: var(--amber); }
+.bots-insp-tab-dot.is-live { background: var(--emerald); }
 
 .bots-insp-body {
   flex: 1;
@@ -881,7 +741,7 @@
   align-items: center;
   gap: var(--space-1);
   padding: 2px 8px;
-  border-radius: 9999px;
+  border-radius: 4px;
   font-size: 11px;
   font-weight: 500;
   border: 1px solid var(--hairline);
@@ -889,14 +749,14 @@
   color: var(--fg-muted);
 }
 .bots-status-pill[data-state="active"] {
-  border-color: color-mix(in srgb, var(--emerald) 36%, var(--hairline));
-  background: color-mix(in srgb, var(--emerald) 12%, var(--elevated));
+  border-color: color-mix(in oklab, var(--emerald) 36%, var(--hairline));
+  background: color-mix(in oklab, var(--emerald) 12%, var(--elevated));
   color: var(--emerald);
 }
 .bots-status-pill[data-state="busy"] {
-  border-color: color-mix(in srgb, var(--amber) 40%, var(--hairline));
-  background: color-mix(in srgb, var(--amber) 14%, var(--elevated));
-  color: var(--amber);
+  border-color: color-mix(in oklab, var(--emerald) 60%, var(--hairline));
+  background: color-mix(in oklab, var(--emerald) 20%, var(--elevated));
+  color: var(--emerald);
 }
 
 .bots-inline-link {
@@ -929,7 +789,7 @@
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  padding: 8px 10px;
+  padding: 8px 12px;
 }
 .bots-mem-text {
   font-size: 12px;
@@ -950,7 +810,7 @@
   resize: vertical;
   outline: none;
 }
-.bots-mem-raw:focus { border-color: var(--accent); }
+.bots-workspace .bots-mem-raw:focus-visible { border-color: var(--focus-ring); box-shadow: 0 0 0 3px color-mix(in oklab, var(--focus-ring) 22%, transparent); outline: 2px solid transparent; }
 
 /* Quick-start template cards */
 .bots-empty--wide {
@@ -966,39 +826,29 @@
 .bots-preset-card {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
+  gap: 12px;
+  padding: 12px;
   border-radius: 12px;
   border: 1px solid var(--hairline);
   background: var(--elevated);
   color: var(--fg);
   cursor: pointer;
-  transition: border-color 0.14s ease, background-color 0.14s ease;
+  transition: border-color var(--m-fast) ease, background-color var(--m-fast) ease;
 }
 .bots-preset-card:hover {
-  border-color: var(--accent);
+  border-color: var(--hairline-strong);
   background: var(--elevated-2);
 }
 
 /* Modal checkbox row */
 .bots-check-row {
-  display: flex;
   align-items: flex-start;
-  gap: 8px;
-  padding: 8px 10px;
+  padding: 8px 12px;
   border-radius: 8px;
-  border: 1px solid var(--hairline);
-  background: var(--elevated);
+  box-shadow: inset 0 0 0 1px var(--hairline);
   font-size: 12px;
-  line-height: 1.45;
-  color: var(--fg-muted);
-  cursor: pointer;
+  line-height: 16px;
 }
-.bots-check-row input[type="checkbox"] {
-  margin-top: 2px;
-  accent-color: var(--accent);
-}
-
 /* Team Channel Pane (OpenBot multiplayer room) */
 .bots-team-pane {
   display: flex;
@@ -1013,7 +863,7 @@
   border-radius: 8px;
   display: grid;
   place-items: center;
-  background: color-mix(in srgb, var(--accent) 14%, var(--elevated-2));
+  background: color-mix(in oklab, var(--accent) 14%, var(--elevated-2));
   color: var(--accent);
 }
 .bots-team-hero-badge {
@@ -1022,8 +872,8 @@
   border-radius: 12px;
   display: grid;
   place-items: center;
-  background: color-mix(in srgb, var(--accent) 14%, var(--elevated-2));
-  border: 1px solid color-mix(in srgb, var(--accent) 34%, var(--hairline));
+  background: color-mix(in oklab, var(--accent) 14%, var(--elevated-2));
+  border: 1px solid color-mix(in oklab, var(--accent) 34%, var(--hairline));
   color: var(--accent);
 }
 .bots-team-roster {
@@ -1033,7 +883,7 @@
   gap: 6px;
   padding: var(--space-2) var(--space-3);
   border-bottom: 1px solid var(--hairline);
-  background: var(--surface);
+  background: var(--rail);
 }
 .bots-team-chip {
   display: inline-flex;
@@ -1054,7 +904,7 @@
 }
 .bots-team-chip[aria-pressed="true"] {
   border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 14%, var(--elevated));
+  background: color-mix(in oklab, var(--accent) 14%, var(--elevated));
   color: var(--fg);
 }
 .bots-team-msg {
@@ -1093,6 +943,8 @@
   padding: var(--space-1);
   border-radius: 12px;
   border: 1px solid var(--hairline-strong);
+  background: var(--kit-pl);
+  box-shadow: var(--kit-surface-shadow);
   z-index: 40;
   display: flex;
   flex-direction: column;
@@ -1123,4 +975,10 @@ body:has(.bots-workspace) .toast-stack {
   right: 50%;
   transform: translateX(50%);
   max-width: 50%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bots-row-acts {
+    transition: none !important;
+  }
 }

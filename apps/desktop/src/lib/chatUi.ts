@@ -74,7 +74,14 @@ export class TileViewChoices {
     }
   }
 
+  private readonly listeners = new Set<() => void>();
+  subscribe = (l: () => void) => {
+    this.listeners.add(l);
+    return () => void this.listeners.delete(l);
+  };
+
   private save(): void {
+    this.listeners.forEach((l) => l());
     if (!this.storage) return;
     try {
       this.storage.setItem(TILE_VIEWS_KEY, JSON.stringify(Object.fromEntries(this.views)));

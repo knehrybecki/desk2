@@ -281,4 +281,42 @@ fn strict_schema_and_protected_targets() {
         assert!(!native::keeps_secrets(app), "{app}");
     }
     assert_eq!(tool_definition()["name"], "computer_control");
+    // New actions validate strictly and are never reusable under app-wide grants.
+    let key_ok = Action::Key {
+        observation: "obs-1".into(),
+        element: "0.1".into(),
+        key: "ctrl+s".into(),
+    };
+    assert!(key_ok.validate().is_ok());
+    assert!(!key_ok.reusable());
+    assert!(
+        Action::Key {
+            observation: "obs-1".into(),
+            element: "0.1".into(),
+            key: "not_a_real_key_combo".into(),
+        }
+        .validate()
+        .is_err()
+    );
+    assert!(
+        !Action::DoubleClick {
+            observation: "obs-1".into(),
+            element: "0.1".into(),
+        }
+        .reusable()
+    );
+    assert!(
+        !Action::RightClick {
+            observation: "obs-1".into(),
+            element: "0.1".into(),
+        }
+        .reusable()
+    );
+    assert!(
+        !Action::Focus {
+            observation: "obs-1".into(),
+            element: "0.1".into(),
+        }
+        .reusable()
+    );
 }

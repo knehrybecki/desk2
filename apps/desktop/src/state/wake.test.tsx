@@ -115,7 +115,8 @@ describe("Hej Desk", () => {
     await render();
     await emit("voice://wake");
     expect(runtime.api.showDesk).toHaveBeenCalled();
-    expect(runtime.api.voiceLiveStart).toHaveBeenCalledWith("claude", "/rozmowy");
+    expect(runtime.api.voiceLiveStart).toHaveBeenCalledWith("claude");
+    expect(runtime.api.chatDir).not.toHaveBeenCalled();
     expect(runtime.api.voiceLiveText).not.toHaveBeenCalled();
     expect(runtime.toast).not.toHaveBeenCalled();
   });

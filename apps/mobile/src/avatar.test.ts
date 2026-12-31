@@ -11,7 +11,7 @@ import {
 describe("mobile shared avatar state mapping", () => {
   it("maps mobile session, call, and approval inputs into canonical states", () => {
     expect(mapAvatarState({ status: "idle" })).toBe("idle");
-    expect(mapAvatarState({ status: "working" })).toBe("thinking");
+    expect(mapAvatarState({ status: "working" })).toBe("working");
     expect(mapAvatarState({ status: "exited" })).toBe("error");
     expect(mapAvatarState({ waitingForApproval: true })).toBe("waiting-for-approval");
     expect(mapAvatarState({ speaking: true })).toBe("speaking");

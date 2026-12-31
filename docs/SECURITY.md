@@ -76,7 +76,7 @@ One Desk works with the Desk of another computer over the same encrypted connect
 
 ## What it can ask for
 
-- A list of its own, `peer::Ask`: the list of sessions, conversations, messages, consents, settings of a chat, a new session, closing one, attachments and pictures. There is no word in it for the screen, the mouse, the power, unlocking, the clipboard, terminals or a command of the window. A computer cannot use the list of the phones, and a phone cannot use this one.
+- A list of its own, `peer::Ask`: the list of sessions, the list of Rozmowy, conversations, messages, consents, settings of a chat, a new session, closing one, a new conversation, moving and removing one, attachments and pictures. A conversation of Rozmowy is named `talk:<id>`; the core lets no other prefix through, and the window gives only what stands in that list: no temporary conversation, no bot, no Dot. There is no word in it for the screen, the mouse, the power, unlocking, the clipboard, terminals or a command of the window. A computer cannot use the list of the phones, and a phone cannot use this one.
 - Three rights at most: sessions, consents, files. `DeviceKind::within` takes the others away each time they are read, also when the file of the devices says otherwise.
 - `perm` of a chat needs the right to consents. Unknown settings are refused.
 

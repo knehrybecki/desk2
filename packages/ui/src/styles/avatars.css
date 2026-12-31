@@ -1,0 +1,196 @@
+/*
+ * Faces of agents and bots: "Stworki" of the set "Własny UI" (docs/UI.md, "Awatary").
+ * A soft body with a colour that shimmers: a bot has eyes on it, an agent the mark of its maker. The outline says the
+ * state, so it reads small, without colour and without motion. A face moves only while its agent does something; at rest
+ * it stands and only the eyes follow the pointer. Everything is drawn in a field of 100 × 100 and scaled to `--av`.
+ */
+
+.desk-av {
+  --av: 32px;
+  --av-base: oklch(.62 .08 300);
+  /* The two hues at the sides of the own one; a warm face stays warm (AgentAvatar.tsx). */
+  --av-turn: 62;
+  --av-back: -48;
+  --av-rich: 1.8;
+  --av-form: var(--form-pebble);
+  --av-eyes: 50px;
+  --av-level: 0;
+  --lx: 0;
+  --ly: 0;
+  --av-0: oklch(from var(--av-base) .66 min(calc(c * var(--av-rich)), .17) h);
+  --av-1: oklch(from var(--av-base) .8 min(calc(c * var(--av-rich) * .76), .13) calc(h + 18));
+  --av-2: oklch(from var(--av-base) .7 min(calc(c * var(--av-rich) * 1.1), .19) calc(h + var(--av-turn)));
+  --av-3: oklch(from var(--av-base) .52 min(calc(c * var(--av-rich) * 1.1), .19) calc(h + var(--av-back)));
+  --av-4: oklch(from var(--av-base) .42 min(calc(c * var(--av-rich) * .8), .14) calc(h - 20));
+  --shape: var(--av-form);
+  --face-y: var(--av-eyes);
+  --voice: min(1, calc(var(--av-level) * 3));
+
+  position: relative;
+  display: inline-block;
+  width: var(--av);
+  height: var(--av);
+  flex: 0 0 var(--av);
+  color: white;
+  vertical-align: middle;
+}
+
+/* Variant A ("Stworek w kolorze marki"): company agents wear a single brand colour so Claude stays coral and neutral brands stay neutral. */
+.desk-av--brand:not([data-av-brand="shell"], [data-av-brand="auto"]) {
+  --av-0: var(--av-base);
+  --av-1: color-mix(in oklab, var(--av-base) 82%, white);
+  --av-2: var(--av-base);
+  --av-3: color-mix(in oklab, var(--av-base) 84%, black);
+  --av-4: color-mix(in oklab, var(--av-base) 70%, black);
+}
+
+/* Over the plain `.av` of desk-proto.css and of single screens: a face has no tile and no frame. */
+.av.desk-av.desk-av { background: none; border-radius: 0; box-shadow: none; outline: none; filter: none; animation: none; overflow: visible; }
+.av.desk-av.desk-av::before, .av.desk-av.desk-av::after { content: none; display: none; }
+.av-stack .desk-av { margin-left: -8px; }
+.av-stack .desk-av:first-child { margin-left: 0; }
+
+.desk-av--xs { --av: 20px; }
+.desk-av--sm { --av: 24px; }
+.desk-av--md { --av: 40px; }
+.desk-av--lg { --av: 56px; }
+.desk-av--xl { --av: 88px; }
+
+/* `tan(atan2())` turns the length into a number, also when a screen gives `--av` of its own. With `transform: scale()` the
+   browser drew every moving layer at 100 px and made it smaller in each frame: twice the work for 40 faces. */
+.desk-av__box { position: absolute; left: 0; top: 0; width: 100px; height: 100px; zoom: tan(atan2(var(--av), 100px)); }
+.desk-av :is(.desk-av__body, .desk-av__turn, .desk-av__skin, .desk-av__rim, .desk-av__grain, .desk-av__face) { position: absolute; inset: 0; display: block; }
+.desk-av__body { transition: rotate .42s var(--m-ease-out); }
+
+/* ── Body ───────────────────────────────────────────────────────────────── */
+/* The outline changes once, when the state changes. */
+.desk-av :is(.desk-av__rim, .desk-av__skin) { clip-path: var(--shape); transition: clip-path .46s var(--m-ease-out); }
+.desk-av__rim { background: linear-gradient(150deg, color-mix(in oklab, var(--av-1) 45%, white), var(--av-1) 34%, var(--av-3) 72%, color-mix(in oklab, var(--av-2) 70%, white)); }
+.desk-av__skin { transform: scale(.955); background: linear-gradient(155deg, var(--av-1), var(--av-0) 48%, var(--av-3)); }
+/* A small one has no edge and no grain, and its lights are a part of the background: they turn with the body. Three more
+   moving layers in every face of a list cost four times as much and nobody sees them at 20 px. */
+.desk-av[data-small] .desk-av__skin {
+  transform: none;
+  background:
+    radial-gradient(42px at 80% 20%, var(--av-2), transparent),
+    radial-gradient(42px at 16% 82%, var(--av-3), transparent),
+    radial-gradient(42px at 28% 16%, color-mix(in srgb, white 55%, transparent), transparent),
+    linear-gradient(155deg, var(--av-1), var(--av-0) 48%, var(--av-3));
+}
+
+/* Three lights wander under the surface. They stop where they are, so nothing jumps when the work ends. */
+.desk-av__light { position: absolute; width: 84px; height: 84px; border-radius: 50%; animation: avLight1 5.2s var(--m-ease-sway) var(--av-lag, 0s) infinite alternate paused; }
+.desk-av__light:nth-child(1) { left: 38px; top: -22px; background: radial-gradient(closest-side, var(--av-2), transparent); }
+.desk-av__light:nth-child(2) { left: -26px; top: 40px; background: radial-gradient(closest-side, var(--av-3), transparent); animation-name: avLight2; animation-duration: 6.4s; }
+.desk-av__light:nth-child(3) { left: -14px; top: -26px; background: radial-gradient(closest-side, color-mix(in srgb, white 55%, transparent), transparent); animation-name: avLight3; animation-duration: 4.4s; }
+.desk-av[data-live="true"] .desk-av__light { animation-play-state: running; }
+.desk-av__grain { opacity: .5; mix-blend-mode: soft-light; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)'/%3E%3C/svg%3E"); }
+.desk-av__fall { position: absolute; left: 18%; right: 18%; bottom: -8%; height: 10%; border-radius: 50%; background: radial-gradient(closest-side, color-mix(in oklab, var(--av-4) 60%, transparent), transparent); }
+
+/* ── Face ───────────────────────────────────────────────────────────────── */
+.desk-av__face { translate: 0 calc(var(--face-y) - 50px); transition: translate .42s var(--m-ease-out); }
+.desk-av__brand { position: absolute; left: 25px; top: 25px; width: 50px; height: 50px; display: block; pointer-events: none; }
+.desk-av[data-small] .desk-av__brand { left: 21px; top: 21px; width: 58px; height: 58px; }
+.desk-av__eyes { position: absolute; inset: 0; transform: translate(calc(var(--lx) * 8px), calc(var(--ly) * 8px)); transition: transform .14s ease-out; }
+.desk-av__eye { position: absolute; left: 30.5px; top: 38.5px; width: 9px; height: 23px; border-radius: 9999px; background: currentColor; transition: scale .24s var(--m-ease-out), opacity .16s ease; }
+.desk-av__eye + .desk-av__eye { left: 60.5px; }
+.desk-av[data-small] .desk-av__eye { left: 28.5px; top: 36.5px; width: 13px; height: 27px; }
+.desk-av[data-small] .desk-av__eye + .desk-av__eye { left: 58.5px; }
+/* Closed eyes: smiling after work, turned over in sleep. */
+.desk-av__lids { position: absolute; left: 30px; top: 41px; width: 40px; height: 16px; opacity: 0; transition: opacity .16s ease; }
+
+/* The sign of a state. It says with its shape what the outline says, so a colour is never needed. */
+.desk-av__badge { --sig: var(--fg-muted); position: absolute; right: -2px; bottom: -2px; --side: clamp(9px, calc(var(--av) * .32), 30px); width: var(--side); height: var(--side); border-radius: 50%; display: grid; place-items: center; color: var(--canvas); background: var(--sig); box-shadow: 0 0 0 clamp(1.5px, calc(var(--av) * .04), 4px) var(--canvas); }
+/* Screens give their icons a size; this one belongs to the face. */
+.av.desk-av .desk-av__badge > svg { width: calc(var(--side) * .68); height: calc(var(--side) * .68); display: block; stroke-width: 3.6; }
+.desk-av[data-changed] .desk-av__badge { animation: avBadge .28s var(--m-ease-out); }
+
+/* ── States ─────────────────────────────────────────────────────────────── */
+.desk-av[data-state="thinking"] { --shape: var(--form-cloud); --face-y: 50px; }
+.desk-av:is([data-state="working"], [data-state="background"]) { --shape: var(--form-cog); --face-y: 50px; }
+.desk-av[data-state="waiting-for-approval"] { --shape: var(--form-bubble); --face-y: 47px; }
+.desk-av[data-state="error"] { --shape: var(--form-slump); --face-y: 66px; --av-rich: .2; }
+.desk-av--brand:not([data-av-brand="shell"], [data-av-brand="auto"])[data-state="error"] {
+  --av-0: oklch(from var(--av-base) l calc(c * .15) h);
+  --av-1: color-mix(in oklab, var(--av-0) 82%, white);
+  --av-2: var(--av-0);
+  --av-3: color-mix(in oklab, var(--av-0) 84%, black);
+  --av-4: color-mix(in oklab, var(--av-0) 70%, black);
+}
+.desk-av[data-state="waiting-for-approval"] .desk-av__badge { --sig: var(--amber); }
+.desk-av[data-state="done"] .desk-av__badge { --sig: var(--emerald); }
+.desk-av[data-state="error"] .desk-av__badge { --sig: var(--rose); }
+
+/* A moving mark or eye is drawn once: without this the mark was painted anew in every frame. */
+.desk-av:is([data-state="working"], [data-state="background"], [data-state="thinking"]) :is(.desk-av__brand, .desk-av__eye) { will-change: transform; }
+
+/* Works: the body goes on by one petal, the face stands straight and reads line by line. In the background the same, slowly. */
+.desk-av[data-state="working"] .desk-av__turn { animation: avCog 1.6s cubic-bezier(.65, 0, .35, 1) var(--av-lag, 0s) infinite; }
+.desk-av[data-state="working"] .desk-av__eye { animation: avRead 2.8s var(--m-ease-sway) var(--av-lag, 0s) infinite; }
+.desk-av[data-state="working"] .desk-av__brand { animation: avBeat 1.6s var(--m-ease-sway) var(--av-lag, 0s) infinite; }
+.desk-av[data-state="background"] .desk-av__turn { animation: avCog 6s cubic-bezier(.65, 0, .35, 1) var(--av-lag, 0s) infinite; }
+.desk-av[data-state="background"] .desk-av__eye { scale: 1 .62; animation: avRead 7s var(--m-ease-sway) var(--av-lag, 0s) infinite; }
+
+/* Thinks: looks around, up. */
+.desk-av[data-state="thinking"] .desk-av__eye { animation: avThink 4.8s var(--m-ease-sway) var(--av-lag, 0s) infinite; }
+.desk-av[data-state="thinking"] .desk-av__brand { animation: avSway var(--m-face-work) var(--m-ease-sway) var(--av-lag, 0s) infinite; }
+
+/* Waits for an answer: two nods and a long pause. */
+.desk-av[data-state="waiting-for-approval"] .desk-av__body { animation: avNod var(--m-face-wait) var(--m-ease-sway) calc(.4s + var(--av-lag, 0s)) infinite; }
+.desk-av[data-state="waiting-for-approval"] .desk-av__eye { scale: 1.1 1.14; }
+
+/* The voice: an echo of the body goes out with the words of the agent and gathers in with those of the owner. */
+.desk-av:is([data-state="speaking"], [data-state="listening"]) .desk-av__skin { transform: scale(.88); }
+.desk-av:is([data-state="speaking"], [data-state="listening"]) .desk-av__rim { background: var(--av-1); opacity: .42; transform: scale(calc(1.02 + var(--voice) * .2)); }
+.desk-av[data-state="listening"] .desk-av__rim { opacity: .3; transform: scale(1.16); }
+.desk-av[data-state="listening"] .desk-av__body { rotate: 7deg; }
+.desk-av[data-state="listening"] .desk-av__eye { scale: 1.16 1.18; }
+.desk-av[data-state="speaking"] .desk-av__body { transform: scale(calc(1 + var(--voice) * .1)) translateY(calc(var(--voice) * -3px)); }
+.desk-av[data-state="speaking"] .desk-av__eye { scale: 1 calc(1 - var(--voice) * .3); transition: none; }
+/* Nobody measures the voice: an even rhythm instead. */
+.desk-av[data-state="speaking"][data-has-level="false"] .desk-av__rim { animation: avEcho var(--m-face-talk) var(--m-ease-sway) infinite alternate; }
+.desk-av[data-state="listening"] .desk-av__rim { animation: avGather 2.4s var(--m-ease-sway) infinite alternate; }
+
+/* After work: one hop and a smile, or one blink when nothing special is to be said. Never when a list opens. */
+.desk-av[data-state="done"] .desk-av__eye, .desk-av[data-state="asleep"] .desk-av__eye { opacity: 0; }
+.desk-av:is([data-state="done"], [data-state="asleep"]) .desk-av__lids { opacity: 1; }
+.desk-av[data-state="done"][data-changed] .desk-av__body { animation: avHop .56s var(--m-ease-out); }
+.desk-av[data-state="idle"][data-changed] .desk-av__eye { animation: avBlink var(--m-enter) var(--m-ease-sway); }
+.desk-av[data-state="asleep"] .desk-av__lids { scale: 1 -1; }
+.desk-av[data-state="asleep"] .desk-av__box { opacity: .62; }
+
+.desk-av[data-state="error"] .desk-av__eye { scale: 1.5 .24; rotate: -14deg; }
+.desk-av[data-state="error"] .desk-av__eye + .desk-av__eye { rotate: 14deg; }
+.desk-av[data-state="error"] .desk-av__brand { scale: .72; }
+
+@keyframes avLight1 { to { transform: translate(-46px, 58px) scale(1.2); } }
+@keyframes avLight2 { to { transform: translate(56px, -34px) scale(1.15); } }
+@keyframes avLight3 { to { transform: translate(50px, 22px) scale(.8); } }
+/* Eight petals: after 45 degrees the body looks as before, so it may stop at any round. */
+@keyframes avCog { 0%, 12% { transform: none; } 100% { transform: rotate(45deg); } }
+@keyframes avRead { 0%, 100% { transform: translate(-8px, 6px); } 60% { transform: translate(8px, 6px); } 70% { transform: translate(8px, 6px) scaleY(.1); } 76% { transform: translate(6px, 6px); } }
+@keyframes avThink { 0%, 6%, 94%, 100% { transform: translate(0, -5px); } 18%, 44% { transform: translate(9px, -9px); } 46.5% { transform: translate(9px, -9px) scaleY(.1); } 49% { transform: translate(9px, -9px); } 60%, 84% { transform: translate(-9px, -9px); } }
+@keyframes avBeat { 50% { transform: scale(.88); } }
+@keyframes avSway { 0%, 50%, 100% { transform: none; } 25% { transform: rotate(-14deg) scale(1.06); } 75% { transform: rotate(14deg) scale(1.06); } }
+@keyframes avNod { 0%, 12%, 24%, 100% { transform: none; } 6% { transform: translateY(-9px); } 18% { transform: translateY(-5px); } }
+@keyframes avEcho { from { transform: scale(1); } to { transform: scale(1.18); } }
+@keyframes avGather { from { transform: scale(1.16); } to { transform: scale(1.02); } }
+@keyframes avHop { 40% { transform: translateY(-9px) scale(1.04); } }
+@keyframes avBlink { 50% { transform: scaleY(.12); } }
+@keyframes avBadge { from { scale: .4; opacity: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .desk-av,
+  .desk-av * {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  .desk-av__body,
+  .desk-av__eyes {
+    transform: none !important;
+  }
+}
+
+/* Live audio must not keep transforming a hidden document. */
+.desk-av[data-paused="true"] :is(.desk-av__body, .desk-av__eyes) { transform: none; }

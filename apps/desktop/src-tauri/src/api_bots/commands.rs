@@ -71,7 +71,7 @@ pub fn api_bots_save(
         Ok(profile)
     })
 }
-#[tauri::command]
+#[tauri::command(async)]
 pub fn api_bots_add_key(
     lock: State<'_, crate::lock::Lock>,
     provider: Provider,
@@ -93,7 +93,7 @@ pub fn api_bots_add_key(
         provider,
         name: name.trim().into(),
     };
-    let vault = vault::SystemVault;
+    let vault = vault::SystemVault::Api;
     vault.put(&credential.id, secret.trim())?;
     if let Err(e) = edit(&crate::env::support_dir(), |s| {
         s.credentials.push(credential.clone());

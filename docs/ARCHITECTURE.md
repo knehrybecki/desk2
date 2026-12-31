@@ -96,6 +96,11 @@ Czyta pliki zapisane przez hook.
 Wysyła do webview zdarzenie `session-state`.
 Funkcje: `read_all` i `watch`.
 
+**`terminal_state.rs`** — Stan agentów bez hooków (Codex, Gemini, Antigravity) czytany z ekranu terminala, zdarzenie `terminal`.
+Sesja, która pracuje w czacie, ma też ukryty terminal: z jego ekranu wyciszane jest tylko startowe pytanie o zaufanie/bypass (`Trust`/`Bypass`), natomiast prawdziwa praca (`Working`) i inne pytania pozostają widoczne.
+O tym, czy liczy się czat, decyduje widok kafla, który okno podaje przez `tile_views`; zanim poda, wystarczy działający agent czatu (`Chats::has_tile`).
+Gdy sesja w terminalu pyta o zaufanie folderowi, `message` mówi o tym słowami. Desk sam na to nie odpowiada.
+
 **`conversations.rs`** — Lista ostatnich rozmów Claude Code projektu.
 Czyta pliki `*.jsonl` w `~/.claude/projects`.
 Pokazuje tylko rozmowy, w których ktoś pisał.
@@ -412,7 +417,14 @@ Akcje: start, stop, restart, usuwanie zatrzymanych, `compose up` i `compose down
 Funkcje: `snapshot`, `list_containers`, `list_compose_projects`, `list_images`, `list_volumes`, `list_stats`, `compose_up_project`, `compose_down_project`, `container_logs`, `follow_logs`, `set_project_agent_access`.
 Zasady dostępu agentów zapisuje jako JSON (`docker-agent-access.json`) pod blokadą `with_store_lock` i zapisem atomowym `write_atomic`.
 `DockerLogs` w `lib.rs` trzyma aktywne strumienie `follow_logs` i zatrzymuje je przy wyjściu.
-Komendy Tauri: `docker_snapshot`, `docker_start_container`, `docker_stop_container`, `docker_restart_container`, `docker_remove_container`, `docker_compose_up`, `docker_compose_down`, `docker_container_logs`, `docker_logs_follow`, `docker_logs_stop`, `docker_set_agent_access`.
+Komendy Tauri: `docker_snapshot`, `docker_start_container`, `docker_stop_container`, `docker_restart_container`, `docker_remove_container`, `docker_compose_dirs`, `docker_compose_up`, `docker_compose_down`, `docker_container_logs`, `docker_logs_follow`, `docker_logs_stop`, `docker_set_agent_access`.
+
+Każde polecenie idzie do `Engine`: Dockera tego komputera albo serwera z listy (`docker -H <adres>`). Na serwerze zapytania idą równolegle i mają limit 10 s, a akcje 60 s. `compose up/down` i dostęp agentów działają tylko lokalnie. „Wdróż” na serwerze wpisuje `docker -H <adres> compose -p <projekt> up -d --build` do nowego terminala w lokalnym folderze projektu; folder wybiera `deployFolder` w `dockerModel.ts` spośród folderów otwartych sesji i nie zgaduje, gdy pasuje więcej niż jeden.
+
+**`docker_hosts.rs`** — Lista serwerów ekranu Docker (`docker-hosts.json`).
+Przyjmuje tylko `ssh://[użytkownik@]serwer[:port]` i `tcp://serwer:port`. Haseł i kluczy nie zna: klucz podaje systemowy `ssh`.
+Nieznany identyfikator serwera jest błędem i nigdy nie oznacza lokalnego Dockera.
+Komendy Tauri: `docker_hosts_list`, `docker_host_save`, `docker_host_remove`, `docker_host_check`.
 
 **`servers.rs`** — Inwentarz serwerów.
 Czyta hosty z konfiguracji SSH.
@@ -517,7 +529,8 @@ Sprawdza nieblokujący `flock(LOCK_SH | LOCK_NB)` na `.cargo-lock` i `.cargo-bui
 Magazyn wzorców (w `support_dir/shared-targets` oraz na podłączonym dysku worktree w `.desk-shared-targets`) pilnuje limitu miejsca (LRU, 20–100 GB) i daje się wyczyścić komendą `work_shared_clear` bez ruszania `target/` w projektach. Kompilacje działają normalnie bez Deska.
 Wersja deweloperska nie dotyka Cargo użytkownika. Próby na własnym folderze: zmienna `DESK_CARGO_TEST_HOME`.
 Na Windows nie ma bramki ani kolejki kompilatorów, działa tylko „Potrzebuję mocy”.
-Komendy Tauri: `work_status`, `work_power`, `work_shared_clear`.
+Zajęte miejsce liczy tylko `work_shared_usage`, o które pytają otwarte Opcje: w osobnym wątku, najwyżej raz na minutę po zmianie i raz na 10 minut bez zmiany. `work_status` nie czyta dysku, bo pasek pyta o niego co 3 s, a w tym czasie stoi kolejka. Limitu pilnuje `prune_store`, które liczy samo.
+Komendy Tauri: `work_status`, `work_power`, `work_shared_clear`, `work_shared_usage`.
 
 **`cloud/`** (`mod.rs`, `measure.rs`, `runner.rs`, `runs.rs`, `claude.rs`, `result.sh`) — Zgoda na chmurę, pomiar zużycia limitów, wybór miejsca dla sesji oraz cykl życia zadań w chmurze.
 Zgody i zasady leżą w `cloud.json`, osobno dla głównego folderu projektu (worktree używa zgody swojego projektu przez `discovery::project_of`) i usługi. Brak pliku albo uszkodzony plik to brak zgody.
@@ -540,6 +553,7 @@ Komendy Tauri: `fans_info`, `fans_install`, `fans_uninstall`.
 
 **`cpu.rs`** — Użycie procesora do panelu na dolnym pasku.
 Komenda Tauri: `cpu_details`.
+Obok stoi karta graficzna (`gpu.rs`, bez hasła: IOKit, liczniki Windowsa, sterownik na Linuksie; bez odczytu panel pisze „brak odczytu”): całość co 5 s razem z temperaturą, programy tylko przy otwartym panelu. Co grzeje, rozstrzyga `heatSource` w `lib/thermal.ts`: komputer jest gorący od progu z Opcji, a winne jest to, co pracuje w co najmniej 50%.
 
 **`admin.rs`** — Polecenia z hasłem administratora, dla kawy i wiatraków.
 
@@ -581,6 +595,7 @@ Ustala katalog wsparcia, gniazdo tmux oraz tryb `dev`/`stable` na podstawie iden
 Ustala dom i powłokę użytkownika.
 Funkcje: `support_dir`, `home`, `user_shell`, `claude_bin`, `init`, `configure_from_identifier`, `is_dev`, `is_dev_build`, `data_dir_name`, `tmux_socket_name`, `tmux_socket`, `identifier_for`, `single_instance_lock_id`.
 Zmienna `DESK_SUPPORT_DIR` nadpisuje katalog wsparcia.
+Desk z AppImage zostawia sobie środowisko paczki (bez jej folderów w `PATH`), ale nie oddaje go dalej: `front_check::background::command` i `background::pty_command` zdejmują je z każdego programu spoza `$APPDIR`, a `Tmux::clean_global_env` z działającego serwera tmux. Nowe programy uruchamiaj tylko przez te funkcje.
 
 **`layout.rs`** — Trwały układ i opcje w `layout-desk2.json`. Przy pierwszym starcie import z `layout.json` bez modyfikowania oryginału.
 Kolor projektu z listy to numer w `colors`. Własny kolor (`projectColors`, `#RRGGBB`) i ikona (`projectIcons`, id z `projectIcons.ts`) mają osobne mapy: starszy Desk uznałby tekst w `colors` za uszkodzony plik.
@@ -1051,7 +1066,7 @@ Frontend rozdziela protokół, pętlę i integrację z aplikacją:
 - **`apps/desktop/src/state/live.tsx`** — Globalny `LiveProvider` (`useScreenLive`), dzięki któremu sesja działa też po wyjściu z `/glos`.
   Wymusza tryb `read` (`LIVE_PERMISSION`) dla wątku sesji na żywo, zatrzymuje ją na blokadzie, `live://stop` i lokalnym podwójnym `Escape` oraz zapisuje historię i przełącznik `desk2.live.fnOn`.
   Przytrzymany `Fn` (`voice://state` z `held: true`) domyślnie dyktuje do aktywnej aplikacji (`screen_dictate_insert`).
-  Gdy globalne dyktowanie jest wyłączone w Opcjach, Desk robi zrzut przy wciśnięciu, czeka maks. `20 s` na `voice://final`, otwiera wątek Claude w trybie `read` (`fnThreadOptions`) z załączonym zrzutem i przechodzi do `/rozmowa`.
+  Gdy globalne dyktowanie jest wyłączone w Opcjach, Desk robi zrzut przy wciśnięciu, czeka maks. `20 s` na `voice://final`, otwiera wątek Claude w trybie `read` (`fnThreadOptions`) z załączonym zrzutem i przechodzi do `/glos`, na listę rozmów głosowych (`showVoice`).
 
 **Kolejność kroku (od najtańszej drogi).** Ta sama dla Ekranu na żywo i paska, bo obie używają `LiveSession`.
 
@@ -1162,6 +1177,7 @@ Aplikacja na telefon działa na iOS i Androidzie z jednego kodu; `apps/mobile/Ap
 - **`apps/desktop/src-tauri/src/phone_host.rs`** — Wykonuje polecenia: lista sesji z ostatnim zdaniem, czat, nowa sesja, boty, limity, zasilanie, pliki znanych projektów, schowek, pliki z telefonu.
 - **`apps/desktop/src-tauri/src/screen/remote_hand.rs`** — Obraz ekranu, mysz i klawiatura. Trzymany przycisk puszcza się sam po 20 s ciszy telefonu.
 - Protokół: `connect` (parowanie z prawami; starszy Desk odpowiada `bad_request` i telefon używa `pair`), `do` (jedno polecenie), `keepRights` (telefon może sobie prawa tylko odebrać). Prawa daje właściciel w ustawieniach zdalnego dostępu (`remote_set_rights`).
+- Rozmowy głosowe: `talks` z `voice: true` oddaje obok `talks` osobną listę `voice` (`PhoneVoiceTalk`), tę samą co w Głosie (`voiceTalks`). Telefon prosi o nią tylko wtedy, gdy ją pokazuje. Starszy Desk pomija to słowo i nie oddaje listy, a telefon mówi wtedy, że potrzebny jest nowszy Desk. `PhoneChat.voice` mówi, czy można pisać: „Ekran na żywo” (`screen`) okno odrzuca także po swojej stronie. Podgląd zapisu agenta nie otwiera czatu w oknie; robi to dopiero pierwsza wiadomość z telefonu. „Usuń” działa jak w Głosie: zapis agenta tylko znika z listy.
 - Budzenie: telefon pamięta karty sieciowe komputera (`src/desk/memory.ts`) i wysyła pakiet Wake-on-LAN (`wake` w `desk-iroh`). Działa w tej samej sieci; iOS bez zgody Apple nie wysyła go na adres rozgłoszeniowy, tylko na adres komputera.
 
 - **`apps/mobile/native/desk-iroh`** (`src/lib.rs`, `desk_iroh.h`, `Cargo.toml`) — Biblioteka Rust (`staticlib`, `iroh 1.7.0`, ALPN `desk/1`, ramki `u32` big-endian + JSON, ponawia połączenie raz po zerwaniu).
@@ -1197,6 +1213,7 @@ Jeden Desk pracuje z Deskiem na innym komputerze właściciela. Transport jest t
 - **`src/peer/peerLink.ts`**, **`peerThreads.ts`** — Stan łącza, trzymane prośby (jedna o listę, jedna o wszystkie otwarte rozmowy) i wiadomości w drodze. Każda ma klucz: po zerwaniu idzie jeszcze raz z tym samym, a PC pamięta 300 ostatnich na dysku.
 - **`src/peer/peerWatch.ts`** — Jedna trzymana prośba o skrzynkę na każdy sparowany komputer, także niewybrany. Bez rozmów. Gdy komputer nie odpowiada, próby rzedną do jednej na 5 minut.
 - **`src/peer/PeerSessions.tsx`**, **`PeerChatPane.tsx`** — Ten sam szablon i logika Sesji i czatu co lokalnie, z czynnościami, które idą tylko przez `PeerLink`. Nie wołają komend tego komputera na ścieżkach z drugiego.
+- **`src/peer/PeerTalks.tsx`**, **`peerCards.ts`**, **`talkComputers.ts`** — Rozmowy drugiego komputera na szablonie i logice zwykłych Rozmów. Rozmowy mają własny wybór komputera (`talks` w `peers.tsx`), niezależny od Sesji: po starcie Deska zawsze ten komputer, bez zapisu na dysku. Gdy oba wybory wskazują ten sam komputer, łącze jest jedno. Pokazanie lokalnej sesji (`sessionsHere.ts`) przestawia na ten komputer tylko Sesje, a lokalnej rozmowy (`SHOW_LOOSE`) tylko Rozmowy. Komputer wybiera `HostHead` nad listą albo menu pod polem pisania; pusta rozmowa przechodzi tam razem z tym, co już napisano. Rozmowa ma w prośbach nazwę `talk:<id>` w miejscu nazwy sesji. Listę (`talks`) dostaje tylko ekran Rozmów: pierwszy raz całą, potem same zmiany. Buduje ją po obu stronach `lib/talkRows.ts`. Desk bez umiejętności `talks` w `PEER_SKILLS` pokazuje prośbę o aktualizację i „Rozmawiaj na tym Macu”; Sesje działają z nim dalej. Bez rozmów tymczasowych, zapisywania pod nazwą i panelu plików.
 
 Gdy okno jest ukryte, prośby o listę i rozmowy stoją. Gdy Desk jest zablokowany, stoją wszystkie.
 

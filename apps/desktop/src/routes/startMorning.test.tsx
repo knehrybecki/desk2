@@ -236,7 +236,7 @@ describe("the page of the morning", () => {
   it("renders morning finished rows cleanly without proof cards or 'Bez dowodu' text", async () => {
     await page("morning");
     const done = host.querySelector("#kd-done")!;
-    expect(done.querySelectorAll(".kd-result .is-done")).toHaveLength(5);
+    expect(done.querySelectorAll('.kd-result .desk-av[data-state="done"], .kd-result .nz-face')).toHaveLength(5);
     expect(done.querySelector(".dw")).toBeNull();
     expect(done.textContent).not.toContain("Bez dowodu");
     expect(done.textContent).not.toContain("bez dowodu");

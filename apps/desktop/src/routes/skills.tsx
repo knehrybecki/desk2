@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, FileText, Minus, Plus, RefreshCw, Search, Undo2, X } from "lucide-react";
+import { Check, FileText, Minus, Plus, RefreshCw, Search, Undo2 } from "lucide-react";
 import { AgentAvatar } from "@/components/AgentAvatar";
-import { Dialog } from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogFoot, DialogHead } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/components/ui/toast";
 import { api } from "@/lib/api";
+import { listMotion } from "@/lib/listMotion";
 import { skillsDataApi } from "@/lib/skillsDataApi";
 import type { GivenRow, KeepChoice, LinkChoice, SharedLink, SharedSkill } from "@/lib/skillsShareApi";
 import { useDesk } from "@/state/deskContext";
@@ -17,6 +19,8 @@ import { KeepRow, KeyBadge, nameOf, namesOf, Place, underName, useBoth, useDeedT
 import { SKILLS_KEY as KEY, SKILLS_NEWS_KEY } from "@/components/SkillsSameNotice";
 
 type Tested = "wait" | "ok" | { error: string };
+/** A connection that was added comes in once; the others make room for it. */
+const linksMotion = listMotion(".sk-link");
 const agentOf = (id: string) => (id === "antigravity" ? "agy" : id);
 
 /** Skills and connections (MCP): who has what, and giving the others the same as Claude. */
@@ -124,6 +128,7 @@ export function SkillsHubView() {
   const undoButton = last && <button type="button" className="btn-ghost" disabled={locked} title={last.names.length ? t("sks.undoWhat", { names: last.names.join(", ") }) : undefined} onClick={() => undo(last.id)}><Undo2 size={14} aria-hidden />{t("sks.undo")}</button>;
   const card = empty ? (
     <section className="surface sk-card is-empty">
+      <AgentAvatar id="bot-blob-blue" size={48} state="idle" />
       <h2>{t("sks.empty")}</h2><p>{t("sks.emptyHint")}</p>
       <button type="button" className="btn-primary" onClick={() => setOpen("add")}>{t("sks.add")}</button>
     </section>
@@ -175,11 +180,11 @@ export function SkillsHubView() {
           {(all.skills.length > 0 || all.links.length > 0) && <>
             <div className="between wrap sk-bar">
               <div className="tabs">
-                <button type="button" className="row" aria-pressed={tab === "skills"} onClick={() => setTab("skills")}>{t("sks.tabSkills")}<span className="sk-count">{all.skills.length}</span></button>
-                <button type="button" className="row" aria-pressed={tab === "links"} onClick={() => setTab("links")}>{t("sks.tabLinks")}<span className="sk-count">{all.links.length}</span></button>
+                <button type="button" className="row" aria-pressed={tab === "skills"} onClick={() => setTab("skills")}>{t("sks.tabSkills")}<span className="badge">{all.skills.length}</span></button>
+                <button type="button" className="row" aria-pressed={tab === "links"} onClick={() => setTab("links")}>{t("sks.tabLinks")}<span className="badge">{all.links.length}</span></button>
               </div>
               {tab === "skills"
-                ? <label className="row surface sk-search"><Search size={14} aria-hidden /><input type="search" autoCorrect="off" autoCapitalize="none" autoComplete="off" spellCheck={false} aria-label={t("sks.search")} placeholder={t("sks.searchHint")} value={query} onChange={(e) => setQuery(e.target.value)} /></label>
+                ? <label className="sk-search"><Search size={14} aria-hidden /><input className="field" type="search" autoCorrect="off" autoCapitalize="none" autoComplete="off" spellCheck={false} aria-label={t("sks.search")} placeholder={t("sks.searchHint")} value={query} onChange={(e) => setQuery(e.target.value)} /></label>
                 : <button type="button" className="btn-ghost" onClick={() => setOpen("add")}><Plus size={14} aria-hidden />{t("sks.add")}</button>}
             </div>
             {tab === "skills" ? (
@@ -205,13 +210,13 @@ export function SkillsHubView() {
                       );
                     })}</tbody>
                   </table>
-                ) : <div className="stack sk-empty"><div className="section">{t("sks.none")}</div>{query && <button type="button" className="btn-ghost btn-sm" onClick={() => setQuery("")}>{t("sks.clear")}</button>}</div>}
+                ) : <div className="stack sk-empty" role="status"><AgentAvatar id="bot-blob-blue" size={48} state="asleep" /><div className="muted">{t("sks.none")}</div>{query && <button type="button" className="btn-ghost" onClick={() => setQuery("")}>{t("sks.clear")}</button>}</div>}
               </div>
             ) : all.links.length ? (
-              <div className="sk-grid">{all.links.map((l) => {
+              <div className="sk-grid" ref={linksMotion}>{all.links.map((l) => {
                 const free = canGet(l), tested = tests[l.id];
                 return (
-                  <article className="surface sk-link" key={l.id}>
+                  <article className="surface sk-link" data-row={l.id} key={l.id}>
                     <div className="between"><h3>{l.name}</h3><span className="row">{badge(l)}{l.kind === "left" && <span className="badge">{t("sks.left")}</span>}{l.key && <KeyBadge />}</span></div>
                     <Place link={l} />
                     {l.conflicts.map((c) => <p className="sk-soft" key={c.agent}>{c.key ? t("sks.otherKey", { agent: nameOf(c.agent) }) : t("sks.otherPlace", { agent: nameOf(c.agent), place: c.theirs })}</p>)}
@@ -225,7 +230,7 @@ export function SkillsHubView() {
                     {typeof tested === "object" && <p className="t-rose" role="alert">{tested.error}</p>}
                     <div className="between sk-link-all">
                       <span className="row">
-                        {l.kind !== "left" && <button type="button" className="btn-ghost btn-sm" disabled={tested === "wait"} onClick={() => void test(l)}>{t(tested === "wait" ? "sks.testing" : "sks.test")}</button>}
+                        {l.kind !== "left" && <Button size="sm" busy={tested === "wait"} onClick={() => void test(l)}>{t(tested === "wait" ? "sks.testing" : "sks.test")}</Button>}
                         {tested === "ok" && <span className="t-emerald row" role="status"><Check size={14} aria-hidden />{t("sks.testOk")}</span>}
                         {l.kind === "project" && l.project && <button type="button" className="btn-ghost btn-sm" onClick={() => openFile(`${l.project}/${l.id.startsWith("grok::") ? ".grok/config.toml" : ".mcp.json"}`)}><FileText size={12} aria-hidden />{t("sks.editSource")}</button>}
                       </span>
@@ -234,7 +239,7 @@ export function SkillsHubView() {
                   </article>
                 );
               })}</div>
-            ) : <div className="surface sk-table"><div className="stack sk-empty"><div className="section">{t("sks.noLinks")}</div></div></div>}
+            ) : <div className="surface sk-table"><div className="stack sk-empty"><AgentAvatar id="bot-blob-blue" size={48} state="idle" /><div className="muted">{t("sks.noLinks")}</div></div></div>}
           </>}
         </div>
       </div>
@@ -246,13 +251,13 @@ export function SkillsHubView() {
       {result && <ResultDialog rows={result.rows} trouble={result.trouble} saved={result.undo !== null} open={{ n: got.length, agents: [...new Set(got)] }} busy={busy} onUndo={() => { if (result.undo !== null) undo(result.undo); }} onAgain={result.again} onFile={openFile} onClose={closeResult} />}
       {picked && (
         <Dialog modal className="sk-dialog" label={t("sks.preview")} onClose={() => setShown(null)}>
-          <header className="sk-head"><h2>{picked.name}</h2><button type="button" className="icon-btn" aria-label={t("sks.close")} onClick={() => setShown(null)}><X size={16} aria-hidden /></button></header>
+          <DialogHead title={picked.name} closeLabel={t("sks.close")} onClose={() => setShown(null)} />
           <div className="sk-body">
             <p>{picked.about}</p>
             {picked.content ? <pre className="code sk-text">{picked.content}</pre> : <div className="mono caption muted sk-path">{picked.path}</div>}
             {picked.kind === "claude" && <div className="sk-keep"><span className="sk-two"><b>{t("sks.useInClaude")}</b></span><Switch label={t("sks.useInClaude")} checked={picked.claude} disabled={locked} onChange={(v) => setSkill(picked, ["claude"], v)} /></div>}
           </div>
-          {picked.kind !== "builtin" && <footer><span /><button type="button" className="btn-primary" onClick={() => openFile(picked.path)}><FileText size={14} aria-hidden />{t("sks.edit")}</button></footer>}
+          {picked.kind !== "builtin" && <DialogFoot><button type="button" className="btn-primary" onClick={() => openFile(picked.path)}><FileText size={14} aria-hidden />{t("sks.edit")}</button></DialogFoot>}
         </Dialog>
       )}
     </div>

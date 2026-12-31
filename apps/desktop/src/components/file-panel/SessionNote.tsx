@@ -13,20 +13,22 @@ function load(storage: Storage, key: string): string {
   try { return storage.getItem(key) ?? ""; } catch { return ""; }
 }
 
-export function SessionNote({ root, session, conversation, temporary }: {
+export function SessionNote({ root, session, conversation, temporary, word }: {
   root: string;
   session: string;
   conversation?: string | null;
   temporary?: boolean;
+  /** With its word, on the closed panel. */
+  word?: boolean;
 }) {
   const localKey = sessionNoteKey(root, session);
   const key = conversation ? sessionNoteKey(root, "conversation:" + conversation) : localKey;
   const storage = temporary ? window.sessionStorage : window.localStorage;
-  return <Note storage={storage} storageKey={key} localKey={localKey} root={root} />;
+  return <Note storage={storage} storageKey={key} localKey={localKey} root={root} word={word} />;
 }
 
-function Note({ storage, storageKey, localKey, root }: {
-  storage: Storage; storageKey: string; localKey: string; root: string;
+function Note({ storage, storageKey, localKey, root, word }: {
+  storage: Storage; storageKey: string; localKey: string; root: string; word?: boolean;
 }) {
   const t = useT();
   const [note, setNote] = useState(() => load(storage, storageKey) || load(storage, localKey));
@@ -69,8 +71,9 @@ function Note({ storage, storageKey, localKey, root }: {
   };
 
   return <section className="session-note" aria-label={t("fp.sessionNote")}>
-    {!note && draft === null ? <button className="icon-btn" type="button" aria-label={t("fp.pinNote")} title={t("fp.pinNote")} onClick={() => setDraft("")}>
-      <NotebookPen size={16} />
+    {!note && draft === null ? <button className={word ? "fp-rk" : "icon-btn"} type="button" aria-label={t("fp.pinNote")} title={word ? t("fp.sessionNote") : t("fp.pinNote")} onClick={() => setDraft("")}>
+      <NotebookPen size={16} aria-hidden="true" />
+      {word && <span>{t("fp.word.note")}</span>}
     </button> : <details open>
       <summary>{t("fp.sessionNote")}</summary>
       {draft === null ? <>

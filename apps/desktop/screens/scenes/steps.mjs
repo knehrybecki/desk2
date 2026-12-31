@@ -8,6 +8,8 @@ export const clear = (target) => ({ act: "clear", target });
 export const key = (value, more) => ({ act: "key", value, ...more });
 /** Lets the clock of the page run, e.g. until a scripted answer is over. */
 export const pass = (ms) => ({ act: "wait", value: ms });
+/** Conversations made for a scene. */
+export const create = (list) => ({ act: "call", target: "create", value: [list] });
 /** What an agent says in a conversation of the preview: events from data.mjs. */
 export const say = (chat, events) => ({ act: "call", target: "say", value: [chat, events] });
 export const ring = (call) => ({ act: "call", target: "ring", value: [call], wait: 600 });

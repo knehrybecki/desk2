@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { Copy, ExternalLink, PanelRight, Plus, Settings } from "lucide-react";
+import { Copy, ExternalLink, PanelRight, Plus, SlidersHorizontal } from "lucide-react";
 import { api, isTauriRuntime } from "@/lib/api";
 import { agentOpened, closeLinkMenu, openBeside, openInSystemBrowser, setLinkErrorHandler, setSystemBrowser, useLinks } from "@/lib/links";
 import { DESK_SESSION, nativeBrowser } from "@/lib/nativeBrowser";
@@ -116,7 +116,7 @@ export function LinkMenu({ locked }: { locked: boolean }) {
         <span className="mono clip" title={url}>{url}</span>
         <button type="button" className="icon-btn" title={t("link.copy")} aria-label={t("link.copy")} onClick={pick(copy)}><Copy size={14} /></button>
         <button type="button" className="icon-btn" title={t("link.settings")} aria-label={t("link.settings")}
-          onClick={pick(() => navigate({ to: SCREEN_ROUTE.opcje, search: { tab: "browser" } as never }))}><Settings size={14} /></button>
+          onClick={pick(() => navigate({ to: SCREEN_ROUTE.opcje, search: { tab: "browser" } as never }))}><SlidersHorizontal size={14} /></button>
       </div>
       <div className="sep" />
       {host && (

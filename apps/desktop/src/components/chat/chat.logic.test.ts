@@ -23,6 +23,17 @@ function screen(mirror = true, patch: Partial<ThreadMeta> = {}) {
   return { logic, view, html, actions, toast };
 }
 
+it("shows a conversation whose settings were lost instead of taking the whole screen down", () => {
+  const lost = { title: undefined, modelIdx: undefined, effort: undefined, perm: undefined, cwd: undefined, projectPath: undefined, projectName: undefined, createdAt: undefined };
+  const s = screen(false, lost as unknown as Partial<ThreadMeta>);
+  s.logic.props.thread.chat.turns = [
+    { role: "user", id: "u1", text: "Popraw src/a.ts", attachments: [], at: 1 },
+    { role: "agent", id: "a1", blocks: [{ kind: "text", text: "Zmieniłem `src/a.ts`." }, { kind: "tool", id: "t1", name: "Edit", input: JSON.stringify({ file_path: "/p/src/a.ts" }), output: "ok" } as unknown as Block], running: false, interrupted: false, at: 2, endedAt: 3, error: null },
+  ];
+  expect(s.html()).toContain("Popraw src/a.ts");
+  expect((s.view() as unknown as { branchHeader: string }).branchHeader).toBe("git switch · empty");
+});
+
 it("the model button marks a pricier model, also for a screen reader", () => {
   setPrefs({ lang: "pl" });
   const on = (id: string, name: string) => screen(false, { selectedModel: { agent: "claude", id, name, efforts: ["high"], effort: "high" } }).html();
@@ -967,5 +978,39 @@ describe("owner shell commands (!)", () => {
     inner.pickCommand({ name: "!", prefix: "!", from: "desk", hint: "[polecenie]", text: "", aliases: ["shell"] });
     expect(s.vals().shellMode).toBe(true);
     expect(s.actions.runShell).not.toHaveBeenCalled();
+  });
+});
+
+describe("composer while agent is busy", () => {
+  it("sends right away on Enter and offers a labeled When done choice", () => {
+    const s = screen(false);
+    s.logic.props.thread.meta.id = "busy-composer-test";
+    const enqueue = vi.fn();
+    s.actions.enqueue = enqueue;
+    s.actions.queue = { subscribe: () => () => {}, list: () => [] } as never;
+    s.logic.props.thread.chat.busy = true;
+
+    const vals = () => s.logic.renderVals() as unknown as {
+      showSendAfter: boolean;
+      sendAfterText: string;
+      sendLabel: string;
+      promptHint: string;
+      typeDraft: (e: { target: { value: string } }) => void;
+      send: () => void;
+      sendAfter: () => void;
+    };
+    expect(vals().promptHint).toContain("od razu");
+    expect(vals().showSendAfter).toBe(false);
+
+    vals().typeDraft({ target: { value: "Zmień kolor" } });
+    expect(vals().showSendAfter).toBe(true);
+    expect(vals().sendAfterText).toBe("Po skończeniu");
+    expect(vals().sendLabel).toBe("Wyślij od razu (Enter)");
+    vals().send();
+    expect(enqueue).toHaveBeenLastCalledWith("Zmień kolor", []);
+
+    vals().typeDraft({ target: { value: "Nowe zadanie" } });
+    vals().sendAfter();
+    expect(enqueue).toHaveBeenLastCalledWith("Nowe zadanie", [], undefined, "after");
   });
 });

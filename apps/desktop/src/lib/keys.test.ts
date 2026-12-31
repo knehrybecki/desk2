@@ -143,9 +143,9 @@ describe("shortcut resolution from layout.keys", () => {
 });
 
 
-it("the bar over the system has keys on a Mac only: elsewhere it is not there", () => {
+it("the bar over the system has a default shortcut on macOS, Windows, and Linux", () => {
   expect(displayCombo("freefall", {}, true)).toBe("⌥⇧Spacja");
-  expect(displayCombo("freefall", {}, false)).toBe("");
+  expect(displayCombo("freefall", {}, false)).toBe("Alt+Shift+Spacja");
 });
 
 it("includes the Claude account switch shortcut", () => {

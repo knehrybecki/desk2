@@ -9,8 +9,10 @@
   .dc-talk .composer-wrap:has(> .kw-consent){overflow:hidden auto}
   .dc-talk .composer-wrap>.kw-consent{order:-1;min-height:140px}
   /* What is asked for is seen as well: nobody says yes to a command that is out of sight. */
-  .kw-consent .desk-av,.kw-consent .kw-what>p{display:none}
+  .kw-consent .kw-medal,.kw-consent .kw-what>p{display:none}
   .kw-consent>.kw-ask{padding:4px 12px}
+  .kw-consent .kw-ask b{font-size:13px;line-height:20px}
+  .kw-consent>:is(.kw-what,.kw-answers){padding-inline:12px}
   .kw-consent .kw-two{flex-direction:row;align-items:baseline;gap:8px}
   .kw-consent .kw-two>*{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .kw-consent>.kw-what{padding-block:4px 0}

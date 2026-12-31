@@ -162,6 +162,8 @@ def near_name(query: str, cand: str) -> bool:
             continue
         if len(q) < 5 or len(c) < 5:
             return False
+        if q.startswith(("wlacz", "wylacz")) or c.startswith(("wlacz", "wylacz")) or q[0] != c[0]:
+            return False
         max_ed = 2 if min(len(q), len(c)) >= 9 else 1
         if abs(len(q) - len(c)) > max_ed or edit_distance(q, c) > max_ed:
             return False

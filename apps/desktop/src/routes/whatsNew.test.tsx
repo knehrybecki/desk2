@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const desk = vi.hoisted(() => ({ value: {} as Record<string, unknown> }));
 const nav = vi.hoisted(() => ({ go: vi.fn() }));
@@ -38,6 +38,12 @@ const h1 = () => host.querySelector("h1")!.textContent;
 const button = (name: string) => [...host.querySelectorAll("button")].find((b) => (b.getAttribute("aria-label") ?? b.textContent)!.startsWith(name))!;
 const click = async (name: string) => { await act(async () => button(name).click()); await flush(); };
 
+// The first import of the screen brings half of Desk with it. On a busy computer that alone took longer than a test may,
+// and the test that was cut off went on drawing under the next ones. So it is loaded here, with time of its own.
+beforeAll(async () => {
+  const { DESCRIBED, loadNotes } = await import("@/lib/whatsNew");
+  await Promise.all([import("./whatsNew"), import("../../../../CHANGELOG.md?raw"), ...DESCRIBED.map((v) => loadNotes(v))]);
+}, 60_000);
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.clearAllMocks();
@@ -75,7 +81,7 @@ describe("What's new", () => {
     await start("2.0.14");
     expect(h1()).toBe("Nic nowego");
     expect(updateLayout).toHaveBeenCalledTimes(1);
-    await click("Sprawdź aktualizacje");
+    await click("Ustawienia aktualizacji →");
     expect(nav.go).toHaveBeenLastCalledWith({ to: "/settings", search: { tab: "updates" } });
     await click("Zobacz nowości z 2.0.14");
     expect(h1()).toBe("Desk 2.0.14");

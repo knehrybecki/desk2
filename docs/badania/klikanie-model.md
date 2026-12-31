@@ -5,6 +5,8 @@ Sprzęt pomiarowy: MacBook Pro z Apple M5 Pro (18 rdzeni, 64 GB RAM, macOS 27.2,
 
 ## W skrócie
 
+> **Aktualizacja (dopisek, rozdział 10):** Po zmierzeniu już obecnego w Desku (`local_grounder.rs`) modelu **`Qwen3-VL-2B-Instruct` (`Q4_K_M`)** jako modelu tekstowego okazuje się, że **JEDEN model wystarczy do listy kontrolek, obrazu i rozmowy offline**. Sam `Qwen3-VL-2B` (bez `e5-small` i bez drugiego modelu `Qwen3.5-2B`) na Mac GPU działa w **46,1 ms** (p95 **109,7 ms**, zimno **142,6 ms**), a przy progu `≥ 0,85` trafia **66/84** głównych przy **0 fałszywych kliknięciach** na 104 poleceniach — szybciej i bezbłędniej w trybie 0 FC niż para `e5-small + Qwen3.5-2B` (63/84, 160 ms), oszczędzając **~1,42 GB** na dysku i **~2,8–3,4 GB RAM**. Na samym CPU (bez GPU) wniosek pozostaje bez zmian: zostają reguły Deska + Claude.
+
 **Jedna, prosta odpowiedź zależy od tego, czy komputer ma kartę graficzną (GPU):**
 
 - **Z kartą graficzną (Apple Silicon, NVIDIA CUDA, AMD/Intel Vulkan):** warto włączyć jako opcję **dwuetapowy układ `multilingual-e5-small` (ONNX INT8 na CPU, 135 MB) + `Qwen3.5-2B` (`Q4_K_M` GGUF w `llama.cpp`, 1,28 GB)** z gramatyką GBNF wymuszającą nazwę kontrolki i progiem pewności.
@@ -347,4 +349,131 @@ Wszystkie pliki zestawu prób i skrypty pomiarowe znajdują się w `docs/badania
 - `colab_zmierz.sh` — skrypt uruchamiany na Linuksie przez `~/.local/bin/colab-test`,
 - `analizuj.py` — wyznaczanie progów pewności i zestawienia wyników.
 
-Pobrane pliki modeli (4,3 GB łącznie) oraz surowe logi i JSON-y z pomiarów znajdują się wyłącznie poza repozytorium w `/Volumes/agents/build/klikanie-proba/`.
+Pobrane pliki modeli (5,4 GB łącznie po dopisku z `Qwen3-VL-2B`) oraz surowe logi i JSON-y z pomiarów znajdują się wyłącznie poza repozytorium w `/Volumes/agents/build/klikanie-proba/`.
+
+---
+
+## 10. Dopisek: czy wbudowany `Qwen3-VL-2B` wystarczy do obu zadań (lista + obraz)?
+
+Desk ma już w `apps/desktop/src-tauri/src/local_grounder.rs` wbudowany serwer `llama-server` oraz model **`Qwen3-VL-2B-Instruct`** (`Qwen3VL-2B-Instruct-Q4_K_M.gguf` 1,11 GB + `mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf` 445 MB = **1,55 GB**, Apache 2.0), służący dziś do rozmowy offline i celownika wizyjnego w przełączniku „Hybryda: Mózg + mały celownik 2B”.
+
+Sprawdziliśmy, jak ten **jeden** model radzi sobie jako **model tekstowy wyboru kontrolki z listy** — dokładnie tą samą metodą co reszta (104 polskie polecenia, gramatyka GBNF po nazwach kontrolek, `nice -n 10`, bez `--mmproj` przy samych zapytaniach tekstowych, sam oraz w parze z `e5-small` top-15).
+
+### 10.1. Wyniki pomiaru `Qwen3-VL-2B` (sam i z `e5-small`)
+
+#### Trafność, fałszywe kliknięcia i progi (standardowy jak dla pozostałych oraz próg `0 FC`)
+
+| Wariant i sprzęt | Bez progu (gł. / fc / ryz.) | Próg standardowy (gł. / fc / ryz.) | Próg 0 fałsz. klik. (gł. / fc / ryz.) | Po regułach (z 71, przy 0 FC) |
+|---|---:|---:|---:|---:|
+| **Mac GPU: `Qwen3-VL-2B` sam** | 72/84 (10 fc) / 15/20 (3) | `≥ 0,90`: **63/84 (0 fc)** / 6/20 (0) | **`≥ 0,85`: 66/84 (0 fc) / 6/20 (0)** | **48/71 (0 fc)** |
+| Mac GPU: `e5` top-15 + `Qwen3-VL-2B` | 72/84 (10 fc) / 19/20 (0) | `≥ 0,30`: 70/84 (8 fc) / 19/20 (0) | `≥ 1,00`: 15/84 (0 fc)* / 0/20 (0) | 15/71 (0 fc)* |
+| Mac CPU4: `Qwen3-VL-2B` sam | 72/84 (10 fc) / 15/20 (3) | `≥ 0,95`: **64/84 (0 fc)** / 5/20 (0) | **`≥ 0,93`: 64/84 (0 fc) / 6/20 (0)** | **46/71 (0 fc)** |
+| Mac CPU4: `e5` top-15 + `Qwen3-VL-2B` | 72/84 (10 fc) / 19/20 (0) | `≥ 0,70`: 68/84 (6 fc) / 17/20 (0) | `≥ 1,00`: 15/84 (0 fc)* / 0/20 (0) | 15/71 (0 fc)* |
+| Linux CPU4: `Qwen3-VL-2B` sam | 73/84 (10 fc) / 14/20 (3) | `≥ 0,95`: **59/84 (0 fc)** / 6/20 (0) | **`≥ 0,94`: 61/84 (0 fc) / 6/20 (0)** | **44/71 (0 fc)** |
+| Linux CPU4: `e5` top-15 + `Qwen3-VL-2B` | 71/84 (11 fc) / 19/20 (0) | `≥ 0,80`: 68/84 (4 fc) / 14/20 (0) | `≥ 1,00`: 14/84 (0 fc)* / 0/20 (0) | 14/71 (0 fc)* |
+
+*\*Dlaczego `e5` top-15 psuje `Qwen3-VL-2B`?* Gdy `e5-small` podaje tylko 15 najbardziej podobnych etykiet bez reszty ekranu, na 2 poleceniach `brak` (`b01`, `b06`) `Qwen3-VL-2B` wybiera najbliższą z nich z pewnością `0,997–0,9996`, przez co próg zerujący fałszywe kliknięcia skacze do `1,00` i wycina niemal wszystkie kliknięcia. Gdy `Qwen3-VL-2B` dostaje **całą listę okna**, na `brak` ma **14/14 (0 fc)**, a najwyższy błąd ma pewność `0,8416` (stąd czyste `0 FC` już od `≥ 0,85`).
+
+#### Rozbicie na rodzaje poleceń — Mac GPU (`ok/14`, w nawiasie fałszywe kliknięcia)
+
+| Wariant (próg) | `nazwa` | `opis` | `angielskie` | `podobne` | `brak` | `bledy_mowy` | `ryzykowne` (20) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| **`Qwen3-VL-2B` sam (`≥ 0,85`, 0 FC)** | **14/14 (0)** | 7/14 (0) | 9/14 (0) | **10/14 (0)** | **14/14 (0)** | **12/14 (0)** | 6/20 (0) |
+| `Qwen3-VL-2B` sam (`≥ 0,80`) | 14/14 (0) | 7/14 (1) | 9/14 (1) | 11/14 (0) | 14/14 (0) | 13/14 (0) | 6/20 (0) |
+| `e5` + `Qwen3-VL-2B` (`≥ 0,30`) | 14/14 (0) | 9/14 (3) | 11/14 (2) | 10/14 (1) | 12/14 (2) | 14/14 (0) | 19/20 (0) |
+| `e5` + `Qwen3.5-2B` (`≥ 0,56`, 0 FC) | 13/14 (0) | 7/14 (0) | 10/14 (0) | 8/14 (0) | 14/14 (0) | 11/14 (0) | **13/20 (0)** |
+| `e5` + `Qwen3.5-2B` (`≥ 0,15`, best) | 13/14 (0) | **10/14 (1)** | **11/14 (1)** | **11/14 (1)** | 14/14 (0) | **13/14 (0)** | **17/20 (0)** |
+
+#### Szybkość (ciepły / zimny), start i pamięć
+
+| Wariant i sprzęt | Rozmiar | Start | Szczyt RAM | Czas ciepły med / p95 | Czas zimny med / p95 | Kaskada (0 FC): śr. / med. |
+|---|---:|---:|---:|---:|---:|---:|
+| **Mac GPU: `Qwen3-VL-2B` sam** | **1,11 GB** *(1,55 z `mmproj`)* | 2,1 s | **2,76 GB** *(~2,16 GB idle z `mmproj`)* | **46,1 / 109,7 ms** | **142,6 / 226,0 ms** | **383 / 69 ms** |
+| Mac GPU: `e5` + `Qwen3-VL-2B` | 1,24 GB | 0,4 s + e5 | 3,13 GB | 78,7 / 122,5 ms | 78,7 / 122,5 ms | 760 / 967 ms *(256 / 82 przy `≥ 0,30`)* |
+| Mac CPU4: `Qwen3-VL-2B` sam | 1,11 GB | 1,0 s | 3,18 GB | 171,6 / 393,1 ms | 2443,7 / 4936,2 ms | 529 / 298 ms *(ciepło)* |
+| Mac CPU4: `e5` + `Qwen3-VL-2B` | 1,24 GB | 0,9 s + e5 | 4,13 GB | 792,3 / 1218,9 ms | 792,3 / 1218,9 ms | 1327 / 1593 ms |
+| Linux CPU4: `Qwen3-VL-2B` sam | 1,11 GB | 1,6 s | 3,30 GB | 470,6 / 1128,1 ms | 5395,1 / 12034,0 ms | 814 / 719 ms *(strata na zimno)* |
+| Linux CPU4: `e5` + `Qwen3-VL-2B` | 1,24 GB | 1,5 s + e5 | 3,42 GB | 2060,5 / 3509,9 ms | 2060,5 / 3509,9 ms | 2431 / 2807 ms |
+
+### 10.2. Porównanie: jeden model (`Qwen3-VL-2B` sam) vs dwa osobne (`e5-small + Qwen3.5-2B` + osobny `Qwen3-VL-2B`)
+
+| Kryterium | **Jeden model: `Qwen3-VL-2B` sam** (lista + obraz + offline) | Dwa osobne (`e5` + `Qwen3.5-2B` do listy, `Qwen3-VL-2B` do obrazu/offline) |
+|---|---|---|
+| Trafność przy **0 fałszywych kliknięć** (Mac GPU) | **66/84 (78,6%)**, 0 fc (`≥ 0,85`) | 63/84 (75,0%), 0 fc (`≥ 0,56`) |
+| Trafność z małym marginesem błędu (Mac GPU) | 68/84, 2 fc (`≥ 0,80`) | **72/84**, 3 fc (`≥ 0,15`) |
+| Ryzykowne (z 20, przy 0 fc) | 6/20 (reszta 14 bezpiecznie idzie do Claude) | **13/20** (0 fc) / **17/20** (0 fc przy `≥ 0,15`) |
+| Czas decyzji na Mac GPU — **ciepły** (med / p95) | **46,1 / 109,7 ms** *(3,5× szybciej!)* | 160,1 / 264,3 ms |
+| Czas decyzji na Mac GPU — **zimny** (med / p95) | **142,6 / 226,0 ms** | 160,1 / 264,3 ms |
+| Czas na Linux CPU4 — ciepły / zimny (med.) | 470,6 ms / **5,40 s** *(za wolny bez GPU)* | 2,33 s / **2,33 s** *(za wolny bez GPU)* |
+| Miejsce na dysku (łącznie z obrazem i offline) | **1,55 GB** *(1 model + `mmproj`, bez ONNX)* | **2,97 GB** *(2 modele + `mmproj` + `e5-small` + ONNX Runtime)* |
+| Pamięć RAM przy jednoczesnym użyciu | **~2,2–3,2 GB** *(jeden `llama-server`)* | **~5,6–6,2 GB** *(dwa serwery + ONNX)* |
+| **Oszczędność jednego modelu** | **−1,42 GB dysku (−48%) i −2,8 do −3,4 GB RAM** | — |
+
+**Jasna rekomendacja:** **JEDEN model (`Qwen3-VL-2B-Instruct`, SAM, bez `e5-small`) do listy kontrolek, obrazu i rozmowy offline.**
+- Dzięki temu, że `Qwen3-VL-2B` jest klasycznym Transformerem (w przeciwieństwie do hybrydowego SSM w `Qwen3.5-2B`), pełny KV-cache prefiksu listy kontrolek w `llama.cpp` daje na GPU **46 ms** na polecenie (szybciej niż Skyfall 66 ms!) i **143 ms** na zimnym oknie — bez potrzeby doklejania `e5-small` ani ONNX Runtime.
+- W bezpiecznym trybie **0 fałszywych kliknięć** (`≥ 0,85`) `Qwen3-VL-2B` jest wręcz **celniejszy** na 84 poleceniach zwykłych niż `e5 + Qwen3.5-2B` (66/84 vs 63/84), a jego jedyna słabsza strona (6/20 vs 13/20 na ryzykownych przy 0 FC) nie boli w praktyce, bo elementy ryzykowne i tak zatrzymują się na oknie zgody użytkownika (a pozostałe 14/20 bezpiecznie przejmuje Claude).
+- **Ważna uwaga dla CPU (bez GPU):** na Linux CPU4 zimne okno nadal zajmuje **5,4 s** (p95 **12,0 s**), a średnia w kaskadzie (814 ms) jest gorsza od Claude (761 ms). Na maszynach bez GPU (albo ze zbyt wolnym wynikiem krótkiego testu po pobraniu) nadal **zostaje Claude**.
+
+---
+
+### 10.3. Czy dzisiejsza „Hybryda” działa poza macOS i co widzi użytkownik Windows / Linux?
+
+Sprawdzenie kodu (`apps/desktop/src/routes/dc/glos.tpl.html`, `glos.logic.ts`, `voiceDefaults.ts`, `state/live.tsx`, `src-tauri/src/local_grounder.rs`, `screen/mod.rs`) wykazało istotny rozjazd:
+
+1. **Co widzi użytkownik Windows i Linux dzisiaj w UI:**
+   - W `glos.tpl.html:274–288` i `glos.logic.ts:702–730` karta „Kto klika” pokazuje na **każdym** systemie przełącznik **`Hybryda: Mózg + mały celownik 2B`** oraz przycisk **`Pobierz Qwen3-VL-2B (Desk) (~1.5 GB)`** (tylko sekcja `Fn` jest ukryta za `showMacKeys`).
+   - W `voiceDefaults.ts:101–156` są dodatkowo dwa osobne miejsca: preset „Hybryda” oraz opcja `AX + Lokalny 2B` (z opisem mówiącym o „drzewku dostępności macOS”).
+   - Po kliknięciu „Pobierz” na Windows x64 lub Linux x64 pobieranie faktycznie przechodzi (`local_grounder.rs:175–195`) i UI pokazuje zielony komunikat **`✓ Gotowy: wbudowany serwer Desk (qwen3-vl:2b) — działa lokalnie 100% offline bez Ollamy.`**.
+2. **Czy celownik 2B („Hybryda”) faktycznie działa poza macOS? NIE:**
+   - `screen_capture` (`screen/mod.rs:385–406`) na `#[cfg(not(target_os = "macos"))]` zwraca zawsze `Err("Screen access is not supported on this system yet")`.
+   - `screen_ground_target` (`screen/mod.rs:600–677`) na `#[cfg(not(target_os = "macos"))]` zwraca zawsze `Ok(None)`.
+   - `live.tsx:207–211` wywołuje `api.localGrounderRefine(shot.path, ...)` dopiero po `api.screenCapture()`, więc na Windows i Linuksie celownik 2B **nigdy nie wykona ani jednego kliknięcia**, mimo pobrania 1,55 GB i komunikatu „✓ Gotowy”.
+   - Dodatkowo `runtime_asset_url()` (`local_grounder.rs:181–190`) pobiera na Windows x64 paczkę **`llama-b13576-bin-win-cpu-x64.zip`** i na Linux x64 **`llama-b13576-bin-ubuntu-x64.tar.gz`** — obie są w wariancie **CPU-only** (flaga `--n-gpu-layers 99` z linii 456 jest cicho ignorowana, brak wsparcia Vulkan/CUDA, brak binarek dla Windows ARM64 / Linux ARM64 / macOS Intel).
+3. **A jak działa rozmowa offline (`local_llm_chat`, `local_grounder.rs:581–687`) poza macOS?**
+   - Sama odpowiedź tekstowa na Windows x64 / Linux x64 działa (choć powoli, bo na CPU), ale prompt systemowy mówi na sztywno „na komputerze Mac użytkownika”, `build_live_desk_context` czyta aktywne okno wyłącznie na `#[cfg(target_os = "macos")]` (`ax::active_window()`), a akcja `[AKCJA: open_app ...]` jest `#[cfg(target_os = "macos")]` (`/usr/bin/open -a`).
+
+---
+
+### 10.4. Jak połączyć wszystko w JEDNO ustawienie (bez psucia rozmowy offline)
+
+Zamiast dzisiejszych dwóch miejsc (preset „Hybryda” + przełącznik „Hybryda: Mózg + mały celownik 2B” w `glos.tpl.html:276` i planowanego osobnego przełącznika dla modelu listy), użytkownik powinien widzieć **jedno proste ustawienie** w sekcji klikania / mowy:
+
+- **Nazwa:** **`Szybkie klikanie lokalne (Qwen3-VL-2B)`** (albo krótko **`Lokalny model klikania`**) z trzema czytelnymi stanami w jednym wierszu (przełącznik `Auto / Wyłączone` + krótki podpis stanu pod spodem, bez technicznego żargonu):
+  - *Domyślnie „Automatycznie”:* Desk sam sprawdza komputer i gdy spełnia wymagania, przy pierwszym użyciu klikania pobiera i uruchamia wbudowany `Qwen3-VL-2B` w tle; gdy komputer nie spełnia wymagań albo jest na łączu z limitem danych — zostaje Claude i w opisie widać dlaczego jednym zdaniem (np. *„Na tym komputerze brak obsługiwanej karty graficznej — klikaniem zajmuje się Claude”*).
+  - *Wyłączone ręcznie:* użytkownik może w każdej chwili wyłączyć model lokalny i zawsze używać Claude (albo usunąć pobrane pliki).
+
+#### 1. Auto-rozpoznawanie sprzętu i bramka przed pobraniem
+
+Przed automatycznym pobraniem Desk sprawdza 4 warunki (wszystkie bez pytania użytkownika):
+1. **Obsługiwane GPU + odpowiednia binarka `llama-server`:**
+   - macOS Apple Silicon: Metal (wbudowana paczka `macos-arm64`),
+   - Windows x64 / Linux x64: wykrycie karty NVIDIA (CUDA/Vulkan) lub AMD/Intel z obsługą Vulkan (`vulkaninfo` / loader `libvulkan` / `vulkan-1.dll`, min. ~3 GB VRAM) i pobranie paczki **`vulkan`** `llama.cpp` zamiast dzisiejszej CPU-only! Bez wykrytego GPU nie pobieramy automatycznie dla klikania (na CPU jest wolniej niż Claude).
+2. **Wolna pamięć RAM:** min. **6 GB dostępnego RAM** (lub ≥ 8 GB fizycznego RAM przy > 3,5 GB wolnego), bo `Qwen3-VL-2B + mmproj` zajmuje ~2,2–3,2 GB.
+3. **Wolne miejsce na dysku:** min. **3,5 GB wolnego miejsca** w `<support>/local-llm` (1,55 GB plików modelu + rozpakowanie + bezpieczny zapas).
+4. **Łącze bez limitu danych (nigdy nie pobiera na łączu z limitem!):**
+   - **macOS:** `NWPathMonitor` (`nw_path_is_expensive` || `nw_path_is_constrained` — wykrywa hotspot, tethering i Tryb niskiego transferu danych),
+   - **Windows:** WinRT `NetworkInformation::GetInternetConnectionProfile().GetConnectionCost()` (`Fixed`, `Variable`, `OverDataLimit`, `Roaming`),
+   - **Linux:** D-Bus `org.freedesktop.NetworkManager` właściwość `Metered` (`1` = `Yes`, `3` = `GuessYes`, przez już używany `zbus`).
+   - Jeśli łącze jest oznaczone jako płatne/limitowane (albo brak sieci) — automatyczne pobieranie się wstrzymuje, Desk działa na regułach + Claude i pokazuje prosty komunikat *„Pobieranie modelu lokalnego wstrzymane na łączu z limitem danych”*.
+
+#### 2. Krótki pomiar szybkości po pobraniu (auto-weryfikacja)
+
+Zaraz po pierwszym uruchomieniu `llama-server` Desk wykonuje **krótki, jednorazowy test w tle** (2 zapytania na sztucznej liście ~40 kontrolek z gramatyką GBNF, zapisany wynik w ustawieniach dla danej konfiguracji sprzętu):
+- Jeśli **ciepła decyzja ≤ 350 ms** i **zimna ≤ 700 ms** -> model lokalny włącza się aktywnie dla klikania (z progiem pewności **`≥ 0,85`** dającym 0 fałszywych kliknięć; poniżej progu krok przejmuje Claude).
+- Jeśli komputer okazał się za wolny (np. stary sterownik Vulkan spadł na CPU -> > 700 ms) -> Desk **sam przełącza klikanie z powrotem na Claude** i zapisuje powód w opisie ustawienia, nie męcząc użytkownika wolnym klikaniem.
+
+#### 3. Migracja bez strat i pełna ochrona rozmowy offline (`local_grounder.rs`)
+
+- **Komu model już się pobrał, temu nic nie ginie:** ścieżki `<support>/local-llm/models/Qwen3VL-2B-Instruct-Q4_K_M.gguf` oraz `mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf` i walidacja rozmiaru (`MODEL_BYTES`, `MMPROJ_BYTES`) zostają **identyczne**. Istniejąca instalacja zostanie natychmiast rozpoznana jako „Gotowy” (0 MB do ponownego pobrania). Stary klucz `localStorage` `desk2.hybrid.grounder` mapuje się automatycznie na nowe jedno ustawienie.
+- **Rozmowa offline (`local_llm_chat`) zostaje w 100% nienaruszona:**
+  - `local_grounder.rs` dalej utrzymuje ten sam jeden proces `llama-server` na `127.0.0.1:11435` z `--model` + `--mmproj` i `--cache-reuse 64`.
+  - Wybór kontrolki z listy to nowa, lekka metoda na tym samym `LocalGrounder` (np. `choose_control(&self, window_text, command, allowed_labels)` -> `POST /v1/chat/completions` z `grammar` GBNF, `logprobs: true`, `temperature: 0.0`, `enable_thinking: false`, bez obrazu).
+  - Gdy użytkownik włączy **rozmowę offline (`agent = "local"`)**, działa ona niezależnie od bramki szybkości klikania (nawet na CPU bez GPU, jeśli użytkownik sam wybrał tryb offline i pobrał model). Dla klikania i rozmowy offline kolejka w `LocalGrounder` serializuje dostęp albo używa `-np 2` z oddzielnym slotem KV-cache, aby prompt rozmowy nie wyrzucał z pamięci podręcznej listy kontrolek aktywnego okna.
+  - Drobna poprawka przy okazji wdrożenia: w `local_llm_chat` zastąpić w system prompcie „na komputerze Mac” neutralnym „na komputerze użytkownika”, a w `build_live_desk_context` podpiąć wspólny `screen::platform::backend().front()` zamiast `macos`-only `ax::active_window()`.
+
+---
+
+### Pliki dopisku (pomiary `Qwen3-VL-2B`)
+
+- Zaktualizowane skrypty: `docs/badania/klikanie-model/zmierz_modele.py`, `zmierz_dwuetap.py`, `colab_zmierz.sh`, `analizuj.py` (dodany model `qwen3vl_2b`, wariant 2-etapowy `2etap_qwen3vl` oraz automatyczny próg `0 FC`).
+- Surowe pliki pomiarów zapisane poza repo w `/Volumes/agents/build/klikanie-proba/results/`: `mac_qwen3vl_2b_gpu.json`, `mac_2etap_qwen3vl_gpu.json`, `mac_qwen3vl_2b_cpu4.json`, `mac_2etap_qwen3vl_cpu4.json`, `linux_qwen3vl_2b_cpu4.json`, `linux_2etap_qwen3vl_cpu4.json`.

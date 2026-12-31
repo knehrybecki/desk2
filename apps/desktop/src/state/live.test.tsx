@@ -46,6 +46,7 @@ const api = vi.hoisted(() => {
     screenType: vi.fn(async (_text: string) => {}),
     screenKey: vi.fn(async (_key: string) => {}),
     screenDictateInsert: vi.fn(async (_text: string) => true),
+    showDesk: vi.fn(async () => {}),
   };
 });
 const layout = vi.hoisted(() => ({ computerUse: true, computerAsk: true, computerPause: true }));
@@ -92,7 +93,7 @@ const agents = vi.hoisted(() => [{ id: "claude", installed: false }, { id: "code
 vi.mock("./deskContext", () => ({ useDesk: () => ({ layout, agents }) }));
 
 import { FN_GRACE_MS } from "@/lib/fnQuestion";
-import { takeLoose } from "@/lib/keptChats";
+import { takeVoice } from "@/lib/keptChats";
 import { getDefaultVoiceAgent, setClickApprovalMode, setDictationProvider, setGlobalDictationEnabled } from "@/lib/voiceDefaults";
 import { LiveProvider, useScreenLive, type ScreenLiveValue } from "./live";
 
@@ -121,6 +122,8 @@ const listening = async () => {
 beforeEach(async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.resetAllMocks();
+  Object.defineProperty(navigator, "platform", { value: "MacIntel", configurable: true });
+  api.showDesk.mockResolvedValue(undefined);
   layout.computerUse = true;
   localStorage.clear();
   chats.replies.length = 0;
@@ -167,6 +170,7 @@ describe("a Live session on the Mac", () => {
   });
 
   it("asks about the click a plain command names, and lets the core do it once the person agrees", async () => {
+    act(() => setClickApprovalMode("ask"));
     api.screenQuickPlan.mockResolvedValueOnce({ id: 2, label: "Zapisz", asks: "click", risk: null, x: 300, y: 200, app: "Safari", window: "Sklep" });
     await task("kliknij Zapisz");
     expect(live.state.consent?.action).toMatchObject({ type: "click", x: 150, y: 100, why: "Zapisz" });
@@ -175,6 +179,30 @@ describe("a Live session on the Mac", () => {
     await wait(20);
     expect(api.screenQuickRun).toHaveBeenCalledExactlyOnceWith(2);
     expect(chats.pictures).toEqual([]);
+  });
+
+  it("on Windows with screenshots enabled, Live warms the agent and captures the screen", async () => {
+    Object.defineProperty(navigator, "platform", { value: "Win32", configurable: true });
+    api.screenPermissions.mockResolvedValue({ supported: true, accessibility: true, screenRecording: true, inputMonitoring: true, reason: null, platform: "windows" } as never);
+    await task("co tu widać?");
+    expect(api.screenCapture).toHaveBeenCalledOnce();
+    expect(chats.create).toHaveBeenCalledOnce();
+    expect(chats.pictures).toEqual([[SHOT.path]]);
+  });
+
+  it("on Windows a question brings Desk in front, because no bar shows it over the other program", async () => {
+    act(() => setClickApprovalMode("ask"));
+    Object.defineProperty(navigator, "platform", { value: "Win32", configurable: true });
+    api.screenPermissions.mockResolvedValue({ supported: true, accessibility: true, screenRecording: false, inputMonitoring: true, reason: null, platform: "windows" } as never);
+    api.screenQuickPlan.mockResolvedValueOnce({ id: 3, label: "Zapisz", asks: "click", risk: null, x: 300, y: 200, app: "notepad", window: "Lista" });
+    await task("kliknij Zapisz");
+    expect(live.state.consent?.target).toMatchObject({ app: "notepad", window: "Lista" });
+    expect(api.showDesk).toHaveBeenCalledOnce();
+    expect(api.screenQuickRun).not.toHaveBeenCalled();
+    act(() => live.deny());
+    await wait(20);
+    expect(api.screenQuickRun).not.toHaveBeenCalled();
+    expect(chats.create).not.toHaveBeenCalled();
   });
 
   it("sends the list of the window in place of the picture, and clicks what the agent names by its number", async () => {
@@ -204,12 +232,13 @@ describe("a Live session on the Mac", () => {
     layout.computerUse = false;
     await task("otwórz Safari");
     expect(live.state.phase).toBe("idle");
-    expect(toast).toHaveBeenCalledWith("Sterowanie komputerem jest wyłączone. Włącz je w Opcjach → Przeglądarka i komputer.");
+    expect(toast).toHaveBeenCalledWith("Sterowanie komputerem jest wyłączone. Włącz je w Ustawieniach → Przeglądarka i komputer.");
     expect(api.screenQuickPlan).not.toHaveBeenCalled();
     expect(chats.create).not.toHaveBeenCalled();
   });
 
   it("asks about the very place that gets the click", async () => {
+    act(() => setClickApprovalMode("ask"));
     chats.replies.push({ say: "Klikam", actions: [{ type: "click", x: 100, y: 50, why: "Zapisz" }] });
     api.screenWindowAt.mockResolvedValue({ app: "Finder", window: "Pobrane", id: 9 });
     await task("zapisz to");
@@ -219,6 +248,37 @@ describe("a Live session on the Mac", () => {
     act(() => live.allow(false));
     await wait(20);
     expect(api.screenClick).toHaveBeenCalledWith(200, 100, "left", false, 9);
+  });
+
+  it("default free mode keeps the safety brake, refuses passwords, and stops on Stop or double Esc", async () => {
+    // Ordinary click runs without asking by default.
+    api.screenQuickPlan.mockResolvedValueOnce({ id: 10, label: "Zapisz", asks: "click", risk: null, x: 300, y: 200, app: "Safari", window: "Sklep" });
+    await task("kliknij Zapisz");
+    expect(api.screenQuickRun).toHaveBeenCalledExactlyOnceWith(10);
+
+    // Risky click still asks for consent even in default "free" mode.
+    api.screenQuickRun.mockClear();
+    api.screenQuickPlan.mockResolvedValueOnce({ id: 11, label: "Usuń konto", asks: "click", risk: "delete", x: 300, y: 200, app: "Safari", window: "Sklep" });
+    act(() => live.say("kliknij Usuń konto"));
+    await wait(20);
+    expect(live.state.consent?.risk).toEqual({ kind: "delete", label: "Usuń konto", about: "" });
+    expect(api.screenQuickRun).not.toHaveBeenCalled();
+
+    // Double Esc in the window stops the running session immediately.
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    });
+    await wait(20);
+    expect(live.state).toMatchObject({ phase: "idle", stopReason: "esc" });
+
+    // Password field ban still refuses, and Stop button ends the session.
+    api.screenQuickPlan.mockResolvedValueOnce({ refused: "To pole hasła. Desk nic w nim nie wpisuje." });
+    await task("wpisz tajne");
+    expect(live.state.outcome?.say).toBe("To pole hasła. Desk nic w nim nie wpisuje.");
+    expect(api.screenQuickRun).not.toHaveBeenCalled();
+    act(() => live.stop());
+    expect(live.state).toMatchObject({ phase: "idle", stopReason: "user" });
   });
 
   it("stops at the first refusal when macOS does not let Desk click", async () => {
@@ -343,9 +403,9 @@ describe("a Live session on the Mac", () => {
     expect(toast).toHaveBeenCalledOnce();
   });
 
-  it("asks Rozmowy for the card of a question asked with the held key", async () => {
+  it("shows a question asked with the held key on the list of voice conversations", async () => {
     setGlobalDictationEnabled(false);
-    takeLoose();
+    takeVoice();
     api.voiceSetShortcut.mockResolvedValue({ active: "Fn" });
     await act(async () => live.setFnOn(true));
     await wait();
@@ -356,6 +416,6 @@ describe("a Live session on the Mac", () => {
     // More of the sentence may still come.
     await wait(FN_GRACE_MS + 50);
     expect(chats.create).toHaveBeenCalledOnce();
-    expect(takeLoose()).toBe(chats.create.mock.results[0].value);
+    expect(takeVoice()).toBe(chats.create.mock.results[0].value);
   });
 });

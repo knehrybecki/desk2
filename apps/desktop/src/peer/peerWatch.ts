@@ -65,7 +65,7 @@ export class PeerWatch {
     let rev: string | null = null;
     for (let tries = 0; on();) {
       try {
-        const next = (await this.transport.ask(id, { kind: "notices", after: rev, wait: rev ? WAIT_S : 0 })).data as PeerNotices;
+        const next = (await this.transport.ask(id, { kind: "notices", after: rev, wait: rev ? WAIT_S : 0, talks: true })).data as PeerNotices;
         if (!on()) return;
         tries = 0;
         rev = next.rev;

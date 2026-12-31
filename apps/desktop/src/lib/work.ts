@@ -12,10 +12,15 @@ export interface WorkWaiting extends WorkTask { reason: WorkReason }
 export interface SharedWorkStatus {
   /** "on", "off" or "disk" (chosen external worktree disk is unplugged). */
   state: "on" | "off" | "disk";
-  usedBytes: number;
   limitGb: number;
-  templates: number;
   reusedToday: number;
+}
+/** The space it takes. Asked only by the open Options: Desk may have to look at every file of every build. */
+export interface SharedUsage {
+  /** Null until it is counted. */
+  usedBytes: number | null;
+  templates: number;
+  counting: boolean;
 }
 export interface WorkStatus {
   on: boolean;
@@ -50,6 +55,7 @@ export const workApi = {
   /** `fresh`: also what runs right now. */
   status: (fresh: boolean): Promise<WorkStatus> => invoke("work_status", { fresh }),
   power: (on: boolean): Promise<void> => invoke("work_power", { on }),
+  sharedUsage: (): Promise<SharedUsage> => invoke("work_shared_usage"),
   /** Clears Desk's saved target templates (never touches worktree targets). Returns freed bytes. */
   clearShared: (): Promise<number> => invoke("work_shared_clear"),
 };

@@ -409,7 +409,7 @@ describe("the page of the bar", () => {
 
   it("leads to the switch in Options when control of the computer is off", async () => {
     await show({}, { off: true });
-    await click("Włącz w Opcjach");
+    await click("Włącz w Ustawieniach");
     await click("Zamknij");
     expect(orders()).toEqual([{ type: "settings", tab: "browser" }, { type: "leave" }]);
   });

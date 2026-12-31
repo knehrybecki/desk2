@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { RefreshCw, Smartphone, Terminal } from "lucide-react";
+import { AgentAvatar, Badge, Button, Card, Check, Input, Label, listMotion, Switch } from "@desk2/ui";
+import { ChevronDown, CircleAlert, CircleCheck, RefreshCw, Smartphone, Terminal } from "lucide-react";
 import { api } from "@/lib/api";
 import { useDesk } from "@/state/deskContext";
 import { SCREEN_ROUTE } from "@/lib/nav";
@@ -9,6 +10,7 @@ import { useTr } from "@/dc/useTr";
 import { PhoneApps } from "@/components/PhoneApps";
 import type { RemoteDevice } from "@desk2/protocol";
 import { PeerSection } from "@/peer/PeerParts";
+import { ROUTES } from "@/peer/peerWords";
 import { qrFor } from "./remoteModel";
 import { AskFirst } from "@/components/AskFirst";
 import { AppleAdvanced, AppleMain, useAppleKey } from "./remoteApple";
@@ -39,13 +41,53 @@ function formatCountdown(expiresAt: number, nowSec: number): { text: string; exp
 
 const phonesOf = (all: RemoteDevice[]) => all.filter((d) => d.kind !== "computer");
 
+const Dot = ({ on }: { on: boolean }) => <span className={on ? "dot dot--emerald" : "dot"} aria-hidden="true" />;
+
+/** What a click unfolds: the arrow says that there is something under the words. */
+function More({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <details className="remote-adv">
+      <summary><ChevronDown size={14} className="remote-chev" aria-hidden="true" />{title}</summary>
+      {children}
+    </details>
+  );
+}
+
+/** A drawing of a phone, with what Desk really knows about it. */
+function Phone({ kind, name, note, corner, title, badge, children }: {
+  kind: "ios" | "android"; name: string; note: string; corner: string; title: ReactNode; badge: ReactNode; children: ReactNode;
+}) {
+  return (
+    <div className="remote-phone">
+      <div className={`device device--${kind}`} data-theme="obsidian">
+        <div className="status">
+          <span className="mono">{new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
+          <span className="mono muted">{corner}</span>
+        </div>
+        <div className="appbar">
+          <span className="row">{title}</span>
+          {badge}
+        </div>
+        <div className="remote-mobile">{children}</div>
+        <div className="remote-edge"><i /></div>
+      </div>
+      <span className="row ui-strong">
+        {name} <span className="muted caption">· {note}</span>
+      </span>
+    </div>
+  );
+}
+
 export function NativeRemoteView() {
   const tr = useTr();
   const desk = useDesk();
   const qc = useQueryClient();
+  const [unitsMotion] = useState(() => listMotion(".remote-unit"));
   const navigate = useNavigate();
 
-  const [busy, setBusy] = useState(false);
+  /** Which action runs; empty: none. Its own button shows the circle. */
+  const [doing, setDoing] = useState("");
+  const busy = doing !== "";
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [server, setServer] = useState("");
@@ -60,7 +102,7 @@ export function NativeRemoteView() {
   const [endpoint, setEndpoint] = useState("");
   const [channelToken, setChannelToken] = useState("");
   const [channelConsent, setChannelConsent] = useState(false);
-  const [tailscaleText, setTailscaleText] = useState("Nie sprawdzono");
+  const [tailscaleText, setTailscaleText] = useState<string | null>(null);
   const [hostStatus, setHostStatus] = useState<Record<string, string>>({});
   const [routeChoice, setRouteChoice] = useState<"relay" | "tailscale" | "cloudflare">("relay");
   /** What the page asks about before it goes: `phone:<id>` or `host:<alias>`. */
@@ -112,9 +154,9 @@ export function NativeRemoteView() {
       ),
     );
 
-  const run = async (action: () => Promise<unknown>) => {
+  const run = async (action: () => Promise<unknown>, what = "other") => {
     if (busy) return;
-    setBusy(true);
+    setDoing(what);
     setError("");
     setNotice("");
     try {
@@ -123,7 +165,7 @@ export function NativeRemoteView() {
     } catch (e) {
       setError(String(e));
     } finally {
-      setBusy(false);
+      setDoing("");
     }
   };
 
@@ -149,75 +191,73 @@ export function NativeRemoteView() {
   const iosDevice = deviceList.find((d) => /iphone|ipad|ios/i.test(d.name)) ?? deviceList[0] ?? null;
   const androidDevice = deviceList.find((d) => /android|pixel|samsung|galaxy/i.test(d.name)) ?? deviceList[1] ?? null;
   const activeSessionsCount = desk.sessions.length;
+  const routeWord = (d: RemoteDevice) => (d.route ? tr(ROUTES[d.route.kind]) : tr("offline"));
+
+  const ways: { id: typeof routeChoice; name: string; note: string; state?: string; recommended?: boolean; address?: string | null }[] = [
+    { id: "relay", name: "Desk Relay E2E", note: tr("Działa od razu bez konfiguracji routera. Cały ruch jest szyfrowany end-to-end (iroh)."), recommended: true, address: settings.data?.relayUrl },
+    { id: "tailscale", name: "Tailscale", note: tr("Bezpośrednia sieć prywatna WireGuard między Twoimi urządzeniami."), state: tailscaleText ?? tr("Nie sprawdzono") },
+    { id: "cloudflare", name: tr("Tunel Cloudflare"), note: tr("Własny tunel cloudflared skonfigurowany na tym Macu."), state: tunnel.data ? tunnelText(tunnel.data.state, tr) : tr("Nie sprawdzono") },
+  ];
 
   return (
     <div className="scr stage-bg desk-remote">
       <div className="page">
-        <header className="page-head" style={{ alignItems: "center" }}>
+        <header className="page-head">
           <h1 className="hero-title">{tr("Zdalnie i telefon")}</h1>
-          <div className="row" style={{ gap: 8 }}>
-            <span className={running ? "dot dot--emerald" : "dot"} aria-hidden="true" />
-            <span className="mono">
-              {onlineCount} online
-            </span>
+          <div className="row">
+            <Dot on={onlineCount > 0} />
+            <span className="remote-num">{onlineCount} online</span>
             <span className="subtle">·</span>
             <span className="muted">
-              {tr("Sparowane urządzenia")} <span className="mono">{deviceList.length}</span>
+              {tr("Sparowane urządzenia")} <span className="remote-num">{deviceList.length}</span>
             </span>
           </div>
         </header>
 
         {(error || loadError) && (
-          <div role="alert" className="surface card t-rose" style={{ padding: "12px 16px" }}>
-            {error || String(loadError)}
+          <div role="alert" className="remote-note" data-tone="bad">
+            <CircleAlert size={16} aria-hidden="true" />
+            <span>{error || String(loadError)}</span>
           </div>
         )}
         {notice && (
-          <p role="status" className="surface card t-emerald" style={{ padding: "12px 16px" }}>
-            {notice}
+          <p role="status" className="remote-note" data-tone="ok">
+            <CircleCheck size={16} aria-hidden="true" />
+            <span>{notice}</span>
           </p>
         )}
 
-        <fieldset disabled={busy || desk.locked} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }} className="stack">
+        <fieldset disabled={busy || desk.locked} className="remote-body">
           {/* Mockup hero 2-column grid: QR + Paired Devices on left, iOS/Android Phone Studio on right */}
           <div className="remote-grid">
-            <div className="stack" style={{ gap: 16, minWidth: 0 }}>
-              <section className="remote-pair card surface cyan-glow live-border">
+            <div className="remote-side">
+              <Card className="remote-pair" role="region" aria-labelledby="remote-pair-title">
                 <div className="qr" data-theme="light">
                   {qr && cd && !cd.expired ? (
-                    <svg
-                      viewBox={qr.view}
-                      width="145"
-                      height="145"
-                      shapeRendering="crispEdges"
-                      role="img"
-                      aria-label={tr("Kod QR do parowania telefonu")}
-                    >
+                    <svg viewBox={qr.view} shapeRendering="crispEdges" role="img" aria-label={tr("Kod QR do parowania telefonu")}>
                       <rect width="100%" height="100%" fill="white" />
                       <path d={qr.path} fill="black" />
                     </svg>
                   ) : (
-                    <span className="ui-strong" style={{ fontSize: 12, padding: 12, textAlign: "center" }}>
-                      {cd?.expired ? tr("Kod wygasł") : tr("Kliknij Nowy kod")}
-                    </span>
+                    <span className="ui-strong remote-qr-word">{cd?.expired ? tr("Kod wygasł") : tr("Kliknij Nowy kod")}</span>
                   )}
                 </div>
 
-                <div className="stack" style={{ gap: 10 }}>
-                  <div className="row wrap" style={{ gap: 6 }}>
-                    <h2 className="subheading">{tr("Zeskanuj, aby sparować")}</h2>
+                <div className="stack">
+                  <div className="row wrap">
+                    <h2 className="subheading" id="remote-pair-title">{tr("Zeskanuj, aby sparować")}</h2>
                     <span className="mono muted caption">· E2E X25519</span>
                   </div>
 
-                  <div className="row wrap" style={{ gap: 10 }}>
+                  <div className="row wrap">
                     {cd && !cd.expired && (
-                      <span className="row muted" style={{ gap: 6, fontSize: 12 }}>
-                        {tr("Wygasa za")} <span className="mono t-accent" style={{ fontSize: 14, letterSpacing: "-0.03em" }}>{cd.text}</span>
+                      <span className="row muted">
+                        {tr("Wygasa za")} <span className="remote-left">{cd.text}</span>
                       </span>
                     )}
-                    <button
-                      type="button"
-                      className="btn-ghost btn-sm"
+                    <Button
+                      size="sm"
+                      busy={doing === "code"}
                       onClick={() =>
                         void run(async () => {
                           // The click also ends "Wyłącz"; a code asked for by the page itself does not.
@@ -225,36 +265,30 @@ export function NativeRemoteView() {
                           const next = await api.remotePairing();
                           setPairing(next);
                           setNowSec(Math.floor(Date.now() / 1000));
-                        })
+                        }, "code")
                       }
                     >
-                      <RefreshCw size={12} aria-hidden="true" /> {tr("Nowy kod")}
-                    </button>
+                      {doing !== "code" && <RefreshCw size={12} aria-hidden="true" />} {tr("Nowy kod")}
+                    </Button>
                     {running && (
-                      <button
-                        type="button"
-                        className="btn-ghost btn-sm remote-disconnect"
+                      <Button
+                        size="sm"
+                        busy={doing === "stop"}
                         onClick={() =>
                           void run(async () => {
                             await api.remoteStop();
                             setPairing(null);
-                          })
+                          }, "stop")
                         }
                       >
                         {tr("Wyłącz")}
-                      </button>
+                      </Button>
                     )}
                   </div>
 
-                  <div className="row wrap" style={{ gap: 6 }}>
-                    <span className="badge badge--emerald">
-                      <span className={running ? "dot dot--emerald" : "dot"} aria-hidden="true" />
-                      {tr("Bezpośrednio w LAN")}
-                    </span>
-                    <span className="badge badge--accent">
-                      <span className="dot dot--accent" aria-hidden="true" />
-                      Desk Relay E2E
-                    </span>
+                  <div className="row wrap">
+                    <Badge variant={running ? "success" : "default"}><Dot on={running} />{tr("Bezpośrednio w LAN")}</Badge>
+                    <Badge variant={running ? "success" : "default"}><Dot on={running} />Desk Relay E2E</Badge>
                   </div>
 
                   <p className="muted caption">
@@ -265,202 +299,173 @@ export function NativeRemoteView() {
                   </p>
                   <PhoneApps />
                 </div>
-              </section>
+              </Card>
 
-              <section className="surface remote-devices">
+              <Card className="remote-devices" role="region" aria-labelledby="remote-devices-title">
                 <div className="between">
-                  <h2 className="subheading">{tr("Sparowane urządzenia")}</h2>
-                  {deviceList.length > 0 && <span className="badge mono">{deviceList.length}</span>}
+                  <h2 className="subheading" id="remote-devices-title">{tr("Sparowane urządzenia")}</h2>
+                  {deviceList.length > 0 && <Badge className="remote-num">{deviceList.length}</Badge>}
                 </div>
-                <div className="list">
-                  {deviceList.map((d) => (
-                    <div className="remote-unit" key={d.nodeId}>
-                      <div className="row" style={{ gap: 12 }}>
-                        <span className="remote-icon">
-                          <Smartphone size={18} aria-hidden="true" />
-                        </span>
-                        <div className="grow row wrap" style={{ gap: 8 }}>
-                          <strong className="ui-strong">{d.name}</strong>
-                          <span className="row caption muted" style={{ gap: 4}}>
-                            <span className={d.route ? "dot dot--emerald" : "dot"} aria-hidden="true" />
-                            {d.route ? d.route.kind : tr("offline")} · {d.nodeId.slice(0, 8)}
+                <div className="list" ref={unitsMotion}>
+                  {deviceList.map((d) => {
+                    const rights = rightsOf(d);
+                    const help = phoneNoticeHelp(d, push.data);
+                    return (
+                      <div className="remote-unit" key={d.nodeId} data-row={d.nodeId}>
+                        <div className="row remote-unit-head">
+                          <span className="remote-icon">
+                            <Smartphone size={18} aria-hidden="true" />
                           </span>
+                          <div className="grow">
+                            <strong className="ui-strong remote-name">{d.name}</strong>
+                            <span className="row caption muted">
+                              <Dot on={!!d.route} />
+                              <span>{routeWord(d)} · <span className="mono">{d.nodeId.slice(0, 8)}</span></span>
+                            </span>
+                          </div>
+                          <Button variant="destructive" size="sm" aria-label={`${tr("Odłącz")} · ${d.name}`} onClick={() => setAsking(`phone:${d.nodeId}`)}>
+                            {tr("Odłącz")}
+                          </Button>
                         </div>
-                        <button
-                          type="button"
-                          className="btn-ghost btn-sm remote-disconnect"
-                          onClick={() => setAsking(`phone:${d.nodeId}`)}
-                        >
-                          {tr("Odłącz")}
-                        </button>
-                      </div>
-                      {asking === `phone:${d.nodeId}` && (
-                        <AskFirst
-                          label={`${tr("Odłącz")} · ${d.name}`}
-                          question={tr("Odłączyć urządzenie? Straci dostęp i przyszłe powiadomienia.")}
-                          yes={tr("Tak, odłącz")}
-                          busy={busy}
-                          onNo={() => setAsking("")}
-                          onYes={() => {
-                            setAsking("");
-                            void run(() => api.remoteRevoke(d.nodeId));
-                          }}
-                        />
-                      )}
-
-                      <div className="row remote-perms wrap">
-                        {(push.data?.server || applePhones.includes(d.nodeId) || push.data?.direct?.[d.nodeId] !== undefined) && (
-                          <label className="row" style={{ gap: 8 }}>
-                            <button
-                              type="button"
-                              className="switch"
-                              role="switch"
-                              aria-checked={!!push.data?.devices[d.nodeId]}
-                              aria-label={`${d.name} · ${tr("Powiadomienia")}`}
-                              onClick={() => void run(() => remoteNative.device(d.nodeId, !push.data?.devices[d.nodeId]))}
-                            />
-                            <span>{tr("Powiadomienia")}</span>
-                          </label>
+                        {asking === `phone:${d.nodeId}` && (
+                          <AskFirst
+                            label={`${tr("Odłącz")} · ${d.name}`}
+                            question={tr("Odłączyć urządzenie? Straci dostęp i przyszłe powiadomienia.")}
+                            yes={tr("Tak, odłącz")}
+                            busy={busy}
+                            onNo={() => setAsking("")}
+                            onYes={() => {
+                              setAsking("");
+                              void run(() => api.remoteRevoke(d.nodeId));
+                            }}
+                          />
                         )}
-                        {phoneNoticeHelp(d, push.data) && <span className="muted">{tr(phoneNoticeHelp(d, push.data)!)}</span>}
-                        {RIGHTS.map(([right, label]) => {
-                          const rights = rightsOf(d);
-                          return (
-                            <label key={right} className="row" style={{ gap: 8 }}>
-                              <button
-                                type="button"
-                                className="switch"
-                                role="switch"
-                                aria-checked={!!rights[right]}
-                                aria-label={`${d.name} · ${tr(label)}`}
-                                onClick={() => void run(() => remoteNative.rights(d.nodeId, { ...rights, [right]: !rights[right] }))}
+
+                        <div className="remote-perms">
+                          {(push.data?.server || applePhones.includes(d.nodeId) || push.data?.direct?.[d.nodeId] !== undefined) && (
+                            <label className="row">
+                              <Switch
+                                checked={!!push.data?.devices[d.nodeId]}
+                                label={`${d.name} · ${tr("Powiadomienia")}`}
+                                onChange={(on) => void run(() => remoteNative.device(d.nodeId, on))}
+                              />
+                              <span>{tr("Powiadomienia")}</span>
+                            </label>
+                          )}
+                          {RIGHTS.map(([right, label]) => (
+                            <label key={right} className="row">
+                              <Switch
+                                checked={!!rights[right]}
+                                label={`${d.name} · ${tr(label)}`}
+                                onChange={(on) => void run(() => remoteNative.rights(d.nodeId, { ...rights, [right]: on }))}
                               />
                               <span>{tr(label)}</span>
                             </label>
-                          );
-                        })}
-                        {rightsOf(d).unlock && (
-                          <span className="muted">{tr("Hasło wpisujesz na telefonie za każdym razem. Desk go nie zapisuje i wpisuje je tylko na ekranie blokady Maca.")}</span>
-                        )}
-                        {rightsOf(d).screen && (
-                          <span className="muted">{tr("Kto steruje myszą i klawiaturą, może na tym komputerze wszystko, także zmienić te przełączniki.")}</span>
-                        )}
+                          ))}
+                          {help && <p>{tr(help)}</p>}
+                          {rights.unlock && (
+                            <p>{tr("Hasło wpisujesz na telefonie za każdym razem. Desk go nie zapisuje i wpisuje je tylko na ekranie blokady Maca.")}</p>
+                          )}
+                          {rights.screen && (
+                            <p>{tr("Kto steruje myszą i klawiaturą, może na tym komputerze wszystko, także zmienić te przełączniki.")}</p>
+                          )}
+                        </div>
                       </div>
+                    );
+                  })}
+                  {!deviceList.length && !devices.error && (
+                    <div className="remote-idle muted" role="status">
+                      {devices.isPending ? tr("Wczytuję…") : (
+                        <>
+                          <AgentAvatar id="bot-blob-blue" size={48} state="asleep" />
+                          {tr("Zeskanuj kod telefonem, aby dodać urządzenie.")}
+                        </>
+                      )}
                     </div>
-                  ))}
-                  {!deviceList.length && (
-                    <div className="remote-idle muted">{tr("Zeskanuj kod telefonem, aby dodać urządzenie.")}</div>
                   )}
                 </div>
-              </section>
+              </Card>
             </div>
 
             {/* Right phone studio preview matching the mockup — strictly real live data */}
-            <section className="surface dot-grid remote-studio" aria-label={tr("Podgląd telefonów")}>
+            <section className="surface remote-studio" aria-label={tr("Podgląd telefonów")}>
               <div className="remote-phones">
-                <div className="remote-phone">
-                  <div className="device device--ios" data-theme="obsidian">
-                    <div className="status">
-                      <span className="mono">{new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
-                      <span className="mono muted" style={{ fontSize: 11 }}>P2P</span>
-                    </div>
-                    <div className="appbar">
-                      <span className="row" style={{ gap: 6 }}>
-                        <Terminal size={15} className="t-accent" aria-hidden="true" />
-                        <strong className="section">Desk</strong>
+                <Phone
+                  kind="ios"
+                  name="iPhone"
+                  note="iOS"
+                  corner="P2P"
+                  title={<><Terminal size={15} aria-hidden="true" /><strong className="section">Desk</strong></>}
+                  badge={<Badge variant={iosDevice?.route ? "success" : "default"}>{iosDevice?.route ? routeWord(iosDevice) : tr("gotowy")}</Badge>}
+                >
+                  {iosDevice ? (
+                    <div className="surface remote-box">
+                      <strong className="ui-strong">{iosDevice.name}</strong>
+                      <span className="caption muted">
+                        {iosDevice.route ? `${tr("Połączono")}: ${routeWord(iosDevice)}` : tr("Sparowany · offline")}
                       </span>
-                      <span className={iosDevice?.route ? "badge badge--emerald" : "badge"}>
-                        {iosDevice?.route ? iosDevice.route.kind : tr("gotowy")}
+                      <span className="caption">
+                        {tr("Aktywne sesje")}: <span className="remote-num">{activeSessionsCount}</span>
                       </span>
                     </div>
-                    <div className="remote-mobile">
-                      {iosDevice ? (
-                        <div className="surface remote-box">
-                          <strong className="ui-strong">{iosDevice.name}</strong>
-                          <span className="caption muted">
-                            {iosDevice.route ? `${tr("Połączono")}: ${iosDevice.route.kind}` : tr("Sparowany · offline")}
-                          </span>
-                          <span className="mono caption">
-                            {tr("Aktywne sesje")}: {activeSessionsCount}
-                          </span>
-                        </div>
-                      ) : (
-                        <div className="remote-idle">
-                          <Smartphone size={22} className="muted" aria-hidden="true" />
-                          <strong className="section">{tr("Desk na iOS")}</strong>
-                          <span className="caption muted">
-                            {tr("Zeskanuj kod QR po lewej, aby zatwierdzać zgody i rozmawiać z agentami na iPhonie.")}
-                          </span>
-                        </div>
-                      )}
+                  ) : (
+                    <div className="remote-idle">
+                      <Smartphone size={22} className="muted" aria-hidden="true" />
+                      <strong className="section">{tr("Desk na iOS")}</strong>
+                      <span className="caption muted">
+                        {tr("Zeskanuj kod QR po lewej, aby zatwierdzać zgody i rozmawiać z agentami na iPhonie.")}
+                      </span>
                     </div>
-                    <div className="remote-edge"><i /></div>
-                  </div>
-                  <span className="row ui-strong">
-                    iPhone <span className="muted caption">· iOS</span>
-                  </span>
-                </div>
-
-                <div className="remote-phone">
-                  <div className="device device--android" data-theme="obsidian">
-                    <div className="status">
-                      <span className="mono">{new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
-                      <span className="mono muted" style={{ fontSize: 11 }}>E2E</span>
+                  )}
+                </Phone>
+                <Phone
+                  kind="android"
+                  name="Android"
+                  note="E2E"
+                  corner="E2E"
+                  title={<><Dot on={running} /><strong className="section">Terminal</strong></>}
+                  badge={<Badge>iroh</Badge>}
+                >
+                  {androidDevice ? (
+                    <div className="surface remote-box">
+                      <strong className="ui-strong">{androidDevice.name}</strong>
+                      <span className="caption muted">
+                        {androidDevice.terminalAccess ? tr("Terminal włączony") : tr("Terminal wyłączony")}
+                      </span>
                     </div>
-                    <div className="appbar">
-                      <div className="row" style={{ gap: 6 }}>
-                        <span className={running ? "dot dot--accent" : "dot"} aria-hidden="true" />
-                        <strong className="section">Terminal</strong>
-                      </div>
-                      <span className="badge badge--accent">iroh</span>
+                  ) : (
+                    <div className="remote-idle">
+                      <Terminal size={22} className="muted" aria-hidden="true" />
+                      <strong className="section">{tr("Desk na Androida")}</strong>
+                      <span className="caption muted">
+                        {tr("Bezpieczny dostęp do terminala i powiadomień przez szyfrowane P2P.")}
+                      </span>
                     </div>
-                    <div className="remote-mobile">
-                      {androidDevice ? (
-                        <div className="surface remote-box">
-                          <strong className="ui-strong">{androidDevice.name}</strong>
-                          <span className="caption muted">
-                            {androidDevice.terminalAccess ? tr("Terminal włączony") : tr("Terminal wyłączony")}
-                          </span>
-                        </div>
-                      ) : (
-                        <div className="remote-idle">
-                          <Terminal size={22} className="muted" aria-hidden="true" />
-                          <strong className="section">{tr("Desk na Androida")}</strong>
-                          <span className="caption muted">
-                            {tr("Bezpieczny dostęp do terminala i powiadomień przez szyfrowane P2P.")}
-                          </span>
-                        </div>
-                      )}
-                    </div>
-                    <div className="remote-edge"><i /></div>
-                  </div>
-                  <span className="row ui-strong">
-                    Android <span className="muted caption">· E2E</span>
-                  </span>
-                </div>
+                  )}
+                </Phone>
               </div>
 
-              <div className="remote-state glass between" role="status">
-                <div className="row wrap" style={{ gap: 8 }}>
-                  <span className={running ? "dot dot--emerald" : "dot"} aria-hidden="true" />
+              <div className="remote-state between" role="status">
+                <div className="row wrap">
+                  <Dot on={running} />
                   <span className="ui-strong">{running ? tr("P2P działa") : tr("P2P wyłączone")}</span>
                   <span className="subtle">·</span>
                   <span className="muted caption">
-                    {tr("Sesje")}: <span className="mono">{activeSessionsCount}</span>
+                    {tr("Sesje")}: <span className="remote-num">{activeSessionsCount}</span>
                   </span>
                 </div>
-                <span className="badge mono">{tunnel.data?.state === "running" ? tr("Tunel Cloudflare") : "iroh"}</span>
+                <Badge>{tunnel.data?.state === "running" ? tr("Tunel Cloudflare") : "iroh"}</Badge>
               </div>
             </section>
           </div>
 
           {/* Lower 2-column grid matching mockup: Połączenie spoza domu + Powiadomienia na telefon */}
           <div className="remote-net">
-            <section className="surface card stack" style={{ gap: 12 }}>
+            <Card className="stack" role="region" aria-labelledby="remote-ways-title">
               <div className="between wrap">
-                <h2 className="subheading">{tr("Połączenie spoza domu")}</h2>
-                <span className="row" style={{ gap: 6 }}>
-                  <span className={running ? "dot dot--emerald" : "dot"} aria-hidden="true" />
+                <h2 className="subheading" id="remote-ways-title">{tr("Połączenie spoza domu")}</h2>
+                <span className="row">
+                  <Dot on={running} />
                   <span className="muted caption">{tunnel.data?.state === "running" ? tr("Tunel Cloudflare") : "Desk Relay E2E"}</span>
                 </span>
               </div>
@@ -468,90 +473,54 @@ export function NativeRemoteView() {
                 {tr("W tej samej sieci telefon łączy się bezpośrednio. Poza domem Desk używa szyfrowanego iroh P2P lub wybranego tunelu.")}
               </p>
 
-              <button
-                type="button"
-                className="net-opt"
-                aria-pressed={routeChoice === "relay"}
-                onClick={() => setRouteChoice("relay")}
-              >
-                <span className="radio" />
-                <span className="grow stack" style={{ gap: 2}}>
-                  <span className="row" style={{ gap: 8 }}>
-                    <span className="ui-strong">Desk Relay E2E</span>
-                    <span className="badge">{tr("Zalecane")}</span>
+              {ways.map((way) => (
+                <button key={way.id} type="button" className="net-opt" aria-pressed={routeChoice === way.id} onClick={() => setRouteChoice(way.id)}>
+                  <span className="radio" />
+                  <span className="grow net-text">
+                    <span className="between wrap">
+                      <span className="row">
+                        <span className="ui-strong">{way.name}</span>
+                        {way.recommended && <Badge>{tr("Zalecane")}</Badge>}
+                      </span>
+                      {way.state && <span className="caption muted">{way.state}</span>}
+                    </span>
+                    <span className="muted caption">{way.note}</span>
+                    {way.address && <span className="mono subtle caption">{way.address}</span>}
                   </span>
-                  <span className="muted caption">
-                    {tr("Działa od razu bez konfiguracji routera. Cały ruch jest szyfrowany end-to-end (iroh).")}
-                  </span>
-                  {settings.data?.relayUrl && <span className="mono subtle caption">{settings.data.relayUrl}</span>}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                className="net-opt"
-                aria-pressed={routeChoice === "tailscale"}
-                onClick={() => setRouteChoice("tailscale")}
-              >
-                <span className="radio" />
-                <span className="grow stack" style={{ gap: 2}}>
-                  <span className="row between" style={{ width: "100%" }}>
-                    <span className="ui-strong">Tailscale</span>
-                    <span className="mono caption muted">{tailscaleText}</span>
-                  </span>
-                  <span className="muted caption">{tr("Bezpośrednia sieć prywatna WireGuard między Twoimi urządzeniami.")}</span>
-                </span>
-              </button>
-
-              <button
-                type="button"
-                className="net-opt"
-                aria-pressed={routeChoice === "cloudflare"}
-                onClick={() => setRouteChoice("cloudflare")}
-              >
-                <span className="radio" />
-                <span className="grow stack" style={{ gap: 2}}>
-                  <span className="row between" style={{ width: "100%" }}>
-                    <span className="ui-strong">{tr("Tunel Cloudflare")}</span>
-                    <span className="mono caption muted">{tunnel.data ? tunnelText(tunnel.data.state, tr) : tr("Nie sprawdzono")}</span>
-                  </span>
-                  <span className="muted caption">{tr("Własny tunel cloudflared skonfigurowany na tym Macu.")}</span>
-                </span>
-              </button>
+                </button>
+              ))}
 
               {routeChoice === "tailscale" && (
                 <div className="row wrap">
-                  <button
-                    type="button"
-                    className="btn-ghost btn-sm"
+                  <Button
+                    size="sm"
+                    busy={doing === "tailscale"}
                     onClick={() =>
                       void run(async () => {
                         const s = await remoteNative.tailscale();
                         setTailscaleText([s.state, s.name, ...s.addresses].filter(Boolean).join(" · "));
-                      })
+                      }, "tailscale")
                     }
                   >
                     {tr("Sprawdź lokalny Tailscale")}
-                  </button>
+                  </Button>
                 </div>
               )}
 
               {routeChoice === "cloudflare" && (
                 <div className="row wrap">
-                  <button type="button" className="btn-ghost btn-sm" onClick={() => void run(api.cloudflaredStart)}>
+                  <Button size="sm" busy={doing === "tunnel-on"} onClick={() => void run(api.cloudflaredStart, "tunnel-on")}>
                     {tr("Uruchom zapisany tunel")}
-                  </button>
-                  <button type="button" className="btn-ghost btn-sm" onClick={() => void run(api.cloudflaredStop)}>
+                  </Button>
+                  <Button size="sm" busy={doing === "tunnel-off"} onClick={() => void run(api.cloudflaredStop, "tunnel-off")}>
                     {tr("Zatrzymaj tunel")}
-                  </button>
+                  </Button>
                 </div>
               )}
 
-              <details className="remote-adv">
-                <summary>{tr("Własny przekaźnik iroh / nazwa tunelu Cloudflare")}</summary>
+              <More title={tr("Własny przekaźnik iroh / nazwa tunelu Cloudflare")}>
                 <form
                   className="stack"
-                  style={{ gap: 10, paddingTop: 10 }}
                   onSubmit={(e) => {
                     e.preventDefault();
                     void run(async () => {
@@ -560,105 +529,90 @@ export function NativeRemoteView() {
                         cloudflareTunnel: tunnelName === null ? settings.data?.cloudflareTunnel ?? null : tunnelName.trim() || null,
                       });
                       setNotice(tr("Zapisano ustawienia połączenia."));
-                    });
+                    }, "ways");
                   }}
                 >
-                  <label className="lbl">
+                  <Label>
                     {tr("Własny przekaźnik iroh (puste: publiczny)")}
-                    <input
-                      className="field"
+                    <Input
                       value={relay ?? settings.data?.relayUrl ?? ""}
                       onChange={(e) => setRelay(e.target.value)}
                       placeholder={settings.data?.relayUrl || "https://"}
                     />
-                  </label>
-                  <label className="lbl">
+                  </Label>
+                  <Label>
                     {tr("Nazwa skonfigurowanego tunelu Cloudflare")}
-                    <input
-                      className="field"
+                    <Input
                       value={tunnelName ?? settings.data?.cloudflareTunnel ?? ""}
                       onChange={(e) => setTunnelName(e.target.value)}
                       placeholder={settings.data?.cloudflareTunnel || ""}
                     />
-                  </label>
+                  </Label>
                   <div>
-                    <button type="submit" className="btn-primary btn-sm">
+                    <Button type="submit" variant="primary" size="sm" busy={doing === "ways"}>
                       {tr("Zapisz połączenie")}
-                    </button>
+                    </Button>
                   </div>
                 </form>
-              </details>
-            </section>
+              </More>
+            </Card>
 
-            <section className="surface card stack" style={{ gap: 12 }}>
+            <Card className="stack" role="region" aria-labelledby="remote-push-title">
               <div className="between">
-                <h2 className="subheading">{tr("Powiadomienia na telefon")}</h2>
-                <span className={pushBadge === "Gotowe" || pushBadge === "ntfy" ? "badge badge--emerald" : "badge"}>{tr(pushBadge)}</span>
+                <h2 className="subheading" id="remote-push-title">{tr("Powiadomienia na telefon")}</h2>
+                <Badge variant={pushBadge === "Gotowe" || pushBadge === "ntfy" ? "success" : "default"}>{tr(pushBadge)}</Badge>
               </div>
               <p className="caption muted">
                 {tr("Tylko ogólne komunikaty bez treści rozmów i ścieżek. Zgody zatwierdzasz dopiero w aplikacji.")}
               </p>
 
-              <div className="stack" style={{ gap: 8 }}>
-                <div className="between" style={{ fontSize: 12 }}>
+              <div className="remote-prefs">
+                <div className="between wrap">
                   <span>{tr("O czym telefon powiadamia")}</span>
-                  <button type="button" className="btn-ghost btn-sm" onClick={() => void navigate({ to: SCREEN_ROUTE.opcje, search: { tab: "notices" } as never })}>{tr("Wybierz w Opcjach")}</button>
+                  <Button size="sm" onClick={() => void navigate({ to: SCREEN_ROUTE.opcje, search: { tab: "notices" } as never })}>{tr("Ustawienia powiadomień")} →</Button>
                 </div>
-                {EVENTS.map(([id, label]) => {
-                  const checked = !!push.data?.preferences.events.includes(id);
-                  return (
-                    <label className="between" key={id} style={{ fontSize: 12, cursor: "pointer" }}>
-                      <span>{tr(label)}</span>
-                      <button
-                        type="button"
-                        className="switch"
-                        role="switch"
-                        aria-checked={checked}
-                        onClick={() =>
-                          void savePreference({
-                            events: !checked
-                              ? [...(push.data?.preferences.events || []), id]
-                              : (push.data?.preferences.events || []).filter((v) => v !== id),
-                          })
-                        }
-                      />
-                    </label>
-                  );
-                })}
-                <label className="between" style={{ fontSize: 12, cursor: "pointer", paddingTop: 4 }}>
+                {EVENTS.map(([id, label]) => (
+                  <label className="between" key={id}>
+                    <span>{tr(label)}</span>
+                    <Switch
+                      checked={!!push.data?.preferences.events.includes(id)}
+                      label={tr(label)}
+                      onChange={(on) =>
+                        void savePreference({
+                          events: on
+                            ? [...(push.data?.preferences.events || []), id]
+                            : (push.data?.preferences.events || []).filter((v) => v !== id),
+                        })
+                      }
+                    />
+                  </label>
+                ))}
+                <label className="between">
                   <span>{tr("Cisza nocna")}</span>
-                  <button
-                    type="button"
-                    className="switch"
-                    role="switch"
-                    aria-checked={!!push.data?.preferences.quiet}
-                    onClick={() => void savePreference({ quiet: !push.data?.preferences.quiet })}
-                  />
+                  <Switch checked={!!push.data?.preferences.quiet} label={tr("Cisza nocna")} onChange={(quiet) => void savePreference({ quiet })} />
                 </label>
                 {push.data?.preferences.quiet && (
-                  <div className="row wrap" style={{ gap: 10 }}>
-                    <label className="lbl">
+                  <div className="row wrap remote-hours">
+                    <Label>
                       {tr("Od")}
-                      <input
-                        className="field"
+                      <Input
                         type="time"
                         value={minuteInput(push.data.preferences.quietStart)}
                         onChange={(e) => {
                           if (e.target.value) void savePreference({ quietStart: minuteValue(e.target.value) });
                         }}
                       />
-                    </label>
-                    <label className="lbl">
+                    </Label>
+                    <Label>
                       {tr("Do")}
-                      <input
-                        className="field"
+                      <Input
                         type="time"
                         value={minuteInput(push.data.preferences.quietEnd)}
                         onChange={(e) => {
                           if (e.target.value) void savePreference({ quietEnd: minuteValue(e.target.value) });
                         }}
                       />
-                    </label>
+                    </Label>
                   </div>
                 )}
               </div>
@@ -668,29 +622,27 @@ export function NativeRemoteView() {
               <p className="caption muted">
                 <span className="ui-strong">Android</span> · {tr("Dostaje powiadomienia przez połączenie z Deskiem. Nic nie ustawiasz.")}
               </p>
-              <div className="row wrap" style={{ gap: 8 }}>
-                <button
-                  type="button"
-                  className="btn-ghost btn-sm"
+              <div className="row wrap">
+                <Button
+                  size="sm"
                   disabled={!deviceList.length}
-                  onClick={() => void run(async () => setNotice(deliveryLabel(await remoteNative.testPush(), tr)))}
+                  busy={doing === "test"}
+                  onClick={() => void run(async () => setNotice(deliveryLabel(await remoteNative.testPush(), tr)), "test")}
                 >
                   {tr("Wyślij próbne")}
-                </button>
+                </Button>
               </div>
               {push.data?.lastDelivery && (
-                <p role="status" className="mono-caption muted">
+                <p role="status" className="caption muted">
                   {deliveryLabel(push.data.lastDelivery, tr)}
                 </p>
               )}
 
-              <details className="remote-adv">
-                <summary>{tr(appleKey.data?.server ?"Zaawansowane: własny klucz Apple, ntfy i e-mail" : "Zaawansowane: własny serwer ntfy i e-mail")}</summary>
-                <div className="stack" style={{ gap: 12, paddingTop: 10 }}>
+              <More title={tr(appleKey.data?.server ? "Zaawansowane: własny klucz Apple, ntfy i e-mail" : "Zaawansowane: własny serwer ntfy i e-mail")}>
+                <div className="stack">
                   <AppleAdvanced phones={applePhones.length} run={run} />
                   <form
                     className="stack"
-                    style={{ gap: 8 }}
                     onSubmit={(e) => {
                       e.preventDefault();
                       void run(async () => {
@@ -703,149 +655,135 @@ export function NativeRemoteView() {
                         setToken("");
                         setPushConsent(false);
                         setNotice(tr("Zapisano. Włącz powiadomienia przy wybranym urządzeniu."));
-                      });
+                      }, "ntfy");
                     }}
                   >
-                    <label className="lbl">
+                    <Label>
                       {tr("Serwer ntfy (HTTPS)")}
-                      <input className="field" placeholder="https://notify.example.com" value={server} onChange={(e) => setServer(e.target.value)} />
-                    </label>
-                    {push.data?.server && <span className="mono-caption muted">{push.data.server}</span>}
-                    <label className="lbl">
+                      <Input placeholder="https://notify.example.com" value={server} onChange={(e) => setServer(e.target.value)} />
+                    </Label>
+                    {push.data?.server && <span className="mono-caption muted remote-long">{push.data.server}</span>}
+                    <Label>
                       {tr("Token publikowania (opcjonalny)")}
-                      <input
-                        className="field"
+                      <Input
                         type="password"
                         autoComplete="off"
                         value={token}
                         onChange={(e) => setToken(e.target.value)}
                         placeholder={push.data?.hasToken ? tr("Zapisany. Puste pole zachowuje sekret.") : ""}
                       />
-                    </label>
-                    <label className="check">
-                      <input type="checkbox" checked={pushConsent} onChange={(e) => setPushConsent(e.target.checked)} />
+                    </Label>
+                    <Check checked={pushConsent} onChange={(e) => setPushConsent(e.target.checked)}>
                       {tr("Zezwalam na wysyłanie ogólnych powiadomień do tego serwera.")}
-                    </label>
-                    <div className="row wrap" style={{ gap: 8 }}>
-                      <button type="submit" className="btn-primary btn-sm" disabled={!push.data || !pushConsent}>
+                    </Check>
+                    <div>
+                      <Button type="submit" variant="primary" size="sm" busy={doing === "ntfy"} disabled={!push.data || !pushConsent}>
                         {tr("Zapisz ntfy")}
-                      </button>
+                      </Button>
                     </div>
                   </form>
 
                   <hr className="hr" />
 
-                  <div className="stack" style={{ gap: 8 }}>
-                    {push.data?.channels
-                      .filter((c) => c.kind === MAIL_CHANNEL)
-                      .map((c) => (
-                        <label className="check" key={c.kind}>
-                          <input
-                            type="checkbox"
-                            disabled={!c.configured}
-                            checked={c.enabled}
-                            onChange={(e) => void run(() => remoteNative.channel({ kind: c.kind, enabled: e.target.checked }))}
-                          />
-                          {tr("E-mail (bramka HTTP)")} · <span className="muted">{c.configured ? tr("skonfigurowany") : tr("brak konfiguracji")}</span>
-                        </label>
-                      ))}
-                    <form
-                      className="stack"
-                      style={{ gap: 8 }}
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        void run(async () => {
-                          if (!channelConsent) return;
-                          await remoteNative.channel({ kind: MAIL_CHANNEL, enabled: true, endpoint, token: channelToken });
-                          setEndpoint("");
-                          setChannelToken("");
-                          setChannelConsent(false);
-                        });
-                      }}
-                    >
-                      <label className="lbl">
-                        {tr("Adres HTTPS bramki e-mail")}
-                        <input className="field" type="password" autoComplete="off" value={endpoint} onChange={(e) => setEndpoint(e.target.value)} />
-                      </label>
-                      <label className="lbl">
-                        {tr("Token Bearer (opcjonalny)")}
-                        <input className="field" type="password" autoComplete="off" value={channelToken} onChange={(e) => setChannelToken(e.target.value)} />
-                      </label>
-                      <label className="check">
-                        <input type="checkbox" checked={channelConsent} onChange={(e) => setChannelConsent(e.target.checked)} />
-                        {tr("Zezwalam na ogólne powiadomienia do tego kanału.")}
-                      </label>
-                      <div>
-                        <button type="submit" className="btn-primary btn-sm" disabled={!channelConsent || !endpoint.trim()}>
-                          {tr("Zapisz i włącz kanał")}
-                        </button>
-                      </div>
-                    </form>
-                  </div>
+                  {push.data?.channels
+                    .filter((c) => c.kind === MAIL_CHANNEL)
+                    .map((c) => (
+                      <Check
+                        key={c.kind}
+                        disabled={!c.configured}
+                        checked={c.enabled}
+                        onChange={(e) => void run(() => remoteNative.channel({ kind: c.kind, enabled: e.target.checked }))}
+                      >
+                        <span>{tr("E-mail (bramka HTTP)")} · <span className="muted">{c.configured ? tr("skonfigurowany") : tr("brak konfiguracji")}</span></span>
+                      </Check>
+                    ))}
+                  <form
+                    className="stack"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void run(async () => {
+                        if (!channelConsent) return;
+                        await remoteNative.channel({ kind: MAIL_CHANNEL, enabled: true, endpoint, token: channelToken });
+                        setEndpoint("");
+                        setChannelToken("");
+                        setChannelConsent(false);
+                      }, "mail");
+                    }}
+                  >
+                    <Label>
+                      {tr("Adres HTTPS bramki e-mail")}
+                      <Input type="password" autoComplete="off" value={endpoint} onChange={(e) => setEndpoint(e.target.value)} />
+                    </Label>
+                    <Label>
+                      {tr("Token Bearer (opcjonalny)")}
+                      <Input type="password" autoComplete="off" value={channelToken} onChange={(e) => setChannelToken(e.target.value)} />
+                    </Label>
+                    <Check checked={channelConsent} onChange={(e) => setChannelConsent(e.target.checked)}>
+                      {tr("Zezwalam na ogólne powiadomienia do tego kanału.")}
+                    </Check>
+                    <div>
+                      <Button type="submit" variant="primary" size="sm" busy={doing === "mail"} disabled={!channelConsent || !endpoint.trim()}>
+                        {tr("Zapisz i włącz kanał")}
+                      </Button>
+                    </div>
+                  </form>
                 </div>
-              </details>
-            </section>
+              </More>
+            </Card>
           </div>
 
           {/* Collapsible SSH & Remote Hosts section so it doesn't clutter the phone screen */}
           <details className="surface card remote-fold">
-            <summary className="between">
-              <span className="subheading">
-                {tr("Maszyny SSH i zdalne hosty")}
-                {servers.data?.hosts.length ? <span className="badge mono" style={{ marginLeft: 8 }}>{servers.data.hosts.length}</span> : null}
+            <summary className="between wrap">
+              <span className="row">
+                <ChevronDown size={16} className="remote-chev" aria-hidden="true" />
+                <span className="subheading">{tr("Maszyny SSH i zdalne hosty")}</span>
+                {servers.data?.hosts.length ? <Badge className="remote-num">{servers.data.hosts.length}</Badge> : null}
               </span>
               <span className="caption muted">{tr("Rozwiń, aby dodać lub połączyć przez SSH")}</span>
             </summary>
-            <div className="stack" style={{ gap: 12, paddingTop: 12 }}>
-              {!servers.data?.hosts.length && <p className="body muted">{tr("Nie ma zapisanych hostów.")}</p>}
+            <div className="stack remote-ssh">
+              {servers.data && !servers.data.hosts.length && <p className="muted">{tr("Nie ma zapisanych hostów.")}</p>}
               <div className="list">
                 {servers.data?.hosts.map((h) => (
                   <div className="remote-row row wrap" key={h.alias}>
                     <div className="grow">
-                      <strong>{h.alias}</strong>
+                      <strong className="ui-strong">{h.alias}</strong>
                       <div className="mono-caption muted">
                         {h.user ? `${h.user}@` : ""}
                         {h.hostName || h.alias}:{h.port}
                       </div>
-                      {hostStatus[h.alias] && (
-                        <span role="status" className="badge">
-                          {hostStatus[h.alias]}
-                        </span>
-                      )}
+                      {hostStatus[h.alias] && <Badge role="status">{hostStatus[h.alias]}</Badge>}
                     </div>
-                    <button
-                      type="button"
-                      className="btn-ghost btn-sm"
+                    <Button
+                      size="sm"
+                      busy={doing === `ssh:${h.alias}`}
                       onClick={() =>
                         void run(async () => {
                           const r = await remoteNative.testHost(h.alias);
                           setHostStatus((s) => ({ ...s, [h.alias]: r.code }));
-                        })
+                        }, `ssh:${h.alias}`)
                       }
                     >
                       {tr("Sprawdź SSH")}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-ghost btn-sm"
+                    </Button>
+                    <Button
+                      size="sm"
+                      busy={doing === `open:${h.alias}`}
                       onClick={() =>
                         void run(async () => {
                           const command = await remoteNative.sshCommand(h.alias);
                           const b = await api.bootstrap();
                           await desk.openProjectSession(b.home, "shell", { input: command });
                           void navigate({ to: SCREEN_ROUTE.sesje });
-                        })
+                        }, `open:${h.alias}`)
                       }
                     >
                       {tr("Otwórz sesję SSH")}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-ghost btn-sm remote-disconnect"
-                      onClick={() => setAsking(`host:${h.alias}`)}
-                    >
+                    </Button>
+                    <Button variant="destructive" size="sm" onClick={() => setAsking(`host:${h.alias}`)}>
                       {tr("Usuń z listy")}
-                    </button>
+                    </Button>
                     {asking === `host:${h.alias}` && (
                       <AskFirst
                         label={`${tr("Usuń z listy")} · ${h.alias}`}
@@ -880,29 +818,30 @@ export function NativeRemoteView() {
                     setHost("");
                     setUser("");
                     setIdentity("");
-                  });
+                  }, "host");
                 }}
               >
-                <label className="lbl">
+                <Label>
                   {tr("Host")}
-                  <input className="field" required value={host} onChange={(e) => setHost(e.target.value)} />
-                </label>
-                <label className="lbl">
+                  <Input required value={host} onChange={(e) => setHost(e.target.value)} />
+                </Label>
+                <Label>
                   {tr("Użytkownik")}
-                  <input className="field" value={user} onChange={(e) => setUser(e.target.value)} />
-                </label>
-                <label className="lbl">
+                  <Input value={user} onChange={(e) => setUser(e.target.value)} />
+                </Label>
+                <Label>
                   {tr("Port")}
-                  <input className="field" type="number" min="1" max="65535" value={port} onChange={(e) => setPort(e.target.value)} />
-                </label>
-                <label className="lbl">
+                  <Input type="number" min="1" max="65535" value={port} onChange={(e) => setPort(e.target.value)} />
+                </Label>
+                <Label>
                   {tr("Ścieżka klucza (opcjonalna)")}
-                  <input className="field" value={identity} onChange={(e) => setIdentity(e.target.value)} />
-                </label>
-                <button type="submit" className="btn-primary btn-sm">
+                  <Input value={identity} onChange={(e) => setIdentity(e.target.value)} />
+                </Label>
+                <Button type="submit" variant="primary" busy={doing === "host"}>
                   {tr("Dodaj host")}
-                </button>
+                </Button>
               </form>
+              <hr className="hr" />
               <ServeHosts />
             </div>
           </details>

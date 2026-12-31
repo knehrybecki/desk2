@@ -199,6 +199,7 @@ export function NativeStartView() {
   return (
     <NativeStartContent
       ownerName={ownerName}
+      firstAgent={setup?.state.agent || undefined}
       keys={layout?.keys}
       features={features}
       onEnableAllFeatures={enableAllFeatures}

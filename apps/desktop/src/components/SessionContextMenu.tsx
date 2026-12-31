@@ -588,8 +588,8 @@ export function SessionContextDialogs({
               </div>
             </div>
           )}
-          <div className="row" style={{ justifyContent: "flex-end", gap: 8 }}>
-            <button type="button" className="btn-ghost" onClick={onCancel}>{t("common.cancel")}</button>
+          <div className="dlg-foot">
+            <button type="button" className="btn-quiet" onClick={onCancel}>{t("common.cancel")}</button>
             <button type="button" className="btn-primary" disabled={ofProject && noColor} onClick={() => onSaveEdit(name.trim() || target.name, color, icon === usual ? null : icon)}>{t("ctx.editSave")}</button>
           </div>
         </>
@@ -600,8 +600,8 @@ export function SessionContextDialogs({
             <span className="lbl">{t("ctx.groupName")}</span>
             <input className="field" value={group} onChange={(event) => setGroup(event.target.value)} autoFocus />
           </label>
-          <div className="row" style={{ justifyContent: "flex-end", gap: 8 }}>
-            <button type="button" className="btn-ghost" onClick={onCancel}>{t("common.cancel")}</button>
+          <div className="dlg-foot">
+            <button type="button" className="btn-quiet" onClick={onCancel}>{t("common.cancel")}</button>
             <button type="button" className="btn-primary" onClick={() => onSaveGroup(group)}>{t("ctx.groupCreate")}</button>
           </div>
         </>

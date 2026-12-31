@@ -4,6 +4,7 @@ import desktopPkgRaw from "../../package.json?raw";
 import mobileAppRaw from "../../../mobile/app.json?raw";
 import mobilePkgRaw from "../../../mobile/package.json?raw";
 import protocolPkgRaw from "../../../../packages/protocol/package.json?raw";
+import uiPkgRaw from "../../../../packages/ui/package.json?raw";
 import tauriConfRaw from "../../src-tauri/tauri.conf.json?raw";
 import tauriDevConfRaw from "../../src-tauri/tauri.dev.conf.json?raw";
 import cargoTomlRaw from "../../src-tauri/Cargo.toml?raw";
@@ -42,6 +43,7 @@ describe("version consistency and dev isolation", () => {
       { file: "apps/mobile/app.json", version: JSON.parse(mobileAppRaw).expo.version },
       { file: "apps/mobile/package.json", version: (JSON.parse(mobilePkgRaw) as { version?: string }).version },
       { file: "packages/protocol/package.json", version: (JSON.parse(protocolPkgRaw) as { version?: string }).version },
+      { file: "packages/ui/package.json", version: (JSON.parse(uiPkgRaw) as { version?: string }).version },
       { file: "apps/desktop/src-tauri/tauri.conf.json", version: (JSON.parse(tauriConfRaw) as { version?: string }).version },
       { file: "apps/desktop/src-tauri/Cargo.toml", version: readCargoPackageVersion(cargoTomlRaw) },
     ];

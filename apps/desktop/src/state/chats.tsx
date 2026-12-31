@@ -34,6 +34,8 @@ import { useNight } from "./evening";
 import { seedFixtureThreads } from "@/lib/chatSeed";
 import { apiBotCommand, apiBotsSnapshot } from "@/routes/apiBotsApi";
 import { useFlowRuns } from "@/routes/flow/flowData";
+import { flowSessions } from "@/routes/flow/flowModel";
+import { sessionTileViews, type TileView } from "@/lib/chatUi";
 
 import { ChatsCoreContext, type ChatsCoreValue } from "./chatsCoreContext";
 export type { ChatsCoreValue };
@@ -172,6 +174,28 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => { reports.desk([...sessions, ...hiddenSessions], states); }, [reports, sessions, hiddenSessions, states]);
   const { data: flowRuns } = useFlowRuns();
   useEffect(() => { if (main && flowRuns) reports.flows(flowRuns); }, [reports, main, flowRuns]);
+  // The core reads the terminal under each chat, and only the window knows which of the two a session works in.
+  useEffect(() => {
+    if (!main || !layout) return;
+    const flows = flowSessions(flowRuns ?? []);
+    let told = "";
+    const tell = () => {
+      const talked = kept.tileNames();
+      const views: Record<string, TileView> = {};
+      for (const { slug, agent } of [...sessions, ...hiddenSessions]) {
+        const view = sessionTileViews.peek(slug, agent, layout, flows.has(slug));
+        // A chat that nobody has written in yet decides nothing.
+        if (view === "term" || talked.has(slug) || store.get(tileChatId(slug))?.chat.turns.length) views[slug] = view;
+      }
+      const now = JSON.stringify(views);
+      if (now === told) return;
+      told = now;
+      void api.tileViews(views).catch((e) => { told = ""; console.error("tile views", e); });
+    };
+    tell();
+    const stop = [sessionTileViews.subscribe(tell), store.subscribe(tell), kept.subscribe(tell)];
+    return () => stop.forEach((off) => off());
+  }, [main, layout, sessions, hiddenSessions, flowRuns, store, kept]);
   useEffect(() => {
     let off: (() => void) | undefined;
     let dead = false;

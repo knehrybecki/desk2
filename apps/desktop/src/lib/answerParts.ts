@@ -36,7 +36,7 @@ export type AnswerPart = { key: string } & (
   | { kind: "file"; path: string; change: FileChange | null; status: ToolStatus; output: string; preview: boolean }
   | { kind: "command"; command: string; status: ToolStatus; output: string; ms: number }
   | { kind: "plan"; steps: PlanBlock["steps"] }
-  | { kind: "agent"; card: SubagentCard; children: Block[] }
+  | { kind: "agent"; card: SubagentCard; children: Block[]; from?: number; to?: number }
   | { kind: "compaction"; block: CompactionBlock }
   /** A message between two sessions. `who`: the other one; empty when its name is not known. */
   | { kind: "peer"; sent: boolean; who: string; text: string; status: ToolStatus; output: string }
@@ -47,7 +47,7 @@ export type AnswerPart = { key: string } & (
   | { kind: "answers"; at: number; items: { label: string; answer: string }[] }
 );
 
-/** Cards of files that show their first lines. */
+/** Files of an answer that show their first lines. */
 const PREVIEWS = 3;
 
 const fill = (text: string, vars: Record<string, string | number>) => text.replace(/\{(\w+)\}/g, (all, key: string) => String(vars[key] ?? all));
@@ -58,8 +58,8 @@ const baseName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? 
 const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** The path as it is in the folder of the conversation. */
-export function within(path: string, root: string): string {
-  const folder = root.replace(/[\\/]+$/, "");
+export function within(path: string, root: string | null | undefined): string {
+  const folder = (root ?? "").replace(/[\\/]+$/, "");
   return folder && (path.startsWith(folder + "/") || path.startsWith(folder + "\\")) ? path.slice(folder.length + 1) : path;
 }
 
@@ -81,6 +81,7 @@ function sessionStep(b: ToolBlock, tr: Tr): { verb: string; what: string } | nul
     open_session: () => [/"task"\s*:/.test(b.input) ? tr("Otworzył podsesję") : tr("Otworzył sesję"), said("slug", output) || said("agent", b.input)],
     create_worktree: () => [tr("Utworzył worktree"), said("name", b.input)],
     send_task: () => [tr("Dał zadanie podsesji"), said("slug", b.input)],
+    stop_session_work: () => [tr("Zatrzymał podsesję"), said("slug", b.input)],
     set_session_model: () => [tr("Zmienił model podsesji"), said("slug", b.input)],
     close_session: () => [tr("Zamknął podsesję"), said("slug", b.input)],
     workflow_start: () => [/started\\?":\s*true/.test(output) ? tr("Uruchomił rój") : tr("Zostawił rój do uruchomienia Tobie"), said("id", b.input)],
@@ -175,6 +176,31 @@ export function quietLine(steps: QuietStep[], tr: Tr): string {
     }
   };
   return upper([...new Set(steps.map((s) => s.kind))].flatMap(phrase).join(", "));
+}
+
+export type WorkPart = Extract<AnswerPart, { kind: "thinking" | "quiet" | "file" | "command" | "agent" }>;
+
+/** "Przeczytał 3 pliki, zmienił 2 pliki, uruchomił polecenie": what a whole thread of work was about, once it is done. */
+export function workLine(parts: WorkPart[], tr: Tr, lang: string): string {
+  const all = <K extends WorkPart["kind"]>(kind: K) => parts.filter((p): p is Extract<WorkPart, { kind: K }> => p.kind === kind);
+  const quiet = all("quiet").flatMap((p) => p.steps);
+  const files = [...new Set(all("file").filter((p) => p.status !== "error").map((p) => p.path))];
+  const commands = all("command");
+  const helpers = all("agent").length;
+  const first = commands[0]?.command.trim().split("\n")[0] ?? "";
+  const said = [
+    quiet.length ? quietLine(quiet, tr) : "",
+    files.length === 1 ? fill(tr("zmienił {what}"), { what: baseName(files[0]) })
+      : files.length ? fill(tr("zmienił {n} {w}"), { n: files.length, w: plural(files.length, tr("plik"), tr("pliki"), tr("plików")) }) : "",
+    commands.length === 1 ? fill(tr("uruchomił {what}"), { what: first.length > 80 ? `${first.slice(0, 80)}…` : first })
+      : commands.length ? fill(tr("uruchomił polecenia: {n}"), { n: commands.length }) : "",
+    helpers === 1 ? tr("wezwał pomocnika") : helpers ? fill(tr("wezwał pomocników: {n}"), { n: helpers }) : "",
+  ].filter(Boolean);
+  if (said.length) return upper(said.join(", "));
+  // An edit that failed is all there was.
+  if (all("file").length) return tr("Nie zmienił pliku");
+  const ms = all("thinking").reduce((n, p) => n + p.ms, 0);
+  return ms >= 1000 ? fill(tr("Myślał {t}"), { t: lasted(ms, lang) }) : tr("Myślał");
 }
 
 /** Two changes of one file, one after the other, as one; null when nothing is left of it. */
@@ -284,7 +310,7 @@ export function answerParts(blocks: Block[], { view, root, running, tr, noText, 
         show({ key, kind: "peer", sent: false, who: b.from, text: b.text, status: "ok", output: "" });
         return;
       case "subagent":
-        show({ key, kind: "agent", card: cards.find((card) => card.id === b.id)!, children: b.children });
+        show({ key, kind: "agent", card: cards.find((card) => card.id === b.id)!, children: b.children, from: b.from, to: b.to });
         return;
       case "permission": {
         const said = b.answers;
@@ -349,6 +375,37 @@ export function previewRows(change: FileChange, max = 8): { rows: DiffRow[]; mor
   const from = Math.max(0, rows.findIndex((row) => row.sign !== " ") - 1);
   const left = rows.slice(from + max);
   return { rows: rows.slice(from, from + max), more: !!change.cut || change.hunks.length > 1 || left.some((row) => row.sign !== " ") };
+}
+
+/** Such a request gives a file from its first line to the last: what is in it now would be gone. */
+export const writesWholeFile = (tool: string) => tool === "Write";
+
+/**
+ * Every line that a request would change in a file, for the card that asks; null when the request holds anything else, so
+ * that nothing is ever left out of what the person sees. Null also when no line would show it, as when a file is emptied.
+ */
+export function askedChange(tool: string, summary: string): { path: string; rows: DiffRow[] } | null {
+  let input: Record<string, unknown>;
+  try {
+    input = JSON.parse(summary) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  const { file_path: path, old_string: was, new_string: now, content, ...rest } = input ?? {};
+  if (typeof path !== "string" || !path) return null;
+  const only = Object.entries(rest).every(([key, value]) => key === "replace_all" && value === false);
+  const lines = (text: string, sign: DiffRow["sign"]) => (text === "" ? [] : text.split("\n").map((line): DiffRow => ({ old: null, now: null, sign, text: line })));
+  if (!only) return null;
+  if (tool === "Write" && typeof content === "string" && was === undefined && now === undefined) return content === "" ? null : { path, rows: lines(content, "+") };
+  if (tool !== "Edit" || typeof was !== "string" || typeof now !== "string" || content !== undefined) return null;
+  if (was === now) return null;
+  const [a, b] = [lines(was, "-"), lines(now, "+")];
+  let head = 0;
+  while (head < a.length && head < b.length && a[head].text === b[head].text) head++;
+  let tail = 0;
+  while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail].text === b[b.length - 1 - tail].text) tail++;
+  const same = (rows: DiffRow[]) => rows.map((row): DiffRow => ({ ...row, sign: " " }));
+  return { path, rows: [...same(a.slice(0, head)), ...a.slice(head, a.length - tail), ...b.slice(head, b.length - tail), ...same(a.slice(a.length - tail))] };
 }
 
 /** "3,1 s", "45 s", "2 min 5 s"; nothing for a moment. */

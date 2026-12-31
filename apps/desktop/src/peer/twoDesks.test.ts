@@ -4,12 +4,14 @@ import { QueryClient } from "@tanstack/react-query";
 import { PEER_AWAY } from "@desk2/protocol";
 import type { AgentInfo, Layout, PeerAsk, PeerBoard, PeerFault, Project, SessionInfo } from "@desk2/protocol";
 
-vi.mock("@/lib/api", () => ({ api: {}, isTauriRuntime: () => false }));
+const history = vi.hoisted(() => ({ sessions: [] as object[], botSessions: [] as string[] }));
+vi.mock("@/lib/api", () => ({ api: { chatDir: async () => "C:\\talks", sessionHistoryListing: async () => history }, isTauriRuntime: () => false }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => null) }));
 
 import { ChatStore } from "@/lib/chatStore";
 import { sessionTileViews } from "@/lib/chatUi";
 import { KeptChats } from "@/lib/keptChats";
+import { EMPTY_VIEW, noteInbox } from "@/lib/notices";
 import { MessageQueue } from "@/lib/messageQueue";
 import { TeamChannel } from "@/lib/teamChannel";
 import { PhoneBridge, type PhoneAskAction, type PhoneDesk } from "@/phone/bridge";
@@ -54,7 +56,7 @@ function pc(disk = memory()) {
 function wire(desk: { bridge: PhoneBridge }, node: string) {
   const cable = { state: "in" as "in" | "out" | "loses-answers", cut: [] as (() => void)[] };
   const offline: PeerFault = { code: "offline", message: "" };
-  const kinds = { board: "peerBoard", chats: "peerChats", older: "peerOlder", say: "peerSay", answer: "peerAnswer", configure: "peerConfigure", catalog: "peerCatalog", interrupt: "interrupt", queue: "queue" } as Record<string, string>;
+  const kinds = { board: "peerBoard", chats: "peerChats", older: "peerOlder", say: "peerSay", answer: "peerAnswer", configure: "peerConfigure", catalog: "peerCatalog", interrupt: "interrupt", queue: "queue", talks: "peerTalks", newTalk: "peerNewTalk", talk: "peerTalk" } as Record<string, string>;
   const ask = async (_: string, what: PeerAsk) => {
     if (cable.state === "out") throw offline;
     const own = { files: [], ...("answers" in what || what.kind === "answer" ? { answers: {}, always: false } : {}), ...what, from: node, kind: kinds[what.kind] } as unknown as PhoneAskAction;
@@ -63,7 +65,7 @@ function wire(desk: { bridge: PhoneBridge }, node: string) {
     if ((answer as { stale?: boolean } | null)?.stale) throw { code: "stale", message: "" } satisfies PeerFault;
     return { data: answer ?? { terminal: true }, route: { kind: "lan" as const, latencyMs: 5 } };
   };
-  const about = { name: "PC", os: "windows" as const, locked: false, version: "2.0.21", peer: { protocol: 1, oldest: 1, can: [] }, rights: {} as never, route: null };
+  const about = { name: "PC", os: "windows" as const, locked: false, version: "2.0.21", peer: { protocol: 1, oldest: 1, can: ["talks"] }, rights: {} as never, route: null };
   const transport: PeerTransport = { look: async () => { if (cable.state === "out") throw offline; return about; }, ask, sendFile: async (_i, path) => `there/${path}`, hold: async () => true };
   return {
     transport, cable,
@@ -244,6 +246,73 @@ describe("two Desks", () => {
     expect(first.rights?.approvals).toBe(false);
     expect(await read(false, first.rev)).toEqual({ rev: first.rev, same: true });
     expect((await read(true, first.rev)).rights?.approvals).toBe(true);
+  });
+
+  it("shows Rozmowy of the other one, and begins, stops and removes one there", async () => {
+    const two = await together();
+    const say = (id: string, event: Record<string, unknown>) => { two.store.handleEvent({ chatId: id, ...event } as never); two.store.flush(); };
+    const old = two.store.create({ id: "chat-old", cwd: "C:\\talks", projectPath: null, projectName: "" });
+    await two.store.send(old, "Policz faktury");
+    say(old, { type: "text_delta", text: "Razem 14" });
+    say(old, { type: "turn_end", sessionId: "s-old", interrupted: false });
+    two.store.create({ id: "chat-secret-t", cwd: "C:\\tmp", projectPath: null, projectName: "", temporary: true, title: "Sekret" });
+    two.store.create({ id: "bot:b1", cwd: "C:\\bot", projectPath: null, projectName: "", title: "Bot" });
+    two.link.list(true);
+    const rows = () => two.link.getSnapshot().talks?.rows ?? [];
+    await vi.waitFor(() => expect(rows()).toMatchObject([{ slug: "talk:chat-old", title: "Policz faktury", preview: "Razem 14", status: "" }]));
+
+    const slug = await two.link.newTalk();
+    two.link.watch([slug]);
+    await vi.waitFor(() => expect(two.link.threads.get(slug)).toBeTruthy());
+    two.backend.send.mockClear();
+    await two.link.send(slug, "Napisz ofertę", []);
+    expect(two.backend.send).toHaveBeenCalledTimes(1);
+    const id = slug.slice("talk:".length);
+    say(id, { type: "permission_request", id: "r1", tool: "Bash", summary: "{\"command\":\"mail\"}" });
+    await vi.waitFor(() => expect(rows()[0]).toMatchObject({ slug, title: "Napisz ofertę", status: "waiting" }));
+    // The list goes on with only what changed, and keeps the rest.
+    expect(rows()[1]!.slug).toBe("talk:chat-old");
+    expect(await two.link.answer(slug, "r1", true, false)).toBe(true);
+    await two.link.ask({ kind: "interrupt", slug });
+    expect(two.backend.interrupt).toHaveBeenCalledWith(id);
+
+    // Not empty any more: closing its card there must not end it.
+    await two.link.talk(slug, { act: "discard" });
+    expect(two.store.get(id)).toBeTruthy();
+    await two.link.talk("talk:chat-old", { act: "remove" });
+    await vi.waitFor(() => expect(rows().map((r) => r.slug)).toEqual([slug]));
+    await two.link.talk("talk:chat-old", { act: "restore" });
+    await vi.waitFor(() => expect(rows().map((r) => r.slug)).toContain("talk:chat-old"));
+  }, 15_000);
+
+  it("gives nobody a temporary conversation, one of a bot or a session by the name of a conversation", async () => {
+    const two = await together();
+    two.store.create({ id: "chat-secret-t", cwd: "C:\\tmp", projectPath: null, projectName: "", temporary: true });
+    two.store.create({ id: "bot:b1", cwd: "C:\\bot", projectPath: null, projectName: "" });
+    for (const slug of ["talk:chat-secret-t", "talk:bot:b1", `talk:seschat:${SLUG}`, "talk:nothing"]) {
+      expect(await two.bridge.answer({ kind: "peerChats", from: "sly", want: [{ slug }] })).toEqual({ chats: [{ slug, terminal: true }] });
+      await expect(two.link.talk(slug, { act: "remove" })).rejects.toThrow();
+      await expect(two.bridge.answer({ kind: "peerSay", key: `sly:${slug}`, slug, text: "x", files: [] })).rejects.toThrow();
+    }
+    expect(two.backend.send).not.toHaveBeenCalled();
+    expect(two.store.get("chat-secret-t")).toBeTruthy();
+  });
+
+  it("sends the whole list again when an answer with a part of it was lost", async () => {
+    const { store, bridge } = pc();
+    const read = (after?: string) => bridge.answer({ kind: "peerTalks", from: "mac", after, wait: 0 }) as Promise<{ rev: string; part?: true; rows: { slug: string }[]; order?: string[] }>;
+    const make = (id: string, title: string) => store.create({ id, title, cwd: "C:\\talks", projectPath: null, projectName: "" });
+    make("chat-1", "Raz");
+    const first = await read();
+    noteInbox({ ...EMPTY_VIEW, dots: ["talk:chat-1"] });
+    try {
+      make("chat-2", "Dwa");
+      const lost = await read(first.rev);
+      expect([lost.part, lost.rows.length, lost.order?.length]).toEqual([true, 2, 2]);
+      const again = await read(first.rev);
+      expect([again.part, again.rows.length]).toEqual([undefined, 2]);
+      expect(again.rows).toContainEqual(expect.objectContaining({ slug: "talk:chat-1", unread: true }));
+    } finally { noteInbox(EMPTY_VIEW); }
   });
 
   it("holds one request for all open conversations, and a newer one ends the one before", async () => {

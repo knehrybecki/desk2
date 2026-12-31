@@ -1,0 +1,48 @@
+/* Shared surfaces, focus and type. Colour roles live in tokens.css. */
+.display { font-family: var(--font-sans); font-size: 24px; line-height: 1; font-weight: 600; letter-spacing: -0.025em; }
+.title { font-family: var(--font-sans); font-size: 24px; line-height: 32px; font-weight: 600; letter-spacing: -0.025em; }
+.heading { font-family: var(--font-sans); font-size: 18px; line-height: 28px; font-weight: 600; letter-spacing: -0.025em; }
+.subheading { font-family: var(--font-sans); font-size: 16px; line-height: 24px; font-weight: 600; letter-spacing: -0.025em; }
+.section { font-family: var(--font-sans); font-size: 14px; line-height: 20px; font-weight: 600; }
+.body { font-family: var(--font-sans); font-size: 13px; line-height: 1.625; font-weight: 400; }
+.ui { font-family: var(--font-sans); font-size: 12px; line-height: 16px; font-weight: 400; }
+.ui-strong { font-family: var(--font-sans); font-size: 12px; line-height: 16px; font-weight: 600; }
+.caption { font-family: var(--font-sans); font-size: 11px; line-height: 1.5; font-weight: 400; }
+.micro { font-family: var(--font-sans); font-size: 11px; line-height: 1.5; font-weight: 400; }
+.overline { font-family: var(--font-sans); font-size: 11px; line-height: 1.5; font-weight: 600; letter-spacing: 0.05em; }
+.code { font-family: var(--font-mono); font-size: 12px; line-height: 24px; font-weight: 400; }
+.terminal { font-family: var(--font-mono); font-size: 11px; line-height: 24px; font-weight: 400; }
+.mono-caption { font-family: var(--font-mono); font-size: 11px; line-height: 1.5; font-weight: 400; }
+.mono-micro { font-family: var(--font-mono); font-size: 11px; line-height: 1.5; font-weight: 400; }
+
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; font-family: var(--font-sans); background: var(--canvas); color: var(--fg); -webkit-font-smoothing: antialiased; font-size: 12px; line-height: 1.5; }
+.mono { font-family: var(--font-mono); }
+:where(button) { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+:where(button, input, [tabindex]):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+:where(input, textarea)::placeholder { color: var(--fg-subtle); opacity: 1; }
+
+/* ---- Surfaces ---- */
+.surface { background: var(--elevated); border: 1px solid var(--hairline); box-shadow: var(--specular); }
+.surface-2 { background: var(--elevated-2); border: 1px solid var(--hairline); }
+.card { border-radius: var(--radius-2xl); padding: var(--space-6); }
+/* ---- Dots ---- */
+.dot { width: 6px; height: 6px; border-radius: var(--radius-full); display: inline-block; flex: none; background: var(--fg-subtle); }
+.dot--lg { width: 8px; height: 8px; }
+.dot--emerald { background: var(--emerald); } .dot--amber { background: var(--amber); } .dot--accent { background: var(--accent); } .dot--rose { background: var(--rose); }
+
+.bubble { max-width: 32rem; padding: var(--space-2\.5) var(--space-4); border-radius: var(--radius-2xl); background: var(--elevated-2); border: 1px solid var(--hairline); font-size: 13px; line-height: 1.625; }
+/* Colour helpers last, so they win over component defaults (.overline, .chip, .badge). */
+.muted { color: var(--fg-muted); }
+.subtle { color: var(--fg-subtle); }
+.t-accent { color: var(--accent); } .t-emerald { color: var(--emerald); } .t-amber { color: var(--amber); } .t-rose { color: var(--rose); }
+.t-claude { color: var(--agent-claude); } .t-codex { color: var(--agent-codex); } .t-grok { color: var(--agent-grok); }
+.row { display: flex; align-items: center; gap: var(--space-2); }
+.between { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.grow { flex: 1; min-width: 0; }
+.wrap { flex-wrap: wrap; }
+.stack { display: flex; flex-direction: column; gap: var(--space-3); }
+.hr { height: 1px; background: var(--hairline); border: 0; margin: 0; }
+.check { display: flex; align-items: center; gap: var(--space-2); color: var(--fg); }
+.check input { width: 16px; height: 16px; accent-color: var(--accent); }
+.toast-stack { position: absolute; right: 16px; bottom: 40px; display: flex; flex-direction: column; gap: 8px; z-index: 60; }

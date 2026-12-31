@@ -12,6 +12,7 @@ import type {
   TranscriptionTaskStatus,
 } from "@desk2/protocol";
 import { api } from "@/lib/api";
+import { useTr } from "@/dc/useTr";
 import { plural } from "@/lib/answerParts";
 import { showLoose } from "@/lib/keptChats";
 import { SCREEN_ROUTE } from "@/lib/nav";
@@ -43,13 +44,14 @@ const DEFAULT_SETTINGS: TranscriptionSettings = {
 /**
  * Full live transcription workspace inside Głos:
  * - Privacy reminder modal on every start (participants must be informed)
- * - Source selector (mic vs mic + macOS ScreenCaptureKit system audio)
+ * - Source selector (mic vs mic + system audio)
  * - Chunked local TinyASR STT with live timestamps, pause/resume & speaker renaming
  * - Local-first summary with explicit consent gate for cloud agents
  * - "Co z tym robimy?" action screen (session / workflow / plan task / note / skip / phone / delete)
  * - Searchable archive with re-summarize & transcript Q&A
  */
 export function TranscriptionPanel() {
+  const tr = useTr();
   const qc = useQueryClient();
   const navigate = useNavigate();
   const toast = useToast();
@@ -118,11 +120,12 @@ export function TranscriptionPanel() {
 
   useEffect(() => {
     let alive = true;
+    let updated = false;
     let off: (() => void) | undefined;
     void api
       .transcriptionStatus()
       .then((s) => {
-        if (!alive) return;
+        if (!alive || updated) return;
         setLive(s);
         if (s.lastRecordId && !autoSelectedRef.current) {
           autoSelectedRef.current = s.lastRecordId;
@@ -133,6 +136,7 @@ export function TranscriptionPanel() {
     void api
       .onTranscriptionUpdate((s) => {
         if (!alive) return;
+        updated = true;
         setLive(s);
         if (s.phase === "idle" && s.lastRecordId && s.lastRecordId !== autoSelectedRef.current) {
           autoSelectedRef.current = s.lastRecordId;
@@ -149,12 +153,28 @@ export function TranscriptionPanel() {
       alive = false;
       off?.();
     };
-  }, [loadRecord, refetchList]);
+  }, [loadRecord, refetchList, tr]);
 
   const isRecording = live?.phase === "recording";
   const isPaused = live?.phase === "paused";
   const isSummarizing = live?.phase === "summarizing";
   const isActive = Boolean(live && live.phase !== "idle");
+  const missingSystemAudio = live?.systemAudio.supported === false;
+  const sourceUnavailable = source === "micAndSystem" && missingSystemAudio;
+  const sourceLabel = (value: TranscriptionAudioSource) =>
+    value === "micAndSystem" ? tr("Mikrofon + dźwięk systemu") : tr("Mikrofon");
+
+  const checkOutput = async () => {
+    setBusy(true);
+    try {
+      const { systemAudio } = await api.transcriptionStatus();
+      setLive((current) => current?.phase === "idle" ? { ...current, systemAudio } : current);
+    } catch (e) {
+      toast(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const persistSettings = async (patch: Partial<TranscriptionSettings>) => {
     const next: TranscriptionSettings = { ...settings, ...patch };
@@ -185,7 +205,7 @@ export function TranscriptionPanel() {
         toast("Transkrypcja uruchomiona (lokalnie, offline).");
       }
     } catch (e) {
-      toast(`Nie udało się uruchomić: ${String(e)}`);
+      toast(`${tr("Nie udało się uruchomić transkrypcji.")} ${String(e)}`);
     } finally {
       setBusy(false);
     }
@@ -458,10 +478,10 @@ export function TranscriptionPanel() {
               <button
                 type="button"
                 className="btn-primary"
-                disabled={busy}
+                disabled={busy || sourceUnavailable}
                 onClick={handleStartClick}
               >
-                Rozpocznij transkrypcję
+                {tr("Rozpocznij transkrypcję")}
               </button>
             ) : (
               <>
@@ -499,7 +519,7 @@ export function TranscriptionPanel() {
                   : "Nagrywam lokalnie (offline)"}
             </span>
             <span className="muted caption">
-              {live.source === "micAndSystem" ? "Mikrofon + dźwięk systemu" : "Mikrofon"} · {live.chunkCount} fragm.
+              {sourceLabel(live.source)} · {live.chunkCount} {tr("fragm.")}
               {live.droppedChunks > 0 ? ` · pominięto: ${live.droppedChunks}` : ""}
             </span>
           </div>
@@ -523,10 +543,10 @@ export function TranscriptionPanel() {
             />
           </label>
           <label className="lbl">
-            Źródło dźwięku
+            {tr("Źródło dźwięku")}
             <select
               className="field"
-              value={source}
+              value={isActive && live ? live.source : source}
               disabled={isActive}
               onChange={(e) => {
                 const next = e.target.value as TranscriptionAudioSource;
@@ -534,8 +554,10 @@ export function TranscriptionPanel() {
                 void persistSettings({ defaultSource: next });
               }}
             >
-              <option value="mic">Mikrofon (rozmowa w pokoju)</option>
-              <option value="micAndSystem" disabled={live?.systemAudio.supported === false}>Mikrofon + dźwięk systemu (spotkanie online)</option>
+              <option value="mic">{tr("Mikrofon (rozmowa w pokoju)")}</option>
+              <option value="micAndSystem" disabled={missingSystemAudio}>
+                {tr("Mikrofon + dźwięk systemu (spotkanie online)")}
+              </option>
             </select>
           </label>
           <label className="lbl">
@@ -601,13 +623,19 @@ export function TranscriptionPanel() {
                 void persistSettings({ saveAudio: next });
               }}
             />
-            Zapisuj mikrofon do WAV (bez dźwięku systemowego, domyślnie tylko tekst)
+            {tr("Zapisuj mikrofon do WAV (bez dźwięku systemowego, domyślnie tylko tekst)")}
           </label>
         </div>
 
         {live?.systemAudio && (
-          <p className="muted caption">
-            <b>System audio ({live.systemAudio.backend}):</b> {live.systemAudio.note}
+          <p className="muted caption" role="status">
+            <b>{tr("Dźwięk systemu")} · {live.systemAudio.backend}</b>{" "}
+            {tr(live.systemAudio.note)}
+            {missingSystemAudio && !isActive && (
+              <button type="button" className="btn-quiet" disabled={busy} onClick={() => void checkOutput()}>
+                {tr("Sprawdź ponownie")}
+              </button>
+            )}
           </p>
         )}
 
@@ -714,7 +742,7 @@ export function TranscriptionPanel() {
                 </div>
                 <div className="row wrap caption subtle" style={{ gap: 8 }}>
                   <span>{formatDateShort(item.createdMs)}</span>
-                  <span>{item.source === "micAndSystem" ? "mik+system" : "mik"}</span>
+                  <span>{item.source === "micAndSystem" ? tr("mik+system") : tr("mik")}</span>
                   <span>{item.speakerCount} {plural(item.speakerCount, "mówca", "mówców", "mówców")}</span>
                   {item.taskCount > 0 && <span className="t-accent">{item.taskCount} {plural(item.taskCount, "zadanie", "zadania", "zadań")}</span>}
                 </div>
@@ -738,7 +766,7 @@ export function TranscriptionPanel() {
                   <div className="row wrap caption muted" style={{ gap: 8, marginTop: 2 }}>
                     <span>{formatDateShort(selected.createdMs)}</span>
                     <span className="mono">{formatTimestamp(selected.durationMs)}</span>
-                    <span>{selected.source === "micAndSystem" ? "Mikrofon + dźwięk systemu" : "Mikrofon"}</span>
+                    <span>{sourceLabel(selected.source)}</span>
                     <span>{selected.audioPath ? "Markdown + WAV" : "tylko Markdown"}</span>
                   </div>
                 </div>
@@ -1062,7 +1090,7 @@ export function TranscriptionPanel() {
               <button
                 type="button"
                 className="btn-primary"
-                disabled={!privacyChecked || busy}
+                disabled={!privacyChecked || busy || sourceUnavailable}
                 onClick={() => void handleAcceptPrivacy()}
               >
                 Rozumiem i rozpocznij

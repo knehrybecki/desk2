@@ -9,8 +9,8 @@
 @import "@fontsource/jetbrains-mono/600.css";
 /* Mockup stylesheet (tokens, 12 window themes, components): the source of truth. */
 @import "./styles/desk-proto.css";
-@import "./styles/motion.css";
-@import "./styles/kit-coss.css";
+@import "@desk2/ui/styles/motion.css";
+@import "@desk2/ui/styles/kit-coss.css";
 @import "./styles/shell.css";
 @import "./styles/start.css";
 @import "./styles/options.css";
@@ -30,10 +30,12 @@
 @import "./styles/servers.css";
 @import "./styles/rozmowa.css";
 @import "./styles/glos.css";
-@import "./styles/avatars.css";
+@import "@desk2/ui/styles/avatars.css";
+@import "@desk2/ui/styles/kit-work.css";
+@import "@desk2/ui/styles/composer.css";
 
 /*
- * Tailwind v4 theme = the mockup tokens. Values live in desk-proto.css (:root and
+ * Tailwind v4 theme = the mockup tokens. Values live in @desk2/ui/styles/tokens.css (:root and
  * [data-theme="..."]), so every utility follows the active window theme.
  */
 @theme inline {
@@ -99,16 +101,6 @@ body,
   width: 100%;
   margin: 0;
   overflow: hidden;
-}
-
-/* Pause every infinite CSS animation (dots, shimmers, spinners, avatars) while the Desk window is hidden, and
-   those of a face or a state circle while it is scrolled away (lib/restOutOfView.ts). */
-html[data-page-hidden="true"] *,
-html[data-page-hidden="true"] *::before,
-html[data-page-hidden="true"] *::after,
-[data-out-of-view],
-[data-out-of-view] * {
-  animation-play-state: paused !important;
 }
 
 /* Clean xterm fit without native phantom scrollbars */

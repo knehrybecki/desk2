@@ -1,3 +1,4 @@
+import { BranchThread, ThreadRow } from "@desk2/ui";
 import { createElement, Fragment, isValidElement, type CSSProperties, type ReactNode } from "react";
 import { AgentAvatar, type AgentAvatarProps, type AgentAvatarSize } from "@/components/AgentAvatar";
 import { VoiceAvatar } from "@/components/VoiceAvatar";
@@ -244,6 +245,8 @@ function renderElement(n: Extract<DcNode, { t: "el" }>, key: number, vals: Vals,
   if (tag === "input" && "checked" in n.attrs && props.checked == null) props.checked = false;
   const kids = renderNodes(n.kids, vals, scope, tr, tag, svg);
   if (tag === "input" || tag === "br" || tag === "img" || tag === "hr" || tag === "col") return createElement(tag, props);
+  if (tag === "desk-thread") return createElement(BranchThread, props, ...kids);
+  if (tag === "desk-row") return createElement(ThreadRow, props, ...kids);
   return createElement(tag, props, ...kids);
 }
 

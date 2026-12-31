@@ -504,6 +504,7 @@ def run_e5_onnx(model_dir: Path, device: str, data: dict):
 MODEL_FILES = {
     "qwen35_2b": "Qwen3.5-2B-Q4_K_M.gguf",
     "qwen3_17b": "Qwen3-1.7B-Q4_K_M.gguf",
+    "qwen3vl_2b": "Qwen3VL-2B-Instruct-Q4_K_M.gguf",
     "bielik_15b": "Bielik-1.5B-v3.0-Instruct.Q8_0.gguf",
     "bge_reranker": "bge-reranker-v2-m3-Q4_K_M.gguf",
     "e5_small": "e5-small",
@@ -524,7 +525,7 @@ def main():
     models_dir = Path(args.models_dir)
     bin_dir = Path(args.bin_dir)
 
-    if args.model in ("qwen35_2b", "qwen3_17b", "bielik_15b"):
+    if args.model in ("qwen35_2b", "qwen3_17b", "qwen3vl_2b", "bielik_15b"):
         res = run_llm(args.model, models_dir / MODEL_FILES[args.model], args.device, bin_dir, data)
     elif args.model == "bge_reranker":
         res = run_reranker(args.model, models_dir / MODEL_FILES[args.model], args.device, bin_dir, data)

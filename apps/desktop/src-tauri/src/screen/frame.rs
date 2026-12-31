@@ -3,7 +3,7 @@
 //! displays to the left of it or above it have negative ones.
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Rect {
+pub(crate) struct Rect {
     pub x: f64,
     pub y: f64,
     pub w: f64,

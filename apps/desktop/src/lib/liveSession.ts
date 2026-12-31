@@ -4,7 +4,7 @@
 // Everything outside (screen commands, the chat with the agent, timers) is injected, so the loop is testable.
 import type { ScreenActivity, ScreenCapture } from "@desk2/protocol";
 import { isBusy, isCalled, isSilent, locate, lost, nameOf, print, surprise, worked } from "./livePlan";
-import { parseQuick, webAddress, type QuickIntent } from "./quickCommands";
+import { LONGEST, parseQuick, webAddress, type QuickIntent } from "./quickCommands";
 import { spokenKind } from "./liveWords";
 import type { QuickPlan, QuickReport } from "./quickBar";
 import {
@@ -82,6 +82,8 @@ export interface LiveDeps {
   /** True when a supported browser's active document matches this address. */
   pageMatches?(url: string): Promise<boolean>;
   capture(): Promise<ScreenCapture>;
+  /** True on a system where Desk takes no pictures at all: a short command is then asked about in words only. */
+  blind?(): Promise<boolean>;
   /**
    * Runs click, move, type, key or open on the Mac (labels never get here). Takes screenshot pixels, not points.
    * `agreed`: the window that the person has just allowed it for; null when nobody was asked or can tell. For "open":
@@ -290,6 +292,16 @@ function spoiled(asked: LiveRisk, now: LiveRisk | null, waited: number): string 
   return now?.seen !== asked.seen || now.kind !== asked.kind || now.label !== asked.label || now.about !== asked.about ? CHANGED : null;
 }
 
+/** Stands for the picture of a question asked in words only. */
+const noPicture = (plan: QuickPlan): ScreenCapture => ({
+  path: `words:${plan.id}`, width: 1, height: 1, screenX: plan.x, screenY: plan.y, screenWidth: 1, screenHeight: 1, pngBase64: "",
+});
+
+/** What Desk says where no agent can take over a command that Desk cannot do itself. */
+const NOT_ALONE = "Nie widzę tego w oknie na wierzchu albo nie umiem tego zrobić. Nic nie wykonano. Działa na przykład „kliknij Zapisz” i „wpisz dzień dobry”.";
+
+const TOO_LONG = "To za długie na krótkie polecenie. Nic nie wykonano. Dłuższy tekst podyktuj prosto do programu.";
+
 const NOBODY_CAN_TELL = (): LiveRisk => ({ kind: "unnamed", label: "", about: "" });
 const riskIn = (a: LiveAssessment | null): LiveRisk | null => (a && "kind" in a ? a : null);
 const proofIn = (a: LiveAssessment | null): string | null => (a && "local" in a ? a.local : null);
@@ -424,6 +436,8 @@ export class LiveSession {
   /** Tasks said while another one ran, in the order they were said. */
   private queue: { id: number; text: string }[] = [];
   private heardCount = 0;
+  /** Why Desk did not do the last command itself, when the core told. */
+  private unable = "";
   /** The person said "stop": the task that runs is over, whatever the loop was doing. */
   private dropTask = false;
   private wake: (() => void) | null = null;
@@ -857,12 +871,16 @@ export class LiveSession {
   private async command(
     id: number, epoch: number, text: string, task: LiveTask,
   ): Promise<"done" | "agent" | "interrupted"> {
+    this.unable = "";
     const rules = this.deps.rules;
     const command = rules && parseQuick(text);
     if (!rules || command?.kind !== "do") return "agent";
     // Reading the window takes a moment too: the person sees it at once, not silence.
     this.set({ status: "looking", doing: null, source: "Desk" });
-    const found = await rules.plan(command.intent).catch(() => null);
+    const found = await rules.plan(command.intent).catch((e) => {
+      this.unable = message(e);
+      return null;
+    });
     if (!this.alive(id)) return "done";
     if (!this.current(id, epoch)) return "interrupted";
     if (!found) return "agent";
@@ -883,11 +901,12 @@ export class LiveSession {
       let shot: ScreenCapture | null = null;
       // A picture only to show where the step goes: for the question, or for the preview.
       if (needed || (this.opts.preview && plan.asks)) {
-        shot = await this.deps.capture();
+        const words = this.deps.blind ? await this.deps.blind() : false;
+        shot = words ? noPicture(plan) : await this.deps.capture();
         if (!this.alive(id)) return "done";
         if (!this.current(id, epoch)) return "interrupted";
-        if (action.type === "click") action = { ...action, ...toPicturePoint(plan, shot) };
-        this.set({ shot });
+        if (action.type === "click") action = { ...action, ...(words ? { x: plan.x, y: plan.y } : toPicturePoint(plan, shot)) };
+        if (!words) this.set({ shot });
       }
       if (this.opts.preview) {
         if (shot && plan.asks) this.set({ labels: [{ ...percent(toPicturePoint(plan, shot), shot), text: plan.label }] });
@@ -919,9 +938,10 @@ export class LiveSession {
       this.ownHand = true;
       try {
         report = await rules.run(plan.id);
-      } catch {
+      } catch (e) {
         // An error means that nothing was done.
         if (!this.alive(id)) return "done";
+        this.unable = message(e);
         this.set({ doing: null });
         return this.current(id, epoch) ? "agent" : "interrupted";
       } finally {
@@ -935,6 +955,7 @@ export class LiveSession {
         continue;
       }
       if (report.state === "gone") {
+        this.unable = report.text;
         this.set({ doing: null });
         return this.current(id, epoch) ? "agent" : "interrupted";
       }
@@ -951,18 +972,20 @@ export class LiveSession {
   private consent(
     action: LiveAction, shot: ScreenCapture, target: LiveTarget | null, risk: LiveRisk | null,
   ): Promise<"allow" | "always" | "deny" | "cancel"> {
+    const words = shot.path.startsWith("words:");
     this.set({
       consent: {
         action,
-        text: consentText(action),
+        // Without a picture the place says nothing; the core has found it by this very name.
+        text: words && action.type === "click" ? `kliknąć „${oneLine(action.why, MAX_NAME_CHARS)}”` : consentText(action),
         frame: shot.path,
-        display: `${shot.screenWidth}x${shot.screenHeight}`,
+        display: words ? "" : `${shot.screenWidth}x${shot.screenHeight}`,
         target: target && { ...target, app: oneLine(target.app, MAX_NAME_CHARS), window: oneLine(target.window, MAX_NAME_CHARS) },
         risk: risk && { kind: risk.kind, label: oneLine(risk.label, MAX_NAME_CHARS), about: oneLine(risk.about, 120) },
         at: this.deps.now(),
       },
       // The person sees where the click will land (the cursor marker) next to the card, not only the agent's words.
-      cursor: action.type === "click" ? percent(action, shot) : null,
+      cursor: action.type === "click" && !words ? percent(action, shot) : null,
     });
     return new Promise((resolve) => {
       this.consentWake = (v) => {
@@ -1041,7 +1064,15 @@ export class LiveSession {
           continue;
         }
 
-        if (fresh && unsent) {
+        // Without pictures no agent takes over, so words cut short by the person's hands are a command again after the pause.
+        const alone = (await this.deps.blind?.().catch(() => false)) === true;
+        if (!this.alive(id)) return;
+        if (!this.current(id, epoch)) {
+          if (!(await goOn())) return;
+          continue;
+        }
+        if (alone) continuing = false;
+        if ((fresh || alone) && unsent) {
           this.set({ labels: [] });
           const ran = await this.command(id, epoch, unsent, task);
           if (!this.alive(id)) return;
@@ -1053,6 +1084,14 @@ export class LiveSession {
             if (!(await goOn())) return;
             continue;
           }
+        }
+        // An agent would only fail without a picture, and that would end the session.
+        if (alone) {
+          const say = this.unable || (unsent && unsent.length > LONGEST ? TOO_LONG : NOT_ALONE);
+          unsent = null;
+          this.line("Desk", say, "ln-a");
+          this.set({ doing: null, ...(!this.pending && !this.queue.length && { outcome: this.outcome(task, false, say, "trouble") }) });
+          continue;
         }
 
         this.set({ status: "looking", labels: [], consent: null, doing: null, source: null });

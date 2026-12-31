@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Search } from "lucide-react";
 import type { AgentInfo, Project, SessionInfo, SessionState } from "@desk2/protocol";
 import { fmtHint, fmtKey } from "@/lib/platform";
 import { agentName, projectColor, projectStatus, type ProjectStatus } from "@/lib/projectView";
@@ -9,6 +10,8 @@ export interface PaletteAction {
   label: string;
   key: string;
   run: () => void;
+  /** More words that find it. With them it is on the list only once something is typed. */
+  words?: string;
 }
 
 interface PaletteProps {
@@ -72,7 +75,7 @@ export function Palette(props: PaletteProps) {
     [projects, removed, q],
   );
   const isRemoved = (p: Project) => Boolean(removed?.includes(p));
-  const shownActions = useMemo(() => actions.filter((a) => !q || a.label.toLowerCase().includes(q)), [actions, q]);
+  const shownActions = useMemo(() => actions.filter((a) => (q ? `${a.label} ${a.words ?? ""}`.toLowerCase().includes(q) : a.words === undefined)), [actions, q]);
 
   const count = shownProjects.length + shownActions.length;
   // The list may get shorter while it is open.
@@ -131,8 +134,9 @@ export function Palette(props: PaletteProps) {
 
   return (
     <div className="scrim" onClick={props.onClose}>
-      <div className="glass-window palette" style={{ width: 620 }} onClick={(e) => e.stopPropagation()}>
+      <div className="palette" onClick={(e) => e.stopPropagation()}>
         <div style={{ padding: 12, borderBottom: "1px solid var(--hairline)", display: "flex", gap: 10, alignItems: "center" }}>
+          <Search size={16} strokeWidth={1.75} className="muted" style={{ flex: "none" }} aria-hidden="true" />
           <input
             ref={inputRef}
             autoCorrect="off"
@@ -173,12 +177,10 @@ export function Palette(props: PaletteProps) {
                   style={{ flex: 1, display: "flex", alignItems: "center", gap: 10, textAlign: "left", minWidth: 0 }}
                 >
                   <span className="proj-dot" style={{ background: projectColor(p, colors, props.projectColors) }} />
-                  <span style={{ fontWeight: 500 }}>{p.name}</span>
-                  <span className="mono subtle" style={{ fontSize: 11, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                    {p.path}
-                  </span>
+                  <span className="pal-name">{p.name}</span>
+                  <span className="pal-path mono subtle">{p.path}</span>
                 </button>
-                <span className="mono" style={{ fontSize: 11, color: STATE_COLOR[status] }}>{isRemoved(p) ? t("pal.removed") : stText[status]}</span>
+                <span className="mono" style={{ flex: "none", whiteSpace: "nowrap", fontSize: 11, color: STATE_COLOR[status] }}>{isRemoved(p) ? t("pal.removed") : stText[status]}</span>
                 {!isRemoved(p) && <button
                   type="button"
                   className="icon-btn"

@@ -2,7 +2,7 @@
 //! streamed to the webview as raw bytes over a Tauri channel. Closing a tile
 //! kills only the attach client; the tmux session keeps running.
 
-use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
+use portable_pty::{Child, MasterPty, PtySize, native_pty_system};
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -87,7 +87,7 @@ impl PtyManager {
             .map_err(|e| e.to_string())?;
 
         let base = tmux.command();
-        let mut cmd = CommandBuilder::new(base.get_program());
+        let mut cmd = crate::background::pty_command(base.get_program());
         for a in base.get_args() {
             cmd.arg(a);
         }

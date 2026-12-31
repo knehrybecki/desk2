@@ -202,7 +202,8 @@ describe("what works in the background", () => {
     rows.two = { text: "W tle: ?", label: "Desk nie wie, co działa w tle", tip: "", alert: false, open: false, toggle, row: null };
     await agentEvent();
     const helpers = [...host.querySelectorAll<HTMLElement>(".pp-queue")];
-    expect(helpers.map((e) => e.textContent!.replace(/\s+/g, " ").trim())).toEqual(["↳W tle: 2 Podgląd sklepu i inne4 h"]);
+    expect(helpers.map((e) => e.textContent!.replace(/\s+/g, " ").trim())).toEqual(["W tle: 2 Podgląd sklepu i inne4 h"]);
+    expect(helpers[0].querySelector(".se-knot")).toBeTruthy();
     await click(helpers[0]);
     const chips = [...host.querySelectorAll<HTMLElement>(".bt-chip")];
     expect(chips.map((e) => e.textContent)).toContain("W tle: 2");
@@ -224,12 +225,22 @@ it("names a removed folder and offers to close just that worktree", async () => 
 describe("folding", () => {
   it("one click folds a branch and a project, and the events of working agents do not open them again", async () => {
     expect(shown()).toEqual(["lead", "kid", "grandkid", "other", "two"]);
+    // Nothing follows kid's subtree on this branch: rail 0 ends on kid, while kid starts rail 1 for grandkid.
+    expect([item("kid").dataset.rails, item("kid").dataset.kids, item("grandkid").dataset.rails]).toEqual(["", "true", ""]);
     await click($(".se-work"));
     expect($(".se-work").getAttribute("aria-expanded")).toBe("false");
+    expect($(".se-work .se-sum")?.textContent).toBe("3");
     for (let i = 0; i < 5; i++) await agentEvent();
     expect(shown()).toEqual(["other", "two"]);
+    expect($(".se-work .se-sum")?.querySelectorAll(".se-state")).toHaveLength(1);
     await click($(".se-work"));
     expect(shown()).toHaveLength(5);
+    expect($(".se-work .se-sum")).toBeNull();
+
+    // When another top-level session sits below kid's subtree on the same branch, rail 0 runs beside kid and grandkid.
+    desk.sessions = [...desk.sessions, { slug: "after", path: "/p/one", agent: "claude", instance: 0, view: "chat" }];
+    await render();
+    expect([item("kid").dataset.rails, item("grandkid").dataset.rails]).toEqual(["0", "0"]);
 
     await click($(".se-project"));
     await agentEvent();
@@ -525,7 +536,7 @@ it("whoever waits stands over the tree, also from a folded project; a click open
   chats.threads = [{ slug: "two", waiting: true, meta: { id: "seschat:two", tile: "two" }, chat: { pending } }];
   desk.states = [{ slug: "lead", state: "waiting", event: "", ts: Date.now() / 1000 - 300, message: "Który cennik?", sessionId: null }];
   await render();
-  expect(waiting().map((row) => row.textContent)).toEqual([expect.stringMatching(/one5 minKtóry cennik\?$/), expect.stringMatching(/twoUruchomić to polecenie\? pnpm migrate$/)]);
+  expect(waiting().map((row) => row.textContent)).toEqual([expect.stringMatching(/5 minone · Który cennik\?$/), expect.stringMatching(/two · Uruchomić to polecenie\? pnpm migrate$/)]);
   expect(shown()).toContain("lead");
   await click(waiting()[1]);
   expect(desk.setActiveSlug).toHaveBeenLastCalledWith("two");

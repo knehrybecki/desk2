@@ -19,7 +19,7 @@ export const OPTION_KEYS = [
   ["dropdown", "Dropdown", "⌘`"],
   // Until the person changes it, Control+Space opens the bar too (freefall.rs).
   ["freefall", "Pasek Desk", "⌥⇧Spacja"],
-  ["options", "Opcje", "⌘O"],
+  ["options", "Ustawienia", "⌘O"],
   ["full", "Pełny ekran", "⌘E"],
   ["fold", "Zwiń", "⌘J"],
   ["close", "Uśpij sesję", "⌘Q"],
@@ -56,11 +56,11 @@ const DEFAULT_BY_ID = new Map<string, string>(OPTION_KEYS.map(([id, , combo]) =>
 // - dropdown matches dropdown.rs (Ctrl+`)
 // - kill uses Ctrl+Shift+Backspace (distinct from close = Ctrl+Shift+Q)
 // - restore uses Ctrl+Shift+Alt+T (distinct from terminal = Ctrl+Shift+T and OS Ctrl+Alt+T)
-// - freefall: the bar over the system is there on macOS only
+// - freefall: Alt+Shift+Spacja (matches freefall/shortcut.rs without taking Ctrl+Space from IDEs)
 // - polish: the key Claude Code itself has for this
 const WIN_LINUX_DEFAULTS: Partial<Record<KeyBindingId, string>> = {
   dropdown: "Ctrl+`",
-  freefall: "",
+  freefall: "Alt+Shift+Spacja",
   kill: "Ctrl+Shift+⌫",
   restore: "Ctrl+Shift+Alt+T",
   peekWaiting: "Ctrl+Shift+Alt+U",

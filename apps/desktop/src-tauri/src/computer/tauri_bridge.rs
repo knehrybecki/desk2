@@ -3,6 +3,8 @@ use crate::screen::guard;
 use tauri::{AppHandle, Emitter, Manager, Webview, WebviewUrl, WebviewWindowBuilder};
 
 fn with_guard_error(mut status: Status) -> Status {
+    // Only platforms with a `computer_control` backend surface status, pause, and consent cards here.
+    status.enabled &= cfg!(any(target_os = "macos", target_os = "windows"));
     if status.enabled {
         status.guard_error = guard::require_computer_guard().err();
     }
@@ -31,14 +33,14 @@ pub(crate) fn clear_local_gesture(app: &AppHandle) {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub(crate) enum GesturePhase {
     Press,
     Release,
     Activate,
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub(crate) fn record_local_gesture(app: &AppHandle, kind: GestureKind, phase: GesturePhase) {
     let c = app.state::<Controller>();
     // Lifting a pause gives no right by itself: every action checks its own
@@ -95,6 +97,13 @@ impl Backend for Desktop {
         native::observe(t, s, c)
     }
     fn act(&self, p: &Plan, c: &dyn Fn() -> Result<(), String>) -> Result<Value, String> {
+        #[cfg(target_os = "windows")]
+        {
+            // Close the highlight overlay after the preview pause and before Win32 hit-testing
+            // so `WindowFromPoint` and pointer input always reach the target window underneath.
+            let _ = self.guide(None);
+            std::thread::sleep(Duration::from_millis(30));
+        }
         native::act(p, c)
     }
     fn changed(&self, s: Status) {
@@ -135,6 +144,12 @@ impl Backend for Desktop {
                         .visible(false)
                         .build()
                         .map_err(|e| e.to_string())?;
+                        #[cfg(target_os = "windows")]
+                        {
+                            let (px, py, pw, ph) = win_logic::physical_guide_rect(&e);
+                            let _ = window.set_position(tauri::PhysicalPosition::new(px, py));
+                            let _ = window.set_size(tauri::PhysicalSize::new(pw, ph));
+                        }
                         window
                             .set_ignore_cursor_events(true)
                             .map_err(|e| e.to_string())?;
@@ -179,7 +194,8 @@ pub fn computer_status(app: AppHandle) -> Status {
     let l = crate::layout::load(&app.state::<crate::App>().layout_path);
     with_guard_error(apply_options(&app, &l))
 }
-#[tauri::command]
+#[cfg_attr(not(target_os = "linux"), tauri::command)]
+#[cfg_attr(target_os = "linux", tauri::command(async))]
 pub fn computer_permissions() -> Permissions {
     native::permissions()
 }
@@ -200,7 +216,10 @@ pub fn computer_answer(
 }
 pub fn pause(app: &AppHandle) {
     guard::stop_live();
-    if let Some(c) = app.try_state::<Controller>() {
+    // Pause holds agents on platforms with native local-gesture resume (macOS & Windows).
+    if cfg!(any(target_os = "macos", target_os = "windows"))
+        && let Some(c) = app.try_state::<Controller>()
+    {
         c.pause();
         publish(app, c.status());
     }
@@ -300,7 +319,20 @@ pub fn computer_permission_settings(app: AppHandle, pane: PermissionPane) -> Res
             Err("Nie można otworzyć ustawień prywatności.".into())
         }
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    {
+        let _ = pane;
+        Err(if crate::screen::linux::on_wayland() {
+            crate::screen::linux_logic::wayland_read_only_reason()
+        } else {
+            tr!(
+                "Otwórz ustawienia ułatwień dostępu (AT-SPI) w swoim środowisku graficznym.",
+                "Open accessibility (AT-SPI) settings in your desktop environment."
+            )
+            .into()
+        })
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         let _ = pane;
         Err("Te ustawienia są dostępne tylko na macOS.".into())

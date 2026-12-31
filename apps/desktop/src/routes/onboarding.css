@@ -1,17 +1,21 @@
-.onboard { display: flex; flex-direction: column; gap: 24px; overflow: auto; padding: 32px; }
+/* „Pierwsze kroki”. How buttons, fields and badges look is in kit-coss.css; here only their size and place. */
+.onboard { display: flex; flex-direction: column; gap: 24px; overflow: auto; padding: 24px 32px; }
+.onboard > * { flex: none; }
+.onboard :is(h1, h2, p) { margin: 0; }
 .onboard-head { display: flex; justify-content: space-between; gap: 24px; align-items: flex-start; max-width: 1024px; width: 100%; }
-.onboard-head > div { min-width: 0; }
-.onboard-head > .btn-ghost { flex-shrink: 0; white-space: nowrap; }
-.onboard-head p { max-width: 720px; margin-top: 12px; }
-.onboard-layout { display: grid; grid-template-columns: minmax(190px, 250px) minmax(0, 750px); gap: 24px; align-items: start; }
-.onboard-steps { display: flex; flex-direction: column; gap: 6px; }
-.onboard-steps .nav-btn { display: flex; align-items: center; justify-content: flex-start; gap: 10px; text-align: left; }
-.onboard-steps [aria-current="step"] { background: var(--elevated-2); color: var(--accent); }
+.onboard-head > div { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.onboard-head > button { flex-shrink: 0; white-space: nowrap; }
+.onboard-head p { max-width: 720px; }
+.onboard-layout { display: grid; grid-template-columns: 250px minmax(0, 750px); gap: 24px; align-items: start; }
+.onboard-steps { display: flex; flex-direction: column; gap: 4px; }
+.onboard-steps .nav-btn { display: flex; align-items: center; justify-content: flex-start; gap: 8px; text-align: left; }
+.onboard-steps .nav-btn[aria-current="step"] { background: var(--elevated-2); border-color: var(--hairline); color: var(--fg); font-weight: 500; }
+.onboard-steps > p { padding: 8px 12px; font-variant-numeric: tabular-nums; }
 .onboard-steps .nav-btn > .onboard-number {
   width: 24px;
   height: 24px;
   border: 1px solid var(--hairline-strong);
-  border-radius: 50%;
+  border-radius: 9999px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -21,6 +25,7 @@
   line-height: 1;
   font-variant-numeric: tabular-nums;
 }
+.onboard-steps .onboard-number > svg { width: 14px; height: 14px; }
 .onboard-steps .nav-btn > .onboard-number[data-done="true"] {
   color: var(--emerald);
   border-color: color-mix(in oklab, var(--emerald) 45%, transparent);
@@ -31,80 +36,54 @@
   border-color: color-mix(in oklab, var(--accent) 55%, transparent);
   background: color-mix(in oklab, var(--accent) 12%, transparent);
 }
-.onboard-card { border: 1px solid var(--hairline); border-radius: 16px; padding: 28px; min-width: 0; }
-.onboard-card > h2 { margin-bottom: 20px; }
+.onboard .onboard-card { padding: 20px; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
 .onboard-card fieldset { border: 0; min-width: 0; margin: 0; padding: 0; }
 .onboard-card .stack { gap: 16px; }
+.onboard-card .onboard-field { flex: 1 1 260px; min-width: 0; gap: 8px; }
+.onboard-welcome-face { display: flex; flex-wrap: wrap; align-items: center; gap: 20px; }
+.onboard-agent-who { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .onboard-lead { display: flex; flex-direction: column; gap: 4px; }
-.onboard-lead > strong { font-size: 14px; font-weight: 600; color: var(--fg); }
-.onboard-card input[type="text"], .onboard-card input:not([type]) { font-size: 16px; width: 100%; }
-.onboard-error { color: var(--rose); margin-bottom: 16px; overflow-wrap: anywhere; }
-.onboard-permission { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 12px 0; border-bottom: 1px solid var(--hairline); }
-.onboard-permission > div > strong { display: block; }
-.onboard-permission > div > span { margin-top: 6px; }
-.onboard-permission p { margin-top: 6px; }
+.onboard-lead > strong { font-size: 13px; line-height: 20px; font-weight: 600; color: var(--fg); }
+.onboard-error { display: flex; align-items: flex-start; gap: 8px; padding: 12px; border: 1px solid color-mix(in oklab, var(--rose) 30%, transparent); border-radius: 12px; background: color-mix(in oklab, var(--rose) 10%, var(--elevated)); color: var(--fg); }
+.onboard-error > svg { flex: none; color: var(--rose); }
+.onboard-error > span { min-width: 0; overflow-wrap: anywhere; }
+.onboard-rows { display: flex; flex-direction: column; }
+.onboard-permission { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 0; border-top: 1px solid var(--hairline); }
+.onboard-permission > div { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
+.onboard-permission > button:not(.switch) { flex: none; white-space: nowrap; }
 .onboard-agent-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
 .onboard-agent-tile {
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--hairline-strong);
   border-radius: 12px;
   background: var(--elevated);
-  transition: border-color 0.15s ease, background-color 0.15s ease, transform 0.12s ease;
+  transition: border-color var(--m-fast) ease, background-color var(--m-fast) ease;
   overflow: hidden;
 }
-.onboard-agent-tile[data-installed="true"]:hover {
-  border-color: var(--hairline-strong);
-  background: var(--elevated-2);
-}
-.onboard-agent-tile[data-selected="true"] {
-  border-color: var(--accent);
-  background: color-mix(in oklab, var(--accent) 10%, var(--elevated-2));
-  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--accent) 35%, transparent);
-}
-.onboard-agent-tile[data-installed="false"] { opacity: 0.72; }
+.onboard-agent-tile[data-installed="true"]:hover { background: var(--elevated-2); }
+.onboard-agent-tile[data-selected="true"] { border-color: var(--accent); background: var(--elevated-2); box-shadow: 0 0 0 1px var(--accent); }
 .onboard-agent-btn {
+  --press: 1;
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 12px;
+  gap: 8px;
   width: 100%;
-  padding: 12px 16px;
+  padding: 12px;
   text-align: left;
-  background: transparent;
-  border: 0;
-  color: inherit;
-  cursor: pointer;
 }
-.onboard-agent-btn:disabled { cursor: default; }
-.onboard-agent-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.onboard-agent-name { font-size: 14px; font-weight: 600; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.onboard-agent-tile[data-installed="false"] .onboard-agent-name { color: var(--fg-muted); }
-.onboard-agent-check {
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  border: 1px solid var(--hairline-strong);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  font-size: 11px;
-  line-height: 1;
-  color: var(--accent);
-}
-.onboard-agent-tile[data-selected="true"] .onboard-agent-check {
-  border-color: var(--accent);
-  background: color-mix(in oklab, var(--accent) 20%, transparent);
-}
+.onboard-agent-btn:not(:disabled):active { background: color-mix(in oklab, var(--fg) 10%, transparent); }
+.onboard-agent-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.onboard-agent-name { font-size: 13px; line-height: 20px; font-weight: 600; color: var(--fg); overflow-wrap: anywhere; }
+.onboard-agent-check { display: grid; place-items: center; flex: none; width: 16px; height: 16px; border: 1px solid var(--hairline-strong); border-radius: 9999px; }
+.onboard-agent-tile[data-selected="true"] .onboard-agent-check { border-color: var(--accent); background: var(--accent); color: var(--canvas); }
 .onboard-agent-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-.onboard-agent-cmd { font-size: 11px; opacity: 0.75; }
-.onboard-agent-install { margin: 0 12px 12px; align-self: flex-start; }
-.onboard-install-guide { padding: 12px 16px; border: 1px solid var(--hairline); border-radius: 12px; background: var(--elevated); }
-.onboard-install-guide > strong { font-size: 13px; color: var(--fg); }
-.onboard-account { display: grid; gap: 6px; }
-.onboard-account-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.onboard-account code, .onboard-path { overflow-wrap: anywhere; }
+.onboard code { font-family: var(--font-mono); font-size: 11px; line-height: 16px; color: var(--fg-muted); overflow-wrap: anywhere; }
+.onboard-install-guide { padding: 12px; border: 1px solid var(--hairline); border-radius: 12px; background: var(--elevated-2); }
+.onboard-card .onboard-commands { gap: 8px; }
+.onboard-account { display: grid; gap: 4px; }
+.onboard-account-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .onboard-themes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .onboard-themes .opt-choice {
   display: flex;
@@ -117,32 +96,38 @@
   background: var(--elevated);
   color: var(--fg);
   min-width: 0;
-  cursor: pointer;
 }
-.onboard-themes .opt-choice[aria-checked="true"] {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent), 0 0 0 4px color-mix(in oklab, var(--accent) 10%, transparent);
-}
-.onboard-themes .opt-choice[aria-checked="true"] .opt-mark {
-  background: var(--accent);
-  color: var(--canvas);
-  border-color: var(--accent);
-}
+.onboard-themes .opt-choice[aria-checked="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.onboard-themes .opt-choice[aria-checked="true"] .opt-mark { background: var(--accent); color: var(--canvas); border-color: var(--accent); }
 .onboard-themes .opt-theme-name { width: 100%; }
-.onboard-qr { width: 220px; max-width: 100%; height: auto; background: white; fill: black; border-radius: 12px; }
-.onboard-footer { display: flex; justify-content: space-between; align-items: center; gap: 16px; border-top: 1px solid var(--hairline); margin-top: 28px; padding-top: 20px; }
-.onboard-footer-next { display: flex; align-items: center; gap: 12px; margin-left: auto; }
-.onboard-footer-hint { font-size: 12px; color: var(--fg-muted); }
+/* A code is read by a camera: always black on white. */
+.onboard-qr { display: block; width: 220px; max-width: 100%; height: auto; background: white; fill: black; border-radius: 12px; }
+.onboard-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-top: 8px;
+  padding-top: 16px;
+  border-top: 1px solid var(--hairline);
+}
+.onboard-footer button { flex: none; white-space: nowrap; }
+.onboard-footer-next { display: flex; align-items: center; gap: 12px; margin-left: auto; min-width: 0; }
+.onboard-footer-hint { font-size: 12px; line-height: 16px; color: var(--fg-muted); }
+@media (max-width: 960px) {
+  .onboard { padding-inline: 20px; }
+  .onboard-layout { grid-template-columns: 196px minmax(0, 1fr); gap: 16px; }
+}
 @media (max-width: 720px) {
   .onboard { padding: 20px 12px calc(20px + env(safe-area-inset-bottom)); gap: 16px; }
   .onboard-head { flex-direction: column; gap: 12px; }
-  .onboard-layout { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .onboard-layout { grid-template-columns: minmax(0, 1fr); }
   .onboard-steps { flex-direction: row; overflow-x: auto; padding-bottom: 8px; }
-  .onboard-steps .nav-btn { flex-shrink: 0; }
+  .onboard-steps .nav-btn { flex-shrink: 0; width: auto; }
   .onboard-steps > p { display: none; }
-  .onboard-card { padding: 16px; }
+  .onboard .onboard-card { padding: 16px; }
   .onboard-permission { gap: 12px; flex-wrap: wrap; }
-  .onboard-agent-grid { grid-template-columns: minmax(0, 1fr); }
   .onboard-themes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .onboard-themes .opt-scene { padding-inline: 6%; }
 }
+@media (prefers-reduced-motion: reduce) { .onboard-agent-tile { transition: none; } }

@@ -25,7 +25,7 @@ export interface SesProject {
 export interface SesSession {
   view?: SessionInfo["view"];
   id: string; projId: string; wtId: string; agent: string; name: string; model: string; shortModel: string; title: string;
-  status: TabStatus; openWork?: boolean; wakesAt?: number; age: string; /** Until when the prompt cache of an idle Claude lasts, Unix ms; only when the person wants to see it. */ cacheExpiresMs?: number; elapsed: number; /** When `elapsed` was counted, Unix ms. */ readAt?: number; slug: string; accountName: string | null;
+  status: TabStatus; openWork?: boolean; thinking?: boolean; wakesAt?: number; age: string; /** Until when the prompt cache of an idle Claude lasts, Unix ms; only when the person wants to see it. */ cacheExpiresMs?: number; elapsed: number; /** When `elapsed` was counted, Unix ms. */ readAt?: number; slug: string; accountName: string | null;
   pinned: boolean; unread: boolean; muted: boolean; slept: boolean; sessionStatus: string | null;
   /** The title is a name given to this session, not an automatic one. */
   named?: boolean;
@@ -131,6 +131,8 @@ export interface SessionThreadOverride {
   accountId?: string;
   /** Whether the chat thread is currently running a turn. */
   busy?: boolean;
+  /** Live chat turn is still thinking (no output/tool blocks yet, or last block is thinking). */
+  thinking?: boolean;
   /** When the answer it writes now began, Unix ms. */
   busySince?: number;
   /** Its chat waits for the person's permission; it is busy meanwhile. */
@@ -423,6 +425,7 @@ export function buildSesModel(input: SesInput): SesModel {
       parent: s.parent,
       // Claude in a terminal says by its hook what its answer has left at work.
       openWork: Boolean(!asleep && hook?.background?.length),
+      thinking: Boolean(!asleep && override?.thinking),
       // Always named, also when empty: a key left out would keep the old value (`sync` in sessions.logic.ts).
       wakesAt: asleep ? undefined : hook?.wakesAt,
       why: s.orphan ? tr("Terminal tej sesji się zakończył, ale agent czatu działa dalej. Możesz ją otworzyć albo zakończyć.") : override?.why,

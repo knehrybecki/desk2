@@ -12,7 +12,7 @@ import {
   Pencil,
   Play,
   Plus,
-  Settings,
+  SlidersHorizontal,
   Shield,
   Sparkles,
   Trash2,
@@ -305,7 +305,7 @@ export function BotInspector({
             aria-label={tr("Ustawienia bota")}
             onClick={() => onEdit(bot)}
           >
-            <Settings size={14} />
+            <SlidersHorizontal size={14} />
           </button>
           <button
             type="button"

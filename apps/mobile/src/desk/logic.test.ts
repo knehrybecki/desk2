@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   NO_LAYERS, ago, allFiles, branchName, changes, combo, effortFor, finished, frameReady, greeting, kindOf, lasted, liveProjects, look, metaOf, modelName, nextFrame, places, pointerStep, readCron, sessionRows, squeeze, terminalModels, toBase64, twoFingers, typed,
-  waits, whenText, writeCron, type Layers,
+  voiceDays, waits, whenText, writeCron, type Layers,
 } from './logic';
 import { upload } from './upload';
 import { words } from './words';
@@ -10,6 +10,21 @@ const w = words('pl');
 const session = (slug: string, state: any, lastActiveTs = 0, more = {}) => ({ slug, state, lastActiveTs, agent: 'claude', path: '/p/' + slug, instance: 0, title: slug, said: '', ...more });
 
 describe('lists', () => {
+  it('puts conversations held by voice under their days, says how they went and finds their last words', () => {
+    const now = new Date(2026, 11, 30, 0, 20).getTime();
+    const at = (day: number, hour: number, minute = 0) => new Date(2026, 11, day, hour, minute).getTime();
+    const talk = (id: string, when: number, more = {}) => ({ id, title: id, agent: 'claude', at: when, state: 'idle' as const, said: '', byMe: false, ...more });
+    const all = [
+      talk('fn', at(30, 0, 5), { said: 'A teraz?', byMe: true }), talk('live', at(29, 23, 50), { title: '', screen: true, ms: 360_000, actions: 1, said: 'Gotowe' }),
+      talk('short', at(24, 9), { screen: true, ms: 4_000, actions: 0 }), talk('call', at(23, 9), { said: 'Otwieram.' }),
+    ];
+    expect(voiceDays(all, now, w).map((d) => [d.day, ...d.rows.map((r) => [r.title, r.line, r.time])])).toEqual([
+      ['today', ['fn', 'Ty: A teraz?', '00:05']], ['yesterday', ['Bez polecenia', 'Ekran na żywo · 6 min · 1 czynność', '23:50']],
+      ['week', ['short', 'Ekran na żywo · zakończona od razu', '24.12']], ['older', ['call', 'Otwieram.', '23.12']],
+    ]);
+    expect(voiceDays(all, now, w, 'otwieram').map((d) => d.day)).toEqual(['older']);
+    expect(voiceDays(all, now, w, 'zzz')).toEqual([]);
+  });
   it('says which agent does what, and searches in titles, texts and projects', () => {
     const all = [session('a', 'idle'), session('b', 'working', 0, { agent: 'codex' }), session('c', 'idle'), session('d', 'waiting', 0, { said: 'Szukam błędu' })];
     const ask = [{ id: '1', slug: 'a', tool: 'Bash', input: 'command: ls', message: null, ts: 0 }] as any;

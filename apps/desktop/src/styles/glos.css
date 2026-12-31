@@ -51,6 +51,8 @@
 .dv .sl-spk[aria-pressed="true"]{color:var(--fg-subtle)}
 .dv .sl-stop{padding:6px 16px;border-radius:9999px;background:var(--rose);color:var(--stage);font-weight:600}
 .dv .sl-stop:disabled{opacity:.35;cursor:default}
+.dv .sl--words>.sl-grid{order:-1}
+.dv .sl-order{width:100%;max-width:620px}
 .dv .sl-wait{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 12px;border-radius:8px;background:var(--elevated);border:1px solid var(--hairline);max-width:620px;font-size:12px;line-height:16px;color:var(--fg-muted)}
 .dv .sl-wait-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dv .sl-screen{position:relative;height:280px;border-radius:12px;overflow:hidden;border:1px solid var(--hairline);background:var(--canvas)}
@@ -178,3 +180,39 @@
 .tr-pill.is-paused .tr-pill-label{color:var(--amber)}
 .tr-pill-stop{padding:4px 12px;border-radius:9999px;background:var(--rose);color:var(--stage);font-weight:600;font-size:12px;border:0;cursor:pointer}
 .tr-pill-stop:disabled{opacity:.45;cursor:default}
+
+/* Rozmowy głosowe: the list and what was said. Rows, bubbles and the chat come from the shared parts (`.dc-talk`). */
+.dc-talk.vt{--line:color-mix(in oklab,var(--fg) 17%,var(--rail));flex:none;display:flex;height:clamp(360px,calc(100vh - 120px),720px);border:1px solid var(--hairline);border-radius:12px;overflow:hidden;background:var(--canvas)}
+.vt .vt-side{flex:0 0 clamp(232px,32%,300px);min-width:0;display:flex;flex-direction:column;border-right:1px solid var(--hairline);background:var(--rail)}
+.vt .vt-side .desk-av{--on:var(--rail)}
+.vt .vt-find{flex:none;padding:12px 12px 8px}
+.vt .vt-find .field{width:100%}
+.vt .vt-list{flex:1;min-height:0;overflow-y:auto;padding:0 12px 12px}
+.vt .vt-view{flex:1;min-width:0}
+.vt .vt-head{flex:none;display:flex;align-items:center;gap:8px;padding:8px 12px 8px 16px;border-bottom:1px solid var(--hairline)}
+.vt .vt-name{flex:1;min-width:0;display:grid}
+.vt .vt-name h2{font-size:14px;line-height:20px;font-weight:600}
+.vt .vt-name small{font-size:11px;line-height:16px;color:var(--fg-muted);font-variant-numeric:tabular-nums}
+.vt .vt-back{display:none}
+.vt .vt-lines{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:16px;padding:16px}
+.vt .vt-lines:focus-visible{outline-offset:-2px}
+.vt .vt-older{align-self:center}
+.vt .vt-line{display:flex;flex-direction:column;align-items:flex-start;gap:4px;min-width:0}
+.vt .vt-line[data-mine="true"]{align-items:flex-end}
+.vt .vt-line .bubble.say{max-width:min(85%,36rem)}
+.vt .vt-said{white-space:normal;max-width:100%}
+.vt .vt-steps{font-size:12px;line-height:18px;color:var(--fg-muted);max-width:100%}
+.vt .vt-steps summary{cursor:pointer;width:fit-content;padding:2px 8px;border-radius:8px;background:color-mix(in oklab,var(--fg) 6%,transparent)}
+.vt .vt-steps ol{margin:4px 0 0;padding-left:24px;list-style:decimal}
+.vt .vt-steps li{overflow-wrap:anywhere}
+.vt .vt-steps b{font-weight:500;color:var(--fg)}
+.vt .vt-bad{font-size:13px;color:color-mix(in oklab,var(--rose) 80%,var(--fg));overflow-wrap:anywhere}
+.vt .vt-note{padding:16px;font-size:13px;color:var(--fg-muted)}
+.vt .vt-pick{margin:auto;padding:16px}
+/* One pane at a time: the list, or the conversation chosen from it. */
+@container conversations (max-width:640px){
+  .vt .vt-side{flex:1;border-right:0}
+  .vt .vt-back{display:inline-flex}
+  .vt .vt-head{padding-left:8px}
+  .dc-talk.vt[data-open="true"] .vt-side,.dc-talk.vt[data-open="false"] .vt-view{display:none}
+}

@@ -14,7 +14,7 @@ const ROWS = [row("Claude", week(28), week(72, "Fable")), row("Claude #2", week(
 
 let host: HTMLElement, root: Root;
 const show = (rows: LimitRow[]) => act(async () => root.render(<WeeklyLimits rows={rows} activeId="Claude" samples={[]} now={NOW} tr={(text) => text} />));
-const pick = (name: string) => act(async () => [...host.querySelectorAll("label")].find((l) => l.textContent === name)!.querySelector("input")!.click());
+const pick = (name: string) => act(async () => [...host.querySelectorAll<HTMLElement>(".seg button")].find((b) => b.textContent === name)!.click());
 const open = () => { host = document.body.appendChild(document.createElement("div")); root = createRoot(host); };
 const close = async () => { await act(async () => root.unmount()); host.remove(); };
 beforeEach(() => { localStorage.clear(); open(); });
@@ -40,7 +40,29 @@ it("switches the view and comes back to the last one", async () => {
   await close(); open();
   await show(ROWS);
   expect(host.querySelector(".lim-hero")).not.toBeNull();
-  expect(host.querySelector<HTMLInputElement>("input:checked")!.closest("label")!.textContent).toBe("Oś czasu");
+  expect(host.querySelector('.seg button[aria-pressed="true"]')!.textContent).toBe("Oś czasu");
+});
+
+it("changes the view and the range with the arrow keys, takes the focus along and remembers both", async () => {
+  const press = (key: string) => act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })); });
+  const group = (label: string) => host.querySelector(`[aria-label="${label}"]`)!;
+  const on = (label: string) => group(label).querySelector<HTMLElement>('button[aria-pressed="true"]')!;
+  const rows = [row("Claude", week(28), { label: "5h", percent: 74, resetsAt: NOW + 2 * 3600 })];
+  await show(rows);
+  on("Widok limitów").focus();
+  await press("ArrowLeft");
+  expect(on("Widok limitów").textContent, "round to the last one").toBe("Oś czasu");
+  expect(document.activeElement).toBe(on("Widok limitów"));
+  await press("ArrowUp");
+  expect(host.querySelector(".lim-area")).not.toBeNull();
+  on("Zakres wykresu").focus();
+  await press("ArrowRight");
+  expect(on("Zakres wykresu").textContent).toBe("5 h");
+  expect(document.activeElement).toBe(on("Zakres wykresu"));
+  await close(); open();
+  await show(rows);
+  expect(on("Widok limitów").textContent).toBe("Wykres");
+  expect(on("Zakres wykresu").textContent).toBe("5 h");
 });
 
 it("draws one account at a time, with the numbers of the moment pointed at", async () => {
@@ -60,7 +82,7 @@ it("draws the window of five hours by the hour and remembers it", async () => {
   const rows = [row("Claude", week(28), five(74)), row("Codex", five(10))];
   await show(ROWS);
   await pick("Wykres");
-  expect(host.querySelectorAll('[role="radiogroup"]'), "no window of five hours, no choice").toHaveLength(1);
+  expect(host.querySelectorAll('[aria-label="Zakres wykresu"]'), "no window of five hours, no choice").toHaveLength(0);
   await show(rows);
   expect(host.querySelectorAll(".lim-chips button")).toHaveLength(1);
   await pick("5 h");

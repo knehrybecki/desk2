@@ -1,4 +1,5 @@
-import type { BotTrigger, PhoneInput, PhoneModels, PhonePlace, PhoneRights, PhoneSession, PhoneTalk, PhoneTurn, RemotePermissionRequest } from '@desk2/protocol';
+import type { BotTrigger, DayGroup, PhoneInput, PhoneModels, PhonePlace, PhoneRights, PhoneSession, PhoneTalk, PhoneTurn, PhoneVoiceTalk, RemotePermissionRequest } from '@desk2/protocol';
+import { conversationTime, dayGroup } from '@desk2/protocol';
 import { describePermission } from '../permissionView';
 import type { Words } from './words';
 
@@ -210,6 +211,29 @@ export function talkRows(talks: PhoneTalk[], w: Words, query = ''): TalkRow[] {
     const line = [agentName(talk.agent, w), talk.project, talk.state === 'idle' ? talk.said : stateWord(talk.state, w)].filter(Boolean).join(', ');
     return found(query, [title, line]) ? [{ talk, title, line }] : [];
   });
+}
+
+export interface VoiceRow { talk: PhoneVoiceTalk; title: string; line: string; time: string }
+export interface VoiceDay { day: DayGroup; rows: VoiceRow[] }
+
+export const voiceTitle = (talk: PhoneVoiceTalk, w: Words): string => talk.title || w.voice.untitled;
+
+/** "6 min · 14 czynności" of a live session; "" when nobody wrote it down. */
+function voiceWork({ ms, actions }: PhoneVoiceTalk, w: Words): string {
+  if (ms === undefined && actions === undefined) return '';
+  if (!actions && (ms ?? 0) < 30_000) return w.voice.atOnce;
+  return w.voice.work(Math.max(1, Math.round((ms ?? 0) / 60_000)), actions ?? 0);
+}
+
+/** The conversations held by voice under the days on which they ended, newest first, as in Głos on the computer. */
+export function voiceDays(talks: PhoneVoiceTalk[], now: number, w: Words, query = ''): VoiceDay[] {
+  const rows = talks.flatMap((talk): VoiceRow[] => {
+    const title = voiceTitle(talk, w);
+    const line = talk.state === 'waiting' ? w.isWaiting : talk.screen ? [w.voice.screen, voiceWork(talk, w)].filter(Boolean).join(' · ') : talk.said && talk.byMe ? w.voice.me(talk.said) : talk.said;
+    return found(query, [title, talk.said, line]) ? [{ talk, title, line, time: conversationTime(talk.at, now) }] : [];
+  });
+  return (['today', 'yesterday', 'week', 'older'] as const)
+    .map((day) => ({ day, rows: rows.filter(({ talk }) => dayGroup(talk.at, now) === day) })).filter((d) => d.rows.length);
 }
 
 /** What a slug is: a session has no ":" in it. */

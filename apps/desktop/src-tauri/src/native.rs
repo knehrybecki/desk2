@@ -6,7 +6,7 @@
 //! The same code runs on macOS/Linux (portable-pty), so it is tested there.
 
 use crate::tmux::SessionInfo;
-use portable_pty::{Child, ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
+use portable_pty::{Child, ChildKiller, MasterPty, PtySize, native_pty_system};
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::Path;
@@ -140,7 +140,7 @@ impl Native {
         let pair = native_pty_system()
             .openpty(size(200, 50))
             .map_err(|e| e.to_string())?;
-        let mut cmd = CommandBuilder::new(program);
+        let mut cmd = crate::background::pty_command(program);
         cmd.args(args);
         cmd.cwd(cwd);
         cmd.env("TERM", "xterm-256color");

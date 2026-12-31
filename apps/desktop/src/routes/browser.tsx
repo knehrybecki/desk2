@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { useNavigate } from "@tanstack/react-router";
 import {
   AppWindow,
   ArrowLeft,
@@ -22,7 +21,6 @@ import {
   RefreshCw,
   RotateCw,
   Search,
-  Settings,
   ShieldAlert,
   Star,
   X,
@@ -39,11 +37,11 @@ import { BrowserStart } from "@/components/links/BrowserStart";
 import { mapCanvasCoords, QUICK_BOOKMARKS } from "./browserModel";
 import { ExtensionAskBar, ExtensionButtons, ExtensionPanel } from "@/components/links/BrowserExtensions";
 import { ProfileButton, ProfilePanel } from "@/components/links/BrowserProfiles";
+import { ViewMenu } from "@/components/ViewMenu";
 import { LoginBar } from "@/components/links/LoginBar";
 import { PageFailed } from "@/components/links/PageFailed";
 import { useBrowserExtensions } from "@/lib/browserExtensions";
 import { DESK_SESSION, isBotSession, isChatSession, isPrivateBrowserSession, nativeBrowser, type NativeBrowserSnapshot } from "@/lib/nativeBrowser";
-import { SCREEN_ROUTE } from "@/lib/nav";
 import { usePageStage } from "@/lib/pageStage";
 import { useTr } from "@/dc/useTr";
 import { useT } from "@/state/prefs";
@@ -118,7 +116,6 @@ function domainFromUrl(url: string): string {
 export function BrowserView() {
   const t = useT();
   const tr = useTr();
-  const navigate = useNavigate();
   const stageRef = useRef<HTMLDivElement | null>(null);
   const urlInputRef = useRef<HTMLInputElement | null>(null);
   const urlFocusedRef = useRef(false);
@@ -693,15 +690,16 @@ export function BrowserView() {
             <Download size={12} />
             <span>{tr("Importuj")}</span>
           </button>
-          <button
-            type="button"
-            className="br-icon-btn"
-            onClick={() => void navigate({ to: SCREEN_ROUTE.opcje, search: { tab: "browser" } as never })}
-            title={tr("Ustawienia przeglądarki i MCP")}
-            aria-label={tr("Ustawienia przeglądarki")}
-          >
-            <Settings size={14} />
-          </button>
+          <ViewMenu label={tr("Widok przeglądarki")} link={tr("Ustawienia przeglądarki")} tab="browser">
+            {(close) => (
+              <>
+                <div className="gp-head"><span>{tr("Powiększenie")}</span><span className="mono">{zoomPct}%</span></div>
+                <button type="button" role="menuitem" disabled={!activeTab} onClick={() => void handleAction("zoom_in")}>{tr("Powiększ")}</button>
+                <button type="button" role="menuitem" disabled={!activeTab} onClick={() => void handleAction("zoom_out")}>{tr("Pomniejsz")}</button>
+                <button type="button" role="menuitem" disabled={!activeTab || zoomPct === 100} onClick={() => { close(); void handleAction("zoom_reset"); }}>{tr("Przywróć")}</button>
+              </>
+            )}
+          </ViewMenu>
         </div>
       </header>
 

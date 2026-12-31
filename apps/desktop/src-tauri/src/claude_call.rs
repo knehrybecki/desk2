@@ -15,6 +15,9 @@ pub const HANG_UP_KEYS: [&str; 2] = ["C-x", "h"];
 pub const CONNECT_LIMIT: Duration = Duration::from_secs(20);
 /// Said by Desk once Claude listens: a call begins in silence, so nobody would know that they can speak.
 pub const READY: &str = "Słucham.";
+/// Typed into the session as the call begins. The model that speaks takes the language from what it hears first, and one
+/// short word ("Siemano") made it answer in English; Claude Code has no setting for that.
+pub const IN_POLISH: &str = "Rozmawiamy wyłącznie po polsku, od pierwszego słowa, także wtedy, gdy powiem coś krótkiego albo niewyraźnego. Na to nie odpowiadaj głosem, napisz tylko: OK";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
@@ -51,7 +54,10 @@ pub fn phase(screen: &str) -> Option<Phase> {
         .filter(|l| !l.trim().is_empty())
         .take_while(|l| !l.trim_start().starts_with(['❯', '─']))
         .take(4)
-        .find(|l| l.contains("Call · "))?;
+        .find(|l| l.contains("Call · ") || l.trim_start().starts_with("◯ Call muted"))?;
+    if line.trim_start().starts_with("◯ Call muted") {
+        return Some(Phase::Muted);
+    }
     let state = line.split("Call · ").nth(1)?.split('·').next()?.trim().to_lowercase();
     Some(match state.trim_end_matches('…') {
         "connecting" | "reconnecting" => Phase::Connecting,
@@ -66,73 +72,84 @@ pub fn phase(screen: &str) -> Option<Phase> {
 /// Matches only Claude Code program status lines (`⎿ ...`) or full program diagnostic sentences,
 /// never ordinary conversation lines (`●`, `❯`, or prose discussing API limits or tools).
 pub fn trouble(screen: &str) -> Option<&'static str> {
-    // Full program sentences that may appear with or without a `⎿` prefix, matched at the start of
-    // a trimmed program line (never inside conversation turns).
-    const PROGRAM_PREFIXES: [(&str, &str); 18] = [
-        ("Voice mode needs a claude.ai login", "Rozmowa z Claude wymaga zalogowania na konto claude.ai."),
-        ("Your login has expired", "Logowanie Claude wygasło. Uruchom w terminalu: claude auth login."),
-        ("Voice mode is turned off", "Administrator konta Claude wyłączył rozmowy głosowe."),
-        ("No microphone found", "Claude nie widzi mikrofonu."),
-        ("No speaker found", "Claude nie widzi głośnika."),
-        ("Claude Code can't use the microphone", "Claude nie ma zgody na mikrofon. Włącz ją w Ustawieniach systemowych → Prywatność i bezpieczeństwo → Mikrofon."),
-        ("Microphone access is denied", "Claude nie ma zgody na mikrofon. Włącz ją w Ustawieniach systemowych → Prywatność i bezpieczeństwo → Mikrofon."),
-        ("No audio detected from microphone", "Claude nie ma zgody na mikrofon lub mikrofon jest wyciszony."),
-        ("Couldn't open the microphone", "Nie udało się włączyć mikrofonu lub głośnika."),
-        ("No audio recording tool found", "Claude wymaga narzędzia SoX do nagrywania głosu (brew install sox)."),
-        ("You've hit your limit", "Skończył się limit konta Claude."),
-        ("You've hit your usage limit", "Skończył się limit konta Claude."),
-        ("Rate limit reached", "Skończył się limit konta Claude."),
-        ("The voice service is busy", "Usługa głosowa Claude jest zajęta. Spróbuj za chwilę."),
-        ("Call ended after a long silence", "Claude rozłączył się po dłuższej ciszy."),
-        ("Voice mode is not available", "Rozmowy głosowe Claude nie są dostępne na tym koncie lub komputerze."),
-        ("Unknown skill: voice", "Rozmowy głosowe Claude nie są dostępne na tym koncie lub komputerze."),
-        ("Couldn't start the call", "Nie udało się połączyć z Claude. Sprawdź internet."),
-    ];
-    // Phrases matched ONLY inside an explicit Claude Code tool/status line (`⎿ ...`).
-    const STATUS_ONLY: [(&str, &str); 7] = [
-        ("needs a claude.ai login", "Rozmowa z Claude wymaga zalogowania na konto claude.ai."),
-        ("can't use the microphone", "Claude nie ma zgody na mikrofon. Włącz ją w Ustawieniach systemowych → Prywatność i bezpieczeństwo → Mikrofon."),
-        ("Please install sox", "Claude wymaga narzędzia SoX do nagrywania głosu (brew install sox)."),
-        ("usage limit", "Skończył się limit konta Claude."),
-        ("rate limit", "Skończył się limit konta Claude."),
-        ("Voice calls", "Rozmowy głosowe Claude nie są dostępne na tym koncie lub komputerze."),
-        ("Call ended", "Połączenie z Claude zostało przerwane."),
-    ];
-    // The newest message counts: an earlier call in the same window may have ended badly too.
-    screen.lines().rev().find_map(|raw| {
-        let trimmed = raw.trim_start();
-        if trimmed.is_empty() || trimmed.starts_with(['●', '❯']) {
-            return None;
-        }
-        let (is_status, line) = match trimmed.strip_prefix('⎿') {
-            Some(rest) => (true, rest.trim_start()),
-            None => (false, trimmed),
-        };
-        if let Some((_, reason)) = PROGRAM_PREFIXES.iter().find(|(prefix, _)| line.starts_with(prefix)) {
-            return Some(*reason);
-        }
-        if is_status {
-            let lower = line.to_ascii_lowercase();
-            if let Some((_, reason)) = STATUS_ONLY
-                .iter()
-                .find(|(words, _)| lower.contains(&words.to_ascii_lowercase()))
-            {
-                return Some(*reason);
-            }
-        } else if line.starts_with("Voice calls aren't available") {
-            return Some("Rozmowy głosowe Claude nie są dostępne na tym koncie lub komputerze.");
-        } else if line.starts_with("Call ended") {
-            return Some("Połączenie z Claude zostało przerwane.");
-        }
-        None
-    })
+    problem(screen).map(Problem::message)
 }
 
-/// True when the error means `/voice call` simply is not enabled on this account/CLI,
-/// so falling back to Claude dictation (`/voice hold`) makes sense.
-/// False for microphone, login, rate-limit, or network failures where a second PTY would also fail.
-pub fn can_fall_back_to_dictation(reason: &str) -> bool {
-    reason.contains("nie są dostępne")
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Problem {
+    NoCalls,
+    Other(&'static str),
+}
+
+impl Problem {
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::NoCalls => tr!("Rozmowy głosowe są niedostępne na tym koncie lub komputerze.", "Voice calls are unavailable on this account or computer."),
+            Self::Other(text) => text,
+        }
+    }
+}
+
+pub fn problem(screen: &str) -> Option<Problem> {
+    // Look only at CLI diagnostics. A typed question or a quoted error is not a failure.
+    screen.lines().rev().find_map(|raw| {
+        let line = raw.trim_start();
+        if line.is_empty() || line.starts_with(['●', '❯']) {
+            return None;
+        }
+        let status = line.starts_with('⎿');
+        let line = line.trim_start_matches(['⎿', '∷']).trim_start().to_ascii_lowercase();
+        let starts = |prefixes: &[&str]| prefixes.iter().any(|p| line.starts_with(*p));
+        let mentions = |words: &str| status && line.contains(words);
+        let reason = if starts(&["voice mode needs a claude.ai login"]) || mentions("needs a claude.ai login") {
+            tr!("Rozmowa z Claude wymaga zalogowania na konto claude.ai.", "Sign in to claude.ai for voice calls.")
+        } else if line.starts_with("your login has expired") {
+            tr!("Logowanie Claude wygasło. Zaloguj się ponownie.", "Your Claude login expired. Sign in again.")
+        } else if line.starts_with("voice mode is turned off") {
+            tr!("Administrator konta Claude wyłączył rozmowy głosowe.", "The Claude administrator disabled voice mode.")
+        } else if line.starts_with("no microphone found") {
+            tr!("Claude nie widzi mikrofonu.", "Claude cannot find a microphone.")
+        } else if line.starts_with("no speaker found") {
+            tr!("Claude nie widzi głośnika.", "Claude cannot find a speaker.")
+        } else if starts(&["claude code can't use the microphone", "microphone access is denied"]) || mentions("can't use the microphone") {
+            if cfg!(target_os = "macos") {
+                tr!("Claude nie ma zgody na mikrofon. Włącz ją w Ustawieniach systemowych → Prywatność i bezpieczeństwo → Mikrofon.", "Allow Claude to use the microphone in System Settings → Privacy & Security → Microphone.")
+            } else if cfg!(windows) {
+                tr!("Claude nie ma zgody na mikrofon. Włącz ją w Ustawieniach Windows → Prywatność i zabezpieczenia → Mikrofon.", "Allow Claude to use the microphone in Windows Settings → Privacy & security → Microphone.")
+            } else {
+                tr!("Claude nie ma zgody na mikrofon. Sprawdź ustawienia mikrofonu (PipeWire / PulseAudio).", "Claude cannot access the microphone. Check your PipeWire or PulseAudio microphone settings.")
+            }
+        } else if line.starts_with("no audio detected from microphone") {
+            tr!("Claude nie ma zgody na mikrofon lub mikrofon jest wyciszony.", "Check microphone access and make sure the microphone is unmuted.")
+        } else if line.starts_with("couldn't open the microphone") {
+            tr!("Nie udało się włączyć mikrofonu lub głośnika.", "Could not open the microphone or speaker.")
+        } else if line.starts_with("no audio recording tool found") || mentions("please install sox") {
+            if cfg!(target_os = "macos") {
+                tr!("Claude wymaga narzędzia SoX do nagrywania głosu (brew install sox).", "Claude needs SoX to record audio (brew install sox).")
+            } else if cfg!(windows) {
+                tr!("Claude wymaga narzędzia SoX do nagrywania głosu (zainstaluj SoX i dodaj do PATH).", "Claude needs SoX to record audio (install SoX and add it to PATH).")
+            } else {
+                tr!("Claude wymaga narzędzia SoX do nagrywania głosu (sudo apt install sox).", "Claude needs SoX to record audio (sudo apt install sox).")
+            }
+        } else if starts(&["you've hit your limit", "you've hit your usage limit", "rate limit reached"]) || mentions("usage limit") || mentions("rate limit") {
+            tr!("Skończył się limit konta Claude.", "The Claude account has reached its usage limit.")
+        } else if line.starts_with("the voice service is busy") {
+            tr!("Usługa głosowa Claude jest zajęta. Spróbuj za chwilę.", "Claude voice is busy. Try again shortly.")
+        } else if line.starts_with("call ended after a long silence") {
+            tr!("Claude rozłączył się po dłuższej ciszy.", "Claude hung up after a long silence.")
+        } else if starts(&["couldn't start the call", "voice connection failed", "failed to start the call", "couldn't connect to the voice service"]) {
+            tr!("Nie udało się połączyć z Claude. Sprawdź internet.", "Could not connect to Claude. Check your internet connection.")
+        } else if starts(&["voice mode is not available", "voice calls aren't available", "voice calls are not available",
+            "voice calls are unavailable", "voice calls are not supported", "unknown skill: voice", "unknown command: /voice",
+            "unknown slash command: /voice", "unknown command: voice", "usage: /voice "]) {
+            return Some(Problem::NoCalls);
+        } else if line.starts_with("call ended") || mentions("call ended") {
+            tr!("Połączenie z Claude zostało przerwane.", "The Claude call was interrupted.")
+        } else {
+            return None;
+        };
+        Some(Problem::Other(reason))
+    })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -214,6 +231,7 @@ mod tests {
         assert_eq!(at("listening"), Some(Phase::Listening));
         assert_eq!(at("speaking"), Some(Phase::Speaking));
         assert_eq!(at("muted"), Some(Phase::Muted));
+        assert_eq!(phase(&screen("  ◯ Call muted · ctrl+x m to unmute · ctrl+x h to hang up")), Some(Phase::Muted));
         assert_eq!(at("working on it"), Some(Phase::Thinking));
         // "Started a call" comes before the call can hear anything.
         assert_eq!(phase(&screen("")), None);
@@ -227,7 +245,7 @@ mod tests {
     #[test]
     fn says_why_there_is_no_call() {
         assert_eq!(trouble(&screen("")), None);
-        assert!(trouble("  ⎿  Voice calls aren't available yet.").unwrap().contains("nie są dostępne"));
+        assert!(trouble("  ⎿  Voice calls aren't available yet.").unwrap().contains("niedostępne"));
         assert!(trouble("Claude Code can't use the microphone. Allow it in system settings.").unwrap().contains("zgody na mikrofon"));
         assert!(trouble("Microphone access is denied.").unwrap().contains("zgody na mikrofon"));
         assert!(trouble("  ⎿  You've hit your usage limit.").unwrap().contains("limit"));
@@ -236,9 +254,12 @@ mod tests {
         assert!(trouble("No audio recording tool found. Please install sox.").unwrap().contains("SoX"));
         assert!(trouble("  ⎿  Please install sox to record audio.").unwrap().contains("SoX"));
         assert!(trouble("Call ended because the conversation got too long.\n  ⎿  Call ended after a long silence.").unwrap().contains("ciszy"));
-        assert!(can_fall_back_to_dictation(trouble("Voice calls aren't available yet.").unwrap()));
-        assert!(!can_fall_back_to_dictation(trouble("You've hit your usage limit.").unwrap()));
-        assert!(!can_fall_back_to_dictation(trouble("Microphone access is denied.").unwrap()));
+        for text in ["Voice calls aren't available yet.", "∷ Unknown command: /voice\n∷ Args from unknown skill: call", "⎿ Voice calls are not supported on your account."] {
+            assert_eq!(problem(text), Some(Problem::NoCalls));
+        }
+        assert!(matches!(problem("You've hit your usage limit."), Some(Problem::Other(_))));
+        assert!(matches!(problem("Microphone access is denied."), Some(Problem::Other(_))));
+        assert_eq!(problem("⎿ Voice calls need a microphone"), None);
 
         // Ordinary conversation text mentioning rate limits or tools must NOT end the call.
         assert_eq!(trouble("● Obsłużymy błąd rate limit i usage limit w kliencie HTTP."), None);

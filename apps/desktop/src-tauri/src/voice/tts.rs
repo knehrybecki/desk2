@@ -286,7 +286,14 @@ impl Os {
 const MACOS_SAY_PATH: &str = "/usr/bin/say";
 const WINDOWS_DEFAULT_SYSTEM_ROOT: &str = r"C:\Windows";
 const WINDOWS_POWERSHELL_REL: &str = r"System32\WindowsPowerShell\v1.0\powershell.exe";
-const LINUX_ESPEAK_PATHS: [&str; 2] = ["/usr/bin/espeak-ng", "/usr/local/bin/espeak-ng"];
+const LINUX_TTS_PATHS: [&str; 6] = [
+    "/usr/bin/espeak-ng",
+    "/usr/local/bin/espeak-ng",
+    "/usr/bin/espeak",
+    "/usr/local/bin/espeak",
+    "/usr/bin/spd-say",
+    "/usr/local/bin/spd-say",
+];
 
 const MAX_CALL_SHORT_FIELD_CHARS: usize = 120;
 const MAX_CALL_TEXT_FIELD_CHARS: usize = 300;
@@ -347,8 +354,8 @@ fn windows_powershell_path(system_root: Option<&str>) -> String {
     format!(r"{root}\{WINDOWS_POWERSHELL_REL}")
 }
 
-fn linux_espeak_path(exists: impl Fn(&Path) -> bool) -> Option<&'static str> {
-    LINUX_ESPEAK_PATHS
+fn linux_tts_path(exists: impl Fn(&Path) -> bool) -> Option<&'static str> {
+    LINUX_TTS_PATHS
         .into_iter()
         .find(|candidate| exists(Path::new(candidate)))
 }
@@ -364,12 +371,12 @@ fn resolve_system_program(
             let path = windows_powershell_path(system_root);
             exists(Path::new(&path)).then_some(path)
         }
-        Os::Linux => linux_espeak_path(exists).map(Into::into),
+        Os::Linux => linux_tts_path(exists).map(Into::into),
         Os::Other => None,
     }
 }
 
-fn system_args(os: Os) -> Result<Vec<String>, String> {
+fn system_args(os: Os, program: &str) -> Result<Vec<String>, String> {
     match os {
         Os::MacOs => Ok(vec!["-v".into(), "Zosia".into(), "-f".into(), "-".into()]),
         Os::Windows => Ok(vec![
@@ -378,7 +385,13 @@ fn system_args(os: Os) -> Result<Vec<String>, String> {
             "-Command".into(),
             WINDOWS_SAPI_SCRIPT.into(),
         ]),
-        Os::Linux => Ok(vec!["-v".into(), "pl".into(), "--stdin".into()]),
+        Os::Linux => {
+            if program.ends_with("/spd-say") {
+                Ok(vec!["-l".into(), "pl".into(), "-w".into(), "-e".into()])
+            } else {
+                Ok(vec!["-v".into(), "pl".into(), "--stdin".into()])
+            }
+        }
         Os::Other => Err(missing_engine_error(os)),
     }
 }
@@ -390,17 +403,18 @@ fn build_system_command_with(
     system_root: Option<&str>,
     exists: impl Fn(&Path) -> bool,
 ) -> Result<SpeakCommand, String> {
-    let program = match os {
+    let program: String = match os {
         Os::MacOs => MACOS_SAY_PATH.into(),
         Os::Windows => windows_powershell_path(system_root),
-        Os::Linux => linux_espeak_path(exists)
+        Os::Linux => linux_tts_path(exists)
             .ok_or_else(|| missing_engine_error(os))?
             .into(),
         Os::Other => return Err(missing_engine_error(os)),
     };
+    let args = system_args(os, &program)?;
     Ok(SpeakCommand {
         program,
-        args: system_args(os)?,
+        args,
         stdin: Some(text.to_string()),
     })
 }
@@ -436,9 +450,10 @@ impl TtsEngine for SystemEngine {
         let system_root = std::env::var("SystemRoot").ok();
         let program = resolve_system_program(self.os, system_root.as_deref(), is_executable_file)
             .ok_or_else(|| missing_engine_error(self.os))?;
+        let args = system_args(self.os, &program)?;
         Ok(SpeakCommand {
             program,
-            args: system_args(self.os)?,
+            args,
             stdin: Some(text.to_string()),
         })
     }
@@ -2621,6 +2636,14 @@ mod tests {
         })
         .unwrap();
         assert_eq!(linux_local.program, "/usr/local/bin/espeak-ng");
+
+        let linux_spd = build_system_command_with(Os::Linux, hostile, None, |p| {
+            p == Path::new("/usr/bin/spd-say")
+        })
+        .unwrap();
+        assert_eq!(linux_spd.program, "/usr/bin/spd-say");
+        assert_eq!(linux_spd.args, vec!["-l", "pl", "-w", "-e"]);
+        assert_eq!(linux_spd.stdin.as_deref(), Some(hostile));
 
         assert!(build_system_command_with(Os::Linux, hostile, None, |_| false).is_err());
         assert!(build_system_command_with(Os::Other, hostile, None, |_| true).is_err());

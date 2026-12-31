@@ -1,6 +1,6 @@
 import type { AccountAsk } from "@/state/deskContext";
 import { useT } from "@/state/prefs";
-import { Dialog } from "./ui/dialog";
+import { Dialog, DialogFoot } from "./ui/dialog";
 
 /** Which Claude account a new session uses (two or more accounts). The current one is first and focused: ↵ keeps it. */
 export function AccountPickDialog({ ask }: { ask: AccountAsk }) {
@@ -15,8 +15,8 @@ export function AccountPickDialog({ ask }: { ask: AccountAsk }) {
         <span className="grow">{a.name}</span>{a.id === ask.current && <span className="muted">{t("account.current")}</span>}
       </button>)}
     </div>
-    <div className="row" style={{ justifyContent: "flex-end" }}>
-      <button type="button" className="btn-ghost" onClick={cancel}>{t("common.cancel")}</button>
-    </div>
+    <DialogFoot>
+      <button type="button" className="btn-quiet" onClick={cancel}>{t("common.cancel")}</button>
+    </DialogFoot>
   </Dialog>;
 }

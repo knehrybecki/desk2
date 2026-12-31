@@ -329,6 +329,9 @@ describe("ChatStore", () => {
     expect(sent).toContain("(claude, codex)");
     expect(sent).toMatch(/nowy temat[^\n]*open_session/i);
     expect(sent).toMatch(/tego samego tematu[^\n]*send_task/i);
+    expect(sent).toMatch(/when:\s*"now"[^\n]*when:\s*"after"/i);
+    expect(sent).toMatch(/stop_session_work/i);
+    expect(sent).toMatch(/nie pisz właścicielowi „zlecone”/i);
     expect(sent).toMatch(/domyślnie niski[^\n]*set_session_model[^\n]*od razu/i);
     expect(sent).toMatch(/cały zestaw testów i pełną kompilację uruchamiasz raz Ty po scaleniu[^\n]*po jednej rzeczy naraz/i);
     expect(sent).toMatch(/skończona i scalona, od razu zamknij przez close_session/i);
@@ -397,7 +400,7 @@ describe("ChatStore", () => {
     };
     await s.configure(id, { managerMode: true });
     s.setDeskTools(false);
-    expect(await say("zleć")).toMatch(/Serwer MCP „desk” jest teraz wyłączony[^\n]*Opcje → Orkiestracja/);
+    expect(await say("zleć")).toMatch(/Serwer MCP „desk” jest teraz wyłączony[^\n]*Ustawienia → Orkiestracja/);
     s.setDeskTools(true);
     expect(await say("zleć")).not.toContain("jest teraz wyłączony");
   });

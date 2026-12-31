@@ -1,0 +1,43 @@
+/* Unified conversation row (waiting, saved, day groups) */
+:is(.dc-talk,[data-branch-thread]) .c-row { position:relative; margin-top:2px; border-radius:12px }
+:is(.dc-talk,[data-branch-thread]) .c-it { position:relative; display:flex; align-items:center; gap:var(--space-2); width:100%; min-height:44px; padding:var(--space-1) var(--space-2); border:0; border-radius:12px; background:transparent; color:inherit; text-align:left; --press:1 }
+:is(.dc-talk,[data-branch-thread]) :is(.c-it, .c-kid):focus-visible { outline-offset:-2px }
+:is(.dc-talk,[data-branch-thread]) .conv-face { position:relative; display:grid; place-items:center; flex:none }
+:is(.dc-talk,[data-branch-thread]) .c-tx { flex:1; min-width:0 }
+:is(.dc-talk,[data-branch-thread]) .c-l1, :is(.dc-talk,[data-branch-thread]) .c-l2 { display:flex; align-items:center; min-width:0 }
+:is(.dc-talk,[data-branch-thread]) .c-l1 { gap:var(--space-2) }
+:is(.dc-talk,[data-branch-thread]) .c-l1 b { flex:1; font-size:13px; line-height:18px; font-weight:500; color:var(--fg) }
+:is(.dc-talk,[data-branch-thread]) .conv-time, :is(.dc-talk,[data-branch-thread]) .c-list small { font:11px/16px var(--font-sans); color:var(--fg-muted); font-variant-numeric:tabular-nums; white-space:nowrap; flex:none }
+:is(.dc-talk,[data-branch-thread]) .c-l2 { gap:var(--space-1); height:16px; margin-top:1px; font-size:11px; line-height:16px; color:var(--fg-muted) }
+:is(.dc-talk,[data-branch-thread]) .c-l2 i { font-style:normal; flex:none }
+:is(.dc-talk,[data-branch-thread]) .c-l2 > .cut { flex:1 }
+:is(.dc-talk,[data-branch-thread]) .c-l2 b { flex:none; font-weight:500 }
+:is(.dc-talk,[data-branch-thread]) .c-p { flex:none; max-width:45%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:color-mix(in oklab, var(--fg) 45%, var(--fg-muted)) }
+:is(.dc-talk,[data-branch-thread]) .c-st-word[data-status="working"] { color:var(--emerald) }
+:is(.dc-talk,[data-branch-thread]) .c-st-word[data-status="waiting"] { color:var(--amber) }
+:is(.dc-talk,[data-branch-thread]) .c-st-word[data-status="error"] { color:color-mix(in oklab, var(--rose) 80%, var(--fg)) }
+
+/* Unread: 8px accent dot in the status slot + 700 title weight (no "finished" check) */
+:is(.dc-talk,[data-branch-thread]) .c-new-wrap { flex:none; display:grid; place-items:center; width:14px; height:14px }
+:is(.dc-talk,[data-branch-thread]) .c-new { display:block; width:8px; height:8px; border-radius:9999px; background:var(--accent) }
+:is(.dc-talk,[data-branch-thread]) .c-row[data-unread="true"] .c-l1 b, :is(.dc-talk,[data-branch-thread]) .c-kid[data-unread="true"] .c-kt > .cut { font-weight:700; color:var(--fg) }
+:is(.dc-talk,[data-branch-thread]) .c-row[data-unread="true"] .c-l2 { color:color-mix(in oklab, var(--fg) 55%, var(--fg-muted)) }
+
+/* Row hover & state lights (static; only faces and active circles move) */
+:is(.dc-talk,[data-branch-thread]) .c-row:not([data-active="true"]):hover, :is(.dc-talk,[data-branch-thread]) .c-kid:not([data-active="true"]):hover { background-color:color-mix(in oklab, var(--fg) 7%, transparent) }
+:is(.dc-talk,[data-branch-thread]) .c-row[data-active="true"] .c-l1 b { font-weight:600 }
+:is(.dc-talk,[data-branch-thread]) .c-row[data-active="true"] :is(.c-l2, .conv-time) { color:color-mix(in oklab, var(--fg) 55%, var(--fg-muted)) }
+
+/* Temporary conversation: dashed circle around face + italic title */
+:is(.dc-talk,[data-branch-thread]) .c-row[data-tmp="true"] .conv-face { outline:1.5px dashed color-mix(in oklab, var(--fg) 40%, transparent); outline-offset:2px; border-radius:9999px }
+:is(.dc-talk,[data-branch-thread]) .c-row[data-tmp="true"] .c-l1 b { font-style:italic }
+
+:is(.dc-talk,[data-branch-thread]) .c-kid { position:relative; display:flex; align-items:center; gap:var(--space-1\.5); width:100%; min-height:28px; padding:var(--space-1) var(--space-2) var(--space-1) calc(40px + 4px); border:0; border-radius:8px; background:transparent; text-align:left; font-size:12px; line-height:16px; color:color-mix(in oklab, var(--fg) 70%, var(--fg-muted)); --press:1 }
+:is(.dc-talk,[data-branch-thread]) .c-kt { flex:1; min-width:0; display:grid }
+:is(.dc-talk,[data-branch-thread]) .c-kid small { font-weight:400 }
+:is(.dc-talk,[data-branch-thread]) .c-knot { position:absolute; left:30px; width:8px; height:8px; border-radius:9999px; box-shadow:inset 0 0 0 2px var(--line) }
+:is(.dc-talk,[data-branch-thread]) .c-kid::before { content:""; position:absolute; left:19px; top:-2px; height:calc(50% + 3px); width:10px; border:2px solid var(--line); border-width:0 0 2px 2px; border-radius:0 0 0 8px; pointer-events:none }
+:is(.dc-talk,[data-branch-thread]) .c-kid[data-more="true"]::after { content:""; position:absolute; left:19px; top:-2px; bottom:-2px; width:2px; background:var(--line); pointer-events:none }
+:is(.dc-talk,[data-branch-thread]) .c-kid:is(:hover, [data-active="true"]) .c-knot { background:var(--k); box-shadow:none }
+:is(.dc-talk,[data-branch-thread]) .c-kid[data-active="true"] { color:var(--fg); font-weight:600; background:radial-gradient(150px 34px at 40px 116%, color-mix(in oklab, var(--k) 36%, transparent), transparent), linear-gradient(180deg, color-mix(in oklab, var(--fg) 9%, var(--elevated)), var(--elevated)); box-shadow:inset 0 0 0 1px var(--hairline-strong) }
+:is([data-theme="light"], [data-theme="mgla"], [data-theme="sakura"]) :is(.dc-talk,[data-branch-thread]) .c-kid[data-active="true"] { background:radial-gradient(150px 34px at 40px 116%, color-mix(in oklab, var(--k) 26%, transparent), transparent), var(--elevated) }

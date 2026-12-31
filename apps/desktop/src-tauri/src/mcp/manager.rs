@@ -106,6 +106,7 @@ impl McpEngine {
             WriteAction::OpenSession(req) => self.why_ask_to_open(session, &lead, req, args),
             WriteAction::CreateWorktree { project_path, .. } => return self.rule_in_project(session, project_path),
             WriteAction::SendTask { slug, .. } => self.why_ask_about_child(session, &lead, slug, true),
+            WriteAction::StopSessionWork { slug, .. } => self.why_ask_about_child(session, &lead, slug, true),
             WriteAction::CloseSession { slug, .. } => match self.host.child_session(&lead, slug) {
                 Some(child) if !session.project_path.is_empty() && self.host.same_close_project(&session.project_path, &child.path) => None,
                 Some(_) => Some(tr!("to inny projekt niż projekt Kierownika", "this is another project than the Manager's").into()),
@@ -366,6 +367,7 @@ mod tests {
         for (tool, args) in [
             ("create_worktree", json!({ "projectPath": d.project, "name": "a" })),
             ("send_task", json!({ "slug": "acme-2", "task": "Popraw B" })),
+            ("stop_session_work", json!({ "slug": "acme-2" })),
             ("set_session_model", json!({ "slug": "acme-2", "effort": "high" })),
             ("close_session", json!({ "slug": "acme-2" })),
         ] {
@@ -373,9 +375,9 @@ mod tests {
         }
         assert_eq!(d.host.opened.lock().unwrap()[0].parent.as_deref(), Some("acme-1"));
         // Its own counter, and closing is free.
-        assert_eq!(d.used(), (Some(4), None));
+        assert_eq!(d.used(), (Some(5), None));
         let log = d.engine.action_log(10);
-        assert_eq!(log.len(), 5);
+        assert_eq!(log.len(), 6);
         assert!(log.iter().all(|e| e.decision == ActionDecision::Automatic && e.decided_by.as_deref() == Some(DECIDED_BY) && e.ok));
     }
 
@@ -402,10 +404,12 @@ mod tests {
         assert_eq!(card("close_session", json!({ "slug": "kid" })), "Zamknij podsesję\nsesja: kid");
         let opens = card("open_session", d.open());
         assert!(opens.starts_with(&format!("Otwórz sesję\nprojekt: {}\nagent: codex\n", d.project)) && opens.ends_with("\nzadanie: Zrób A"), "{opens}");
+        let stopped = card("stop_session_work", json!({ "slug": "kid" }));
+        assert_eq!(stopped, "Zatrzymaj pracę podsesji\nsesja: kid\nkolejka: zachowaj wstrzymane");
         let sent = card("send_task", json!({ "slug": "kid", "task": "Dopisz test" }));
-        assert!(sent.starts_with("Wyślij zadanie do podsesji\nsesja: kid\ndopasowanie: ") && sent.ends_with("\nzadanie: Dopisz test"), "{sent}");
+        assert!(sent.starts_with("Wyślij zadanie do podsesji\nsesja: kid\ndopasowanie: ") && sent.contains("\nkiedy: od razu\n") && sent.ends_with("\nzadanie: Dopisz test"), "{sent}");
         assert_eq!(card("set_session_model", json!({ "slug": "kid", "model": "haiku" })), "Zmień model podsesji\nsesja: kid\nmodel: haiku\nwysiłek: (bez zmian)");
-        for text in [opens, sent] {
+        for text in [opens, sent, stopped] {
             for english in ["session", "project:", "account", "effort", "(default)", "(new)", "task:"] {
                 assert!(!text.contains(english), "{english} in {text}");
             }
@@ -508,7 +512,7 @@ mod tests {
         // The Manager's own work goes on.
         d.call("open_session", d.open()).unwrap();
         // The list of what goes without a card is closed: a new write tool has to ask.
-        let free = ["open_session", "create_worktree", "send_task", "set_session_model", "close_session"];
+        let free = ["open_session", "create_worktree", "send_task", "stop_session_work", "set_session_model", "close_session"];
         // Two are tried above, eight are below, and computer_control has its own gate before this rule.
         assert_eq!(WRITE_TOOLS.iter().filter(|t| !free.contains(t)).count(), 11, "a new write tool: add it to the cases here");
         for action in [
@@ -548,10 +552,12 @@ mod tests {
         assert!(d.card("close_session", json!({ "slug": "acme-7" })).contains("nie otworzył ten Kierownik"));
         for (tool, args) in [
             ("send_task", json!({ "slug": "acme-7", "task": "x" })),
+            ("stop_session_work", json!({ "slug": "acme-7" })),
             ("set_session_model", json!({ "slug": "acme-7", "effort": "low" })),
             ("send_task", json!({ "slug": "../acme-2", "task": "x" })),
+            ("stop_session_work", json!({ "slug": "../acme-2" })),
         ] { assert!(d.call(tool, args).unwrap_err().contains("only a session you opened")); }
-        assert!(d.host.tasks.lock().unwrap().is_empty() && d.host.closed.lock().unwrap().is_empty());
+        assert!(d.host.tasks.lock().unwrap().is_empty() && d.host.stopped.lock().unwrap().is_empty() && d.host.closed.lock().unwrap().is_empty());
     }
 
     #[test]

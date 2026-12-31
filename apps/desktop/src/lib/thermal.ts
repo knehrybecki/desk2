@@ -27,6 +27,9 @@ export interface ThermalStatus {
   sees: "cores" | "sensor" | "system" | "cpu" | "nothing";
   /** The classic Desk runs and is in charge. */
   standby: boolean;
+  /** %, the last 10 s; null where Desk cannot tell. */
+  cpuBusy?: number | null;
+  gpuBusy?: number | null;
 }
 
 export interface FansInfo {
@@ -79,7 +82,8 @@ export const slows = (mode: ThermalMode) => mode === "slow" || mode === "togethe
 
 /** The parts of the processor panel. The layout keeps the hidden ones, so a new part shows by itself. */
 export const CPU_PARTS: { id: string; label: string }[] = [
-  { id: "gauges", label: "Pierścienie: temperatura, użycie, obciążenie" },
+  { id: "why", label: "Co grzeje: procesor czy karta graficzna" },
+  { id: "gauges", label: "Pierścienie: temperatura, procesor, karta graficzna, obciążenie" },
   { id: "state", label: "Opis stanu: co Desk robi przy przegrzaniu" },
   { id: "history", label: "Historia użycia" },
   { id: "details", label: "Szczegóły: użytkownik, system, bezczynny" },
@@ -124,6 +128,26 @@ export function levelOf(celsius: number | null, { warm, hot }: ThermalColors): H
   return celsius >= hot ? "hot" : celsius >= warm ? "warm" : "";
 }
 export const LEVEL_COLOR: Record<HeatLevel, string | undefined> = { "": undefined, warm: "var(--amber)", hot: "var(--rose)" };
+
+export type HeatSource = "calm" | "cpu" | "gpu" | "both" | "idle" | "unknown";
+/** From here on something works hard enough to heat the computer. */
+const HARD = 50;
+/** What heats the computer. Null: no temperature, so nothing to explain; "unknown": Desk cannot see all that may heat it. */
+export function heatSource(celsius: number | null, colors: ThermalColors, cpu: number | null | undefined, gpu: number | null | undefined): HeatSource | null {
+  if (celsius === null) return null;
+  if (levelOf(celsius, colors) !== "hot") return "calm";
+  const [byCpu, byGpu] = [(cpu ?? 0) >= HARD, (gpu ?? 0) >= HARD];
+  if (byCpu && byGpu) return "both";
+  if (byCpu) return "cpu";
+  if (byGpu) return "gpu";
+  return cpu == null || gpu == null ? "unknown" : "idle";
+}
+
+/** For the bar: the graphics card, when it is what heats. Otherwise nothing. */
+export function cardText(s: ThermalStatus, colors: ThermalColors, tr: Tr): string {
+  const source = heatSource(s.celsius, colors, s.cpuBusy, s.gpuBusy);
+  return source === "gpu" || source === "both" ? fill(tr("karta {n}%"), { n: Math.round(s.gpuBusy!) }) : "";
+}
 
 /** Why the steps cannot be saved; null: they can. */
 export function stepsProblem(steps: FanStep[]): string | null {
@@ -185,7 +209,7 @@ export function stateLines(s: ThermalStatus, tr: Tr): string[] {
       ? say("Od {limit}°C Desk awaryjnie zatrzyma pracę w sesjach.", { limit: s.emergency })
       : say("Od {limit}°C Desk awaryjnie zatrzyma pracę w sesjach. Najgorętszy czujnik ma {c}°C.", { limit: s.emergency, c: s.hottest }));
   }
-  return lines.length ? lines : [say("Przy przegrzaniu Desk nic nie robi. Zmienisz to w Opcjach.")];
+  return lines.length ? lines : [say("Przy przegrzaniu Desk nic nie robi. Zmienisz to w Ustawieniach.")];
 }
 
 /** What to announce between two readings; null: nothing worth it. */

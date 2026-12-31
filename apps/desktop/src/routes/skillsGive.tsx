@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { Check, CircleAlert, FileText, KeyRound, RefreshCw, Undo2 } from "lucide-react";
+import { Check, CircleAlert, FileText, KeyRound, Undo2 } from "lucide-react";
 import { AgentAvatar } from "@/components/AgentAvatar";
-import { Dialog } from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogFoot, DialogHead } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
 import type { GivenRow, KeepChoice, LinkChoice, SharedLink, SharedOverview } from "@/lib/skillsShareApi";
 import { useT } from "@/state/prefs";
@@ -28,7 +29,7 @@ export function GiveDialog({ all, busy, stale, onGive, onClose }: { all: SharedO
   const stays = [...all.connectors, ...all.plugins, ...new Set(refused.map((r) => r.name))];
   return (
     <Dialog modal className="sk-dialog" label={t("sks.give")} onClose={busy ? () => {} : onClose}>
-      <header><h2>{t("sks.give")}</h2><p>{t("sks.dialogHint")}</p></header>
+      <DialogHead title={t("sks.give")} subtitle={t("sks.dialogHint")} />
       <div className="sk-body">
         <section>
           <h3>{t("sks.who")}</h3>
@@ -37,7 +38,7 @@ export function GiveDialog({ all, busy, stale, onGive, onClose }: { all: SharedO
             const damaged = all.damaged.find((d) => d.agent === a), held = yes ? heldBack(all, picks, a).map((l) => l.name).join(", ") : "";
             const now = [both(s, c), held && t("sks.heldBack", { names: held })].filter(Boolean).join(" · ");
             return (
-              <label key={a}>
+              <label key={a} className="check">
                 <input type="checkbox" checked={yes} disabled={!!damaged} onChange={() => set({ agents: yes ? without(picks.agents, a) : all.agents.filter((x) => x === a || picks.agents.includes(x)) })} />
                 <AgentAvatar id={a} size="sm" />
                 <span className="sk-two"><b>{nameOf(a)}</b><span>{damaged ? <span className="t-rose">{underName(a, damaged.why)}</span> : !yes ? t("sks.noChange") : now || t(lacksLinks(all, a).length ? "sks.noChange" : "sks.already")}</span></span>
@@ -92,16 +93,16 @@ export function GiveDialog({ all, busy, stale, onGive, onClose }: { all: SharedO
         )}
         <KeepRow on={picks.keep} disabled={busy} onChange={(v) => setPicks((was) => withKeep(was, v))} />
         {(keyed.length > 0 || picks.keep) && (
-          <label className="sk-consent"><input type="checkbox" checked={picks.keys} onChange={() => set({ keys: !picks.keys })} />
+          <label className="check sk-consent"><span className="sk-mark"><input type="checkbox" checked={picks.keys} onChange={() => set({ keys: !picks.keys })} /></span>
             <span className="sk-two"><b>{t(!picks.keep ? "sks.consent" : keyed.length ? "sks.consentAlways" : "sks.consentLater", { names: keyed.map((l) => l.name).join(", ") })}</b><span>{t("sks.consentHint")}</span></span></label>
         )}
       </div>
-      <footer>
+      <DialogFoot className="sk-foot">
         <span className="sk-soft">{stale ? <span className="t-rose" role="alert">{stale}</span> : keyed.length > 0 && !picks.keys ? t("sks.without", { names: keyed.map((l) => l.name).join(", ") }) : t("sks.undoHint")}</span>
-        <span className="row"><button type="button" className="btn-ghost" disabled={busy} onClick={onClose}>{t("sks.cancel")}</button>
-          <button type="button" className="btn-primary" disabled={busy || !!stale || !total} onClick={() => onGive(picks.agents, sent, keepOf(all, picks))}>
-            {busy ? <><RefreshCw size={14} className="is-loading-icon" aria-hidden />{t("sks.saving")}</> : total ? t("sks.giveNow", { what: total }) : t("sks.nothing")}</button></span>
-      </footer>
+        <span className="row"><Button variant="quiet" disabled={busy} onClick={onClose}>{t("sks.cancel")}</Button>
+          <Button variant="primary" busy={busy} disabled={!!stale || !total} onClick={() => onGive(picks.agents, sent, keepOf(all, picks))}>
+            {busy ? t("sks.saving") : total ? t("sks.giveNow", { what: total }) : t("sks.nothing")}</Button></span>
+      </DialogFoot>
     </Dialog>
   );
 }
@@ -117,7 +118,7 @@ export function ResultDialog({ rows, trouble, saved, open, busy, onUndo, onAgain
   const title = bad.length ? t("sks.notSaved", { agents: namesOf(bad.map((r) => r.agent)) }) : trouble?.length ? count("doneTrouble", trouble.length) : t("sks.done");
   return (
     <Dialog modal className="sk-dialog is-small" label={title} onClose={onClose}>
-      <header><h2>{title}</h2></header>
+      <DialogHead title={title} />
       <div className="sk-body">
         <ul className="sk-rows">{rows.map((r) => {
           const what = both(r.skills, r.links);
@@ -129,17 +130,17 @@ export function ResultDialog({ rows, trouble, saved, open, busy, onUndo, onAgain
         })}</ul>
         {trouble === null && <p role="status">{t("sks.checking")}</p>}
         {trouble?.map((name) => (
-          <div className="sk-trouble" key={name}><CircleAlert size={16} className="t-rose" aria-hidden /><span className="sk-two"><b>{t("sks.noAnswer", { name })}</b><span>{t("sks.noAnswerHint")}</span></span></div>
+          <div className="sk-trouble" key={name}><span className="sk-mark"><CircleAlert size={16} className="t-rose" aria-hidden /></span><span className="sk-two"><b>{t("sks.noAnswer", { name })}</b><span>{t("sks.noAnswerHint")}</span></span></div>
         ))}
         {saved && <p>{t("sks.works")}{open.n > 0 && ` ${count("sessions", open.n, { agents: namesOf(open.agents) })}`}</p>}
       </div>
-      <footer>
+      <DialogFoot className="sk-foot">
         {saved ? <button type="button" className="btn-ghost" disabled={busy} onClick={onUndo}><Undo2 size={14} aria-hidden />{t(bad.length ? "sks.undoAll" : "sks.undo")}</button> : <span />}
         <span className="row">
           {file && <button type="button" className="btn-ghost" onClick={() => onFile(file)}><FileText size={14} aria-hidden />{t("sks.showFile")}</button>}
           {bad.length ? <button type="button" className="btn-primary" disabled={busy} onClick={onAgain}>{t("sks.again")}</button> : <button type="button" className="btn-primary" onClick={onClose}>{t("sks.close")}</button>}
         </span>
-      </footer>
+      </DialogFoot>
     </Dialog>
   );
 }
@@ -149,11 +150,10 @@ export function OneDialog({ link, agents, busy, onGive, onClose }: { link: Share
   const t = useT();
   return (
     <Dialog modal className="sk-dialog is-small" label={t("sks.oneTitle", { name: link.name })} onClose={onClose}>
-      <header><h2>{t("sks.oneTitle", { name: link.name })}</h2>
-        <p className="row wrap">{t("sks.oneTo")} {agents.map((a) => <span className="row" key={a}><AgentAvatar id={a} size="xs" />{nameOf(a)}</span>)}</p></header>
+      <DialogHead title={t("sks.oneTitle", { name: link.name })} subtitle={<span className="row wrap">{t("sks.oneTo")} {agents.map((a) => <span className="row" key={a}><AgentAvatar id={a} size="xs" />{nameOf(a)}</span>)}</span>} />
       <div className="sk-body"><Place link={link} />{link.key && <span className="sk-place"><KeyRound size={14} aria-hidden /><span>{t("sks.oneKey")}</span></span>}</div>
-      <footer><span /><span className="row"><button type="button" className="btn-ghost" onClick={onClose}>{t("sks.cancel")}</button>
-        <button type="button" className="btn-primary" disabled={busy || !agents.length} onClick={onGive}>{t(link.key ? "sks.oneGiveKey" : "sks.oneGive")}</button></span></footer>
+      <DialogFoot><Button variant="quiet" onClick={onClose}>{t("sks.cancel")}</Button>
+        <Button variant="primary" disabled={busy || !agents.length} onClick={onGive}>{t(link.key ? "sks.oneGiveKey" : "sks.oneGive")}</Button></DialogFoot>
     </Dialog>
   );
 }

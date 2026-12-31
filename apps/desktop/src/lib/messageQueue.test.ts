@@ -453,4 +453,104 @@ describe("MessageQueue", () => {
     expect(prompt).toContain("m49 ");
     expect(prompt).not.toContain("m0 ");
   });
+
+  it("delivers urgent addNow via steer on busy Claude without interrupting and with owner=false for delegated tasks", async () => {
+    const { s, q, b, id, emit, reads } = mk();
+    const given = reads();
+    await s.send(id, "first");
+    emit(id, { type: "text_delta", text: "Working." });
+    const res = q.addNow(id, "fix bug now", []);
+    expect(res.action).toBe("steer");
+    await tick();
+    expect(b.interrupt).not.toHaveBeenCalled();
+    expect(b.steer).toHaveBeenCalledTimes(1);
+    // Delegated task (no owner mark): owner flag must not be true.
+    expect(vi.mocked(b.steer!).mock.calls[0][5]).toBeUndefined();
+    expect(q.outcomeOf(res.id)).toBeUndefined();
+    emit(id, { type: "message_taken", id: given[0], text: "fix bug now", attachments: [] });
+    expect(q.outcomeOf(res.id)).toBe("taken_by_steer");
+    expect(q.list(id)).toEqual([]);
+  });
+
+  it("preempts a non-steer agent safely, places urgent task at front with continuation note, and preserves queued after tasks", async () => {
+    const { s, q, b, id, end } = mk(memory(), { selectedModel: { agent: "codex", id: "gpt-5", name: "GPT-5", efforts: [], effort: null } });
+    await s.send(id, "first");
+    q.add(id, "later work 1", [], "after");
+    q.add(id, "later work 2", [], "after");
+    const res = q.addNow(id, "urgent fix", []);
+    expect(res.action).toBe("interrupt");
+    expect(b.interrupt).toHaveBeenCalledTimes(1);
+    expect(q.list(id).map((m) => m.text)).toEqual(["urgent fix", "later work 1", "later work 2"]);
+
+    // Interrupted turn settles: urgent task runs first with continuation note, and nothing else in queue is lost or held.
+    await end(true);
+    expect(q.outcomeOf(res.id)).toBe("sent_after_interrupt");
+    const sentPrompt = vi.mocked(b.send).mock.calls[1][1];
+    expect(sentPrompt).toContain("urgent fix");
+    expect(sentPrompt).toMatch(/przerwan|interrupted/i);
+    expect(q.list(id).map((m) => [m.text, !!m.held])).toEqual([["later work 1", false], ["later work 2", false]]);
+
+    await end(false);
+    expect(vi.mocked(b.send).mock.calls[2][1]).toBe("later work 1");
+    await end(false);
+    expect(vi.mocked(b.send).mock.calls[3][1]).toBe("later work 2");
+  });
+
+  it("does not interrupt a non-steer agent while waiting for owner approval and keeps the urgent task at front", async () => {
+    const { s, q, b, id, emit, end } = mk(memory(), { selectedModel: { agent: "codex", id: "gpt-5", name: "GPT-5", efforts: [], effort: null } });
+    await s.send(id, "first");
+    q.add(id, "later work", [], "after");
+    emit(id, { type: "permission_request", id: "p1", tool: "Bash", summary: "rm -rf /tmp/x" });
+    const res = q.addNow(id, "urgent fix", []);
+    expect(res).toMatchObject({ action: "blocked", reason: "approval" });
+    expect(b.interrupt).not.toHaveBeenCalled();
+    expect(q.list(id).map((m) => m.text)).toEqual(["urgent fix", "later work"]);
+    emit(id, { type: "permission_cancelled", id: "p1" });
+    await end(false);
+    expect(vi.mocked(b.send).mock.calls[1][1]).toBe("urgent fix");
+  });
+
+  it("handles turn-end races cleanly (delivers exactly once) and preserves order of two urgent tasks", async () => {
+    // Race 1: non-steer turn finishes naturally right as interrupt is issued -> delivered once without interrupted note.
+    const a = mk(memory(), { selectedModel: { agent: "codex", id: "gpt-5", name: "GPT-5", efforts: [], effort: null } });
+    await a.s.send(a.id, "first");
+    a.q.add(a.id, "after 1", [], "after");
+    const r1 = a.q.addNow(a.id, "now 1", []);
+    const r2 = a.q.addNow(a.id, "now 2", []);
+    expect(a.b.interrupt).toHaveBeenCalledTimes(1);
+    expect(a.q.list(a.id).map((m) => m.text)).toEqual(["now 1", "now 2", "after 1"]);
+    await a.end(false);
+    expect(a.q.outcomeOf(r1.id)).toBe("sent_direct");
+    expect(vi.mocked(a.b.send).mock.calls.map((c) => c[1])).toEqual(["first", "now 1"]);
+    await a.end(false);
+    expect(a.q.outcomeOf(r2.id)).toBe("sent_direct");
+    expect(vi.mocked(a.b.send).mock.calls.map((c) => c[1])).toEqual(["first", "now 1", "now 2"]);
+
+    // Race 2: Claude steer rejects because turn ended at the exact moment -> delivered once via send.
+    const c = mk();
+    await c.s.send(c.id, "first");
+    vi.mocked(c.b.steer!).mockRejectedValueOnce(new Error("No turn is running"));
+    const rc = c.q.addNow(c.id, "late steer", []);
+    await c.end(false);
+    expect(c.q.outcomeOf(rc.id)).toBe("sent_direct");
+    expect(vi.mocked(c.b.send).mock.calls.map((x) => x[1])).toEqual(["first", "late steer"]);
+  });
+
+  it("lets sendNow interrupt a busy non-steer agent and lets holdWaiting / clearWaiting stop safely", async () => {
+    const { s, q, b, id, end } = mk(memory(), { selectedModel: { agent: "codex", id: "gpt-5", name: "GPT-5", efforts: [], effort: null } });
+    await s.send(id, "first");
+    const a1 = q.add(id, "wait 1", [], "after");
+    const a2 = q.add(id, "wait 2", [], "after");
+    q.sendNow(id, a2);
+    expect(b.interrupt).toHaveBeenCalledTimes(1);
+    expect(q.list(id).map((m) => m.text)).toEqual(["wait 2", "wait 1"]);
+    // Manual stop cancels preempt and holds queue.
+    expect(q.holdWaiting(id)).toBe(2);
+    await end(true);
+    expect(vi.mocked(b.send)).toHaveBeenCalledTimes(1);
+    expect(q.list(id).every((m) => m.held)).toBe(true);
+    expect(q.clearWaiting(id)).toBe(2);
+    expect(q.list(id)).toEqual([]);
+    expect(q.outcomeOf(a1)).toBe("removed");
+  });
 });

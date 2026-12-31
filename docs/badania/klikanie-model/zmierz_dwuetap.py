@@ -66,7 +66,7 @@ def make_e5_encoder(e5_dir: Path):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--stage2", required=True, choices=["bge_reranker", "qwen35_2b"])
+    ap.add_argument("--stage2", required=True, choices=["bge_reranker", "qwen35_2b", "qwen3vl_2b"])
     ap.add_argument("--device", required=True, choices=["cpu4", "gpu"])
     ap.add_argument("--top-k", type=int, default=15)
     ap.add_argument("--dataset", default=str(Path(__file__).parent / "zestaw_prob.json"))
@@ -116,7 +116,11 @@ def main():
             "--port", str(port), "--host", "127.0.0.1", "-c", "8192", "-b", "2048", "-ub", "2048", "--no-warmup",
         ]
     else:
-        mpath = models_dir / "Qwen3.5-2B-Q4_K_M.gguf"
+        mpath = models_dir / (
+            "Qwen3VL-2B-Instruct-Q4_K_M.gguf"
+            if args.stage2 == "qwen3vl_2b"
+            else "Qwen3.5-2B-Q4_K_M.gguf"
+        )
         cmd = [
             "nice", "-n", "10", str(bin_dir / "llama-server"),
             "-m", str(mpath), "-t", "4", "-tb", "4", "-ngl", ngl,

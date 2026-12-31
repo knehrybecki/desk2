@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 static SETTINGS_LOCK: Mutex<()> = Mutex::new(());
-const VAULT_ERROR: &str = "Nie można uzyskać dostępu do systemowego pęku kluczy.";
 const SETTINGS_ERROR: &str = "Nie można odczytać ustawień kanałów automatyzacji.";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -53,58 +52,8 @@ pub struct Status {
     pub grok_ready: bool,
     pub hosts: Vec<String>,
 }
-pub trait Vault: Send + Sync {
-    fn put(&self, id: &str, secret: &[u8]) -> Result<(), String>;
-    fn get(&self, id: &str) -> Result<Vec<u8>, String>;
-    fn delete(&self, id: &str);
-}
-pub struct SystemVault;
-impl Vault for SystemVault {
-    fn put(&self, id: &str, secret: &[u8]) -> Result<(), String> {
-        #[cfg(all(target_os = "macos", not(test)))]
-        {
-            security_framework::passwords::set_generic_password(
-                crate::env::identifier_for(crate::env::is_dev()),
-                id,
-                secret,
-            )
-            .map_err(|_| VAULT_ERROR.into())
-        }
-        #[cfg(any(not(target_os = "macos"), test))]
-        {
-            let _ = (id, secret);
-            Err(VAULT_ERROR.into())
-        }
-    }
-    fn get(&self, id: &str) -> Result<Vec<u8>, String> {
-        #[cfg(all(target_os = "macos", not(test)))]
-        {
-            security_framework::passwords::get_generic_password(
-                crate::env::identifier_for(crate::env::is_dev()),
-                id,
-            )
-            .map_err(|_| VAULT_ERROR.into())
-        }
-        #[cfg(any(not(target_os = "macos"), test))]
-        {
-            let _ = id;
-            Err(VAULT_ERROR.into())
-        }
-    }
-    fn delete(&self, id: &str) {
-        #[cfg(all(target_os = "macos", not(test)))]
-        {
-            let _ = security_framework::passwords::delete_generic_password(
-                crate::env::identifier_for(crate::env::is_dev()),
-                id,
-            );
-        }
-        #[cfg(any(not(target_os = "macos"), test))]
-        {
-            let _ = id;
-        }
-    }
-}
+pub use crate::api_bots::vault::{SystemVault::Channels as SystemVault, Vault};
+
 fn file(support: &Path) -> PathBuf {
     support.join("automation-channels.json")
 }
@@ -228,7 +177,7 @@ pub fn save(support: &Path, vault: &dyn Vault, input: Input) -> Result<Status, S
         secret(value)?;
     }
     let mut created = vec![];
-    let result: Result<(), String> = (|| {
+    let result: Result<Stored, String> = (|| {
         let mut next = Stored {
             settings: input.settings,
             smtp_key: previous.smtp_key.clone(),
@@ -240,7 +189,7 @@ pub fn save(support: &Path, vault: &dyn Vault, input: Input) -> Result<Status, S
         ] {
             if let Some(value) = value {
                 let id = format!("automations-{kind}-{:016x}", rand::random::<u64>());
-                vault.put(&id, value.as_bytes()).map_err(|_| VAULT_ERROR)?;
+                vault.put(&id, &value)?;
                 created.push(id.clone());
                 *slot = Some(id);
             }
@@ -255,21 +204,27 @@ pub fn save(support: &Path, vault: &dyn Vault, input: Input) -> Result<Status, S
             &file(support),
             &serde_json::to_vec_pretty(&next).map_err(|_| SETTINGS_ERROR)?,
         )?;
-        for old in [previous.smtp_key.as_ref(), previous.grok_key.as_ref()]
-            .into_iter()
-            .flatten()
-        {
-            if next.smtp_key.as_ref() != Some(old) && next.grok_key.as_ref() != Some(old) {
-                vault.delete(old);
+        Ok(next)
+    })();
+    let next = result.inspect_err(|_| {
+        for id in created {
+            let _ = vault.delete(&id);
+        }
+    })?;
+    // The metadata already points to the new entries. Never roll them back if cleanup fails.
+    let mut cleanup_error = None;
+    for old in [previous.smtp_key.as_ref(), previous.grok_key.as_ref()].into_iter().flatten() {
+        if next.smtp_key.as_ref() != Some(old) && next.grok_key.as_ref() != Some(old) {
+            if let Err(error) = vault.delete(old) {
+                cleanup_error = Some(error);
             }
         }
-        Ok(())
-    })();
-    if let Err(e) = result {
-        for id in created {
-            vault.delete(&id);
-        }
-        return Err(e);
+    }
+    if let Some(error) = cleanup_error {
+        return Err(format!("{} {}", tr!(
+            "Zapisano ustawienia, ale nie udało się usunąć poprzednich danych z pęku kluczy.",
+            "Settings saved, but the previous credentials could not be removed from the keychain."
+        ), String::from(error)));
     }
     status(support)
 }
@@ -284,7 +239,7 @@ pub fn smtp_secret(support: &Path, vault: &dyn Vault) -> Result<(Smtp, String), 
         ..Settings::default()
     })?;
     let key = saved.smtp_key.ok_or("Brak hasła SMTP w pęku kluczy.")?;
-    let value = String::from_utf8(vault.get(&key)?).map_err(|_| VAULT_ERROR)?;
+    let value = vault.required(&key)?;
     secret(&value)?;
     Ok((smtp, value))
 }
@@ -295,7 +250,7 @@ pub fn grok_secret(support: &Path, vault: &dyn Vault) -> Result<(String, String)
         return Err("Skonfiguruj model Grok.".into());
     }
     let key = saved.grok_key.ok_or("Brak klucza xAI w pęku kluczy.")?;
-    let value = String::from_utf8(vault.get(&key)?).map_err(|_| VAULT_ERROR)?;
+    let value = vault.required(&key)?;
     secret(&value)?;
     Ok((saved.settings.grok_model, value))
 }
@@ -459,23 +414,26 @@ impl Services for NativeServices {
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+    use crate::api_bots::vault::VaultError;
     #[derive(Default)]
-    struct MemoryVault(Mutex<BTreeMap<String, Vec<u8>>>);
+    struct MemoryVault {
+        entries: Mutex<BTreeMap<String, String>>,
+        fail_delete: bool,
+    }
     impl Vault for MemoryVault {
-        fn put(&self, id: &str, s: &[u8]) -> Result<(), String> {
-            self.0.lock().unwrap().insert(id.into(), s.into());
+        fn put(&self, id: &str, s: &str) -> Result<(), VaultError> {
+            self.entries.lock().unwrap().insert(id.into(), s.into());
             Ok(())
         }
-        fn get(&self, id: &str) -> Result<Vec<u8>, String> {
-            self.0
-                .lock()
-                .unwrap()
-                .get(id)
-                .cloned()
-                .ok_or("missing".into())
+        fn get(&self, id: &str) -> Result<Option<String>, VaultError> {
+            Ok(self.entries.lock().unwrap().get(id).cloned())
         }
-        fn delete(&self, id: &str) {
-            self.0.lock().unwrap().remove(id);
+        fn delete(&self, id: &str) -> Result<(), VaultError> {
+            if self.fail_delete {
+                return Err(VaultError::Locked);
+            }
+            self.entries.lock().unwrap().remove(id);
+            Ok(())
         }
     }
     fn input() -> Input {
@@ -528,19 +486,30 @@ mod tests {
         assert!(status(dir.path()).is_err());
         assert!(smtp_secret(dir.path(), &vault).is_err());
         assert!(save(dir.path(), &vault, input()).is_err());
-        assert!(vault.0.lock().unwrap().is_empty());
+        assert!(vault.entries.lock().unwrap().is_empty());
     }
     #[test]
     fn disabled_channels_do_not_create_or_keep_credentials() {
         let dir = tempfile::tempdir().unwrap();
         let vault = MemoryVault::default();
         save(dir.path(), &vault, input()).unwrap();
-        assert_eq!(vault.0.lock().unwrap().len(), 2);
+        assert_eq!(vault.entries.lock().unwrap().len(), 2);
         let mut disabled = input();
         disabled.settings = Settings::default();
         let state = save(dir.path(), &vault, disabled).unwrap();
         assert!(!state.smtp_ready && !state.grok_ready);
-        assert!(vault.0.lock().unwrap().is_empty());
+        assert!(vault.entries.lock().unwrap().is_empty());
+    }
+    #[test]
+    fn cleanup_failure_does_not_erase_the_newly_selected_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = MemoryVault { fail_delete: true, ..Default::default() };
+        save(dir.path(), &vault, input()).unwrap();
+        let mut replacement = input();
+        replacement.grok_key = Some("replacement".into());
+        let error = save(dir.path(), &vault, replacement).err().unwrap();
+        assert!(error.contains("Secret Service"));
+        assert_eq!(grok_secret(dir.path(), &vault).unwrap().1, "replacement");
     }
     #[test]
     fn consent_revocation_stops_external_delivery_and_review() {

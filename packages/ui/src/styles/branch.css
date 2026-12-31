@@ -1,0 +1,46 @@
+[data-branch-thread] { --se-thread:color-mix(in oklab, var(--fg) 17%, var(--rail)); --line:var(--se-thread); --lum:.72; --am:var(--amber) }
+:is([data-theme="light"], [data-theme="mgla"], [data-theme="sakura"]) [data-branch-thread] { --lum:.62; --am:oklch(from var(--amber) .78 .15 h) }
+[data-branch-thread] :is(.se-item-row, .c-kid, .c-row) { --k:oklch(from var(--av-base, var(--accent)) var(--lum) min(calc(c * 1.8), .17) h); --kk:oklch(from var(--av-base, var(--accent)) var(--lum) min(calc(c * 1.8), .16) calc(h + var(--av-k2, 55))) }
+:is(.se,[data-branch-thread]) .se-item-row{margin-top:var(--space-0\.5);position:relative}
+:is(.se,[data-branch-thread]) .se-item{display:flex;align-items:center;text-align:left;width:100%;position:relative;min-height:44px;padding:var(--space-1) var(--space-2);gap:var(--space-2);border-radius:12px}
+/* "Gałązka" (Własny UI 6): the thread runs only in the gaps between faces on axis x = 20 px; sub-sessions and helpers leave it on an arc. */
+:is(.se,[data-branch-thread]) .se-item-row[data-depth="0"]:not(:first-child)::before{content:"";position:absolute;z-index:1;left:19px;top:-4px;height:11px;width:2px;border-radius:1px;background:var(--se-thread);pointer-events:none}
+:is(.se,[data-branch-thread]) .se-item-row[data-depth="0"]:has(.se-crown):not(:first-child)::before{height:7px}
+:is(.se,[data-branch-thread]) .se-item-row[data-depth="0"]:is([data-more="true"],:has(+ .fr-tree-row))>.se-item::after{content:"";position:absolute;left:19px;bottom:-1px;height:9px;width:2px;border-radius:1px;background:var(--se-thread);pointer-events:none}
+:is(.se,[data-branch-thread]) .se-item-row[data-depth]:not([data-depth="0"]){isolation:isolate}
+:is(.se,[data-branch-thread]) .se-item-row[data-depth]:not([data-depth="0"])>:is(.se-item,.se-fold){position:relative;z-index:1}
+:is(.se,[data-branch-thread]) .se-item-row[data-depth="1"]{padding-left:32px;--se-x:19px;--se-cx:35px}
+:is(.se,[data-branch-thread]) .se-item-row[data-depth="2"]{padding-left:48px;--se-x:35px;--se-cx:51px}
+:is(.se,[data-branch-thread]) .se-item-row[data-depth="3"]{padding-left:64px;--se-x:51px;--se-cx:67px}
+:is(.se,[data-branch-thread]) .se-helper{position:relative;gap:6px;min-width:0;min-height:26px;width:100%;margin-left:0;padding:var(--space-1) var(--space-2) var(--space-1) calc(40px + 4px);font-size:11px;line-height:16px;text-align:left;border-radius:8px;color:var(--fg-muted);--se-x:19px}
+:is(.se,[data-branch-thread]) .se-helper[data-depth="2"]{padding-left:calc(48px + 12px);--se-x:35px}
+:is(.se,[data-branch-thread]) .se-helper[data-depth="3"]{padding-left:calc(64px + 12px);--se-x:51px}
+:is(.se,[data-branch-thread]) .se-helper[data-depth="4"]{padding-left:calc(80px + 12px);--se-x:67px}
+:is(.se,[data-branch-thread]) :is(.se-item-row[data-depth="1"],.se-item-row[data-depth="2"],.se-item-row[data-depth="3"],.se-helper)::before{content:"";position:absolute;left:var(--se-x,19px);top:-2px;height:calc(50% + 3px);width:18px;border:2px solid var(--se-thread);border-width:0 0 2px 2px;border-radius:0 0 0 12px;pointer-events:none}
+:is(.se,[data-branch-thread]) .se-helper::before{width:26px}
+:is(.se,[data-branch-thread]) :is(.se-item-row[data-depth]:not([data-depth="0"]),.se-helper):is([data-rails]:not([data-rails=""]),[data-kids="true"],:has(~ .fr-tree-row))::after{content:"";position:absolute;left:0;top:-2px;bottom:-2px;width:70px;pointer-events:none;background-repeat:no-repeat;background-image:linear-gradient(var(--r0,transparent),var(--r0,transparent)),linear-gradient(var(--r1,transparent),var(--r1,transparent)),linear-gradient(var(--r2,transparent),var(--r2,transparent)),linear-gradient(var(--r3,transparent),var(--r3,transparent)),linear-gradient(var(--rk,transparent),var(--rk,transparent));background-size:2px 100%,2px 100%,2px 100%,2px 100%,2px 50%;background-position:19px 0,35px 0,51px 0,67px 0,var(--se-cx,35px) 100%}
+:is(.se,[data-branch-thread]) :is(.se-item-row,.se-helper)[data-rails~="0"]{--r0:var(--se-thread)}
+:is(.se,[data-branch-thread]) :is(.se-item-row,.se-helper)[data-rails~="1"]{--r1:var(--se-thread)}
+:is(.se,[data-branch-thread]) :is(.se-item-row,.se-helper)[data-rails~="2"]{--r2:var(--se-thread)}
+:is(.se,[data-branch-thread]) :is(.se-item-row,.se-helper)[data-rails~="3"]{--r3:var(--se-thread)}
+:is(.se,[data-branch-thread]) :is(.se-item-row[data-depth]:not([data-depth="0"]),.se-helper):has(~ .fr-tree-row){--r0:var(--se-thread)}
+:is(.se,[data-branch-thread]) .se-item-row[data-kids="true"]{--rk:var(--se-thread)}
+:is(.se,[data-branch-thread]) .se-knot{position:relative;flex:none;width:8px;height:8px;border-radius:50%;background:var(--rail);box-shadow:inset 0 0 0 2px var(--se-thread)}
+:is(.se,[data-branch-thread]) .se-helper:is([data-status="working"],[data-status="background"]) .se-knot{background:var(--emerald);box-shadow:none}
+:is(.se,[data-branch-thread]) .se-helper[data-status="finished"] .se-knot{background:var(--se-thread);box-shadow:none}
+:is(.se,[data-branch-thread]) .se-helper[data-status="error"] .se-knot{background:var(--rose);box-shadow:none}
+:is(.se,[data-branch-thread]) .se-helper .se-hname{color:var(--fg);font-weight:500}
+:is(.se,[data-branch-thread]) .se-helper .se-hname .muted{font-weight:400}
+:is(.se,[data-branch-thread]) .se-helper .se-meta{font-family:var(--font-sans);font-variant-numeric:tabular-nums;margin:0;flex:none}
+:is(.se,[data-branch-thread]) .se-item-row:is([data-status=working],[data-status=background])>.se-item:not([aria-current=true]),
+:is(.dc-talk,[data-branch-thread]) .c-row:is([data-status="working"], [data-status="background"]):not([data-active="true"]) { background-image:radial-gradient(20px 20px at 20px 50%, color-mix(in oklab, var(--k) 60%, transparent), transparent) }
+:is(.se,[data-branch-thread]) .se-item-row[data-status=waiting]>.se-item:not([aria-current=true]),
+:is(.dc-talk,[data-branch-thread]) .c-row[data-status="waiting"]:not([data-active="true"]) { background-image:radial-gradient(150px 34px at 40px 0, color-mix(in oklab, var(--am) 22%, transparent), transparent); box-shadow:inset 0 1px 0 color-mix(in oklab, var(--am) 46%, transparent) }
+:is(.se,[data-branch-thread]) .se-item-row[data-status=error]>.se-item:not([aria-current=true]),
+:is(.dc-talk,[data-branch-thread]) .c-row[data-status="error"]:not([data-active="true"]) { background-image:radial-gradient(150px 60px at 12px 50%, color-mix(in oklab, var(--rose) 15%, transparent), transparent) }
+:is(.se,[data-branch-thread]) .se-item[aria-current=true],
+:is(.dc-talk,[data-branch-thread]) .c-row[data-active="true"] { background:radial-gradient(190px 52px at 14px 112%, color-mix(in oklab, var(--k) 40%, transparent), transparent), radial-gradient(150px 40px at 62% 125%, color-mix(in oklab, var(--kk) 36%, transparent), transparent), linear-gradient(180deg, color-mix(in oklab, var(--fg) 9%, var(--elevated)), var(--elevated)); box-shadow:inset 0 0 0 1px var(--hairline-strong), inset 0 1px 0 color-mix(in oklab, white 9%, transparent), 0 10px 22px -16px color-mix(in oklab, black 70%, transparent) }
+:is([data-theme="light"],[data-theme="mgla"],[data-theme="sakura"]) :is(.se,[data-branch-thread]) .se-item[aria-current=true],
+:is([data-theme="light"], [data-theme="mgla"], [data-theme="sakura"]) :is(.dc-talk,[data-branch-thread]) .c-row[data-active="true"] { background:radial-gradient(190px 52px at 14px 112%, color-mix(in oklab, var(--k) 30%, transparent), transparent), radial-gradient(150px 40px at 62% 125%, color-mix(in oklab, var(--kk) 20%, transparent), transparent), var(--elevated); box-shadow:inset 0 0 0 1px var(--hairline-strong), 0 8px 18px -14px color-mix(in oklab, black 34%, transparent) }
+:is([data-theme],:root) :is(.se,[data-branch-thread]) .se-item-row[data-status=waiting]>.se-item[aria-current=true],
+:is([data-theme], :root) :is(.dc-talk,[data-branch-thread]) .c-row[data-active="true"][data-status="waiting"] { background:radial-gradient(180px 40px at 40px 0, color-mix(in oklab, var(--am) 34%, transparent), transparent), linear-gradient(180deg, color-mix(in oklab, var(--fg) 9%, var(--elevated)), var(--elevated)); box-shadow:inset 0 0 0 1px color-mix(in oklab, var(--am) 40%, var(--hairline)), inset 0 1px 0 color-mix(in oklab, var(--am) 70%, transparent) }

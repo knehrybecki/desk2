@@ -5,18 +5,20 @@
 <header class="page-head">
   <div class="row wrap" style="gap: 12px">
     <h1 class="hero-title">Serwery i połączenia</h1>
-    <span class="row muted dn-small"><i class="{{headDotCls}}"></i>{{headStatus}}</span>
+    <span class="row muted dn-small dn-num"><i class="{{headDotCls}}"></i>{{headStatus}}</span>
   </div>
   <div class="row wrap" style="gap: 8px">
-    <button class="btn-ghost" onClick="{{mapWithClaude}}" disabled="{{mapDisabled}}" aria-label="Zmapuj z Claude">
+    <button class="btn-ghost" onClick="{{mapWithClaude}}" disabled="{{mapDisabled}}" data-busy="{{mapBusy}}">
+      <sc-if value="{{mapBusy}}" hint-placeholder-val="{{false}}"><span class="btn-spin" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg></span></sc-if>
       <desk-avatar id="claude" size="16"></desk-avatar>
       {{mapLabel}}
     </button>
-    <button class="btn-ghost" onClick="{{loadMapResult}}" disabled="{{mapResultDisabled}}" aria-label="Wczytaj wynik mapowania">
+    <button class="btn-ghost" onClick="{{loadMapResult}}" disabled="{{mapResultDisabled}}" data-busy="{{mapResultBusy}}">
+      <sc-if value="{{mapResultBusy}}" hint-placeholder-val="{{false}}"><span class="btn-spin" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg></span></sc-if>
       {{mapResultLabel}}
     </button>
-    <button class="btn-ghost" onClick="{{syncSsh}}" disabled="{{syncBusy}}">
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+    <button class="btn-ghost" onClick="{{syncSsh}}" disabled="{{syncBusy}}" data-busy="{{syncBusy}}">
+      <svg class="{{syncIconCls}}" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
       {{syncLabel}}
     </button>
     <button class="btn-primary" onClick="{{openAdd}}">
@@ -24,7 +26,7 @@
       Dodaj serwer
     </button>
     <div class="dn-more-wrap" onClick="{{stop}}">
-      <button class="sbtn" onClick="{{toggleHeadMenu}}" aria-label="Więcej akcji" aria-expanded="{{headMenuOpen}}">…</button>
+      <button class="icon-btn" onClick="{{toggleHeadMenu}}" title="Więcej akcji" aria-label="Więcej akcji" aria-haspopup="menu" aria-expanded="{{headMenuOpen}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button>
       <sc-if value="{{headMenuOpen}}" hint-placeholder-val="{{false}}">
         <div class="menu dn-menu" role="menu">
           <button role="menuitem" onClick="{{openAdd}}">Dodaj serwer…</button>
@@ -53,27 +55,20 @@
         <rect width="100%" height="100%" fill="url(#dnGridPat)"/>
       </svg>
       <div class="dn-init-card">
-        <div class="row" style="gap: 10px">
-          <desk-avatar id="claude" size="xs"></desk-avatar>
-          <span class="overline">Inicjalizacja infrastruktury</span>
-        </div>
         <div class="stack" style="gap: 6px">
-          <h2 class="title">Zmapuj serwery</h2>
-          <p class="muted" style="font-size: 13px; line-height: 1.55">{{emptyDesc}}</p>
+          <h2 class="heading">Zmapuj serwery</h2>
+          <p class="muted">{{emptyDesc}}</p>
         </div>
         <div class="dn-init-lock">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 10V7a5 5 0 0 1 10 0v3M12 15v2"/><rect x="4" y="10" width="16" height="12" rx="3"/></svg>
           <div class="stack" style="gap: 2px">
-            <span class="ui-strong" style="font-size: 13px">Tylko odczyt</span>
+            <span class="ui-strong">Tylko odczyt</span>
             <span class="muted dn-small">Desk czyta tylko ~/.ssh/config i nigdy nie otwiera plików kluczy.</span>
           </div>
-          <button class="switch" role="switch" aria-checked="true" aria-label="Tylko odczyt" data-lock="true" disabled="{{true}}"></button>
         </div>
-        <div class="row between wrap" style="gap: 10px">
-          <button class="btn-ghost" onClick="{{syncSsh}}" disabled="{{syncBusy}}">{{syncLabel}}</button>
-          <div class="row" style="gap: 8px">
-            <button class="btn-ghost" onClick="{{openAdd}}">Dodaj serwer</button>
-            <button class="btn-primary" disabled="{{true}}">Zmapuj z Claude</button>
-          </div>
+        <div class="row wrap" style="gap: 8px; justify-content: flex-end">
+          <button class="btn-ghost" onClick="{{openAdd}}">Dodaj serwer</button>
+          <button class="btn-primary" onClick="{{syncSsh}}" disabled="{{syncBusy}}" data-busy="{{syncBusy}}"><sc-if value="{{syncBusy}}" hint-placeholder-val="{{false}}"><span class="btn-spin" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg></span></sc-if>{{syncLabel}}</button>
         </div>
       </div>
     </div>
@@ -91,7 +86,7 @@
             <span class="badge">{{knownHostsLabel}}</span>
           </div>
           <div class="row wrap muted dn-legend">
-            <span class="row"><i class="dot dot--emerald"></i>Skonfigurowany</span>
+            <span class="row"><i class="{{configuredDotCls}}"></i>Skonfigurowany</span>
             <span class="row"><i class="dot dot--amber"></i>Czeka na decyzję</span>
           </div>
         </div>
@@ -101,8 +96,8 @@
               <g aria-hidden="true">
                 <path id="{{edge.id}}" d="{{edge.path}}" class="{{edge.cls}}" stroke="{{edge.color}}" stroke-linecap="round" style="stroke-width: {{edge.weight}}; opacity: {{edge.opacity}}"/>
                 <g transform="{{edge.caption}}">
-                  <rect x="{{edge.left}}" y="-12" width="{{edge.width}}" height="24" rx="7" fill="var(--elevated)" stroke="{{edge.border}}"/>
-                  <text text-anchor="middle" y="4" class="mono" font-size="11.5" fill="{{edge.ink}}">{{edge.text}}</text>
+                  <rect x="{{edge.left}}" y="-12" width="{{edge.width}}" height="24" rx="8" fill="var(--elevated)" stroke="{{edge.border}}"/>
+                  <text text-anchor="middle" y="4" class="mono" font-size="11" fill="{{edge.ink}}">{{edge.text}}</text>
                 </g>
               </g>
             </sc-for>
@@ -130,7 +125,7 @@
         <div class="dn-panel-head" style="padding-bottom: 10px">
           <div class="row" style="gap: 8px">
             <h2 class="subheading">Hosty SSH</h2>
-            <span class="badge mono">{{hostCount}}</span>
+            <span class="badge">{{hostCount}}</span>
           </div>
           <div class="seg" role="group" aria-label="Filtruj tagi hostów">
             <sc-for list="{{tagFilters}}" as="tf" hint-placeholder-count="4">
@@ -149,15 +144,13 @@
                       <div class="dn-host-title">
                         <b class="mono">{{h.alias}}</b>
                         <sc-for list="{{h.tags}}" as="tg" hint-placeholder-count="1">
-                          <span class="{{tg.cls}}">{{tg.label}}</span>
+                          <span class="badge">{{tg.label}}</span>
                         </sc-for>
                       </div>
                       <span class="dn-host-sub mono">{{h.sub}}</span>
                     </div>
                   </div>
-                  <div class="dn-host-right">
-                    <span class="badge mono">{{h.serviceLabel}}</span>
-                  </div>
+                  <span class="muted dn-small dn-num">{{h.serviceLabel}}</span>
                 </button>
               </sc-for>
             </div>
@@ -168,17 +161,17 @@
         </div>
       </section>
 
-      <section class="surface dn-panel-card">
+      <section class="surface dn-panel-card dn-feed">
         <div class="dn-panel-head">
-          <div class="tabs dn-tabs" role="tablist" aria-label="Aktywność i dostęp agentów">
-            <button role="tab" aria-pressed="{{leftTabIsFeed}}" onClick="{{pickLeftFeed}}">
+          <div class="tabs dn-tabs" role="group" aria-label="Aktywność i dostęp agentów">
+            <button type="button" aria-pressed="{{leftTabIsFeed}}" onClick="{{pickLeftFeed}}">
               Kto czego dotyka
               <span class="badge">{{feedTotal}}</span>
               <sc-if value="{{hasPendingChanges}}" hint-placeholder-val="{{true}}">
                 <span class="badge badge--amber">{{pendingCountLabel}}</span>
               </sc-if>
             </button>
-            <button role="tab" aria-pressed="{{leftTabIsAccess}}" onClick="{{pickLeftAccess}}">
+            <button type="button" aria-pressed="{{leftTabIsAccess}}" onClick="{{pickLeftAccess}}">
               Kto może się łączyć
             </button>
           </div>
@@ -201,7 +194,7 @@
                   <button aria-pressed="{{tf.on}}" onClick="{{tf.pick}}">{{tf.label}}</button>
                 </sc-for>
               </div>
-              <select class="field dn-select dn-filter-select" aria-label="Filtruj po hoście" value="{{feedHostFilter}}" onChange="{{onFeedHostFilter}}">
+              <select class="field dn-filter-select" aria-label="Filtruj po hoście" value="{{feedHostFilter}}" onChange="{{onFeedHostFilter}}">
                 <option value="all">Wszystkie hosty</option>
                 <sc-for list="{{hostFilterOptions}}" as="hf" hint-placeholder-count="6">
                   <option value="{{hf.id}}">{{hf.label}}</option>
@@ -239,10 +232,10 @@
                       <div class="between wrap" style="gap: 8px">
                         <span class="badge badge--amber"><i class="dot dot--amber"></i>czeka na Twoją zgodę</span>
                         <div class="dn-ev-actions">
-                          <button class="btn-ghost btn-sm dn-approve-btn" onClick="{{ev.approve}}">Zatwierdź</button>
-                          <button class="btn-ghost btn-sm dn-danger-btn" onClick="{{ev.reject}}">Odrzuć</button>
-                          <button class="btn-ghost btn-sm" onClick="{{ev.toggleDiff}}">{{ev.diffBtnLabel}}</button>
-                          <button class="btn-ghost btn-sm" onClick="{{ev.openSession}}">Otwórz sesję</button>
+                          <button class="btn-primary btn-sm" onClick="{{ev.approve}}">Zezwól</button>
+                          <button class="btn-ghost btn-sm" onClick="{{ev.reject}}">Odrzuć</button>
+                          <button class="btn-quiet btn-sm" onClick="{{ev.toggleDiff}}" aria-expanded="{{ev.showDiff}}">{{ev.diffBtnLabel}}</button>
+                          <button class="btn-quiet btn-sm" onClick="{{ev.openSession}}">Otwórz sesję</button>
                         </div>
                       </div>
                     </sc-if>
@@ -313,7 +306,7 @@
         <sc-if value="{{det.isRemote}}" hint-placeholder-val="{{true}}">
           <div class="dn-meta-chips">
             <sc-for list="{{det.tagChips}}" as="tc" hint-placeholder-count="3">
-              <button class="{{tc.cls}} dn-tag-btn" aria-pressed="{{tc.on}}" onClick="{{tc.toggle}}">{{tc.label}}</button>
+              <button class="chip" aria-pressed="{{tc.on}}" onClick="{{tc.toggle}}">{{tc.label}}</button>
             </sc-for>
           </div>
         </sc-if>
@@ -326,11 +319,11 @@
         </div>
 
         <div class="row dn-actions">
-          <button class="btn-ghost btn-sm grow" onClick="{{openTerminal}}" disabled="{{det.noSsh}}">Terminal SSH</button>
-          <button class="btn-ghost btn-sm grow" onClick="{{copyCmd}}" disabled="{{det.noSsh}}">Kopiuj SSH</button>
+          <button class="btn-ghost grow" onClick="{{openTerminal}}" disabled="{{det.noSsh}}">Terminal SSH</button>
+          <button class="btn-ghost grow" onClick="{{copyCmd}}" disabled="{{det.noSsh}}">Kopiuj SSH</button>
           <sc-if value="{{det.isRemote}}" hint-placeholder-val="{{true}}">
             <div class="dn-more-wrap" onClick="{{stop}}">
-              <button class="sbtn" onClick="{{toggleNodeMenu}}" aria-label="Więcej akcji dla serwera" aria-expanded="{{nodeMenuOpen}}">…</button>
+              <button class="icon-btn" onClick="{{toggleNodeMenu}}" title="Więcej akcji dla serwera" aria-label="Więcej akcji dla serwera" aria-haspopup="menu" aria-expanded="{{nodeMenuOpen}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button>
               <sc-if value="{{nodeMenuOpen}}" hint-placeholder-val="{{false}}">
                 <div class="menu dn-menu" role="menu">
                   <button role="menuitem" onClick="{{mapWithClaude}}" disabled="{{mapDisabled}}">Zmapuj z Claude</button>
@@ -346,9 +339,9 @@
         </div>
       </div>
 
-      <div class="tabs dn-tabs dn-det-tabs" role="tablist" aria-label="Widok szczegółów serwera">
-        <button role="tab" aria-pressed="{{detTabIsMap}}" onClick="{{pickDetMap}}">Co tu jest</button>
-        <button role="tab" aria-pressed="{{detTabIsSsh}}" onClick="{{pickDetSsh}}">SSH i dostęp</button>
+      <div class="tabs dn-tabs dn-det-tabs" role="group" aria-label="Widok szczegółów serwera">
+        <button type="button" aria-pressed="{{detTabIsMap}}" onClick="{{pickDetMap}}">Co tu jest</button>
+        <button type="button" aria-pressed="{{detTabIsSsh}}" onClick="{{pickDetSsh}}">SSH i dostęp</button>
       </div>
 
       <sc-if value="{{detTabIsMap}}" hint-placeholder-val="{{true}}">
@@ -356,7 +349,7 @@
           <div class="between">
             <span class="overline">Usługi i porty</span>
             <div class="row" style="gap: 8px">
-              <span class="mono muted dn-small">{{det.serviceCountLabel}}</span>
+              <span class="muted dn-small dn-num">{{det.serviceCountLabel}}</span>
               <sc-if value="{{det.isRemote}}" hint-placeholder-val="{{true}}">
                 <button class="btn-ghost btn-sm" onClick="{{openAddService}}">Dodaj usługę</button>
               </sc-if>
@@ -367,17 +360,17 @@
               <sc-for list="{{det.services}}" as="svc" hint-placeholder-count="4">
                 <div class="dn-svc-row">
                   <div class="dn-svc-left">
-                    <span class="{{svc.kindCls}}">{{svc.kindLabel}}</span>
-                    <b class="dn-small" style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{svc.name}}</b>
+                    <span class="badge">{{svc.kindLabel}}</span>
+                    <b title="{{svc.name}}">{{svc.name}}</b>
                   </div>
                   <div class="dn-svc-right">
                     <sc-if value="{{svc.hasPort}}" hint-placeholder-val="{{true}}">
-                      <span class="mono muted" style="font-size: 11px">{{svc.portText}}</span>
+                      <span class="mono muted">{{svc.portText}}</span>
                     </sc-if>
                     <sc-if value="{{svc.hasPath}}" hint-placeholder-val="{{false}}">
-                      <button class="btn-ghost btn-sm mono" onClick="{{svc.copyPath}}" title="{{svc.deployPath}}">Ścieżka</button>
+                      <button class="btn-quiet btn-sm" onClick="{{svc.copyPath}}" title="{{svc.deployPath}}">Ścieżka</button>
                     </sc-if>
-                    <button class="icon-btn" onClick="{{svc.remove}}" aria-label="{{svc.removeAria}}">✕</button>
+                    <button class="icon-btn" onClick="{{svc.remove}}" title="{{svc.removeAria}}" aria-label="{{svc.removeAria}}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
                   </div>
                 </div>
               </sc-for>
@@ -388,8 +381,8 @@
               <span>{{det.emptyServicesText}}</span>
               <sc-if value="{{det.isRemote}}" hint-placeholder-val="{{true}}">
                 <div class="row wrap" style="gap: 8px">
-                  <button class="btn-ghost btn-sm" onClick="{{mapWithClaude}}" disabled="{{mapDisabled}}">{{mapLabel}}</button>
-                  <button class="btn-ghost btn-sm" onClick="{{loadMapResult}}" disabled="{{mapResultDisabled}}">{{mapResultLabel}}</button>
+                  <button class="btn-ghost btn-sm" onClick="{{mapWithClaude}}" disabled="{{mapDisabled}}" data-busy="{{mapBusy}}"><sc-if value="{{mapBusy}}" hint-placeholder-val="{{false}}"><span class="btn-spin" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg></span></sc-if>{{mapLabel}}</button>
+                  <button class="btn-ghost btn-sm" onClick="{{loadMapResult}}" disabled="{{mapResultDisabled}}" data-busy="{{mapResultBusy}}"><sc-if value="{{mapResultBusy}}" hint-placeholder-val="{{false}}"><span class="btn-spin" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg></span></sc-if>{{mapResultLabel}}</button>
                 </div>
               </sc-if>
             </div>
@@ -417,9 +410,9 @@
               <sc-for list="{{det.changes}}" as="ch" hint-placeholder-count="3">
                 <div class="dn-chg-row">
                   <desk-avatar id="{{ch.authorId}}" size="xs"></desk-avatar>
-                  <div class="grow stack" style="gap: 1px">
+                  <div class="grow stack" style="gap: 2px; overflow-wrap: anywhere">
                     <span class="dn-small">{{ch.text}}</span>
-                    <span class="muted" style="font-size: 11px">{{ch.authorName}} · <span class="mono">{{ch.time}}</span></span>
+                    <span class="muted dn-num">{{ch.authorName}} · {{ch.time}}</span>
                   </div>
                 </div>
               </sc-for>
@@ -434,7 +427,7 @@
       <sc-if value="{{detTabIsSsh}}" hint-placeholder-val="{{false}}">
         <sc-if value="{{det.isRemote}}" hint-placeholder-val="{{true}}">
           <div class="stack dn-section">
-            <button class="between dn-copy" onClick="{{copyCmd}}" aria-label="{{det.copyLabel}}">
+            <button class="dn-copy" onClick="{{copyCmd}}" aria-label="{{det.copyLabel}}">
               <span class="mono grow">{{det.copyCmd}}</span>
               <span>Kopiuj</span>
             </button>
@@ -442,9 +435,9 @@
           <div class="stack dn-section">
             <span class="overline">Ścieżka do klucza</span>
             <sc-if value="{{det.hasIdentity}}" hint-placeholder-val="{{true}}">
-              <button class="dn-cfg-btn" onClick="{{copyIdentity}}">
-                <span class="mono grow" style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{det.identityFile}}</span>
-                <span class="muted" style="font-size: 11px">Kopiuj</span>
+              <button class="dn-copy" onClick="{{copyIdentity}}">
+                <span class="mono grow">{{det.identityFile}}</span>
+                <span>Kopiuj</span>
               </button>
             </sc-if>
             <sc-if value="{{det.noIdentity}}" hint-placeholder-val="{{false}}">
@@ -474,16 +467,16 @@
 <sc-if value="{{dlg.isAdd}}" hint-placeholder-val="{{false}}">
   <div class="scrim" onClick="{{closeAll}}">
     <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dn-add-title" onClick="{{stop}}">
-      <div class="between">
-        <div>
-          <h2 class="subheading" id="dn-add-title">Dodaj serwer</h2>
-          <div class="muted dn-small">Zapisuje host w inwentarzu Desk (servers.json). Nie modyfikuje ~/.ssh/config.</div>
+      <div class="dlg-head">
+        <div class="dlg-head-copy">
+          <h2 class="dlg-title" id="dn-add-title">Dodaj serwer</h2>
+          <p class="dlg-sub">Zapisuje host w inwentarzu Desk (servers.json). Nie modyfikuje ~/.ssh/config.</p>
         </div>
-        <button class="icon-btn" onClick="{{closeAll}}" aria-label="Zamknij">✕</button>
+        <button class="icon-btn" onClick="{{closeAll}}" aria-label="Zamknij"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
       </div>
       <div class="dn-form-grid">
         <label class="lbl">Alias
-          <input class="field mono" value="{{form.alias}}" onChange="{{onFormAlias}}" placeholder="api-prod">
+          <input class="field mono" autoFocus="{{true}}" value="{{form.alias}}" onChange="{{onFormAlias}}" placeholder="api-prod" aria-invalid="{{hasFormError}}">
         </label>
         <label class="lbl">Port
           <input class="field mono" value="{{form.port}}" onChange="{{onFormPort}}" placeholder="22">
@@ -509,15 +502,15 @@
         <span class="muted dn-small">Tagi</span>
         <div class="dn-meta-chips">
           <sc-for list="{{formTags}}" as="ft" hint-placeholder-count="3">
-            <button class="{{ft.cls}} dn-tag-btn" aria-pressed="{{ft.on}}" onClick="{{ft.toggle}}">{{ft.label}}</button>
+            <button class="chip" aria-pressed="{{ft.on}}" onClick="{{ft.toggle}}">{{ft.label}}</button>
           </sc-for>
         </div>
       </div>
       <sc-if value="{{hasFormError}}" hint-placeholder-val="{{false}}">
-        <div class="t-rose dn-small" role="alert">{{formError}}</div>
+        <div class="field-err" role="alert">{{formError}}</div>
       </sc-if>
-      <div class="row" style="justify-content: flex-end; gap: 8px">
-        <button class="btn-ghost" onClick="{{closeAll}}">Anuluj</button>
+      <div class="dlg-foot">
+        <button class="btn-quiet" onClick="{{closeAll}}">Anuluj</button>
         <button class="btn-primary" onClick="{{submitAdd}}">Dodaj serwer</button>
       </div>
     </div>
@@ -526,14 +519,14 @@
 
 <sc-if value="{{dlg.isService}}" hint-placeholder-val="{{false}}">
   <div class="scrim" onClick="{{closeAll}}">
-    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dn-svc-title" onClick="{{stop}}" style="width: 460px">
-      <div class="between">
-        <h2 class="subheading" id="dn-svc-title">Dodaj usługę</h2>
-        <button class="icon-btn" onClick="{{closeAll}}" aria-label="Zamknij">✕</button>
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dn-svc-title" onClick="{{stop}}">
+      <div class="dlg-head">
+        <div class="dlg-head-copy"><h2 class="dlg-title" id="dn-svc-title">Dodaj usługę</h2></div>
+        <button class="icon-btn" onClick="{{closeAll}}" aria-label="Zamknij"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
       </div>
       <div class="dn-form-grid">
         <label class="lbl">Nazwa usługi
-          <input class="field" value="{{svcForm.name}}" onChange="{{onSvcName}}" placeholder="nginx">
+          <input class="field" autoFocus="{{true}}" aria-invalid="{{hasFormError}}" value="{{svcForm.name}}" onChange="{{onSvcName}}" placeholder="nginx">
         </label>
         <label class="lbl">Port
           <input class="field mono" value="{{svcForm.port}}" onChange="{{onSvcPort}}" placeholder="443">
@@ -551,10 +544,10 @@
         <input class="field mono" value="{{svcForm.deployPath}}" onChange="{{onSvcDeployPath}}" placeholder="/srv/app">
       </label>
       <sc-if value="{{hasFormError}}" hint-placeholder-val="{{false}}">
-        <div class="t-rose dn-small" role="alert">{{formError}}</div>
+        <div class="field-err" role="alert">{{formError}}</div>
       </sc-if>
-      <div class="row" style="justify-content: flex-end; gap: 8px">
-        <button class="btn-ghost" onClick="{{closeAll}}">Anuluj</button>
+      <div class="dlg-foot">
+        <button class="btn-quiet" onClick="{{closeAll}}">Anuluj</button>
         <button class="btn-primary" onClick="{{submitService}}">Dodaj usługę</button>
       </div>
     </div>
@@ -563,17 +556,18 @@
 
 <sc-if value="{{dlg.isRemove}}" hint-placeholder-val="{{false}}">
   <div class="scrim" onClick="{{closeAll}}">
-    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dn-rm-title" onClick="{{stop}}" style="width: 440px">
-      <div class="between">
-        <h2 class="subheading" id="dn-rm-title">Usunąć serwer?</h2>
-        <button class="icon-btn" onClick="{{closeAll}}" aria-label="Zamknij">✕</button>
+    <div class="dialog" data-tone="bad" data-small="true" role="dialog" aria-modal="true" aria-labelledby="dn-rm-title" onClick="{{stop}}">
+      <div class="dlg-head">
+        <span class="dlg-sign" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/></svg></span>
+        <div class="dlg-head-copy"><h2 class="dlg-title" id="dn-rm-title">Usunąć serwer?</h2></div>
+        <button class="icon-btn" onClick="{{closeAll}}" aria-label="Zamknij"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
       </div>
-      <div class="tile dn-warn">
+      <p class="dlg-sub">
         Usunięcie hosta <span class="mono">{{det.title}}</span> dotyczy tylko pliku servers.json. Plik ~/.ssh/config pozostaje nietknięty.
-      </div>
-      <div class="row" style="justify-content: flex-end; gap: 8px">
-        <button class="btn-ghost" onClick="{{closeAll}}">Anuluj</button>
-        <button class="btn-ghost dn-danger-btn" onClick="{{confirmRemove}}">Usuń serwer</button>
+      </p>
+      <div class="dlg-foot">
+        <button class="btn-quiet" onClick="{{closeAll}}">Anuluj</button>
+        <button class="btn-danger-solid" onClick="{{confirmRemove}}">Usuń serwer</button>
       </div>
     </div>
   </div>

@@ -53,10 +53,12 @@ describe("the bar with Claude's own conversation", () => {
     await d.pass();
     expect(d.did).toEqual(["start"]);
     expect(d.bar()).toMatchObject({ mode: "working", listening: false });
+    d.talk.handle(status("thinking", "Łączę głos…"));
+    expect(d.bar()).toMatchObject({ mode: "working", listening: false, text: "Łączę głos…" });
     d.talk.handle(status("listening", "Słucham, mów teraz"));
     expect(d.bar()).toMatchObject({ mode: "listening", listening: true, text: "" });
     d.talk.handle(status("thinking", "Ty: Otwórz pocztę."));
-    expect(d.bar().mode).toBe("working");
+    expect(d.bar()).toMatchObject({ mode: "working", text: "Claude pracuje" });
     d.talk.handle(status("speaking", "Claude: Otwieram pocztę."));
     expect(d.bar()).toMatchObject({ mode: "answer", text: "Otwieram pocztę." });
     d.talk.handle(status("listening", "Słucham, mów teraz"));

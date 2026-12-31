@@ -125,7 +125,7 @@ const Turn = memo(function Turn({ w, turn, agent, bot, model, busy, fresh = fals
 });
 
 /** Under an answer: what changed in the files, and what can be done with the answer. */
-function TurnEnd({ w, turn, reported, fresh = false, onReport, onChanges, onCopy, onQuote }: { w: Words; turn: PhoneTurn; reported: boolean; fresh?: boolean; onReport: () => void; onChanges: () => void; onCopy: OnCopy; onQuote: (text: string) => void }) {
+function TurnEnd({ w, turn, reported, fresh = false, onReport, onChanges, onCopy, onQuote }: { w: Words; turn: PhoneTurn; reported: boolean; fresh?: boolean; onReport: () => void; onChanges: () => void; onCopy: OnCopy; onQuote?: (text: string) => void }) {
   const motion = useChatMotion();
   const animate = fresh && motion;
   const tokens = motionTokens();
@@ -150,7 +150,7 @@ function TurnEnd({ w, turn, reported, fresh = false, onReport, onChanges, onCopy
         <MotionEnter active={animate} fromY={4} duration={tokens.base}>
           <View style={s.acts}>
             <CopyAct icon label={w.copy} done={w.copied} text={said} onCopy={onCopy} />
-            <Act kind="text" d={ICON.enter} label={w.conv.quote} onPress={() => onQuote(said)} />
+            {onQuote ? <Act kind="text" d={ICON.enter} label={w.conv.quote} onPress={() => onQuote(said)} /> : null}
             <ReportAct w={w} done={reported} onPress={onReport} />
           </View>
         </MotionEnter>
@@ -304,7 +304,9 @@ export function ChatScreen({ computer, strip, w, locale, now, chat, run, made, a
   /** Answers that were reported, by when they began. `model`: only known of the last one. */
   reported: (started: number) => boolean; onReport: (turn: PhoneTurn, model: string) => void;
   /** Resolves to whether it is in the clipboard. */
-  onCopy: OnCopy; onQuote: (answer: string) => void;
+  onCopy: OnCopy;
+  /** Missing where nothing can be written. */
+  onQuote?: (answer: string) => void;
   /** The user wants another picture in place of the one with this name. */
   onAnother?: (name: string) => void;
   /** Missing where nothing can stop it. */

@@ -47,6 +47,12 @@ pub(crate) trait ScreenPlatform: Sync {
         skip_app: Option<&str>,
     ) -> Result<Option<WindowRead>, String>;
 
+    /// While Desk itself is in front: gives the front back to this window, or to the one right under Desk (which
+    /// `read_front_window` reads then). False: nothing was given back.
+    fn bring_forward(&self, _window: Option<u64>) -> Result<bool, String> {
+        Ok(false)
+    }
+
     /// Accessibility snapshot for `screen_ax`.
     fn ax_snapshot(&self) -> Result<Snapshot, String>;
 
@@ -66,6 +72,20 @@ pub(crate) trait ScreenPlatform: Sync {
         agreed: Option<i64>,
         check: Check,
     ) -> Result<(), String>;
+
+    /// Tries to activate a control through its native accessibility pattern
+    /// (e.g. Windows UIA Invoke/Toggle/SelectionItem or Linux AT-SPI Action).
+    /// Returns `Ok(true)` if invoked, `Ok(false)` to fall back to a pointer click.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    fn invoke_control(
+        &self,
+        _app: &AppHandle,
+        _key: u64,
+        _center: (f64, f64),
+        _check: Check,
+    ) -> Result<bool, String> {
+        Ok(false)
+    }
 
     /// Types Unicode text into the frontmost non-Desk application, refusing
     /// password fields and window switches.
@@ -91,7 +111,15 @@ pub(crate) fn backend() -> &'static dyn ScreenPlatform {
     {
         &macos::MACOS
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        &super::win::WINDOWS
+    }
+    #[cfg(target_os = "linux")]
+    {
+        &super::linux::LINUX
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
         &unsupported::UNSUPPORTED_BACKEND
     }
@@ -155,6 +183,9 @@ mod macos {
                 input_monitoring: objc2::available!(macos = 10.15)
                     && objc2_core_graphics::CGPreflightListenEventAccess(),
                 reason,
+                platform: Some("macos"),
+                session: None,
+                capabilities: None,
             }
         }
 
@@ -233,7 +264,7 @@ mod macos {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 mod unsupported {
     use super::*;
     use crate::screen::UNSUPPORTED;
@@ -253,6 +284,9 @@ mod unsupported {
                 screen_recording: false,
                 input_monitoring: false,
                 reason: Some(UNSUPPORTED.into()),
+                platform: None,
+                session: None,
+                capabilities: None,
             }
         }
 

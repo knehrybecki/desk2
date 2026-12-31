@@ -204,6 +204,9 @@ import type {
   DiffFile,
   DiffHunk,
   DockerAgentAccess,
+  DockerError,
+  DockerHost,
+  DockerHostCheck,
   DockerSnapshot,
   MapPrompt,
   PrCheck,
@@ -902,6 +905,36 @@ const FALLBACK_DOCKER_LOGS: Record<string, string[]> = {
   ],
 };
 
+let fallbackDockerHosts: DockerHost[] = [
+  { id: "produkcja", name: "Produkcja", url: "ssh://deploy@192.0.2.10" },
+  { id: "testowy", name: "Testowy", url: "tcp://192.0.2.20:2375" },
+  { id: "stary", name: "Stary serwer", url: "tcp://192.0.2.30:2375" },
+];
+const fallbackDockerRemote = new Map<string, DockerSnapshot>();
+/** The demo Docker of this computer or of a demo server; "Stary serwer" never answers. */
+function fallbackDocker(host?: string | null): DockerSnapshot {
+  if (!host) return FALLBACK_DOCKER;
+  const url = fallbackDockerHosts.find((h) => h.id === host)?.url ?? "";
+  if (url.includes("192.0.2.30")) throw { kind: "noAnswer" } satisfies DockerError;
+  let snapshot = fallbackDockerRemote.get(host);
+  if (!snapshot) {
+    const address = url.replace(/^\w+:\/\/(.*@)?|:\d+$/g, "");
+    const group = structuredClone(FALLBACK_DOCKER.groups[0]);
+    group.projectDir = "/srv/acme-crm";
+    group.agentAccess = "none";
+    for (const port of group.containers.flatMap((c) => c.ports)) {
+      if (!port.previewUrl) continue;
+      port.label = `:${port.hostPort}`;
+      port.previewUrl = `http://${address}:${port.hostPort}`;
+    }
+    const names = new Set(group.containers.map((c) => c.name));
+    const mine = <T extends { usedBy: string[] }>(list: T[]) => structuredClone(list.filter((x) => x.usedBy.some((n) => names.has(n))));
+    snapshot = { groups: [group], images: mine(FALLBACK_DOCKER.images), volumes: mine(FALLBACK_DOCKER.volumes) };
+    fallbackDockerRemote.set(host, snapshot);
+  }
+  return snapshot;
+}
+
 let fallbackDockerStreams = 0;
 const fallbackDockerTimers = new Map<number, number>();
 
@@ -1288,6 +1321,10 @@ export const api = {
   },
   setTileView: async (slug: string, view: TileView): Promise<void> => {
     if (isTauriRuntime()) await invoke("set_tile_view", { slug, view });
+  },
+  /** What the tiles show: under a chat the core does not count what the terminal says. */
+  tileViews: async (views: Record<string, TileView>): Promise<void> => {
+    if (isTauriRuntime()) await invoke("tile_views", { views });
   },
   recentConversations: async (path: string, saved: string[] = []): Promise<Conversation[]> =>
     isTauriRuntime() ? invoke<Conversation[]>("recent_conversations", { path, saved }) : fixtureConversations(),
@@ -2324,24 +2361,38 @@ export const api = {
   onAutomationsChanged: (cb: () => void): Promise<() => void> =>
     isTauriRuntime() ? listenLocal<unknown>("automations://changed", () => cb()) : Promise.resolve(() => {}),
 
-  // --- docker (docker.rs) ---
-  dockerSnapshot: async (): Promise<DockerSnapshot> =>
-    isTauriRuntime()
-      ? invoke<DockerSnapshot>("docker_snapshot")
-      : {
-          groups: FALLBACK_DOCKER.groups.map((g) => ({
-            ...g,
-            containers: g.containers.map((c) => ({ ...c, ports: [...c.ports], networks: [...c.networks], mounts: [...c.mounts] })),
-          })),
-          images: FALLBACK_DOCKER.images.map((im) => ({ ...im, usedBy: [...im.usedBy] })),
-          volumes: FALLBACK_DOCKER.volumes.map((v) => ({ ...v, usedBy: [...v.usedBy] })),
-        },
-  dockerStartContainer: async (id: string): Promise<void> => {
+  // --- docker (docker.rs, docker_hosts.rs); `host` is the id of a saved server, without it: this computer ---
+  dockerHostsList: async (): Promise<DockerHost[]> =>
+    isTauriRuntime() ? invoke<DockerHost[]>("docker_hosts_list") : [...fallbackDockerHosts],
+  dockerHostSave: async (id: string | null, name: string, url: string): Promise<DockerHost> => {
+    if (isTauriRuntime()) return invoke<DockerHost>("docker_host_save", { id, name, url });
+    const host = { id: id ?? `demo-${Date.now()}`, name, url };
+    fallbackDockerRemote.delete(host.id);
+    fallbackDockerHosts = id ? fallbackDockerHosts.map((h) => (h.id === id ? host : h)) : [...fallbackDockerHosts, host];
+    return host;
+  },
+  dockerHostRemove: async (id: string): Promise<void> => {
     if (isTauriRuntime()) {
-      await invoke("docker_start_container", { id });
+      await invoke("docker_host_remove", { id });
       return;
     }
-    for (const g of FALLBACK_DOCKER.groups) {
+    fallbackDockerHosts = fallbackDockerHosts.filter((h) => h.id !== id);
+  },
+  /** Connects to an address, saved or not yet; `null` is this computer. */
+  dockerHostCheck: async (url: string | null): Promise<DockerHostCheck> => {
+    if (isTauriRuntime()) return invoke<DockerHostCheck>("docker_host_check", { url });
+    if (url?.includes("192.0.2.30")) throw { kind: "noAnswer" } satisfies DockerError;
+    const shown = fallbackDocker(fallbackDockerHosts.find((h) => h.url === url)?.id);
+    return { version: "28.3.2", containers: shown.groups.flatMap((g) => g.containers).length };
+  },
+  dockerSnapshot: async (host: string | null = null): Promise<DockerSnapshot> =>
+    isTauriRuntime() ? invoke<DockerSnapshot>("docker_snapshot", { host }) : structuredClone(fallbackDocker(host)),
+  dockerStartContainer: async (id: string, host: string | null = null): Promise<void> => {
+    if (isTauriRuntime()) {
+      await invoke("docker_start_container", { host, id });
+      return;
+    }
+    for (const g of fallbackDocker(host).groups) {
       const c = g.containers.find((x) => x.id === id);
       if (c) {
         c.state = "running";
@@ -2353,12 +2404,12 @@ export const api = {
       }
     }
   },
-  dockerStopContainer: async (id: string): Promise<void> => {
+  dockerStopContainer: async (id: string, host: string | null = null): Promise<void> => {
     if (isTauriRuntime()) {
-      await invoke("docker_stop_container", { id });
+      await invoke("docker_stop_container", { host, id });
       return;
     }
-    for (const g of FALLBACK_DOCKER.groups) {
+    for (const g of fallbackDocker(host).groups) {
       const c = g.containers.find((x) => x.id === id);
       if (c) {
         c.state = "exited";
@@ -2370,12 +2421,12 @@ export const api = {
       }
     }
   },
-  dockerRestartContainer: async (id: string): Promise<void> => {
+  dockerRestartContainer: async (id: string, host: string | null = null): Promise<void> => {
     if (isTauriRuntime()) {
-      await invoke("docker_restart_container", { id });
+      await invoke("docker_restart_container", { host, id });
       return;
     }
-    for (const g of FALLBACK_DOCKER.groups) {
+    for (const g of fallbackDocker(host).groups) {
       const c = g.containers.find((x) => x.id === id);
       if (c) {
         c.state = "running";
@@ -2384,15 +2435,18 @@ export const api = {
       }
     }
   },
-  dockerRemoveContainer: async (id: string): Promise<void> => {
+  dockerRemoveContainer: async (id: string, host: string | null = null): Promise<void> => {
     if (isTauriRuntime()) {
-      await invoke("docker_remove_container", { id });
+      await invoke("docker_remove_container", { host, id });
       return;
     }
-    for (const g of FALLBACK_DOCKER.groups) {
+    for (const g of fallbackDocker(host).groups) {
       g.containers = g.containers.filter((x) => x.id !== id);
     }
   },
+  /** Which of these folders have a compose file. */
+  dockerComposeDirs: async (paths: string[]): Promise<string[]> =>
+    isTauriRuntime() ? invoke<string[]>("docker_compose_dirs", { paths }) : paths,
   dockerComposeUp: async (projectDir: string, projectName?: string, configFiles?: string[]): Promise<void> => {
     if (isTauriRuntime()) {
       await invoke("docker_compose_up", {
@@ -2436,15 +2490,15 @@ export const api = {
       }
     }
   },
-  dockerContainerLogs: async (id: string, tail = 200): Promise<string[]> =>
+  dockerContainerLogs: async (id: string, tail = 200, host: string | null = null): Promise<string[]> =>
     isTauriRuntime()
-      ? invoke<string[]>("docker_container_logs", { id, tail })
+      ? invoke<string[]>("docker_container_logs", { host, id, tail })
       : (FALLBACK_DOCKER_LOGS[id] ?? ["INFO container ready to serve traffic"]).slice(-tail),
-  dockerLogsFollow: async (id: string, tail: number, onLine: (line: string) => void): Promise<number> => {
+  dockerLogsFollow: async (id: string, tail: number, onLine: (line: string) => void, host: string | null = null): Promise<number> => {
     if (isTauriRuntime()) {
       const channel = new Channel<string>();
       channel.onmessage = onLine;
-      return invoke<number>("docker_logs_follow", { id, tail, onLine: channel });
+      return invoke<number>("docker_logs_follow", { host, id, tail, onLine: channel });
     }
     const streamId = ++fallbackDockerStreams;
     const initial = (FALLBACK_DOCKER_LOGS[id] ?? ["INFO container ready to serve traffic"]).slice(-tail);

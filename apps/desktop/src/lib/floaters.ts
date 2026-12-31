@@ -44,7 +44,7 @@ const toHold = (position: string): Hold => (position === "fixed" ? "fixed" : pos
 interface AncestorInfo { clip: Box; opacity: number }
 interface Level { el: Element; z: number }
 
-interface MeasureCache {
+export interface MeasureCache {
   readonly view: Box;
   style(el: Element): CSSStyleDeclaration;
   rect(el: Element): Box;
@@ -52,7 +52,7 @@ interface MeasureCache {
   readonly levels: Map<Element, Level[]>;
 }
 
-const makeCache = (): MeasureCache => {
+export const makeCache = (): MeasureCache => {
   const styles = new Map<Element, CSSStyleDeclaration>();
   const rects = new Map<Element, Box>();
   return {
@@ -278,6 +278,10 @@ export function couldOverlapStage(el: Element, hint: StageHint, cache = makeCach
 export interface FloaterWatcher {
   all: () => Iterable<Element>;
   has: (el: Element) => boolean;
+  /** Grows with every change in the DOM and with every `touch`: the same number means nothing can have moved. */
+  version: () => number;
+  /** Something happened that no change in the DOM shows, e.g. a rule for a new width of the window. */
+  touch: () => void;
   /** Re-scans once if DOM mutated or the periodic timer ticked while the window was hidden. */
   sync: () => void;
   stop: () => void;
@@ -288,6 +292,8 @@ export function watchFloaters(changed: () => void, stageHint?: () => StageHint):
   let floaters = new Set<Element>();
   let soon: number | undefined;
   let stale = false;
+  let version = 0;
+  let scanned = -1;
 
   const look = (el: Element, into: Set<Element>, styleOf: (node: Element) => CSSStyleDeclaration = getComputedStyle): boolean => {
     if (el.closest(SEALED) && !el.matches("svg, canvas, iframe")) return false;
@@ -314,6 +320,7 @@ export function watchFloaters(changed: () => void, stageHint?: () => StageHint):
       return;
     }
     stale = false;
+    scanned = version;
     const prev = floaters;
     const next = new Set<Element>();
     if (document.body) lookInside(document.body, next);
@@ -380,6 +387,7 @@ export function watchFloaters(changed: () => void, stageHint?: () => StageHint):
     for (const record of records) {
       const target = record.target as Element;
       if (!(target instanceof Element) || target.closest?.(SEALED)) continue;
+      version += 1;
 
       if (!hint) dirty = true;
 
@@ -437,12 +445,18 @@ export function watchFloaters(changed: () => void, stageHint?: () => StageHint):
   });
 
   observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true });
-  // A rule can change without a change in the DOM, e.g. with the width of the window.
-  const timer = window.setInterval(() => rescan(true), RESCAN);
+  // What a change did to elements far from it, seen a moment later. Nothing changed: nothing to look for.
+  const timer = window.setInterval(() => {
+    if (version !== scanned) rescan(true);
+  }, RESCAN);
   rescan(false);
   return {
     all: () => floaters,
     has: (el: Element) => floaters.has(el),
+    version: () => version,
+    touch: () => {
+      version += 1;
+    },
     sync: () => {
       if (stale && !document.hidden) rescan(false);
     },

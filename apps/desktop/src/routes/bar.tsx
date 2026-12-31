@@ -282,7 +282,7 @@ function Bar({ view, notch }: { view: BarView | null; notch: Size | null }) {
                     )}
                     {mode === "off" && (
                       <div className="pk-acts">
-                        <button type="button" className="pk-b pk-b--go" onClick={() => pass({ type: "settings", tab: "browser" })}>{tr("Włącz w Opcjach")}</button>
+                        <button type="button" className="pk-b pk-b--go" onClick={() => pass({ type: "settings", tab: "browser" })}>{tr("Włącz w Ustawieniach")}</button>
                       </div>
                     )}
                     {mode === "permissions" && (

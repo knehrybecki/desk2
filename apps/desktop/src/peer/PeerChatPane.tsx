@@ -22,6 +22,8 @@ import { chatPeers, threadModel } from "@/lib/tileChat";
 import { usePrefs } from "@/state/prefs";
 import { usePeerState } from "./peers";
 import type { PeerLink } from "./peerLink";
+import { isTalk } from "./peerThreads";
+import { useTalkComputers } from "./talkComputers";
 import { faultText, fill, noConsentsText, noFilesText } from "./peerWords";
 
 /** What the queue of the other window can be told from here. The composer uses nothing else of a queue. */
@@ -85,9 +87,14 @@ export function PeerChatPane({ link, computer, slug, layout, focusInput, onClose
     },
   }), [link, name, off, only, noConsents, noFiles]);
 
+  const talk = isTalk(slug);
+  const talkComputers = useTalkComputers(!shown?.thread.chat.turns.length);
+  const computers = talk ? talkComputers : undefined;
   const session = board?.sessions.find((s) => s.slug === slug) ?? board?.hidden.find((s) => s.slug === slug);
-  const branch = board?.branches.find(([path]) => path === session?.path)?.[1] ?? null;
-  const dirty = board?.dirty.find(([path]) => path === session?.path)?.[1] ?? null;
+  const folder = talk ? shown?.thread.meta.projectPath : session?.path;
+  const branch = board?.branches.find(([path]) => path === folder)?.[1] ?? null;
+  const dirty = board?.dirty.find(([path]) => path === folder)?.[1] ?? null;
+  const projects = useMemo(() => (talk ? (board?.projects ?? []).filter((p) => !p.worktreeOf).map(({ path, name: called }) => ({ path, name: called })) : []), [talk, board?.projects]);
   const agents = useMemo(() => (board?.agents ?? []) as AgentInfo[], [board?.agents]);
   const loading = useRef(false);
 
@@ -97,10 +104,10 @@ export function PeerChatPane({ link, computer, slug, layout, focusInput, onClose
     const cwd = thread.meta.cwd;
     const nowhere = () => toast(only);
     return {
-      thread, peer, files: [], skills: [], mcp: [], projects: [], cleanDir: "", branch, dirtyCount: dirty,
+      thread, peer, computers, files: [], skills: [], mcp: [], projects, cleanDir: "", branch, dirtyCount: dirty,
       agyInstalled: agents.some((a) => a.installed && (a.id === "antigravity" || a.command === "agy")),
       availableAgents: chatPeers(agents), brakedAgents: agents.filter((a) => a.brake).map((a) => a.id), accounts: [], claudeAccounts: [],
-      tile: true, view, changesOpen, keys: layout.keys, blocked: off || undefined,
+      tile: !talk, view, changesOpen, keys: layout.keys, blocked: off || undefined,
       hasMoreHistory: shown.more,
       onLoadOlderHistory: () => {
         if (loading.current) return;
@@ -125,7 +132,7 @@ export function PeerChatPane({ link, computer, slug, layout, focusInput, onClose
         // How much an agent may do without asking is a consent too.
         configure: (patch) => link.configure(slug, patch).catch((e) => reason(e, "perm" in patch)),
         changeApplies: () => link.lastApplies(),
-        setFolder: nowhere, openFolder: nowhere, workflow: nowhere,
+        setFolder: talk ? (path) => void link.talk(slug, { act: "move", project: path }).catch(fail) : nowhere, openFolder: nowhere, workflow: nowhere,
         pickFiles: async () => {
           if (!isTauriRuntime()) return [{ path: "zrzut-ekranu.png", external: true, image: null }];
           try { const picked = await preparePicked(await invoke("chat_pick_attachments", { cwd: "" })); link.choose(picked); return picked; } catch (e) { toast(String(e)); return []; }
@@ -144,7 +151,7 @@ export function PeerChatPane({ link, computer, slug, layout, focusInput, onClose
       lang, toast: (text: string) => toast(text),
       artifacts: [], liveNotice: <Outgoing link={link} slug={slug} name={name} />, ownerFirstName: board?.owner, root: cwd,
     } as ChatPaneProps;
-  }, [thread, shown, peer, branch, dirty, agents, view, changesOpen, layout.keys, off, only, queue, link, slug, name, board?.owner, fail, reason, toast, tr, lang]);
+  }, [thread, shown, peer, computers, projects, talk, branch, dirty, agents, view, changesOpen, layout.keys, off, only, queue, link, slug, name, board?.owner, fail, reason, toast, tr, lang]);
 
   // The picture of what was sent from here stands under another path there.
   useEffect(() => { for (const o of state.outgoing) o.sent.forEach((there, i) => samePreview(o.files[i]!, there)); }, [state.outgoing]);
@@ -178,7 +185,7 @@ export function PeerChatPane({ link, computer, slug, layout, focusInput, onClose
   }, [id, focusInput, ready]);
 
   const conversation = useMemo(() => props && <DcView key={id} template={template} logic={Component} props={props} tr={tr} />, [id, props, tr]);
-  if (link.threads.isTerminal(slug)) return <InTerminal name={name} onClose={onClose} />;
+  if (link.threads.isTerminal(slug)) return talk ? <GoneTalk name={name} onClose={onClose} /> : <InTerminal name={name} onClose={onClose} />;
   if (!conversation) return <div className="pk-term" role="status"><p className="muted">{off || tr("Wczytuję rozmowę")}</p></div>;
   return (
     <div data-pk-frozen={off ? "" : undefined} style={{ display: "contents" }}>
@@ -195,6 +202,18 @@ export function InTerminal({ name, onNew }: { name: string; onNew?: () => void; 
       <h2>{tr("Ta sesja jest w terminalu")}</h2>
       <p>{fill(tr("Otwórz ją na {name} albo zacznij nową w czacie."), { name })}</p>
       {onNew && <div className="pk-acts"><button type="button" className="btn-primary" onClick={onNew}>{tr("Nowa sesja w czacie")}</button></div>}
+    </section></div>
+  );
+}
+
+/** A conversation that was removed there, or an empty one from before Desk there was started anew. */
+function GoneTalk({ name, onClose }: { name: string; onClose?: () => void }) {
+  const tr = useTr();
+  return (
+    <div className="pk-term"><section className="pk-state">
+      <h2>{fill(tr("Tej rozmowy nie ma już na {name}"), { name })}</h2>
+      <p>{tr("Ktoś ją tam usunął albo Desk uruchomił się od nowa, zanim coś w niej napisano.")}</p>
+      {onClose && <div className="pk-acts"><button type="button" className="btn-primary" onClick={onClose}>{tr("Zamknij kartę")}</button></div>}
     </section></div>
   );
 }

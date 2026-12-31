@@ -257,6 +257,7 @@ pub(crate) struct Watch {
     ran: bool,
     ready: bool,
     asks_trust: Option<&'static str>,
+    at_trust: bool,
     missing: u32,
     log: Option<Log>,
     end: End,
@@ -276,6 +277,7 @@ impl Watch {
             ran: false,
             ready: false,
             asks_trust: None,
+            at_trust: false,
             missing: 0,
             log: None,
             end: End::default(),
@@ -300,6 +302,11 @@ impl Watch {
     /// The key suggested by the last look, only before the session's first input field.
     pub fn asks_trust(&self) -> Option<&'static str> {
         self.asks_trust
+    }
+
+    /// The agent asked in the last look whether to trust the folder, also where Desk knows no key for the answer.
+    pub fn at_trust(&self) -> bool {
+        self.at_trust
     }
 
     /// What the agent has written since the last message to it.
@@ -391,6 +398,7 @@ impl Watch {
         };
         self.ready |= begun || matches!(field, Screen::Ready { .. });
         self.asks_trust = None;
+        self.at_trust = !self.ready && matches!(field, Screen::Trust | Screen::Bypass);
         if !self.ready {
             if field == Screen::Trust && look.runs {
                 self.asks_trust = trust_key(&pane.agent, &look.screen);

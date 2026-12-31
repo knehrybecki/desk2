@@ -31,7 +31,7 @@ const heat: ThermalStatus = {
 };
 const calm: WorkStatus = {
   on: true, queue: true, compilers: { running: 3, limit: 8 }, running: [], waiting: [], full: [], power: null, slowed: 0, you: false, lowered: false, seesPerson: true, cpu: 28, memory: { used: 15, total: 32 },
-  shared: { state: "on", usedBytes: 12_000_000_000, limitGb: 40, templates: 2, reusedToday: 3 },
+  shared: { state: "on", limitGb: 40, reusedToday: 3 },
 };
 const busy: WorkStatus = {
   ...calm, cpu: 84,
@@ -63,7 +63,7 @@ beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   setPrefs({ lang: "pl" });
   fake.layout = {};
-  fake.invoke.mockImplementation(async (name: string) => (name === "work_status" ? now : name === "thermal_status" ? heat : name === "work_shared_clear" ? 12_000_000_000 : undefined));
+  fake.invoke.mockImplementation(async (name: string) => (name === "work_status" ? now : name === "thermal_status" ? heat : name === "work_shared_usage" ? { usedBytes: 12_000_000_000, templates: 2, counting: false } : name === "work_shared_clear" ? 12_000_000_000 : undefined));
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -126,7 +126,7 @@ describe("smooth work in the status bar", () => {
     await act(async () => void expect(openWorkPanel()).toBe(true));
     expect(panel()!.getAttribute("aria-label")).toBe("Płynna praca");
     await click(button("Szczegóły procesora"));
-    expect(panel()!.getAttribute("aria-label")).toBe("Procesor");
+    expect(panel()!.getAttribute("aria-label")).toBe("Procesor i karta graficzna");
   });
 
   it("shows queued bot tasks with their reason", async () => {
@@ -247,7 +247,7 @@ describe("Options → Płynna praca", () => {
     expect(saved()).toEqual({ smooth: { on: true, mode: "full", builds: null, tests: null, ...guards, youFirst: false } });
     await click(host.querySelector("[role='switch']"));
     expect(saved()).toEqual({ smooth: { on: false, mode: "balanced", builds: 1, tests: 3, ...guards } });
-    await click(button("Ustawienia temperatury"));
+    await click(button("Ustawienia temperatury →"));
     expect(fake.navigate).toHaveBeenCalledWith({ to: "/settings", search: { tab: "coffee" } });
   });
 
@@ -278,7 +278,11 @@ describe("Options → Płynna praca", () => {
     await open(calm);
     expect(host.textContent).toContain("Wspólna kompilacja");
     expect(host.textContent).toContain("pomijanego przez Spotlight");
-    expect(host.textContent).toContain("Zajęte: 12 z 40 GB");
+    // Asked only once Desk knows that this computer shares the builds.
+    await vi.waitFor(async () => {
+      await settle();
+      expect(host.textContent).toContain("Zajęte: 12 z 40 GB");
+    });
     expect(host.textContent).toContain("Dziś użyto gotowych zależności 3 razy");
     await click(button("Więcej miejsca"));
     expect(saved()).toEqual({ smooth: { on: true, mode: "balanced", builds: null, tests: null, ...guards, sharedLimitGb: 60 } });
@@ -287,11 +291,14 @@ describe("Options → Płynna praca", () => {
     await click(button("Wyczyść"));
     expect(fake.invoke).toHaveBeenCalledWith("work_shared_clear");
     expect(fake.toast).toHaveBeenLastCalledWith("Zwolniono 12 GB. Następne nowe kopie projektu skompilują się od nowa.");
+    const asked = fake.invoke.mock.calls.filter(([name]) => name === "work_shared_usage").length;
+    expect(asked).toBeGreaterThan(0);
     // Unplugged external disk hides space controls and explains why.
     await act(async () => root.unmount());
     root = createRoot(host);
-    await open({ ...calm, shared: { state: "disk", usedBytes: 0, limitGb: 40, templates: 0, reusedToday: 0 } });
+    await open({ ...calm, shared: { state: "disk", limitGb: 40, reusedToday: 0 } });
     expect(host.textContent).toContain("Dysk ze wspólnymi wynikami nie jest podłączony");
     expect(host.textContent).not.toContain("Zajęte:");
+    expect(fake.invoke.mock.calls.filter(([name]) => name === "work_shared_usage").length, "nothing is counted without the disk").toBe(asked);
   });
 });

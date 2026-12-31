@@ -198,7 +198,7 @@ impl TauriFrontHost {
         else {
             return Vec::new();
         };
-        let hooks = app_state.states();
+        let hooks = app_state.states(&chats);
         let remote_sessions: Vec<crate::remote::RemoteSession> = app_state
             .tiles(&chats)
             .into_iter()

@@ -1,6 +1,6 @@
 // Every screen of `SCREEN_ROUTE` (src/lib/nav.ts) with its tabs and with nothing in it.
 // `scenes.test.mjs` fails when a screen of the application is missing here.
-import { click, key, type } from "./steps.mjs";
+import { clear, click, create, key, say, type } from "./steps.mjs";
 
 const QUIET = "?notices=none";
 const one = (name) => [{ name }];
@@ -12,6 +12,32 @@ const tabs = (id, screen, at, list, { noFirst, ...more } = {}) => ({
 const empty = (id, screen, at, answers, { chats, ...more } = {}) => ({ id, screen, at: `${at}${QUIET}`, tall: true, setup: { answers, ...(chats === false && { chats }) }, states: one("pusty"), ...more });
 
 const NO_SESSIONS = { listSessions: [], listProjects: [], sessionHistory: [], sessionHistoryListing: { sessions: [], botSessions: [] } };
+/** Conversations held by voice: a live session, a held-Fn question and two calls known from their transcripts. */
+const NOW = Date.parse("2026-10-14T08:30:00Z");
+const voiceCall = (id, title, minutes, last) => ({ id, agent: "claude", account: "claude-default", path: "/tmp/desk-chat", title, last: { mine: false, text: last }, model: "claude-sonnet-5-6", branch: null, messages: null, modifiedMs: NOW - minutes * 60_000, tile: null, voice: true });
+const CALLS = [
+  voiceCall("call-1", "Przełącz na sesję z koszykiem i powiedz, co jeszcze zostało do zrobienia przed wydaniem", 95, "W koszyku zostały dwa testy i opis zmian."),
+  voiceCall("call-2", "Rozmawiamy wyłącznie po polsku, od pierwszego słowa, także wtedy, gdy powiem coś krótkiego albo niewyraźnego. Na to ni…", 1600, "OK"),
+];
+const VOICE_CHATS = [
+  { id: "voice-live", cwd: "/tmp/desk-chat", projectPath: null, projectName: "", modelIdx: 1, perm: "read", title: "Ekran na żywo", screen: true },
+  { id: "voice-fn", cwd: "/tmp/desk-chat", projectPath: null, projectName: "", modelIdx: 0, perm: "read", title: "Co oznacza ten komunikat w Dockerze?", voice: true },
+];
+const answered = (text, sessionId) => [{ type: "turn_start" }, { type: "text_delta", text }, { type: "turn_end", sessionId, interrupted: false }];
+const LIVE_SAID = [
+  { type: "user_message", text: "Zegar komputera: środa.\n\nUżytkownik: Otwórz Pocztę i pokaż wiadomości od księgowości" },
+  ...answered('{"actions":[{"type":"open","app":"Mail","why":"poczta"},{"type":"type","on":"Szukaj","text":"księgowość"},{"type":"key","key":"return","why":"szukaj"}],"done":true,"say":"Widać trzy wiadomości od księgowości, najnowsza jest z dziś."}', "s-live"),
+  { type: "user_message", text: "Użytkownik: Otwórz tę z dziś" },
+  ...answered('{"actions":[{"type":"click","on":"Faktury za październik"}],"done":true,"say":"Otwarta."}', "s-live"),
+];
+const FN_SAID = [{ type: "user_message", text: "Co oznacza ten komunikat w Dockerze?" }, ...answered("Port `5432` jest już zajęty przez inną bazę.\n\n- Zatrzymaj tamten kontener albo\n- zmień port w `compose.yml`.", "s-fn")];
+const CALL_SAID = [
+  "Rozmawiamy wyłącznie po polsku, od pierwszego słowa, także wtedy, gdy powiem coś krótkiego albo niewyraźnego.", "OK",
+  "Przełącz na sesję z koszykiem i powiedz, co jeszcze zostało do zrobienia przed wydaniem", "W koszyku zostały **dwa testy** i opis zmian. Mam je zlecić?", "Tak, zleć testy", "Zlecone.",
+].flatMap((text, i) => {
+  const at = NOW - 95 * 60_000 + i * 20_000;
+  return i % 2 ? [{ at, type: "turn_start" }, { at, type: "text_delta", text }, { at, type: "turn_end", sessionId: "call-1", interrupted: false }] : [{ at, type: "user_message", text }];
+});
 const crmLink = (id, more) => ({ id: `${id}::global`, name: id, kind: "claude", project: null, program: false, place: `${id}.example.com`, key: false, claude: true, on: [], conflicts: [], cannot: [], onlyClaude: false, ...more });
 /** One agent with a damaged file, one that lacks only a connection with a key, and one that cannot have a connection. */
 const SKILLS_TROUBLE = {
@@ -29,7 +55,7 @@ const SKILLS_SAME = {
 };
 const SKILLS_NO_KEYS = { ...SKILLS_SAME, keys: false, waiting: ["bank::global"], links: [...SKILLS_SAME.links, crmLink("bank", { key: true, on: ["grok"] })] };
 const SKILLS_ASK = { ask: { agents: ["codex", "agy", "mistral-vibe"], skills: 5, links: 3, keys: true }, done: [], trouble: [], held: [] };
-const OPTIONS = ["Powiadomienia", "Dropdown", "Skróty", "Agenci", "Czat i głos", "Przeglądarka i komputer", "Orkiestracja", "Projekty", "Płynna praca", "Temperatura i kawa", "Aktualizacje", "Prywatność i dane"];
+const OPTIONS = ["Wysuwane okno", "Skróty", "Agenci", "Czat i głos", "Przeglądarka i komputer", "Orkiestracja", "Projekty", "Powiadomienia", "Temperatura i kawa", "Płynna praca", "Aktualizacje", "Pierwsze kroki", "Prywatność i dane"];
 const half = Math.ceil(OPTIONS.length / 2);
 const byName = (names, where = "") => names.map((n) => [n, where + n]);
 
@@ -74,7 +100,7 @@ export const SCREENS = [
   ] },
   { id: "sesje: Windows", screen: "sesje", at: `/sessions${QUIET}`, weight: 5, chain: true, setup: { platform: "Win32", boot: { sessions: MANY, states: manyStates, layout: { slept: [], hiddenSessionSlugs: [], titles: {} } } }, states: [
     { name: "karty i drzewo" },
-    { name: "menu widoku", steps: [click("Ustawienia widoku")] },
+    { name: "menu widoku", steps: [click("Widok sesji")] },
     { name: "siatka", steps: [key("Escape"), click("Wróć do siatki")] },
     { name: "sesje jako karty w kafelku", steps: [click("Karty")] },
   ] },
@@ -106,7 +132,7 @@ export const SCREENS = [
   tabs("pliki", "pliki", "/pliki", [["folder", "src"], ["plik", "README.md"]], { tall: false }),
   empty("pliki: bez projektów", "pliki", "/pliki", NO_SESSIONS, { tall: false }),
 
-  tabs("przeglądarka", "przegladarka", "/browser", [["ustawienia", "Ustawienia przeglądarki"]], { tall: false }),
+  tabs("przeglądarka", "przegladarka", "/browser", [["widok", "Widok przeglądarki"]], { tall: false }),
 
   tabs("workflow", "workflow", "/workflow", [["pytania", "Pytania"], ["przekazania", "Przekazania"], ["krok czeka", "03"]], { tall: false }),
   empty("workflow: bez workflow", "workflow", "/workflow", { flowList: [], flowRuns: [], workflowList: [] }, { tall: false }),
@@ -119,6 +145,16 @@ export const SCREENS = [
 
   tabs("głos: gesty", "glos", "/glos", byName(["Okna i aplikacje", "Pozy dłoni", "Wzrok i usta", "Pisanie w powietrzu", "Kawa i blokada"])),
   tabs("głos", "glos", "/glos", [["głos", "Głos"], ["agent dzwoni", "Agent dzwoni do Ciebie"], ["na żywo", "Na żywo"], ["transkrypcja", "Transkrypcja"], ["tryb nasłuch", "Nasłuch"], ["tryb desk", "Tryb desk"]], { noFirst: true }),
+
+  { id: "głos: rozmowy głosowe", screen: "glos", at: `/glos${QUIET}`, weight: 6, chain: true, setup: { answers: { sessionHistoryListing: { sessions: CALLS, botSessions: [] }, sessionTranscript: CALL_SAID } }, states: [
+    { name: "lista", steps: [create(VOICE_CHATS), say("voice-live", LIVE_SAID), say("voice-fn", FN_SAID), click("Rozmowy głosowe")] },
+    { name: "ekran na żywo", steps: [click("css:.vt .conv-main", { nth: 1 })] },
+    { name: "rozmowa z Claude", steps: [click("css:.vt .conv-main", { nth: 2 })] },
+    { name: "pytanie z Fn", steps: [click("css:.vt .conv-main", { nth: 0 })] },
+    { name: "po usunięciu", steps: [click("css:.vt-head .t-rose")] },
+    { name: "nic nie pasuje", steps: [type("css:.vt-find input", "xyz")] },
+  ] },
+  { id: "głos: bez rozmów głosowych", screen: "glos", at: `/glos${QUIET}`, states: [{ name: "pusto", steps: [click("Rozmowy głosowe")] }] },
 
   tabs("skille", "skille", "/skills", [["treść skilla", "css:.sk-name"], ["podgląd", "Zamknij", "Daj innym to samo co Claude"], ["połączenia", "Anuluj", "Połączenia (MCP)"]]),
   { id: "skille: kłopoty", screen: "skille", at: `/skills${QUIET}`, tall: true, weight: 4, setup: { answers: { skillsShareLoad: SKILLS_TROUBLE, skillsShareGive: { rows: [{ agent: "codex", skills: 1, links: 1, error: null, file: null }, { agent: "mistral-vibe", skills: 0, links: 0, error: "Vibe: Desk nie może tu nic zapisać ani usunąć: /Users/adam/.vibe/config.toml. Sprawdź prawa zapisu i wolne miejsce na dysku.", file: "/Users/adam/.vibe/config.toml" }], undo: 1 } } }, states: [
@@ -152,8 +188,9 @@ export const SCREENS = [
   tabs("opcje", "opcje", "/settings", byName(OPTIONS.slice(0, half), "css:.nav-btn >> "), { weight: 9 }),
   tabs("opcje, dalej", "opcje", "/settings", byName(OPTIONS.slice(half), "css:.nav-btn >> "), { weight: 9, noFirst: true }),
   { id: "opcje: szukanie", screen: "opcje", at: `/settings${QUIET}`, tall: true, states: [
-    { name: "znalezione", steps: [type("Szukaj w opcjach", "kawa")] },
-    { name: "nic nie pasuje", steps: [type("Szukaj w opcjach", "qqqq")] },
+    { name: "znalezione", steps: [type("Szukaj ustawień", "kawa")] },
+    { name: "nic nie pasuje", steps: [type("Szukaj ustawień", "qqqq")] },
+    { name: "skok do ustawienia", steps: [clear("Szukaj ustawień"), type("Szukaj ustawień", "schowek"), click("css:.opt-hit")] },
   ] },
 
   // The browser skips macOS permissions. Count from the end to compare with older builds.

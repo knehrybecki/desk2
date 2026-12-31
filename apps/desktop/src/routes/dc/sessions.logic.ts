@@ -1,5 +1,6 @@
 // @ts-nocheck -- logic ported from Sesje.dc.html (mockup runtime contract); real sessions come in through props.model (routes/sessionsModel.ts) and actions (routes/sessions.tsx).
 import { createElement, Fragment } from "react";
+import { avatarToneStyle } from "@/components/AgentAvatar";
 import { FrontHeaderSwitcher, FrontTreeRow } from "@/components/front/FrontSessionSlot";
 import { WaitingList } from "@/components/kit/work/WaitingList";
 import { SWARM } from "../sessionsWaiting";
@@ -13,6 +14,7 @@ import { hasTileChat, TileViewChoices } from "@/lib/chatUi";
 import { displayCombo, focusShortcutIndex, matchesKeyEvent } from "@/lib/keys";
 import { fmtKey, hasDeskModifier } from "@/lib/platform";
 import { listMotion } from "@/lib/listMotion";
+import { prefersReducedMotion as isReducedMotion } from "@desk2/ui";
 import { restOutOfView } from "@/lib/restOutOfView";
 import { projectIconPath } from "@/lib/projectIcons";
 import { dropFileDraft, fileDraft, fileDraftsIn, fileDraftSaved, keepFileDraft, sameText } from "@/lib/fileDrafts";
@@ -33,11 +35,14 @@ const IC_SPIN = 'M21 12a9 9 0 1 1-6.219-8.56';
 /** Work in the background: two arcs, so it differs from work by its shape as well. */
 const IC_BEHIND = 'M3.54 8.92a9 9 0 0 1 16.92 0M20.46 15.08a9 9 0 0 1-16.92 0';
 const IC_CLOCK = 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M12 7v5l3 2';
+const IC_MOON = 'M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z';
 const IC_CHECK = 'm5 12 4 4L19 6';
 const IC_DOT = 'M12 12m-4 0a4 4 0 1 0 8 0a4 4 0 1 0-8 0';
 const IC_CHEV_DOWN = 'm6 9 6 6 6-6';
 const IC_CHEV_RIGHT = 'm9 18 6-6-6-6';
 const IC_CHEV_UP = 'm18 15-6-6-6 6';
+const IC_CHAT = 'M21 14a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z';
+const IC_TERMINAL = 'M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM8 9l3 3-3 3M13 15h4';
 const IC_VIEW_GRID = 'M3 3h7v10H3zM14 3h7v6h-7zM14 13h7v8h-7zM3 17h7v4H3z';
 const IC_VIEW_FULL = 'M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7';
 const IC_VIEW_PREV = 'M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM14 3v18';
@@ -109,9 +114,6 @@ function parseCsv(csv, sep = ',') {
   };
 }
 
-function isReducedMotion() {
-  return typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-}
 
 /** In a split view a session asked for that is in neither pane takes the pane that has the focus. */
 function splitSlot(state, id) {
@@ -156,6 +158,7 @@ export class Component extends DCLogic {
     this.state = {
       mode: startMode,
       barMenu: false,
+      barMore: false,
       layout: (props && props.layout && props.layout.tileLayout) || 'stack',
       font: Math.max(10, Math.min(18, (props && props.fontSize) || 12)),
       showTree: true,
@@ -746,7 +749,7 @@ export class Component extends DCLogic {
     const actions = this.props.actions;
     if (!actions || !this.props.isTauri) return;
     const s = this.state;
-    const blocked = !!this.props.overlayOpen || s.wtModal || s.killTargetId || s.barMenu || s.branchMenuId || s.moreMenuId;
+    const blocked = !!this.props.overlayOpen || s.wtModal || s.killTargetId || s.barMenu || s.barMore || s.branchMenuId || s.moreMenuId;
     const isNativeFile = !!s.pvRelPath && !!s.pvProjectPath && (s.previewKind === 'img' || isNativePreviewKind(classifyFile(s.pvRelPath)));
     const shouldShow = s.mode === 'preview' && !this.props.swarms?.shown && !blocked && !s.pvEdit && !s.pvLoading && !s.pvError && isNativeFile;
 
@@ -1041,7 +1044,7 @@ export class Component extends DCLogic {
       return true;
     }
     if (id === 'fold') {
-      this.setState((p) => ({ projects: p.projects.map((pr) => (pr.id === p.focusedProj ? { ...pr, collapsed: !pr.collapsed } : pr)) }));
+      this.foldTile(s.focusedProj);
       return true;
     }
     if (id === 'kill') {
@@ -1181,7 +1184,7 @@ export class Component extends DCLogic {
 
     if (e.key === 'Escape') {
       const consume = () => { e.preventDefault(); e.stopPropagation?.(); };
-      if (s.barMenu) { this.setState({ barMenu: false }); consume(); return; }
+      if (s.barMenu || s.barMore) { this.setState({ barMenu: false, barMore: false }); consume(); return; }
       if (s.branchMenuId || s.moreMenuId) { this.setState({ branchMenuId: null, moreMenuId: null }); consume(); return; }
       if (s.wtModal) { this.setState({ wtModal: false }); consume(); return; }
       if (s.renamingId) { this.setState({ renamingId: null, rename: '' }); consume(); return; }
@@ -1234,6 +1237,10 @@ export class Component extends DCLogic {
   /** How the sessions of a tile are laid out: the project's own choice, else the one of the whole grid. */
   tileLayout(proj) {
     return this.props.layout?.tileLayouts?.[proj.path] || this.state.layout;
+  }
+
+  foldTile(id) {
+    this.setState((prev) => ({ projects: prev.projects.map((p) => (p.id === id ? { ...p, collapsed: !p.collapsed } : p)) }));
   }
 
   /** Where a menu goes: at the button that opened it, above it when there is more room there. Null when that is not known. */
@@ -1492,10 +1499,7 @@ export class Component extends DCLogic {
         badge: 'badge se-status',
         dot: 'dot',
         stateText: this.tr('zamknięty'),
-        collapse: () => {},
         expanded: false,
-        foldText: '',
-        foldIcon: IC_CHEV_RIGHT,
         maximize: () => {},
         maxText: '',
         maxIcon: IC_VIEW_FULL,
@@ -1628,17 +1632,7 @@ export class Component extends DCLogic {
       badge: st.badge,
       dot: st.dot,
       stateText: this.lookText(waking, look, st),
-      // One session looks the same in every layout.
-      layouts: s.mode === 'grid' && expanded && pSessions.length > 1 ? [['stack', 'Stos', IC_LAY_STACK], ['row', 'Rząd', IC_LAY_ROW], ['tabs', 'Karty', IC_LAY_TABS]].map(([id, label, icon]) => ({
-        label: this.tr(label),
-        icon,
-        on: tileLayout === id,
-        pick: () => this.setTileLayout(proj.path, id)
-      })) : [],
-      collapse: () => this.setState((prev) => ({ projects: prev.projects.map((p) => (p.id === proj.id ? { ...p, collapsed: !p.collapsed } : p)) })),
       expanded,
-      foldText: this.tr(proj.collapsed ? "Rozwiń ⌘J" : "Zwiń ⌘J"),
-      foldIcon: proj.collapsed ? IC_CHEV_RIGHT : IC_CHEV_DOWN,
       maximize: () => {
         if (s.mode === 'full') this.setState({ mode: 'grid', split: false });
         else {
@@ -1735,9 +1729,17 @@ export class Component extends DCLogic {
           const pSwarms = this.swarmsOf(p.id);
           // One that a Manager started stands under it, like its sessions; when that one is closed, above the rest.
           const leads = new Set(pSess.map((x) => x.slug));
-          const swarmRows = (of, depth) => {
-            const rows = pSwarms.flatMap((x, i) => ((leads.has(x.manager) ? x.manager : null) === of
-              ? [this.props.swarms.row(x.id, this.numberKey(i + 1), p.id === shownProj, () => this.setState({ drawer: false }), depth)] : []));
+          const swarmsFor = (of) => pSwarms.map((x, i) => ({ x, i })).filter(({ x }) => (leads.has(x.manager) ? x.manager : null) === of);
+          const swarmRows = (of, depth, tailRails: number[] = []) => {
+            const list = swarmsFor(of);
+            const ownRail = Math.max(0, depth - 1);
+            const rows = list.map(({ x, i }, idx) => {
+              const moreInList = idx < list.length - 1;
+              const rowRails = moreInList && !tailRails.includes(ownRail)
+                ? [...tailRails, ownRail].sort((a, b) => a - b)
+                : tailRails;
+              return this.props.swarms.row(x.id, this.numberKey(i + 1), p.id === shownProj, () => this.setState({ drawer: false }), depth, rowRails);
+            });
             return rows.length ? createElement(Fragment, null, rows) : null;
           };
           const here = swarm?.projId === p.id;
@@ -1748,12 +1750,25 @@ export class Component extends DCLogic {
             wt.missing || (wt.main ? hasSessions : !allNestedElsewhere(pSess.filter((x) => ids.has(x.wtId)), pSess))).map(({ wt, ids }) => {
             const rows = nestSessions(pSess.filter((x) => ids.has(x.wtId)), pSess);
             const wSess = rows.map((row) => row.entry);
-            const wtStatus = wSess.some((x) => x.status === 'waiting') ? 'waiting' : (wSess.some((x) => x.status === 'working') ? 'working' : 'idle');
-            const wtColor = wtStatus === 'waiting' ? 'var(--amber)' : wtStatus === 'working' ? 'var(--emerald)' : 'var(--fg-subtle)';
+            const wLooks = wSess.map((x) => this.queueOf(x) ? 'queued' : this.lookOf(x));
+            const wtStatus = wLooks.includes('waiting') ? 'waiting'
+              : wLooks.includes('error') ? 'error'
+                : (wLooks.includes('working') || wLooks.includes('background')) ? 'working' : 'idle';
+            const wtColor = wtStatus === 'waiting' ? 'var(--amber)' : wtStatus === 'error' ? 'var(--rose)' : wtStatus === 'working' ? 'var(--emerald)' : 'var(--fg-subtle)';
             // Folders on one branch share the row, and which of them is the first can change.
             const keys = [...ids].map((id) => 'branch:' + id);
             const shut = keys.some((key) => s.folds.has(key));
             const shown = foldedUnder(rows, (x) => s.folds.has('session:' + x.id), at);
+            const summaryMarks = ['waiting', 'error', 'working']
+              .map((st) => ({
+                status: st,
+                count: wLooks.filter((look) => st === 'working' ? (look === 'working' || look === 'background') : look === st).length,
+              }))
+              .filter((m) => m.count > 0)
+              .map((m) => {
+                const tm = treeStatusMeta(m.status);
+                return { status: m.status, icon: tm.icon, stateText: this.tr(tm.stateText), count: m.count };
+              });
             return {
               branch: wt.label ?? wt.branch,
               missing: !!wt.missing && !wt.main,
@@ -1765,26 +1780,70 @@ export class Component extends DCLogic {
               on: wSess.some((x) => x.id === at) || (here && ids.has(p.id)),
               open: !shut,
               holds: shut && (wSess.some((x) => x.id === at) || (here && ids.has(p.id))),
+              hasSummary: shut && wSess.length > 0,
+              summaryCount: wSess.length,
+              summaryMarks,
               // A swarm works in copies of its own and brings its change here.
-              swarms: ids.has(p.id) ? swarmRows(null, 0) : null,
+              swarms: ids.has(p.id) ? swarmRows(null, 0, shown.length > 0 ? [0] : []) : null,
               toggle: (e) => this.fold(keys, !shut, e),
-              sessions: shown.map(({ entry: en, depth, under, shut: closed, holds }) => {
+              sessions: shown.map(({ entry: en, depth, under, shut: closed, holds }, idx) => {
                 const queue = this.queueOf(en);
                 const status = queue ? 'queued' : this.lookOf(en);
                 const tm = treeStatusMeta(status);
                 const behind = this.props.background?.[en.slug];
                 const bg = behind?.row;
                 const cloudHint = en.cloud ? cloudTreeHint(en.cloud, (t) => this.tr(t)) : '';
-                const helpers = (closed ? [] : en.helpers || []).map((h) => ({ ...h, model: behind?.models[h.id] })).map((h) => ({
+                const d = Math.min(depth, 3);
+                const entrySwarmList = swarmsFor(en.slug);
+                const hasRail = (k: number) => {
+                  for (let j = idx + 1; j < shown.length; j++) {
+                    const jd = Math.min(shown[j].depth, 3);
+                    if (k === 0) {
+                      if (jd <= 1) return true;
+                    } else {
+                      if (jd <= k) return false;
+                      if (jd === k + 1) return true;
+                    }
+                  }
+                  return false;
+                };
+                const ancestorRails: number[] = [];
+                for (let k = 0; k < d; k++) {
+                  if (hasRail(k)) ancestorRails.push(k);
+                }
+                const hasChildSession = hasRail(d);
+                const rawHelpers = (closed ? [] : en.helpers || []).map((h) => ({ ...h, model: behind?.models[h.id] }));
+                const hasSwarms = entrySwarmList.length > 0;
+                const hasSubRows = !!queue || !!bg || !!cloudHint || closed || rawHelpers.length > 0 || hasSwarms;
+                const railsStr = (list: number[]) => (list.length ? list.join(' ') : '');
+                const subRails = (moreUnder: boolean) => railsStr(moreUnder ? [...ancestorRails, d] : ancestorRails);
+                const hasAfterQueue = !!bg || !!cloudHint || closed || rawHelpers.length > 0 || hasSwarms || hasChildSession;
+                const hasAfterBg = !!cloudHint || closed || rawHelpers.length > 0 || hasSwarms || hasChildSession;
+                const hasAfterCloud = closed || rawHelpers.length > 0 || hasSwarms || hasChildSession;
+                const hasAfterUnder = rawHelpers.length > 0 || hasSwarms || hasChildSession;
+                const swarmTailRails = hasChildSession ? [...ancestorRails, d] : ancestorRails;
+                const helpers = rawHelpers.map((h, hIdx) => ({
                   name: h.name,
                   task: [h.model && modelTitle(h.model), h.task].filter(Boolean).join(' · '),
                   price: createElement(PriceMark, { model: h.model && helperModel(h.model) }),
                   open: () => this.props.openHelper?.(en.slug, h.id),
                   status: h.status === 'running' ? 'working' : h.status === 'failed' ? 'error' : 'finished',
                   stateText: this.tr(h.status === 'running' ? 'pracuje' : h.status === 'failed' ? 'błąd' : 'zakończony'),
+                  rails: subRails(hIdx < rawHelpers.length - 1 || hasSwarms || hasChildSession),
                 }));
+                const word = en.slept ? '' : status === 'waiting' ? this.tr('czeka') : status === 'error' ? this.tr('błąd') : '';
                 return {
-                  depth: Math.min(depth, 3),
+                  depth: d,
+                  more: d === 0 ? (hasSubRows || hasChildSession) : false,
+                  rails: d > 0 ? railsStr(ancestorRails) : '',
+                  kids: d > 0 && (hasSubRows || hasChildSession),
+                  tone: avatarToneStyle(en.agent),
+                  word,
+                  hasWord: !!word,
+                  queueRails: subRails(hasAfterQueue),
+                  bgRails: subRails(hasAfterBg),
+                  cloudHintRails: subRails(hasAfterCloud),
+                  underRails: subRails(hasAfterUnder),
                   child: depth > 0,
                   manager: !!en.manager,
                   lead: depth === 0 && !en.manager && under.count > 0,
@@ -1792,7 +1851,7 @@ export class Component extends DCLogic {
                   hasUnder: under.count > 0,
                   fold: this.foldButton(under, closed, holds, 'session:' + en.id),
                   helperDepth: Math.min(depth + 1, 4),
-                  swarms: swarmRows(en.slug, Math.min(depth + 1, 3)),
+                  swarms: swarmRows(en.slug, Math.min(depth + 1, 3), swarmTailRails),
                   id: en.id,
                   slug: en.slug,
                   path: en.wtId,
@@ -1800,6 +1859,7 @@ export class Component extends DCLogic {
                   unread: !!en.unread,
                   muted: !!en.muted,
                   slept: !!en.slept,
+                  face: en.slept ? 'asleep' : undefined,
                   agent: en.agent,
                   working: tm.working,
                   title: en.title,
@@ -1816,14 +1876,14 @@ export class Component extends DCLogic {
                   queue: queue || {},
                   queued: !!queue,
                   hasBackground: !!bg,
-                  bg: bg ? { ...bg, price: createElement(PriceMark, { model: bg.model && helperModel(bg.model) }) } : {},
+                  bg: bg ? { ...bg, status: bg.status || 'background', price: createElement(PriceMark, { model: bg.model && helperModel(bg.model) }) } : {},
                   price: createElement(PriceMark, { model: en.priced }),
                   isCloud: !!en.cloud,
                   hasCloudHint: !!cloudHint,
                   cloudHint,
                   status,
-                  stateText: this.lookText(en, status, tm),
-                  icon: tm.icon,
+                  stateText: en.slept ? this.tr('uśpiona') : this.lookText(en, status, tm),
+                  icon: en.slept ? IC_MOON : tm.icon,
                   active: en.id === at,
                   key: this.sessionKey(en),
                   // Numbers of the other projects work after ⌘← / ⌘→.
@@ -1836,6 +1896,7 @@ export class Component extends DCLogic {
                   frontRow: !this.props.peer && depth === 0 && en === shown[0]?.entry ? createElement(FrontTreeRow, {
                     projectPath: p.path,
                     depth: Math.min(depth + 1, 4),
+                    more: hasChildSession,
                     active: Boolean(this.props.frontOpenByProj && this.props.frontOpenByProj[p.path]),
                     onOpen: () => {
                       this.focusSession(en.id);
@@ -1891,6 +1952,12 @@ export class Component extends DCLogic {
       { label: 'Przeglądarka', key: fmtKey('⌘W'), icon: IC_VIEW_PREV, on: !!this.props.browserOpen, pick: () => this.toggleBrowser() }
     ];
 
+    const toggleSplit = () => this.setState((prev) => {
+      if (prev.split) return { split: false, splitQuery: '' };
+      const a = prev.focusedSess;
+      const b = prev.sessions.find((x) => x.id !== a && x.projId === prev.focusedProj) || prev.sessions.find((x) => x.id !== a);
+      return { split: true, pairA: a, pairB: b ? b.id : '__picker__', splitQuery: '' };
+    });
     const layouts = [
       { label: 'Stos', icon: IC_LAY_STACK, tip: 'Sesje jedna pod drugą', on: s.layout === 'stack', pick: () => { this.setState({ layout: 'stack' }); this.saveLayout({ tileLayout: 'stack' }); this.notify('Układ: stos'); } },
       { label: 'Rząd', icon: IC_LAY_ROW, tip: 'Sesje obok siebie', on: s.layout === 'row', pick: () => { this.setState({ layout: 'row' }); this.saveLayout({ tileLayout: 'row' }); this.notify('Układ: rząd'); } },
@@ -1911,10 +1978,12 @@ export class Component extends DCLogic {
         projPath: (p && p.path) || en.projId,
         active: en.id === s.focusedSess,
         agent: en.agent,
+        tone: avatarToneStyle(en.agent),
+        face: en.slept ? 'asleep' : undefined,
         working: tm.working,
         status: look,
-        stateText: this.lookText(en, look, tm),
-        icon: tm.icon,
+        stateText: en.slept ? this.tr('uśpiona') : this.lookText(en, look, tm),
+        icon: en.slept ? IC_MOON : tm.icon,
         title: en.title,
         naming: this.naming(en, 'tab'),
         still: !this.naming(en, 'tab'),
@@ -2083,6 +2152,9 @@ export class Component extends DCLogic {
 
     const branchProj = s.branchMenuId ? s.projects.find((p) => p.id === s.branchMenuId) : null;
     const moreProj = s.moreMenuId ? s.projects.find((p) => p.id === s.moreMenuId) : null;
+    const moreSessions = moreProj ? s.sessions.filter((x) => x.projId === moreProj.id) : [];
+    const moreSess = moreSessions.find((x) => x.id === s.focusedSess) || moreSessions.find((x) => x.id === s.activeTabByProj[moreProj.id]) || moreSessions[0];
+    const moreChat = !!moreSess && this.canChat(moreSess) && moreSess.view === 'chat';
     const lastClosed = (this.props.closed || [])[0];
 
     const previewKinds = [
@@ -2151,7 +2223,8 @@ export class Component extends DCLogic {
       treeRef: this.treeRef,
       restOutOfView,
       boardRef: this.boardRef,
-      remember: () => {},
+      // A press anywhere else closes a menu of the bar.
+      remember: (e) => { if ((s.barMenu || s.barMore) && !e.target?.closest?.('[data-bar-menu]')) this.setState({ barMenu: false, barMore: false }); },
       keys: (e) => this.handleKeyDown(e),
       treeKeys: (e) => this.treeKeys(e),
       showTree: s.showTree,
@@ -2199,12 +2272,7 @@ export class Component extends DCLogic {
       backGrid: () => this.setState({ mode: 'grid', split: false }),
       split: s.split,
       splitText: s.split ? 'Jedna sesja' : 'Druga sesja obok',
-      toggleSplit: () => this.setState((prev) => {
-        if (prev.split) return { split: false, splitQuery: '' };
-        const a = prev.focusedSess;
-        const b = prev.sessions.find((x) => x.id !== a && x.projId === prev.focusedProj) || prev.sessions.find((x) => x.id !== a);
-        return { split: true, pairA: a, pairB: b ? b.id : '__picker__', splitQuery: '' };
-      }),
+      toggleSplit,
       arrange: () => this.triggerReflow(),
       second: () => this.addSecondSession(),
       shell: () => this.addShellTile(),
@@ -2223,7 +2291,11 @@ export class Component extends DCLogic {
       hasChanges: !!this.props.toggleChanges, changesOpen: !!this.props.changesOpen, toggleChanges: this.props.toggleChanges,
       tabs, wheelTabs: this.wheelTabs,
       minis,
-      barMenu: !!s.barMenu, toggleBarMenu: () => this.setState({ barMenu: !s.barMenu }), closeBarMenu: () => this.setState({ barMenu: false }),
+      barMenu: !!s.barMenu, toggleBarMenu: () => this.setState({ barMenu: !s.barMenu, barMore: false }),
+      // In a narrow window „Historia” and „Obok” are under one button with a name.
+      barMore: !!s.barMore, toggleBarMore: () => this.setState({ barMore: !s.barMore, barMenu: false }),
+      moreHistory: () => { this.setState({ barMore: false }); this.props.openHistory?.(); },
+      moreSplit: () => { this.setState({ barMore: false }); toggleSplit(); },
       gearHasSession: !!curSess,
       gearNoChat: !this.canChat(curSess),
       gearChatLabel: this.canChat(curSess) ? this.tr('Czat') : this.tr('Czat niedostępny dla tego agenta'),
@@ -2239,11 +2311,7 @@ export class Component extends DCLogic {
         { label: 'Przeglądarka', key: fmtKey('⌘W'), on: !!this.props.browserOpen, pick: () => this.toggleBrowser() }
       ],
       fontDefault: s.font === 12,
-      gearShell: () => { this.setState({ barMenu: false }); this.addShellTile(); },
-      gearRun: () => { this.setState({ barMenu: false }); if (typeof this.props.openRun === 'function') this.props.openRun(); else this.notify('Uruchom (⌘U): w pełnej aplikacji otwiera wybór skryptów.'); },
-      gearSecond: () => { this.setState({ barMenu: false }); this.addSecondSession(); },
-      gearArrange: () => { this.setState({ barMenu: false }); this.triggerReflow(); },
-      gearRestore: () => { this.setState({ barMenu: false }); this.restoreTile(); },
+      gearSettings: () => { this.setState({ barMenu: false }); this.props.openSettings?.('agents'); },
       boardClass: (s.mode === 'grid' ? 'lanes grow' : 'lanes grow se-lone') + (s.reflow ? ' se-reflow' : ''),
       noFrames: !lanes.some(lane => lane.frames.length) || comingBack,
       // After a start the sessions come back one by one. A locked Desk waits with it for its owner.
@@ -2281,7 +2349,7 @@ export class Component extends DCLogic {
       },
       rightClick: (e) => {
         if (e && e.preventDefault) e.preventDefault();
-        this.notify('Prawy klik trafia do programu w terminalu. Menu tmuxa włączysz w Opcjach.');
+        this.notify('Prawy klik trafia do programu w terminalu. Menu tmuxa włączysz w Ustawieniach.');
       },
       addrBack: () => {
         if (s.addrIdx <= 0) return;
@@ -2390,6 +2458,19 @@ export class Component extends DCLogic {
       moreMenuOpen: !!moreProj,
       moreMenuFrame: moreProj ? moreProj.name : '',
       moreMenuStyle: s.moreMenuPos || 'position: absolute; top: 86px; right: 16px; z-index: 40',
+      // What the head of a tile had as bare icons; here it has names.
+      moreCanChat: !!moreSess && this.canChat(moreSess),
+      moreViewText: this.tr(moreChat ? 'Przełącz na Terminal' : 'Przełącz na Czat'),
+      moreViewIcon: moreChat ? IC_TERMINAL : IC_CHAT,
+      moreToView: () => { this.setState({ moreMenuId: null }); if (moreSess) this.setSessionView(moreSess.id, moreChat ? 'term' : 'chat'); },
+      moreCanFold: s.mode === 'grid',
+      moreFoldText: this.tr(moreProj?.collapsed ? 'Rozwiń kafelek' : 'Zwiń kafelek'),
+      moreFoldIcon: moreProj?.collapsed ? IC_CHEV_RIGHT : IC_CHEV_DOWN,
+      moreFoldKey: fmtKey('⌘J'),
+      moreFold: () => {
+        this.setState({ moreMenuId: null });
+        if (moreProj) this.foldTile(moreProj.id);
+      },
       moreAuto: !!(moreProj && moreProj.auto),
       moreAutoMark: moreProj && moreProj.auto ? '✓' : '',
       moreLayouts: moreProj ? [['', 'Jak w całej siatce'], ['stack', 'Stos'], ['row', 'Rząd'], ['tabs', 'Karty']].map(([id, label]) => {
@@ -2397,7 +2478,6 @@ export class Component extends DCLogic {
         return {
           label: this.tr(label),
           on: own === id,
-          mark: own === id ? '✓' : '',
           pick: () => {
             this.setState({ moreMenuId: null });
             this.setTileLayout(moreProj.path, id);

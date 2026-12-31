@@ -2,7 +2,7 @@ import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react
 import { listen } from "@tauri-apps/api/event";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { Check, ChevronDown, ChevronsUpDown, Laptop, Monitor, MonitorOff, RefreshCw, Settings2 } from "lucide-react";
+import { BookOpen, ChevronDown, ChevronsUpDown, Folder, GitBranch, Globe, Laptop, Monitor, MonitorOff, NotebookPen, RefreshCw, Settings2 } from "lucide-react";
 import type { PeerComputer, PeerLinkAsk, PeerRights, RemoteDevice } from "@desk2/protocol";
 import { Dialog } from "@/components/ui/dialog";
 import { AskFirst } from "@/components/AskFirst";
@@ -10,12 +10,13 @@ import { useToast } from "@/components/ui/toast";
 import { useTr } from "@/dc/useTr";
 import { api, isTauriRuntime } from "@/lib/api";
 import { copyText } from "@/lib/clipboard";
-import { isMac } from "@/lib/platform";
+import { isLinux, isMac } from "@/lib/platform";
 import { useDesk } from "@/state/deskContext";
 import { usePrefs } from "@/state/prefs";
 import { remoteNative, rightsOf } from "@/routes/remoteNativeApi";
 import { faultOf, peersApi, type PeerShown } from "./peerApi";
 import { lookers } from "./lookers";
+import type { PeerLink } from "./peerLink";
 import { fixtureCode, fixtureDialog } from "./peerFixture";
 import { useDevicesHere, usePeers, usePeerState, type Peers } from "./peers";
 import { backHere, backText, fill, HERE, OS_NAMES, ROUTES, seconds, waitsText, whenText, worksText } from "./peerWords";
@@ -23,10 +24,10 @@ import "./peer.css";
 
 const Icon = ({ os, off, size = 16 }: { os: PeerComputer["os"]; off?: boolean; size?: number }) =>
   off ? <MonitorOff size={size} aria-hidden="true" /> : os === "macos" ? <Laptop size={size} aria-hidden="true" /> : <Monitor size={size} aria-hidden="true" />;
-const hereOs = (): PeerComputer["os"] => (isMac() ? "macos" : "windows");
+const hereOs = (): PeerComputer["os"] => (isMac() ? "macos" : isLinux() ? "linux" : "windows");
 
 /** Screens that are about the computer one sits at, whatever is chosen. */
-const OWN: Record<string, string> = { "/settings": "Opcje", "/remote": "Zdalnie i telefon", "/glos": "Głos i gesty", "/whats-new": "Co nowego", "/onboarding": "Pierwsze kroki" };
+const OWN: Record<string, string> = { "/settings": "Ustawienia", "/remote": "Zdalnie i telefon", "/glos": "Głos i gesty", "/whats-new": "Co nowego", "/onboarding": "Pierwsze kroki" };
 const NAMES: Record<string, string> = {
   "/": "Start", "/rozmowa": "Rozmowy", "/makiety": "Makiety", "/bots": "Boty", "/pliki": "Pliki", "/browser": "Przeglądarka", "/workflow": "Workflow", "/przeglad": "Przegląd",
   "/automations": "Automatyzacje", "/skills": "Skille", "/accounts": "Konta i limity", "/serwery": "Serwery", "/docker": "Docker",
@@ -35,8 +36,9 @@ const NAMES: Record<string, string> = {
 const AFTER_CRASH = "Jeśli Desk skończył tam pracę przez awarię, gdy był zablokowany, dostęp wróci dopiero, gdy ktoś go tam odblokuje albo otworzy „Zdalnie i telefon”.";
 const usePath = () => useRouterState({ select: (s) => s.location.pathname });
 
-/** What one can do on another computer in this version. Its session screen has the rest. */
+/** What one can do on another computer in this version. */
 export const PEER_SCREEN = "/sessions";
+const PEER_TALKS = "/rozmowa";
 
 // ---------------------------------------------------------------- over every screen ----
 
@@ -49,17 +51,26 @@ function OnStrip() {
   const tr = useTr();
   const { lang } = usePrefs();
   const path = usePath();
-  const { on, link, choose } = usePeers();
+  const { talks, ...sessions } = usePeers();
+  const inTalks = path === PEER_TALKS;
+  const { on, link, choose } = inTalks ? talks : sessions;
   const state = usePeerState(link);
   const [why, setWhy] = useState(false);
+  // Rozmowy of this computer, and Sesje are elsewhere: said, because the next screen shows another computer.
+  if (inTalks && !on && sessions.on) return (
+    <div className="pk-strip" role="status"><Icon os={hereOs()} /><b>{`${tr("Rozmowy")}: ${tr(HERE())}`}</b><span className="pk-more">{fill(tr("Sesje masz otwarte na {name}."), { name: sessions.on.name })}</span></div>
+  );
   if (!on) return null;
   const name = on.name;
-  const back = <button type="button" className="btn-ghost btn-sm" onClick={() => choose(null)}>{backHere(tr)}</button>;
+  // On the screens that name both, the way back is for both.
+  const both = !!OWN[path] && talks.on?.id === on.id;
+  const back = <button type="button" className="btn-ghost btn-sm" onClick={() => { choose(null); if (both) talks.choose(null); }}>{backHere(tr)}</button>;
   const strip = (icon: ReactNode, title: string, more: string, bad = false, extra?: ReactNode) => (
     <div className="pk-strip" data-tone={bad ? "bad" : undefined} role={bad ? "alert" : "status"}>{icon}<b>{title}</b><span className="pk-more">{more}</span>{extra}{back}</div>
   );
   if (OWN[path]) {
-    return strip(<Icon os={hereOs()} />, path === "/settings" ? tr(isMac() ? "Opcje dotyczą tego Maca" : "Opcje dotyczą tego komputera") : `${tr(OWN[path])}: ${tr(HERE())}`, fill(tr("Sesje masz otwarte na {name}."), { name }));
+    return strip(<Icon os={hereOs()} />, path === "/settings" ? tr(isMac() ? "Ustawienia dotyczą tego Maca" : "Ustawienia dotyczą tego komputera") : `${tr(OWN[path])}: ${tr(HERE())}`,
+      fill(tr(both ? "Sesje i Rozmowy masz otwarte na {name}." : "Sesje masz otwarte na {name}."), { name }));
   }
   const works = fill(tr("Pracujesz na: {name}"), { name });
   const retry = <button type="button" className="btn-ghost btn-sm" onClick={() => link?.retry()}>{tr("Połącz teraz")}</button>;
@@ -101,20 +112,30 @@ function UsedStrip() {
   );
 }
 
-function State({ icon, title, children, acts }: { icon: ReactNode; title: string; children?: ReactNode; acts: ReactNode }) {
+export function State({ icon, title, children, acts }: { icon: ReactNode; title: string; children?: ReactNode; acts: ReactNode }) {
   return <div className="scr stage-bg" style={{ display: "flex", flexDirection: "column" }}><div className="pk-full"><section className="pk-state">{icon}<h2>{title}</h2>{children}<div className="pk-acts">{acts}</div></section></div></div>;
 }
 
+/** Back to the Rozmowy of this computer, from whatever stands in the way of the other one. */
+export function TalkHere({ primary = false }: { primary?: boolean }) {
+  const tr = useTr();
+  const { choose } = usePeers().talks;
+  return <button type="button" className={primary ? "btn-primary" : "btn-ghost"} onClick={() => choose(null)}>{tr(isMac() ? "Rozmawiaj na tym Macu" : "Rozmawiaj na tym komputerze")}</button>;
+}
+
 /** What stands in the place of a screen that the other computer cannot show. Nothing of this one is put there instead. */
-export function PeerScreen({ children, sessions, version }: { children: ReactNode; sessions: () => ReactNode; version: string }) {
+export function PeerScreen({ children, sessions, talks, version }: { children: ReactNode; sessions: (on: PeerComputer, link: PeerLink) => ReactNode; talks: (on: PeerComputer, link: PeerLink) => ReactNode; version: string }) {
   const tr = useTr();
   const path = usePath();
   const navigate = useNavigate();
-  const { on, link, choose, forget, setPairing } = usePeers();
+  const peers = usePeers();
+  const { forget, setPairing } = peers;
+  const inTalks = path === PEER_TALKS;
+  const { on, link, choose } = inTalks ? peers.talks : peers;
   const state = usePeerState(link);
   if (!on || !link || OWN[path]) return <>{children}</>;
   const name = on.name;
-  const here = <button type="button" className="btn-ghost" onClick={() => choose(null)}>{backHere(tr)}</button>;
+  const here = inTalks ? <TalkHere /> : <button type="button" className="btn-ghost" onClick={() => choose(null)}>{backHere(tr)}</button>;
   const again = (text: string) => <button type="button" className="btn-primary" onClick={() => link.retry()}><RefreshCw size={14} aria-hidden="true" /> {tr(text)}</button>;
   const off = <MonitorOff size={28} aria-hidden="true" />;
   const there = <Monitor size={28} aria-hidden="true" />;
@@ -147,27 +168,49 @@ export function PeerScreen({ children, sessions, version }: { children: ReactNod
           acts={<>{older ? again("Sprawdź ponownie") : <button type="button" className="btn-primary" onClick={() => void navigate({ to: "/settings", search: { tab: "updates" } as never })}>{tr("Otwórz aktualizacje")}</button>}{here}</>}>
           <p>{tr("Oba komputery potrzebują wersji Deska, które się rozumieją.")}</p>
           <dl className="pk-facts"><dt>{tr(HERE())}</dt><dd>{version}</dd><dt>{name}</dt><dd>{on.version || tr("starszy, bez tej funkcji")}</dd></dl>
-          <p>{older ? fill(tr("Na {name} otwórz Opcje, Aktualizacje. Agenci pracują tam bez zmian, a parowanie zostaje."), { name }) : tr("Parowanie zostaje.")}</p>
+          <p>{older ? fill(tr("Na {name} otwórz Ustawienia, Aktualizacje. Agenci pracują tam bez zmian, a parowanie zostaje."), { name }) : tr("Parowanie zostaje.")}</p>
         </State>
       );
     }
   }
-  if (path !== PEER_SCREEN) return (
-    <State icon={there} title={fill(tr("{screen}: jeszcze nie z {name}"), { screen: tr(NAMES[path] ?? "Ten ekran"), name })} acts={<><button type="button" className="btn-primary" onClick={() => void navigate({ to: PEER_SCREEN })}>{tr("Wróć do Sesji")}</button>{here}</>}>
+  const toSessions = (look: string) => <button type="button" className={look} onClick={() => void navigate({ to: PEER_SCREEN })}>{tr("Wróć do Sesji")}</button>;
+  if (inTalks && link.can("talks") === false) return (
+    <State icon={there} title={fill(tr("Zaktualizuj Deska na {name}"), { name })} acts={<><TalkHere primary />{toSessions("btn-ghost")}</>}>
+      <p>{fill(tr("Rozmowy z tego komputera wymagają na {name} nowszej wersji Deska. Sesje działają jak dotąd."), { name })}</p>
+      <dl className="pk-facts"><dt>{tr(HERE())}</dt><dd>{version}</dd><dt>{name}</dt><dd>{on.version ?? ""}</dd></dl>
+      <p>{fill(tr("Na {name} otwórz Ustawienia, Aktualizacje. Agenci pracują tam bez zmian, a parowanie zostaje."), { name })}</p>
+    </State>
+  );
+  if (path !== PEER_SCREEN && !inTalks) return (
+    <State icon={there} title={fill(tr("{screen}: jeszcze nie z {name}"), { screen: tr(NAMES[path] ?? "Ten ekran"), name })} acts={<>{toSessions("btn-primary")}{here}</>}>
       <p>{tr("Tego ekranu nie da się jeszcze zobaczyć z drugiego komputera. Nie pokazuję tu danych z tego komputera, żeby nic się nie pomyliło.")}</p>
     </State>
   );
   if (!state.board) return <State icon={there} title={fill(tr("Łączę z {name}"), { name })} acts={here} />;
-  return <>{sessions()}</>;
+  return <>{(inTalks ? talks : sessions)(on, link)}</>;
+}
+
+/** The panel on the right needs the files of that computer: it stays in its place and says so. */
+export function ClosedPanel({ only }: { only: string }) {
+  const tr = useTr();
+  return (
+    <div className="fp-closed" data-tips="left">
+      {([["Pliki", Folder], ["Strona", Globe], ["Pamięć", BookOpen], ["Notatka", NotebookPen], ["Git", GitBranch]] as const).map(([label, Mark]) => (
+        <button key={label} type="button" className="fp-rk" disabled title={only}><Mark size={16} aria-hidden="true" /><span>{tr(label)}</span></button>
+      ))}
+    </div>
+  );
 }
 
 // ---------------------------------------------------------------- the first row of the tree ----
 
-/** With one computer it is not used at all: the row of today stays. */
-export function HostHead({ count, open, toggle }: { count: number; open: boolean; toggle: (e: unknown) => void }) {
+/** With one computer it is not used at all: the row of today stays. `talks`: over the list of Rozmowy, which has a choice of its own and no tree to fold. */
+export function HostHead({ count, open = true, toggle, talks = false }: { count: number; open?: boolean; toggle?: (e: unknown) => void; talks?: boolean }) {
   const tr = useTr();
   const navigate = useNavigate();
-  const { computers, on, news, choose } = usePeers();
+  const peers = usePeers();
+  const { computers, news } = peers;
+  const { on, choose } = talks ? peers.talks : peers;
   const [menu, setMenu] = useState(false);
   useEffect(() => {
     if (!menu) return;
@@ -188,12 +231,12 @@ export function HostHead({ count, open, toggle }: { count: number; open: boolean
   const fold = tr(open ? "Zwiń drzewo" : "Rozwiń drzewo");
   return (
     <div className="pk-head">
-      <button type="button" className="se-host" aria-haspopup="menu" aria-expanded={menu} title={tr("Wybierz komputer, na którym pracujesz")} onClick={() => setMenu(!menu)}>
+      <button type="button" className="se-host" aria-haspopup="menu" aria-expanded={menu} title={tr(talks ? "Wybierz komputer dla Rozmów" : "Wybierz komputer, na którym pracujesz")} onClick={() => setMenu(!menu)}>
         <Icon os={on?.os ?? hereOs()} size={14} /><span>{on?.name ?? tr(HERE())}</span><span className="muted cut grow">{on ? OS_NAMES[on.os] : ""}</span>
         {says && <span className="dot is-ask" role="img" aria-label={says} title={says} />}
         <span className="badge mono">{count}</span><ChevronsUpDown size={14} aria-hidden="true" />
       </button>
-      <button type="button" className="icon-btn" aria-expanded={open} aria-label={fold} title={fold} onClick={toggle}><ChevronDown size={14} aria-hidden="true" style={{ rotate: open ? "none" : "-90deg" }} /></button>
+      {toggle && <button type="button" className="icon-btn" aria-expanded={open} aria-label={fold} title={fold} onClick={toggle}><ChevronDown size={14} aria-hidden="true" style={{ rotate: open ? "none" : "-90deg" }} /></button>}
       {menu && (
         <div className="menu" role="menu" aria-label={tr("Komputer")}>
           <Pick os={hereOs()} name={tr(HERE())} note={tr("praca na tym komputerze")} on={!on} pick={() => pick(null)} />
@@ -211,7 +254,6 @@ function Pick({ os, off, name, note, waits, on, pick }: { os: PeerComputer["os"]
     <button type="button" className="pk-pick" role="menuitemradio" aria-checked={on} onClick={pick}>
       <Icon os={os} off={off} />
       <span className="pk-two"><span>{name}</span><span>{note}{waits && <b className="pk-waits"> · {waits}</b>}</span></span>
-      {on && <Check size={14} aria-hidden="true" />}
     </button>
   );
 }
@@ -288,7 +330,7 @@ function PairDialog({ onClose, sample }: { onClose: () => void; sample?: { step:
     <Dialog label={tr("Połączono")} onClose={close} className="pk-dialog">
       <h2>{fill(tr("Połączono z „{name}”"), { name: shown.name })}</h2>
       <dl className="pk-facts"><dt>{tr("System")}</dt><dd>{OS_NAMES[shown.os]}</dd></dl>
-      <p>{fill(tr("Komputer wybierasz na górze Sesji, tam gdzie dziś jest „{here}”."), { here: tr(HERE()) })}</p>
+      <p>{fill(tr("Komputer wybierasz na górze Sesji i Rozmów, tam gdzie dziś jest „{here}”."), { here: tr(HERE()) })}</p>
       <div className="pk-acts">
         <button type="button" className="btn-primary" onClick={() => { choose(shown.id); window.location.hash = "#/sessions"; onClose(); }}>{fill(tr("Przejdź na {name}"), { name: shown.name })}</button>
         <button type="button" className="btn-ghost" onClick={onClose}>{tr(isMac() ? "Zostań na tym Macu" : "Zostań na tym komputerze")}</button>

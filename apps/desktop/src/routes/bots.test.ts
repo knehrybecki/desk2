@@ -33,7 +33,7 @@ describe("dedicated bot workspace", () => {
     expect(SCREEN_ROUTE).toMatchObject({ boty: "/bots" });
     const router = readFileSync(new URL("../router.tsx", import.meta.url), "utf8");
     expect(router).toContain("path: SCREEN_ROUTE.boty");
-    expect(readFileSync(new URL("../components/Rail.tsx", import.meta.url), "utf8")).toMatch(/id: "boty", icon: I.IconBot/);
+    expect(readFileSync(new URL("../components/Rail.tsx", import.meta.url), "utf8")).toMatch(/boty: \{ icon: I\.IconBot/);
     expect(OPTION_KEYS.some(([id]) => id === "bots")).toBe(true);
     for (const mac of [true, false]) {
       const shortcuts = OPTION_KEYS.map(([id]) => comboSignature(defaultCombo(id, mac), mac)).filter(Boolean);

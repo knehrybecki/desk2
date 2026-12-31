@@ -5,7 +5,7 @@
 <h1 class="title">Głos, gesty i połączenia</h1>
 <sc-if value="{{showMicControl}}" hint-placeholder-val="{{true}}"><button class="btn-ghost btn-sm" onClick="{{toggleMic}}" aria-pressed="{{muted}}">
 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19v3m-4 0h8M5 10v2a7 7 0 0 0 14 0v-2M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0Z"/><sc-if value="{{muted}}" hint-placeholder-val="{{false}}"><path d="m3 3 18 18"/></sc-if></svg>
-{{micAction}} <sc-if value="{{showMacKeys}}"><span class="kbd">⌥⌘M</span></sc-if>
+{{micAction}} <span class="kbd">{{micKey}}</span>
 </button></sc-if>
 </header>
 
@@ -29,11 +29,11 @@
 <div class="stack dv-sensors">
 <span class="chip"><i class="dot {{camDot}}"></i>{{camChip}}</span>
 <span class="chip"><i class="dot {{micDot}}"></i>{{micChipText}}</span>
-<button class="sbtn" aria-expanded="{{preview}}" onClick="{{togglePreview}}">{{previewAction}} <sc-if value="{{showMacKeys}}"><span class="kbd">⌥⌘K</span></sc-if></button>
+<button class="sbtn" aria-expanded="{{preview}}" onClick="{{togglePreview}}">{{previewAction}} <span class="kbd">{{previewKey}}</span></button>
 </div>
 </div>
 <div class="row wrap dv-shortcuts muted">
-<span class="row wrap"><b>Włącz</b> {{wakeShortcutText}} <sc-if value="{{showMacKeys}}"><span class="kbd">⌥⌘Space</span></sc-if></span>
+<span class="row wrap"><b>Włącz</b> {{wakeShortcutText}} <span class="kbd">{{wakeKey}}</span></span>
 <span class="row wrap"><b>Wyłącz</b> „śpij” · <span class="kbd">Esc</span></span>
 </div>
 <sc-if value="{{wayland}}" hint-placeholder-val="{{false}}">
@@ -178,8 +178,9 @@ Zadzwoń teraz (test)
 </sc-if>
 
 <sc-if value="{{showLive}}" hint-placeholder-val="{{false}}">
-<section class="stack sl" style="gap: 16px">
+<section class="{{liveClass}}" style="gap: 16px">
 <section class="surface card stack dv-block">
+<sc-if value="{{showTalk}}" hint-placeholder-val="{{true}}">
 <div class="between wrap">
 <div class="row">
   <sc-if value="{{showVoiceAvatar}}" hint-placeholder-val="{{false}}"><desk-avatar id="{{cloudAvatarId}}" size="md" state="{{outputAvatarState}}" output-source="{{voiceAvatarSource}}"></desk-avatar></sc-if>
@@ -198,6 +199,7 @@ Zadzwoń teraz (test)
   </span>
   <button class="switch" role="switch" data-color="cyan" aria-label="Widzi ekran i proponuje kliknięcia" aria-checked="{{liveWithScreen}}" onClick="{{toggleLiveWithScreen}}"></button>
 </div>
+</sc-if>
 
 <sc-if value="{{liveOn}}" hint-placeholder-val="{{false}}">
 <div class="sl-bar" data-on="{{liveOn}}" role="group" aria-label="Pasek sesji">
@@ -214,6 +216,10 @@ Zadzwoń teraz (test)
 <button class="sl-stop" onClick="{{stopLive}}" aria-label="Zatrzymaj agenta">Stop</button>
 </div>
 
+<sc-if value="{{liveWrites}}" hint-placeholder-val="{{false}}">
+<input class="field sl-order" type="text" autoCorrect="off" autoCapitalize="none" autoComplete="off" spellCheck="{{false}}" aria-label="Napisz polecenie" placeholder="Napisz polecenie, na przykład: kliknij Zapisz" value="{{liveOrder}}" onChange="{{typeLiveOrder}}" onKeyDown="{{liveOrderKey}}" autoFocus="{{true}}">
+</sc-if>
+
 <sc-if value="{{liveWaiting}}" hint-placeholder-val="{{false}}">
 <div class="sl-wait" role="status">
 <span class="sl-wait-text">{{liveWaiting}}</span>
@@ -228,7 +234,7 @@ Zadzwoń teraz (test)
 </div>
 </sc-if>
 
-<div class="sl-screen" aria-label="Podgląd tego, co widzi agent">
+<sc-if value="{{showSeen}}" hint-placeholder-val="{{true}}"><div class="sl-screen" aria-label="Podgląd tego, co widzi agent">
 <sc-if value="{{liveImage}}" hint-placeholder-val="{{false}}"><img class="sl-shot" src="{{liveImage}}" alt="Zrzut ekranu widziany przez agenta"></sc-if>
 <sc-for list="{{liveLabels}}" as="lb" hint-placeholder-count="1"><div class="sl-note" style="left: {{lb.left}}; top: {{lb.top}}"><span class="sl-arrow" aria-hidden="true"></span>{{lb.text}}</div></sc-for>
 <sc-if value="{{liveCursor}}" hint-placeholder-val="{{false}}"><span class="sl-cursor" aria-hidden="true" style="left: {{liveCursorLeft}}; top: {{liveCursorTop}}"></span></sc-if>
@@ -238,13 +244,14 @@ Zadzwoń teraz (test)
 <sc-if value="{{fnHold}}" hint-placeholder-val="{{false}}">
 <div class="sl-fn"><span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span>Słucham i widzę ekran · puść <span class="kbd">Fn</span>, żeby wysłać</span></div>
 </sc-if>
-</div>
+</div></sc-if>
 
 <div class="stack sl-log" role="log" aria-label="Transkrypt sesji">
 <sc-for list="{{liveLines}}" as="ll" hint-placeholder-count="3"><div class="{{ll.cls}}"><b>{{ll.who}}</b> {{ll.text}}</div></sc-for>
 </div>
 </sc-if>
 
+<sc-if value="{{showTalk}}" hint-placeholder-val="{{true}}">
 <div class="dv-models" role="group" aria-label="Agent w tle do rozmowy">
 <sc-for list="{{models}}" as="m" hint-placeholder-count="4">
 <button class="dv-model stack" onClick="{{m.pick}}" aria-pressed="{{m.active}}">
@@ -265,6 +272,7 @@ Zadzwoń teraz (test)
 </div>
 <div class="row">Przerywanie w pół zdania <button class="switch" role="switch" data-color="cyan" aria-label="Przerywanie w pół zdania" aria-checked="{{barge}}" onClick="{{toggleBarge}}"></button></div>
 </div>
+</sc-if>
 </section>
 
 <div class="sl-grid">
@@ -275,9 +283,9 @@ Zadzwoń teraz (test)
   <sc-if value="{{liveOn}}" hint-placeholder-val="{{false}}"><button class="btn-ghost btn-sm" style="color: var(--rose)" onClick="{{stopLive}}">Zatrzymaj klikanie</button></sc-if>
 </div>
 <span class="muted caption">Agent proponuje kliknięcia, a klika dopiero po Twojej zgodzie. Wybierz model z obrazem:</span>
-<div class="seg" role="group" aria-label="Model, który klika">
+<sc-if value="{{clicksBySight}}" hint-placeholder-val="{{true}}"><div class="seg" role="group" aria-label="Model, który klika">
 <sc-for list="{{clickModels}}" as="cm" hint-placeholder-count="2"><button aria-pressed="{{cm.active}}" onClick="{{cm.pick}}">{{cm.name}}</button></sc-for>
-</div>
+</div></sc-if>
 <div class="hr"></div>
 <div class="between">
   <span class="stack" style="gap: 2px">
@@ -304,12 +312,11 @@ Zadzwoń teraz (test)
 <div class="between"><span>Strzałki i podpisy na ekranie</span><button class="switch" role="switch" aria-label="Strzałki i podpisy na ekranie" aria-checked="{{liveDraw}}" onClick="{{toggleLiveDraw}}"></button></div>
 </div>
 <div class="surface card stack">
-<sc-if value="{{showMacKeys}}">
-<h2 class="subheading">Przytrzymaj <span class="kbd">Fn</span></h2>
-<span class="muted caption">Póki trzymasz Fn, Desk widzi ekran i słucha. Puszczasz, a pytanie idzie do głównego agenta razem ze zrzutem.</span>
-<div class="row wrap"><button class="btn-ghost btn-sm" aria-pressed="{{fnHold}}" onClick="{{toggleFn}}">{{fnAction}}</button><button class="switch" role="switch" aria-label="Pytania ze zrzutem po przytrzymaniu Fn" aria-checked="{{fnOn}}" onClick="{{toggleFnOn}}"></button></div>
-</sc-if>
-<h2 class="subheading" style="margin-top: 6px">Historia sesji</h2>
+<h2 class="subheading">{{holdKeyTitle}} <span class="kbd">{{holdKeyLabel}}</span></h2>
+<span class="muted caption">{{holdKeyHint}}</span>
+<sc-if value="{{holdKeyNote}}" hint-placeholder-val="{{false}}"><span class="muted caption">{{holdKeyNote}}</span></sc-if>
+<div class="row wrap"><button class="btn-ghost btn-sm" aria-pressed="{{fnHold}}" onClick="{{toggleFn}}">{{fnAction}}</button><button class="switch" role="switch" aria-label="{{holdKeyAria}}" aria-checked="{{fnOn}}" onClick="{{toggleFnOn}}"></button></div>
+<div class="between wrap" style="margin-top: 6px"><h2 class="subheading">Historia sesji</h2><button class="btn-ghost btn-sm" onClick="{{openTalks}}">Wszystkie rozmowy głosowe</button></div>
 <sc-for list="{{liveHistory}}" as="lh" hint-placeholder-count="3">
 <div class="between sl-hist"><span><b>{{lh.title}}</b><br><span class="muted caption">{{lh.meta}}</span></span><button class="btn-ghost btn-sm" onClick="{{lh.play}}">{{lh.label}}</button></div>
 </sc-for>
@@ -360,6 +367,10 @@ Zadzwoń teraz (test)
 
 <sc-if value="{{showTranscription}}" hint-placeholder-val="{{false}}">
 <div data-transcription-host></div>
+</sc-if>
+
+<sc-if value="{{showTalks}}" hint-placeholder-val="{{false}}">
+<div data-voice-talks-host></div>
 </sc-if>
 </div>
 </div>

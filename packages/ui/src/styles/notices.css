@@ -1,0 +1,167 @@
+/* Notices: "Latarenki" (owner accepted "Własny UI 8: powiadomienia, od Claude", v1, 2026-12-29).
+   Light says the kind: amber waits for you, rose stopped, emerald finished (flashes once and fades). */
+
+.nz-stack, .ns-box { --nz-am: var(--amber); }
+:is([data-theme-mode="light"], [data-theme="light"], [data-theme="mgla"], [data-theme="sakura"]) :is(.nz-stack, .ns-box) {
+  --nz-am: oklch(from var(--amber) .78 .15 h);
+}
+:is(.nz, .nz-face, .nz-kind, .ns)[data-tone="wait"] { --g: var(--nz-am, var(--amber)); --gt: var(--amber); }
+:is(.nz, .nz-face, .nz-kind, .ns)[data-tone="bad"] { --g: var(--rose); --gt: var(--rose); }
+:is(.nz, .nz-face, .nz-kind, .ns)[data-tone="ok"] { --g: var(--emerald); --gt: var(--emerald); }
+
+/* It scrolls, so it cuts at its edge: the padding is room for the shadow of a card, the margin puts the cards back in place. */
+.nz-stack { position: fixed; top: 16px; right: 16px; z-index: 80; width: calc(min(400px, 100vw - 32px) + 56px); margin: -16px -16px 0 -40px; padding: 16px 16px 64px 40px; max-height: calc(100vh - 32px); overflow: visible auto; scrollbar-width: none; display: flex; flex-direction: column; gap: var(--space-2); pointer-events: none; }
+.nz-stack[data-behind] { z-index: 45; }
+.nz-stack > * { pointer-events: auto; flex: none; }
+/* Transition duration signals real browser styles to `hasCssTransition` so exit slots animate on screen. */
+.nz-cards { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; transition: opacity var(--m-fast) ease; }
+
+.nz-slot { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 1fr; min-width: 0; max-width: 100%; }
+.nz-slot:has(.nz-menu) { position: relative; z-index: 10; }
+.nz-slot > * { min-width: 0; min-height: 0; max-width: 100%; animation: nz-in var(--m-enter) var(--m-ease-out) backwards; }
+.nz-slot:nth-child(2) > * { animation-delay: 40ms; }
+.nz-slot:nth-child(3) > * { animation-delay: 80ms; }
+@keyframes nz-in { from { opacity: 0; transform: translateX(16px); } }
+
+.nz-slot[data-leave] { pointer-events: none; overflow: hidden; animation: nz-leave var(--m-base) var(--m-ease-out) forwards; }
+.nz-slot[data-leave] > .nz { animation: nz-leave-fade var(--m-fast) ease forwards; }
+@keyframes nz-leave { to { grid-template-rows: 0fr; margin-bottom: -8px; translate: 24px 0; } }
+@keyframes nz-leave-fade { to { opacity: 0; } }
+
+/* Card surface: never clips overflow so `.nz-menu` can open outside; `.nz-lamp` clips itself to the same corner. */
+.nz { position: relative; isolation: isolate; flex: none; width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box; padding: var(--space-3); border: 0; border-radius: var(--radius-xl); background: linear-gradient(180deg, color-mix(in oklab, var(--fg) 7%, var(--elevated)), var(--elevated)); box-shadow: inset 0 0 0 1px var(--hairline-strong), inset 0 1px 0 color-mix(in oklab, white 9%, transparent), var(--shadow-2xl); font-size: 13px; line-height: 20px; text-align: left; color: var(--fg); }
+:is([data-theme-mode="light"], [data-theme="light"], [data-theme="mgla"], [data-theme="sakura"]) .nz { background: var(--elevated); box-shadow: inset 0 0 0 1px var(--hairline-strong), var(--shadow-2xl); }
+.nz:is([data-tone="wait"], [data-tone="bad"]) { box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--g) 34%, var(--hairline)), inset 0 1px 0 color-mix(in oklab, white 9%, transparent), var(--shadow-2xl); }
+:is([data-theme-mode="light"], [data-theme="light"], [data-theme="mgla"], [data-theme="sakura"]) .nz:is([data-tone="wait"], [data-tone="bad"]) { box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--g) 44%, var(--hairline)), var(--shadow-2xl); }
+.nz > :not(.nz-lamp, .nz-clock) { position: relative; z-index: 1; }
+.nz > .nz-head { z-index: 2; }
+.nz .cut, .ns .cut { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+
+/* Lamp: two radial lights from the upper edge and a 1.5 px top stroke in the tone of the notice. */
+.nz-lamp { position: absolute; inset: 0; z-index: 0; border-radius: inherit; overflow: hidden; pointer-events: none; background: radial-gradient(58% 92px at 24% -14px, color-mix(in oklab, var(--g) 40%, transparent), transparent), radial-gradient(44% 70px at 78% -16px, color-mix(in oklab, var(--g) 22%, transparent), transparent); }
+.nz-lamp::after { content: ""; position: absolute; inset: 0 0 auto; height: 1.5px; background: linear-gradient(90deg, color-mix(in oklab, var(--g) 80%, transparent), color-mix(in oklab, var(--g) 30%, transparent)); }
+:is([data-theme-mode="light"], [data-theme="light"], [data-theme="mgla"], [data-theme="sakura"]) .nz-lamp { opacity: .7; }
+.nz[data-tone="ok"] > .nz-lamp { opacity: 0; animation: nz-joy 1.6s ease-out .1s; }
+@keyframes nz-joy { 0% { opacity: 0; } 22% { opacity: .9; } 100% { opacity: 0; } }
+.nz-row > .nz-lamp { opacity: .55; }
+
+.nz-head { display: flex; align-items: center; gap: var(--space-2\.5); min-width: 0; }
+.nz-head > .nz-face { --nz-s: 32px; }
+.nz-who { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: var(--space-1\.5); white-space: nowrap; }
+.nz-who strong { font-size: 13px; font-weight: 600; flex: 0 1 auto; max-width: 78%; }
+.nz-who .muted { flex: 0 4 auto; min-width: 0; font-size: 12px; }
+.nz-who--stack { flex-direction: column; align-items: flex-start; gap: 0; }
+.nz-who--stack strong, .nz-who--stack .muted { max-width: 100%; }
+.nz-tools { display: flex; flex: none; margin-inline: calc(-1 * var(--space-1)); }
+.nz-age { font-size: 11px; line-height: 16px; font-variant-numeric: tabular-nums; flex: none; white-space: nowrap; }
+.nz-face { width: var(--nz-s, 28px); height: var(--nz-s, 28px); flex: none; display: inline-grid; place-items: center; border-radius: var(--radius-lg); color: color-mix(in oklab, var(--g, var(--fg-muted)) 55%, var(--fg)); background: color-mix(in oklab, var(--g, var(--fg-muted)) 16%, var(--elevated)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--g, var(--fg-muted)) 34%, transparent); }
+.nz-face-agent { flex: none; display: inline-flex; }
+/* Waiting face in corner cards and the inbox nods once on entry, then stands still. */
+:is(.nz, .ns, .nz-face-agent[data-once]) .desk-av[data-state="waiting-for-approval"] .desk-av__body { animation-delay: .2s; animation-iteration-count: 1; }
+.nz-face-ok, .nz-ok { color: var(--emerald); }
+.nz-ok { display: inline-flex; flex: none; }
+
+.nz-body { --nz-face: 32px; padding-left: calc(var(--nz-face) + var(--space-2\.5)); display: flex; flex-direction: column; gap: var(--space-1\.5); margin-top: var(--space-0\.5); min-width: 0; }
+.nz[data-kind="back"] .nz-body { --nz-face: 40px; margin-top: var(--space-1\.5); }
+.nz-body p, .ns-text > p { margin: 0; text-wrap: pretty; overflow-wrap: anywhere; }
+.ns-text > p { margin-top: var(--space-0\.5); }
+.nz-kind { display: inline-flex; align-items: center; gap: var(--space-1\.5); font-size: 12px; line-height: 16px; font-weight: 500; color: var(--gt, var(--fg-muted)); }
+.nz-kind[data-tone="ok"] { color: var(--fg-muted); }
+.nz-kind[data-tone="ok"] svg { color: var(--emerald); }
+.nz-kind i { display: block; width: 7px; height: 7px; border-radius: 9999px; background: var(--gt, var(--amber)); flex: none; }
+.nz pre, .ns pre { margin: 0; padding: var(--space-2) var(--space-2\.5); border-radius: var(--radius-lg); background: var(--canvas); box-shadow: inset 0 0 0 1px var(--hairline); font: 12px/18px var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 116px; overflow: auto; }
+.nz pre:focus-visible, .ns pre:focus-visible { outline: 2px solid var(--focus-ring, var(--accent)); outline-offset: 2px; }
+.nz-to { display: flex; align-items: center; gap: var(--space-2); min-height: 30px; padding: var(--space-1) var(--space-2\.5); border-radius: var(--radius-lg); background: color-mix(in oklab, var(--nz-am, var(--amber)) 12%, transparent); }
+.nz-to > svg { flex: none; color: var(--amber); }
+.nz-to > span { flex: none; color: var(--fg-muted); }
+.nz-to > strong { margin-left: auto; font-weight: 600; text-align: right; overflow-wrap: anywhere; }
+.nz-cut { color: var(--amber); font-size: 12px; line-height: 18px; }
+.nz-acts { gap: var(--space-1\.5); padding-top: var(--space-1); flex-wrap: wrap; }
+.nz-acts button, .ns button.btn-sm, .ns-title button.btn-sm { min-height: 28px; font-size: 12px; }
+/* Safe fallback for Tafla `.btn-quiet` until `przyciski-okna` is merged; `:where()` yields to kit-coss.css once present. */
+:where(.nz, .ns-box) :where(.btn-quiet) { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-1\.5); min-height: 28px; padding: var(--space-1) var(--space-3); border: 1px solid transparent; border-radius: var(--radius-lg); font-size: 12px; line-height: 16px; font-weight: 500; background: transparent; color: var(--fg); box-shadow: none; }
+:where(.nz, .ns-box) :where(.btn-quiet):hover:not(:disabled) { background: color-mix(in oklab, var(--fg) 10%, transparent); color: var(--fg); }
+:where(.nz, .ns-box) :where(.btn-quiet):disabled { opacity: 0.5; cursor: not-allowed; }
+.ns-title .btn-quiet { color: var(--fg-muted); }
+.ns-title .btn-quiet:hover:not(:disabled) { color: var(--fg); }
+
+.nz-row { display: flex; align-items: center; gap: var(--space-2\.5); padding: var(--space-2) var(--space-3); width: 100%; max-width: 100%; min-width: 0; min-height: 42px; overflow: hidden; cursor: pointer; --press: 1; }
+.nz-row .cut { flex: 1 1 0; min-width: 0; color: var(--fg-muted); }
+.nz-row strong, .nz-list strong { color: var(--fg); font-weight: 600; }
+.nz-show { flex: none; margin-left: auto; font-size: 12px; font-weight: 500; color: var(--fg); }
+.nz-faces { display: inline-flex; align-items: center; flex: none; }
+.nz-faces > * + * { margin-left: -6px; }
+.nz-faces .nz-face svg { width: 12px; height: 12px; }
+.nz-row:hover, .nz-list button:hover { background-color: color-mix(in oklab, var(--fg) 8%, var(--elevated)); }
+.nz-list { margin: var(--space-1\.5) calc(-1 * var(--space-1)) calc(-1 * var(--space-1)); min-width: 0; max-width: calc(100% + var(--space-2)); }
+.nz-list button { display: flex; align-items: center; gap: var(--space-2\.5); width: 100%; max-width: 100%; min-width: 0; min-height: 36px; padding: var(--space-1) var(--space-2); border-radius: var(--radius-lg); overflow: hidden; text-align: left; font-size: 13px; line-height: 20px; }
+.nz-list .cut { flex: 1 1 0; min-width: 0; color: var(--fg-muted); }
+.nz-list .nz-rest { --nz-face: 32px; padding-left: calc(var(--nz-face) + var(--space-2\.5)); font-size: 12px; line-height: 16px; }
+.nz-clock { position: absolute; left: 12px; right: 12px; bottom: 0; z-index: 2; height: 2px; border-radius: 9999px; background: var(--fg-muted); transform-origin: 0 0; animation: nz-clock 8s linear var(--nz-clock-delay, 0ms) forwards; }
+.nz:is(:hover, :focus-within) .nz-clock { animation-play-state: paused; }
+@keyframes nz-clock { to { transform: scaleX(0); } }
+
+.nz-menu-root { position: relative; display: inline-flex; flex: none; }
+.nz-menu.menu { right: 0; left: auto; top: 32px; z-index: 9; width: max-content; max-width: 280px; }
+.nz-menu.menu button { font-size: 12px; min-height: 32px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Inbox under the bell */
+.ns-back { position: fixed; inset: 0; z-index: 84; }
+.ns-box.menu { position: fixed; left: 86px; bottom: 10px; z-index: 85; width: min(440px, calc(100vw - 102px)); max-height: min(660px, calc(100vh - 32px)); padding: 0; gap: 0; border: 0; border-radius: var(--radius-2xl); background: linear-gradient(180deg, color-mix(in oklab, var(--fg) 7%, var(--elevated)), var(--elevated) 160px); box-shadow: 0 0 0 1px var(--hairline-strong), inset 0 1px 0 color-mix(in oklab, white 9%, transparent), var(--shadow-dialog); overflow: hidden; }
+@media (max-width: 899px), (max-height: 599px) { .ns-box.menu { left: 66px; } }
+:is([data-theme-mode="light"], [data-theme="light"], [data-theme="mgla"], [data-theme="sakura"]) .ns-box.menu { background: var(--elevated); box-shadow: 0 0 0 1px var(--hairline-strong), var(--shadow-dialog); }
+.ns-settings { gap: var(--space-1\.5); font-size: 12px; }
+.ns-top { padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4); border-bottom: 1px solid var(--hairline); flex: none; }
+/* `.menu button` is a row of a menu; the buttons of the list are plain ones. */
+.ns-box :is(.btn-ghost, .btn-primary, .btn-quiet) { justify-content: center; padding: var(--space-1) var(--space-3); border-radius: var(--radius-lg); }
+.ns-box .icon-btn { padding: 0; justify-content: center; flex: none; }
+.ns-body { overflow: auto; padding: var(--space-1) var(--space-2) var(--space-2); min-height: 0; scrollbar-width: thin; scrollbar-color: var(--hairline-strong) transparent; }
+.ns-title { display: flex; align-items: center; gap: var(--space-2); min-height: 36px; padding: var(--space-1\.5) var(--space-2) 0; }
+.ns-title h3 { margin: 0; font-size: 13px; line-height: 20px; font-weight: 600; color: var(--fg); }
+.ns-title .mono { font-size: 11px; }
+.ns { position: relative; display: flex; align-items: flex-start; gap: var(--space-2\.5); padding: var(--space-2\.5) var(--space-1) var(--space-3) var(--space-2); border-radius: var(--radius-xl); font-size: 13px; line-height: 20px; }
+.ns:has(.nz-menu) { z-index: 10; }
+.ns + .ns { margin-top: var(--space-0\.5); }
+.ns:is([data-tone="wait"], [data-tone="bad"]) { background: radial-gradient(230px 70px at 20px 0, color-mix(in oklab, var(--g) 15%, transparent), transparent); }
+.ns-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--space-1\.5); }
+.ns-head { display: flex; align-items: baseline; gap: var(--space-1\.5); white-space: nowrap; }
+.ns-head .ns-name, .ns-box .ns-head .ns-name { display: block; font-weight: 600; font-size: 13px; padding: 0; background: none; border-radius: var(--radius-md); text-align: left; flex: 0 1 auto; min-height: 20px; }
+.ns-head .ns-name:hover { text-decoration: underline; background: none; }
+.ns-head .muted { font-size: 12px; }
+.ns[data-old] .ns-name { font-weight: 500; }
+.ns[data-old] :is(.nz-face, .nz-face-agent) { opacity: .6; }
+.nz-muted { display: inline-flex; align-self: center; flex: none; color: var(--fg-subtle); }
+.ns-empty { display: flex; flex-direction: column; align-items: center; gap: var(--space-1\.5); padding: 40px 40px 32px; text-align: center; font-size: 13px; line-height: 20px; }
+.ns-empty > .desk-av { margin-bottom: var(--space-4); }
+.ns-empty p { margin: 0; }
+
+/* The number at the bell */
+.dk .nz-count { position: absolute; top: 2px; right: 10px; min-width: 16px; height: 16px; padding: 0 var(--space-1); border-radius: 8px; display: flex; align-items: center; justify-content: center; font: 600 11px/1 var(--font-sans); background: var(--fg-muted); color: var(--rail); }
+.dock[data-thin="true"] .nz-count { right: 4px; }
+.dk .nz-count[data-waits] { background: var(--amber); }
+
+/* Something new in a session or with a bot (Rozmowy shows its own 8 px dot on the right). */
+.se-item, .bots-row { position: relative; }
+.se-item[data-unread=true]::before, .bots-row[data-unread=true]::before { content: ""; position: absolute; left: 0; top: calc(50% - 3px); width: 6px; height: 6px; border-radius: 50%; background: var(--accent); z-index: 2; pointer-events: none; }
+.bots-row[data-unread=true] .ui-strong { font-weight: 700; }
+
+/* Settings: a kind in a row, a place in a column */
+.no-row { display: grid; grid-template-columns: minmax(0, 1fr) 64px 64px 64px; align-items: center; justify-items: center; }
+.no-row > :first-child { justify-self: start; }
+.opt-list > .no-row { min-height: 48px; padding-block: var(--space-2); }
+.opt-list > .no-row + .no-row { border-top: 1px solid var(--hairline); }
+.no-head { padding: 0 var(--space-5); font-size: 12px; color: var(--fg-muted); align-items: end; }
+.no-head > :first-child { margin-left: calc(-1 * var(--space-5)); }
+.no-head h2 { color: var(--fg); }
+.opt-list select.field.no-time { flex: none; width: 140px; }
+
+@media (max-width: 640px) {
+  .nz-stack { left: 64px; right: 8px; width: auto; }
+  .ns-box.menu { left: 64px; right: 8px; width: auto; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nz-stack *:not(.nz-clock), .ns-box * { animation: none !important; }
+  .nz-slot[data-leave] { translate: none; animation: none !important; }
+  .nz-slot[data-leave] > .nz { animation: nz-leave-fade 140ms ease forwards !important; }
+}

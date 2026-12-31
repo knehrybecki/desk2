@@ -117,7 +117,7 @@ vi.mock('./report', () => ({ reporter: () => async (text: string) => { env.repor
 vi.mock('./desk/SwarmList', () => names('SwarmsScreen'));
 vi.mock('./desk/SwarmPlanScreen', () => names('SwarmPlanScreen'));
 vi.mock('./desk/SwarmScreen', () => names('SwarmMissing', 'SwarmScreen'));
-vi.mock('./desk/Talks',() => names('TalksScreen'));
+vi.mock('./desk/Talks',() => names('OnlyRead', 'TalksScreen'));
 vi.mock('./desk/BotForm', () => ({ ...names('BotFormSheet'), NEW_BOT: {} }));
 vi.mock('./desk/StartScreens', () => names('AccessScreen', 'HelloScreen'));
 
@@ -1227,6 +1227,58 @@ describe('conversations without a project, bots and Dot', () => {
     composer().onSend();
     await settle();
     expect(actions('say')).toEqual([{ kind: 'say', slug: 'talk:2', text: 'More', files: [] }]);
+  });
+
+  describe('the conversations held by voice', () => {
+    const w = words('en');
+    const written = { id: 'talk:1', title: 'Dinner', agent: 'codex', at: 1, state: 'idle', said: 'Soup', project: '', canDelete: true };
+    const row = (id: string, more = {}) => ({ id, title: 'What is this error?', agent: 'claude', at: Date.now(), state: 'idle', said: 'No permission.', byMe: false, ...more });
+    const openVoice = async (s: Awaited<ReturnType<typeof shell>>) => { s.get('Tabs').onOpen('talks'); await s.settle(); s.get('TalksScreen').onView('voice'); await s.settle(); };
+    const ids = (days: any[]) => days.flatMap((d) => d.rows.map((r: any) => r.talk.id));
+
+    it('have a list of their own, asked for only while it is seen', async () => {
+      const talks = (a: any) => ({ type: 'done', data: { talks: [written], ...(a.voice && { voice: [row('talk:fn'), row('talk:live', { title: '', screen: true, ms: 360_000, actions: 14 })] }) } });
+      const s = await shell({ on: { talks, chat: (a) => ({ type: 'done', data: { ...chatOf(), window: true, voice: a.slug === 'talk:live' ? 'screen' : 'talk' } }), say: () => ({ type: 'done', data: {} }), deleteTalk: () => ({ type: 'done', data: {} }) } });
+      s.get('Tabs').onOpen('talks');
+      await s.settle();
+      expect(s.actions('talks').some((a) => a.voice)).toBe(false);
+      expect(s.get('TalksScreen')).toMatchObject({ view: 'talks', count: 1, talks: [{ title: 'Dinner' }], days: [] });
+      await openVoice(s);
+      expect(ids(s.get('TalksScreen').days)).toEqual(['talk:fn', 'talk:live']);
+      expect(s.get('TalksScreen')).toMatchObject({ count: 2, talks: [{ talk: { id: 'talk:1' } }] });
+
+      // A question asked with Fn goes on in writing.
+      s.get('TalksScreen').onOpen('talk:fn');
+      await s.settle();
+      expect(s.get('ChatScreen').chat.title).toBe('What is this error?');
+      s.composer().onDraft('And now?');
+      s.composer().onSend();
+      await s.settle();
+      expect(s.actions('say')).toEqual([{ kind: 'say', slug: 'talk:fn', text: 'And now?', files: [] }]);
+
+      // Live Screen is only read, and what can be done with it is to take it off the list.
+      s.get('ChatScreen').onBack();
+      s.get('TalksScreen').onOpen('talk:live');
+      await s.settle();
+      expect(s.get('ChatScreen')).toMatchObject({ chat: { title: w.voice.untitled }, onQuote: undefined, onStop: undefined, onModel: undefined });
+      expect(s.composer()).toEqual({ text: w.voice.onlyRead });
+      s.get('ChatScreen').onMenu();
+      expect(s.get('ListSheet').items.map((i: any) => i.name)).not.toContain(w.rename);
+      item(s.get, w.deleteTalk).run();
+      expect(s.get('ConfirmSheet').text).toBe(w.voice.deleteText);
+      s.get('ConfirmSheet').onYes();
+      await s.settle();
+      expect(s.actions('deleteTalk')).toEqual([{ kind: 'deleteTalk', id: 'talk:live' }]);
+    });
+
+    it('say that the computer needs a newer Desk when it knows no such list', async () => {
+      const s = await shell({ on: { talks: () => ({ type: 'done', data: { talks: [written] } }) } });
+      await openVoice(s);
+      expect(s.get('TalksScreen')).toMatchObject({ view: 'voice', count: 0, days: [], message: w.oldDesk });
+      s.get('TalksScreen').onView('talks');
+      await s.settle();
+      expect(s.get('TalksScreen')).toMatchObject({ count: 1, message: null, talks: [{ title: 'Dinner' }] });
+    });
   });
 
   it('offers no permission for a new conversation that an older Desk would not listen to', async () => {

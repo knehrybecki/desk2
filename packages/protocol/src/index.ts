@@ -439,6 +439,8 @@ export interface HistorySession {
   gone?: boolean;
   /** The project of a worktree that is gone. */
   worktreeOf?: string | null;
+  /** Held by voice, with the assistant of Desk. */
+  voice?: boolean;
 }
 
 export interface Bootstrap {
@@ -466,6 +468,12 @@ export interface TileInfo {
   dirtyCount?: number | null;
 }
 
+export interface ScreenCapabilities {
+  read: boolean;
+  click: boolean;
+  stop: boolean;
+}
+
 export interface ScreenPermissions {
   supported: boolean;
   accessibility: boolean;
@@ -473,6 +481,9 @@ export interface ScreenPermissions {
   /** Without it Desk hears no keys while another application is in front, so right ⌘ is silent there. */
   inputMonitoring: boolean;
   reason: string | null;
+  platform?: "macos" | "windows" | "linux";
+  session?: string;
+  capabilities?: ScreenCapabilities;
 }
 
 export type CoffeeLevel = "off" | "awake" | "lid";
@@ -1451,10 +1462,12 @@ export const AUTOMATIONS_RUN_EVENT = "automations://run";
 // ── Local voice and Live screen access ─────────────────────────────────────
 
 export interface VoiceShortcut {
-  /** Saved setting. Accepts "auto", "off", "Fn" on macOS, or an accelerator. */
+  /** Saved setting. Accepts "auto", "off", "Fn" (macOS), "RightCtrl"/"RightAlt" (Win/Linux), or an accelerator. */
   shortcut: string;
   /** Effective binding after fallback, null when disabled or unavailable. */
   active: string | null;
+  /** Optional platform note (e.g. Wayland global shortcut notice). */
+  note?: string;
 }
 
 /** Payload of voice://agent. */
@@ -1820,7 +1833,11 @@ export type PhoneAction =
    * `waits`: the agent finishes its answer first.
    */
   | { kind: "setChatAccount"; slug: string; account: string }
-  | { kind: "talks" }
+  /**
+   * Answers `{ talks: PhoneTalk[] }`; with `voice` also `voice: PhoneVoiceTalk[]`. An older Desk does not know the word and
+   * leaves that list out.
+   */
+  | { kind: "talks"; voice?: true }
   | { kind: "newTalk"; text: string; files?: string[]; agent?: string; model?: string; effort?: string; permission?: PhonePermission; account?: string }
   | { kind: "renameTalk"; id: string; title: string }
   | { kind: "moveTalk"; id: string; project: string }
@@ -2082,6 +2099,25 @@ export interface PhoneTalk {
   canDelete: boolean;
 }
 
+/** A conversation held by voice. It is never among `PhoneTalk`s. `id` is its slug. */
+export interface PhoneVoiceTalk {
+  id: string;
+  /** "": the person said nothing in it. */
+  title: string;
+  agent: string;
+  /** Unix ms. */
+  at: number;
+  state: RemoteSession["state"];
+  /** The last sentence; `byMe`: of the person. */
+  said: string;
+  byMe: boolean;
+  /** Ekran na żywo: the agent worked on the screen. It can only be read. */
+  screen?: true;
+  /** Of a live session, when they are known: how long it took and how many actions the agent did. */
+  ms?: number;
+  actions?: number;
+}
+
 export type PhoneBlock =
   | { kind: "text"; text: string }
   /** `ms`: how long a command took. `state` of a step that is no command: only "failed". `id`: the command wrote something, which `step` gives. */
@@ -2146,6 +2182,8 @@ export type PhoneChat =
       errorKind?: "limit";
       /** What this Desk can do here that an older one cannot. */
       can?: "picture"[];
+      /** Held by voice. "screen": Ekran na żywo, which can only be read; "talk": it can be written in. */
+      voice?: "talk" | "screen";
     };
 
 export interface PhoneChoices {
@@ -2341,7 +2379,22 @@ export type RemoteResponse =
 export type DockerError =
   | { kind: "notInstalled" }
   | { kind: "daemonDown" }
+  /** A server from the list did not answer in time. */
+  | { kind: "noAnswer" }
   | { kind: "other"; message: string };
+
+/** A server of the Docker screen (docker_hosts.rs). The local Docker is not on this list. */
+export interface DockerHost {
+  id: string;
+  name: string;
+  /** `ssh://[user@]host[:port]` or `tcp://host:port`. */
+  url: string;
+}
+
+export interface DockerHostCheck {
+  version: string;
+  containers: number;
+}
 
 export type DockerAgentAccess = "none" | "readLogs" | "control";
 
@@ -3126,6 +3179,7 @@ export interface TranscriptionAnswer {
 
 export * from "./avatar";
 export * from "./consent";
+export * from "./days";
 export * from "./evening";
 export * from "./front";
 export * from "./frontState";

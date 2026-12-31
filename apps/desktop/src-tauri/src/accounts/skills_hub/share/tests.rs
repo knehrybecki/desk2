@@ -565,6 +565,62 @@ fn a_no_to_one_connection_holds_for_every_agent_and_for_every_place_of_a_key() {
         assert!(!text(&h, ".codex/config.toml").contains(&format!("mcp_servers.{name}")));
         server(&h, name, None);
     }
+    // From the live trial: a script of a shell, an address of one person, a key in the name of the host, words after a switch.
+    let id = "0a1b2c3d-1111-4222-8333-444455556666";
+    for (at, config) in [
+        serde_json::json!({"command": "bash", "args": ["-lc", format!("export EXA_API_KEY={id}; node a.js")]}),
+        serde_json::json!({"command": "bash", "args": ["-lc", format!("node a.js --api-key {id}")]}),
+        serde_json::json!({"command": "/bin/bash", "args": ["-lc", "cd /tmp && DB_PASSWORD=correct-horse node a.js"]}),
+        serde_json::json!({"command": "sh", "args": ["-c", "node a.js --token abc9"]}),
+        serde_json::json!({"command": "npx", "args": ["-c", "server abc9"]}),
+        serde_json::json!({"command": "node", "args": ["a.js", format!("--id={id}")]}),
+        serde_json::json!({"command": "node", "args": ["a.js", "--login", "horse"]}),
+        serde_json::json!({"command": "tool", "args": ["horse"]}),
+        serde_json::json!({"url": format!("https://hooks.example/mcp/u-{id}")}),
+        serde_json::json!({"command": "node", "args": ["server", "--login", "horse"]}),
+        serde_json::json!({"command": "npx", "args": ["mcp", "--pin", "horse"]}),
+        serde_json::json!({"command": "uvx", "args": ["--login", "horse", "./srv"]}),
+        serde_json::json!({"command": "npx", "args": ["mcp", "horse"]}),
+        serde_json::json!({"command": "uv", "args": ["run", "--login", "run"]}),
+        serde_json::json!({"command": "node", "args": ["a.js", "-phorse"]}),
+        serde_json::json!({"command": "node", "args": ["a.js", "-uadmin:horse"]}),
+        serde_json::json!({"command": "node", "args": ["a.js", "--login:horse"]}),
+        serde_json::json!({"command": "node", "args": ["a.js", "--login@horse"]}),
+        serde_json::json!({"command": "node", "args": ["a.js", "--horse,horse"]}),
+        serde_json::json!({"command": "/opt/user:horse/tool", "args": []}),
+        serde_json::json!({"command": "/opt/3f9a1c7e5b2d8f4a6c0e/tool", "args": []}),
+        serde_json::json!({"command": "horse/tool", "args": []}),
+        serde_json::json!({"command": "tool", "args": ["b:horse"]}),
+        serde_json::json!({"command": "tool", "args": ["~horse"]}),
+        serde_json::json!({"command": "tool", "args": [".horse"]}),
+        serde_json::json!({"command": "tool", "args": ["--login", "/horse"]}),
+        serde_json::json!({"command": "tool", "args": ["--pin", "4821"]}),
+        serde_json::json!({"command": "npx", "args": ["ann@horse"]}),
+        serde_json::json!({"command": "npx", "args": ["-y", "ann:horse"]}),
+        serde_json::json!({"url": "https://hooks.example/horse/mcp"}),
+        serde_json::json!({"url": "https://hooks.example/mcp/correct-horse"}),
+        serde_json::json!({"url": "https://3f9a1c7e5b2d8f4a6c0e.example/mcp"}),
+    ].into_iter().enumerate() {
+        server(&h, "trial", Some(config));
+        let row = link(&s, &h, "trial::global");
+        assert!(row.key && !["0a1b", "horse", "abc9", "3f9a"].iter().any(|part| row.place.contains(part)), "case {at}: {}", row.place);
+        server(&h, "trial", None);
+    }
+    for (at, config) in [
+        serde_json::json!({"command": "npx", "args": ["-y", "@example/server-filesystem", "/Users/ann/Documents"]}),
+        serde_json::json!({"command": "npx", "args": ["-y", "chrome-devtools-mcp@1.17.0", "--headless"]}),
+        serde_json::json!({"command": "uvx", "args": ["mcp-server-git", "--port", "8080", "--transport", "stdio"]}),
+        serde_json::json!({"command": "/usr/local/bin/node", "args": ["/Users/ann/tools/server.js", "stdio"]}),
+        serde_json::json!({"command": "uv", "args": ["tool", "run", "mcp-server-git"]}),
+        serde_json::json!({"command": "python3", "args": ["-m", "mcp_server_time", "--config", "./time.toml"]}),
+        serde_json::json!({"command": "/opt/homebrew/bin/github-mcp", "args": ["stdio"]}),
+        serde_json::json!({"url": "https://notes.example/v1/mcp"}),
+        serde_json::json!({"url": "http://127.0.0.1:4811/sse"}),
+    ].into_iter().enumerate() {
+        server(&h, "plain", Some(config));
+        assert!(!link(&s, &h, "plain::global").key, "plain case {at}");
+        server(&h, "plain", None);
+    }
     server(&h, "docs", Some(serde_json::json!({"command": "npx", "args": ["-y", "@example/server-filesystem"]})));
     assert!(!link(&s, &h, "docs::global").key);
 

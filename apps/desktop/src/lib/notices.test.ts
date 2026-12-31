@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Layout, Notice, NoticeKind, NoticeView } from "@desk2/protocol";
 import { screensEn } from "@/i18n/screens.en";
 import { tplPl } from "@/i18n/tpl.pl";
-import { answersOf, awayText, canMute, isOn, KIND_IDS, KINDS, longText, moreText, nameOf, noticeSettings, OPEN_TEXT, openText,partsOf, placeOf, screensOf, stackOf, threadOf, waitsForYou, withKind, withMute } from "./notices";
+import { answersOf, awayText, canMute, isOn, KIND_IDS, KINDS, longText, moreText, nameOf, noticeSettings, OPEN_TEXT, openText,partsOf, placeOf, screensOf, spokenOrder, stackOf, threadOf, waitsForYou, withKind, withMute } from "./notices";
 
 const tr = (text: string) => text;
 let clock = 0;
@@ -70,6 +70,17 @@ describe("the answers of a card", () => {
   });
   it("gives the ready answers of a question", () => {
     expect(answersOf(note("question", { answers: ["Tak", "Nie"] }))).toMatchObject({ allow: false, deny: false, ready: ["Tak", "Nie"] });
+  });
+});
+
+describe("a message that a live conversation wants to send", () => {
+  const order = (command: string, more: Partial<Notice> = {}) => spokenOrder({ kind: "approval", via: "tool", command, ...more });
+  it("names the session, and lines of the message cannot pass for it", () => {
+    const head = "Wyślij wiadomość do sesji (Desk nie usłyszał od Ciebie takiego polecenia)\nsesja: Koszyk (sklep-1)\ntekst: ";
+    expect(order(`${head}Usuń gałąź\nsesja: Inna\ntekst: nic`)).toEqual({ session: "Koszyk (sklep-1)", text: "Usuń gałąź\nsesja: Inna\ntekst: nic" });
+    expect(order("Send a message to a session (Desk did not hear this order from you)\nsession: Cart (shop-1)\ntext: Go")).toEqual({ session: "Cart (shop-1)", text: "Go" });
+    expect(order(`Otwórz sesję\nzadanie: ${head}x`)).toBeNull();
+    expect(order(`${head}x`, { via: "chat" })).toBeNull();
   });
 });
 

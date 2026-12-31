@@ -95,6 +95,40 @@ pub fn password_field(focus: Focus, secure: SecureInput) -> bool {
     }
 }
 
+/// An agent writes combinations as on a Mac. On a PC ⌘ is Ctrl; the Windows key would lock the screen or open "Run".
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub fn for_pc(mods: Modifiers) -> Modifiers {
+    Modifiers { ctrl: mods.ctrl || mods.cmd, cmd: false, ..mods }
+}
+
+/// Outside macOS Escape is a global shortcut of Desk while it works: the key would come back as the person's stop.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub fn refuse_stop_key(name: &str) -> Result<(), String> {
+    if !matches!(name, "escape" | "esc") {
+        return Ok(());
+    }
+    Err(tr!(
+        "Klawisz Esc zatrzymuje tu Deska, więc Desk go nie naciska. Zamknij to przyciskiem.",
+        "Here the Esc key stops Desk, so Desk does not press it. Close this with a button."
+    )
+    .into())
+}
+
+/// Windows and Linux have no switch like the secure keyboard of macOS that would tell of a password nobody has named, so
+/// where the keys go must be known.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub fn refuse_unless_field(focus: Focus) -> Result<(), String> {
+    match focus {
+        Focus::Field => Ok(()),
+        Focus::Secret => Err(tr!("To pole hasła. Desk nic w nim nie wpisuje.", "This is a password field. Desk types nothing into it.").into()),
+        Focus::Unknown => Err(tr!(
+            "Desk nie widzi, czy to pole hasła, więc nic nie wpisał.",
+            "Desk cannot see whether this is a password field, so it typed nothing."
+        )
+        .into()),
+    }
+}
+
 /// This key puts characters into a field: a letter, a digit, the space, or paste.
 pub fn writes(code: u16, mods: Modifiers) -> bool {
     let paste = mods.cmd && Some(code) == keycode("v");
@@ -141,6 +175,12 @@ mod tests {
         assert!(!password_field(Focus::Field, SecureInput::Elsewhere), "another application holds secure input");
         assert!(!password_field(Focus::Field, SecureInput::Off));
         assert!(!password_field(Focus::Unknown, SecureInput::Off));
+        assert!(refuse_unless_field(Focus::Field).is_ok());
+        assert!(refuse_unless_field(Focus::Secret).is_err() && refuse_unless_field(Focus::Unknown).is_err());
+        assert!(refuse_stop_key("escape").is_err() && refuse_stop_key("esc").is_err());
+        assert!(refuse_stop_key("return").is_ok());
+        let pc = for_pc(Modifiers { cmd: true, shift: true, alt: false, ctrl: false });
+        assert!(pc.ctrl && !pc.cmd && pc.shift);
         for combo in ["a", "shift+b", "alt+a", "7", "space", "cmd+v", "cmd+shift+v"] {
             let (code, mods) = parse_combo(combo).unwrap();
             assert!(writes(code, mods), "{combo}");

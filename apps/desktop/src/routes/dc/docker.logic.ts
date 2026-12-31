@@ -2,14 +2,17 @@
 import { DCLogic } from "@/dc/logic";
 import {
   deriveNetworks,
+  dockerAddressProblem,
   formatBytes,
   formatCpu,
   isRunningState,
   isSafeContainerRef,
   isStoppedState,
   isTroubleContainer,
+  parseDockerError,
   parseLogLine,
   resourceColor,
+  splitDockerUrl,
   summarizeResources,
 } from "../dockerModel";
 
@@ -36,12 +39,31 @@ function formatUsedCount(tr, n) {
   return tr("{n} kontenerów", { n });
 }
 
+function formatGitState(tr, info) {
+  if (!info || !info.branch) return "";
+  const branch = info.branch;
+  const n = info.dirtyCount || 0;
+  if (n === 0) return tr("Gałąź {branch}, bez niezacommitowanych zmian", { branch });
+  if (n === 1) return tr("Gałąź {branch}, 1 niezacommitowana zmiana", { branch });
+  const mod10 = n % 10;
+  const mod100 = n % 100;
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) {
+    return tr("Gałąź {branch}, {n} niezacommitowane zmiany", { branch, n });
+  }
+  return tr("Gałąź {branch}, {n} niezacommitowanych zmian", { branch, n });
+}
+
 export class Component extends DCLogic {
   constructor(props) {
     super(props);
     this.logStreamId = null;
     this.logReqSeq = 0;
+    this.checkSeq = 0;
+    this.testSeq = 0;
     this.state = {
+      hostMenuOpen: false,
+      hostChecks: {},
+      retrying: false,
       tab: "containers",
       imgFilter: "all",
       headerMenuOpen: false,
@@ -111,7 +133,7 @@ export class Component extends DCLogic {
         if (seq !== this.logReqSeq) return;
         this.setState({ logsLoading: false });
         const toast = this.props.toast || (() => {});
-        toast(this.tr("Błąd: {e}", { e: String(fallbackErr || e) }));
+        toast(this.tr("Błąd: {e}", { e: this.errorText(fallbackErr || e) }));
       }
     }
   }
@@ -137,6 +159,7 @@ export class Component extends DCLogic {
   }
 
   closeDialog() {
+    this.testSeq += 1;
     const hadLogs = !!this.state.logsTarget;
     this.setState({ dlg: null });
     if (!hadLogs) this.setOverlayPreview(false);
@@ -150,6 +173,110 @@ export class Component extends DCLogic {
     toast(message);
   }
 
+  errorText(e) {
+    const err = parseDockerError(e);
+    if (err.kind === "noAnswer") return this.tr("serwer nie odpowiada");
+    if (err.kind === "notInstalled") return this.tr("Brak Docker CLI");
+    if (err.kind === "daemonDown") return this.tr("Silnik zatrzymany");
+    return e instanceof Error ? e.message : err.message;
+  }
+
+  /** Asks the servers other than the shown one how they are, only when their list opens. */
+  checkHosts() {
+    const seq = ++this.checkSeq;
+    const shown = this.props.host ? this.props.host.id : null;
+    const all = [{ id: null, url: null }, ...(this.props.hosts || [])].filter((h) => h.id !== shown);
+    this.setState({ hostChecks: {} });
+    for (const h of all) {
+      const done = (check) => {
+        if (seq === this.checkSeq) this.setState((s) => ({ hostChecks: { ...s.hostChecks, [h.id || "local"]: check } }));
+      };
+      this.props.actions.checkHost(h.url).then((r) => done({ ok: true, containers: r.containers }), () => done({ ok: false }));
+    }
+  }
+
+  openDialog(dlg) {
+    this.testSeq += 1;
+    this.setState({ headerMenuOpen: false, hostMenuOpen: false, openMenuId: null, dlg });
+    this.setOverlayPreview(true);
+  }
+
+  openHostForm(host) {
+    const { link, address } = splitDockerUrl(host ? host.url : "");
+    this.openDialog({ type: "host-form", id: host ? host.id : null, name: host ? host.name : "", link, address, tried: false, saving: false, test: null, error: "" });
+  }
+
+  /** Changes the open form; the result of an earlier test no longer applies. */
+  editForm(patch) {
+    this.testSeq += 1;
+    this.setState((s) => (s.dlg && s.dlg.type === "host-form" ? { dlg: { ...s.dlg, test: null, error: "", ...patch } } : null));
+  }
+
+  async testHost() {
+    const f = this.state.dlg;
+    if (!f || f.type !== "host-form" || f.test === "wait") return;
+    if (dockerAddressProblem(f.link, f.address)) {
+      this.editForm({ tried: true });
+      return;
+    }
+    this.editForm({ test: "wait" });
+    const seq = this.testSeq;
+    const done = (test) => {
+      if (seq === this.testSeq) this.setState((s) => (s.dlg ? { dlg: { ...s.dlg, test } } : null));
+    };
+    try {
+      done({ ok: true, ...(await this.props.actions.checkHost(`${f.link}://${f.address}`)) });
+    } catch (e) {
+      done({ ok: false, noAnswer: parseDockerError(e).kind === "noAnswer", message: this.errorText(e) });
+    }
+  }
+
+  async saveHost() {
+    const f = this.state.dlg;
+    if (!f || f.type !== "host-form" || f.saving) return;
+    if (!f.name.trim() || dockerAddressProblem(f.link, f.address)) {
+      this.editForm({ tried: true });
+      return;
+    }
+    this.editForm({ saving: true });
+    try {
+      await this.props.actions.saveHost(f.id, f.name.trim(), `${f.link}://${f.address}`);
+      this.closeDialog();
+    } catch (e) {
+      this.editForm({ saving: false, error: this.errorText(e) });
+    }
+  }
+
+  runAction(act, id, name) {
+    const { actions, toast = () => {} } = this.props;
+    if (act === "stop") {
+      return this.runContainerAction(id, () => actions.stopContainer(id), this.tr("Zatrzymano kontener {name}.", { name }));
+    }
+    toast(this.tr("Restartuję kontener {name}…", { name }));
+    return this.runContainerAction(id, () => actions.restartContainer(id), this.tr("Zrestartowano kontener {name}.", { name }));
+  }
+
+  /** On a server a container is stopped or restarted only after a question that names the server. */
+  askAction(act, id, name) {
+    if (this.props.host) this.openDialog({ type: "confirm", act, id, name });
+    else void this.runAction(act, id, name);
+  }
+
+  /** Asks before a deploy, with the folder and the state of its code. A deploy that has its terminal open is only shown. */
+  askDeploy(name, path) {
+    const { actions, host } = this.props;
+    return this.runGroupAction(name, async () => {
+      if (await actions.showDeploy(name)) {
+        this.props.toast(this.tr("Terminal poprzedniego wdrożenia jest jeszcze otwarty. Zamknij go, żeby wdrożyć ponownie."));
+        return;
+      }
+      const git = await actions.deployInfo(path).catch(() => null);
+      const now = this.props;
+      if (!now.host || now.host.id !== host.id || now.deployPaths[name] !== path) return;
+      this.openDialog({ type: "confirm", act: "deploy", name, path, git, hostId: host.id });
+    });
+  }
+
   async runContainerAction(id, fn, doneMsg) {
     const toast = this.props.toast || (() => {});
     this.setState((s) => ({ busyIds: { ...s.busyIds, [id]: true } }));
@@ -157,8 +284,7 @@ export class Component extends DCLogic {
       await fn();
       if (doneMsg) toast(doneMsg);
     } catch (e) {
-      const msg = e && typeof e === "object" && "message" in e ? e.message : String(e);
-      toast(this.tr("Błąd: {e}", { e: msg }));
+      toast(this.tr("Błąd: {e}", { e: this.errorText(e) }));
     } finally {
       this.setState((s) => {
         const next = { ...s.busyIds };
@@ -175,8 +301,7 @@ export class Component extends DCLogic {
       await fn();
       if (doneMsg) toast(doneMsg);
     } catch (e) {
-      const msg = e && typeof e === "object" && "message" in e ? e.message : String(e);
-      toast(this.tr("Błąd: {e}", { e: msg }));
+      toast(this.tr("Błąd: {e}", { e: this.errorText(e) }));
     } finally {
       this.setState((s) => {
         const next = { ...s.busyGroups };
@@ -196,6 +321,9 @@ export class Component extends DCLogic {
     const isLoading = !!this.props.isLoading;
     const dockerError = this.props.dockerError || null;
     const snapshot = this.props.snapshot || { groups: [], images: [], volumes: [] };
+    const hosts = this.props.hosts || [];
+    const host = this.props.host || null;
+    const deployPaths = this.props.deployPaths || {};
     const engineOn = !isLoading && !dockerError;
     const engineOff = !isLoading && !!dockerError;
 
@@ -217,27 +345,39 @@ export class Component extends DCLogic {
     const engineChipText = engineOn
       ? tr("Silnik działa")
       : isLoading
-        ? tr("Wczytuję stan Dockera…")
+        ? host
+          ? tr("Łączę…")
+          : tr("Wczytuję stan Dockera…")
         : dockerError && dockerError.kind === "notInstalled"
           ? tr("Brak Docker CLI")
           : dockerError && dockerError.kind === "daemonDown"
             ? tr("Silnik zatrzymany")
-            : tr("Błąd Docker");
+            : dockerError && dockerError.kind === "noAnswer"
+              ? tr("Nie odpowiada")
+              : host
+                ? tr("Brak połączenia")
+                : tr("Błąd Docker");
 
     const engineOffTitle =
       dockerError && dockerError.kind === "notInstalled"
         ? tr("Docker CLI nie jest zainstalowany")
         : dockerError && dockerError.kind === "daemonDown"
           ? tr("Docker nie działa na tym komputerze")
-          : tr("Nie udało się połączyć z Dockerem");
+          : host
+            ? dockerError && dockerError.kind === "noAnswer"
+              ? tr("Serwer „{name}” nie odpowiada", { name: host.name })
+              : tr("Nie udało się połączyć z serwerem „{name}”", { name: host.name })
+            : tr("Nie udało się połączyć z Dockerem");
     const engineOffDesc =
       dockerError && dockerError.kind === "notInstalled"
         ? tr("Zainstaluj Docker lub OrbStack i kliknij Odśwież stan.")
         : dockerError && dockerError.kind === "daemonDown"
           ? tr("Uruchom demona Docker (np. OrbStack lub Docker Desktop), aby zarządzać kontenerami, obrazami i wolumenami.")
-          : dockerError && dockerError.message
-            ? dockerError.message
-            : "";
+          : dockerError && dockerError.kind === "noAnswer"
+            ? tr("Desk czekał 10 sekund na {url}. Sprawdź, czy serwer działa i czy masz połączenie z jego siecią.", { url: host ? host.url : "" })
+            : dockerError && dockerError.message
+              ? dockerError.message
+              : "";
 
     const rawRes = summarizeResources(snapshot);
     const totalContainers = snapshot.groups.reduce((acc, g) => acc + g.containers.length, 0);
@@ -382,11 +522,7 @@ export class Component extends DCLogic {
           toggleTitle: running ? tr("Zatrzymaj kontener") : tr("Uruchom kontener"),
           toggle: () => {
             if (running) {
-              void this.runContainerAction(
-                c.id,
-                () => actions.stopContainer(c.id),
-                tr("Zatrzymano kontener {name}.", { name: c.name }),
-              );
+              this.askAction("stop", c.id, c.name);
             } else {
               void this.runContainerAction(
                 c.id,
@@ -396,14 +532,7 @@ export class Component extends DCLogic {
             }
           },
           restartAria: tr("Restartuj kontener {name}", { name: c.name }),
-          restart: () => {
-            toast(tr("Restartuję kontener {name}…", { name: c.name }));
-            void this.runContainerAction(
-              c.id,
-              () => actions.restartContainer(c.id),
-              tr("Zrestartowano kontener {name}.", { name: c.name }),
-            );
-          },
+          restart: () => this.askAction("restart", c.id, c.name),
           openLogs: () => this.openLogsDrawer(c),
           openTerm: () => {
             if (!running || !safeRef) return;
@@ -413,7 +542,7 @@ export class Component extends DCLogic {
           menuOpen: s.openMenuId === c.id,
           moreAria: tr("Więcej akcji dla kontenera {name}", { name: c.name }),
           toggleMenu: () =>
-            this.setState((st) => ({ openMenuId: st.openMenuId === c.id ? null : c.id, headerMenuOpen: false })),
+            this.setState((st) => ({ openMenuId: st.openMenuId === c.id ? null : c.id, headerMenuOpen: false, hostMenuOpen: false })),
           copyId: () => {
             this.setState({ openMenuId: null });
             this.copyText(c.id, tr("Skopiowano ID kontenera {name} ({id}).", { name: c.name, id: c.id.slice(0, 12) }));
@@ -455,7 +584,10 @@ export class Component extends DCLogic {
             : tr("docker compose"),
         countText: tr("{running} z {total} działa", { running: runningInGroup, total: g.containers.length }),
         countCls,
-        canCompose: g.isCompose && !!g.projectDir,
+        canCompose: !host && g.isCompose && !!g.projectDir,
+        canDeploy: !!host && !!deployPaths[g.name],
+        deployTitle: tr("Wdróż z {path}", { path: deployPaths[g.name] || "" }),
+        deploy: () => void this.askDeploy(g.name, deployPaths[g.name]),
         busy: groupBusy,
         startAll: () => {
           if (!g.projectDir) {
@@ -595,9 +727,26 @@ export class Component extends DCLogic {
           : tr("Brak linii logów.");
 
     const dlgState = s.dlg;
+    const isRemoveContainer = !!(dlgState && dlgState.type === "remove-container");
     const dlg = {
-      isRemoveContainer: !!(dlgState && dlgState.type === "remove-container"),
-      title: dlgState ? tr("Usunąć kontener {name}?", { name: dlgState.name }) : "",
+      isRemoveContainer,
+      isConfirm: !!(dlgState && dlgState.type === "confirm" && host),
+      isRemoveHost: !!(dlgState && dlgState.type === "remove-host" && host),
+      isHostForm: !!(dlgState && dlgState.type === "host-form"),
+      isStop: !!(dlgState && dlgState.act === "stop"),
+      isRestart: !!(dlgState && dlgState.act === "restart"),
+      isDeploy: !!(dlgState && dlgState.act === "deploy"),
+      path: (dlgState && dlgState.path) || "",
+      gitText: formatGitState(tr, dlgState && dlgState.git),
+      askTitle: !dlgState || dlgState.type !== "confirm"
+        ? ""
+        : dlgState.act === "stop"
+          ? tr("Zatrzymać {name}?", { name: dlgState.name })
+          : dlgState.act === "deploy"
+            ? tr("Wdrożyć {name}?", { name: dlgState.name })
+            : tr("Zrestartować {name}?", { name: dlgState.name }),
+      hostTitle: host ? tr("Usunąć „{name}” z listy?", { name: host.name }) : "",
+      title: isRemoveContainer ? tr("Usunąć kontener {name}?", { name: dlgState.name }) : "",
       body:
         dlgState && dlgState.running
           ? tr("Kontener jest uruchomiony — najpierw go zatrzymaj.")
@@ -605,8 +754,121 @@ export class Component extends DCLogic {
       blocked: !!(dlgState && dlgState.running),
     };
 
+    const f = dlg.isHostForm ? dlgState : { name: "", link: "ssh", address: "", test: null, error: "" };
+    const problem = f.tried ? dockerAddressProblem(f.link, f.address) : null;
+    const form = {
+      title: f.id ? tr("Edytuj serwer") : tr("Dodaj serwer Dockera"),
+      saveLabel: f.id ? tr("Zapisz") : tr("Dodaj serwer"),
+      name: f.name,
+      address: f.address,
+      isSsh: f.link === "ssh",
+      isTcp: f.link === "tcp",
+      prefix: `${f.link}://`,
+      placeholder: f.link === "ssh" ? tr("użytkownik@serwer") : tr("serwer:2375"),
+      nameBad: !!f.tried && !f.name.trim(),
+      addressBad: !!problem,
+      addressError:
+        problem === "empty"
+          ? tr("Wpisz adres serwera.")
+          : problem === "port"
+            ? tr("Podaj port od 1 do 65535, np. 192.0.2.20:2375.")
+            : tr("Sam adres serwera, bez ścieżki, hasła i spacji."),
+      saving: !!f.saving,
+      testing: f.test === "wait",
+      testOk: !!(f.test && f.test.ok),
+      testBad: !!(f.test && f.test !== "wait" && !f.test.ok),
+      testText: !f.test || f.test === "wait"
+        ? ""
+        : f.test.ok
+          ? tr("Połączono. Docker {version}, {containers}.", { version: f.test.version, containers: formatUsedCount(tr, f.test.containers) })
+          : f.test.noAnswer
+            ? tr("Serwer nie odpowiada po 10 sekundach. Możesz go dodać mimo to.")
+            : f.test.message,
+      hasError: !!f.error,
+      error: f.error,
+      onName: (e) => this.editForm({ name: e.target.value }),
+      // A pasted full address also sets the way of connecting.
+      onAddress: (e) => this.editForm(splitDockerUrl(e.target.value, f.link)),
+      pickSsh: () => this.editForm({ link: "ssh", tried: false }),
+      pickTcp: () => this.editForm({ link: "tcp", tried: false }),
+      test: () => void this.testHost(),
+      save: () => void this.saveHost(),
+    };
+
+    const hostRows = [null, ...hosts].map((h) => {
+      const on = (h ? h.id : null) === (host ? host.id : null);
+      const check = on
+        ? isLoading ? null : { ok: engineOn, containers: totalContainers }
+        : s.hostChecks[h ? h.id : "local"];
+      return {
+        name: h ? h.name : tr("Ten komputer"),
+        sub: h ? h.url : tr("lokalny Docker"),
+        isLocal: !h,
+        isServer: !!h,
+        on,
+        ok: !!(check && check.ok),
+        bad: !!(check && !check.ok),
+        stateText: !check
+          ? tr("sprawdzam…")
+          : check.ok
+            ? formatUsedCount(tr, check.containers)
+            : h
+              ? tr("brak połączenia")
+              : tr("nie działa"),
+        pick: () => {
+          this.checkSeq += 1;
+          this.setState({ hostMenuOpen: false });
+          if (!on) actions.pickHost(h ? h.id : null);
+        },
+      };
+    });
+    const hostName = host ? host.name : tr("Ten komputer");
+
     return {
-      hasOpenMenu: !!(s.headerMenuOpen || s.openMenuId),
+      hosts: hostRows,
+      hostMenuOpen: s.hostMenuOpen,
+      hostName,
+      hostUrl: host ? host.url : "",
+      hostAria: tr("Serwer Dockera: {name}", { name: hostName }),
+      isLocal: !host,
+      isRemote: !!host,
+      overSsh: engineOn && !!host && host.url.startsWith("ssh://"),
+      overTcp: engineOn && !!host && host.url.startsWith("tcp://"),
+      remoteOff: engineOff && !!host,
+      retrying: s.retrying,
+      retryLabel: host ? tr("Spróbuj ponownie") : tr("Odśwież stan"),
+      loadingText: host ? tr("Łączę z serwerem {name}…", { name: host.name }) : tr("Wczytuję stan Dockera…"),
+      form,
+      toggleHostMenu: () => {
+        const open = !this.state.hostMenuOpen;
+        this.setState({ hostMenuOpen: open, headerMenuOpen: false, openMenuId: null });
+        if (open) this.checkHosts();
+      },
+      addHost: () => this.openHostForm(null),
+      editHost: () => this.openHostForm(host),
+      askRemoveHost: () => this.openDialog({ type: "remove-host" }),
+      confirmRemoveHost: async () => {
+        if (!host) return;
+        this.closeDialog();
+        try {
+          await actions.removeHost(host.id);
+          toast(tr("Usunięto serwer {name} z listy.", { name: host.name }));
+        } catch (e) {
+          toast(tr("Błąd: {e}", { e: this.errorText(e) }));
+        }
+      },
+      confirmAction: () => {
+        if (!dlgState || dlgState.type !== "confirm") return;
+        this.closeDialog();
+        if (dlgState.act === "deploy") {
+          if (!host || host.id !== dlgState.hostId) return;
+          void this.runGroupAction(dlgState.name, () => actions.deploy(dlgState.name, dlgState.path));
+          return;
+        }
+        void this.runAction(dlgState.act, dlgState.id, dlgState.name);
+      },
+      showAccess: !host && groups.length > 0,
+      hasOpenMenu: !!(s.headerMenuOpen || s.hostMenuOpen || s.openMenuId),
       previewOpen,
       previewUrl,
       previewBack: () => void actions.previewNav("back"),
@@ -661,27 +923,33 @@ export class Component extends DCLogic {
       logCountText: tr("{shown} z {total} linii", { shown: orderedLogs.length, total: s.logsRaw.length }),
       dlg,
       keys: (e) => {
-        if (e.key === "Escape") {
+        if (e.key === "Enter" && dlg.isHostForm && e.target instanceof HTMLInputElement) {
+          e.preventDefault();
+          void this.saveHost();
+        } else if (e.key === "Escape") {
           if (this.state.dlg) {
             e.stopPropagation();
             this.closeDialog();
           } else if (this.state.logsTarget) {
             e.stopPropagation();
             this.closeLogsDrawer();
-          } else if (this.state.headerMenuOpen || this.state.openMenuId) {
+          } else if (this.state.headerMenuOpen || this.state.hostMenuOpen || this.state.openMenuId) {
             e.stopPropagation();
-            this.setState({ headerMenuOpen: false, openMenuId: null });
+            this.setState({ headerMenuOpen: false, hostMenuOpen: false, openMenuId: null });
           }
         }
       },
       stop: (e) => e.stopPropagation(),
-      closeMenus: () => this.setState({ headerMenuOpen: false, openMenuId: null }),
+      closeMenus: () => this.setState({ headerMenuOpen: false, hostMenuOpen: false, openMenuId: null }),
       closeDlg: () => this.closeDialog(),
       toggleHeaderMenu: () =>
-        this.setState((st) => ({ headerMenuOpen: !st.headerMenuOpen, openMenuId: null })),
+        this.setState((st) => ({ headerMenuOpen: !st.headerMenuOpen, hostMenuOpen: false, openMenuId: null })),
       refreshHost: () => {
-        this.setState({ headerMenuOpen: false });
-        void actions.refresh().then(() => toast(tr("Odświeżono stan Dockera.")));
+        this.setState({ headerMenuOpen: false, retrying: true });
+        void actions.refresh().then((ok) => {
+          this.setState({ retrying: false });
+          if (ok) toast(tr("Odświeżono stan Dockera."));
+        });
       },
       openUnusedFromMenu: () => {
         this.setState({ headerMenuOpen: false, tab: "images", imgFilter: "unused" });

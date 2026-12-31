@@ -64,15 +64,17 @@ export function workAccounts(sessions: readonly SessionInfo[], threads: readonly
   }));
 }
 
-export interface WorkRow { slug: string; agent: string; title: string; place: string; projectPath?: string; since: number; helper: boolean; helpers: number; account?: string }
+export interface WorkRow { slug: string; agent: string; title: string; place: string; projectPath?: string; since: number; helper: boolean; helpers: number; account?: string; state?: "working" | "thinking" | "background" }
 /** Who works now, the longest first; a session that another working one started stands after them. */
 export function workRows(model: SesModel | null, since: ReadonlyMap<string, number>, now: number): WorkRow[] {
   const busy = (model?.sessions ?? []).filter((s) => s.status === "working");
   const row = (s: SesSession): WorkRow => {
     const proj = model?.projects.find((p) => p.id === s.projId);
+    const helper = busy.some((x) => x.slug === s.parent);
+    const state: WorkRow["state"] = s.openWork ? "background" : s.thinking ? "thinking" : "working";
     return {
       slug: s.slug, agent: s.agent, title: s.title, place: proj?.name ?? "", projectPath: proj?.path, since: since.get(s.slug) ?? now,
-      helper: busy.some((x) => x.slug === s.parent), helpers: busy.filter((x) => x.parent === s.slug).length,
+      helper, helpers: busy.filter((x) => x.parent === s.slug).length, state,
     };
   };
   return busy.map(row).sort((a, b) => Number(a.helper) - Number(b.helper) || a.since - b.since);

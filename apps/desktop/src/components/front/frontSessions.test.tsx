@@ -122,7 +122,7 @@ describe("Front Sessions integration (items 1-7)", () => {
     const cliBox = host.querySelector('[data-testid="without-front"]')!;
     expect(webBox.textContent).toMatch(/Sesja|Session/);
     expect(webBox.textContent).toMatch(/Ekrany|Screens/);
-    expect(webBox.textContent).toContain("↳");
+    expect(webBox.querySelector(".fr-tree-row .se-knot")).toBeTruthy();
     // Open problem count badge
     expect(webBox.querySelector(".fr-tab-cnt")?.textContent).toBe(String(withFront.problems.filter((p) => p.status === "new" || p.status === "back").length));
     // Project without front renders nothing at all

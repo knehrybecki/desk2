@@ -244,7 +244,7 @@ export function attachChatScroll(
   const onInterrupt = () => keeper.onUserInterrupt();
   const onToggleDown = (e: Event) => {
     const target = e.target as HTMLElement | null;
-    const toggle = target?.closest<HTMLElement>("button.cx-head, button.cx-over, button.kw-trail-head, button.kw-head");
+    const toggle = target?.closest<HTMLElement>("button.cx-head, button.cx-over, button.kw-trail-head, button.kw-item, button.kw-early");
     if (!toggle || !turns.contains(toggle)) return;
     // Pin the row header (or card) so opening/closing its fold never shifts the clicked line.
     const row = toggle.closest<HTMLElement>(".cx-card, .kw-trail, .kw-card") ?? toggle;

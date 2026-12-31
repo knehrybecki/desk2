@@ -12,7 +12,6 @@ use super::runner::{LaunchSpec, Provider, ProviderError, ProviderUpdate, RemoteH
 use super::Service;
 use crate::voice::claude_live::Terminal;
 use crate::within;
-use portable_pty::CommandBuilder;
 use serde_json::{json, Value};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -150,7 +149,7 @@ impl ClaudeCloud {
 
     /// Runs `claude --cloud` in a hidden terminal and answers its two questions about `repo`.
     fn launch(&self, spec: &LaunchSpec, repo: &Path, env: &[(String, String)], allowed: &dyn Fn() -> bool) -> Result<String, ProviderError> {
-        let mut cmd = CommandBuilder::new(crate::env::claude_bin());
+        let mut cmd = crate::background::pty_command(crate::env::claude_bin());
         cmd.cwd(repo);
         cmd.env("TERM", "xterm-256color");
         cmd.env("DISABLE_AUTOUPDATER", "1");

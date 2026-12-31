@@ -140,6 +140,22 @@ describe("the place of a native page", () => {
 });
 
 describe("speaking for a native page", () => {
+  /** How often a style or a box was read. A spy would keep every answer. */
+  const countReads = () => {
+    const reads = { n: 0 };
+    const style = globalThis.getComputedStyle;
+    vi.stubGlobal("getComputedStyle", (el: Element) => {
+      reads.n += 1;
+      return style(el);
+    });
+    vi.mocked(Element.prototype.getBoundingClientRect).mockRestore();
+    const box = Element.prototype.getBoundingClientRect;
+    Element.prototype.getBoundingClientRect = function (this: Element) {
+      reads.n += 1;
+      return rect(this);
+    };
+    return { reads, stop: () => { Element.prototype.getBoundingClientRect = box; vi.unstubAllGlobals(); } };
+  };
   const words = () => invoke.mock.calls.filter(([command]) => command === "native_place").map(([, args]) => args.word);
   const last = () => words().at(-1);
   const frames = () => vi.advanceTimersByTimeAsync(60);
@@ -259,6 +275,54 @@ describe("speaking for a native page", () => {
     expect(measures).toBeLessThanOrEqual(4);
     expect(words().length - beforeWords).toBeGreaterThanOrEqual(3);
     stop();
+  });
+
+  it("rests while nothing changes, and still speaks for the page", async () => {
+    desk(`<span class="face" data-box="10 720 26 736" style="position:relative;animation:look 5s ease infinite"></span>${layer("100 100 400 300")}`);
+    const stop = holdStage("browser", stage);
+    await vi.advanceTimersByTimeAsync(2_000);
+    const { reads, stop: stopCounting } = countReads();
+    const before = words().length;
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(reads.n, "only the box of the stage, once a second").toBeLessThanOrEqual(30);
+    expect(words().length - before).toBe(30);
+    // A change wakes it.
+    document.body.insertAdjacentHTML("beforeend", layer("600 200 1100 600"));
+    await frames();
+    expect(last().area).toBeNull();
+    stop();
+    stopCounting();
+  });
+
+  it("reads no style inside an event, and judges each element once in a frame", async () => {
+    const faces = Array.from({ length: 10 }, () => `<i data-box="10 20 30 40" style="position:relative;animation:look 5s infinite"><b data-box="10 20 30 40"></b></i>`).join("");
+    desk(`<section data-box="0 0 700 800" style="position:relative">${faces}</section>`);
+    let measures = 0;
+    const stop = holdStage("browser", () => {
+      measures += 1;
+      return stage();
+    });
+    await vi.advanceTimersByTimeAsync(1_100);
+    measures = 0;
+    const { reads, stop: stopCounting } = countReads();
+    for (let i = 0; i < 5; i += 1) {
+      for (const el of document.querySelectorAll("section i, section b")) {
+        for (const type of ["animationstart", "transitionrun", "transitionend", "scroll"]) el.dispatchEvent(new Event(type, { bubbles: true }));
+      }
+    }
+    expect(reads.n).toBe(0);
+    await vi.advanceTimersByTimeAsync(20);
+    expect(reads.n, "400 events, 20 elements").toBeLessThan(120);
+    expect(measures, "none of them is near the page").toBe(0);
+
+    // The mouse on its way over the window.
+    for (let t = 0; t < 960; t += 16) {
+      document.querySelector("section i")!.dispatchEvent(new Event("pointerover", { bubbles: true }));
+      await vi.advanceTimersByTimeAsync(16);
+    }
+    expect(measures).toBeLessThanOrEqual(10);
+    stop();
+    stopCounting();
   });
 
   it("stops measuring while Desk's window is hidden and catches up as soon as it is shown", async () => {

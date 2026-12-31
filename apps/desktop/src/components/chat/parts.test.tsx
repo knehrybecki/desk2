@@ -48,20 +48,59 @@ describe("an answer", () => {
 
   it("shows a change with its lines, and what is behind a line of steps only when asked", async () => {
     await draw([{ kind: "tool", id: "r", name: "Read", input: '{"file_path":"/p/src/a.ts"}', status: "ok" }, edit("/p/src/queue.ts")]);
-    expect(text(all(".kw-trail-head")[0])).toBe("Przeczytał a.ts");
+    expect(all(".kw-trail-head").map((el) => text(el))).toEqual(["Przeczytał a.ts, zmienił queue.ts"]);
+    // Folded, only the changed lines stay.
+    const lines = [[null, "10 const a = 1;"], ["del", "11−old();"], ["add", "11+fresh();"]];
+    const seen = () => all(".cx-line").map((line) => [line.getAttribute("data-kind"), text(line)]);
+    expect(all(".kw-steps > li")).toHaveLength(1);
+    expect(seen()).toEqual(lines);
     await click(button("Przeczytał"));
-    expect(text(host.querySelector(".kw-steps"))).toBe("Przeczytałsrc/a.ts");
-    expect(text(host.querySelector(".cx-card .cx-head"))).toContain("queue.ts");
-    expect(all(".cx-line").map((line) => [line.getAttribute("data-kind"), text(line)])).toEqual([[null, "10 const a = 1;"], ["del", "11−old();"], ["add", "11+fresh();"]]);
+    expect(all(".kw-said").map((el) => text(el))).toEqual(["Przeczytał a.ts", "Zmienił 1 plik"]);
+    expect(all(".kw-chip").map((el) => text(el))[0]).toBe("src/a.ts");
+    expect(seen()).toEqual(lines);
+    // Closed by hand, nothing is left under the line.
+    await click(all(".kw-trail-head")[0]);
+    expect(seen()).toEqual([]);
   });
 
-  it("keeps open what the person opened while the answer grows, and closes a card when they want", async () => {
-    const first = edit("/p/a.ts");
-    await draw([first], { running: true });
-    await click(button("a.ts"));
-    expect(all(".cx-line")).toHaveLength(0);
-    await draw([first, { kind: "text", text: "Gotowe." }], { running: true });
-    expect(all(".cx-line")).toHaveLength(0);
+  it("has helpers on the thread, which stay in sight when it folds", async () => {
+    const read: Block = { kind: "tool", id: "r", name: "Read", input: '{"file_path":"/p/a.ts"}', status: "ok" };
+    const call = (status: ToolBlock["status"]): Block => ({ kind: "tool", id: "t", name: "Task", input: '{"description":"Testy filtra"}', status, output: "**Trzy** testy\nreszta" });
+    const helper = (more: object): Block => ({ kind: "subagent", id: "t", agent: "Codex", status: "running", children: [], from: 1_000, ...more });
+    await draw([read, call("running"), helper({})], { running: true });
+    expect(all(".kw-trail").map((el) => text(el.querySelector(".kw-title")))).toEqual(["Pracuje pomocnik"]);
+    expect(all(".kw-steps > li")).toHaveLength(2);
+    await draw([read, call("ok"), helper({ status: "done", to: 42_000 }), { kind: "text", text: "Gotowe." }]);
+    expect(text(host.querySelector(".kw-title"))).toBe("Przeczytał a.ts, wezwał pomocnika");
+    expect(all(".kw-steps > li").map((el) => text(el))).toEqual(["Codex Testy filtraTrzy testygotowe0:41"]);
+    await click(host.querySelector(".kw-branch .kw-row")!);
+    expect(text(document.querySelector("dialog"))).toContain("Trzy testy");
+  });
+
+  it("folds the steps when the work is done, but never what the person has opened", async () => {
+    const steps = () => all(".kw-trail").map((el) => el.querySelectorAll(".kw-steps > li").length);
+    const said = (text: string): Block => ({ kind: "text", text });
+    const [first, second] = ["a", "b"].map((id): ToolBlock => ({ kind: "tool", id, name: "Bash", input: `{"command":"make ${id}"}`, status: "ok", output: `out ${id}` }));
+    // While it works the steps are seen, and between two of them the agent thinks.
+    await draw([first], { running: true, who: "Claude", since: Date.now() });
+    expect(text(host.querySelector(".kw-title"))).toBe("Claude pracuje");
+    expect(all(".kw-said").map((el) => text(el))).toEqual(["Uruchomił polecenie", "Myśli… · w toku"]);
+    await draw([first, said("Teraz drugi."), second], { running: true });
+    expect(steps()).toEqual([0, 2]);
+    await click(button("make b"));
+    expect(all(".cx-out").map((el) => text(el))).toEqual(["out b"]);
+    await draw([first, said("Teraz drugi."), second, said("Gotowe.")]);
+    expect(steps()).toEqual([0, 1]);
+    expect(all(".cx-out").map((el) => text(el))).toEqual(["out b"]);
+  });
+
+  it("stands while the owner has to answer, and does not go on with a step of a stopped answer", async () => {
+    const run: ToolBlock = { kind: "tool", id: "b", name: "Bash", input: '{"command":"pnpm test"}', status: "running" };
+    await draw([run], { running: true, waits: true });
+    expect(text(host.querySelector(".kw-title"))).toBe("Czeka na Ciebie");
+    expect(all(".kw-trail[data-live]")).toHaveLength(0);
+    await draw([run]);
+    expect(all('[data-live], [data-state="run"]')).toHaveLength(0);
   });
 
   it("opens the pane at the file that was clicked in the summary", async () => {
@@ -74,9 +113,14 @@ describe("an answer", () => {
 
   it("tells of a step that failed, with its output behind it", async () => {
     await draw([edit("/p/a.ts", {}, { status: "error", output: "File has not been read yet" }), { kind: "tool", id: "b", name: "Bash", input: '{"command":"pnpm test"}', status: "error", output: "1 failed", ms: 2_000 }]);
-    expect(all(".cx-bad").map((el) => text(el))).toEqual(["błąd", "błąd · 2,0 s"]);
+    // Seen on the closed line already.
+    expect(text(host.querySelector(".kw-trail-head .kw-bad"))).toBe("błędy: 2");
+    await click(button("błędy"));
+    expect(all(".kw-steps > li").map((el) => [el.getAttribute("data-state"), text(el.querySelector(".kw-said")), text(el.querySelector(".kw-took"))])).toEqual([
+      ["bad", "Nie zmienił pliku · błąd", ""], ["bad", "Uruchomił polecenie · błąd", "2,0 s"],
+    ]);
     expect(all(".cx-out")).toHaveLength(0);
-    await click(button("pnpm test"));
+    await click(all(".kw-item").at(-1)!);
     expect(text(host.querySelector(".cx-out"))).toBe("1 failed");
   });
 });
@@ -160,15 +204,26 @@ describe("how much is shown", () => {
 });
 
 describe("a block of code", () => {
-  it("names its language and copies the code as it was written", async () => {
+  it("names its language, numbers lines without putting them on the clipboard, and copies the code as written", async () => {
     await act(async () => root.render(<RichMarkdown text={"```ts\nconst a = 1;\nrun(a);\n```\n\n```\nplain\n```"} />));
     expect(all(".rich-code-head").map((el) => text(el))).toEqual(["ts", "Kod"]);
+    expect(all(".rich-code-nums").map((el) => el.textContent)).toEqual(["1\n2", "1"]);
     await click(button("Kopiuj"));
     expect(copy).toHaveBeenCalledWith("const a = 1;\nrun(a);");
     expect(button("Skopiowano")).toBeTruthy();
     copy.mockRejectedValueOnce(new Error("no clipboard"));
     await click(button("Kopiuj"));
     expect(button("Nie udało się skopiować")).toBeTruthy();
+  });
+
+  it("does not crash when a streaming fence grows into html or mermaid", async () => {
+    await act(async () => root.render(<RichMarkdown text={"```ht\n<b>hi</b>"} streaming />));
+    await act(async () => root.render(<RichMarkdown text={"```html\n<b>hi</b>\n```"} streaming={false} />));
+    expect(host.querySelector(".chat-visual")).toBeTruthy();
+
+    await act(async () => root.render(<RichMarkdown text={"```mer\ngraph TD\nA-->B"} streaming />));
+    await act(async () => root.render(<RichMarkdown text={"```mermaid\ngraph TD\nA-->B\n```"} streaming={false} />));
+    expect(host.querySelector(".rich-code")).toBeTruthy();
   });
 });
 

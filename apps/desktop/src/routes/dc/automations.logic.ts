@@ -1,4 +1,4 @@
-import { mapAvatarState, type BotPermissionMode, type BotReply, type BotSpec, type BotTemplate, type McpActionLogEntry, type Project } from "@desk2/protocol";
+import { type AvatarState, type BotPermissionMode, type BotReply, type BotSpec, type BotTemplate, type McpActionLogEntry, type Project } from "@desk2/protocol";
 import { DCLogic } from "@/dc/logic";
 import {
   AGENTS, EVENTS, FULL_ACCESS, REPLIES, SCHEDULES, draftFromSpec, isJob, specFromDraft, triggerLabel, trimMemory, validLimit,
@@ -84,6 +84,10 @@ function validCron(value: string) {
     return from >= ranges[i][0] && to <= ranges[i][1] && from <= to;
   }));
 }
+
+/** The face of an agent or a bot: it moves only at work, and sleeps when it is paused or waits for the morning. */
+const face = (item: JobView | BotView, working: boolean): AvatarState =>
+  working ? "working" : item.history[0]?.failed ? "error" : !item.enabled || item.nightStatus ? "asleep" : "idle";
 
 export class Component extends DCLogic<Props, State> {
   state: State = {
@@ -199,15 +203,15 @@ export class Component extends DCLogic<Props, State> {
           : isJob(job.spec) ? "Gotowa" : "Nasłuchuje");
       return {
         ...job, ...controls, live, ready: !live, status,
-        avatarState: mapAvatarState({ error: !live && !!last?.failed, working: live }),
+        avatarState: face(job, live),
         lastTime: live ? this.tr("Teraz") : last?.time ?? this.tr("Pierwszy start"),
         agentName: AGENTS[job.agent as keyof typeof AGENTS] ?? job.agent,
         triggerInfo: job.webhookUrl || job.cron, expanded: !!expanded[job.id], noRuns: !last && !historyError, historyError,
-        classes: live ? "live-border" : "",
-        statusClass: live ? "badge--accent" : job.nightStatus || !last || last.skipped ? "" : last.failed ? "t-rose" : "badge--emerald",
-        dot: live ? "dot--accent is-work" : !last || last.skipped ? "" : last.failed ? "dot--rose is-bad" : "dot--emerald",
+        // Green is work that goes on (docs/UI.md); what is finished is quiet.
+        statusClass: live ? "badge--emerald" : !job.nightStatus && last?.failed ? "badge--rose" : "",
+        dot: live ? "dot--emerald is-work" : last?.failed ? "dot--rose is-bad" : "",
         history: job.history.map((record) => ({
-          ...record, status: statusOf(record), tone: record.skipped ? "muted" : record.failed ? "t-rose" : "t-emerald",
+          ...record, status: statusOf(record), tone: record.skipped ? "muted" : record.failed ? "t-rose" : "",
           openLog: () => this.setState({ log: record }),
         })),
         toggleHistory: () => this.setState((s) => ({ expanded: { ...s.expanded, [job.id]: !s.expanded[job.id] } })),
@@ -221,17 +225,16 @@ export class Component extends DCLogic<Props, State> {
         : bot.spec.triggers.some((trigger) => trigger.kind === "schedule") ? "W kolejce" : "Gotowy";
       return {
         ...bot, ...controls,
-        avatarState: mapAvatarState({ error: !controls.running && !!last?.failed, working: controls.running }),
+        avatarState: face(bot, controls.running),
         historyError, last: historyError ? this.tr("Nie udało się odczytać historii.") : bot.last,
         status: this.tr(!bot.supported ? "Nieobsługiwane" : controls.running ? "W toku" : bot.nightStatus ? bot.nightStatus : bot.enabled ? idle : "Wstrzymano"),
-        classes: bot.enabled ? "live-border" : "",
-        dot: bot.enabled ? "dot--emerald" : "",
+        dot: controls.running ? "dot--emerald is-work" : last?.failed ? "dot--rose is-bad" : "",
         channels: bot.channels.map((name) => ({ name })),
         openLog: () => this.setState({ log: bot.history[0] }),
         expanded: !!expanded[bot.id], noRuns: !bot.history.length && !historyError,
         history: bot.history.map((record) => ({
           ...record, status: statusOf(record),
-          tone: record.skipped ? "muted" : record.failed ? "t-rose" : "t-emerald",
+          tone: record.skipped ? "muted" : record.failed ? "t-rose" : "",
           openLog: () => this.setState({ log: record }),
         })),
         toggleHistory: () => this.setState((s) => ({ expanded: { ...s.expanded, [bot.id]: !s.expanded[bot.id] } })),
@@ -280,7 +283,7 @@ export class Component extends DCLogic<Props, State> {
       channelsPanel: this.props.channelsPanel,
       pageTitle: this.tr(this.props.page ? (showJobs ? "Automatyzacje" : "Boty") : "Automatyzacje i boty"),
       addLabel: this.tr(showJobs ? "Nowa automatyzacja" : "Nowy bot"),
-      legacyTabs: !this.props.page,
+      legacyTabs: !this.props.page, hasItems: visible.length > 0, hasJobs: showJobs && jobs.length > 0,
       loading: !!this.props.loading, loadError: this.props.loadError || "",
       empty: !this.props.loading && !this.props.loadError && !visible.length,
       emptyText: this.tr(showJobs ? "Nie masz jeszcze automatyzacji." : "Nie masz jeszcze botów."),
@@ -299,7 +302,7 @@ export class Component extends DCLogic<Props, State> {
       },
       isBotDialog: !showJobs,
       isJobDialog: showJobs,
-      botAvatarPreview: "bot-pet-beaver",
+      botAvatarPreview: "bot-blob-orange",
       showProjectPick: !!showProjectPick,
       toggleProjectPick: () => this.setState((s) => ({ showProjectPick: !s.showProjectPick })),
       linkedProjectLabel: draft.project

@@ -3,9 +3,8 @@
 //! - Triggered by voice (`"desk, transkrypcja"` / `"hej desk, transkrypcja"`,
 //!   stopped by `"desk, koniec transkrypcji"` / `"hej desk, koniec transkrypcji"`),
 //!   UI button, or shortcut.
-//! - Captures microphone (`cpal`) and optionally system audio (macOS
-//!   ScreenCaptureKit; Windows WASAPI loopback and Linux PipeWire documented as
-//!   planned in `system_audio.rs`).
+//! - Captures microphone (`cpal`) and optionally system audio (ScreenCaptureKit,
+//!   WASAPI loopback or a PipeWire/PulseAudio monitor).
 //! - Processes speech in bounded VAD chunks (max 14 s) through the existing
 //!   shared Parakeet `Stt` worker so hour-long meetings never blow up memory.
 //! - Runs streaming speaker diarization (`diarize.rs`), writes Markdown with
@@ -1311,6 +1310,7 @@ pub struct TranscriptionState {
 }
 
 struct Inner {
+    system_audio: Option<SystemAudioSupport>,
     phase: TranscriptionPhase,
     active: Option<ActiveSession>,
     last_record_id: Option<String>,
@@ -1324,6 +1324,7 @@ impl TranscriptionState {
         Self {
             support: support.to_path_buf(),
             inner: Mutex::new(Inner {
+                system_audio: None,
                 phase: TranscriptionPhase::Idle,
                 active: None,
                 last_record_id: None,
@@ -1402,9 +1403,24 @@ impl TranscriptionState {
         }
     }
 
-    fn status(&self) -> TranscriptionLiveStatus {
-        let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+    // Probe on an explicit request or before starting, never for every STT
+    // update, and never hold the archive lock while waiting for audio tools.
+    fn refresh_system_audio(&self) -> SystemAudioSupport {
         let sys = system_audio::support_status();
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).system_audio = Some(sys.clone());
+        sys
+    }
+
+    fn status(&self) -> TranscriptionLiveStatus {
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let sys = if let Some(sys) = &g.system_audio {
+            sys.clone()
+        } else {
+            drop(g);
+            let sys = self.refresh_system_audio();
+            g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            sys
+        };
         if let Some(act) = &g.active {
             TranscriptionLiveStatus {
                 phase: g.phase,
@@ -1664,8 +1680,12 @@ fn start_session(
     }
 
     let chosen_source = source.unwrap_or(settings.default_source);
-    if chosen_source == AudioSource::MicAndSystem && !system_audio::support_status().supported {
-        return Err("Ta platforma może zapisywać tylko mikrofon.".into());
+    if chosen_source == AudioSource::MicAndSystem {
+        let sys = st.refresh_system_audio();
+        if !sys.supported {
+            emit_status(app);
+            return Err(sys.note.into());
+        }
     }
     let chosen_diarize = diarize.unwrap_or(settings.diarize);
     let chosen_save_audio = save_audio.unwrap_or(settings.save_audio);
@@ -1762,6 +1782,9 @@ fn start_session(
                 && !cancelled.load(Ordering::Acquire)
             {
                 report_error(&handle, &e);
+                if chosen_source == AudioSource::MicAndSystem {
+                    handle.state::<TranscriptionState>().refresh_system_audio();
+                }
                 if !is_cancelled(&handle, &session_id) {
                     let _ = stop_session(&handle);
                 }
@@ -1804,16 +1827,20 @@ fn run_capture_loop(
     let (mic_tx, mic_rx) = mpsc::sync_channel::<Result<AudioFrame<Block>, String>>(16);
     let (mic_stream, mic_rate) = mic::open_input_stream(mic_tx, gate.clone())?;
     use cpal::traits::StreamTrait;
-    mic_stream
-        .play()
-        .map_err(|e| format!("Nie udało się uruchomić mikrofonu: {e}"))?;
     let (sys_tx, sys_rx) = mpsc::sync_channel::<AudioFrame<Vec<f32>>>(16);
     // Never silently replace requested system audio with microphone-only.
-    let sys_stream = if source == AudioSource::MicAndSystem {
-        Some(SystemAudioStream::start(sys_tx, gate.clone())?)
+    let mut sys_stream = if source == AudioSource::MicAndSystem {
+        let opened = SystemAudioStream::start(sys_tx, gate.clone());
+        if gate.is_sealed() {
+            return Ok(());
+        }
+        Some(opened?)
     } else {
         None
     };
+    mic_stream
+        .play()
+        .map_err(|e| format!("Nie udało się uruchomić mikrofonu: {e}"))?;
     let mut wav = wav_path.map(|p| WavWriter::create(p, RATE)).transpose()?;
     let mut mic_vad = Vad::new(mic_rate);
     let mut sys_vad = Vad::new(RATE);
@@ -1879,7 +1906,7 @@ fn run_capture_loop(
 
     let capture_result = (|| -> Result<(), String> {
         while running.load(Ordering::Acquire) {
-            if let Some(error) = sys_stream.as_ref().and_then(SystemAudioStream::take_error) {
+            if let Some(error) = sys_stream.as_mut().and_then(SystemAudioStream::poll_error) {
                 return Err(error);
             }
             let current_epoch = gate.epoch();
@@ -2111,12 +2138,14 @@ fn require_finished(g: &Inner, id: &str) -> Result<(), String> {
 
 // ── Tauri commands ──────────────────────────────────────────────────────────
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn transcription_status(
     lock: State<crate::lock::Lock>,
     st: State<TranscriptionState>,
 ) -> Result<TranscriptionLiveStatus, String> {
-    lock.require_unlocked()?;
+    let epoch = lock.begin_unlocked()?;
+    st.refresh_system_audio();
+    lock.still_unlocked(epoch)?;
     Ok(st.status())
 }
 
@@ -2164,7 +2193,7 @@ pub fn transcription_accept_privacy(
     Ok(settings)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn transcription_start(
     app: AppHandle,
     title: Option<String>,

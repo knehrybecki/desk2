@@ -1,5 +1,6 @@
-import { useId, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
+import { useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { AgentAvatar } from "@/components/AgentAvatar";
+import { Seg, type SegOption } from "@/components/ui/seg";
 import type { UsageSample } from "@/lib/accountDataApi";
 import { about, WINDOWS, type WindowLabel } from "@/lib/limitForecast";
 import { fmtReset, quotaColor } from "./accountsModel";
@@ -54,11 +55,21 @@ function Name({ l, name }: { l: AccountLimit; name: string }) {
 }
 interface ViewProps { limits: AccountLimit[]; now: number; tr: Tr }
 
-/** One of a few choices, in a row. */
-function Choice<T extends string>({ label, options, value, onPick }: { label: string; options: [id: T, name: string, mark?: ReactNode][]; value: T; onPick: (id: T) => void }) {
-  const group = useId();
-  return <div className="lim-views" role="radiogroup" aria-label={label}>{options.map(([id, name, mark]) =>
-    <label key={id}><input type="radio" name={group} checked={value === id} onChange={() => onPick(id)} />{mark}{name}</label>)}</div>;
+const STEP: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
+/** A choice that the arrow keys change too: they choose the next one, go round at the end and take the focus along. */
+function Choice<T extends string>(props: { label: string; options: SegOption<T>[]; value: T; onChange: (id: T) => void }) {
+  const move = (e: KeyboardEvent<HTMLDivElement>) => {
+    const step = STEP[e.key];
+    if (!step || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+    const buttons = [...e.currentTarget.querySelectorAll("button")];
+    const from = buttons.indexOf((e.target as HTMLElement).closest("button")!);
+    if (from < 0) return;
+    e.preventDefault();
+    const to = (from + step + buttons.length) % buttons.length;
+    buttons[to].focus();
+    props.onChange(props.options[to].id);
+  };
+  return <div className="lim-choice" role="presentation" onKeyDown={move}><Seg {...props} /></div>;
 }
 
 /** One row a limit: what is used, where the pace leads and how much of the week has passed. */
@@ -126,9 +137,8 @@ function Chart({ limits: weekly, short, now, tr }: ViewProps & { short: AccountL
 
   return <div className="lim-chart">
     <div className="between wrap">
-      <div className="row wrap"><div className="lim-chips" role="group" aria-label={tr("Konto")}>{accounts.map((l) =>
-        <button key={l.accountId} aria-pressed={l === current} onClick={() => setPicked(l.accountId)}><AgentAvatar id={l.avatar} size="xs" />{l.account}</button>)}</div>
-        {short.length > 0 && <Choice label={tr("Zakres wykresu")} options={[["7d", tr("7 dni")], ["5h", tr("5 h")]]} value={range} onPick={(next) => { setChosen(next); chartWindow.store(next); setOver(null); }} />}</div>
+      <div className="row wrap"><Seg className="lim-chips" label={tr("Konto")} value={current.accountId} onChange={setPicked} options={accounts.map((l) => ({ id: l.accountId, label: <><AgentAvatar id={l.avatar} size="xs" />{l.account}</> }))} />
+        {short.length > 0 && <Choice label={tr("Zakres wykresu")} options={[{ id: "7d", label: tr("7 dni") }, { id: "5h", label: tr("5 h") }]} value={range} onChange={(next) => { setChosen(next); chartWindow.store(next); setOver(null); }} />}</div>
       <div className="lim-key muted caption"><span><em className="k-line" />{tr("odczyty")}</span><span><em className="k-line k-dash" />{tr("prognoza w tym tempie")}</span>{reset !== null && <span>{said[0].w.resetIn}</span>}</div>
     </div>
     <div className="lim-split">
@@ -231,16 +241,16 @@ export function WeeklyLimits({ rows, activeId, samples, now, tr }: { rows: Limit
   const [view, setView] = useState(limitsView.read);
   const limits = accountLimits(rows, activeId, samples, now);
   if (!limits.length) return null;
-  const views: [LimitsView, string, ReactNode][] = [
-    ["bars", tr("Paski"), icon(<path d="M4 6h16M4 12h10M4 18h13" />)],
-    ["chart", tr("Wykres"), icon(<path d="M4 4v16h16M8 15l4-5 3 3 5-7" />)],
-    ["time", tr("Oś czasu"), icon(<><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></>)],
+  const views: { id: LimitsView; label: ReactNode }[] = [
+    { id: "bars", label: <>{icon(<path d="M4 6h16M4 12h10M4 18h13" />)}{tr("Paski")}</> },
+    { id: "chart", label: <>{icon(<path d="M4 4v16h16M8 15l4-5 3 3 5-7" />)}{tr("Wykres")}</> },
+    { id: "time", label: <>{icon(<><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></>)}{tr("Oś czasu")}</> },
   ];
   const shared = { limits, now, tr };
   return <section className="stack lim" aria-label={tr("Limity tygodniowe i modeli")}>
     <div className="between wrap">
       <h2 className="subheading">{tr("Limity tygodniowe i modeli")}</h2>
-      <Choice label={tr("Widok limitów")} options={views} value={view} onPick={(next) => { setView(next); limitsView.store(next); }} />
+      <Choice label={tr("Widok limitów")} options={views} value={view} onChange={(next) => { setView(next); limitsView.store(next); }} />
     </div>
     <article className="surface card">
       {view === "bars" ? <Bars {...shared} /> : view === "time" ? <Time {...shared} /> : <Chart {...shared} short={accountLimits(rows, activeId, samples, now, "5h")} />}

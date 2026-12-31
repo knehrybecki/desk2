@@ -1,10 +1,11 @@
-import type { ChatEvent, Notice, PeerAsk, PeerBoard, PeerComputer, PeerFault, PeerInfo, PeerLinkAsk, PeerRoute, RemoteDevice } from "@desk2/protocol";
+import { PEER_SKILLS, type ChatEvent, type Notice, type PeerAsk, type PeerBoard, type PeerComputer, type PeerFault, type PeerInfo, type PeerLinkAsk, type PeerRoute, type PeerTalk, type RemoteDevice } from "@desk2/protocol";
 import { chatReducer, emptyChat, type ChatState } from "@/lib/chatModel";
 import { tileChatId } from "@/lib/tileChat";
 import type { PeerAbout, PeerShown, PeerTransport } from "./peerApi";
 
 // Sample data of the browser preview: another computer that is not there. `#/sessions?peer=on` picks its state:
-// mac, on, starting, slow, lost, back, off, old, locked, gone, ask, brake, terminal; `peer=pc`: this is the one that is worked on; `both`: that and `on`.
+// mac, on, notalks (a Desk from before Rozmowy), starting, slow, lost, back, off, old, locked, gone, ask, brake, terminal; `peer=pc`: this is the one that is worked on; `both`: that and `on`.
+// `talks=pc`: Rozmowy are on that computer too; without it they are of this one.
 // `peerdlg=code|match|done|ask` opens a dialog of pairing.
 
 const read = (key: string) => (typeof window === "undefined" ? null : new URLSearchParams(window.location.hash.split("?")[1] ?? "").get(key));
@@ -59,6 +60,18 @@ function boardOf(state: string): PeerBoard {
   };
 }
 
+const TALK = "talk:chat-faktury";
+function talksOf(state: string): PeerTalk[] {
+  const ago = (min: number) => Date.now() - min * 60_000;
+  return [
+    { slug: "talk:chat-oferta", title: "Oferta dla hotelu w Gdańsku", projectName: "", at: ago(3), agent: "claude", preview: "Poprawię stopkę i wyślę jeszcze raz.", byMe: false, status: "waiting", unread: true, now: "Chce wysłać plik oferta-hotel-gdansk-poprawiona.pdf" },
+    { slug: TALK, title: "Faktury z grudnia", projectName: "", at: ago(12), agent: "claude", preview: "Zebrałem 14 faktur i policzyłem sumę.", byMe: false, status: state === "back" ? "" : "working", unread: false, now: "Czytam faktury-12.csv" },
+    { slug: "talk:chat-regal", title: "Pomysły na regał", projectName: "strona-firmowa", at: ago(95), agent: "codex", preview: "Dodaj wersję w dębie", byMe: true, status: "", unread: true },
+    { slug: "talk:chat-plan", title: "Bardzo długi tytuł rozmowy o planie dostaw na styczeń i luty", projectName: "", at: ago(26 * 60), agent: "agy", preview: "Plan jest gotowy.", byMe: false, status: "", unread: false },
+    { slug: "talk:session:0b6c", title: "Porównanie cen drewna", projectName: "", at: ago(6 * 24 * 60), agent: "codex", status: "", unread: false },
+  ];
+}
+
 const NOTICE = (): Notice => ({
   id: "n1", chat: SHOP, kind: "approval", name: "Koszyk na telefonie", project: `${C}sklep-online`, agent: "claude", child: false, at: Math.floor(Date.now() / 1000) - 60, text: "Chce uruchomić testy w przeglądarce.",
   command: "pnpm test:e2e koszyk", answers: [], request: "z1", via: "chat", cut: false, fresh: true, done: null, part: "waiting", card: true, muted: false,
@@ -67,12 +80,12 @@ const NOTICE = (): Notice => ({
 const never = () => new Promise<never>(() => {});
 const wrong = (code: string): PeerFault => ({ code, message: "" });
 
-export function fixturePeers(): { computers: PeerComputer[]; on: string | null; transport: PeerTransport } | null {
+export function fixturePeers(): { computers: PeerComputer[]; on: string | null; talksOn: string | null; transport: PeerTransport } | null {
   const state = fixtureState();
   if (!state || state === "one" || state === "pc") return null;
   const route: PeerRoute = { kind: "lan", latencyMs: state === "slow" ? 1400 : 8 };
   const rights = { sessions: true, approvals: true, files: true, screen: false, power: false, unlock: false };
-  const peer: PeerInfo = { protocol: 1, oldest: 1, can: [] };
+  const peer: PeerInfo = { protocol: 1, oldest: 1, can: PEER_SKILLS.filter((s) => s !== "talks" || state !== "notalks") };
   const about: PeerAbout = { name: PC.name, os: "windows", locked: state === "locked", version: "2.0.21", peer, rights, route };
   const chat = chatOf(state === "ask" || state === "lost" ? [...WORK, ASK] : state === "brake" ? [...WORK, BRAKE] : state === "back" ? DONE : TESTS);
   let asked = 0;
@@ -89,14 +102,18 @@ export function fixturePeers(): { computers: PeerComputer[]; on: string | null; 
         asked++;
         if (state === "lost" || (state === "back" && asked === 1)) { await new Promise((done) => setTimeout(done, 300)); throw wrong("offline"); }
         return never();
+      case "talks": return what.after ? never() : say({ rev: "t", rows: talksOf(state), order: talksOf(state).map((r) => r.slug), cut: 0 });
+      case "newTalk": return say({ slug: "talk:chat-nowa" });
+      case "talk": return say({ slug: what.slug });
       case "chats": {
         const fresh = what.want.filter((w) => !told.has(w.slug + (w.after ?? "")));
         if (!fresh.length) return never();
         return say({ chats: fresh.map(({ slug }) => {
           told.add(`${slug}c1`);
-          const own = slug === SHOP ? chat : emptyChat();
+          const talk = slug.startsWith("talk:");
+          const own = slug === SHOP ? chat : slug === TALK ? chatOf(DONE) : emptyChat();
           const { turns, ...rest } = own;
-          const meta = { id: tileChatId(slug), title: "Koszyk na telefonie", modelIdx: slug.includes("codex") ? 3 : 0, effort: 2, perm: "ask", cwd: `${C}sklep-online`, projectPath: `${C}sklep-online`, projectName: "sklep-online", started: true, createdAt: 0, tile: slug, mirror: false };
+          const meta = { id: tileChatId(slug), title: "Koszyk na telefonie", modelIdx: slug.includes("codex") ? 3 : 0, effort: 2, perm: "ask", cwd: `${C}sklep-online`, projectPath: talk ? null : `${C}sklep-online`, projectName: talk ? "" : "sklep-online", started: true, createdAt: 0, tile: talk ? null : slug, mirror: false };
           return { slug, rev: "c1", meta, chat: rest, turns: turns.map((turn, i) => ({ rev: `t${i}`, turn })), revs: turns.map((_, i) => `t${i}`), cut: false, queue: [] };
         }) });
       }
@@ -105,7 +122,7 @@ export function fixturePeers(): { computers: PeerComputer[]; on: string | null; 
     }
   };
   return {
-    computers: [state === "old" ? { ...PC, version: null } : PC, LAPTOP], on: state === "mac" ? null : PC.id,
+    computers: [state === "old" ? { ...PC, version: null } : PC, LAPTOP], on: state === "mac" ? null : PC.id, talksOn: read("talks") === "pc" ? PC.id : null,
     transport: {
       look: async () => {
         looks++;

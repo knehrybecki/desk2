@@ -263,7 +263,8 @@ fn computer(app: &AppHandle) -> Value {
         "awake": app.state::<AppCoffee>().0.status().level != coffee::Level::Off,
         "evening": crate::evening::for_phone(app),
         "seesScreen": permissions.screen_recording,
-        "controls": permissions.accessibility,
+        // The hand of the phone (`screen::phone_input`) works on macOS only.
+        "controls": cfg!(target_os = "macos") && permissions.accessibility,
         "network": network(),
     })
 }
@@ -402,6 +403,7 @@ static LINES: Mutex<Option<HashMap<String, Line>>> = Mutex::new(None);
 fn overview(app: &AppHandle) -> Value {
     let sessions = crate::build_remote_sessions(app);
     let state = app.state::<App>();
+    let states = state.states(&app.state::<crate::chat::Chats>());
     let known = LINES.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default();
     let mut lines = HashMap::new();
     let rows: Vec<Value> = sessions
@@ -433,7 +435,9 @@ fn overview(app: &AppHandle) -> Value {
             lines.insert(s.slug.clone(), line.clone());
             let mut row = serde_json::to_value(s).unwrap_or_default();
             row["title"] = json!(line.title);
-            row["said"] = json!(line.said);
+            // One that has said nothing yet may already ask, for example whether to trust the folder.
+            let asks = states.iter().find(|x| x.slug == s.slug && x.state == crate::hooks::State::Waiting && x.event == "terminal").and_then(|x| x.message.clone());
+            row["said"] = json!(asks.filter(|_| line.said.is_empty()).unwrap_or(line.said));
             row
         })
         .collect();
@@ -511,25 +515,97 @@ pub(crate) fn fit(app: &AppHandle, slug: &str, size: Size, model: &str) -> Optio
     serde_json::from_value(phone_window::ask(app, &json!({ "kind": "fit", "slug": slug, "size": size, "model": model }), WRITE).ok()?).ok()
 }
 
-/// A further message for a session that is open already: where its tile works. Returns its place among what waits for
-/// the agent, 0 when the agent has it.
+/// A further message for a session that is open already, queued behind its current turn (`when: "after"`).
+/// Returns its place among what waits for the agent, 0 when the agent has it.
 pub(crate) fn assign(app: &AppHandle, slug: &str, text: &str) -> Result<usize, String> {
+    let answer = assign_with(app, slug, text, "after")?;
+    Ok(answer["waiting"].as_u64().or_else(|| answer["position"].as_u64()).unwrap_or_default() as usize)
+}
+
+/// A further message for a session that is open already: where its tile works.
+/// `when`: `"now"` (default — steer on Claude or safe interrupt on other agents) or `"after"` (queue after current turn).
+pub(crate) fn assign_with(app: &AppHandle, slug: &str, text: &str, when: &str) -> Result<Value, String> {
     use phone_window::Miss;
-    match phone_window::ask(app, &json!({ "kind": "assign", "slug": slug, "text": text }), WRITE) {
+    match phone_window::ask(app, &json!({ "kind": "assign", "slug": slug, "text": text, "when": when }), WRITE) {
         Ok(Value::Null) => {
             // An agent that works in a terminal keeps what is typed until it is free.
             let works = crate::build_remote_sessions(app).iter().any(|s| s.slug == slug && s.state.as_deref() == Some("working"));
             match crate::flow::host::send(app, None, slug, text) {
-                Ok(()) => Ok(usize::from(works)),
+                Ok(()) if works => Ok(json!({
+                    "status": "queued",
+                    "position": 1,
+                    "note": "The session runs in a terminal and is currently working; the task was placed in its input buffer and will run when the terminal is free.",
+                })),
+                Ok(()) => Ok(json!({ "status": "delivered", "via": "terminal" })),
                 Err(e) if e == crate::flow::run::BUSY => Err(format!("nothing was sent: session {slug} works in its terminal, which now shows a question or a text that somebody is writing. Try again later")),
                 Err(e) => Err(format!("nothing was sent to session {slug}: {e}")),
             }
         }
-        Ok(answer) => Ok(answer["waiting"].as_u64().unwrap_or_default() as usize),
+        Ok(answer) => Ok(answer),
         // The chat may have it: a second delivery would do the work twice.
         Err(Miss::Silent) => Err(format!("Desk's window did not confirm that session {slug} got the task; check it with read_conversation before you send it again")),
         Err(Miss::Failed(why)) => Err(format!("the task did not reach session {slug}: {why}")),
     }
+}
+
+/// Stops the running turn of a delegated session, holding or clearing its waiting queue.
+pub(crate) fn stop_child(app: &AppHandle, slug: &str, clear_queue: bool) -> Result<Value, String> {
+    use phone_window::Miss;
+    match phone_window::ask(app, &json!({ "kind": "stopWork", "slug": slug, "clearQueue": clear_queue }), WRITE) {
+        Ok(Value::Null) => {
+            app.state::<App>().sessions.chat_tmux()?.send_key(slug, "Escape")?;
+            Ok(json!({ "slug": slug, "stopped": true, "queue": "empty", "queued": 0 }))
+        }
+        Ok(answer) => Ok(answer),
+        Err(Miss::Silent) => Err(format!("Desk's window did not confirm that session {slug} stopped; check it with list_sessions")),
+        Err(Miss::Failed(why)) => Err(format!("could not stop session {slug}: {why}")),
+    }
+}
+
+/// An order that Desk read from the words of the person themselves (`voice/orders.rs`), so nobody is asked again. The
+/// answer is what to say.
+pub(crate) fn carry_out(app: &AppHandle, usual: Option<&str>, order: crate::voice::orders::Order) -> Result<String, String> {
+    use crate::voice::orders::{Order, named};
+    let run = |act: &str, slug: Option<&str>, text: &str| {
+        let mut order = json!({ "do": act });
+        if let Some(slug) = slug { order["slug"] = slug.into(); }
+        if !text.is_empty() { order["text"] = text.into(); }
+        spoken(app, usual, &crate::mcp::Spoken::read(&order)?)
+    };
+    match order {
+        Order::Write(text) => run("write", None, &text).map(|_| tr!("Wpisane.", "Written.").into()),
+        Order::Send(text) => run("send", None, &text).map(|_| tr!("Wysłane.", "Sent.").into()),
+        Order::Stop => run("stop", None, "").map(|_| tr!("Zatrzymane.", "Stopped.").into()),
+        Order::Tell { session: None, text } => run("send", None, &text).map(|_| tr!("Wysłane.", "Sent.").into()),
+        Order::Tell { session: Some(name), text } => {
+            let all = conversations(app)?;
+            let rows = all.as_array().into_iter().flatten().filter_map(|row| Some((row["id"].as_str()?, row["title"].as_str().unwrap_or_default())));
+            let Some(slug) = named(&name, rows).map(str::to_string) else {
+                return Err(tr!(format!("Nie wiem, o którą sesję chodzi: {name}."), format!("I do not know which session you mean: {name}.")));
+            };
+            run("send", Some(&slug), &text).map(|_| tr!(format!("Wysłane do sesji {name}."), format!("Sent to session {name}.")))
+        }
+    }
+}
+
+/// Said in the live conversation. A session that shows its terminal gets it there, as from the phone.
+pub(crate) fn spoken(app: &AppHandle, usual: Option<&str>, said: &crate::mcp::Spoken) -> Result<Value, String> {
+    crate::unlocked(&app.state::<lock::Lock>())?;
+    let answer = phone_window::ask(app, &json!({ "kind": "spoken", "do": said.act, "slug": said.slug, "usual": usual, "text": said.text }), WRITE)?;
+    let Some(slug) = said.slug.as_deref().filter(|_| answer.is_null()) else { return Ok(answer) };
+    match said.act.as_str() {
+        "stop" => app.state::<App>().sessions.chat_tmux()?.send_key(slug, "Escape")?,
+        // Only into an empty prompt: never as the answer to a question that the agent shows there.
+        "send" if !said.text.trim().is_empty() => crate::flow::host::send(app, None, slug, &said.text).map_err(|e| {
+            if e == crate::flow::run::BUSY {
+                tr!("Nic nie wysłano: terminal tej sesji pokazuje pytanie albo tekst, który ktoś pisze.", "Nothing was sent: the terminal of this session shows a question or a text that somebody is writing.").to_string()
+            } else {
+                e
+            }
+        })?,
+        _ => return Err(tr!("Ta sesja pokazuje terminal, a nie czat. Możesz tam tylko wysłać tekst.", "This session shows its terminal, not a chat. You can only send a text there.").into()),
+    }
+    Ok(json!({ "slug": slug }))
 }
 
 /// The owner's decision about a mockup, or the failed tests of a branch (`ci_return`), for the queue of a conversation
@@ -649,7 +725,7 @@ fn chat(app: &AppHandle, slug: &str, after: Option<&str>, sure: bool) -> Result<
 /// Every conversation in Desk, for the agents that work in it (`mcp.rs`). The ids are those of a phone.
 pub(crate) fn conversations(app: &AppHandle) -> Result<Value, String> {
     let sessions = overview(app);
-    let talks = phone_window::ask(app, &json!(Action::Talks), WRITE)?;
+    let talks = phone_window::ask(app, &json!(Action::Talks { voice: false }), WRITE)?;
     let bots = phone_window::ask(app, &json!(Action::Bots), WRITE)?;
     Ok(listed(&sessions, &talks, &bots))
 }

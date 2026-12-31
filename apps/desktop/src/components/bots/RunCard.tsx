@@ -1,6 +1,7 @@
 import { ChevronDown, MessageSquare, RotateCw } from "lucide-react";
 import { useLayoutEffect, useRef } from "react";
 import type { BotRun } from "@desk2/protocol";
+import { AgentAvatar } from "@/components/AgentAvatar";
 import { RichMarkdown } from "@/components/chat/RichMarkdown";
 import { useTr } from "@/dc/useTr";
 import { plural } from "@/lib/answerParts";
@@ -43,6 +44,7 @@ function Report({ view, onDiscuss }: { view: ReturnType<typeof readRun>; onDiscu
 
 export interface RunCardProps {
   run: BotRun;
+  botAvatar?: string;
   now: number;
   busy: boolean;
   fullAccess: boolean;
@@ -55,7 +57,7 @@ export interface RunCardProps {
 }
 
 /** A run of the bot in its conversation: the whole report, or why there is none and what to do about it. */
-export function RunCard({ run, now, onRun, busy, fullAccess, onEdit, onDiscuss, onDiscussRun, focus }: RunCardProps) {
+export function RunCard({ run, botAvatar, now, onRun, busy, fullAccess, onEdit, onDiscuss, onDiscussRun, focus }: RunCardProps) {
   const tr = useTr();
   const card = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
@@ -84,7 +86,11 @@ export function RunCard({ run, now, onRun, busy, fullAccess, onEdit, onDiscuss, 
   return (
     <article ref={card} tabIndex={focus ? -1 : undefined} className="br" data-run={run.id} data-state={state} aria-label={`${tr("Uruchomienie bota")}: ${title}`}>
       <header className="br-head">
-        <span className="br-sign" data-state={state}><StateIcon state={state} size={20} /></span>
+        {state === "failed" ? (
+          <AgentAvatar id={botAvatar || "bot-blob-yellow"} size={52} state="error" />
+        ) : (
+          <span className="br-sign" data-state={state}><StateIcon state={state} size={20} /></span>
+        )}
         <div className="br-heading">
           <h3>{title}</h3>
           <p className="br-meta">

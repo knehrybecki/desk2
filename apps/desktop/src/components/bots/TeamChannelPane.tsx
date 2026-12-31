@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactN
 import { ArrowRight, ArrowUp, Loader2, Sparkles, Trash2, Users } from "lucide-react";
 import { AgentAvatar } from "@/components/AgentAvatar";
 import { RichMarkdown } from "@/components/chat/RichMarkdown";
+import { UserMessageText } from "@/components/chat/UserMessageText";
 import { useChatsCore } from "@/state/chats";
 import { useTr } from "@/dc/useTr";
 import type { BotWorld } from "@/lib/botThread";
@@ -163,16 +164,16 @@ export function TeamChannelPane({
           ) : (
             messages.map((m) =>
               m.role === "user" ? (
-                <div key={m.id} className="turn user" data-row={m.id}>
+                <div key={m.id} className="turn user user-turn" data-row={m.id}>
                   <div className="bubble say">
-                    <div className="say-text">{m.text}</div>
+                    <div className="say-text"><UserMessageText text={m.text} /></div>
                   </div>
                   <div className="turn-meta row" style={{ justifyContent: "flex-end", gap: 6 }}>
                     <span className="muted mono" style={{ fontSize: 11}}>{fmtClock(m.createdAt)}</span>
                   </div>
                 </div>
               ) : (
-                <div key={m.id} className="turn agent bots-team-msg" data-row={m.id}>
+                <div key={m.id} className="turn agent agent-turn bots-team-msg" data-row={m.id}>
                   <div className="bots-team-msg-head between">
                     <button
                       type="button"
@@ -212,7 +213,7 @@ export function TeamChannelPane({
                         <span>{tr("{name} przygotowuje odpowiedź…").replace("{name}", m.botName || "Bot")}</span>
                       </div>
                     ) : (
-                      <RichMarkdown text={m.text} />
+                      <RichMarkdown text={m.text} streaming={m.status === "running"} />
                     )}
                   </div>
                 </div>

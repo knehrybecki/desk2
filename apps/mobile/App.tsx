@@ -1,4 +1,4 @@
-import type { ChangeApplies, FlowRun, FlowView, FrontStoreState, Notice as InboxNotice, NoticeAct, PhoneAccount, PhoneBot, PhoneBotChoices, PhoneBotForm, PhoneBotRun, PhoneBotRunAnswer, PhoneBots, PhoneChat, PhoneChoices, PhoneComputer, PhoneEvening, PhoneEveningAct, PhoneInbox, PhoneMockup, PhoneModels, PhoneOutput, PhoneOverview, PhonePermission, PhoneQueued, PhoneQueueMode, PhoneRights, PhoneSession, PhoneSwarm, PhoneSwarmPlan, PhoneSwarms, PhoneTalk, PhoneTurn, PhoneUsage, RemotePermissionRequest, SwarmAct, SwarmReady } from '@desk2/protocol';
+import type { ChangeApplies, FlowRun, FlowView, FrontStoreState, Notice as InboxNotice, NoticeAct, PhoneAccount, PhoneBot, PhoneBotChoices, PhoneBotForm, PhoneBotRun, PhoneBotRunAnswer, PhoneBots, PhoneChat, PhoneChoices, PhoneComputer, PhoneEvening, PhoneEveningAct, PhoneInbox, PhoneMockup, PhoneModels, PhoneOutput, PhoneOverview, PhonePermission, PhoneQueued, PhoneQueueMode, PhoneRights, PhoneSession, PhoneSwarm, PhoneSwarmPlan, PhoneSwarms, PhoneTalk, PhoneTurn, PhoneUsage, PhoneVoiceTalk, RemotePermissionRequest, SwarmAct, SwarmReady } from '@desk2/protocol';
 import { setProblemKept } from '@desk2/protocol';
 import * as Clipboard from 'expo-clipboard';
 import { StatusBar } from 'expo-status-bar';
@@ -25,7 +25,7 @@ import { Bell, InboxScreen, NoticeSwitches, type Say } from './src/desk/Inbox';
 import { afterAct, bellOf, muteActs, newsIn, newsOf, noConversation, partsOf } from './src/desk/inboxLogic';
 import { inboxWords } from './src/desk/inboxWords';
 import { BotsScreen, Tabs, UsageScreen, type Tab } from './src/desk/ListScreens';
-import { ALL_RIGHTS, NEW_TALK, agentName, ago, allFiles, finished, folderName, greeting, inSession, isShell, kindOf, modelName, places, sessionRows, sessionTitle, talkRows, terminalModels, type Place, type Wait } from './src/desk/logic';
+import { ALL_RIGHTS, NEW_TALK, agentName, ago, allFiles, finished, folderName, greeting, inSession, isShell, kindOf, modelName, places, sessionRows, sessionTitle, talkRows, terminalModels, voiceDays, voiceTitle, type Place, type Wait } from './src/desk/logic';
 import { AskStrip, ComputersSheet, NoneOn, OtherAskSheet, seenAt, Switcher, type PcView } from './src/desk/Computers';
 import { forgetKept, useKept } from './src/desk/kept';
 import { useOthers, waitingOf } from './src/desk/useOthers';
@@ -50,7 +50,7 @@ import { SwarmsScreen } from './src/desk/SwarmList';
 import { besideSwarms, swarmTr, withSwarms } from './src/desk/swarmLogic';
 import { SwarmPlanScreen } from './src/desk/SwarmPlanScreen';
 import { SwarmMissing, SwarmScreen } from './src/desk/SwarmScreen';
-import { TalksScreen } from './src/desk/Talks';
+import { OnlyRead, TalksScreen, type TalkView } from './src/desk/Talks';
 import { C, ICON, Segment, type Tone } from './src/desk/ui';
 import { MAX_UPLOAD, upload } from './src/desk/upload';
 import { useApprovals } from './src/desk/useApprovals';
@@ -172,6 +172,9 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   const [wakeFailed, setWakeFailed] = useState(false);
   const [talks, setTalks] = useState<PhoneTalk[] | null>(null);
   const [talkError, setTalkError] = useState<string | null>(null);
+  const [talkView, setTalkView] = useState<TalkView>('talks');
+  /** The conversations held by voice; "old": the computer has a Desk from before their list. */
+  const [voice, setVoice] = useState<PhoneVoiceTalk[] | 'old' | null>(null);
   /** Who a new conversation starts with; null: the computer decides. */
   const [talkWith, setTalkWith] = useState<{ agent: string; model: string; effort: string; name: string } | null>(null);
   const [talkPermission, setTalkPermission] = useState<PhonePermission | null>(null);
@@ -367,6 +370,13 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   const kind = slug === null ? null : kindOf(slug);
   const bot = kind === 'bot' ? bots?.bots.find((b) => `bot:${b.id}` === slug) ?? null : null;
   const talk = kind === 'talk' ? talks?.find((x) => x.id === slug) ?? null : null;
+  const spoken: PhoneVoiceTalk[] = Array.isArray(voice) ? voice : NONE;
+  /** A conversation held by voice; "screen" can only be read. Once it is open the computer says it, also when it is not on the list here. */
+  const voiceOf = (id: string): 'talk' | 'screen' | undefined => {
+    const row = spoken.find((x) => x.id === id);
+    return chats[id]?.voice ?? (row && (row.screen ? 'screen' : 'talk'));
+  };
+  const held = slug ? voiceOf(slug) : undefined;
   // A chat of the window asks in the chat itself; a terminal through the hooks.
   const pending = chat?.window ? chat.pending ?? null : null;
   const request = slug && !pending ? approvals.requests.find((r) => r.slug === slug) ?? null : null;
@@ -535,14 +545,18 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   // What went wrong with one screen says nothing about the next one.
   useEffect(() => setSwarmError(null), [openRun, wantedPlan]);
 
+  /** Read only while it is seen: it can be long, and the first screen has no use for it. */
+  const seesVoice = at === 'talks' && talkView === 'voice';
   const askTalks = usePoll(async () => {
     try {
-      setTalks((await act<{ talks: PhoneTalk[] }>({ kind: 'talks' })).talks);
+      const got = await act<{ talks: PhoneTalk[]; voice?: PhoneVoiceTalk[] }>({ kind: 'talks', ...(seesVoice && { voice: true as const }) });
+      setTalks(got.talks);
+      if (seesVoice) setVoice(got.voice ?? 'old');
       setTalkError(null);
     } catch (e) {
       setTalkError(explain(e));
     }
-  }, 6000, active && (at === 'start' || at === 'talks' || at === 'search' || (kind === 'talk' && slug !== NEW_TALK)));
+  }, 6000, active && (at === 'start' || at === 'talks' || at === 'search' || (kind === 'talk' && slug !== NEW_TALK && !held)), String(seesVoice));
 
   const askMockups = usePoll(async () => {
     try {
@@ -918,7 +932,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     if (!overview?.accounts) return false;
     const what = kindOf(id);
     const of = what === 'bot' ? bots?.bots.find((b) => `bot:${b.id}` === id)?.agent
-      : what === 'talk' ? chats[id]?.agent ?? talks?.find((x) => x.id === id)?.agent
+      : what === 'talk' ? chats[id]?.agent ?? [...(talks ?? NONE), ...spoken].find((x) => x.id === id)?.agent
         : what === 'session' ? sessions?.find((s) => s.slug === id)?.agent ?? chats[id]?.agent : undefined;
     if (of === 'claude') return true;
     if (of === 'codex' || of === 'gemini') return (usage ?? []).filter((a) => a.agent === of).length > 1;
@@ -1323,8 +1337,9 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   const sessionView = (at1: Extract<Screen, { k: 'session' }>) => {
     const first = slug === NEW_TALK;
     const botCount = bots?.bots.length ?? 0;
+    const onlyRead = held === 'screen';
     const title = kind === 'team' ? w.team : kind === 'dot' ? bots?.dot?.name ?? 'Dot' : bot?.name ?? talk?.title
-      ?? (first ? w.newTalk : current ? sessionTitle(current, w) : chat?.title || (plain ? slug ?? '' : w.newTalk));
+      ?? (held ? menuTitle(at1.slug) : first ? w.newTalk : current ? sessionTitle(current, w) : chat?.title || (plain ? slug ?? '' : w.newTalk));
     const project = kind === 'talk' ? talk?.project ?? '' : current ? current.project?.name ?? folderName(current.path) : '';
     const where = [project, current?.branch].filter(Boolean).join(' · ');
     const note = kind === 'team' ? w.teamNote(botCount) : kind === 'dot' ? w.dotNote : bot ? (bot.paused ? w.paused : bot.schedule ?? '') : where || (kind === 'talk' ? w.noProjectSmall : name);
@@ -1346,7 +1361,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     }
     const known = agent === 'claude' || agent === 'codex';
     const wrong = chatErrors[at1.slug];
-    const message = wrong || (!chat ? silent ?? w.loading : kind === 'team' ? w.teamEmpty : chat.found || known ? w.chatEmpty : w.chatNone);
+    const message = wrong || (!chat ? silent ?? w.loading : held ? w.voice.empty : kind === 'team' ? w.teamEmpty : chat.found || known ? w.chatEmpty : w.chatNone);
     const hello = !wrong && (first || (chat && (kind === 'bot' || kind === 'dot'))) ? { title: w.startWith(overview?.owner ?? ''), text: kind === 'bot' ? w.botEmpty : kind === 'dot' ? w.dotEmpty : [name, w.noProjectSmall].join(', ') } : undefined;
     const hint = pending?.questions.length === 1 ? w.conv.ownAnswer : kind === 'bot' ? w.botHint : kind === 'dot' ? w.dotHint : kind === 'team' ? w.teamHint(bots?.bots[0]?.name ?? w.tabBots)
       : answers && !isShell(answers) ? w.conv.writeTo(agentName(answers, w)) : w.writeMessage;
@@ -1365,21 +1380,21 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
         // Answers are remembered with their colours: another look draws them anew.
         {...both} computer={many ? name : undefined} strip={strip} key={`${at1.slug}:${look}`} locale={locale} now={now} terminalHint={on && state === 'waiting' && !card && plain && !chat?.window} onTerminal={() => setStack((s) => [...s.slice(0, -1), { ...at1, terminal: true }])}
         load={loads(at1.slug, !!chat?.can?.includes('picture') && myRights?.files !== false, plain)}
-        onAnother={(name) => setDraft(at1.slug, (old) => [old.trimEnd(), w.conv.askAnother(name)].filter(Boolean).join('\n'))}
-        onStarter={(text) => setDraft(at1.slug, () => text)} onCopy={copy} onQuote={(text) => setQuote(at1.slug, quoteOf(text))}
-        // The computer cannot stop Dot.
-        onStop={kind === 'dot' ? undefined : () => { void attempt(() => act({ kind: 'interrupt', slug: at1.slug }), w.stopped).then(askChat); }}
-        onRetry={() => goOn(at1.slug)} onModel={group ? undefined : () => setSheet({ k: 'model' })}
+        onAnother={onlyRead ? undefined : (name) => setDraft(at1.slug, (old) => [old.trimEnd(), w.conv.askAnother(name)].filter(Boolean).join('\n'))}
+        onStarter={(text) => setDraft(at1.slug, () => text)} onCopy={copy} onQuote={onlyRead ? undefined : (text) => setQuote(at1.slug, quoteOf(text))}
+        // The computer cannot stop Dot, and a live session is led on its own screen.
+        onStop={kind === 'dot' || onlyRead ? undefined : () => { void attempt(() => act({ kind: 'interrupt', slug: at1.slug }), w.stopped).then(askChat); }}
+        onRetry={() => goOn(at1.slug)} onModel={group || onlyRead ? undefined : () => setSheet({ k: 'model' })}
         made={made.length ? <View style={{ gap: 8 }}>{made.map((m) => <MockupRow key={m.id} w={w} mockup={m} read={readMockup} onOpen={() => open({ k: 'mockup', id: m.id })} />)}</View> : undefined}
         reported={(started) => reported.has(`${at1.slug}:${started}`)} onReport={(turn, model) => report(`${at1.slug}:${turn.started}`, answerOf(turn), model)}
         chat={{
           agent: kind === 'bot' ? '' : kind === 'dot' ? 'dot' : kind === 'team' ? '' : answers, bot: bot ?? undefined,
           title, turns: chat?.turns ?? NONE, busy: on && state === 'working', cut: chat?.cut ?? false, from: where || undefined, model: modelName(setting('model')), effort, message, hello, error: chat?.error,
-          limit: on ? limitOf(chat, answers, usage, now) : null, traces: traces[at1.slug] ?? NONE,
+          limit: on && !onlyRead ? limitOf(chat, answers, usage, now) : null, traces: traces[at1.slug] ?? NONE,
           // An older Desk only tells what waits, not when each of it is sent.
           waiting: [...(chat?.queue ? NONE : chat?.queued ?? NONE), ...mine],
         }}
-        composer={flat ?? (
+        composer={flat ?? (onlyRead ? <OnlyRead text={w.voice.onlyRead} /> :
           <Composer
             w={w} hint={hint} draft={draft} onDraft={(text) => setDraft(at1.slug, () => text)} files={files.map((f) => ({ name: f.name, busy: !f.path, image: f.image }))}
             onRemoveFile={(i) => setFiles(at1.slug, (old) => old.filter((_, j) => j !== i))} quote={quote || undefined} onDropQuote={() => setQuote(at1.slug, '')} onAdd={() => setSheet({ k: 'options' })}
@@ -1589,7 +1604,9 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
       case 'sessions': return <SessionsScreen {...shared} banner={banner} onSearch={() => go('search')} />;
       case 'talks': return (
         <TalksScreen
-          w={w} locale={locale} now={now} banner={banner} talks={talkQuery.trim() ? talkRows(talks ?? NONE, w, talkQuery) : talked} count={talked.length} query={talkQuery} onQuery={setTalkQuery} message={talks === null ? talkError ?? silent ?? w.loading : talkError} online={on}
+          w={w} locale={locale} now={now} banner={banner} view={talkView} onView={setTalkView} days={seesVoice ? voiceDays(spoken, now, w, talkQuery) : NONE}
+          talks={talkQuery.trim() ? talkRows(talks ?? NONE, w, talkQuery) : talked} count={(seesVoice ? spoken : talked).length} query={talkQuery} onQuery={setTalkQuery} online={on}
+          message={seesVoice && voice === 'old' ? w.oldDesk : (seesVoice ? voice : talks) === null ? talkError ?? silent ?? w.loading : talkError}
           onOpen={(id) => openSession(id)} onMore={(id) => setSheet({ k: 'menu', slug: id })} onNew={newTalk}
         />
       );
@@ -1675,6 +1692,19 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
         }),
       ];
     }
+    const byVoice = voiceOf(id);
+    if (byVoice) {
+      // Its name is what was said first, and it belongs to its own list, so there is nothing to rename or to move.
+      return [
+        ...(byVoice === 'talk' ? account : []),
+        ...(turns.some((x) => x.files.length) ? [changed] : []),
+        ...hush,
+        gone(w.deleteTalkAsk, w.voice.deleteText, w.deleteTalk, () => act({ kind: 'deleteTalk', id }), () => {
+          setVoice((all) => (Array.isArray(all) ? all.filter((x) => x.id !== id) : all));
+          askTalks();
+        }),
+      ];
+    }
     if (what === 'talk') {
       return [
         { d: ICON.pencil, name: w.rename, run: () => setSheet({ k: 'rename', slug: id }) },
@@ -1708,6 +1738,10 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     const what = kindOf(id);
     if (what === 'dot') return bots?.dot?.name ?? 'Dot';
     if (what === 'bot') return bots?.bots.find((b) => `bot:${b.id}` === id)?.name ?? w.more;
+    if (voiceOf(id)) {
+      const row = spoken.find((x) => x.id === id);
+      return row ? voiceTitle(row, w) : chats[id]?.title || w.voice.untitled;
+    }
     if (what === 'talk') return talks?.find((x) => x.id === id)?.title || chats[id]?.title || w.newTalk;
     const session = sessions?.find((s) => s.slug === id);
     return session ? sessionTitle(session, w) : w.more;

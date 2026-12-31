@@ -62,6 +62,8 @@ function overrideFromMeta(
   const baseModelLabel = meta.autoModel
     ? (meta.autoDecision ? `Auto · ${activeName || m.name}` : "Auto")
     : (selectedName ?? activeName ?? m.name);
+  const lastAgent = live ? live.chat.turns.findLast((t) => t.role === "agent") : undefined;
+  const lastBlock = lastAgent?.role === "agent" ? lastAgent.blocks.at(-1) : undefined;
   return {
     brandAvatar: resolvedBrand,
     modelLabel: meta.managerMode ? `${baseModelLabel} · Kierownik` : baseModelLabel,
@@ -72,7 +74,8 @@ function overrideFromMeta(
     accountId: meta.account,
     ...(live ? {
       busy: live.chat.busy,
-      busySince: live.chat.busy ? live.chat.turns.findLast((t) => t.role === "agent")?.at : undefined,
+      thinking: live.chat.busy && (!lastBlock || lastBlock.kind === "thinking"),
+      busySince: live.chat.busy ? lastAgent?.at : undefined,
       waiting: !!live.chat.pending,
       failed: !live.chat.busy && !!live.chat.error,
       helpers: helpersOf(live),

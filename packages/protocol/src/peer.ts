@@ -7,7 +7,7 @@ import type { AgentInfo, Layout, Notice, NoticeView, Project, SessionInfo, Sessi
 export const PEER_PROTOCOL = 1;
 
 /** What a Desk can do for another computer. A screen shows only what is on the list of both. */
-export const PEER_SKILLS = ["board", "chat", "wait", "keys", "consents", "files", "notices"] as const;
+export const PEER_SKILLS = ["board", "chat", "wait", "keys", "consents", "files", "notices", "talks"] as const;
 export type PeerSkill = (typeof PEER_SKILLS)[number];
 
 /** Beside `version` in what `computer` answers. Without them it is a Desk from before this agreement. */
@@ -32,7 +32,7 @@ export type PeerAsk =
   /** Answers `PeerBoard`, or `{ rev, same: true }`. `wait`: how many seconds it may hold the answer until something changes. */
   | { kind: "board"; after?: string | null; wait?: number }
   /** Answers `PeerNotices`, or `{ rev, same: true }`. */
-  | { kind: "notices"; after?: string | null; wait?: number }
+  | { kind: "notices"; after?: string | null; wait?: number; /** Also those of Rozmowy. An older Desk does not know the word and tells only of sessions. */ talks?: true }
   | { kind: "noticeAnswer"; id: string; allow?: boolean; text?: string }
   | { kind: "noticeSeen"; chat: string }
   /**
@@ -54,9 +54,43 @@ export type PeerAsk =
   /** Answers `{ slug }`: a new chat. The same key opens nothing twice. Its first task goes as a `say`. */
   | { kind: "open"; key: string; project: string; agent: string; branch?: string; account?: string }
   | { kind: "close"; slug: string }
+  /**
+   * The list of Rozmowy, only from a Desk with the skill "talks". Answers `PeerTalks`, or `{ rev, same: true }`. The
+   * `slug` of a row takes the place of the one of a session in `chats`, `older`, `say`, `interrupt`, `answer`,
+   * `configure`, `queue` and `picture`.
+   */
+  | { kind: "talks"; after?: string | null; wait?: number }
+  /** Answers `{ slug }`: an empty conversation without a project. The same key makes nothing twice. */
+  | { kind: "newTalk"; key: string }
+  | PeerTalkAsk
   /** As the phone: pieces of a file and of a picture. */
   | { kind: "upload"; id: string; name: string; offset: number; data: string }
   | { kind: "picture"; slug: string; path: string; width: number; offset: number };
+
+/**
+ * `open` answers `{ slug }`: one known only from its transcript goes on in a chat, with a slug of its own. `remove` can be
+ * taken back with `restore`. `discard` ends one only when nothing was ever said in it. `move`: to a project of that Desk;
+ * null: to the clean folder.
+ */
+export type PeerTalkAsk = { kind: "talk"; slug: string } & ({ act: "open" | "remove" | "restore" | "discard" } | { act: "move"; project: string | null });
+
+/** A conversation of Rozmowy in the list, newest first. Temporary ones and those of bots are not in it. */
+export interface PeerTalk {
+  slug: string; title: string; projectName: string;
+  /** Last message, Unix ms. */
+  at: number;
+  /** Whose face it has. */
+  agent?: string;
+  preview?: string; byMe?: boolean;
+  /** As `ConversationState` of the window. */
+  status: "waiting" | "working" | "background" | "wakes" | "error" | ""; unread: boolean; now?: string; wakesAt?: number;
+  screenLive?: boolean; liveCommand?: string; liveDurationMs?: number; liveActions?: number;
+}
+/**
+ * `rows`: all of them, or with `part` only those that changed since `after`. `order` is left out while it is the same.
+ * `cut`: so many older ones did not fit.
+ */
+export type PeerTalks = { rev: string; same: true } | { rev: string; same?: undefined; rows: PeerTalk[]; part?: true; order?: string[]; cut: number };
 
 /** What the list of Sesje is drawn from, by the computer that has it. No accounts of others, no commands, no keys. */
 export interface PeerBoard {

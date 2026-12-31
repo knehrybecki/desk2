@@ -10,11 +10,13 @@ import { setLiveModel, setLiveScreen } from "./voiceDefaults";
 beforeEach(() => { localStorage.clear(); invoke.mockClear(); });
 
 it("every live conversation with Claude starts on the chosen model", async () => {
-  await api.voiceLiveStart("claude", "/rozmowy");
-  expect(invoke).toHaveBeenLastCalledWith("voice_live_start", { provider: "claude", cwd: "/rozmowy", model: "sonnet", screen: true });
-  setLiveModel("opus");
+  await api.voiceLiveStart("claude", undefined, "seschat:a");
+  expect(invoke).toHaveBeenLastCalledWith("voice_live_start", { provider: "claude", chat: "seschat:a", model: "opus", screen: true });
+  expect(api.voiceLiveChat()).toBe("seschat:a");
+  setLiveModel("sonnet");
   await api.voiceLiveStart("claude");
-  expect(invoke).toHaveBeenLastCalledWith("voice_live_start", { provider: "claude", model: "opus", screen: true });
+  expect(api.voiceLiveChat()).toBeNull();
+  expect(invoke).toHaveBeenLastCalledWith("voice_live_start", { provider: "claude", model: "sonnet", screen: true });
 });
 
 it("other assistants do not get a Claude model", async () => {

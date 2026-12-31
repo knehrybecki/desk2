@@ -1,0 +1,5 @@
+/* The text over one row of tools; its light, edge and states are in composer.css. */
+.dc-talk .composer { display:flex; flex-direction:column; align-items:stretch; padding:var(--space-3) var(--space-3) var(--space-2); gap:var(--space-2); border-radius:var(--radius-2xl); border:1px solid var(--hairline-strong); position:relative }
+.dc-talk .composer textarea { width:100%; background:transparent; color:var(--fg); border:none; font:inherit; font-size:var(--text-section); padding:0; line-height:20px; min-height:36px; resize:none; outline:none; field-sizing:content; height:auto; max-height:min(40vh,320px); overflow-y:auto }
+.dc-talk .composer textarea.is-shrinking { transition:height var(--m-enter, 240ms) var(--m-ease-out, cubic-bezier(0.22, 1, 0.36, 1)), opacity var(--m-enter, 240ms) ease }
+.dc-talk .composer textarea[data-streaming="true"] { font-style:italic; color:color-mix(in oklab, var(--fg) 84%, var(--fg-muted)) }

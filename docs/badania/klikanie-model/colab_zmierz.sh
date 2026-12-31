@@ -67,6 +67,15 @@ for m in $MODELS; do
       [ -s "$WORK/models/Qwen3.5-2B-Q4_K_M.gguf" ] || dl "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q4_K_M.gguf" "$WORK/models/Qwen3.5-2B-Q4_K_M.gguf"
       python3 -I -c "import sys, runpy; sys.path.insert(0, 'docs/badania/klikanie-model'); sys.argv=['$SCRIPT2','--stage2','qwen35_2b','--device','cpu4','--bin-dir','$WORK/bin','--models-dir','$WORK/models','--out','$WORK/results/linux_2etap_qwen35_cpu4.json']; runpy.run_path('$SCRIPT2', run_name='__main__')"
       ;;
+    qwen3vl_2b)
+      [ -s "$WORK/models/Qwen3VL-2B-Instruct-Q4_K_M.gguf" ] || dl "https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct-GGUF/resolve/52d6c8ffea26cc873ac5ad116f8631268d7eb503/Qwen3VL-2B-Instruct-Q4_K_M.gguf" "$WORK/models/Qwen3VL-2B-Instruct-Q4_K_M.gguf"
+      python3 -I "$SCRIPT" --model qwen3vl_2b --device cpu4 --bin-dir "$WORK/bin" --models-dir "$WORK/models" --out "$WORK/results/linux_qwen3vl_2b_cpu4.json"
+      ;;
+    2etap_qwen3vl)
+      ensure_e5
+      [ -s "$WORK/models/Qwen3VL-2B-Instruct-Q4_K_M.gguf" ] || dl "https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct-GGUF/resolve/52d6c8ffea26cc873ac5ad116f8631268d7eb503/Qwen3VL-2B-Instruct-Q4_K_M.gguf" "$WORK/models/Qwen3VL-2B-Instruct-Q4_K_M.gguf"
+      python3 -I -c "import sys, runpy; sys.path.insert(0, 'docs/badania/klikanie-model'); sys.argv=['$SCRIPT2','--stage2','qwen3vl_2b','--device','cpu4','--bin-dir','$WORK/bin','--models-dir','$WORK/models','--out','$WORK/results/linux_2etap_qwen3vl_cpu4.json']; runpy.run_path('$SCRIPT2', run_name='__main__')"
+      ;;
     bielik_15b)
       [ -s "$WORK/models/Bielik-1.5B-v3.0-Instruct.Q8_0.gguf" ] || dl "https://huggingface.co/speakleash/Bielik-1.5B-v3.0-Instruct-GGUF/resolve/main/Bielik-1.5B-v3.0-Instruct.Q8_0.gguf" "$WORK/models/Bielik-1.5B-v3.0-Instruct.Q8_0.gguf"
       python3 -I "$SCRIPT" --model bielik_15b --device cpu4 --bin-dir "$WORK/bin" --models-dir "$WORK/models" --out "$WORK/results/linux_bielik_15b_cpu4.json"

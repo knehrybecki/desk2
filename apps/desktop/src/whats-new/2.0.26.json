@@ -1,0 +1,32 @@
+{
+  "top": [
+    {
+      "show": "opcje/general",
+      "pl": {
+        "title": "Wyraźna informacja o nowej wersji i „Pomiń tę wersję”",
+        "text": "Desk sprawdza aktualizacje co pół godziny i po powrocie do okna, a po kliknięciu „Później” zostawia wyraźny przycisk „Aktualizuj” nad Ustawieniami zamiast małej kropki. W oknie nowej wersji możesz też wybrać „Pomiń tę wersję”, żeby nie przypominała się aż do kolejnego wydania — nadal nic nie instaluje się samo."
+      },
+      "en": {
+        "title": "Clear update notice and “Skip this version”",
+        "text": "Desk now checks for updates every half hour and when you return to the window, and keeps an “Update” button above Settings after “Later” instead of a tiny dot. You can also choose “Skip this version” to stay quiet until the next release — nothing ever installs on its own."
+      }
+    },
+    {
+      "show": "boty",
+      "pl": {
+        "title": "Spójny wygląd pozostałych ekranów Deska",
+        "text": "Boty, Automatyzacje, Konta i Limity, Skille, Pliki, Przegląd, Serwery, Zdalnie, Co nowego oraz Pierwsze kroki korzystają już z jednego stylu przycisków, kart, okien i odstępów — bez wywracania układu, z wyraźniejszym wykresem limitów w jasnych motywach i czytelniejszymi etykietami."
+      },
+      "en": {
+        "title": "Consistent look across all remaining Desk screens",
+        "text": "Bots, Automations, Accounts and Limits, Skills, Files, Review, Servers, Remote, What's New, and Onboarding now share the same buttons, cards, dialogs, and spacing without changing their layouts, with clearer limit chart lines in light themes and cleaner labels."
+      }
+    }
+  ],
+  "fixes": [
+    {
+      "pl": "Przycisk „Aktualizuj” w lewym pasku otwiera od razu okno nowej wersji zamiast kierować do dawnego menu, a na Linuksie z paczką .deb jasno proponuje pobranie pliku.",
+      "en": "The “Update” button on the left bar opens the update window directly instead of pointing to a removed menu, and Linux .deb installs clearly offer to download the package."
+    }
+  ]
+}

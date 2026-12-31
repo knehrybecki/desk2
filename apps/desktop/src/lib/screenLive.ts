@@ -1,7 +1,7 @@
 // Pure rules of the Ekran na żywo session: the JSON protocol between the agent and Desk, validation of what
 // the agent asks for, consent texts, takeover detection and the session history. No DOM, no Tauri.
 import type { ScreenActivity, ScreenCapture } from "@desk2/protocol";
-import type { CreateOptions } from "./chatStore";
+import type { CreateOptions, ThreadMeta } from "./chatStore";
 import type { AgentTurn, Turn } from "./chatModel";
 import { ReplyReader } from "./replyReader";
 
@@ -584,10 +584,139 @@ export const SCREEN_MODEL = 1;
 
 /** The thread of a held-Fn question. */
 export const fnThreadOptions = (cwd: string, text: string): CreateOptions => ({
-  cwd, projectPath: null, projectName: "", modelIdx: CLAUDE, perm: LIVE_PERMISSION, title: text.slice(0, 52),
+  cwd, projectPath: null, projectName: "", modelIdx: CLAUDE, perm: LIVE_PERMISSION, title: text.slice(0, 52), voice: true,
 });
 
 /** The chat of a live session: lowest effort, no thinking and the screen's own instructions (chat.rs). */
+export const LIVE_DEFAULT_TITLE = "Ekran na żywo";
+
 export const liveThreadOptions = (cwd: string): CreateOptions => ({
-  cwd, projectPath: null, projectName: "", modelIdx: SCREEN_MODEL, effort: 0, perm: LIVE_PERMISSION, title: "Ekran na żywo", screen: true,
+  cwd, projectPath: null, projectName: "", modelIdx: SCREEN_MODEL, effort: 0, perm: LIVE_PERMISSION, title: LIVE_DEFAULT_TITLE, screen: true,
 });
+
+export const isLiveConversation = (title: string | undefined, screen?: boolean): boolean =>
+  !!screen || (title ?? "").trim() === LIVE_DEFAULT_TITLE;
+
+/** What Desk itself writes first: into a call with Claude (`IN_POLISH` in claude_call.rs) and into a live session. */
+const CALL_BEGINS = "Rozmawiamy wyłącznie po polsku, od pierwszego słowa";
+const LIVE_BEGINS = LIVE_PROTOCOL.slice(0, 50);
+
+/** The key that mutes a call may have left its letter before the words. */
+const begins = (text: string | undefined, words: string): boolean => { const at = (text ?? "").indexOf(words); return at >= 0 && at <= 2; };
+
+/** The words of Desk, not of the person. */
+export const isDeskOpening = (text: string | undefined): boolean => begins(text, CALL_BEGINS) || begins(text, LIVE_BEGINS);
+
+/** The opening of a live session: a transcript of one is named after it. */
+export const isLiveOpening = (text: string | undefined): boolean => begins(text, LIVE_BEGINS);
+
+/**
+ * A conversation held by voice: Ekran na żywo, a held-Fn question, a call. It has its own list in Głos and never stands in
+ * Rozmowy.
+ */
+export const isVoiceConversation = (meta: Partial<Pick<ThreadMeta, "title" | "screen" | "voice" | "tile">>): boolean =>
+  !meta.tile && (!!meta.voice || isLiveConversation(meta.title, meta.screen) || isDeskOpening(meta.title));
+
+/** Desk's own picture of the screen, as it goes with a held-Fn question. */
+export const isLiveShot = (path: unknown): boolean => typeof path === "string" && /[\\/]live[\\/]live-\d+\.png$/.test(path);
+
+/** Held-Fn questions once had no mark `voice`: what tells them is the picture of the screen with the first message. */
+export const beganWithScreen = (turns: readonly Turn[]): boolean => {
+  const first = turns.find((t) => t.role === "user");
+  return first?.role === "user" && first.attachments.some(isLiveShot);
+};
+
+const LIVE_USER_CMD = /^Użytkownik:\s*(.+)$/m;
+const LIVE_NO_ADD = /^Użytkownik nic nie dodał\b/;
+
+/** Extracts the first spoken/typed command from a live screen conversation's turns. */
+export function extractLiveCommand(turns: readonly Turn[]): string {
+  for (const turn of turns) {
+    if (turn.role !== "user") continue;
+    const match = LIVE_USER_CMD.exec(turn.text);
+    if (match?.[1]) {
+      const cmd = oneLine(match[1], MAX_LABEL_CHARS);
+      if (cmd) return cmd;
+    }
+  }
+  // Fallback for older live threads whose first user message was stored without the "Użytkownik:" prefix.
+  for (const turn of turns) {
+    if (turn.role !== "user") continue;
+    const text = turn.text.trim();
+    if (!text || text.startsWith("[Desk:") || text.startsWith("Jesteś agentem sterującym") || LIVE_NO_ADD.test(text)) continue;
+    const first = text.split("\n").find((l) => l.trim()) ?? "";
+    const cmd = oneLine(first, MAX_LABEL_CHARS);
+    if (cmd) return cmd;
+  }
+  return "";
+}
+
+/** Extracts the agent's spoken "say" text from a completed live agent turn, if any. */
+export function extractLiveSay(turn: AgentTurn, max = 120): string {
+  const text = turn.blocks.map((b) => (b.kind === "text" ? b.text : "")).join("");
+  if (!text.trim()) return "";
+  const reader = new ReplyReader("actions");
+  reader.end(text);
+  if (reader.broken || typeof reader.fields.say !== "string") return "";
+  return oneLine(reader.fields.say, max);
+}
+
+/** What the person said in one message of a live session, without what Desk added to it; "" when Desk wrote all of it. */
+export function liveUserWords(text: string): string {
+  const said = LIVE_USER_CMD.exec(text)?.[1];
+  if (said) return said.trim();
+  // Older live threads kept the bare words.
+  const bare = text.trim();
+  return isDeskOpening(bare) || bare.startsWith("[Desk:") || bare.startsWith("Zegar komputera:") || LIVE_NO_ADD.test(bare) ? "" : bare;
+}
+
+export interface LiveStep {
+  type: string;
+  /** The button, the text or the application. */
+  what: string;
+}
+
+/** The screen actions of one live answer, for the person to read. */
+export function liveSteps(turn: AgentTurn): LiveStep[] {
+  const text = turn.blocks.map((b) => (b.kind === "text" ? b.text : "")).join("");
+  if (!text.trim()) return [];
+  const reader = new ReplyReader("actions");
+  reader.end(text);
+  if (reader.broken) return [];
+  return reader.items.flatMap((raw) => {
+    const r = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+    if (typeof r.type !== "string") return [];
+    return [{ type: r.type, what: clean([r.text, r.app, r.on, r.why, r.key].find((v) => typeof v === "string" && v.trim()), MAX_LABEL_CHARS) }];
+  });
+}
+
+/** Counts how many screen actions the agent emitted across a live conversation. */
+export function countLiveActions(turns: readonly Turn[]): number {
+  let count = 0;
+  for (const turn of turns) {
+    if (turn.role !== "agent") continue;
+    const text = turn.blocks.map((b) => (b.kind === "text" ? b.text : "")).join("");
+    if (!text.trim()) continue;
+    const reader = new ReplyReader("actions");
+    reader.end(text);
+    if (!reader.broken && reader.items.length) count += reader.items.length;
+  }
+  return count;
+}
+
+export interface LiveSummary {
+  command: string;
+  durationMs: number;
+  actions: number;
+}
+
+/** Computes command name, duration and action count for an "Ekran na żywo" conversation. */
+export function liveSummaryFromTurns(turns: readonly Turn[], createdAt: number): LiveSummary {
+  const command = extractLiveCommand(turns);
+  const firstAt = turns[0]?.at ?? createdAt;
+  const last = turns.at(-1);
+  const endAt = last?.role === "agent" && last.endedAt ? last.endedAt : (last?.at ?? firstAt);
+  const durationMs = Math.max(0, endAt - firstAt);
+  const actions = countLiveActions(turns);
+  return { command, durationMs, actions };
+}

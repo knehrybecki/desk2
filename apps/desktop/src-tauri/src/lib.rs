@@ -7,6 +7,7 @@ pub mod artifacts;
 pub mod agent_browser;
 pub mod agent_catalog;
 pub mod docker;
+pub mod docker_hosts;
 pub mod review;
 mod after_update;
 mod spoken_now;
@@ -61,6 +62,7 @@ pub mod front;
 pub mod git;
 mod gesture_environment;
 pub mod github;
+mod gpu;
 pub mod guardian;
 pub mod heavy;
 mod shells;
@@ -234,7 +236,7 @@ fn bootstrap(app: State<App>, chats: State<chat::Chats>) -> Bootstrap {
         sessions: app.tiles(&chats),
         persistent: app.sessions.persistent(),
         tmux_missing: app.sessions.tmux_missing(),
-        states: app.states(),
+        states: app.states(&chats),
         home: env::home().display().to_string(),
         owner_first_name: owner::first_name(),
         projects_dir: new_project::default_parent(&env::home())
@@ -468,7 +470,7 @@ fn computer_name() -> String {
 
 fn build_remote_sessions(handle: &AppHandle) -> Vec<remote::RemoteSession> {
     let app = handle.state::<App>();
-    let states = app.states();
+    let states = app.states(&handle.state::<chat::Chats>());
     app.sessions
         .list()
         .into_iter()
@@ -1183,7 +1185,7 @@ impl remote::Bridge for AppBridge {
 /// it said last.
 pub(crate) fn somebody_works(app: &AppHandle) -> bool {
     let (desk, chats) = (app.state::<App>(), app.state::<chat::Chats>());
-    let working: Vec<String> = desk.states().into_iter().filter(|s| s.state == hooks::State::Working).map(|s| s.slug).collect();
+    let working: Vec<String> = desk.states(&chats).into_iter().filter(|s| s.state == hooks::State::Working).map(|s| s.slug).collect();
     if !chats.running().is_empty() || (!working.is_empty() && desk.tiles(&chats).iter().any(|t| working.contains(&t.info.slug))) {
         return true;
     }
@@ -1477,8 +1479,18 @@ impl App {
         tiles
     }
 
-    fn states(&self) -> Vec<hooks::SessionState> {
-        self.said.with_hooks(state_watch::read_all(&self.hooks.state_dir))
+    fn states(&self, chats: &chat::Chats) -> Vec<hooks::SessionState> {
+        self.said.with_hooks(state_watch::read_all(&self.hooks.state_dir), |slug| chats.has_tile(slug))
+    }
+}
+
+/// What the tiles show: a session that works in its chat is not at what its terminal says (terminal_state.rs). Only
+/// views, so also while Desk is locked.
+#[tauri::command(async)]
+fn tile_views(handle: AppHandle, app: State<App>, chats: State<chat::Chats>, views: std::collections::HashMap<String, tiles::View>) {
+    app.said.show(views);
+    for state in app.said.news(Vec::new(), |slug| chats.has_tile(slug)) {
+        let _ = handle.emit("session-state", state);
     }
 }
 
@@ -2187,7 +2199,7 @@ fn close_child(handle: &AppHandle, parent: &str, slug: &str) -> Result<tiles::le
         tiles::work_taken_over(&child, &lead)?;
     }
     let chats = handle.state::<chat::Chats>();
-    let working = app.states().iter().any(|s| s.slug == slug && matches!(s.state, hooks::State::Working | hooks::State::Waiting))
+    let working = app.states(&chats).iter().any(|s| s.slug == slug && matches!(s.state, hooks::State::Working | hooks::State::Waiting))
         || [format!("{}{slug}", chat::TILE_CHAT), format!("tile:{slug}")].iter().any(|id| chats.has_running_turn(id));
     tiles::checkout::idle(working, worktree_disk::holds(slug, Some(&child)))?;
     close_outside_window(handle, slug)?;
@@ -2609,8 +2621,23 @@ fn cpu_details(
 
 /// What the guard against overheating is doing (thermal.rs).
 #[tauri::command(async)]
-fn thermal_status(guard: State<thermal::Guard>) -> thermal::Status {
-    guard.status()
+fn thermal_status(guard: State<thermal::Guard>, cpu: State<cpu::Monitor>) -> Heat {
+    heat(guard.status(), &cpu)
+}
+
+/// The status with what may be the reason: a hot Mac is not always a busy processor.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Heat {
+    #[serde(flatten)]
+    status: thermal::Status,
+    /// %, the last 10 s; None where Desk cannot tell.
+    cpu_busy: Option<f32>,
+    gpu_busy: Option<f32>,
+}
+
+fn heat(status: thermal::Status, cpu: &cpu::Monitor) -> Heat {
+    Heat { status, cpu_busy: cpu.cpu(), gpu_busy: cpu.gpu() }
 }
 
 /// The tiles, chats and running bots with their first process.
@@ -2637,9 +2664,15 @@ fn work_power(lock: State<lock::Lock>, guard: State<thermal::Guard>, on: bool) -
 
 /// Clears Desk's saved Rust target templates (APFS CoW store). Returns freed bytes.
 #[tauri::command(async)]
-fn work_shared_clear(lock: State<lock::Lock>, guard: State<thermal::Guard>) -> Result<u64, String> {
+fn work_shared_clear(lock: State<lock::Lock>) -> Result<u64, String> {
     unlocked(&lock)?;
-    Ok(guard.clear_shared())
+    Ok(heavy::shared::clear())
+}
+
+/// How much space the shared compilation takes. Only the open Options ask: it may start counting.
+#[tauri::command(async)]
+fn work_shared_usage() -> heavy::shared::SharedUsage {
+    heavy::shared::usage()
 }
 
 /// Options → Płynna praca → Chmura. `paths`: the projects on the screen.
@@ -2685,9 +2718,9 @@ fn cloud_run_action(lock: State<lock::Lock>, cloud: State<AppCloud>, id: String,
 
 /// "Resume" after an emergency stop. Refused, with the reason, until the processor has cooled down.
 #[tauri::command(async)]
-fn thermal_resume(lock: State<lock::Lock>, guard: State<thermal::Guard>) -> Result<thermal::Status, String> {
+fn thermal_resume(lock: State<lock::Lock>, guard: State<thermal::Guard>, cpu: State<cpu::Monitor>) -> Result<Heat, String> {
     unlocked(&lock)?;
-    guard.resume().map_err(|why| match why {
+    guard.resume().map(|status| heat(status, &cpu)).map_err(|why| match why {
         thermal::Refusal::Hot(avg) => {
             let (c, at) = (avg.round(), guard.status().emergency as f32 - thermal::RESUME_MARGIN);
             tr!(
@@ -3693,39 +3726,75 @@ fn coffee_restore(coffee: State<AppCoffee>, lock: State<lock::Lock>) -> Result<c
 
 // --- Docker (docker.rs) ---
 
+/// Runs `work` with the Docker of a saved server, or of this computer without `host`.
+async fn on_docker<T: Send + 'static>(
+    host: Option<String>,
+    work: impl FnOnce(&docker::Engine) -> Result<T, docker::DockerError> + Send + 'static,
+) -> Result<T, docker::DockerError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        work(&docker_hosts::engine(&env::support_dir(), host.as_deref())?)
+    })
+    .await
+    .map_err(|e| docker::DockerError::Other(e.to_string()))?
+}
+
+#[tauri::command(async)]
+fn docker_hosts_list() -> Result<Vec<docker_hosts::DockerHost>, docker::DockerError> {
+    docker_hosts::load(&env::support_dir())
+}
+
+#[tauri::command(async)]
+fn docker_host_save(
+    id: Option<String>,
+    name: String,
+    url: String,
+) -> Result<docker_hosts::DockerHost, docker::DockerError> {
+    docker_hosts::save(&env::support_dir(), id.as_deref(), &name, &url)
+}
+
+#[tauri::command(async)]
+fn docker_host_remove(id: String) -> Result<(), docker::DockerError> {
+    docker_hosts::remove(&env::support_dir(), &id)
+}
+
+/// Tests an address before it is saved, and the servers of the list. Without `url`: this computer.
 #[tauri::command]
-async fn docker_snapshot() -> Result<docker::DockerSnapshot, docker::DockerError> {
-    tauri::async_runtime::spawn_blocking(|| docker::snapshot(&env::support_dir()))
-        .await
-        .map_err(|e| docker::DockerError::Other(e.to_string()))?
+async fn docker_host_check(url: Option<String>) -> Result<docker::EngineCheck, docker::DockerError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        docker::check(&url.map_or_else(|| Ok(docker::Engine::default()), |url| docker::Engine::remote(&url))?)
+    })
+    .await
+    .map_err(|e| docker::DockerError::Other(e.to_string()))?
 }
 
 #[tauri::command]
-async fn docker_start_container(id: String) -> Result<(), docker::DockerError> {
-    tauri::async_runtime::spawn_blocking(move || docker::start_container(&id))
-        .await
-        .map_err(|e| docker::DockerError::Other(e.to_string()))?
+async fn docker_snapshot(host: Option<String>) -> Result<docker::DockerSnapshot, docker::DockerError> {
+    on_docker(host, |engine| docker::snapshot(engine, &env::support_dir())).await
 }
 
 #[tauri::command]
-async fn docker_stop_container(id: String) -> Result<(), docker::DockerError> {
-    tauri::async_runtime::spawn_blocking(move || docker::stop_container(&id))
-        .await
-        .map_err(|e| docker::DockerError::Other(e.to_string()))?
+async fn docker_start_container(host: Option<String>, id: String) -> Result<(), docker::DockerError> {
+    on_docker(host, move |engine| docker::start_container(engine, &id)).await
 }
 
 #[tauri::command]
-async fn docker_restart_container(id: String) -> Result<(), docker::DockerError> {
-    tauri::async_runtime::spawn_blocking(move || docker::restart_container(&id))
-        .await
-        .map_err(|e| docker::DockerError::Other(e.to_string()))?
+async fn docker_stop_container(host: Option<String>, id: String) -> Result<(), docker::DockerError> {
+    on_docker(host, move |engine| docker::stop_container(engine, &id)).await
 }
 
 #[tauri::command]
-async fn docker_remove_container(id: String) -> Result<(), docker::DockerError> {
-    tauri::async_runtime::spawn_blocking(move || docker::remove_container(&id))
-        .await
-        .map_err(|e| docker::DockerError::Other(e.to_string()))?
+async fn docker_restart_container(host: Option<String>, id: String) -> Result<(), docker::DockerError> {
+    on_docker(host, move |engine| docker::restart_container(engine, &id)).await
+}
+
+#[tauri::command]
+async fn docker_remove_container(host: Option<String>, id: String) -> Result<(), docker::DockerError> {
+    on_docker(host, move |engine| docker::remove_container(engine, &id)).await
+}
+
+#[tauri::command]
+async fn docker_compose_dirs(paths: Vec<String>) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || docker::compose_dirs(paths)).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -3757,20 +3826,24 @@ async fn docker_compose_down(
 }
 
 #[tauri::command]
-async fn docker_container_logs(id: String, tail: u32) -> Result<Vec<String>, docker::DockerError> {
-    tauri::async_runtime::spawn_blocking(move || docker::container_logs(&id, tail))
-        .await
-        .map_err(|e| docker::DockerError::Other(e.to_string()))?
+async fn docker_container_logs(
+    host: Option<String>,
+    id: String,
+    tail: u32,
+) -> Result<Vec<String>, docker::DockerError> {
+    on_docker(host, move |engine| docker::container_logs(engine, &id, tail)).await
 }
 
 #[tauri::command]
 async fn docker_logs_follow(
     logs: State<'_, DockerLogs>,
+    host: Option<String>,
     id: String,
     tail: u32,
     on_line: Channel<String>,
 ) -> Result<u32, docker::DockerError> {
-    let stream = docker::follow_logs(&id, tail, move |line| {
+    let engine = docker_hosts::engine(&env::support_dir(), host.as_deref())?;
+    let stream = docker::follow_logs(&engine, &id, tail, move |line| {
         let _ = on_line.send(line);
     })?;
     let mut guard = logs.0.lock().unwrap_or_else(|e| e.into_inner());
@@ -4183,6 +4256,8 @@ impl mcp::McpHost for DesktopMcpHost {
         Ok(serde_json::json!({ "app": seen.target_app, "window": seen.target_window, "image": seen.png_base64, "mimeType": "image/png" }))
     }
     fn note_for_session(&self, chat: &str, text: &str) -> Result<usize, String> { remarks::note(&self.app, chat, text) }
+    fn take_said(&self, order: &str) -> bool { voice::heard::take(order) }
+    fn spoken(&self, usual: Option<&str>, said: &mcp::Spoken) -> Result<serde_json::Value, String> { phone_host::spoken(&self.app, usual, said) }
     fn api_bot_profiles(&self) -> Result<serde_json::Value, String> { api_bots::profiles_for_mcp() }
     fn ask_web_chat(&self, requester: &str, provider: &str, prompt: &str) -> Result<serde_json::Value, String> {
         serde_json::to_value(api_bots::enqueue_web(requester, provider, prompt)?).map_err(|e| e.to_string())
@@ -4572,7 +4647,7 @@ impl mcp::McpHost for DesktopMcpHost {
         delegation::why_ask(&accounts::list(&env::support_dir(), &env::home()), agent, account, named, &allowed, &free)
     }
 
-    fn send_child_task(&self, parent: &str, slug: &str, task: &str) -> Result<usize, String> {
+    fn send_child_task(&self, parent: &str, slug: &str, task: &str, when: &str) -> Result<serde_json::Value, String> {
         if self.is_locked() {
             return Err("desk is locked".into());
         }
@@ -4590,11 +4665,20 @@ impl mcp::McpHost for DesktopMcpHost {
                     .child_session(parent, slug)
                     .is_some_and(|c| mcp::has_artifact_tools(&c.agent)),
             };
-        phone_host::assign(
+        phone_host::assign_with(
             &self.app,
             slug,
             &agents::task_text_for_agent(task, Some(&child), has_mcp),
+            when,
         )
+    }
+
+    fn stop_child_session(&self, parent: &str, slug: &str, clear_queue: bool) -> Result<serde_json::Value, String> {
+        if self.is_locked() {
+            return Err("desk is locked".into());
+        }
+        let _ = own_child(&self.app, parent, slug)?;
+        phone_host::stop_child(&self.app, slug, clear_queue)
     }
 
     fn create_worktree(
@@ -5548,6 +5632,7 @@ pub fn run() {
             rejected::rejected_add,
             rejected::rejected_remove,
             child_commits,
+            tile_views,
             chat::background::background_view,
             chat::background::background_busy,
             chat::background::background_lines,
@@ -5974,7 +6059,7 @@ pub fn run() {
             list_agents,
             claude_discover_all,
             routing_get, routing_save, routing_resolve, routing_limited, routing_status,
-            cpu_details, work_status, work_power, work_shared_clear, cloud_status, cloud_rules, cloud_consent, cloud_decide, cloud_runs, cloud_run_action, thermal_status, thermal_resume, fans_info, fans_install, fans_uninstall,
+            cpu_details, work_status, work_power, work_shared_clear, work_shared_usage, cloud_status, cloud_rules, cloud_consent, cloud_decide, cloud_runs, cloud_run_action, thermal_status, thermal_resume, fans_info, fans_install, fans_uninstall,
             accounts_list,
             prepare_account_switch,
             chat_carry_session,
@@ -6029,11 +6114,16 @@ pub fn run() {
             automations_save_memory,
             automations_webhook,
             automations_workspace,
+            docker_hosts_list,
+            docker_host_save,
+            docker_host_remove,
+            docker_host_check,
             docker_snapshot,
             docker_start_container,
             docker_stop_container,
             docker_restart_container,
             docker_remove_container,
+            docker_compose_dirs,
             docker_compose_up,
             docker_compose_down,
             docker_container_logs,

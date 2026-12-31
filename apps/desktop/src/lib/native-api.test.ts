@@ -16,7 +16,7 @@ const reads: [keyof typeof api, unknown[]][] = [
   ["accountsList", []], ["accountsUsage", [["claude"]]], ["remoteStatus", []], ["remotePairing", []],
   ["remoteDevices", []], ["remoteSettings", []], ["cloudflaredStatus", []], ["workflowList", []],
   ["workflowBusMessages", ["test"]], ["automationsList", []], ["automationsRuns", ["test"]],
-  ["automationsTemplates", []], ["dockerSnapshot", []], ["dockerContainerLogs", ["test"]],
+  ["automationsTemplates", []], ["dockerSnapshot", []], ["dockerSnapshot", ["host"]], ["dockerHostsList", []], ["dockerHostCheck", [null]], ["dockerComposeDirs", [["/test"]]], ["dockerContainerLogs", ["test"]],
   ["reviewStatus", ["/test"]], ["reviewDiff", ["/test", false]], ["reviewListCommits", ["/test"]],
   ["reviewListPrs", ["/test"]], ["reviewPrChecks", ["/test"]], ["reviewPrDiff", ["/test", 61]], ["serversLoad", []],
   ["voiceModelStatus", []], ["voiceShortcut", []], ["screenAx", []], ["screenCapture", []],

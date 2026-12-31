@@ -1,7 +1,7 @@
 import { agentsText, clockAt, filesText, foundText, partsText, spanText, swarmFill as fill, type FlowMain, type FlowRun, type Swarm, type SwarmChange as Change } from "@desk2/protocol";
 import { useQuery } from "@tanstack/react-query";
 import { Check, FileDiff, GitMerge, MessageSquare, Play, Undo2 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AgentAvatar } from "@/components/AgentAvatar";
 import { useTr } from "@/dc/useTr";
 import { api } from "@/lib/api";
@@ -85,14 +85,28 @@ export function SwarmChange({ run, swarm, change, busy, perform, onFix, onReplay
   const bars = useBars(run, swarm, end);
   const working = main?.state === "testing";
   const kinds = new Set(Object.values(bars).flatMap((all) => all.map((b) => b.kind)));
+  const leader = swarm.agents[0]?.agent || "claude";
+  const freshEnd = Boolean(run.endedMs && Date.now() - run.endedMs < 15_000);
+  // One short hop when a big swarm has just finished; opening an older result mounts calm in `done`.
+  const [joyReady, setJoyReady] = useState(!freshEnd);
+  useEffect(() => {
+    if (!freshEnd) { setJoyReady(true); return; }
+    setJoyReady(false);
+    const id = window.requestAnimationFrame(() => setJoyReady(true));
+    return () => window.cancelAnimationFrame(id);
+  }, [run.id, freshEnd]);
+  const leaderState = main?.state === "refused" ? "error" : working ? "working" : joyReady ? "done" : "working";
   return (
     <div className="rj-wynik">
       <section className="rj-gotowa surface" aria-label={tr("Gotowa zmiana")}>
-        <div className="rj-zdanie">
-          <h2>{change.title}</h2>
-          <p className="muted">
-            {agentsText(swarm.agents.length, tr)}, {partsText(swarm.total, tr)}, {tr("jedna zmiana")}. {fill(tr("Od {n} do {m}"), clockAt(run.startedMs), clockAt(end))}, {fill(tr("razem {n}"), spanText(end - run.startedMs, tr))}.
-          </p>
+        <div className="rj-gotowa-head">
+          <AgentAvatar id={leader} size="lg" state={leaderState} />
+          <div className="rj-zdanie">
+            <h2>{change.title}</h2>
+            <p className="muted">
+              {agentsText(swarm.agents.length, tr)}, {partsText(swarm.total, tr)}, {tr("jedna zmiana")}. {fill(tr("Od {n} do {m}"), clockAt(run.startedMs), clockAt(end))}, {fill(tr("razem {n}"), spanText(end - run.startedMs, tr))}.
+            </p>
+          </div>
         </div>
         <div className="rj-akcje">
           {main &&

@@ -20,6 +20,7 @@ const VERSION_MANIFESTS = [
   { path: "apps/desktop/package.json", kind: "json", field: "version" },
   { path: "apps/mobile/package.json", kind: "json", field: "version" },
   { path: "packages/protocol/package.json", kind: "json", field: "version" },
+  { path: "packages/ui/package.json", kind: "json", field: "version" },
   { path: "apps/desktop/src-tauri/tauri.conf.json", kind: "json", field: "version" },
   { path: "apps/desktop/src-tauri/Cargo.toml", kind: "cargo" },
   { path: "apps/mobile/app.json", kind: "expo-json" },

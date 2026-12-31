@@ -83,9 +83,9 @@ export const PATHS = [
     ["pasek stanu przełączony", click("Pasek stanu")],
     ["większa czcionka", click("Zwiększ czcionkę")],
   ]),
-  path("opcje: szukanie prowadzi do ustawienia", "opcje", `/settings${N}`, [
-    ["wyniki", type("Szukaj w opcjach", "monitor")],
-    ["wyczyszczone", clear("Szukaj w opcjach")],
+  path("ustawienia: szukanie prowadzi do ustawienia", "opcje", `/settings${N}`, [
+    ["wyniki", type("Szukaj ustawień", "monitor")],
+    ["wyczyszczone", clear("Szukaj ustawień")],
   ]),
   path("co nowego", "nowosci", `/whats-new${N}`, [
     ["starsza wersja", click("2.0.12")],
@@ -147,6 +147,15 @@ export const PATHS = [
   path("docker: zatrzymanie kontenera", "docker", `/docker${N}`, [
     ["zatrzymany", click("Zatrzymaj acme-crm-api-1")],
     ["logi", click("Logi")],
+  ]),
+  path("docker: serwer", "docker", `/docker${N}`, [
+    ["wybrany", click("Serwer Dockera: Ten komputer"), click("css:.dkr-host >> Produkcja")],
+    ["pytanie o zatrzymanie", click("Zatrzymaj acme-crm-api-1")],
+    ["pytanie o restart", key("Escape"), click("Restartuj kontener acme-crm-api-1")],
+    ["pytanie o wdrożenie", key("Escape"), click("Wdróż")],
+    ["menu serwera", key("Escape"), click("Menu silnika Docker")],
+    ["usunięcie z listy", click("Usuń serwer z listy…")],
+    ["nie odpowiada", key("Escape"), click("Serwer Dockera: Produkcja"), click("css:.dkr-host >> Stary serwer")],
   ]),
   path("automatyzacja: wyłączenie", "automaty", `/automations${N}`, [
     ["wyłączona", click("Poranne podsumowanie")],

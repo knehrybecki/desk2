@@ -1,5 +1,6 @@
 // @ts-nocheck -- logic ported from Pliki.dc.html (mockup runtime contract); data and actions come from props (routes/files.tsx, filesModel.ts).
 import { DCLogic } from "@/dc/logic";
+import { listMotion } from "@desk2/ui";
 import { dropFileDraft, fileDraft, fileDraftsIn, fileDraftSaved, keepFileDraft, sameText } from "@/lib/fileDrafts";
 import {
   HOME_URL,
@@ -26,11 +27,11 @@ import {
 const ELEMENTS = {
   brand: { tag: '<div class="brand">', selector: ".site .brand", styles: "display: flex; gap: 8px; align-items: center;" },
   link: { tag: '<button class="page-link">', selector: ".site .page-link", styles: "height: 28px; padding: 0 10px;" },
-  title: { tag: "<h1>", selector: ".hero h1", styles: "font-size: 26px; line-height: 32px;" },
+  title: { tag: "<h1>", selector: ".hero h1", styles: "font-size: 24px; line-height: 32px;" },
   lead: { tag: "<p>", selector: ".hero p", styles: "font-size: 13px; color: var(--fg-muted);" },
   email: { tag: '<input type="email">', selector: '.hero input[type="email"]', styles: "padding: 12px; font-size: 14px;" },
   password: { tag: '<input type="password">', selector: '.hero input[type="password"]', styles: "padding: 12px; font-size: 14px;" },
-  cta: { tag: '<button class="cta">', selector: ".hero .cta", styles: "background: var(--accent); padding: 12px 20px; border-radius: 10px;" },
+  cta: { tag: '<button class="cta">', selector: ".hero .cta", styles: "background: var(--accent); padding: 12px 20px; border-radius: 8px;" },
 };
 
 function isReducedMotion() {
@@ -51,6 +52,10 @@ export class Component extends DCLogic {
     this.searchSeq = 0;
     this.fileSeq = 0;
     this.scrollRoot = null;
+    this.treeRef = listMotion(".entry");
+    this.tabsEl = null;
+    this.tabsRef = (el) => { this.tabsEl = el; };
+    this.shownTab = "";
     this.lastProject = props.projectPath || "";
     this.lastNativeKey = "";
     this.state = {
@@ -157,6 +162,12 @@ export class Component extends DCLogic {
       });
       this.showUnsaved();
       return;
+    }
+
+    // The tabs are one row that scrolls: the open one is always in sight.
+    if (this.shownTab !== this.state.current) {
+      this.shownTab = this.state.current;
+      this.tabsEl?.querySelector?.('.open-tab[aria-current="true"]')?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
     }
 
     if (this.scrollRoot) {
@@ -551,7 +562,7 @@ export class Component extends DCLogic {
         selected: s.selected === n.path,
         menu: s.menu === n.path,
         active: n.path === s.current,
-        pad: `${n.parents.length * 17 + (n.folder ? 6 : 27)}px`,
+        pad: `${n.parents.length * 16 + (n.folder ? 8 : 28)}px`,
         dirty: buf ? isDirtyBuffer(buf) : !n.folder && !!fileDraft(projectPath, n.path),
         actionsAria: this.tr("Akcje folderu {path}", { path: n.path }),
         pick: (e) => {
@@ -613,6 +624,7 @@ export class Component extends DCLogic {
 
     const cur = s.current;
     const isWeb = cur === HOME_URL;
+    const webPortLive = Array.isArray(this.props.listeningPorts) && this.props.listeningPorts.includes(5173);
     const fileOpen = !!cur && !isWeb;
     const kind = fileOpen ? classifyFile(cur) : "text";
     const editable = fileOpen && isEditableKind(kind);
@@ -715,6 +727,8 @@ export class Component extends DCLogic {
         }
       },
       byContent,
+      treeRef: this.treeRef,
+      tabsRef: this.tabsRef,
       hits,
       searchStatus: s.searching ? this.tr("Szukam…") : String(hits.length),
       hasRecent: recentItems.length > 0,
@@ -824,7 +838,8 @@ export class Component extends DCLogic {
         ? this.tr("Nie udało się otworzyć podglądu w panelu.")
         : this.tr("Podgląd binarny (obraz/PDF/HTML) działa w aplikacji desktopowej Desk."),
       web: isWeb,
-      webPortLive: Array.isArray(this.props.listeningPorts) && this.props.listeningPorts.includes(5173),
+      webPortLive,
+      webAria: webPortLive ? `${this.tr("Otwórz localhost:5173")}, ${this.tr("działa")}` : this.tr("Otwórz localhost:5173"),
       nativeWeb: isWeb && isTauri,
       demoWeb: isWeb && !isTauri,
       hasWebError: !!s.webError,

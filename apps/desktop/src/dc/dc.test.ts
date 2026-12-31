@@ -75,9 +75,7 @@ describe("animated avatar template binding", () => {
     expect(out).toContain("--av:40px");
     expect(out).toContain("aria-label=\"Pomocnik One\"");
     expect(out).toContain("data-state=\"error\"");
-    const clips = [...out.matchAll(/<clipPath id="([^"]+)"/g)].map((m) => m[1]);
-    expect(new Set(clips).size).toBe(2);
-    expect(out).toContain("stop-color=\"var(--av-base)\"");
+    expect(out.match(/desk-av__eyes/g)).toHaveLength(2);
   });
 
   it("renders the maker's mark instead of a character for provider agents, with the same status and label", () => {

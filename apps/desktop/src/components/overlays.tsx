@@ -5,13 +5,15 @@ import { MessageSquareText, Mic, MicOff, Monitor, Send, X } from "lucide-react";
 import { mapAvatarState, type SessionInfo, type Update } from "@desk2/protocol";
 import { api, isTauriRuntime } from "@/lib/api";
 import { updateProgressView, type UpdateProgress } from "@/lib/updateProgress";
+import { AgentAvatar } from "@/components/AgentAvatar";
 import { VoiceAvatar } from "@/components/VoiceAvatar";
 import { useT, usePrefs } from "@/state/prefs";
 import { isLinux, isWindows } from "@/lib/platform";
 import { FaceUnlockTrigger, faceUnlockCameraWanted } from "@/gestures/faceUnlockModel";
 import { FaceUnlockWatch } from "@/lib/faceUnlockWatch";
 import { startCallRingtone } from "@/lib/callRingtone";
-import { Dialog } from "@/components/ui/dialog";
+import { Dialog, DialogFoot } from "@/components/ui/dialog";
+import { ButtonSpinner } from "@/components/ui/button";
 import { LiveStage } from "@/components/LiveStage";
 import { ScreenBlindNotice } from "@/components/ScreenBlindNotice";
 import { useTr } from "@/dc/useTr";
@@ -111,10 +113,11 @@ function dedupeSessions(list: SessionInfo[]): SessionInfo[] {
 
 /** "Nowa wersja" dialog (dlg.isUpd). Never automatic; confirms running sessions before restarting. */
 export function UpdateDialog({
-  update,
+  update: newest,
   persistent,
   sessions = [],
   onClose,
+  onSkip,
   toast,
 }: {
   update: Update;
@@ -122,9 +125,14 @@ export function UpdateDialog({
   persistent: boolean;
   sessions?: SessionInfo[];
   onClose: () => void;
+  /** The person does not want this version: nothing shows it any more, until a newer one. */
+  onSkip: (version: string) => void;
   toast: (text: string) => void;
 }) {
   const t = useT();
+  // From the first click on: a newer version found meanwhile must not take the place of the one agreed to.
+  const [agreed, setAgreed] = useState<Update | null>(null);
+  const update = agreed ?? newest;
   const [busy, setBusy] = useState(false);
   const [checkingSessions, setCheckingSessions] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -139,6 +147,7 @@ export function UpdateDialog({
     setConfirmSessions(null);
     api.updateInstall(update.version, setProgress).catch((e) => {
       setBusy(false);
+      setAgreed(null);
       toast(t("toast.failed", { e: String(e) }));
     });
   };
@@ -148,6 +157,7 @@ export function UpdateDialog({
       void api.openExternal(update.url);
       return;
     }
+    setAgreed(update);
     if (!confirming) {
       let running = dedupeSessions(sessions);
       if (isTauriRuntime()) {
@@ -198,19 +208,24 @@ export function UpdateDialog({
       )}
       {confirming && <UnsavedFiles />}
       {busy && (
-        <div className="stack" style={{ gap: 6 }}>
-          <div className="bar" role="progressbar" aria-label={t("upd.progress")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={bar.percent}>
-            <i style={{ width: bar.width, background: "var(--accent)", transition: "width 0.2s linear" }} />
+        <div className="row" style={{ gap: 12, alignItems: "center" }}>
+          <AgentAvatar id="bot-blob-teal" size="md" state={bar.finished ? "done" : "background"} />
+          <div className="stack" style={{ gap: 6, flex: 1, minWidth: 0 }}>
+            <div className="bar" role="progressbar" aria-label={t("upd.progress")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={bar.percent}>
+              <i style={{ width: bar.width, background: "var(--accent)", transition: "width 0.2s linear" }} />
+            </div>
+            <span className="mono subtle caption">{bar.size}</span>
           </div>
-          <span className="mono subtle caption">{bar.size}</span>
         </div>
       )}
-      <div className="row" style={{ justifyContent: "flex-end", gap: 8 }}>
-        <button type="button" className="btn-ghost" onClick={confirming ? () => { setConfirming(false); setConfirmSessions(null); } : onClose}>{t("upd.later")}</button>
-        <button type="button" className="btn-primary" disabled={busy || checkingSessions} onClick={() => void go()}>
-          {busy ? (bar.finished ? t("upd.installing") : t("upd.busy")) : !update.installable ? t("upd.open") : confirming ? t("upd.installAnyway") : t("upd.go")}
+      <DialogFoot>
+        {!agreed && <button type="button" className="btn-quiet" style={{ marginRight: "auto" }} title={t("upd.skipTip")} onClick={() => onSkip(update.version)}>{t("upd.skip")}</button>}
+        <button type="button" className="btn-quiet" onClick={confirming ? () => { setConfirming(false); setConfirmSessions(null); setAgreed(null); } : onClose}>{t("upd.later")}</button>
+        <button type="button" className="btn-primary" disabled={busy || checkingSessions} data-busy={(busy || checkingSessions) ? "true" : undefined} onClick={() => void go()}>
+          {(busy || checkingSessions) && <ButtonSpinner />}
+          {busy ? (bar.finished ? t("upd.installing") : t("upd.busy")) : checkingSessions ? t("upd.checking") : !update.installable ? t(update.url.endsWith(".deb") ? "upd.file" : "upd.open") : confirming ? t("upd.installAnyway") : t("upd.go")}
         </button>
-      </div>
+      </DialogFoot>
     </Dialog>
   );
 }
@@ -231,17 +246,17 @@ export function QuitDialog({
     onClose();
   };
   return (
-    <Dialog onClose={cancel} label={t("quit.title")} style={{ width: 420 }}>
+    <Dialog onClose={cancel} label={t("quit.title")} small>
       <div className="subheading">{t("quit.title")}</div>
       <div className="muted">{t(persistent ? "quit.sub" : "quit.subNoTmux")}</div>
       {!persistent && tmuxMissing && (
         <div className="muted caption">{t("quit.tmuxHint")}</div>
       )}
       <UnsavedFiles />
-      <div className="row" style={{ justifyContent: "flex-end", gap: 8 }}>
-        <button type="button" className="btn-ghost" onClick={cancel}>{t("common.cancel")}</button>
+      <DialogFoot>
+        <button type="button" className="btn-quiet" onClick={cancel}>{t("common.cancel")}</button>
         <button type="button" className="btn-primary" onClick={() => void api.quitDesk()}>{t("quit.go")}</button>
-      </div>
+      </DialogFoot>
     </Dialog>
   );
 }
@@ -265,6 +280,7 @@ export function CallOverlay({ onReply, onBus, toast }: { onReply: (bot?: { id: s
     engine: string;
     mode: LiveMode;
     caption: LiveCaption | null;
+    stage?: string;
     /** It has listened once: from then on "thinking" is about the answer, not about connecting. */
     ready: boolean;
     startedAt: number;
@@ -295,6 +311,7 @@ export function CallOverlay({ onReply, onBus, toast }: { onReply: (bot?: { id: s
             engine: raw.engine,
             mode: (raw.mode as LiveMode) || "thinking",
             caption: null,
+            stage: raw.engine === "claude" ? raw.text : undefined,
             ready: false,
             startedAt: Date.now(),
             muted: false,
@@ -308,6 +325,7 @@ export function CallOverlay({ onReply, onBus, toast }: { onReply: (bot?: { id: s
             engine: raw.engine || prev?.engine || "gemini",
             mode: (raw.mode as LiveMode) || prev?.mode || "listening",
             caption: nextCaption(prev?.caption ?? null, raw),
+            stage: raw.engine === "claude" && !prev?.ready && raw.mode === "thinking" && !nextCaption(null, raw) ? raw.text : undefined,
             ready: prev?.ready || raw.mode === "listening",
             startedAt: prev?.startedAt ?? Date.now(),
             muted:
@@ -360,7 +378,7 @@ export function CallOverlay({ onReply, onBus, toast }: { onReply: (bot?: { id: s
         : nativeLive.mode === "speaking"
           ? title
           : nativeLive.mode === "thinking"
-            ? tr(nativeLive.ready ? "Myślę…" : "Łączę…")
+            ? nativeLive.stage || tr(nativeLive.ready ? "Myślę…" : "Łączę…")
             : t("call.listeningStatus");
     const sendNative = async () => {
       const text = draft.trim();

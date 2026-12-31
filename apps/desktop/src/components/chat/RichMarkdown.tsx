@@ -63,7 +63,12 @@ function Code({ className, children, streamingCard }: {className?: string; child
   if (lang === "html" || lang === "svg") return <div className="chat-visual"><details><summary>{tr("Kod HTML")}</summary><pre><code>{code}</code></pre></details><iframe title={tr("Podgląd HTML")} sandbox="" referrerPolicy="no-referrer" srcDoc={htmlDocument(code)} /></div>;
   return <code className={className}>{children}</code>;
 }
-/** A block of code: its language and a button that copies it. */
+const NUMERIC_CELL_RE = /^[+\-−~$€£¥]?\d[\d\s.,:/→–—-]*\s*(?:%|ms|s|min|h|B|KB|MB|GB|zł|PLN|USD|EUR|px)?$/i;
+const isNumericCell = (children: ReactNode): boolean => {
+  const s = plain(children).trim();
+  return s.length > 0 && NUMERIC_CELL_RE.test(s);
+};
+/** A block of code: its language, non-copyable line numbers and a button that copies it. */
 function CodeBlock({ children }: {children?: ReactNode}) {
   const tr = useTr();
   const [copied, setCopied] = useState<"" | "done" | "failed">("");
@@ -75,16 +80,29 @@ function CodeBlock({ children }: {children?: ReactNode}) {
   const lang = langOf((children as {props?: {className?: string}} | undefined)?.props?.className);
   if (lang === CHAT_CARD_FENCE) return <>{children}</>;
   if (lang === "mermaid" || lang === "html" || lang === "svg") return <div className="rich-code">{children}</div>;
+  const raw = plain(children).replace(/\n$/, "");
+  const lineCount = raw ? raw.split("\n").length : 1;
+  const nums = Array.from({ length: lineCount }, (_, i) => i + 1).join("\n");
   const label = copied === "done" ? tr("Skopiowano") : copied ? tr("Nie udało się skopiować") : tr("Kopiuj");
   return (
     <div className="rich-code">
       <div className="rich-code-head">
         <span>{lang || tr("Kod")}</span>
-        <button type="button" className="icon-btn" aria-label={label} title={label} onClick={() => void copyText(plain(children).replace(/\n$/, "")).then(() => setCopied("done"), () => setCopied("failed"))}>
-          <Icon d={copied === "done" ? D.done : copied ? D.close : D.copy} size={13} />
+        <button type="button" className="icon-btn" aria-label={label} title={label} onClick={() => void copyText(raw).then(() => setCopied("done"), () => setCopied("failed"))}>
+          {copied === "failed" ? (
+            <Icon d={D.close} size={13} />
+          ) : (
+            <span className="msg-copy" data-done={copied === "done" || undefined}>
+              <Icon d={D.copy} size={13} />
+              <Icon d={D.done} size={13} width={2.4} />
+            </span>
+          )}
         </button>
       </div>
-      {children}
+      <div className="rich-code-body">
+        <span className="rich-code-nums" aria-hidden="true">{nums}</span>
+        <div className="rich-code-scroll" tabIndex={0}>{children}</div>
+      </div>
     </div>
   );
 }
@@ -355,12 +373,15 @@ export const RichMarkdown = memo(function RichMarkdown({
   root = "",
   short = false,
   streaming = false,
+  live,
 }: {
   text: string;
   root?: string;
   short?: boolean;
   /** True only while this text block is actively growing and motion is enabled; false leaves zero helper spans. */
   streaming?: boolean;
+  /** True while the agent is actively writing this text block (shows the breathing light tail). Defaults to `streaming`. */
+  live?: boolean;
 }) {
   const content = useMemo(() => text.slice(0, 1_000_000), [text]);
   const blocks = useMemo(() => splitMarkdownBlocks(content), [content]);
@@ -384,6 +405,30 @@ export const RichMarkdown = memo(function RichMarkdown({
     code: (props) => <Code {...props} streamingCard={cardUnclosedRef.current} />,
     img: ChatImage,
     pre: CodeBlock,
+    ol: ({ node: _node, start, style, children, ...rest }) => (
+      <ol
+        {...rest}
+        start={start}
+        style={start != null ? { ...style, counterReset: `rm-n ${Number(start) - 1}` } : style}
+      >
+        {children}
+      </ol>
+    ),
+    li: ({ node: _node, value, style, children, ...rest }) => (
+      <li
+        {...rest}
+        value={value}
+        style={value != null ? { ...style, counterSet: `rm-n ${Number(value)}` } : style}
+      >
+        {children}
+      </li>
+    ),
+    table: ({ children }) => <div className="rich-table"><table>{children}</table></div>,
+    td: ({ node: _node, children, style, ...rest }) => (
+      <td {...rest} style={style} data-num={isNumericCell(children) ? "true" : undefined}>
+        {children}
+      </td>
+    ),
     // An element of its own, made by `rehypeSessionSlugs`.
     ...({ [SLUG_TAG]: ({ children }: { children?: ReactNode }) => <SessionLink slug={plain(children)} /> } as Components),
     a: ({href = "", children}) => {
@@ -393,8 +438,9 @@ export const RichMarkdown = memo(function RichMarkdown({
       return <a href={/^https?:|^mailto:/.test(href) ? href : undefined} title={short ? href : undefined} target="_blank" rel="noopener noreferrer" onClick={(e) => openLink(e.nativeEvent, href)}>{bare ? shortAddress(href) : children}</a>;
     },
   }), [root, short]);
+  const showLiveTail = (live ?? streaming) && !cardUnclosed;
   return (
-    <div className="rich-markdown">
+    <div className="rich-markdown" data-live={showLiveTail ? "true" : undefined}>
       {blocks.map((block, i) => (
         <MarkdownBlock
           key={i}

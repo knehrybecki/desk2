@@ -80,14 +80,15 @@ export function FrontHeaderSwitcher({ projectPath, active, onSelect }: FrontHead
 export interface FrontTreeRowProps {
   projectPath: string;
   depth: number;
+  more?: boolean;
   active: boolean;
   onOpen: () => void;
 }
 
 /**
- * "↳ Ekrany" row shown under a session in the Sessions tree, only when the project has a recognized front.
+ * "Ekrany" row shown under a session in the Sessions tree, only when the project has a recognized front.
  */
-export function FrontTreeRow({ projectPath, depth, active, onOpen }: FrontTreeRowProps) {
+export function FrontTreeRow({ projectPath, depth, more, active, onOpen }: FrontTreeRowProps) {
   const tr = useTr();
   const summary = useFrontSummary(projectPath);
 
@@ -98,13 +99,12 @@ export function FrontTreeRow({ projectPath, depth, active, onOpen }: FrontTreeRo
       type="button"
       className="se-helper row fr-tree-row"
       data-depth={depth}
+      data-rails={more ? "0" : undefined}
       aria-current={active ? "page" : undefined}
       onClick={onOpen}
     >
-      <span className="se-branch" aria-hidden="true">
-        ↳
-      </span>
-      <span className="grow cut">{tr("Ekrany")}</span>
+      <span className="se-knot" aria-hidden="true" />
+      <span className="se-hname grow cut">{tr("Ekrany")}</span>
       {summary.openCount > 0 && (
         <span className="fr-tab-cnt" aria-label={tr("Otwarte problemy")}>
           {summary.openCount}

@@ -1,0 +1,75 @@
+{
+  "top": [
+    {
+      "show": "opcje/browser",
+      "pl": {
+        "title": "Sterowanie komputerem i zrzuty ekranu także na Windowsie i Linuksie",
+        "text": "Agenci i polecenia głosowe mogą klikać, pisać z polskimi znakami i robić zrzuty ekranu oraz okien także na Windowsie i Linuksie (X11) — z tą samą strażą Esc Esc, fizycznym potwierdzaniem zgód oraz twardą blokadą pól haseł i okien administratora/roota.",
+        "limit": "Na Linuksie z Waylandem Desk dla bezpieczeństwa tylko czyta okna; pełne sterowanie działa w sesji X11."
+      },
+      "en": {
+        "title": "Computer control and screenshots on Windows and Linux too",
+        "text": "Agents and voice commands can click, type Unicode text, and capture window or screen screenshots on Windows and Linux (X11) with the same Esc Esc stop guard, physical consent checks, and strict blocks on password fields and elevated windows.",
+        "limit": "On Linux Wayland, Desk stays safely read-only; switch to an X11 session for full control."
+      }
+    },
+    {
+      "show": "glos",
+      "pl": {
+        "title": "Pełne funkcje głosu, paska i pęku kluczy na Windowsie i Linuksie",
+        "text": "Na Windowsie i Linuksie działają teraz rozmowy na żywo z widzeniem ekranu, pływający pasek nad systemem (Alt+Shift+Spacja), globalne skróty (Prawy Ctrl i Prawy Alt), dźwięk systemu przy transkrypcji spotkań oraz bezpieczny zapis kluczy API w systemowym pęku kluczy."
+      },
+      "en": {
+        "title": "Full voice, floating bar, and keychain parity on Windows and Linux",
+        "text": "Windows and Linux now support live voice calls with screen vision, the always-on-top system bar (Alt+Shift+Space), global voice shortcuts (Right Ctrl and Right Alt), system audio capture for meeting transcription, and OS keychain storage for API keys."
+      }
+    },
+    {
+      "show": "glos",
+      "pl": {
+        "title": "Osobna lista rozmów głosowych na komputerze i telefonie",
+        "text": "Rozmowy głosowe, Ekran na żywo i pytania z Fn mają teraz własną zakładkę w Głosie (i przełącznik na telefonie), więc nie zaśmiecają zwykłych Rozmów. Dotychczasowa historia zostaje zachowana."
+      },
+      "en": {
+        "title": "A dedicated list for voice conversations on desktop and mobile",
+        "text": "Live voice calls, Live Screen, and Fn questions now live in their own Voice tab (and switch on the phone), keeping regular Conversations uncluttered without losing any history."
+      }
+    },
+    {
+      "show": "docker",
+      "pl": {
+        "title": "Docker: wdrażanie projektu na zdalny serwer jednym kliknięciem",
+        "text": "Projekt Compose działający na zdalnym serwerze można zbudować i wdrożyć prosto z otwartego folderu projektu na tym komputerze — Desk najpierw pyta, podaje serwer, folder, gałąź i liczbę niezapisanych zmian, a przebieg pokazuje w terminalu."
+      },
+      "en": {
+        "title": "Docker: deploy a Compose project to a remote server",
+        "text": "Build and redeploy a server's Compose project straight from its open folder on this computer — Desk asks first, shows the server, folder, branch, and uncommitted change count, and runs the build in a terminal."
+      }
+    },
+    {
+      "show": "opcje/general",
+      "pl": {
+        "title": "„Ogranicz ruch” w Ustawieniach — spokojniejszy ekran i mniejsze zużycie CPU",
+        "text": "Nowy przełącznik w Ustawieniach → Ogólne zatrzymuje animacje światła pod polem pisania, kręcące się kółka i ruch Stworków (także na pasku systemowym), zostawiając czytelne kształty i kolory stanów."
+      },
+      "en": {
+        "title": "“Reduce motion” in Settings for a calmer screen and lower CPU use",
+        "text": "A new switch in Settings → General stills the composer light, spinning circles, and Stworki faces (synced to the system bar too) while keeping status shapes and colors clear."
+      }
+    }
+  ],
+  "fixes": [
+    {
+      "pl": "Zaakceptowane wcześniej makiety nie wracają już masowo jako „do oceny” po odłączeniu/podłączeniu dysku lub skopiowaniu plików przez Deska.",
+      "en": "Previously accepted mockups no longer flood back as waiting for review after worktree disk events or Desk's own file copies."
+    },
+    {
+      "pl": "Usunięcie pytania z Fn na liście rozmów głosowych nie przywraca go już do zwykłych Rozmów.",
+      "en": "Removing a Fn voice question no longer makes it reappear in regular Conversations."
+    },
+    {
+      "pl": "Zablokowany pęk kluczy na Linuksie nie zgłasza już zapisanego klucza API jako brakującego lub usuniętego.",
+      "en": "A locked keyring on Linux no longer reports a saved API key as missing or deleted."
+    }
+  ]
+}

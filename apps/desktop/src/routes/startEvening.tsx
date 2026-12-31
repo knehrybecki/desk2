@@ -138,10 +138,10 @@ export function EveningWindow({ evening, work, waits, snapshot, onClose }: { eve
   };
   const waiting = (n: Notice) => {
     const own = requests.filter((x) => x.chat === n.chat && !answered(x.id));
-    if (!own.length) return { is: "work" as const, says: tr("pracuje") };
-    if (own.some((x) => picks[x.id] === LATER)) return { is: "wait" as const, says: tr("czeka do rana") };
+    if (!own.length) return { is: "work" as const, avatar: "background" as const, says: tr("pracuje") };
+    if (own.some((x) => picks[x.id] === LATER)) return { is: "wait" as const, avatar: "asleep" as const, says: tr("czeka do rana") };
     const consent = (x: Notice) => x.kind === "approval" || cards.some((c) => c.id === x.id && c.kind === "question" && c.consent);
-    return { is: "wait" as const, says: own.some(consent) ? tr("czeka na zgodę") : tr("czeka na odpowiedź") };
+    return { is: "wait" as const, avatar: "waiting-for-approval" as const, says: own.some(consent) ? tr("czeka na zgodę") : tr("czeka na odpowiedź") };
   };
   const working = (r: WorkRow) => {
     const end = stops.find((e) => e.slugs.includes(r.slug));
@@ -160,19 +160,20 @@ export function EveningWindow({ evening, work, waits, snapshot, onClose }: { eve
   ].filter(Boolean).join(" ");
 
   return (
-    <Dialog onClose={busy ? () => {} : onClose} className="desk-landing kd-window" label={tr("Kończę na dziś")} modal>
-      <header>
-        <div className="st-grow">
-          <h1>{tr("Kończę na dziś")}</h1>
-          <p className="st-dim">{view.phone ? tr("Telefon i Mac milczą do rana. Wyjątki są na dole.") : tr("Mac milczy do rana. Wyjątki są na dole.")}</p>
+    <Dialog onClose={busy ? () => {} : onClose} className="desk-landing kd-window" label={tr("Kończę na dziś")} tone="plain" modal>
+      <header className="dlg-head">
+        <AgentAvatar id="bot-blob-blue" size={52} state="asleep" />
+        <div className="dlg-head-copy">
+          <h1 className="dlg-title">{tr("Kończę na dziś")}</h1>
+          <p className="dlg-sub">{view.phone ? tr("Telefon i Mac milczą do rana. Wyjątki są na dole.") : tr("Mac milczy do rana. Wyjątki są na dole.")}</p>
         </div>
         <label className="kd-hour">
-          {tr("Cisza do")}
-          <select aria-label={tr("Cisza do godziny")} value={hour} disabled={busy} onChange={(e) => setHour(Number(e.target.value))}>
+          <span className="kd-hour-label">{tr("Cisza do")}</span>
+          <select className="field" aria-label={tr("Cisza do godziny")} value={hour} disabled={busy} onChange={(e) => setHour(Number(e.target.value))}>
             {HOURS.map((h) => <option key={h} value={h}>{h}:00</option>)}
           </select>
         </label>
-        <button type="button" className="kd-x" aria-label={tr("Zamknij")} disabled={busy} onClick={onClose}><X size={16} aria-hidden="true" /></button>
+        <button type="button" className="icon-btn kd-x" aria-label={tr("Zamknij")} title={tr("Zamknij")} disabled={busy} onClick={onClose}><X size={16} aria-hidden="true" /></button>
       </header>
       <div className="kd-body">
         {drains && (
@@ -190,10 +191,13 @@ export function EveningWindow({ evening, work, waits, snapshot, onClose }: { eve
           {any ? (
             <ul className="kd-plan">
               {works.map((r) => <WorkEveningRow key={r.slug} r={r} says={working(r)} />)}
-              {stands.map((n) => <Row key={n.id} face={<Face n={n} size={28} />} name={nameOf(n, tr)} place={placeOf(n, tr)} {...waiting(n)} />)}
-              {bots.map((b) => <Row key={b.id} face={<AgentAvatar id={b.avatar || "bot-blob-yellow"} size={28} live />} name={b.name} place={tr("bot")} is="work" says={tr("pracuje")} />)}
+              {stands.map((n) => {
+                const { avatar, is, says } = waiting(n);
+                return <Row key={n.id} face={<Face n={n} size={28} state={avatar} />} name={nameOf(n, tr)} place={placeOf(n, tr)} is={is} says={says} />;
+              })}
+              {bots.map((b) => <Row key={b.id} face={<AgentAvatar id={b.avatar || "bot-blob-yellow"} size={28} state="background" />} name={b.name} place={tr("bot")} is="work" says={tr("pracuje")} />)}
               {starts.map((s) => (
-                <Row key={s.id} face={s.bot ? <AgentAvatar id={s.bot.avatar || "bot-blob-yellow"} size={28} /> : <Face n={{ chat: s.id, agent: "" }} size={28} />} name={s.name} place={s.bot ? tr("bot") : tr("workflow")}
+                <Row key={s.id} face={s.bot ? <AgentAvatar id={s.bot.avatar || "bot-blob-yellow"} size={28} state="asleep" /> : <Face n={{ chat: s.id, agent: "" }} size={28} />} name={s.name} place={s.bot ? tr("bot") : tr("workflow")}
                   is="idle" says={fill(tr("start o {time}"), { time: clock(s.at) })} />
               ))}
             </ul>
@@ -221,13 +225,13 @@ export function EveningWindow({ evening, work, waits, snapshot, onClose }: { eve
           {said.map((e) => <p key={e.from} className="kd-line"><TriangleAlert size={16} aria-hidden="true" /><span>{endText(e, now, (id) => accounts.find((a) => a.id === id)?.name ?? id, tr)}</span></p>)}
         </section>
       </div>
-      <footer>
+      <footer className="dlg-foot">
         {failed ? <p className="st-grow kd-failed" role="alert">{failed}</p> : (
           <p className="st-dim st-grow">{summary ? summary : drains ? tr("Możesz skończyć mimo baterii.") : going ? tr("Wszystkie sesje mają to, czego potrzebują.") : tr("Włączy się sama cisza.")}</p>
         )}
         <div className="st-acts">
-          <button type="button" className="st-b is-big" disabled={busy} onClick={onClose}>{tr("Anuluj")}</button>
-          <button ref={main} type="button" className="st-b is-big is-main" disabled={busy} onClick={() => void start()}>{tr("Kończę na dziś")}</button>
+          <button type="button" className="st-b is-text" disabled={busy} onClick={onClose}>{tr("Anuluj")}</button>
+          <button ref={main} type="button" className="st-b is-main" disabled={busy} onClick={() => void start()}>{tr("Kończę na dziś")}</button>
         </div>
       </footer>
     </Dialog>
@@ -249,7 +253,7 @@ function awakeText(view: EveningView, going: boolean, lid: boolean, tr: (text: s
 }
 
 function WorkEveningRow({ r, says }: { r: WorkRow; says: string }) {
-  return <Row face={<AgentAvatar id={r.agent} size={28} live />} name={r.title} place={r.place} is="work" says={says} />;
+  return <Row face={<AgentAvatar id={r.agent} size={28} state="background" />} name={r.title} place={r.place} is="work" says={says} />;
 }
 
 function Row({ face, name, place, is, says }: { face: ReactNode; name: string; place: string; is: "work" | "wait" | "idle"; says: string }) {
@@ -275,9 +279,10 @@ export function EveningHero({ evening, waits, stopped, finished, works, onHour, 
     evening.end().catch((e: unknown) => onFailed(e instanceof Error ? e.message : String(e))).finally(() => setBusy(false));
   };
   return (
-    <section className="st-hero" aria-label={title}>
+    <section className="st-hero s-plain s-calm" aria-label={title}>
+      <i className="s-lamp" aria-hidden="true" />
       <div className="st-who">
-        <span className="kd-moon"><Moon size={20} aria-hidden="true" /></span>
+        <AgentAvatar id="bot-blob-blue" size={48} state="asleep" />
         <div className="st-grow"><h2>{title}</h2><span className="st-dim">{counts}</span></div>
         <span className="st-state">{fill(tr("od {time}"), { time: clock(night.since * 1000) })}</span>
       </div>

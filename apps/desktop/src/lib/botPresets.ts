@@ -13,7 +13,7 @@ export const OPENBOT_QUICK_PRESETS: QuickBotPreset[] = [
     id: "chief-of-staff",
     name: "Szef Sztabu",
     role: "Poranny brief, priorytety i ustalenia",
-    avatar: "bot-pet-owl",
+    avatar: "bot-blob-violet",
     prompt:
       "Jesteś moim Szefem Sztabu. Pilnujesz priorytetów dnia, zbierasz postępy z projektów, nowych PR i zaległych ustaleń. Odpowiadasz krótko, konkretnie w punktach i zapisujesz ważne decyzje w pamięci.",
     cron: "30 8 * * 1-5",
@@ -23,7 +23,7 @@ export const OPENBOT_QUICK_PRESETS: QuickBotPreset[] = [
     id: "researcher",
     name: "Badacz Sieci",
     role: "Monitoring rynku, konkurencji i newsów",
-    avatar: "bot-pet-squirrel",
+    avatar: "bot-blob-yellow",
     prompt:
       "Jesteś moim Badaczem Sieci. Monitorujesz wskazane strony, nowości AI, ceny i działania konkurencji (korzystając z własnej przeglądarki bota). Zawsze podajesz źródła i konkretne wnioski do działania.",
     quiet: true,
@@ -32,7 +32,7 @@ export const OPENBOT_QUICK_PRESETS: QuickBotPreset[] = [
     id: "code-reviewer",
     name: "Recenzent Kodu",
     role: "Przegląd zmian, ryzyk i testów",
-    avatar: "bot-pet-beaver",
+    avatar: "bot-blob-orange",
     prompt:
       "Jesteś starszym inżynierem od code review. Czytasz diffy, testy i architekturę, wskazujesz konkretne ryzyka z plikiem i linią oraz proponujesz najprostsze poprawki bez zbędnego lania wody.",
     quiet: true,
@@ -49,11 +49,6 @@ export const OPENBOT_QUICK_PRESETS: QuickBotPreset[] = [
 
 export const BOT_AVATARS = [
   "bot-blob-yellow",
-  "bot-pet-beaver",
-  "bot-pet-owl",
-  "bot-pet-bison",
-  "bot-pet-squirrel",
-  "bot-pet-stork",
   "bot-blob-blue",
   "bot-blob-green",
   "bot-blob-orange",

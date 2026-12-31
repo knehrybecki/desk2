@@ -1,13 +1,14 @@
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { AlertTriangle, Folder, Play } from "lucide-react";
 import type { AgentInfo, Project, RunTarget } from "@desk2/protocol";
 import { api, isTauriRuntime } from "@/lib/api";
 import { agentName } from "@/lib/projectView";
 import { useT } from "@/state/prefs";
-import { Dialog } from "@/components/ui/dialog";
+import { Dialog, DialogFoot } from "@/components/ui/dialog";
 import { Chip } from "@/components/ui/chip";
 import { Seg } from "@/components/ui/seg";
-import { IconButton } from "@/components/ui/button";
+import { ButtonSpinner } from "@/components/ui/button";
 import { buildRunProjectOptions, resolveRunProjectPath } from "./runTargets";
 
 /** "Nowy projekt" dialog (mockup dlg.isNew). */
@@ -98,11 +99,14 @@ export function NewProjectDialog({
   };
 
   return (
-    <Dialog onClose={onClose} label={t("np.title")}>
-      <div className="between">
-        <div className="subheading">{t("np.title")}</div>
-        <IconButton onClick={onClose} aria-label={t("common.cancel")}>✕</IconButton>
-      </div>
+    <Dialog
+      onClose={onClose}
+      label={t("np.title")}
+      title={t("np.title")}
+      tone="plain"
+      icon={<Folder size={18} strokeWidth={1.8} aria-hidden="true" />}
+      closeLabel={t("common.cancel")}
+    >
       <label className="lbl">
         {t("np.name")}
         <input
@@ -112,6 +116,8 @@ export function NewProjectDialog({
           autoCapitalize="none"
           autoComplete="off"
           spellCheck={false}
+          disabled={busy}
+          aria-invalid={hasSlash ? "true" : undefined}
           value={name}
           onChange={(e) => { setName(e.target.value); setError(null); }}
           onKeyDown={(e) => { if (e.key === "Enter") void submit(); }}
@@ -120,8 +126,9 @@ export function NewProjectDialog({
       </label>
       {!hasSlash && <div className="mono subtle" style={{ fontSize: 11 }}>{dir}/{shown}</div>}
       {hasSlash && (
-        <div role="alert" className="t-rose" style={{ fontSize: 12 }}>
-          {t("np.noSlash")}
+        <div role="alert" className="field-err">
+          <AlertTriangle size={14} strokeWidth={1.8} aria-hidden="true" />
+          <span>{t("np.noSlash")}</span>
         </div>
       )}
       {!hasSlash && existing && (
@@ -129,7 +136,8 @@ export function NewProjectDialog({
       )}
       {(onPickFolder || isTauriRuntime()) && (
         <div>
-          <button type="button" className="btn-ghost btn-sm" disabled={busy} onClick={() => void chooseExistingFolder()}>
+          <button type="button" className="btn-ghost" disabled={busy} onClick={() => void chooseExistingFolder()}>
+            <Folder size={14} strokeWidth={1.8} aria-hidden="true" />
             {t("np.pickFolder")}
           </button>
         </div>
@@ -138,7 +146,7 @@ export function NewProjectDialog({
         <span className="muted" style={{ fontSize: 11 }}>{t("np.gh")}</span>
         <div className="row wrap" style={{ gap: 6 }}>
           {repos.slice(0, 3).map((r) => (
-            <Chip key={r.fullName} style={repo === r.fullName ? { color: "var(--cta-fg)", background: "var(--cta-bg)" } : undefined} aria-pressed={repo === r.fullName} onClick={() => void pickRepo(r.fullName)}>{r.fullName.split("/").pop()}</Chip>
+            <Chip key={r.fullName} aria-pressed={repo === r.fullName} onClick={() => void pickRepo(r.fullName)}>{r.fullName.split("/").pop()}</Chip>
           ))}
         </div>
       </div>
@@ -151,20 +159,30 @@ export function NewProjectDialog({
         />
       </div>
       {!existing && !repo && (
-        <>
+        <div className="dlg-two">
           <label className="check"><input type="checkbox" checked={git} onChange={() => { setGit(!git); setError(null); }} />git init</label>
           <label className="check"><input type="checkbox" checked={auto} onChange={() => setAuto(!auto)} />{t("np.autostart")}</label>
-        </>
-      )}
-      {error && (
-        <div role="alert" className="t-rose" style={{ fontSize: 12 }}>
-          {error}
         </div>
       )}
-      <div className="row" style={{ justifyContent: "flex-end", gap: 8 }}>
-        <button type="button" className="btn-ghost" onClick={onClose}>{t("common.cancel")}</button>
-        <button type="button" className="btn-primary" disabled={busy || hasSlash} onClick={() => void submit()}>{t(existing ? "np.openExisting" : repo ? "np.clone" : "np.create")}</button>
-      </div>
+      {error && (
+        <div role="alert" className="field-err">
+          <AlertTriangle size={14} strokeWidth={1.8} aria-hidden="true" />
+          <span>{error}</span>
+        </div>
+      )}
+      <DialogFoot>
+        <button type="button" className="btn-quiet" onClick={onClose}>{t("common.cancel")}</button>
+        <button
+          type="button"
+          className="btn-primary"
+          disabled={busy || hasSlash}
+          data-busy={busy ? "true" : undefined}
+          onClick={() => void submit()}
+        >
+          {busy && <ButtonSpinner />}
+          {t(busy ? (repo ? "np.cloning" : "np.creating") : existing ? "np.openExisting" : repo ? "np.clone" : "np.create")}
+        </button>
+      </DialogFoot>
     </Dialog>
   );
 }
@@ -199,11 +217,14 @@ export function RunTargetsDialog({
   });
 
   return (
-    <Dialog onClose={onClose} label={t("run.title")}>
-      <div className="between">
-        <div className="subheading">{t("run.title")}</div>
-        <IconButton onClick={onClose} aria-label={t("common.cancel")}>✕</IconButton>
-      </div>
+    <Dialog
+      onClose={onClose}
+      label={t("run.title")}
+      title={t("run.title")}
+      tone="plain"
+      icon={<Play size={18} strokeWidth={1.8} aria-hidden="true" />}
+      closeLabel={t("common.cancel")}
+    >
       {projectOptions.length > 0 && (
         <label className="lbl">
           {t("run.project")}
@@ -239,9 +260,9 @@ export function RunTargetsDialog({
           </button>
         ))}
       </div>
-      <div className="row" style={{ justifyContent: "flex-end", gap: 8 }}>
-        <button type="button" className="btn-ghost" onClick={onClose}>{t("common.cancel")}</button>
-      </div>
+      <DialogFoot>
+        <button type="button" className="btn-quiet" onClick={onClose}>{t("common.cancel")}</button>
+      </DialogFoot>
     </Dialog>
   );
 }

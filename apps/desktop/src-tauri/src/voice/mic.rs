@@ -679,7 +679,9 @@ pub(super) fn capture(app: &AppHandle, session: &Session) -> Result<(), String> 
                 final_barge,
             )
         }
-        None if live => stt.submit(app, session, Vec::new(), false, None),
+        None if live || session.owner == Some(super::MicOwner::Hold) => {
+            stt.submit(app, session, Vec::new(), false, None)
+        }
         None => Ok(()),
     };
     drop(stream);

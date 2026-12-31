@@ -2425,6 +2425,12 @@ impl Chats {
         }
     }
 
+    /// Does the chat of this session have an agent now, at work or not?
+    pub(crate) fn has_tile(&self, slug: &str) -> bool {
+        let chats = self.0.lock().unwrap();
+        [TILE_CHAT, "tile:"].iter().any(|kind| chats.contains_key(&format!("{kind}{slug}")))
+    }
+
     pub(crate) fn has_running_turn(&self, id: &str) -> bool {
         self.2.has_running(id)
             || self

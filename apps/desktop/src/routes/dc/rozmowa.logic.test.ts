@@ -91,12 +91,20 @@ describe("the list of conversations", () => {
   const row = (over: Partial<RozmowaProps["rows"][number]>): RozmowaProps["rows"][number] => ({
     id: "c1", title: "Plan urlopu", projectName: "", sessionId: "s1", at: 1, open: false, temporary: false, time: "12:00", group: "today", status: "", unread: false, ...over,
   });
-  interface Shown { title: string; temporary: boolean; canSave: boolean; canRemove: boolean; status: string; stateText: string; icon: string; unread: boolean; pick: () => void; save: () => void; remove: () => void }
+  interface Shown { id: string; title: string; temporary: boolean; canSave: boolean; canRemove: boolean; status: string; stateText: string; icon: string; unread: boolean; showDot: boolean; pick: () => void; save: () => void; remove: () => void }
   interface Vals {
+    waiting: Shown[];
+    hasWaiting: boolean;
+    waitingCount: number;
     groups: { label: string; rows: Shown[] }[];
-    saved: { status: string; stateText: string; unread: boolean }[];
+    saved: { status: string; stateText: string; unread: boolean; showDot: boolean }[];
+    hasSaved: boolean;
     noList: boolean;
+    noConversations: boolean;
+    noResults: boolean;
+    foundText: string;
     search: (e: { target: { value: string } }) => void;
+    clearSearch: () => void;
   }
   const vals = (c: Component) => {
     const v = c.renderVals() as unknown as Vals;
@@ -110,34 +118,54 @@ describe("the list of conversations", () => {
     expect([shown.status, shown.stateText, !!shown.icon]).toEqual(["wakes", "obudzi się o 20:05", true]);
   });
 
-  it("puts the conversations under their days, newest first, without empty days", () => {
-    const rows = [row({ id: "a", title: "A" }), row({ id: "b", title: "B", sessionId: "s2" }), row({ id: "c", title: "C", sessionId: "s3", group: "week" }), row({ id: "d", title: "D", sessionId: "s4", group: "older" })];
-    const { groups } = vals(new Component(makeProps({ rows })));
-    expect(groups.map((g) => [g.label, g.rows.map((r) => r.title)])).toEqual([["Dzisiaj", ["A", "B"]], ["Ostatnie 7 dni", ["C"]], ["Starsze", ["D"]]]);
+  it("puts the conversations under their days, newest first, without empty days or empty Saved", () => {
+    const rows = [row({ id: "a", title: "A", at: 4 }), row({ id: "b", title: "B", sessionId: "s2", at: 3 }), row({ id: "c", title: "C", sessionId: "s3", group: "week", at: 2 }), row({ id: "d", title: "D", sessionId: "s4", group: "older", at: 1 })];
+    const v = vals(new Component(makeProps({ rows })));
+    expect(v.groups.map((g) => [g.label, g.rows.map((r) => r.title)])).toEqual([["Dzisiaj", ["A", "B"]], ["Ostatnie 7 dni", ["C"]], ["Starsze", ["D"]]]);
+    expect(v.hasSaved).toBe(false);
     expect(vals(new Component(makeProps({ rows: [row({ group: "yesterday" })] }))).groups.map((g) => g.label)).toEqual(["Wczoraj"]);
     const none = vals(new Component(makeProps()));
-    expect([none.groups, none.noList]).toEqual([[], true]);
+    expect([none.groups, none.noList, none.noConversations, none.noResults]).toEqual([[], true, true, false]);
   });
 
-  it("drops a day that the search or the saved list empties", () => {
-    const rows = [row({}), row({ id: "c2", title: "Faktura", sessionId: "s2", group: "older" })];
+  it("drops a day that the search or the saved list empties, and searches inside preview", () => {
+    const rows = [row({ preview: "Paragon bez NIP nie wystarczy" }), row({ id: "c2", title: "Faktura", sessionId: "s2", group: "older" })];
     const c = new Component(makeProps({ rows }));
     vals(c).search({ target: { value: "faktura" } });
     expect(vals(c).groups.map((g) => g.label)).toEqual(["Starsze"]);
+    expect(vals(c).foundText).toBe("Znaleziono 1 rozmowę");
+    vals(c).search({ target: { value: "paragon" } });
+    expect(vals(c).groups.map((g) => g.label)).toEqual(["Dzisiaj"]);
+    vals(c).search({ target: { value: "rower" } });
+    expect([vals(c).noResults, vals(c).noConversations]).toEqual([true, false]);
     expect(vals(new Component(makeProps({ rows, saved: [{ id: "s2", name: "Faktura", description: "" }] }))).groups.map((g) => g.label)).toEqual(["Dzisiaj"]);
   });
 
-  it("shows the state of a conversation as a session in Sesje shows it, also of a saved one", () => {
-    const rows = [row({ status: "working" }), row({ id: "c2", sessionId: "s2", status: "waiting", unread: true }), row({ id: "c3", sessionId: "s3", status: "error" }), row({ id: "c4", sessionId: "s4", status: "finished", unread: true }), row({ id: "c5", sessionId: "s5" })];
-    const { list } = vals(new Component(makeProps({ rows })));
-    expect(list.map((r) => [r.status, r.stateText, r.unread])).toEqual([["working", "pracuje", false], ["waiting", "czeka na Ciebie", true], ["error", "błąd", false], ["finished", "zakończony", true], ["", "", false]]);
-    expect(list.slice(0, 4).every((r) => r.icon)).toBe(true);
-    const { saved } = vals(new Component(makeProps({ rows, saved: [{ id: "s4", name: "Urlop", description: "" }, { id: "gone", name: "Stara", description: "" }] })));
-    expect(saved.map((p) => [p.status, p.stateText, p.unread])).toEqual([["finished", "zakończony", true], ["", "", false]]);
+  it("moves waiting conversations to the top section, keeps unread dot without finished status, and counts waiting", () => {
+    const rows = [
+      row({ id: "c1", status: "working", at: 5 }),
+      row({ id: "c2", sessionId: "s2", status: "waiting", unread: true, now: "Nadpisać plik?", at: 4 }),
+      row({ id: "c3", sessionId: "s3", status: "error", at: 3 }),
+      row({ id: "c4", sessionId: "s4", status: "", unread: true, at: 2 }),
+      row({ id: "c5", sessionId: "s5", at: 1 }),
+    ];
+    const v = vals(new Component(makeProps({ rows })));
+    expect(v.hasWaiting).toBe(true);
+    expect(v.waitingCount).toBe(1);
+    expect(v.waiting.map((r) => [r.id, r.status, r.stateText])).toEqual([["c2", "waiting", "czeka na Ciebie"]]);
+    expect(v.list.map((r) => [r.id, r.status, r.unread, r.showDot])).toEqual([
+      ["c1", "working", false, false],
+      ["c3", "error", false, false],
+      ["c4", "", true, true],
+      ["c5", "", false, false],
+    ]);
+    const { saved, hasSaved } = vals(new Component(makeProps({ rows, saved: [{ id: "s4", name: "Urlop", description: "" }, { id: "gone", name: "Stara", description: "" }] })));
+    expect(hasSaved).toBe(true);
+    expect(saved.map((p) => [p.status, p.unread, p.showDot])).toEqual([["", true, true], ["", false, false]]);
   });
 
   it("shows open and closed conversations and opens, saves or removes the one that was clicked", () => {
-    const props = makeProps({ rows: [row({ id: "c2", title: "", sessionId: null, open: true }), row({})], activeId: "c2" });
+    const props = makeProps({ rows: [row({ id: "c2", title: "", sessionId: null, open: true, at: 2 }), row({ at: 1 })], activeId: "c2" });
     const { list } = vals(new Component(props));
     expect(list.map((r) => [r.title, r.canSave, r.canRemove])).toEqual([["Nowa rozmowa", false, true], ["Plan urlopu", true, true]]);
     list[1].pick();

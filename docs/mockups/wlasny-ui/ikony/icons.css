@@ -1,0 +1,85 @@
+/* Makieta: ikony, które się rozumie. Korzysta z Tafli i Zorzy. Zero ruchu w spoczynku. */
+.stage .hold.icw { display: block; min-height: 0; padding: 0 0 20px; }
+.ic-stage { width: 100%; }
+.ic-cmp { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; width: 100%; }
+.ic-stack { display: grid; gap: 16px; width: 100%; }
+.ic-col { padding: 18px 20px; border-radius: 16px; background: var(--canvas); box-shadow: inset 0 0 0 1px var(--hairline-strong); display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.ic-col > h4 { margin: 0; font-size: 13px; line-height: 18px; font-weight: 600; color: var(--fg); }
+.ic-note { font-size: 12px; line-height: 18px; color: var(--fg-muted); }
+.ic-note code, .ic-why code { font-family: var(--mono); font-size: 11px; padding: 1px 5px; border-radius: 4px; background: color-mix(in oklab, var(--fg) 8%, var(--elevated)); color: var(--fg); }
+.ic-bad { color: color-mix(in oklab, var(--rose) 82%, var(--fg)); }
+
+.ic-rail-demo { display: flex; gap: 16px; align-items: flex-start; }
+.ic-why { flex: 1; display: grid; gap: 10px; font-size: 13px; line-height: 19px; color: var(--fg-muted); padding-top: 6px; }
+.ic-why b { color: var(--fg); }
+.ic-why b.ic-bad { color: color-mix(in oklab, var(--rose) 82%, var(--fg)); }
+
+.ic-rail, .ic-rpanel { flex: none; padding: 10px 6px; border-radius: 12px; background: var(--rail); box-shadow: inset 0 0 0 1px var(--hairline); display: flex; flex-direction: column; gap: 4px; }
+.ic-rail.is-old, .ic-rpanel.is-old { width: 52px; align-items: center; }
+.ic-rail.is-thin { width: 56px; align-items: center; }
+.ic-rail.is-sub, .ic-rpanel.is-sub { width: 76px; }
+.ic-rail.is-wide, .ic-rpanel.is-wide { width: 164px; padding: 10px 8px; }
+.ic-sep { height: 1px; margin: 4px 8px; background: var(--hairline); }
+
+.ic-orb { position: relative; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 8px; color: var(--fg-muted); background: color-mix(in oklab, var(--fg) 4%, transparent); flex: none; }
+.ic-orb.is-bad { box-shadow: inset 0 0 0 1.5px var(--rose); background: color-mix(in oklab, var(--rose) 11%, transparent); color: var(--fg); }
+.ic-ring { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--hairline-strong); border-top-color: var(--accent); display: block; }
+
+.k .ic-rk { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; width: 100%; min-height: 44px; padding: 5px 4px; border-radius: 9px; color: var(--fg-muted); text-align: center; transition: background-color .14s ease, color .14s ease; }
+.k .ic-rk span:not(.ic-pop) { font-size: 11px; line-height: 13px; font-weight: 500; }
+.is-thin .ic-rk { min-height: 34px; width: 36px; padding: 0; }
+.is-thin .ic-rk span:not(.ic-pop) { display: none; }
+.is-wide .ic-rk { flex-direction: row; justify-content: flex-start; gap: 10px; min-height: 34px; padding: 6px 10px; text-align: left; }
+.is-wide .ic-rk span:not(.ic-pop) { font-size: 13px; line-height: 18px; }
+.k .ic-rk:hover, .k .ic-rk:focus-visible { background: color-mix(in oklab, var(--fg) 8%, transparent); color: var(--fg); }
+.k .ic-rk.is-on { color: var(--fg); background: var(--elevated-2); box-shadow: inset 0 0 0 1px var(--hairline-strong); }
+
+/* Pasek górny, Zorza, Kafelek */
+.ic-bar, .ic-tile { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 44px; padding: 6px 10px; border-radius: 12px; background: var(--rail); box-shadow: inset 0 0 0 1px var(--hairline); }
+.ic-tab { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 8px 0 12px; border-radius: 10px; font-size: 13px; font-weight: 600; color: var(--fg); background: var(--elevated); box-shadow: inset 0 0 0 1px var(--hairline-strong); }
+.ic-tab i { font-style: normal; color: var(--fg-muted); }
+.ic-grow { flex: 1; min-width: 8px; }
+.ic-pill { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 8px; font-size: 12px; font-weight: 500; color: var(--fg-muted); background: color-mix(in oklab, var(--fg) 5%, transparent); }
+.k .ic-btn { position: relative; gap: 6px; }
+.k .ic-btn.has-w { padding: 5px 10px !important; color: var(--fg); }
+.k .ic-btn.ic-mini { width: 20px; height: 20px; border-radius: 6px; }
+
+.ic-zorza { padding: 14px 16px 10px; border-radius: 16px; background: var(--elevated); box-shadow: inset 0 0 0 1px var(--hairline-strong); display: grid; gap: 12px; }
+.ic-zph { font-size: 13px; color: var(--fg-muted); }
+.ic-zrow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.k .ic-send { position: relative; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; background: var(--cta-bg); color: var(--cta-fg); }
+
+.ic-tmenu { align-self: flex-end; width: 236px; margin-top: -6px; }
+
+/* Dymek Tafla (mysz i Tab) */
+.ic-pop { display: none; position: absolute; left: 50%; top: calc(100% + 8px); translate: -50% 0; z-index: 40; white-space: nowrap; padding: 4px 8px; border-radius: 8px; font-size: 12px; line-height: 16px; color: var(--fg); background: var(--elevated); box-shadow: 0 0 0 1px var(--hairline-strong), 0 12px 28px -12px rgb(0 0 0 / 60%); pointer-events: none; align-items: center; gap: 8px; }
+.ic-pop b { font-weight: 500; }
+.ic-pop kbd { padding-left: 4px; margin: 0; font-size: 11px; color: var(--fg-muted); }
+.ic-rail .ic-pop, .ic-nrail .ic-pop { left: calc(100% + 10px); top: 50%; translate: 0 -50%; }
+.ic-rpanel .ic-pop { left: auto; right: calc(100% + 10px); top: 50%; translate: 0 -50%; }
+:is(.ic-btn, .ic-rk, .ic-send):is(:hover, :focus-visible, .is-show) > .ic-pop { display: inline-flex; }
+.ic-btn.has-w:hover > .ic-pop, .is-sub .ic-rk:hover > .ic-pop, .is-wide .ic-rk:hover > .ic-pop { display: none; }
+
+.ic-tip-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.ic-tip-box { padding: 14px 16px 46px; border-radius: 12px; background: var(--rail); box-shadow: inset 0 0 0 1px var(--hairline); display: grid; gap: 14px; }
+.ic-tip-lbl { font-size: 12px; font-weight: 600; color: var(--fg-muted); }
+.ic-tip-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.ic-tip-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); justify-items: center; gap: 8px; }
+.ic-sum { display: grid; gap: 10px; font-size: 13px; line-height: 20px; color: var(--fg-muted); }
+.ic-sum > div { padding: 10px 12px; border-radius: 10px; background: color-mix(in oklab, var(--fg) 4%, var(--canvas)); display: grid; gap: 2px; }
+.ic-sum b { color: var(--fg); font-size: 13px; }
+
+/* Wąskie okno */
+.ic-narrow { display: flex; max-width: 780px; width: 100%; margin: 0 auto; border-radius: 16px; overflow: hidden; background: var(--canvas); box-shadow: 0 0 0 1px var(--hairline-strong); }
+.ic-nrail { flex: none; width: 56px; padding: 10px 8px; background: var(--rail); border-right: 1px solid var(--hairline); display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.ic-nrail .ic-rk { min-height: 34px; width: 38px; padding: 0; }
+.ic-nmain { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.ic-nmain .ic-bar { border-radius: 0; box-shadow: none; border-bottom: 1px solid var(--hairline); }
+.ic-nbody { padding: 20px 24px; display: grid; gap: 8px; font-size: 13px; line-height: 20px; color: var(--fg-muted); }
+.ic-nbody b { color: var(--fg); }
+
+.notes.three0 { grid-template-columns: repeat(3, 1fr); }
+.refs.three { grid-template-columns: 1fr; }
+.refs.three p { padding: 0; font-size: 13px; line-height: 20px; }
+@media (max-width: 980px) { .ic-cmp, .ic-tip-grid, .notes.three0 { grid-template-columns: 1fr; } }
+@media (prefers-reduced-motion: reduce) { .ic-stage * { animation: none !important; transition: none !important; } }

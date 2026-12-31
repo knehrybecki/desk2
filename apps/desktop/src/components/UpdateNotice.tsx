@@ -4,46 +4,74 @@ import { api, isTauriRuntime } from "@/lib/api";
 import { useT } from "@/state/prefs";
 
 const FIRST_MS = 15_000;
-const EVERY_MS = 6 * 60 * 60_000;
+const TICK_MS = 5 * 60_000;
+const EVERY_MS = 30 * 60_000;
+/** The shortest wait before asking again when the person comes back to the window, or after a failure. */
+const SOON_MS = 10 * 60_000;
 const LATER_KEY = "desk.update-later";
+const SKIP_KEY = "desk.update-skip";
 
-const later = () => { try { return localStorage.getItem(LATER_KEY); } catch { return null; } };
+const read = (key: string) => { try { return localStorage.getItem(key); } catch { return null; } };
+const write = (key: string, version: string) => { try { localStorage.setItem(key, version); } catch { /* it comes back after a restart */ } };
 
 /**
- * Looks for a new version by itself: soon after the start, then every six hours, also after the computer slept.
- * It only tells; nothing is downloaded before the person asks. No network or no answer is not worth a word here.
+ * Looks for a new version by itself: soon after the start, then every half an hour and when the person comes back to
+ * the window. It only tells; nothing is downloaded before the person asks. No network is not worth a word here.
+ *
+ * `update` is what the rail shows until the person installs or skips that version. `notice` is the card, which also
+ * goes away with „Później”.
  */
 export function useUpdateNotice(
   check: () => Promise<UpdateCheckResult> = api.updateCheck,
   on = isTauriRuntime(),
-): { update: Update | null; notice: Update | null; dismiss: () => void } {
-  const [update, setUpdate] = useState<Update | null>(null);
-  const [put, setPut] = useState(later);
+): { update: Update | null; notice: Update | null; dismiss: () => void; skip: (version: string) => void; refresh: () => void } {
+  const [found, setFound] = useState<Update | null>(null);
+  const [put, setPut] = useState(() => read(LATER_KEY));
+  const [skipped, setSkipped] = useState(() => read(SKIP_KEY));
   const last = useRef(0);
+  const failed = useRef(false);
+  const lookRef = useRef<(gap: number) => void>(() => {});
   useEffect(() => {
     if (!on) return;
     let gone = false;
-    const look = async () => {
-      if (Date.now() - last.current < EVERY_MS) return;
+    const look = async (gap: number) => {
+      if (Date.now() - last.current < gap) return;
       last.current = Date.now();
-      const found = await check().catch(() => null);
-      if (gone || !found) return;
-      if (found.status === "available") setUpdate(found);
-      else if (found.status === "upToDate") setUpdate(null);
-      // Tried again at the next chance, e.g. when the network is back.
-      else last.current = Date.now() - EVERY_MS + 30 * 60_000;
+      const result = await check().catch(() => null);
+      if (gone) return;
+      failed.current = !result || result.status === "unavailable";
+      if (result?.status === "available") setFound(result);
+      else if (result?.status === "upToDate") setFound(null);
     };
-    const first = window.setTimeout(() => void look(), FIRST_MS);
-    const again = window.setInterval(() => void look(), 10 * 60_000);
-    return () => { gone = true; window.clearTimeout(first); window.clearInterval(again); };
+    lookRef.current = (gap) => void look(gap);
+    // Coming back does not hurry the first look, which waits for the start of Desk to end.
+    const back = () => { if (last.current && !document.hidden) void look(SOON_MS); };
+    const first = window.setTimeout(() => void look(0), FIRST_MS);
+    const again = window.setInterval(() => void look(failed.current ? SOON_MS : EVERY_MS), TICK_MS);
+    window.addEventListener("focus", back);
+    document.addEventListener("visibilitychange", back);
+    return () => {
+      gone = true;
+      window.clearTimeout(first);
+      window.clearInterval(again);
+      window.removeEventListener("focus", back);
+      document.removeEventListener("visibilitychange", back);
+    };
   }, [check, on]);
-  const version = update?.version;
+  const version = found?.version;
   const dismiss = useCallback(() => {
     if (!version) return;
     setPut(version);
-    try { localStorage.setItem(LATER_KEY, version); } catch { /* it comes back after a restart */ }
+    write(LATER_KEY, version);
   }, [version]);
-  return { update, notice: update && update.version !== put ? update : null, dismiss };
+  const skip = useCallback((which: string) => {
+    setSkipped(which);
+    write(SKIP_KEY, which);
+  }, []);
+  /** Before the person installs: a version found half an hour ago may already have a newer one. */
+  const refresh = useCallback(() => lookRef.current(60_000), []);
+  const update = found && found.version !== skipped ? found : null;
+  return { update, notice: update && update.version !== put ? update : null, dismiss, skip, refresh };
 }
 
 export function UpdateNotice({ update, locked, onOpen, onLater }: { update: Update | null; locked: boolean; onOpen: () => void; onLater: () => void }) {

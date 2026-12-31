@@ -1,5 +1,5 @@
 // The 12 window themes of the mockup (Artboard-k8x5 THEMES). The colours themselves live in
-// styles/desk-proto.css as [data-theme="<id>"] blocks; this list only drives pickers and previews.
+// @desk2/ui/styles/tokens.css as [data-theme="<id>"] blocks; this list only drives pickers and previews.
 export interface WindowTheme {
   id: string;
   name: string;

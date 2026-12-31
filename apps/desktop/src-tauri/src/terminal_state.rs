@@ -7,6 +7,7 @@ use crate::flow::run::TurnState;
 use crate::hooks::{SessionState, State};
 use crate::mirror::turn::Watch;
 use crate::thermal::{self, Proc};
+use crate::tiles::View;
 use crate::tmux::{SessionInfo, Shown, Tmux};
 use crate::{App, phone};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -96,14 +97,90 @@ struct Said {
     state: Option<SessionState>,
     /// True when this entry is maintained by `look_processes` rather than the tmux agent screen watcher.
     by_process: bool,
+    /// It waits because the agent asks whether to trust the folder.
+    trust: bool,
+}
+
+impl Said {
+    /// What Desk says of it. A session that works in its chat has a terminal nobody looks at: only its startup
+    /// trust/bypass prompt is silenced; real work (`Working`) and other questions stay visible.
+    fn told(&self, by_chat: bool) -> Option<SessionState> {
+        let mut state = self.state.clone()?;
+        if self.trust && state.state == State::Waiting {
+            if by_chat {
+                (state.state, state.message) = (State::Idle, None);
+            } else {
+                state.message = Some(tr!("pyta, czy ufasz temu folderowi", "asks if you trust this folder").into());
+            }
+        }
+        Some(state)
+    }
+}
+
+/// Which sessions work in their chat and not in their terminal.
+#[derive(Default)]
+struct Rule {
+    /// From the window: only it knows what a tile shows, and that a chat which sleeps now has a conversation.
+    views: HashMap<String, View>,
+    /// Those whose chat counted when the window was last told.
+    by_chat: HashSet<String>,
+}
+
+impl Rule {
+    /// `open`: the chat of the session has an agent now. It decides until the window has said what the tile shows.
+    fn by_chat(&self, slug: &str, open: &impl Fn(&str) -> bool) -> bool {
+        self.views.get(slug).map_or_else(|| open(slug), |view| *view == View::Chat)
+    }
 }
 
 #[derive(Default)]
-pub(crate) struct Terminals(Mutex<HashMap<String, Said>>);
+pub(crate) struct Terminals {
+    said: Mutex<HashMap<String, Said>>,
+    /// Locked before `said` where both are.
+    rule: Mutex<Rule>,
+}
 
 impl Terminals {
     fn said(&self) -> std::sync::MutexGuard<'_, HashMap<String, Said>> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner())
+        self.said.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn rule(&self) -> std::sync::MutexGuard<'_, Rule> {
+        self.rule.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// What the tiles show; without those whose chat has no conversation yet.
+    pub fn show(&self, views: HashMap<String, View>) {
+        self.rule().views = views;
+    }
+
+    /// What the window is to hear: of the `changed` those that count, and every session whose startup trust prompt
+    /// has been hidden or shown again as it moved between terminal and chat.
+    pub fn news(&self, changed: Vec<SessionState>, open: impl Fn(&str) -> bool) -> Vec<SessionState> {
+        let mut rule = self.rule();
+        let said = self.said();
+        let by_chat: HashSet<String> = said.keys().filter(|slug| rule.by_chat(slug, &open)).cloned().collect();
+        let mut news: Vec<SessionState> = by_chat.symmetric_difference(&rule.by_chat)
+            .filter_map(|slug| said.get(slug).filter(|s| s.trust)?.told(by_chat.contains(slug)))
+            .collect();
+        for state in changed {
+            if news.iter().any(|s| s.slug == state.slug) {
+                continue;
+            }
+            let is_chat = by_chat.contains(&state.slug);
+            if let Some(s) = said.get(&state.slug) {
+                if is_chat && s.trust && state.state == State::Waiting {
+                    continue;
+                }
+                if let Some(told) = s.told(is_chat) {
+                    news.push(told);
+                }
+            } else {
+                news.push(state);
+            }
+        }
+        rule.by_chat = by_chat;
+        news
     }
 
     /// `None` until the conversation has a name.
@@ -111,9 +188,10 @@ impl Terminals {
         self.said().get(slug)?.title.clone()
     }
 
-    /// The states from the hooks with those of the agents that have no hooks.
-    pub fn with_hooks(&self, mut hooks: Vec<SessionState>) -> Vec<SessionState> {
-        let own: Vec<SessionState> = self.said().values().filter_map(|s| s.state.clone()).collect();
+    /// The states from the hooks with those of the agents that have no hooks. `open`: see `Rule::by_chat`.
+    pub fn with_hooks(&self, mut hooks: Vec<SessionState>, open: impl Fn(&str) -> bool) -> Vec<SessionState> {
+        let rule = self.rule();
+        let own: Vec<SessionState> = self.said().iter().filter_map(|(slug, s)| s.told(rule.by_chat(slug, &open))).collect();
         hooks.extend(own.into_iter().filter(|s| !hooks.iter().any(|h| h.slug == s.slug)).collect::<Vec<_>>());
         hooks
     }
@@ -132,7 +210,7 @@ impl Terminals {
         for pane in &shown {
             let old = before.get(&pane.slug).cloned().unwrap_or_default();
             let said = match pane.agent.as_str() {
-                "claude" => Said { title: phone::title(&pane.title), state: None, by_process: false },
+                "claude" => Said { title: phone::title(&pane.title), ..Said::default() },
                 "codex" | "gemini" | "agy" | "antigravity" => {
                     if rests(&old, pane, now_ms) {
                         old.clone()
@@ -140,16 +218,17 @@ impl Terminals {
                         let watch = watches.entry(pane.slug.clone()).or_insert_with(|| Watch::new(pane.slug.clone()));
                         let turn = watch.poll(tmux, home, state_dir, now_ms).state;
                         let title = Some(phone::one_line(watch.asked(), TITLE_CHARS)).filter(|t| !t.is_empty());
+                        let trust = watch.at_trust();
                         if turn == TurnState::Gone {
                             // Another agent may run under this name by now.
                             watches.remove(&pane.slug);
                         }
-                        Said { title, state: state_of(turn).map(|state| kept(&old, pane, state, now_ms)), by_process: false }
+                        Said { title, state: state_of(turn).map(|state| kept(&old, pane, state, now_ms)), by_process: false, trust }
                     }
                 }
                 _ => continue,
             };
-            if let Some(state) = said.state.as_ref().filter(|s| old.state.as_ref() != Some(*s)) {
+            if let Some(state) = said.state.as_ref().filter(|s| old.state.as_ref() != Some(*s) || old.trust != said.trust) {
                 changed.push(state.clone());
             }
             next.insert(pane.slug.clone(), said);
@@ -211,7 +290,7 @@ impl Terminals {
                     changed.push(state.clone());
                 }
             }
-            guard.insert(s.slug.clone(), Said { title: old.title, state: Some(state), by_process: true });
+            guard.insert(s.slug.clone(), Said { title: old.title, state: Some(state), by_process: true, trust: false });
         }
         changed
     }
@@ -285,7 +364,8 @@ pub(crate) fn watch(app: AppHandle) {
                 state.said.said().retain(|slug, _| live.contains(slug));
             }
             let active = !changed.is_empty() || state.said.has_active_non_hook();
-            for c in changed {
+            let chats = app.state::<crate::chat::Chats>();
+            for c in state.said.news(changed, |slug| chats.has_tile(slug)) {
                 let _ = app.emit("session-state", c);
             }
             let wait = next_look(active, &mut idle_streak);
@@ -304,7 +384,7 @@ mod tests {
 
     fn said(state: State, ts: u64) -> Said {
         let state = SessionState { slug: "s".into(), state, event: "terminal".into(), ts, message: None, session_id: None, cache_expires_ms: None, asks: None, background: vec![], wakes_at: None };
-        Said { title: None, state: Some(state), by_process: false }
+        Said { title: None, state: Some(state), ..Said::default() }
     }
 
     #[test]
@@ -345,11 +425,54 @@ mod tests {
     fn a_hook_goes_before_what_the_screen_says() {
         let terminals = Terminals::default();
         terminals.said().insert("s".into(), said(State::Working, 1));
-        terminals.said().insert("claude".into(), Said { title: Some("Koszyk".into()), state: None, by_process: false });
-        assert_eq!(terminals.with_hooks(Vec::new()).len(), 1);
+        terminals.said().insert("claude".into(), Said { title: Some("Koszyk".into()), state: None, ..Said::default() });
+        assert_eq!(terminals.with_hooks(Vec::new(), |_| false).len(), 1);
         let hook = SessionState { event: "Stop".into(), ..said(State::Idle, 2).state.unwrap() };
-        assert_eq!(terminals.with_hooks(vec![hook.clone()]), [hook]);
+        assert_eq!(terminals.with_hooks(vec![hook.clone()], |_| false), [hook]);
         assert_eq!(terminals.title("claude").as_deref(), Some("Koszyk"));
+    }
+
+    /// The hidden terminal of a chat stood at "Do you trust this folder?", and its session waited for the owner for ever.
+    #[test]
+    fn a_chat_goes_before_the_screen_of_its_terminal() {
+        let terminals = Terminals::default();
+        let asks = said(State::Waiting, 1);
+        terminals.said().insert("s".into(), Said { trust: true, ..asks.clone() });
+        let now = |open: bool| terminals.with_hooks(Vec::new(), |_| open).remove(0);
+        let news = |open: bool| terminals.news(vec![asks.state.clone().unwrap()], |_| open).into_iter().map(|s| s.state).collect::<Vec<_>>();
+        let show = |view: View| terminals.show(HashMap::from([("s".into(), view)]));
+
+        // No chat: it waits, and says for what.
+        assert_eq!((now(false).state, news(false)), (State::Waiting, vec![State::Waiting]));
+        assert!(now(false).message.is_some());
+        // The chat has an agent: the window hears once that nothing waits.
+        assert_eq!((now(true).state, now(true).message), (State::Idle, None));
+        assert_eq!((news(true), news(true)), (vec![State::Idle], vec![]));
+        // It sleeps, but the tile still shows it.
+        show(View::Chat);
+        assert_eq!((now(false).state, news(false)), (State::Idle, vec![]));
+        // The owner went over to the terminal, while the agent of the chat is still there.
+        show(View::Term);
+        assert_eq!((now(true).state, news(true)), (State::Waiting, vec![State::Waiting]));
+
+        // Real work in the hidden terminal is never masked, even when the chat is active: cannot close.
+        show(View::Chat);
+        let work = said(State::Working, 2);
+        terminals.said().insert("s".into(), work.clone());
+        let working_state = now(true);
+        assert_eq!(working_state.state, State::Working);
+        assert!(crate::tiles::checkout::idle(matches!(working_state.state, State::Working | State::Waiting), false).is_err());
+
+        // Real non-trust question in the hidden terminal stays visible too.
+        let other_q = said(State::Waiting, 3);
+        terminals.said().insert("s".into(), other_q);
+        assert_eq!(now(true).state, State::Waiting);
+
+        // Chat finished + startup trust prompt in the hidden terminal: can close.
+        terminals.said().insert("s".into(), Said { trust: true, ..asks });
+        let trust_under_chat = now(false);
+        assert_eq!(trust_under_chat.state, State::Idle);
+        assert!(crate::tiles::checkout::idle(matches!(trust_under_chat.state, State::Working | State::Waiting), false).is_ok());
     }
 
     /// Real tmux on a socket of its own, with scripts in place of the agents.
@@ -390,7 +513,7 @@ mod tests {
         let mut state = |slug: &str| {
             let now = chrono::Utc::now().timestamp_millis();
             terminals.look(&tmux, &mut watches, dir.path(), dir.path(), now);
-            terminals.with_hooks(Vec::new()).into_iter().find(|s| s.slug == slug).map(|s| s.state)
+            terminals.with_hooks(Vec::new(), |_| false).into_iter().find(|s| s.slug == slug).map(|s| s.state)
         };
         for _ in 0..40 {
             if state("codex").is_some() && state("rest").is_some() && terminals.title("claude").is_some() { break; }
@@ -489,11 +612,11 @@ mod tests {
         assert_eq!(ev1[0].state, State::Working);
         assert_eq!(ev1[0].message.as_deref(), Some("sleep"));
         assert_eq!(ev1[0].ts, 15);
-        assert_eq!(terminals.with_hooks(Vec::new())[0].state, State::Working);
+        assert_eq!(terminals.with_hooks(Vec::new(), |_| false)[0].state, State::Working);
 
         // Still running: no duplicate event, preserves original start timestamp.
         assert!(terminals.look_processes(&[sess.clone()], &pids, &busy_table, false, 20_000).is_empty());
-        assert_eq!(terminals.with_hooks(Vec::new())[0].ts, 15);
+        assert_eq!(terminals.with_hooks(Vec::new(), |_| false)[0].ts, 15);
 
         // Command finishes: emits Idle.
         let ev2 = terminals.look_processes(&[sess], &pids, &idle_table, false, 25_000);

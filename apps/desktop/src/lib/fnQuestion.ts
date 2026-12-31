@@ -11,6 +11,8 @@ export interface FnQuestionDeps {
   send(text: string, shot: ScreenCapture | null): void;
   setTimer(fn: () => void, ms: number): unknown;
   clearTimer(t: unknown): void;
+  /** Called once a released question finishes (sent or ended empty without anything to send). */
+  onDone?: () => void;
 }
 
 export class FnQuestion {
@@ -64,7 +66,13 @@ export class FnQuestion {
     }
     const text = raw.trim();
     if (text) this.finals.push(text);
-    if (this.phase === "released" && this.finals.length) this.arm(FN_GRACE_MS);
+    if (this.phase === "released") {
+      if (this.finals.length) this.arm(FN_GRACE_MS);
+      else if (!text) {
+        this.drop();
+        this.deps.onDone?.();
+      }
+    }
     return true;
   }
 
@@ -95,5 +103,6 @@ export class FnQuestion {
     const shot = this.shot;
     this.drop();
     if (text) this.deps.send(text, shot);
+    this.deps.onDone?.();
   }
 }

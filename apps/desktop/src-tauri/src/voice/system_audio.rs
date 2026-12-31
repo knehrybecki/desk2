@@ -4,9 +4,13 @@
 //!   ScreenCaptureKit (`SCStream` with `capturesAudio = YES`,
 //!   `excludesCurrentProcessAudio = YES`) loaded dynamically via the Objective-C
 //!   runtime and CoreMedia, with zero extra crate dependencies.
-//! - **Windows / Linux**: documented stub for later implementation (WASAPI
-//!   loopback on Windows, PipeWire monitor capture on Linux). Transcription
-//!   requires selecting microphone-only explicitly on those platforms.
+//! - **Windows**: cpal input on the default WASAPI render endpoint.
+//! - **Linux**: PipeWire or PulseAudio monitor of the default output.
+
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(any(windows, test))]
+mod wasapi;
 
 use super::{
     stt::RATE,
@@ -37,37 +41,29 @@ pub fn support_status() -> SystemAudioSupport {
             return SystemAudioSupport {
                 supported: true,
                 backend: "ScreenCaptureKit",
-                note: "Dźwięk systemu przez ScreenCaptureKit (macOS 13+, wymaga uprawnienia Nagrywanie ekranu).",
+                note: tr!("Wymaga zgody na nagrywanie ekranu.", "Requires Screen Recording permission."),
             };
         }
         return SystemAudioSupport {
             supported: false,
             backend: "ScreenCaptureKit",
-            note: "Przechwytywanie dźwięku systemu wymaga macOS 13.0 lub nowszego.",
+            note: tr!("Wymaga systemu macOS 13 lub nowszego.", "Requires macOS 13 or later."),
         };
     }
     #[cfg(target_os = "windows")]
     {
-        return SystemAudioSupport {
-            supported: false,
-            backend: "WASAPI loopback (planowane)",
-            note: "Dźwięk systemu na Windows (WASAPI loopback) zostanie dodany w kolejnym etapie - wybierz nagrywanie samego mikrofonu.",
-        };
+        wasapi::support_status()
     }
     #[cfg(target_os = "linux")]
     {
-        return SystemAudioSupport {
-            supported: false,
-            backend: "PipeWire (planowane)",
-            note: "Dźwięk systemu na Linuksie (PipeWire monitor) zostanie dodany w kolejnym etapie - wybierz nagrywanie samego mikrofonu.",
-        };
+        linux::support_status()
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
         SystemAudioSupport {
             supported: false,
             backend: "unsupported",
-            note: "Przechwytywanie dźwięku systemu nie jest obsługiwane na tej platformie.",
+            note: tr!("Ten system nie obsługuje nagrywania dźwięku systemu.", "System audio capture is unavailable on this platform."),
         }
     }
 }
@@ -187,7 +183,12 @@ pub fn decode_pcm_to_mono_f32(
     }
 }
 
-/// Active handle keeping the platform system-audio capture stream alive.
+#[cfg(target_os = "linux")]
+pub(super) use linux::SystemAudioStream;
+#[cfg(windows)]
+pub(super) use wasapi::SystemAudioStream;
+
+#[cfg(not(any(windows, target_os = "linux")))]
 pub struct SystemAudioStream {
     #[cfg(target_os = "macos")]
     inner: Option<macos::MacSystemAudio>,
@@ -195,6 +196,7 @@ pub struct SystemAudioStream {
     _private: (),
 }
 
+#[cfg(not(any(windows, target_os = "linux")))]
 impl SystemAudioStream {
     /// Start capturing system audio and deliver mono 16 kHz `f32` chunks to `tx`.
     pub fn start(
@@ -212,7 +214,7 @@ impl SystemAudioStream {
         }
     }
 
-    pub(super) fn take_error(&self) -> Option<String> {
+    pub(super) fn poll_error(&mut self) -> Option<String> {
         #[cfg(target_os = "macos")]
         {
             self.inner
@@ -226,6 +228,7 @@ impl SystemAudioStream {
     }
 }
 
+#[cfg(not(any(windows, target_os = "linux")))]
 impl Drop for SystemAudioStream {
     fn drop(&mut self) {
         #[cfg(target_os = "macos")]
@@ -985,8 +988,8 @@ mod tests {
         #[cfg(target_os = "macos")]
         assert_eq!(st.backend, "ScreenCaptureKit");
         #[cfg(target_os = "windows")]
-        assert!(!st.supported);
+        assert_eq!(st.backend, "WASAPI loopback");
         #[cfg(target_os = "linux")]
-        assert!(!st.supported);
+        assert!(st.backend.contains("PipeWire") || st.backend.contains("PulseAudio"));
     }
 }

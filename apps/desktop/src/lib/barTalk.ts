@@ -3,6 +3,7 @@ import { nextCaption } from "./liveStage";
 
 export interface BarTalkState {
   mode: "thinking" | "listening" | "speaking" | "muted";
+  stage?: string;
   /** What was said last; the words of the other side are gone by then. */
   you: string;
   claude: string;
@@ -89,7 +90,8 @@ export class BarTalk {
     const mode = ev.mode === "listening" || ev.mode === "speaking" || ev.mode === "muted" ? ev.mode : "thinking";
     if (mode !== "thinking") this.starting = false;
     const said = nextCaption(null, ev);
-    this.set({ ...this.state, mode, ...(said && { you: said.role === "u" ? said.text : "", claude: said.role === "a" ? said.text : "" }) });
+    const stage = this.starting && !said ? ev.text : undefined;
+    this.set({ ...this.state, mode, stage, ...(said && { you: said.role === "u" ? said.text : "", claude: said.role === "a" ? said.text : "" }) });
   }
 
   private lost(reason?: string, setup = false) {

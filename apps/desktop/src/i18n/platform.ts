@@ -38,7 +38,7 @@ const portable = new Map<string, MessageKey>([
 // Off macOS, by the Polish text. The English one is made from the translation, unless it is given here.
 const elsewhere = new Map<string, string | { pl: string; en: string }>([
   ["Dzwoni na Macu.", { pl: "Dzwoni na komputerze.", en: "Ringing on this computer." }],
-  ["Globalne dyktowanie wszędzie (Fn · ⌥⇧D)", { pl: "Globalne dyktowanie wszędzie (Alt+Shift+D)", en: "Global dictation everywhere (Alt+Shift+D)" }],
+  ["Globalne dyktowanie wszędzie (Fn · ⌥⇧D)", { pl: "Globalne dyktowanie wszędzie (Prawy Ctrl · Alt+Shift+D)", en: "Global dictation everywhere (Right Ctrl · Alt+Shift+D)" }],
   ["Wbudowany TinyASR offline (34 MB, ~60 ms) na tym Macu — działa lokalnie bez internetu", "Wbudowany TinyASR offline (34 MB, ~60 ms) na tym komputerze — działa lokalnie bez internetu"],
   // Reverb runs only in the macOS package (L-12).
   ["Teraz używany: ChatGPT słucha przez Codexa, odpowiada agent i mówi Reverb (brak głosu na żywo w tej wersji Codexa).", "Teraz używany: ChatGPT słucha przez Codexa, odpowiada agent i mówi Piper (brak głosu na żywo w tej wersji Codexa)."],
@@ -46,6 +46,7 @@ const elsewhere = new Map<string, string | { pl: string; en: string }>([
   ["{model} · TinyASR + Reverb · {steps} kroków · {actions} akcji", "{model} · TinyASR + Piper · {steps} kroków · {actions} akcji"],
   ["TinyASR + Reverb-TTS", { pl: "TinyASR + Piper", en: "TinyASR + Piper" }],
   ["TinyASR + Reverb", { pl: "TinyASR + Piper", en: "TinyASR + Piper" }],
+  ["Klikanie i ekran (wymaga zgód macOS)", { pl: "Klikanie i ekran", en: "Clicking and screen" }],
   // Saving in an editor, where ⌘S is not the shortcut of the side panel.
   ["⌘S", { pl: "Ctrl+S", en: "Ctrl+S" }],
   ["Cofnij operację Git (⌘Z / Ctrl+Z)", { pl: "Cofnij operację Git (Ctrl+Z)", en: "Undo Git operation (Ctrl+Z)" }],
@@ -84,19 +85,37 @@ const elsewhere = new Map<string, string | { pl: string; en: string }>([
   ["Miejsca na Macu są zajęte. Zadania, które mogą, idą do chmury.", { pl: "Miejsca na komputerze są zajęte. Zadania, które mogą, idą do chmury.", en: "The places on the computer are taken. Tasks that can, go to the cloud." }],
 ]);
 
+// Off macOS and Windows (where Desk takes no pictures of the screen yet), it clicks on a command and no agent looks.
+const blindElsewhere = new Map<string, string | { pl: string; en: string }>([
+  ["Klikanie i ekran (wymaga zgód macOS)", { pl: "Klikanie i pisanie na polecenie", en: "Clicking and typing on your command" }],
+  ["Agent proponuje:", { pl: "Czy zrobić to?", en: "Do this?" }],
+  ["Kliknij (Zezwól)", { pl: "Zezwól", en: "Allow" }],
+  ["Kto klika (gdy mu każesz)", { pl: "Klikanie na polecenie", en: "Clicking on your command" }],
+  ["Agent proponuje kliknięcia, a klika dopiero po Twojej zgodzie. Wybierz model z obrazem:", {
+    pl: "Uruchom klikanie, a potem powiedz albo napisz: „kliknij Zapisz”. Desk klika w oknie na wierzchu, a gdy na wierzchu jest Desk, w oknie tuż pod nim.",
+    en: "Start clicking, then say or write in Polish: “kliknij Zapisz” (click Save). Desk clicks in the window in front, or in the one right under it when Desk is in front.",
+  }],
+  ["Agent słucha, widzi ekran i proponuje działania — klika dopiero, gdy pozwolisz albo mu każesz.", { pl: "Rozmawiasz z agentem głosem.", en: "You talk with an agent by voice." }],
+  ["Gdy włączone, agent widzi ekran i pyta zanim kliknie. Gdy wyłączone, działa sam głos w tle.", {
+    pl: "Na tym systemie Desk nie robi jeszcze zrzutów ekranu, więc agent w rozmowie go nie widzi.", en: "On this system Desk does not take pictures of the screen yet, so the agent does not see it in a conversation.",
+  }],
+]);
+
 const computerIn = (english: string) => english
   .replace(/\b([Tt])h(is|e) Mac\b/g, "$1h$2 computer").replace(/\bReverb(-TTS)?\b/g, "Piper");
 
 /** Has other words on Windows and Linux. */
-export const isPortable = (literal: string) => portable.has(literal) || elsewhere.has(literal);
+export const isPortable = (literal: string) => portable.has(literal) || elsewhere.has(literal) || blindElsewhere.has(literal);
 
-export function screenTranslator(lang: Lang, mac = isMac()) {
+const onWindows = () => typeof navigator !== "undefined" && /^win/i.test(navigator.platform ?? "");
+
+export function screenTranslator(lang: Lang, mac = isMac(), windows = onWindows()) {
   const tr = makeTr(lang);
   if (mac) return tr;
   return (literal: string) => {
     const key = portable.get(literal);
     if (key) return translate(lang, key);
-    const other = elsewhere.get(literal);
+    const other = (!windows ? blindElsewhere.get(literal) : undefined) ?? elsewhere.get(literal);
     if (typeof other === "string") return lang === "pl" ? other : computerIn(tr(literal));
     return other ? other[lang] : fmtHint(tr(literal), false);
   };

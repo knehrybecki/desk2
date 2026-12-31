@@ -4,6 +4,7 @@ import { isTauriRuntime } from "@/lib/api";
 import {
   couldOverlapStage,
   layersOver,
+  makeCache,
   meets,
   SEALED,
   TOUCH,
@@ -11,6 +12,7 @@ import {
   watchFloaters,
   type Box,
   type Layer,
+  type MeasureCache,
   type StageHint,
 } from "@/lib/floaters";
 
@@ -22,6 +24,8 @@ export type Surface = "browser" | "preview" | "panel";
 export interface Bounds { x: number; y: number; width: number; height: number }
 
 const BEAT = 1_000;
+/** The mouse on its way over the window meets hundreds of elements. */
+const HOVER = 120;
 /** Longer than the animations of Desk's layers. */
 const SETTLE = 350;
 const SMALLEST = 80;
@@ -70,10 +74,8 @@ const QUIET_TRANSITIONS = new Set([
   "background-position",
 ]);
 
-const isInfiniteAnimation = (el: Element, e: Event): boolean => {
-  const style = getComputedStyle(el);
+const isInfiniteAnimation = (el: Element, name: string, style: CSSStyleDeclaration): boolean => {
   const counts = style.animationIterationCount?.split(",").map((s) => s.trim()) ?? [];
-  const name = (e as AnimationEvent).animationName;
   if (name && style.animationName) {
     const names = style.animationName.split(",").map((s) => s.trim());
     const idx = names.indexOf(name);
@@ -96,6 +98,14 @@ export function holdStage(surface: Surface, find: () => Element | null): () => v
   let stageBox: Box | null = null;
   let observedStage: Element | null = null;
   let active = new Set<Element>();
+  /** Where the stage stood and what the DOM was when it was measured. */
+  let stood = "";
+  let measured = -1;
+  /** A measurement is due in the next frame. */
+  let due = false;
+  /** Elements to judge in the next frame, with the names of their animations; `always`: a transition or a scroll. */
+  const doubts = new Map<Element, { names: Set<string>; always: boolean; starts: boolean }>();
+  let hover: number | undefined;
 
   const hint = (): StageHint => ({ el: stageEl, box: stageBox, active });
 
@@ -109,10 +119,16 @@ export function holdStage(surface: Surface, find: () => Element | null): () => v
     observedStage = next;
     if (observedStage) resizeObserver.observe(observedStage);
   };
+  const standing = (stage: Element | null) => {
+    const box = stage?.getBoundingClientRect();
+    return JSON.stringify([box && [box.left, box.top, box.right, box.bottom], window.innerWidth, window.innerHeight]);
+  };
   const measure = (): Bounds | null => {
+    measured = floaters.version();
     try {
       const stage = find();
       stageEl = stage;
+      stood = standing(stage);
       syncResizeTarget(stage);
       const box = stage && visibleBox(stage);
       stageBox = box;
@@ -127,6 +143,7 @@ export function holdStage(surface: Surface, find: () => Element | null): () => v
       // Better no page than a page over Desk.
       stageEl = null;
       stageBox = null;
+      stood = "";
       active = new Set();
       console.error("page stage", e);
       return null;
@@ -141,24 +158,70 @@ export function holdStage(surface: Surface, find: () => Element | null): () => v
     lastArea = area;
     say(area);
   };
-  const look = () => {
+  const ask = () => {
     if (document.hidden || frame) return;
     frame = requestAnimationFrame(() => {
       frame = 0;
-      if (document.hidden) return;
+      if (document.hidden) {
+        doubts.clear();
+        return;
+      }
+      // Both, so that nobody waits in `doubts`.
+      const affected = judge();
+      if (!due && !affected) return;
+      due = false;
       speak(false);
       if (performance.now() < settled) look();
     });
   };
-  const eventMayAffect = (target: Element): boolean => {
+  const look = () => {
+    due = true;
+    ask();
+  };
+  /**
+   * Could the element have to do with a layer over the stage? Says so without a style or a box: reading them in an
+   * event makes the web view work out the whole window again, and again for the next event of the same frame.
+   */
+  const related = (target: Element): boolean => {
+    if (!stageEl) return false;
+    if (target.contains(stageEl) || stageEl.contains(target)) return true;
+    for (const el of active) if (el.contains(target) || target.contains(el)) return true;
+    for (let node: Element | null = target; node && !node.contains(stageEl); node = node.parentElement) if (floaters.has(node)) return true;
+    for (const el of floaters.all()) if (target.contains(el)) return true;
+    return false;
+  };
+  const doubt = (target: Element, animation?: { name: string }, starts = false) => {
+    if (!related(target)) return;
+    const known = doubts.get(target) ?? { names: new Set<string>(), always: false, starts: false };
+    if (animation) known.names.add(animation.name);
+    else known.always = true;
+    known.starts ||= starts;
+    doubts.set(target, known);
+    ask();
+  };
+  /** Once in a frame, with one look at the styles for all of them. */
+  const judge = (): boolean => {
+    if (!doubts.size) return false;
+    const cache = makeCache();
+    let affected = false;
+    for (const [target, { names, always, starts }] of doubts) {
+      if (!target.isConnected) continue;
+      if (!always && [...names].every((name) => isInfiniteAnimation(target, name, cache.style(target)))) continue;
+      if (!mayAffect(target, cache)) continue;
+      affected = true;
+      if (starts) settled = performance.now() + SETTLE;
+    }
+    doubts.clear();
+    return affected;
+  };
+  const mayAffect = (target: Element, cache: MeasureCache): boolean => {
     const current = hint();
     if (current.el && (target === current.el || target.contains(current.el) || current.el.contains(target))) return true;
     for (const el of current.active) {
       if (el.contains(target) || target.contains(el)) return true;
     }
-    if (couldOverlapStage(target, current, undefined, true)) return true;
-    for (let node: Element | null = target.parentElement; node && node !== document.body && node !== document.documentElement; node = node.parentElement) {
-      if (floaters.has(node) && couldOverlapStage(node, current, undefined, true)) return true;
+    for (let node: Element | null = target; node && node !== document.body && node !== document.documentElement; node = node.parentElement) {
+      if ((node === target || floaters.has(node)) && couldOverlapStage(node, current, cache, true)) return true;
     }
     return false;
   };
@@ -166,8 +229,11 @@ export function holdStage(surface: Surface, find: () => Element | null): () => v
     if (e.type === "visibilitychange") {
       if (document.hidden) {
         cancelAnimationFrame(frame);
+        window.clearTimeout(hover);
+        hover = undefined;
         frame = 0;
         settled = 0;
+        doubts.clear();
       } else {
         floaters.sync();
         speak(true);
@@ -176,34 +242,44 @@ export function holdStage(surface: Surface, find: () => Element | null): () => v
     }
     if (document.hidden) return;
     const target = e.target instanceof Element ? e.target : null;
-    if (e.type === "animationstart" || e.type === "animationend") {
-      if (!target || target.closest(SEALED) || isInfiniteAnimation(target, e) || !eventMayAffect(target)) return;
-      if (e.type === "animationstart") settled = performance.now() + SETTLE;
-    } else if (e.type === "transitionrun" || e.type === "transitionend") {
-      const prop = (e as TransitionEvent).propertyName;
-      if (!target || target.closest(SEALED) || (prop && QUIET_TRANSITIONS.has(prop)) || !eventMayAffect(target)) return;
-      if (e.type === "transitionrun") settled = performance.now() + SETTLE;
+    if (target?.closest(e.type === "pointerover" || e.type === "focusin" ? ".xterm" : SEALED)) return;
+    // No change in the DOM tells of these, but they may move a layer.
+    floaters.touch();
+    if (e.type === "pointerover") {
+      hover ??= window.setTimeout(() => { hover = undefined; look(); }, HOVER);
+    } else if (!target || e.type === "focusin" || e.type === "toggle" || e.type === "fullscreenchange") {
+      // Without a target the whole page scrolled.
+      look();
+    } else if (e.type === "animationstart" || e.type === "animationend") {
+      doubt(target, { name: (e as AnimationEvent).animationName ?? "" }, e.type === "animationstart");
     } else if (e.type === "scroll") {
-      if (target) {
-        if (target.closest(SEALED)) return;
-        if (stageEl && stageBox && !target.contains(stageEl) && !meets(stageBox, target.getBoundingClientRect(), TOUCH)) return;
-      }
-    } else if (e.type === "pointerover" || e.type === "focusin") {
-      if (target?.closest(".xterm")) return;
+      doubt(target);
+    } else if (!QUIET_TRANSITIONS.has((e as TransitionEvent).propertyName)) {
+      doubt(target, undefined, e.type === "transitionrun");
     }
-    look();
   };
   // Not only in a frame: an unseen window draws none.
   const onResize = () => {
+    floaters.touch();
     if (!document.hidden) speak(true);
   };
 
   const resizeObserver = typeof ResizeObserver === "function" ? new ResizeObserver(() => look()) : null;
   const floaters = watchFloaters(look, hint);
+  /** Is there a reason to measure again? At rest only the place of the stage itself is looked at. */
+  const moved = () => {
+    if (measured !== floaters.version()) return true;
+    try {
+      const stage = find();
+      return stage !== stageEl || standing(stage) !== stood;
+    } catch {
+      return true;
+    }
+  };
   // A covered window keeps its page where it was, without measuring: a page nobody speaks for is hidden, and a hidden
   // page stops, with its music, its sign-in and the work of an agent.
   const beat = window.setInterval(() => {
-    if (!document.hidden) speak(true);
+    if (!document.hidden && moved()) speak(true);
     else if (lastArea) say(lastArea);
   }, BEAT);
   EVENTS.forEach((name) => document.addEventListener(name, onEvent, true));
@@ -211,6 +287,7 @@ export function holdStage(surface: Surface, find: () => Element | null): () => v
   if (!document.hidden) speak(true);
   return () => {
     cancelAnimationFrame(frame);
+    window.clearTimeout(hover);
     window.clearInterval(beat);
     resizeObserver?.disconnect();
     floaters.stop();

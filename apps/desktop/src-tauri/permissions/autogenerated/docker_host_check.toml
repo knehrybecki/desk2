@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-docker-host-check"
+description = "Enables the docker_host_check command without any pre-configured scope."
+commands.allow = ["docker_host_check"]
+
+[[permission]]
+identifier = "deny-docker-host-check"
+description = "Denies the docker_host_check command without any pre-configured scope."
+commands.deny = ["docker_host_check"]

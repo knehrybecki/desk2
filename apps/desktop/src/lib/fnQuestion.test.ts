@@ -100,4 +100,19 @@ describe("FnQuestion", () => {
     vi.advanceTimersByTime(FN_GRACE_MS);
     expect(sent).toEqual([{ text: "fresh B", shot: shotB }]);
   });
+
+  it("finishes immediately on an empty final after release when nothing was spoken", () => {
+    const done = vi.fn();
+    const q = new FnQuestion({
+      send: vi.fn(),
+      onDone: done,
+      setTimer: (fn, ms) => setTimeout(fn, ms),
+      clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
+    });
+    q.press(4);
+    expect(q.release(4)).toBe(true);
+    expect(q.final("", 4)).toBe(true);
+    expect(q.pending).toBe(false);
+    expect(done).toHaveBeenCalledOnce();
+  });
 });

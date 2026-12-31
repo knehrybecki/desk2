@@ -95,7 +95,7 @@ impl Desk {
         let flows = self.app.try_state::<flow::host::AppFlows>().map(|f| f.0.runs()).unwrap_or_default();
         // A workflow gives its sessions their work itself.
         let led = |slug: &str| flows.iter().any(|run| run.active() && run.role_of(slug).is_some());
-        let hooks = app.states();
+        let hooks = app.states(&self.app.state::<chat::Chats>());
         let open: Vec<RemoteSession> = app.tiles(&self.app.state::<chat::Chats>()).into_iter().map(|t| t.info)
             .filter(|s| s.agent != "shell" && wanted(Path::new(&s.path)) && !led(&s.slug))
             .map(|s| {

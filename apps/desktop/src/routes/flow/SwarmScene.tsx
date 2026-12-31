@@ -12,7 +12,7 @@ const DOT: Record<SwarmTone, string> = { work: "dot--accent is-work", done: "dot
 export const dotOf = (tone: SwarmTone, asks = false) => `dot ${DOT[tone]}${tone === "wait" && asks ? " is-ask" : ""}`;
 
 /** What the face of an agent does: it works, or it asks the owner. Waiting for a limit or for another agent is rest. */
-export const swarmFace = (a: SwarmAgent) => (a.tone === "work" ? "thinking" : a.tone === "wait" && a.asks ? "waiting-for-approval" : "idle");
+export const swarmFace = (a: SwarmAgent) => (a.tone === "work" ? "working" : a.tone === "wait" && a.asks ? "waiting-for-approval" : "idle");
 
 export function SwarmStatus({ tone, text, asks }: { tone: SwarmTone; text: string; asks?: boolean }) {
   return (

@@ -1,0 +1,116 @@
+/* The message field, "Zorza" (owner accepted the mockup "Własny UI 1: pole pisania", 2026-12-29). The light sits at the
+   lower edge, so the words stand on a calm ground. It moves only while somebody speaks, thinks or works. */
+@property --c1 { syntax: "<color>"; inherits: true; initial-value: gray; }
+@property --c2 { syntax: "<color>"; inherits: true; initial-value: gray; }
+@property --c3 { syntax: "<color>"; inherits: true; initial-value: gray; }
+
+.dc-talk .composer {
+  /* Counted from a role, so a new theme gives nothing here; a grey accent stays silver. */
+  --glow: var(--accent);
+  --glow-max: .17;
+  --lum: .7;
+  --h2: 58;
+  --h3: 52;
+  --c1: oklch(from var(--glow) var(--lum) min(calc(c * 2.5), var(--glow-max)) h);
+  --c2: oklch(from var(--glow) var(--lum) min(calc(c * 2.5), var(--glow-max)) calc(h + var(--h2)));
+  --c3: oklch(from var(--glow) calc(var(--lum) + .06) min(calc(c * 2.2), calc(var(--glow-max) * .82)) calc(h - var(--h3)));
+  --aura: .62;
+  --halo: .6;
+  --drift: 4.4s;
+  --edge: color-mix(in oklab, white 9%, transparent);
+  isolation: isolate;
+  border-color: var(--hairline-strong);
+  background: linear-gradient(180deg, color-mix(in oklab, var(--fg) 4%, var(--elevated)), var(--elevated) 62%);
+  box-shadow: inset 0 1px 0 var(--edge), var(--shadow-control), 0 10px 24px -10px color-mix(in oklab, black var(--deep, 60%), transparent), 0 28px 56px -28px color-mix(in oklab, black var(--deep, 60%), transparent);
+  transition: --c1 .6s ease, --c2 .6s ease, --c3 .6s ease;
+}
+:is([data-theme="light"], [data-theme="mgla"], [data-theme="sakura"]) .dc-talk .composer { --lum: .76; --edge: white; --deep: 20%; }
+.dc-talk .composer:is([data-light="thinking"], [data-light="improving"]) { --glow: var(--violet); --drift: 1.9s; }
+.dc-talk .composer[data-light="speaking"] { --glow: var(--emerald); --h2: 48; --h3: 26; }
+.dc-talk .composer[data-light="muted"] { --glow: var(--amber); --h2: 0; --h3: 14; }
+/* The light of an agent at work has the colour of that agent; the green sign beside its name says that it works. */
+.dc-talk .composer[data-light="working"] { --h2: 26; --h3: 34; --drift: 5.2s; }
+.dc-talk .composer[data-light="working"][data-agent]:not([data-agent=""], [data-agent="auto"]) { --glow: var(--agent-codex); --glow-max: .009; }
+.dc-talk .composer[data-light="working"]:is([data-agent="claude"], [data-agent="lider"], [data-agent="claude-code"]) { --glow: var(--agent-claude); --glow-max: .136; }
+.dc-talk .composer[data-light="working"][data-agent="gemini"] { --glow: var(--agent-gemini); --glow-max: .17; }
+.dc-talk .composer[data-light="working"]:is([data-agent="antigravity"], [data-agent="agy"]) { --glow: var(--agent-antigravity); --glow-max: .128; }
+.dc-talk .composer[data-light="working"]:is([data-agent="mistral"], [data-agent="mistral-vibe"], [data-agent="vibe"]) { --glow: var(--agent-mistral); --glow-max: .17; }
+.dc-talk .composer[data-light="working"][data-agent="amp"] { --glow: var(--agent-amp); --glow-max: .068; }
+.dc-talk .composer[data-light="working"]:is([data-agent="cursor"], [data-agent="cursor-agent"]) { --glow: var(--agent-cursor); --glow-max: .009; }
+.dc-talk .composer[data-light="working"]:is([data-agent="grok"], [data-agent="krytyk"]) { --glow: var(--agent-grok); --glow-max: .009; }
+
+/* ---- light ---- */
+.cl-light, .cl-aura, .cl-aura > div, .cl-ring { position: absolute; inset: 0; border-radius: inherit; pointer-events: none; }
+.cl-light { z-index: -1; }
+.cl-aura { overflow: hidden; }
+.cl-aura > div { transform-origin: 50% 100%; -webkit-mask: linear-gradient(0deg, black, color-mix(in oklab, black 38%, transparent) 42%, transparent 88%); mask: linear-gradient(0deg, black, color-mix(in oklab, black 38%, transparent) 42%, transparent 88%); opacity: calc(var(--aura) * .34); transition: opacity .5s ease; }
+.cl-light i { position: absolute; border-radius: 9999px; }
+.cl-aura i:nth-child(1) { left: -12%; bottom: -120px; width: 58%; height: 210px; background: radial-gradient(closest-side, var(--c1), transparent); }
+.cl-aura i:nth-child(2) { left: 30%; bottom: -140px; width: 54%; height: 230px; background: radial-gradient(closest-side, var(--c2), transparent); }
+.cl-aura i:nth-child(3) { right: -14%; bottom: -120px; width: 56%; height: 210px; background: radial-gradient(closest-side, var(--c3), transparent); }
+/* Only what falls under the field: the rest would lie on the field itself. */
+.cl-halo { position: absolute; inset: auto 2% -30px; height: 96px; clip-path: inset(67px -10% -10px); opacity: calc(var(--halo) * .18); transition: opacity .5s ease; }
+.cl-halo i { top: 0; width: 46%; height: 100%; }
+.cl-halo i:nth-child(1) { left: -4%; background: radial-gradient(closest-side, var(--c1), transparent); }
+.cl-halo i:nth-child(2) { left: 28%; background: radial-gradient(closest-side, var(--c2), transparent); }
+.cl-halo i:nth-child(3) { right: -4%; background: radial-gradient(closest-side, var(--c3), transparent); }
+.cl-ring { inset: -1px; border: 1.5px solid transparent; background: linear-gradient(90deg, var(--c1), var(--c2) 50%, var(--c3)) border-box; mask: linear-gradient(0deg, black, color-mix(in oklab, black 16%, transparent)) border-box intersect, linear-gradient(black 0 0) padding-box exclude, linear-gradient(black 0 0) border-box; opacity: .35; transition: opacity .4s ease; }
+
+.composer:is(:focus-within, [data-light="ready"]) :is(.cl-aura > div) { opacity: calc(var(--aura) * .66); }
+.composer:is(:focus-within, [data-light="ready"]) .cl-halo { opacity: calc(var(--halo) * .5); }
+.composer:is(:focus-within, [data-light="ready"]) .cl-ring { opacity: .8; }
+.composer:is([data-light="listening"], [data-light="thinking"], [data-light="speaking"], [data-light="dictating"], [data-light="improving"], [data-light="working"], [data-dropping="true"]) .cl-aura > div { opacity: var(--aura); }
+.composer:is([data-light="listening"], [data-light="thinking"], [data-light="speaking"], [data-light="dictating"], [data-light="improving"], [data-light="working"], [data-dropping="true"]) .cl-halo { opacity: var(--halo); }
+.composer:is([data-light="listening"], [data-light="thinking"], [data-light="speaking"], [data-light="dictating"], [data-light="improving"], [data-light="working"], [data-dropping="true"]) .cl-ring { opacity: 1; }
+.composer[data-light="muted"] .cl-light :is(.cl-aura > div, .cl-halo, .cl-ring) { opacity: .28; }
+
+.composer:is([data-light="listening"], [data-light="thinking"], [data-light="speaking"], [data-light="dictating"], [data-light="improving"], [data-light="working"]) .cl-light i { animation: cl-drift-1 var(--drift) var(--m-ease-sway) infinite alternate; }
+.composer:is([data-light="listening"], [data-light="thinking"], [data-light="speaking"], [data-light="dictating"], [data-light="improving"], [data-light="working"]) .cl-light i:nth-child(2) { animation-name: cl-drift-2; animation-duration: calc(var(--drift) * 1.27); }
+.composer:is([data-light="listening"], [data-light="thinking"], [data-light="speaking"], [data-light="dictating"], [data-light="improving"], [data-light="working"]) .cl-light i:nth-child(3) { animation-name: cl-drift-3; animation-duration: calc(var(--drift) * .86); }
+@keyframes cl-drift-1 { to { transform: translateX(62%) scale(1.12, 1.2); } }
+@keyframes cl-drift-2 { from { transform: translateX(-34%); } to { transform: translateX(36%) scale(.9, 1.25); } }
+@keyframes cl-drift-3 { to { transform: translateX(-66%) scale(1.16, 1.1); } }
+
+/* ---- who does what ---- */
+.cl-state { display: grid; grid-template-rows: 0fr; margin-bottom: calc(-1 * var(--space-2)); opacity: 0; visibility: hidden; transition: grid-template-rows var(--m-enter) var(--m-ease-out), margin-bottom var(--m-enter) var(--m-ease-out), opacity var(--m-base) ease, visibility var(--m-enter); }
+.cl-state[data-open="true"] { grid-template-rows: 1fr; margin-bottom: 0; opacity: 1; visibility: visible; }
+.cl-state > div { min-height: 0; overflow: hidden; }
+.dc-talk :is(.cl-row, .live-inline-bar) { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 28px; font-size: 12px; color: var(--fg-muted); white-space: nowrap; }
+.dc-talk :is(.cl-row b, .live-inline-label) { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--fg); font-weight: 600; }
+.cl-row b { flex-shrink: .2; }
+.cl-step { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* A folded row is still in the page: its sign must not turn there unseen. */
+.cl-state:not([data-open="true"]) .cl-sign { animation: none; }
+.cl-clock { flex: none; font-variant-numeric: tabular-nums; }
+/* A turning circle works, a dot listens or speaks, a square is silent: each state has its own shape. */
+.cl-sign { flex: none; width: 12px; height: 12px; border-radius: 9999px; border: 2.5px solid var(--c1); border-right-color: transparent; animation: se-spin var(--m-state-work) linear infinite; }
+.cl-sign[data-state="working"] { border-color: var(--emerald); border-right-color: transparent; }
+.cl-sign:is([data-state="listening"], [data-state="speaking"], [data-state="muted"]) { width: 8px; height: 8px; margin: 2px; border: 0; background: var(--c1); animation: none; }
+.cl-sign[data-state="muted"] { border-radius: 1px; background: var(--amber); }
+.cl-caption { margin: 0; font-size: 16px; line-height: 24px; font-weight: 500; letter-spacing: -.01em; color: var(--fg); text-wrap: pretty; overflow-wrap: anywhere; max-height: 96px; overflow-y: auto; }
+.dc-talk .live-inline-err { min-width: 0; max-width: 240px; overflow: hidden; text-overflow: ellipsis; color: var(--rose); }
+.dc-talk .live-inline-btn { display: inline-flex; align-items: center; justify-content: center; flex: none; min-width: 28px; height: 28px; padding: 0 8px; border-radius: 8px; color: var(--fg-muted); font-size: 12px; font-weight: 500; }
+.dc-talk .live-inline-btn:hover { color: var(--fg); background: color-mix(in oklab, var(--fg) 9%, transparent); }
+.dc-talk .live-inline-btn.is-end:hover { color: var(--rose); }
+
+/* ---- tools on the light: a little brighter than on a bare card, for a contrast of 4.5 : 1 ---- */
+.dc-talk .composer :is(.ctool:not([data-mode="full"], [aria-pressed="true"]), .cl-row, .live-inline-btn),
+.dc-talk .chat-appearance .composer textarea::placeholder,
+.dc-talk .chat-appearance .comp-meta :is(.meta-btn:not(:hover, [aria-expanded="true"]), .muted) { color: color-mix(in oklab, var(--fg) 45%, var(--fg-muted)); }
+.dc-talk .composer .ctool[data-mode="full"] { color: color-mix(in oklab, var(--amber) 72%, var(--fg)); }
+.dc-talk .composer :is(.ctool, .model-pick):is(:hover, [aria-expanded="true"]) { background: color-mix(in oklab, var(--fg) 9%, transparent); }
+.dc-talk .composer .model-pick .eff:not([data-tier="max"]) { color: color-mix(in oklab, var(--accent) 30%, var(--fg)); }
+.dc-talk .composer :is(.pm-tool, .live-call-btn)[aria-pressed="true"] { color: var(--fg); background: color-mix(in oklab, var(--c1) 22%, transparent); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--c1) 55%, transparent), inset 0 1px 0 var(--edge); }
+/* Nothing to send: put out. The first letter lights it. */
+.dc-talk .composer .send { background: linear-gradient(180deg, var(--cta-bg), color-mix(in oklab, var(--cta-bg) 80%, var(--c1))); box-shadow: inset 0 1px 0 color-mix(in oklab, white 45%, transparent), var(--shadow-control), 0 4px 18px -2px color-mix(in oklab, var(--c1) 75%, transparent); transition: background-color var(--m-base) ease, color var(--m-base) ease, box-shadow var(--m-base) ease, scale var(--m-fast) ease-out; }
+.dc-talk .composer .send:disabled { opacity: 1; color: var(--fg-subtle); background: color-mix(in oklab, var(--fg) 9%, transparent); box-shadow: inset 0 0 0 1px var(--hairline); }
+.dc-talk .composer .dict-wave-bar { background: linear-gradient(180deg, var(--c3), var(--c1) 50%, var(--c2)); }
+.dc-talk .composer .dict-wave { mask: linear-gradient(90deg, transparent, black 22%); }
+.dc-talk .comp-meta { position: relative; }
+
+/* A low tile keeps its room for the conversation; the line under the answer says that the agent works. */
+@container thread (max-height: 340px) { .cl-state { display: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .cl-light i, .cl-sign { animation: none !important; }
+  .cl-state { transition: opacity var(--m-base) ease; }
+}

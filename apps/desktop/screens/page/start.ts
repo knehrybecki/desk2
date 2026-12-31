@@ -19,6 +19,10 @@ const handle = {
   answer(answers: Record<string, Json>) {
     for (const [name, value] of Object.entries(answers)) handle.api[name] = async () => structuredClone(value);
   },
+  /** Conversations that the demo data does not have: options of `ChatStore.create`. */
+  create(list: Record<string, Json>[]) {
+    for (const options of list) kept.store?.create(options as never);
+  },
   /** What an agent would say: events of `chat://event`, each a second after the one before. */
   say(chatId: string, events: Record<string, Json>[]) {
     // The conversation of a tile that nobody wrote in yet has no process, and the store drops events of such a one.

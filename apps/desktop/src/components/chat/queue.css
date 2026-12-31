@@ -1,6 +1,7 @@
-/* Queue of AI Elements: one card with its name and number, the messages are rows in it. */
-.queue{display:flex;flex-direction:column;gap:var(--space-1);max-height:min(46vh,420px);overflow:auto;padding:var(--space-2);border:1px solid var(--hairline-strong);border-radius:var(--radius-2xl);background:var(--elevated);box-shadow:var(--shadow-control);font-size:var(--text-ui)}
-.queue-title{flex:none;padding:var(--space-1\.5) var(--space-3);border-radius:var(--radius-lg);background:color-mix(in oklab,var(--fg) 4%,transparent);color:var(--fg-muted);font-size:13px;line-height:20px;font-weight:500}
+/* Queue of AI Elements styled with Poświata (mockup "Własny UI 5: wiadomości", 2026-12-29). */
+.queue{--q-lum:.72;--q-c1:oklch(from var(--accent) var(--q-lum) min(calc(c * 2.5),.17) h);--q-edge:color-mix(in oklab,white 8%,transparent);display:flex;flex-direction:column;gap:var(--space-1);max-height:min(46vh,420px);overflow:auto;padding:var(--space-2);border:1px solid var(--hairline-strong);border-radius:var(--radius-2xl);background:linear-gradient(180deg,color-mix(in oklab,var(--fg) 5%,var(--elevated)),var(--elevated));box-shadow:inset 0 1px 0 var(--q-edge),var(--shadow-control);font-size:var(--text-ui)}
+:is([data-theme="light"],[data-theme="mgla"],[data-theme="sakura"]) .queue{--q-lum:.6;--q-edge:transparent}
+.queue-title{flex:none;padding:var(--space-1) var(--space-3);color:var(--fg-muted);font-size:13px;line-height:20px;font-weight:500}
 .queue-title span{margin-left:var(--space-1);font-variant-numeric:tabular-nums}
 .queue>ul{display:flex;flex-direction:column;margin:0;padding:0;list-style:none}
 .queue-list{transition:opacity var(--m-fast, 140ms) ease}
@@ -14,15 +15,15 @@
 @keyframes queueLeave{to{grid-template-rows:0fr;opacity:0}}
 @keyframes queueToChat{to{grid-template-rows:0fr;opacity:0;transform:translateY(-10px)}}
 .queue-head{display:flex;align-items:flex-start;gap:var(--space-0\.5)}
-.queue-head::before{content:"";flex:none;width:10px;height:10px;margin:var(--space-2) var(--space-1\.5) 0 0;border:1px solid var(--fg-subtle);border-radius:9999px}
+.queue-head::before{content:"";flex:none;width:10px;height:10px;margin:var(--space-2) var(--space-1\.5) 0 0;border:0;border-radius:9999px;background:var(--q-c1);opacity:.9}
 .queue-head .icon-btn{width:24px;height:24px}
 .queue-text{flex:1;min-width:0;margin:0;padding-top:var(--space-0\.5);font-size:13px;line-height:20px;color:var(--fg);overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
 .queue-item>:not(.queue-head){margin-left:var(--space-4)}
 .queue-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
 .queue-modes{display:flex;flex-wrap:wrap;gap:2px;margin-left:-6px}
 .queue-modes button,.queue-send,.queue-later{display:inline-flex;align-items:center;gap:var(--space-1);height:26px;padding:0 8px;border-radius:8px;font-size:12px;color:var(--fg-muted);white-space:nowrap;transition:background-color var(--m-fast, 140ms) ease,color var(--m-fast, 140ms) ease}
-.queue-modes button:hover,.queue-later:hover{background:var(--elevated-2);color:var(--fg)}
-.queue-modes button[aria-pressed="true"]{background:color-mix(in oklab,var(--fg) 12%,transparent);color:var(--fg);font-weight:600}
+.queue-modes button:hover,.queue-later:hover{background:color-mix(in oklab,var(--fg) 8%,transparent);color:var(--fg)}
+.queue-modes button[aria-pressed="true"]{background:color-mix(in oklab,var(--q-c1) 18%,transparent);box-shadow:inset 0 0 0 1px color-mix(in oklab,var(--q-c1) 40%,transparent);color:var(--fg);font-weight:600}
 .queue-send{margin-left:auto;background:var(--cta-bg);color:var(--cta-fg);font-weight:600}
 .queue-later{align-self:flex-start}
 .queue-answer{max-height:240px;overflow:auto;padding:8px 4px 4px;border-top:1px solid var(--hairline);font-size:13px;line-height:1.52}

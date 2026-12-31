@@ -106,14 +106,15 @@ it("gives a bot to Mistral Vibe", async () => {
 
 it("keeps the button that saves in sight on a low window: only the fields scroll", async () => {
   await openForm("Edytuj bota");
-  const fields = host.querySelector<HTMLElement>(".nb-dlg > .nb-body")!;
+  const fields = host.querySelector<HTMLElement>(".bots-form > .nb-body")!;
   expect(fields.contains(host.querySelector(".nb-name"))).toBe(true);
   expect(fields.contains(host.querySelector('select[aria-label="Uprawnienia"]'))).toBe(true);
-  const saves = [...host.querySelectorAll(".nb-dlg button.btn-primary")].find((b) => b.textContent?.startsWith("Zapisz"))!;
+  const saves = [...host.querySelectorAll(".bots-form button.btn-primary")].find((b) => b.textContent?.startsWith("Zapisz"))!;
   expect(fields.contains(saves)).toBe(false);
+  // The dialog is never higher than the window and does not scroll itself.
+  expect(readFileSync("../../packages/ui/src/styles/kit-coss.css", "utf8")).toMatch(/\n\.dialog \{[^}]*max-height: min\(100%, calc\(100vh/);
+  expect(readFileSync("src/routes/bots.css", "utf8")).toMatch(/\.bots-form \{[^}]*overflow: hidden/);
   const styles = readFileSync("src/styles/rozmowa.css", "utf8");
-  expect(styles).toMatch(/\.nb-scrim \{[^}]*grid-template-rows:minmax\(0,1fr\)/);
-  expect(styles).toMatch(/\.nb-dlg \{ max-height:calc\(100%/);
   expect(styles).toMatch(/\.nb-body \{[^}]*min-height:0; overflow-y:auto/);
 });
 

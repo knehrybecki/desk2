@@ -98,15 +98,28 @@ describe("the state of a conversation", () => {
     expect(state(thread({ busy: true }), notices([], [{ ...row, chat: "talk:other" }])).status).toBe("working");
   });
 
-  it("shows an error of the last answer, also of a conversation without a tab", () => {
-    expect(state(thread({ error: "zepsute" })).status).toBe("error");
-    expect(state(thread({ turns: [answer({ error: "zepsute" })] })).status).toBe("error");
-    expect(state(undefined, notices([], [{ chat: "talk:c1", part: "waiting", kind: "failed" }])).status).toBe("error");
+  it("shows an error of the last answer with detail, also of a conversation without a tab", () => {
+    expect(state(thread({ error: "zepsute" }))).toEqual({ status: "error", unread: false, now: "zepsute" });
+    expect(state(thread({ turns: [answer({ error: "zepsute" })] }))).toEqual({ status: "error", unread: false, now: "zepsute" });
+    expect(state(undefined, notices([], [{ chat: "talk:c1", part: "waiting", kind: "failed", text: "Brak połączenia" }]))).toEqual({ status: "error", unread: false, now: "Brak połączenia" });
   });
 
-  it("is finished and unread while it has a dot, open in a tab or not", () => {
-    expect(state(thread({ turns: [answer()] }), notices(["talk:c1"]))).toEqual({ status: "finished", unread: true });
-    expect(state(undefined, notices(["talk:c1"]))).toEqual({ status: "finished", unread: true });
+  it("keeps unread separate from status without setting finished", () => {
+    expect(state(thread({ turns: [answer()] }), notices(["talk:c1"]))).toEqual({ status: "", unread: true });
+    expect(state(undefined, notices(["talk:c1"]))).toEqual({ status: "", unread: true });
+  });
+
+  it("reports current waiting question and active tool step without churning on streaming text", () => {
+    const pending = { id: "r1", tool: "Write", summary: JSON.stringify({ file_path: "rabaty.xlsx", content: "x" }) } as ChatState["pending"];
+    const waitRes = state(thread({ busy: true, pending }));
+    expect(waitRes.status).toBe("waiting");
+    expect(waitRes.now).toContain("rabaty.xlsx");
+
+    const toolTurn = answer({ running: true, blocks: [{ kind: "tool", id: "t1", name: "Read", input: JSON.stringify({ file_path: "src/vat.ts" }), status: "running" }] });
+    expect(state(thread({ busy: true, turns: [toolTurn] }))).toEqual({ status: "working", unread: false, now: "Czyta vat.ts" });
+
+    const streamingTurn = answer({ running: true, blocks: [{ kind: "text", text: "Słowo po słowie…" }] });
+    expect(state(thread({ busy: true, turns: [streamingTurn] }))).toEqual({ status: "working", unread: false });
   });
 
   it("works again over an unread answer", () => {

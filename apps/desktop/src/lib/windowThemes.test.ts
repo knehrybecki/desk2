@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { THEMES as TERMINAL_THEMES, themeById } from "./themes";
 import { DEFAULT_WINDOW_THEME, WINDOW_THEMES, windowThemeById } from "./windowThemes";
-import css from "../styles/desk-proto.css?raw";
+import { readFileSync } from "node:fs";
+
+const css = readFileSync(new URL("../../../../packages/ui/src/styles/tokens.css", import.meta.url), "utf8");
 
 describe("window themes", () => {
   it("has the 12 mockup themes", () => {

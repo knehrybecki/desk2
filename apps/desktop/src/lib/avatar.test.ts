@@ -9,7 +9,10 @@ import {
   mapAvatarState,
   resolveAvatarSpec,
 } from "@desk2/protocol";
+import { outline, type AvatarForm } from "./avatarForms";
+import { avatarToneStyle } from "@/components/AgentAvatar";
 import { BOT_AVATAR_SELECTOR } from "./botEyes";
+import { BOT_AVATARS, OPENBOT_QUICK_PRESETS } from "./botPresets";
 import { compile } from "@/dc/logic";
 import { renderTemplate } from "@/dc/render";
 
@@ -18,7 +21,6 @@ describe("mapAvatarState", () => {
     expect(mapAvatarState(undefined)).toBe("idle");
     expect(mapAvatarState(null)).toBe("idle");
     expect(mapAvatarState({})).toBe("idle");
-    expect(mapAvatarState({ status: "completed" })).toBe("idle");
     expect(mapAvatarState({ status: "paused" })).toBe("idle");
   });
 
@@ -69,15 +71,18 @@ describe("mapAvatarState", () => {
   });
 
   it("ignores blank error strings and falls through to active flags", () => {
-    expect(mapAvatarState({ error: "   ", working: true })).toBe("thinking");
+    expect(mapAvatarState({ error: "   ", working: true })).toBe("working");
     expect(mapAvatarState({ error: "", speaking: true })).toBe("speaking");
   });
 
   it("maps Desk status strings across sessions, workflows, bots, and calls", () => {
-    expect(mapAvatarState({ status: "working" })).toBe("thinking");
-    expect(mapAvatarState({ status: "running" })).toBe("thinking");
-    expect(mapAvatarState({ status: "streaming" })).toBe("thinking");
-    expect(mapAvatarState({ status: "listening" })).toBe("thinking");
+    expect(mapAvatarState({ status: "working" })).toBe("working");
+    expect(mapAvatarState({ status: "running" })).toBe("working");
+    expect(mapAvatarState({ status: "streaming" })).toBe("working");
+    expect(mapAvatarState({ status: "connecting", busy: true })).toBe("thinking");
+    expect(mapAvatarState({ status: "listening" })).toBe("listening");
+    expect(mapAvatarState({ status: "background" })).toBe("background");
+    expect(mapAvatarState({ status: "wakes" })).toBe("asleep");
 
     expect(mapAvatarState({ status: "waiting" })).toBe("waiting-for-approval");
     expect(mapAvatarState({ status: "ringing" })).toBe("waiting-for-approval");
@@ -91,15 +96,16 @@ describe("mapAvatarState", () => {
     expect(mapAvatarState({ status: "stopped" })).toBe("error");
     expect(mapAvatarState({ status: "rejected" })).toBe("error");
 
-    expect(mapAvatarState({ status: "done" })).toBe("idle");
+    expect(mapAvatarState({ status: "done" })).toBe("done");
+    expect(mapAvatarState({ status: "finished" })).toBe("done");
     expect(mapAvatarState({ status: "queued" })).toBe("idle");
     expect(mapAvatarState({ status: "unknown-status" })).toBe("idle");
   });
 
-  it("maps boolean activity indicators to thinking", () => {
-    expect(mapAvatarState({ busy: true })).toBe("thinking");
-    expect(mapAvatarState({ working: true })).toBe("thinking");
-    expect(mapAvatarState({ live: true })).toBe("thinking");
+  it("maps boolean activity indicators to working", () => {
+    expect(mapAvatarState({ busy: true })).toBe("working");
+    expect(mapAvatarState({ working: true })).toBe("working");
+    expect(mapAvatarState({ live: true })).toBe("working");
   });
 });
 
@@ -114,9 +120,13 @@ describe("defensive avatar inputs", () => {
     }
   });
 
-  it("keeps body and eye tokens when a provider alias is used", () => {
+  it("keeps body and eye tokens when a provider alias is used, and gives Antigravity its own brand entry", () => {
     expect(resolveAvatarSpec("codex").colorVar).toBe("--agent-codex");
-    expect(resolveAvatarSpec("antigravity").shape).toBe(resolveAvatarSpec("gemini").shape);
+    expect(resolveAvatarSpec("dot").baseColor).toBe(resolveAvatarSpec("codex").baseColor);
+    expect(resolveAvatarSpec("chatgpt").baseColor).toBe(resolveAvatarSpec("codex").baseColor);
+    expect(resolveAvatarSpec("antigravity").colorVar).toBe("--agent-antigravity");
+    expect(resolveAvatarSpec("agy").baseColor).toBe(resolveAvatarSpec("antigravity").baseColor);
+    expect(resolveAvatarSpec("antigravity").baseColor).not.toBe(resolveAvatarSpec("gemini").baseColor);
   });
 });
 
@@ -127,7 +137,6 @@ describe("audio level helpers", () => {
     expect(render(0)).toContain('data-has-level="true"');
     expect(render(0)).toContain("--av-level:0.000");
     expect(render(0.25)).toContain("--av-level:0.250");
-    expect(render(0.25)).toContain("desk-av__mouth");
     expect(render(null)).toContain('data-has-level="false"');
   });
 
@@ -136,12 +145,80 @@ describe("audio level helpers", () => {
     const codexHtml = renderToStaticMarkup(renderTemplate(compile('<desk-avatar id="codex"></desk-avatar>'), {}));
     const botHtml = renderToStaticMarkup(renderTemplate(compile('<desk-avatar id="bot-blob-orange"></desk-avatar>'), {}));
     expect(claudeHtml).toContain('data-av-brand="claude"');
+    expect(claudeHtml).toContain("--av-base:#D97757");
     expect(claudeHtml).not.toContain("desk-av__eyes");
     expect(codexHtml).toContain('data-av-brand="codex"');
+    expect(codexHtml).toContain("--av-base:#60636C");
     expect(codexHtml).not.toContain("desk-av__eyes");
     expect(botHtml).toContain("desk-av__eyes");
     expect(botHtml).toContain("desk-av--bot");
     expect(claudeHtml).not.toContain("desk-av--bot");
+
+    for (const [id, expectedBrand] of [
+      ["dot", "codex"],
+      ["chatgpt", "codex"],
+      ["agy", "antigravity"],
+      ["opencode2", "opencode"],
+      ["amp", "amp"],
+      ["copilot", "copilot"],
+      ["devin", "devin"],
+      ["goose", "goose"],
+      ["kiro", "kiro"],
+    ] as const) {
+      const html = renderToStaticMarkup(renderTemplate(compile(`<desk-avatar id="${id}"></desk-avatar>`), {}));
+      expect(html).toContain(`data-av-brand="${expectedBrand}"`);
+      expect(html).toContain("desk-av--brand");
+      expect(html).not.toContain("desk-av__eyes");
+    }
+  });
+
+  it("sets row and tab light tones from true brand hues and strengths", () => {
+    const baseOf = (id: string) => (avatarToneStyle(id) as Record<string, string>)["--av-base"];
+    expect(baseOf("claude")).toBe("oklch(0.66 0.0756 39)");
+    expect(baseOf("codex")).toBe("oklch(0.66 0.0047 260)");
+    expect(baseOf("dot")).toBe(baseOf("codex"));
+    expect(baseOf("chatgpt")).toBe(baseOf("codex"));
+    expect(baseOf("gemini")).toBe("oklch(0.66 0.0944 258)");
+    expect(baseOf("antigravity")).toBe("oklch(0.66 0.0708 258)");
+    expect(baseOf("agy")).toBe(baseOf("antigravity"));
+    expect(baseOf("mistral-vibe")).toBe("oklch(0.66 0.0944 38)");
+    expect(baseOf("amp")).toBe("oklch(0.66 0.0378 130)");
+    expect(baseOf("cursor")).toBe("oklch(0.66 0.0047 90)");
+    expect(baseOf("grok")).toBe("oklch(0.66 0.0047 260)");
+    expect(baseOf("opencode2")).toBe("oklch(0.66 0.0047 260)");
+    // Bots keep their hex base colour unchanged.
+    expect(baseOf("bot-blob-orange")).toBe("#E3794A");
+  });
+
+  it("keeps every brand Stworek visibly separated from dark surfaces (#17171B) and legible under a white mark", () => {
+    const lum = (hex: string) => {
+      const n = Number.parseInt(hex.slice(1), 16);
+      const [r, g, b] = [n >> 16, (n >> 8) & 255, n & 255].map((c) => {
+        const v = c / 255;
+        return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const ratio = (a: string, b: string) => {
+      const [l1, l2] = [lum(a), lum(b)];
+      return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+    };
+
+    const neutralBrands = ["codex", "dot", "grok", "cursor", "opencode", "aider", "copilot"] as const;
+    for (const id of [...neutralBrands, "claude", "gemini", "antigravity", "mistral-vibe", "amp"] as const) {
+      const html = renderToStaticMarkup(renderTemplate(compile(`<desk-avatar id="${id}"></desk-avatar>`), {}));
+      const base = /--av-base:(#[0-9a-f]{6})/i.exec(html)?.[1];
+      expect(base, `missing --av-base for ${id}`).toBeDefined();
+      expect(ratio(base!, "#17171B"), `${id} (${base}) blends into dark elevated #17171B`).toBeGreaterThanOrEqual(2.5);
+      expect(ratio(base!, "#FFFFFF"), `${id} (${base}) white mark contrast`).toBeGreaterThanOrEqual(3.0);
+      expect(ratio(resolveAvatarSpec(id).baseColor, "#17171B"), `protocol ${id} blends into #17171B`).toBeGreaterThanOrEqual(2.5);
+    }
+    for (const id of neutralBrands) {
+      const html = renderToStaticMarkup(renderTemplate(compile(`<desk-avatar id="${id}"></desk-avatar>`), {}));
+      const base = /--av-base:(#[0-9a-f]{6})/i.exec(html)![1];
+      expect(ratio(base, "#FFFFFF"), `neutral ${id} (${base}) white mark contrast >= 4.5`).toBeGreaterThanOrEqual(4.5);
+      expect(ratio(base, "#F7F7F8"), `neutral ${id} (${base}) light canvas contrast >= 4.5`).toBeGreaterThanOrEqual(4.5);
+    }
   });
 
   it("clamps audio levels cleanly into 0..1", () => {
@@ -185,6 +262,30 @@ describe("resolveAvatarSpec", () => {
     expect(resolveAvatarSpec("bot-pet-owl").baseColor).toBe(resolveAvatarSpec("bot-blob-violet").baseColor);
   });
 
+  it("maps every legacy animal id deterministically to a distinct-colour Stworek and keeps pickers Stworek-only", () => {
+    const legacyAnimals = [
+      "bot-pet-beaver",
+      "bot-pet-bison",
+      "bot-pet-squirrel",
+      "bot-pet-owl",
+      "bot-pet-stork",
+    ];
+    const specs = legacyAnimals.map((id) => resolveAvatarSpec(id));
+    expect(specs.map((s) => s.baseColor)).toEqual(
+      legacyAnimals.map((id) => resolveAvatarSpec(id).baseColor),
+    );
+    expect(new Set(specs.map((s) => s.baseColor)).size).toBe(legacyAnimals.length);
+    for (const id of legacyAnimals) {
+      const html = renderToStaticMarkup(renderTemplate(compile(`<desk-avatar id="${id}"></desk-avatar>`), {}));
+      expect(html).toContain("desk-av--bot");
+      expect(html).toContain("desk-av__eyes");
+      expect(html).not.toContain("data-av-brand");
+    }
+    for (const id of [...BOT_AVATARS, ...OPENBOT_QUICK_PRESETS.map((p) => p.avatar)]) {
+      expect(id).not.toMatch(/^bot-pet-/);
+    }
+  });
+
   it("supports hex colour bot defaults and deterministic unknown ids", () => {
     const hex = resolveAvatarSpec("#34d399");
     expect(hex.baseColor.toLowerCase()).toBe("#34d399");
@@ -201,12 +302,18 @@ describe("resolveAvatarSpec", () => {
 
 describe("reduced avatar motion", () => {
   it("disables live audio transforms as well as animations", () => {
-    const avatarCss = readFileSync(new URL("../styles/avatars.css", import.meta.url), "utf8");
+    const avatarCss = readFileSync(new URL("../../../../packages/ui/src/styles/avatars.css", import.meta.url), "utf8");
     const reduced = avatarCss.split("@media (prefers-reduced-motion: reduce)")[1];
     expect(reduced).toContain("animation: none !important");
     expect(reduced).toContain("transition: none !important");
-    expect(reduced).toMatch(/\.desk-av__mouth\s*\{\s*display: none/);
-    expect(reduced).toMatch(/\.desk-av__body,\s*\.desk-av__ring,\s*\.desk-av__eyes\s*\{\s*transform: none !important/);
-    expect(avatarCss).not.toContain("deskAvSpeak");
+    expect(reduced).toMatch(/\.desk-av__body,\s*\.desk-av__eyes\s*\{\s*transform: none !important/);
+  });
+
+  it("draws every outline with the same steps, so that one turns into another instead of jumping", () => {
+    const names = [...readFileSync(new URL("../../../../packages/ui/src/styles/avatars.css", import.meta.url), "utf8").matchAll(/--shape: var\(--form-(\w+)\)/g)].map((m) => m[1]);
+    const steps = [...new Set([...names, "star", "sprout", "pill"])].map((form) => outline(form as AvatarForm).replace(/[-\d.]+/g, "n"));
+    expect(names).toContain("bubble");
+    expect(new Set(steps).size).toBe(1);
+    expect(steps[0]).not.toContain("NaN");
   });
 });

@@ -1547,3 +1547,46 @@ describe("a short command said with right ⌘ held", () => {
     expect(t.guards.at(-1)).toBe("off");
   });
 });
+
+describe("held Fn / global dictation in the system bar", () => {
+  it("appears without stealing focus even when computer control is off, updates live text, and closes cleanly", async () => {
+    const t = desk();
+    t.mac.enabled = false;
+    t.host.setHold({ phase: "listening", kind: "dictate", toggle: false, heard: "" });
+    await t.pass();
+    expect(t.appeared()).toBe(1);
+    expect(t.bar()).toMatchObject({
+      mode: "quick", listening: true, app: "Finder", corner: "Dyktowanie", text: "Słucham", detail: "Puść Fn, żeby wpisać",
+    });
+
+    t.host.setHold({ phase: "listening", kind: "dictate", toggle: false, heard: "hej wszystkim" });
+    await t.pass();
+    expect(t.appeared()).toBe(1);
+    expect(t.bar()).toMatchObject({ mode: "quick", text: "hej wszystkim" });
+
+    t.host.setHold({ phase: "recognizing", kind: "dictate", toggle: false, heard: "hej wszystkim" });
+    await t.pass();
+    expect(t.bar()).toMatchObject({ mode: "quick", text: "hej wszystkim", detail: "Rozpoznaję mowę" });
+
+    // Stays open while recognizing (no idle timer closes it prematurely).
+    await t.pass(10_000);
+    expect(t.closed()).toBe(0);
+
+    t.host.setHold(null);
+    await t.pass();
+    expect(t.closed()).toBe(1);
+  });
+
+  it("does not hijack or close a bar the person already opened", async () => {
+    const t = await opened();
+    expect(t.bar().mode).toBe("idle");
+    t.host.setHold({ phase: "listening", kind: "dictate", toggle: false, heard: "w polu paska" });
+    await t.pass();
+    expect(t.appeared()).toBe(0);
+    expect(t.bar().mode).toBe("idle");
+    t.host.setHold(null);
+    await t.pass();
+    expect(t.closed()).toBe(0);
+    expect(t.bar().mode).toBe("idle");
+  });
+});

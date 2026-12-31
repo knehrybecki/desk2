@@ -12,6 +12,14 @@ import { isAcp, threadModel } from "./tileChat";
  * `during` - given to the working agent as soon as it can take it (Claude at its next step, others when free).
  */
 export type QueueMode = "after" | "later" | "now" | "during";
+export type UnsafeInterruptReason = "approval" | "compaction" | "mcp" | "suspended" | "mirror";
+export type ItemOutcome = "sent_direct" | "sent_after_interrupt" | "taken_by_steer" | "removed";
+
+export interface UrgentAddResult {
+  id: string;
+  action: "idle" | "steer" | "interrupt" | "blocked";
+  reason?: UnsafeInterruptReason;
+}
 
 export interface QueuedMessage {
   id: string;
@@ -22,6 +30,10 @@ export interface QueuedMessage {
   swarm?: true;
   /** The owner wrote it in the composer: see `ChatStore.send`. */
   owner?: true;
+  /** Placed ahead of `after` messages (`when: "now"` or "Send now"). */
+  urgent?: true;
+  /** Delivered right after Desk interrupted the previous turn for this urgent message. */
+  afterInterrupt?: true;
   /** `after`, but the owner stopped the agent or the turn failed: it does not start by itself. */
   held?: boolean;
   /** Side answer (`now`); `sent`: a `during` message given to the working agent, which has not read it yet. */
@@ -55,7 +67,22 @@ const spoken = (m: QueuedMessage) => m.text || m.attachments.map((a) => a.path.s
 
 const quoted = (text: string) => text.split(/\r\n|[\n\r\u2028\u2029]/).map((line) => "> " + line).join("\n");
 
-const hintOf = (m: QueuedMessage) => (m.swarm ? SWARM_NOTE : undefined);
+const interruptedNote = () =>
+  typeof document !== "undefined" && document.documentElement?.lang === "en"
+    ? "[Desk: your previous turn was interrupted to deliver an urgent instruction. Take the instruction below into account first, and then finish the interrupted work.]"
+    : "[Desk: Twoja poprzednia tura została przerwana, żeby przekazać pilne polecenie. Najpierw uwzględnij poniższe polecenie, a potem dokończ przerwaną pracę.]";
+
+const hintOf = (m: QueuedMessage) => {
+  const parts = [m.afterInterrupt ? interruptedNote() : "", m.swarm ? SWARM_NOTE : ""].filter(Boolean);
+  return parts.length ? parts.join("\n\n") : undefined;
+};
+
+/** Inserts an urgent message ahead of `after`/`later` items while preserving FIFO order among active urgent/`during` items. */
+function insertUrgent(items: QueuedMessage[], item: QueuedMessage): QueuedMessage[] {
+  let at = items.findIndex((m) => (m.mode !== "during" && m.state !== "sent") || (m.held && m.state !== "sent"));
+  if (at < 0) at = items.length;
+  return [...items.slice(0, at), item, ...items.slice(at)];
+}
 
 /** What goes with a message wherever the queue takes it. */
 type Marks = Pick<QueuedMessage, "owner" | "swarm">;
@@ -120,6 +147,10 @@ export class MessageQueue {
   private settling = new Set<string>();
   private steering = new Set<string>();
   private releasing = new Set<string>();
+  /** Chats where Desk interrupted the current turn to deliver an urgent message right away. */
+  private preempting = new Set<string>();
+  /** Recent delivery outcomes by item id, so callers know with certainty whether an item was delivered or removed. */
+  private outcomes = new Map<string, ItemOutcome>();
   /** Side conversations from before a restart: they wait for the owner's next message. */
   private restored = new Set<string>();
   private listeners = new Set<() => void>();
@@ -275,12 +306,146 @@ export class MessageQueue {
     }
   }
 
-  /** Sends a kept message: at once when the agent is free, otherwise first in the queue. */
+  /** Why Desk must not automatically interrupt this chat right now, or null when stopping is safe. */
+  unsafeToInterrupt(threadId: string): UnsafeInterruptReason | null {
+    const t = this.store.get(threadId);
+    if (!t) return null;
+    if (t.chat.pending) return "approval";
+    const last = t.chat.turns.at(-1);
+    const lastBlock = last?.role === "agent" ? last.blocks.at(-1) : undefined;
+    if (lastBlock?.kind === "compaction" && lastBlock.state === "running") return "compaction";
+    if (t.meta.mcpChanging) return "mcp";
+    if (this.store.isSuspended(threadId)) return "suspended";
+    if (t.meta.mirror) return "mirror";
+    return null;
+  }
+
+  outcomeOf(itemId: string): ItemOutcome | undefined {
+    return this.outcomes.get(itemId);
+  }
+
+  isPreempting(threadId: string): boolean {
+    return this.preempting.has(threadId);
+  }
+
+  /** Resolves as soon as `itemId` is delivered or removed, or with `null` after `timeoutMs`. */
+  waitForDelivery(itemId: string, timeoutMs: number): Promise<ItemOutcome | null> {
+    const done = this.outcomes.get(itemId);
+    if (done) return Promise.resolve(done);
+    return new Promise((resolve) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const off = this.subscribe(() => {
+        const res = this.outcomes.get(itemId);
+        if (!res) return;
+        if (timer !== undefined) clearTimeout(timer);
+        off();
+        resolve(res);
+      });
+      timer = setTimeout(() => {
+        off();
+        resolve(this.outcomes.get(itemId) ?? null);
+      }, timeoutMs);
+    });
+  }
+
+  /** Manual stop (owner Stop button or stop_session_work): do not auto-resume after the interrupted turn ends. */
+  cancelPreempt(threadId: string) {
+    this.preempting.delete(threadId);
+  }
+
+  /** Pauses all waiting tasks (`after`/`during`) in this chat so none starts by itself. Returns how many wait. */
+  holdWaiting(threadId: string): number {
+    this.preempting.delete(threadId);
+    const items = this.list(threadId);
+    const waits = (m: QueuedMessage) => m.mode === "after" || m.mode === "during";
+    const count = items.filter(waits).length;
+    if (items.some((m) => waits(m) && m.state !== "sent" && !m.held)) {
+      this.set(threadId, items.map((m) => (waits(m) && m.state !== "sent" ? { ...m, held: true } : m)));
+    }
+    return count;
+  }
+
+  /** Drops waiting tasks (`after`/`during`) from this chat's queue. Returns how many were removed. */
+  clearWaiting(threadId: string): number {
+    this.preempting.delete(threadId);
+    const items = this.list(threadId);
+    const waits = (m: QueuedMessage) => m.mode === "after" || m.mode === "during";
+    const dropped = items.filter(waits);
+    if (!dropped.length) return 0;
+    for (const m of dropped) this.recordOutcome(m.id, "removed");
+    this.set(threadId, items.filter((m) => !waits(m)));
+    return dropped.length;
+  }
+
+  /**
+   * Urgent delivery (`when: "now"` or Enter while working):
+   * - Idle: starts immediately.
+   * - Busy Claude (`canSteer`): steers into the running turn without interrupting.
+   * - Busy non-steer agent: placed at the front of the queue (preserving FIFO order of `now` messages) and safely
+   *   interrupts the current turn, unless an unsafe moment (like a pending approval/question) is active.
+   */
+  addNow(threadId: string, text: string, attachments: PickedAttachment[], marks: Marks = {}): UrgentAddResult {
+    // Owner writing under an active side answer continues that side conversation.
+    const before = this.list(threadId).findLast((m) => m.mode !== "later");
+    const beside = !!marks.owner && !marks.swarm && before?.mode === "now" && before.state !== "failed" && !!this.store.get(threadId)?.chat.busy;
+    if (beside) {
+      const id = this.add(threadId, text, attachments, undefined, marks);
+      return { id, action: "idle" };
+    }
+    // Slash commands can only start a new turn.
+    if (text.trimStart().startsWith("/")) {
+      const id = this.add(threadId, text, attachments, "after", marks);
+      return { id, action: this.store.get(threadId)?.chat.busy ? "blocked" : "idle" };
+    }
+    const item: QueuedMessage = {
+      id: `q${this.now().toString(36)}-${++this.n}`,
+      text,
+      attachments,
+      mode: "during",
+      urgent: true,
+      ...marksOf(marks),
+    };
+    this.set(threadId, insertUrgent(this.list(threadId), item));
+    return this.dispatchUrgent(threadId, item.id);
+  }
+
+  private dispatchUrgent(threadId: string, itemId: string): UrgentAddResult {
+    const chat = this.store.get(threadId)?.chat;
+    if (!chat?.busy) {
+      this.pumpSoon(threadId);
+      return { id: itemId, action: "idle" };
+    }
+    if (this.store.canSteer(threadId)) {
+      this.steerSoon(threadId);
+      return { id: itemId, action: "steer" };
+    }
+    const unsafe = this.unsafeToInterrupt(threadId);
+    if (unsafe) return { id: itemId, action: "blocked", reason: unsafe };
+    if (!this.preempting.has(threadId)) {
+      this.preempting.add(threadId);
+      void this.store.interrupt(threadId);
+    }
+    return { id: itemId, action: "interrupt" };
+  }
+
+  /** Sends a kept or waiting message right away: directly if free, via steer on Claude, or safe interrupt otherwise. */
   sendNow(threadId: string, itemId: string) {
-    const item = this.take(threadId, itemId);
-    if (!item) return;
-    this.set(threadId, [{ id: item.id, text: item.text, attachments: item.attachments, mode: "during", ...marksOf(item) }, ...this.list(threadId)]);
-    this.pumpSoon(threadId);
+    const item = this.list(threadId).find((m) => m.id === itemId);
+    if (!item || item.state === "sent") return;
+    this.endSide(itemId);
+    const rest = this.list(threadId).filter((m) => m !== item);
+    const promoted: QueuedMessage = {
+      id: item.id,
+      text: item.text,
+      attachments: item.attachments,
+      mode: "during",
+      urgent: true,
+      ...marksOf(item),
+    };
+    this.set(threadId, insertUrgent(rest, promoted));
+    this.askNext(threadId);
+    this.join(threadId);
+    this.dispatchUrgent(threadId, promoted.id);
   }
 
   /** Removes a message and returns it (to edit it in the composer). */
@@ -288,6 +453,7 @@ export class MessageQueue {
     const item = this.list(threadId).find((m) => m.id === itemId);
     if (!item) return;
     this.endSide(itemId);
+    this.recordOutcome(item.id, "removed");
     this.set(threadId, this.list(threadId).filter((m) => m !== item));
     this.askNext(threadId);
     this.join(threadId);
@@ -298,6 +464,8 @@ export class MessageQueue {
   handleEvent = (event: ChatEvent) => {
     const id = event.chatId;
     if (event.type === "message_taken") {
+      const taken = this.list(id).find((m) => m.givenId === event.id);
+      if (taken) this.recordOutcome(taken.id, "taken_by_steer");
       this.set(id, this.list(id).filter((m) => m.givenId !== event.id));
       return;
     }
@@ -394,7 +562,8 @@ export class MessageQueue {
       // Auto mode may retry a failed turn right after this notification, so look again once it settled.
       if (ended) {
         this.settling.add(id);
-        queueMicrotask(() => this.turnEnded(id));
+        const beforeEnd = new Set(this.list(id).map((m) => m.id));
+        queueMicrotask(() => this.turnEnded(id, beforeEnd));
       } else if (this.next(id) && this.ready(id)) this.pumpSoon(id);
       else if (chat.busy && this.list(id).some((m) => m.mode === "during" && m.state !== "sent" && !m.held)) this.steerSoon(id);
     }
@@ -402,17 +571,19 @@ export class MessageQueue {
       if (open.has(id)) continue;
       for (const m of this.list(id)) this.endSide(m.id);
       this.busy.delete(id);
+      this.preempting.delete(id);
       this.restored.delete(id);
       this.sessions.delete(id);
       this.items.delete(id);
     }
   };
 
-  private turnEnded(id: string) {
+  private turnEnded(id: string, beforeEnd: Set<string>) {
     this.settling.delete(id);
     const chat = this.store.get(id)?.chat;
     if (!chat || chat.busy) return;
     this.join(id);
+    const preempted = this.preempting.delete(id);
     const stopped = wasStopped(chat);
     if (this.list(id).some((m) => m.state === "sent")) {
       // Stop takes back what the agent has not read.
@@ -420,8 +591,15 @@ export class MessageQueue {
       else setTimeout(() => { if (!this.store.get(id)?.chat.busy) this.giveUp(id); }, TAKE_TIMEOUT_MS);
     }
     const waits = (m: QueuedMessage) => m.mode === "after" || m.mode === "during";
-    if (this.list(id).some((m) => waits(m) && m.state !== "sent" && !!m.held !== stopped)) {
-      this.set(id, this.list(id).map((m) => (waits(m) && m.state !== "sent" ? { ...m, held: stopped } : m)));
+    if (preempted) {
+      if (stopped) {
+        const first = this.next(id);
+        if (first && first.mode === "during") {
+          this.patch(id, first.id, { afterInterrupt: true });
+        }
+      }
+    } else if (this.list(id).some((m) => waits(m) && m.state !== "sent" && (!stopped || beforeEnd.has(m.id)) && !!m.held !== stopped)) {
+      this.set(id, this.list(id).map((m) => (waits(m) && m.state !== "sent" && (!stopped || beforeEnd.has(m.id)) ? { ...m, held: stopped } : m)));
     }
     this.pump(id);
   }
@@ -441,11 +619,20 @@ export class MessageQueue {
   private ready = (threadId: string) => this.store.accepts(threadId) && this.store.get(threadId)!.chat.persistent?.status !== "active";
   private pumpSoon = (threadId: string) => queueMicrotask(() => this.pump(threadId));
 
+  private recordOutcome(itemId: string, outcome: ItemOutcome) {
+    this.outcomes.set(itemId, outcome);
+    if (this.outcomes.size > 200) {
+      const first = this.outcomes.keys().next().value;
+      if (first) this.outcomes.delete(first);
+    }
+  }
+
   private pump(threadId: string) {
     const item = this.next(threadId);
     if (!item || this.settling.has(threadId) || !this.ready(threadId)) return;
     // The agent goes on by itself with what it was given last.
     if (this.list(threadId).some((m) => m.state === "sent")) return;
+    this.recordOutcome(item.id, item.afterInterrupt ? "sent_after_interrupt" : "sent_direct");
     this.set(threadId, this.list(threadId).filter((m) => m !== item));
     void this.store.send(threadId, item.text, item.attachments, false, hintOf(item), undefined, item.owner);
   }
@@ -482,7 +669,7 @@ export class MessageQueue {
     if (sessionId) delete all[sessionId];
     // Unfinished side answers end with the app. Image bytes stay out of the storage, the path is enough to attach again.
     const kept = this.list(threadId).filter((m) => (m.mode !== "now" || m.state === "done"))
-      .map((m) => ({ ...m, state: m.state === "sent" ? undefined : m.state, givenId: undefined, held: m.mode === "after" || m.mode === "during" || undefined, attachments: m.attachments.map((a) => ({ ...a, image: null })) }));
+      .map((m) => ({ ...m, afterInterrupt: undefined, state: m.state === "sent" ? undefined : m.state, givenId: undefined, held: m.mode === "after" || m.mode === "during" || undefined, attachments: m.attachments.map((a) => ({ ...a, image: null })) }));
     if (kept.length) all[sessionId || threadId] = kept;
     this.write(all);
   }

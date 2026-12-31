@@ -114,7 +114,7 @@ describe("the key that improves the prompt in a chat", () => {
 });
 
 it("the message field grows with its text, also in a tile, whose own rule gives it a fixed height", () => {
-  const css = readFileSync("src/styles/rozmowa.css", "utf8");
+  const css = readFileSync("../../packages/ui/src/styles/composer-base.css", "utf8") + readFileSync("src/styles/rozmowa.css", "utf8");
   expect(css).toMatch(/\n\.dc-talk \.composer textarea \{[^}]*field-sizing:content[^}]*max-height:/);
   expect(css).toMatch(/\.dc-talk\.chat-tile \.composer textarea \{[^}]*height:auto[^}]*max-height:/);
 });

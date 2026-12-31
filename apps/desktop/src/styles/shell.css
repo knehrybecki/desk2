@@ -75,6 +75,18 @@
   border: 1px solid var(--hairline);
   background: var(--canvas);
 }
+.reverb-progress-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+.reverb-progress-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
 .reverb-progress-card[data-downloading="true"] {
   border-color: color-mix(in oklab, var(--accent) 34%, var(--hairline));
 }
@@ -121,4 +133,106 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2) var(--space-3);
+}
+
+/* ---- Global Fn / hold dictation indicator (non-focus-stealing, all Desk screens) ---- */
+.fn-hold-pill {
+  position: fixed;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 80;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: min(520px, calc(100vw - 32px));
+  padding: 10px 16px;
+  border-radius: 16px;
+  background: var(--elevated);
+  border: 1px solid color-mix(in oklab, var(--accent) 45%, var(--hairline-strong));
+  box-shadow: var(--shadow-dialog);
+  color: var(--fg);
+  animation: fnHoldIn var(--m-enter) var(--m-ease-out);
+}
+.fn-hold-pill[data-phase="recognizing"] {
+  border-color: color-mix(in oklab, var(--violet) 45%, var(--hairline-strong));
+}
+.fn-hold-wave {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 18px;
+  color: var(--accent);
+}
+.fn-hold-pill[data-phase="recognizing"] .fn-hold-wave {
+  color: var(--violet);
+}
+.fn-hold-wave i {
+  width: 3px;
+  height: 100%;
+  border-radius: 9999px;
+  background: currentColor;
+  transform: scaleY(clamp(0.24, calc(var(--fn-base, 0.32) + var(--fn-level, 0) * var(--fn-gain, 0.72)), 1));
+  transition: transform 0.1s ease-out;
+}
+.fn-hold-wave i:nth-child(1) { --fn-base: 0.28; --fn-gain: 0.58; --fn-delay: 0s; }
+.fn-hold-wave i:nth-child(2) { --fn-base: 0.44; --fn-gain: 0.76; --fn-delay: 0.1s; }
+.fn-hold-wave i:nth-child(3) { --fn-base: 0.56; --fn-gain: 0.92; --fn-delay: 0.2s; }
+.fn-hold-wave i:nth-child(4) { --fn-base: 0.4; --fn-gain: 0.72; --fn-delay: 0.3s; }
+.fn-hold-wave i:nth-child(5) { --fn-base: 0.26; --fn-gain: 0.54; --fn-delay: 0.4s; }
+.fn-hold-pill[data-phase="recognizing"] .fn-hold-wave i {
+  animation: fnHoldThink 1.2s var(--fn-delay) ease-in-out infinite;
+}
+.fn-hold-body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.fn-hold-text {
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+  color: var(--fg);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.fn-hold-hint {
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--fg-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@keyframes fnHoldIn {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -6px);
+  }
+}
+@keyframes fnHoldThink {
+  0%, 100% {
+    opacity: 0.45;
+    transform: scaleY(0.32);
+  }
+  50% {
+    opacity: 1;
+    transform: scaleY(0.88);
+  }
+}
+[data-page-hidden] .fn-hold-wave i {
+  animation-play-state: paused;
+}
+@media (prefers-reduced-motion: reduce) {
+  .fn-hold-pill,
+  .fn-hold-wave i {
+    animation: none;
+    transition: none;
+  }
 }

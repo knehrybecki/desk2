@@ -8,8 +8,7 @@ import { DcView } from "@/dc/logic";
 import { useTr } from "@/dc/useTr";
 import { usePrefs } from "@/state/prefs";
 import { AskFirst } from "@/components/AskFirst";
-import { Dialog } from "@/components/ui/dialog";
-import { useToast } from "@/components/ui/toast";
+import { Dialog, Input, useToast } from "@desk2/ui";
 import type { RemoteDevice } from "@desk2/protocol";
 import { Component } from "./dc/remote.logic";
 import template from "./dc/remote.tpl.html?raw";
@@ -80,7 +79,7 @@ function PreviewRemoteView() {
         tr={tr}
       />
       {relay !== null && (
-        <Dialog label={tr("Adres własnego przekaźnika iroh")} onClose={() => setRelay(null)}>
+        <Dialog label={tr("Adres własnego przekaźnika iroh")} small onClose={() => setRelay(null)}>
           <AskFirst
             label={tr("Adres własnego przekaźnika iroh")}
             question={tr("Adres własnego przekaźnika iroh")}
@@ -92,7 +91,7 @@ function PreviewRemoteView() {
               saveRelay(relay.trim());
             }}
           >
-            <input className="field" aria-label={tr("Adres własnego przekaźnika iroh")} value={relay} onChange={(e) => setRelay(e.target.value)} />
+            <Input aria-label={tr("Adres własnego przekaźnika iroh")} value={relay} onChange={(e) => setRelay(e.target.value)} />
           </AskFirst>
         </Dialog>
       )}

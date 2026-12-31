@@ -290,10 +290,10 @@ impl Bridge for DemoBridge {
                     "model": "claude-opus-5-6", "effort": "high", "permission": "yolo", "turns": turns, "window": true, "pending": pending, "queued": [], "error": null,
                 })
             }
-            Action::Talks if empty() => json!({ "talks": [] }),
+            Action::Talks { .. } if empty() => json!({ "talks": [] }),
             Action::Bots if empty() => json!({ "bots": [], "dot": null }),
             Action::Usage if empty() => json!({ "accounts": [] }),
-            Action::Talks => json!({ "talks": [
+            Action::Talks { .. } => json!({ "talks": [
                 { "id": "talk:1", "title": "Obiad na dziś", "agent": "claude", "at": ms - 300_000, "state": "idle", "said": "Proponuję zupę dyniową.", "project": "", "canDelete": true },
                 { "id": "talk:3", "title": "Porządek w dokumentach", "agent": "codex", "at": ms - 4_000_000, "state": "waiting", "said": "", "project": "docs", "canDelete": false },
             ] }),

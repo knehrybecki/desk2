@@ -12,6 +12,7 @@ const jsonFiles = [
   "apps/desktop/package.json",
   "apps/mobile/package.json",
   "packages/protocol/package.json",
+  "packages/ui/package.json",
   "apps/desktop/src-tauri/tauri.conf.json",
 ];
 

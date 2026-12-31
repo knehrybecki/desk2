@@ -11,8 +11,8 @@ export function ToolsOffBar({ meta, layout }: { meta: ThreadMeta; layout: Pick<L
   if (!meta.managerMode || meta.mirror || layout?.mcpEnabled !== false) return null;
   return (
     <div role="status" className="t-amber" style={{ flex: "none", display: "flex", alignItems: "center", gap: 12, padding: "8px 12px", fontSize: 12, borderBottom: "1px solid var(--hairline)" }}>
-      <span style={{ flex: 1 }}>{tr("Serwer MCP „desk” jest wyłączony, więc Kierownik nie może zlecać zadań. Włącz go w Opcje → Orkiestracja, a narzędzia wrócą z następną wiadomością.")}</span>
-      <button type="button" className="btn-ghost btn-sm" onClick={() => void navigate({ to: SCREEN_ROUTE.opcje, search: { tab: "orchestration" } as never })}>{tr("Otwórz Opcje")}</button>
+      <span style={{ flex: 1 }}>{tr("Serwer MCP „desk” jest wyłączony, więc Kierownik nie może zlecać zadań. Włącz go w Ustawienia → Orkiestracja, a narzędzia wrócą z następną wiadomością.")}</span>
+      <button type="button" className="btn-ghost btn-sm" onClick={() => void navigate({ to: SCREEN_ROUTE.opcje, search: { tab: "orchestration" } as never })}>{tr("Ustawienia orkiestracji")} →</button>
     </div>
   );
 }

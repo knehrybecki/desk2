@@ -102,6 +102,9 @@ pub fn setup(app: &AppHandle, support: &Path) {
     news::start(app, artifacts.clone());
     let app = app.clone();
     let _ = std::thread::Builder::new().name("artifact-folders".into()).spawn(move || {
+        // Nobody has to review what only repeats another artifact, so its notice stops waiting too.
+        let copies: BTreeSet<String> = artifacts.store.copies().into_iter().collect();
+        crate::inbox::forget(&app, |chat| chat.strip_prefix("mockup:").is_some_and(|id| copies.contains(id)));
         let mut idle_streak = 0u32;
         loop {
             let active = look(&app, &artifacts);

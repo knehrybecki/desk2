@@ -291,11 +291,16 @@ pub fn run_command(dir: &Path, c: &GateCommand, timeout: Duration) -> (bool, Str
     };
     let Ok(log) = tempfile::tempfile() else { return (false, "Nie można utworzyć pliku wyniku".into()) };
     let Ok(err) = log.try_clone() else { return (false, "Nie można utworzyć pliku wyniku".into()) };
+    let changes = front_check::background::appimage_changes(program.as_os_str());
+    let outside = std::env::vars().filter_map(|(name, value)| match changes.iter().find(|(other, _)| *other == *name) {
+        Some((_, new)) => Some((name, new.clone()?.into_string().ok()?)),
+        None => Some((name, value)),
+    });
     let mut child = match crate::background::command(program)
         .args(&c.args)
         .current_dir(dir.join(&c.dir))
         .env_clear()
-        .envs(scrub_env(std::env::vars()))
+        .envs(scrub_env(outside))
         .env("CI", "1")
         .stdin(std::process::Stdio::null())
         .stdout(log.try_clone().unwrap())

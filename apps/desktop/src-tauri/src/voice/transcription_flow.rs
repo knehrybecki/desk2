@@ -47,8 +47,11 @@ impl CaptureGate {
     pub fn seal(&self) {
         self.sealed.store(true, Ordering::Release);
     }
+    pub fn is_sealed(&self) -> bool {
+        self.sealed.load(Ordering::Acquire)
+    }
     pub fn captures(&self, epoch: u64) -> bool {
-        !self.sealed.load(Ordering::Acquire) && self.accepts(epoch)
+        !self.is_sealed() && self.accepts(epoch)
     }
     pub fn frame<T>(&self, epoch: u64, data: T) -> Option<AudioFrame<T>> {
         self.captures(epoch).then_some(AudioFrame { epoch, data })

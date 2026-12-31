@@ -123,7 +123,6 @@ export function QueueBar({ queue, threadId, root, busy, onEdit }: {
       key={m.id}
       m={m}
       root={root}
-      busy={busy}
       enter={seenRef.current!.entered.has(m.id)}
       onMode={(mode) => void queue.setMode(threadId, m.id, mode)}
       onSend={() => queue.sendNow(threadId, m.id)}
@@ -181,10 +180,9 @@ export function QueueBar({ queue, threadId, root, busy, onEdit }: {
   );
 }
 
-function QueueItem({ m, root, busy, enter, onMode, onSend, onEdit, onRemove }: {
+function QueueItem({ m, root, enter, onMode, onSend, onEdit, onRemove }: {
   m: QueuedMessage;
   root: string;
-  busy: boolean;
   enter: boolean;
   onMode: (mode: QueueMode) => void;
   onSend: () => void;
@@ -217,9 +215,12 @@ function QueueItem({ m, root, busy, enter, onMode, onSend, onEdit, onRemove }: {
               </button>
             ))}
           </div>
-          {m.held && <span className="muted">{t("queue.held")}</span>}
-          {m.state === "sent" && <span className="muted" role="status">{t("queue.duringSent")}</span>}
-          {!busy && !answering && m.state !== "sent" && <button type="button" className="queue-send" onClick={onSend}><SendHorizontal size={13} aria-hidden="true" /> {t("queue.send")}</button>}
+          {m.state === "sent" ? (
+            <span className="muted" role="status">{t("queue.duringSent")}</span>
+          ) : !answering && m.state !== "failed" ? (
+            <span className="muted" role="status">{t(m.held ? "queue.held" : m.mode === "later" ? "queue.waitingLater" : "queue.waiting")}</span>
+          ) : null}
+          {!answering && m.state !== "sent" && <button type="button" className="queue-send" onClick={onSend}><SendHorizontal size={13} aria-hidden="true" /> {t("queue.sendNow")}</button>}
         </div>
       )}
     </li>

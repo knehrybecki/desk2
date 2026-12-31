@@ -55,10 +55,10 @@ describe("real Start data", () => {
     expect(list.map((x) => [x.bot.id, x.run.status])).toEqual([["b", "failed"], ["a", "ok"]]);
   });
   it("lists who works, the longest first and the helpers last", () => {
-    const s = (slug: string, status: string, parent?: string) => ({ slug, status, parent, agent: "claude", title: slug, projId: "p" });
-    const model = { projects: [{ id: "p", name: "sklep" }], sessions: [s("a", "working"), s("b", "working"), s("h", "working", "a"), s("w", "waiting"), s("lone", "working", "w")] } as unknown as SesModel;
+    const s = (slug: string, status: string, parent?: string, more?: Partial<{ openWork: boolean; thinking: boolean }>) => ({ slug, status, parent, agent: "claude", title: slug, projId: "p", ...more });
+    const model = { projects: [{ id: "p", name: "sklep" }], sessions: [s("a", "working"), s("b", "working", undefined, { thinking: true }), s("h", "working", "a"), s("w", "waiting"), s("lone", "working", "w", { openWork: true })] } as unknown as SesModel;
     const rows = workRows(model, new Map([["a", 500], ["b", 100], ["h", 10], ["lone", 300]]), 1000);
-    expect(rows.map((r) => [r.slug, r.helper, r.helpers])).toEqual([["b", false, 0], ["lone", false, 0], ["a", false, 1], ["h", true, 0]]);
+    expect(rows.map((r) => [r.slug, r.helper, r.helpers, r.state])).toEqual([["b", false, 0, "thinking"], ["lone", false, 0, "background"], ["a", false, 1, "working"], ["h", true, 0, "working"]]);
     expect(rows[0]).toMatchObject({ place: "sklep", since: 100 });
     expect(workRows(null, new Map(), 1)).toEqual([]);
   });

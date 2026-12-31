@@ -1,0 +1,526 @@
+/* The ordinary parts of the window, one definition for every screen: button, tabs, menu, dialog, field, switch, toast, palette,
+   badge, shortcut and tooltip. A screen gives them only a size and a place; how they look and answer is here (docs/UI.md).
+
+   Visual language: "Tafla" (accepted mockup "Własny UI 7: przyciski, menu i okna, od Claude", v2, 2026-12-29).
+   Shapes from coss.com/ui (MIT, (c) 2025 coss.com and Origin UI), `packages/ui/src/components` of github.com/cosscom/ui.
+   Changed: written as plain CSS on the classes of Desk, the colours are the roles of Desk (light computed via oklch from
+   --accent / --rose), sizes and corners from docs/LAYOUT.md, and the behaviour (keys, focus, Escape) is what Desk had,
+   without @base-ui/react. */
+
+/* ---- Tafla tokens (counted from the theme roles, so every theme works automatically) ---- */
+:root, [data-theme] {
+  --kit-lum: 0.72;
+  --kit-c1: oklch(from var(--accent) var(--kit-lum) min(calc(c * 2.5), 0.17) h);
+  --kit-c2: oklch(from var(--accent) var(--kit-lum) min(calc(c * 2.5), 0.17) calc(h + 58));
+  --kit-rs: oklch(from var(--rose) var(--kit-lum) 0.17 h);
+  --kit-hi: color-mix(in oklab, white 10%, transparent);
+  --kit-pl: linear-gradient(180deg, color-mix(in oklab, var(--fg) 7%, var(--elevated)), var(--elevated));
+  --kit-surface-shadow: inset 0 1px 0 var(--kit-hi), 0 20px 44px -18px color-mix(in oklab, black 70%, transparent);
+}
+[data-theme="light"], [data-theme="mgla"], [data-theme="sakura"] {
+  --kit-lum: 0.66;
+  --kit-hi: white;
+  --kit-pl: var(--elevated);
+  --kit-surface-shadow: 0 20px 44px -20px color-mix(in oklab, black 34%, transparent);
+}
+
+/* ---- The answer to a press ---- */
+/* `scale` and not `transform`, so a button that is placed with a transform stays where it is. */
+:where(.app2, .desk-ui, .menu, .dialog, .se-ctx-menu) :where(button, a.btn-primary, a.btn-ghost, a.btn-quiet) { transition: scale var(--m-fast) var(--m-ease-out), background-color var(--m-fast) ease, color var(--m-fast) ease, border-color var(--m-fast) ease, box-shadow var(--m-fast) ease, opacity var(--m-fast) ease; }
+:is(.app2, .desk-ui, .menu, .dialog, .se-ctx-menu) button:not(:disabled):active { scale: var(--press, 0.97); }
+/* A wide row would move too far: it answers with its ground. */
+:is(.menu, .se-ctx-menu, .palette, .tree, .tabs) button, .nav-btn, button.li, .choice, .nz-list button,
+:is(.se-item, .se-host, .se-project, .se-work, .se-helper, .conv-main, .cx-head, .cx-over, .cx-sum-row, .cx-more, .question-option, .ptab-main, .opt-choice, .st-row), :is(.st-list, .st-pairs) > button, :is(.ftab, .cx-fold) button { --press: 1; }
+:is(.menu, .palette, .tree) button:not(.switch, .btn-primary, .btn-danger-solid):active, .se-ctx-item:active, .nav-btn:active, button.li:active, .choice:active, .nz-list button:active,
+:is(.se-item, .se-host, .se-project, .se-work, .se-helper, .conv-main, .cx-head, .cx-over, .cx-sum-row, .cx-more, .question-option, .ptab-main, .opt-choice, .st-row):active, :is(.st-list, .st-pairs) > button:active, :is(.ftab, .cx-fold, .tabs) button:active { background-color: color-mix(in oklab, var(--fg) 10%, transparent); }
+
+/* ---- Button (5 kinds × 7 states) ---- */
+.btn-primary, .btn-ghost, .btn-quiet, .btn-danger-solid { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-1\.5); min-height: 28px; padding: var(--space-1) var(--space-3); font-size: 12px; line-height: 16px; text-align: center; }
+.sbtn { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-1\.5); height: 28px; padding: 0 var(--space-2\.5); font-size: 12px; line-height: 16px; }
+.icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; }
+.btn-sm { min-height: 24px; padding: var(--space-1) var(--space-2\.5); font-size: 11px; line-height: 16px; }
+.btn-icon { width: 28px; height: 28px; padding: 0; }
+a.btn-primary, a.btn-ghost, a.btn-quiet { text-decoration: none; }
+
+:is(.btn-primary, .btn-ghost, .btn-quiet, .btn-danger-solid, .sbtn, .icon-btn, .new-chat, .st-b, .kd-pick, .rz-empty-cta, .rz-empty-ghost, .quota-card-btn, .opt-combo) { border: 1px solid transparent; border-radius: var(--radius-lg); font-weight: 500; background-origin: border-box; }
+:is(.btn-primary, .btn-ghost, .btn-quiet, .btn-danger-solid, .sbtn, .icon-btn, .new-chat, .st-b, .kd-pick, .rz-empty-cta, .rz-empty-ghost, .quota-card-btn, .opt-combo):disabled:not([data-busy="true"]) { opacity: 0.5; cursor: not-allowed; box-shadow: none; }
+:is(.app2, .desk-ui, .menu, .dialog, .se-ctx-menu) button[data-busy="true"] { opacity: 1; cursor: progress; }
+.btn-spin { display: inline-flex; flex: none; }
+.btn-spin svg { animation: kitSpin 0.9s linear infinite; }
+.btn-ok { display: inline-flex; flex: none; color: var(--emerald); }
+:is(.btn-primary, .btn-danger-solid) .btn-ok { color: inherit; }
+.btn-ok svg { animation: kitPop var(--m-base) var(--m-ease-out); }
+@keyframes kitPop { from { scale: 0.6; opacity: 0; } }
+
+/* 1. Main: bright surface; on hover light glows underneath */
+:is(.btn-primary, .new-chat, .rz-empty-cta, .st-b.is-main, .kd-pick[aria-pressed="true"]) {
+  background: linear-gradient(180deg, var(--cta-bg), color-mix(in oklab, var(--cta-bg) 88%, var(--cta-fg)));
+  color: var(--cta-fg);
+  border-color: transparent;
+  box-shadow: inset 0 1px 0 color-mix(in oklab, white 40%, transparent), 0 1px 2px color-mix(in oklab, black 30%, transparent), 0 6px 16px -10px transparent;
+}
+:is(.btn-primary, .new-chat, .rz-empty-cta, .st-b.is-main, .kd-pick[aria-pressed="true"]):is(:hover, :active):not(:disabled) {
+  box-shadow: inset 0 1px 0 color-mix(in oklab, white 40%, transparent), 0 1px 2px color-mix(in oklab, black 30%, transparent), 0 5px 18px -3px color-mix(in oklab, var(--kit-c1) 80%, transparent);
+}
+:is(.btn-primary, .new-chat) .kbd { background: color-mix(in oklab, var(--cta-fg) 14%, transparent); color: inherit; }
+
+/* 2. Plain: framed Tafla surface */
+:is(.btn-ghost, .sbtn, .rz-empty-ghost, .quota-card-btn, .opt-combo, .st-b:not(.is-main, .is-text), .kd-pick:not([aria-pressed="true"])) {
+  background: linear-gradient(180deg, color-mix(in oklab, var(--fg) 13%, var(--elevated)), color-mix(in oklab, var(--fg) 7%, var(--elevated)));
+  color: var(--fg);
+  border-color: var(--hairline-strong);
+  box-shadow: inset 0 1px 0 var(--kit-hi), 0 2px 4px -1px color-mix(in oklab, black 26%, transparent);
+}
+:is([data-theme="light"], [data-theme="mgla"], [data-theme="sakura"]) :is(.btn-ghost, .sbtn, .rz-empty-ghost, .quota-card-btn, .opt-combo, .st-b:not(.is-main, .is-text), .kd-pick:not([aria-pressed="true"])) {
+  background: linear-gradient(180deg, var(--elevated), color-mix(in oklab, var(--fg) 5%, var(--elevated)));
+  box-shadow: 0 2px 4px -2px color-mix(in oklab, black 20%, transparent);
+}
+:is(.btn-ghost, .sbtn, .rz-empty-ghost, .quota-card-btn, .opt-combo, .st-b:not(.is-main, .is-text), .kd-pick:not([aria-pressed="true"])):is(:hover, [aria-expanded="true"]):not(:disabled) {
+  background: linear-gradient(180deg, color-mix(in oklab, var(--fg) 19%, var(--elevated)), color-mix(in oklab, var(--fg) 12%, var(--elevated)));
+}
+:is([data-theme="light"], [data-theme="mgla"], [data-theme="sakura"]) :is(.btn-ghost, .sbtn, .rz-empty-ghost, .quota-card-btn, .opt-combo, .st-b:not(.is-main, .is-text), .kd-pick:not([aria-pressed="true"])):is(:hover, [aria-expanded="true"]):not(:disabled) {
+  background: color-mix(in oklab, var(--fg) 8%, var(--elevated));
+}
+:is(.btn-ghost, .sbtn, .opt-combo, .st-b:not(.is-main))[aria-pressed="true"] { background: var(--control-on); color: var(--fg); }
+.opt-combo[aria-pressed="true"] { border-color: var(--accent); }
+:is(.btn-ghost, .sbtn, .rz-empty-ghost, .quota-card-btn, .opt-combo, .st-b:not(.is-main, .is-text)):active:not(:disabled) {
+  box-shadow: inset 0 1px 3px color-mix(in oklab, black 28%, transparent);
+}
+
+/* 3. Quiet (Cancel in dialogs) and 4. Icon-only: no frame until pointed at */
+.btn-quiet { background: transparent; color: var(--fg); border-color: transparent; box-shadow: none; }
+:is(.icon-btn, .st-b.is-text) { background: transparent; color: var(--fg-muted); border-color: transparent; box-shadow: none; }
+:is(.btn-quiet, .icon-btn, .st-b.is-text):is(:hover, [aria-pressed="true"], [aria-expanded="true"]):not(:disabled) {
+  background: color-mix(in oklab, var(--fg) 10%, transparent);
+  color: var(--fg);
+}
+:is(.btn-quiet, .icon-btn, .st-b.is-text):active:not(:disabled) {
+  background: color-mix(in oklab, var(--fg) 10%, transparent);
+  color: var(--fg);
+  box-shadow: inset 0 1px 3px color-mix(in oklab, black 28%, transparent), inset 0 0 0 1px var(--hairline-strong);
+}
+
+/* 5. Destructive: red text on plain Tafla; solid red ONLY inside a delete confirmation dialog */
+:is(.btn-ghost, .sbtn):is(.t-rose, .danger, .fl-stop, .dn-danger-btn) { color: var(--rose); }
+:is(.btn-ghost, .sbtn):is(.t-rose, .danger, .fl-stop, .dn-danger-btn):hover:not(:disabled) {
+  background: color-mix(in oklab, var(--rose) 13%, var(--elevated));
+  border-color: color-mix(in oklab, var(--rose) 42%, transparent);
+}
+:is(.btn-ghost, .sbtn):is(.t-rose, .danger, .fl-stop, .dn-danger-btn)[data-done="true"] { color: var(--fg); }
+
+.btn-danger-solid, :is(.btn-ghost, .sbtn)[data-solid="true"] {
+  background: linear-gradient(180deg, var(--rose), color-mix(in oklab, var(--rose) 90%, var(--stage)));
+  color: var(--stage);
+  border-color: transparent;
+  box-shadow: inset 0 1px 0 color-mix(in oklab, white 28%, transparent), 0 1px 2px color-mix(in oklab, black 30%, transparent);
+}
+:is([data-theme="light"], [data-theme="mgla"], [data-theme="sakura"]) :is(.btn-danger-solid, :is(.btn-ghost, .sbtn)[data-solid="true"]) {
+  color: white;
+}
+:is(.btn-danger-solid, :is(.btn-ghost, .sbtn)[data-solid="true"]):is(:hover, :active):not(:disabled) {
+  box-shadow: inset 0 1px 0 color-mix(in oklab, white 28%, transparent), 0 5px 18px -3px color-mix(in oklab, var(--kit-rs) 80%, transparent);
+}
+
+/* ---- One of a few: segmented control ---- */
+.seg { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 2px; border-radius: var(--radius-lg); background: color-mix(in oklab, var(--fg) 6%, var(--canvas)); box-shadow: inset 0 0 0 1px var(--hairline); max-width: 100%; }
+.dialog .seg { align-self: flex-start; }
+.seg button { padding: var(--space-1) var(--space-3); border: 1px solid transparent; border-radius: var(--radius-lg); font-size: 12px; line-height: 16px; font-weight: 500; color: var(--fg-muted); }
+.seg button:hover { color: var(--fg); }
+.seg button:is([aria-pressed="true"], [aria-selected="true"], [aria-checked="true"]) {
+  background: linear-gradient(180deg, color-mix(in oklab, var(--fg) 17%, var(--elevated)), color-mix(in oklab, var(--fg) 10%, var(--elevated)));
+  color: var(--fg);
+  border-color: var(--hairline-strong);
+  box-shadow: inset 0 1px 0 var(--kit-hi), 0 2px 4px -1px color-mix(in oklab, black 26%, transparent);
+}
+:is([data-theme="light"], [data-theme="mgla"], [data-theme="sakura"]) .seg button:is([aria-pressed="true"], [aria-selected="true"], [aria-checked="true"]) {
+  background: var(--elevated);
+  box-shadow: 0 2px 4px -2px color-mix(in oklab, black 20%, transparent);
+}
+
+/* ---- Tabs, underline ---- */
+.tabs { display: flex; flex-wrap: wrap; gap: 2px; border-bottom: 1px solid var(--hairline); }
+.tabs button { position: relative; padding: var(--space-1\.5) var(--space-3); margin-bottom: var(--space-1); border-radius: var(--radius-lg); font-weight: 500; color: var(--fg-muted); }
+.tabs button:hover { background: color-mix(in oklab, var(--fg) 7%, transparent); color: var(--fg); }
+.tabs button::after { content: ""; position: absolute; inset: auto 0 -5px; height: 2px; border-radius: 1px; background: linear-gradient(90deg, var(--kit-c1), var(--kit-c2)); transform: scaleX(0); transition: transform var(--m-base) var(--m-ease-out); }
+.tabs button:is([aria-pressed="true"], [aria-selected="true"]) { color: var(--fg); }
+.tabs button:is([aria-pressed="true"], [aria-selected="true"])::after { transform: none; }
+
+/* ---- Chip (selectable tag) ---- */
+button.chip {
+  display: inline-flex; align-items: center; gap: var(--space-1\.5);
+  padding: var(--space-1) var(--space-2\.5);
+  border-radius: var(--radius-full);
+  font-family: var(--font-sans); font-size: 12px; line-height: 16px; font-weight: 500;
+  color: var(--fg);
+  background: color-mix(in oklab, var(--fg) 7%, var(--elevated));
+  box-shadow: inset 0 0 0 1px var(--hairline);
+}
+button.chip:hover:not(:disabled) { background: color-mix(in oklab, var(--fg) 12%, var(--elevated)); }
+button.chip[aria-pressed="true"] {
+  color: var(--fg);
+  background: color-mix(in oklab, var(--kit-c1) 20%, var(--elevated));
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--kit-c1) 60%, transparent);
+}
+
+/* ---- Checkbox (label.check > input[type="checkbox"]) ---- */
+.check { display: flex; align-items: center; gap: var(--space-2); min-height: 28px; color: var(--fg); cursor: pointer; }
+.check input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  flex: none;
+  position: relative;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: color-mix(in oklab, var(--fg) 6%, var(--canvas));
+  box-shadow: inset 0 0 0 1px var(--fg-subtle);
+  cursor: pointer;
+  transition: background-color var(--m-fast) ease, box-shadow var(--m-fast) ease;
+}
+.check input[type="checkbox"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--cta-fg);
+  opacity: 0;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12.5 4.5 4.5L19 7.5'/%3E%3C/svg%3E") center / 12px 12px no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12.5 4.5 4.5L19 7.5'/%3E%3C/svg%3E") center / 12px 12px no-repeat;
+  transition: opacity var(--m-fast) ease;
+}
+.check input[type="checkbox"]:checked { background: var(--cta-bg); box-shadow: none; }
+.check input[type="checkbox"]:checked::after { opacity: 1; }
+.check input[type="checkbox"]:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.check input[type="checkbox"]:disabled { opacity: 0.5; cursor: not-allowed; }
+.check:has(> input:disabled) { cursor: not-allowed; }
+
+/* ---- Menu (Tafla surface + light from the left on hover/focus) ---- */
+/* Grows out of the button that opened it: `--from` is the corner next to it. */
+.menu, .se-ctx-menu {
+  background: var(--kit-pl);
+  color: var(--fg);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--kit-surface-shadow);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  transform-origin: var(--from, 0 0);
+  animation: kitMenu var(--m-base) var(--m-ease-out);
+}
+.menu { position: absolute; z-index: 40; min-width: 220px; padding: var(--space-1); display: flex; flex-direction: column; gap: 1px; }
+.menu[style*="right:"], .nz-menu, .gear-pop, .dn-menu, .view-menu { --from: 100% 0; }
+.menu[style*="bottom:"], .rail-more, .ns-box { --from: 0 100%; }
+.menu[style*="right:"][style*="bottom:"], .cx-ctx { --from: 100% 100%; }
+.menu :where(button:not(.switch, .icon-btn, .btn-primary, .btn-ghost, .btn-quiet), a) {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 30px;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-lg);
+  text-align: left;
+  color: var(--fg);
+  text-decoration: none;
+}
+.menu :where(button:not(.switch, .icon-btn, .btn-primary, .btn-ghost, .btn-quiet), a) > svg:first-child { color: var(--fg-muted); flex: none; }
+.se-ctx-item { border-radius: var(--radius-lg); color: var(--fg); }
+.menu :where(button:not(.switch, .btn-primary, .btn-ghost, .btn-quiet), a):is(:hover, :focus-visible):not(:disabled),
+.se-ctx-item:is(:hover, :focus-visible, .is-open):not(:disabled) {
+  background: radial-gradient(130px 60px at 0 50%, color-mix(in oklab, var(--kit-c1) 30%, transparent), transparent), color-mix(in oklab, var(--fg) 9%, transparent);
+}
+.menu :where(button:not(.switch, .btn-primary, .btn-ghost, .btn-quiet, .danger), a):is(:hover, :focus-visible):not(:disabled) > svg:first-child,
+.se-ctx-item:is(:hover, :focus-visible, .is-open):not(.is-danger, :disabled) .se-ctx-ico {
+  color: color-mix(in oklab, var(--kit-c1) 60%, var(--fg));
+}
+.menu :where(button:not(.switch, .btn-primary, .btn-ghost, .btn-quiet), a):is(:hover, :focus-visible):not(:disabled) :is(.kbd, .se-key, small),
+.se-ctx-item:is(:hover, :focus-visible, .is-open):not(:disabled) :is(.kbd, .se-key, small) {
+  color: color-mix(in oklab, var(--fg) 55%, var(--fg-muted));
+}
+.menu button:focus-visible, .se-ctx-item:focus-visible { outline-offset: -2px; }
+.menu button:disabled, .se-ctx-item:disabled { opacity: 0.5; cursor: not-allowed; }
+.menu .danger, .se-ctx-item.is-danger { color: var(--rose); }
+.menu .danger > svg, .se-ctx-item.is-danger .se-ctx-ico { color: inherit; }
+.menu .danger:is(:hover, :focus-visible):not(:disabled),
+.se-ctx-item.is-danger:is(:hover, :focus-visible):not(:disabled) {
+  background: radial-gradient(150px 60px at 0 50%, color-mix(in oklab, var(--kit-rs) 26%, transparent), transparent), color-mix(in oklab, var(--rose) 8%, transparent);
+  color: color-mix(in oklab, var(--rose) 72%, var(--fg));
+}
+.menu .sep { height: 1px; margin: var(--space-1) var(--space-2); background: var(--hairline); }
+.se-ctx-sep { background: var(--hairline); }
+.menu :is(.kbd, .se-key) { margin-left: auto; background: none; color: var(--fg-muted); }
+/* The view of a screen, in its top right corner. A smaller window has the short word, never a cut one. */
+.view-btn { flex: none; white-space: nowrap; }
+.view-short { display: none; }
+@media (max-width: 899px) { .view-word { display: none; } .view-short { display: inline; } }
+.menu.view-menu { right: 0; top: calc(100% + 6px); width: 256px; }
+.view-menu .gp-head { display: flex; justify-content: space-between; gap: var(--space-3); padding: var(--space-1) var(--space-2); font-size: 11px; line-height: 16px; font-weight: 500; color: var(--fg-muted); }
+/* From a menu of a view to all the settings: the last row, with an arrow. */
+.menu .to-settings { color: color-mix(in oklab, var(--kit-c1) 70%, var(--fg)); font-weight: 500; }
+.menu .to-settings > svg { flex: none; width: 14px; height: 14px; }
+.menu .to-settings > svg:last-child { margin-left: auto; }
+/* Checked radio option in a menu: checkmark on the right, before any shortcut */
+.menu button[role="menuitemradio"] { justify-content: flex-start; }
+.menu button[role="menuitemradio"] :is(.kbd, .se-key) { order: 2; margin-left: auto; }
+.menu button[role="menuitemradio"][aria-checked="true"]::after {
+  content: "";
+  order: 1;
+  flex: none;
+  margin-left: auto;
+  width: 14px;
+  height: 14px;
+  background: color-mix(in oklab, var(--kit-c1) 60%, var(--fg));
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12.5 4.5 4.5L19 7.5'/%3E%3C/svg%3E") center / 14px 14px no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12.5 4.5 4.5L19 7.5'/%3E%3C/svg%3E") center / 14px 14px no-repeat;
+}
+.menu button[role="menuitemradio"][aria-checked="true"] :is(.kbd, .se-key) { margin-left: 0; }
+@keyframes kitMenu { from { opacity: 0; transform: scale(0.96); } }
+
+/* ---- Dialog (Tafla surface + pinned top lamp + sign + footer) ---- */
+.scrim { position: absolute; inset: 0; z-index: 50; display: flex; justify-content: center; align-items: flex-start; padding: min(80px, 6vh) var(--space-4) var(--space-4); background: color-mix(in oklab, var(--stage) 62%, transparent); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); animation: kitFade var(--m-enter) ease-out; }
+dialog.dialog::backdrop { background: color-mix(in oklab, var(--stage) 62%, transparent); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
+dialog.dialog:not([open]) { display: none; }
+/* The top lamp is part of the dialog's own background (background-attachment: scroll), so it stays pinned at the top even when the dialog scrolls. */
+.dialog {
+  --lamp: var(--kit-c1);
+  --lamp2: var(--kit-c2);
+  --dlg-pad: var(--space-5);
+  position: relative;
+  width: 480px;
+  max-width: calc(100% - 32px);
+  max-height: min(100%, calc(100vh - 48px));
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--dlg-pad);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-2xl);
+  background:
+    linear-gradient(90deg, transparent, var(--lamp) 26%, var(--lamp2) 70%, transparent) 0 0 / 100% 1.5px no-repeat,
+    radial-gradient(46% 78px at 26% -8px, color-mix(in oklab, var(--lamp) 44%, transparent), transparent) 0 0 / 100% 120px no-repeat,
+    radial-gradient(40% 62px at 70% -10px, color-mix(in oklab, var(--lamp2) 30%, transparent), transparent) 0 0 / 100% 120px no-repeat,
+    var(--kit-pl);
+  color: var(--fg);
+  box-shadow: var(--kit-surface-shadow);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  animation: kitDialog var(--m-enter) var(--m-ease-out);
+}
+:is([data-theme="light"], [data-theme="mgla"], [data-theme="sakura"]) .dialog {
+  background:
+    linear-gradient(90deg, transparent, color-mix(in oklab, var(--lamp) 55%, transparent) 26%, color-mix(in oklab, var(--lamp2) 55%, transparent) 70%, transparent) 0 0 / 100% 1.5px no-repeat,
+    radial-gradient(46% 78px at 26% -8px, color-mix(in oklab, var(--lamp) 24%, transparent), transparent) 0 0 / 100% 120px no-repeat,
+    radial-gradient(40% 62px at 70% -10px, color-mix(in oklab, var(--lamp2) 17%, transparent), transparent) 0 0 / 100% 120px no-repeat,
+    var(--elevated);
+}
+.dialog[data-small="true"] { width: 420px; }
+.dialog[data-tone="bad"] { --lamp: var(--kit-rs); --lamp2: var(--kit-rs); }
+.dlg-head { display: flex; align-items: flex-start; gap: var(--space-3); }
+.dlg-head-copy { flex: 1; min-width: 0; align-self: center; }
+.dlg-title { margin: 0; font-family: var(--font-display); font-size: 16px; line-height: 24px; font-weight: 600; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.dlg-sub { margin: 0; font-size: 13px; line-height: 20px; color: var(--fg-muted); overflow-wrap: anywhere; }
+.dlg-sign {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-xl);
+  color: color-mix(in oklab, var(--lamp) 55%, var(--fg));
+  background: color-mix(in oklab, var(--lamp) 20%, var(--elevated));
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--lamp) 38%, transparent), inset 0 1px 0 var(--kit-hi);
+}
+.dlg-two { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-6); }
+.dlg-will { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--space-1); }
+.dlg-will li { display: flex; align-items: center; gap: var(--space-2\.5); min-height: 32px; font-size: 13px; line-height: 20px; }
+.dlg-will svg { flex: none; color: var(--fg-muted); }
+.dlg-will b { margin-left: auto; font-variant-numeric: tabular-nums; }
+.dlg-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin: 0 calc(var(--dlg-pad, var(--space-5)) * -1) calc(var(--dlg-pad, var(--space-5)) * -1);
+  padding: var(--space-3) var(--dlg-pad, var(--space-5));
+  border-top: 1px solid var(--hairline);
+  background: color-mix(in oklab, var(--fg) 3%, transparent);
+}
+@keyframes kitDialog { from { opacity: 0; transform: scale(0.98); } }
+@keyframes kitFade { from { opacity: 0; } }
+
+/* ---- Field and the button of a select ---- */
+.field { width: 100%; min-height: 32px; padding: var(--space-1\.5) var(--space-3); font: inherit; font-size: 13px; line-height: 20px; }
+textarea.field { resize: vertical; min-height: 72px; line-height: 20px; }
+:is(.field, .nb-pick, .opt-search, .find input, .opt-select-pill) {
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-lg);
+  background: color-mix(in oklab, var(--fg) 4%, var(--canvas));
+  color: var(--fg);
+  box-shadow: none;
+  transition: border-color var(--m-fast) ease, box-shadow var(--m-fast) ease;
+}
+:is([data-theme="light"], [data-theme="mgla"], [data-theme="sakura"]) :is(.field, .nb-pick, .opt-search, .find input, .opt-select-pill) {
+  background: var(--elevated);
+}
+:is(.field, .opt-search, .find input)::placeholder { color: var(--fg-muted); opacity: 1; }
+:is(.app2, body) :is(.field:not(select), .opt-search, .find input):focus-visible {
+  background:
+    radial-gradient(70% 90% at 30% 130%, color-mix(in oklab, var(--kit-c1) 34%, transparent), transparent),
+    radial-gradient(60% 80% at 80% 135%, color-mix(in oklab, var(--kit-c2) 28%, transparent), transparent),
+    color-mix(in oklab, var(--fg) 4%, var(--canvas));
+  border-color: var(--focus-ring);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--focus-ring) 22%, transparent);
+  outline: 2px solid transparent;
+}
+:is([data-theme="light"], [data-theme="mgla"], [data-theme="sakura"]) :is(.app2, body) :is(.field:not(select), .opt-search, .find input):focus-visible {
+  background:
+    radial-gradient(70% 90% at 30% 130%, color-mix(in oklab, var(--kit-c1) 26%, transparent), transparent),
+    radial-gradient(60% 80% at 80% 135%, color-mix(in oklab, var(--kit-c2) 22%, transparent), transparent),
+    var(--elevated);
+}
+:is(.app2, body) :is(select.field, .nb-pick):focus-visible, .opt-select-pill:focus-within {
+  border-color: var(--focus-ring);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--focus-ring) 22%, transparent);
+  outline: 2px solid transparent;
+}
+.field[aria-invalid="true"] {
+  border-color: var(--rose);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--rose) 14%, transparent);
+}
+.field:disabled { opacity: 0.5; cursor: not-allowed; }
+.field-err { display: flex; align-items: flex-start; gap: var(--space-1\.5); font-size: 12px; line-height: 16px; color: var(--rose); }
+.field-err svg { flex: none; margin-top: 1px; }
+
+/* Select / picker: Tafla surface with chevron */
+:is(.opt-select-pill, .nb-pick) {
+  background: linear-gradient(180deg, color-mix(in oklab, var(--fg) 11%, var(--elevated)), color-mix(in oklab, var(--fg) 6%, var(--elevated)));
+  box-shadow: inset 0 1px 0 var(--kit-hi);
+}
+:is([data-theme="light"], [data-theme="mgla"], [data-theme="sakura"]) :is(.opt-select-pill, .nb-pick) {
+  background: var(--elevated);
+  box-shadow: none;
+}
+/* The room for the arrow belongs to the part, whatever a screen says about the rest of the padding. */
+select.field {
+  appearance: none;
+  padding-right: var(--space-7) !important;
+  background-color: var(--elevated);
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%238A8A95' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m7 15 5 5 5-5M7 9l5-5 5 5'/%3E%3C/svg%3E"),
+    linear-gradient(180deg, color-mix(in oklab, var(--fg) 11%, var(--elevated)), color-mix(in oklab, var(--fg) 6%, var(--elevated)));
+  background-repeat: no-repeat, no-repeat;
+  background-position: right 10px center, 0 0;
+  background-size: 14px 14px, 100% 100%;
+  box-shadow: inset 0 1px 0 var(--kit-hi);
+}
+:is([data-theme="light"], [data-theme="mgla"], [data-theme="sakura"]) select.field {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%238A8A95' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m7 15 5 5 5-5M7 9l5-5 5 5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 14px 14px;
+  box-shadow: none;
+}
+
+/* ---- Switch ---- */
+.switch { position: relative; display: inline-flex; flex: none; align-items: center; width: 32px; height: 18px; padding: 1px; border-radius: 9999px; background: color-mix(in oklab, var(--fg) 24%, transparent); transition: background-color var(--m-fast) ease; }
+.switch::after { content: ""; width: 16px; height: 16px; border-radius: 9999px; background: white; box-shadow: 0 1px 2px color-mix(in oklab, black 30%, transparent); transform-origin: left; transition: translate var(--m-fast) var(--m-ease-out), scale var(--m-fast) var(--m-ease-out); }
+/* The switch is small, the place to click is not. */
+.switch::before { content: ""; position: absolute; inset: -5px -4px; }
+.switch[aria-checked="true"] { background: linear-gradient(180deg, color-mix(in oklab, var(--emerald) 86%, black), var(--emerald)); box-shadow: inset 0 1px 2px color-mix(in oklab, black 26%, transparent); }
+.switch[aria-checked="true"]::after { translate: 14px 0; transform-origin: right; }
+.switch:active:not(:disabled) { --press: 1; }
+.switch:active:not(:disabled)::after { scale: 1.1 1; }
+.switch:disabled { opacity: 0.5; cursor: not-allowed; }
+
+/* ---- Loading ---- */
+/* Only while something is being fetched or started. The work of an agent has its own circle: `.se-state` in sessions.css. */
+.is-loading-icon { animation: kitSpin 0.9s linear infinite; }
+@keyframes kitSpin { to { transform: rotate(360deg); } }
+
+/* ---- Toast ---- */
+.toast { display: inline-flex; align-items: center; gap: var(--space-2\.5); min-height: 44px; padding: var(--space-1\.5) var(--space-1\.5) var(--space-1\.5) var(--space-3); font-size: 13px; line-height: 20px; }
+.toast, .nz-card { border: 1px solid var(--hairline-strong); border-radius: var(--radius-xl); background: var(--elevated); color: var(--fg); box-shadow: var(--shadow-menu); }
+.toast > svg { flex: none; color: var(--emerald); }
+.toast[data-tone="bad"] > svg { color: var(--rose); }
+.toast > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.toast-stack .toast { display: flex; align-items: center; gap: var(--space-2\.5); animation: kitToast var(--m-enter) var(--m-ease-out); }
+@keyframes kitToast { from { opacity: 0; transform: translateY(8px); } }
+
+/* ---- Palette (Tafla surface, instant open without animation) ---- */
+/* Called with the keyboard many times a day, so it is simply there: nothing in it moves. */
+.palette {
+  width: min(600px, calc(100% - 32px));
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-2xl);
+  background: var(--kit-pl);
+  color: var(--fg);
+  box-shadow: var(--kit-surface-shadow);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.scrim:has(> .palette) { animation: none; }
+.palette input { width: 100%; background: transparent; border: 0; color: var(--fg); font: inherit; font-size: 14px; }
+/* The only field there is, and it always has the focus: a frame around it would say nothing. */
+:is(.app2, body) .palette input:focus-visible { outline: 2px solid transparent; }
+.palette input::placeholder { color: var(--fg-muted); opacity: 1; }
+.palette .item { width: 100%; min-height: 32px; display: flex; justify-content: space-between; align-items: center; padding: var(--space-1) var(--space-2\.5); border-radius: var(--radius-lg); text-align: left; }
+.palette .item:is(:hover, [aria-selected="true"]) {
+  background: radial-gradient(130px 60px at 0 50%, color-mix(in oklab, var(--kit-c1) 30%, transparent), transparent), color-mix(in oklab, var(--fg) 9%, transparent);
+}
+.palette .item:is(:hover, [aria-selected="true"]) :is(.subtle, .kbd) { color: color-mix(in oklab, var(--fg) 55%, var(--fg-muted)); }
+/* One line each: the name keeps its width as long as it fits, the path takes what is left. */
+.palette :is(.pal-name, .pal-path) { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pal-name { flex: 0 1 auto; font-weight: 500; }
+.pal-path { flex: 1 1 0; font-size: 11px; }
+.palette .badge--claude { color: color-mix(in oklab, var(--agent-claude) 82%, var(--fg)); }
+
+/* ---- Badge and shortcut ---- */
+.badge { display: inline-flex; align-items: center; gap: var(--space-1); padding: var(--space-0\.5) var(--space-1\.5); border-radius: var(--radius-sm); font-size: 11px; font-weight: 500; white-space: nowrap; background: var(--elevated-2); color: var(--fg-muted); }
+.badge--emerald { background: color-mix(in oklab, var(--emerald) 12%, transparent); color: var(--emerald); }
+.badge--amber { background: color-mix(in oklab, var(--amber) 12%, transparent); color: var(--amber); }
+.badge--rose { background: color-mix(in oklab, var(--rose) 12%, transparent); color: var(--rose); }
+.badge--accent { background: var(--accent-soft); color: var(--accent); }
+.badge--claude { background: color-mix(in oklab, var(--agent-claude) 12%, transparent); color: var(--agent-claude); }
+.badge--grok { background: color-mix(in oklab, var(--agent-grok) 12%, transparent); color: var(--agent-grok); }
+.kbd { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 var(--space-1); border-radius: var(--radius-sm); background: var(--elevated-2); color: var(--fg-muted); font-family: var(--font-sans); font-size: 11px; font-weight: 500; line-height: 16px; white-space: nowrap; }
+
+/* A colour with a meaning wins over the colour of the part. */
+:is(.icon-btn, .badge, .menu *).t-rose { color: var(--rose); }
+:is(.btn-ghost, .sbtn, .icon-btn, .badge, .menu *).t-emerald { color: var(--emerald); }
+:is(.btn-ghost, .sbtn, .icon-btn, .badge, .menu *).t-amber { color: var(--amber); }
+
+/* ---- Tooltip: one for the whole window (components/kit/Tooltips.tsx) ---- */
+.kit-tip {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 200;
+  display: inline-flex;
+  align-items: baseline;
+  max-width: 260px;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-lg);
+  background: var(--kit-pl);
+  color: var(--fg);
+  box-shadow: var(--kit-surface-shadow);
+  font: 12px/16px var(--font-sans);
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  pointer-events: none;
+  animation: kitFade var(--m-fast) ease-out;
+}
+.kit-tip kbd { font: 500 11px/16px var(--font-sans); color: var(--fg-muted); margin-left: auto; padding-left: var(--space-3); white-space: nowrap; flex: none; }
+/* "Sesje · ⌘1": the space says it. The dot stays in the text. */
+.kit-tip-dot { opacity: 0; }
+.kit-tip[data-instant="true"] { animation: none; }
+
+/* Less motion: nothing moves or grows, it only fades in. */
+@media (prefers-reduced-motion: reduce) {
+  :is(.app2, .desk-ui, .menu, .dialog, .se-ctx-menu) button:not(:disabled):active { scale: none; }
+  .switch:active:not(:disabled)::after { scale: none; }
+  .is-loading-icon, .btn-spin svg, .btn-ok svg { animation: none; }
+  :is(.app2, body) :is(.menu, .dialog, .se-ctx-menu, .toast) { animation: kitFade 140ms ease-out !important; }
+}

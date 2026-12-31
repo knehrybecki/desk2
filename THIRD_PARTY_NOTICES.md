@@ -194,7 +194,7 @@ SOFTWARE.
 
 ## coss.com/ui
 
-`apps/desktop/src/styles/kit-coss.css` and `apps/desktop/src/components/kit/Tooltips.tsx`
+`packages/ui/src/styles/kit-coss.css` and `packages/ui/src/Tooltips.tsx`
 carry shapes of components from github.com/cosscom/ui (`packages/ui/src/components`),
 rewritten for Desk's classes and colours (also in `licenses/coss-ui-MIT.txt`):
 
@@ -273,3 +273,19 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 ```
+
+## Windows UI Automation & Win32 bindings (`windows`)
+
+On Windows, Desk reads active windows via UI Automation, captures window and
+screen images, and sends pointer and keyboard input via Win32 `SendInput` using
+Microsoft's `windows` crate (`0.62`, `https://github.com/microsoft/windows-rs`),
+dual-licensed under **MIT OR Apache-2.0**.
+
+## Linux screen access & input (`atspi`, `zbus`, `x11rb`)
+
+On Linux, Desk reads windows via AT-SPI2, captures window and screen images on
+X11, and sends pointer and keyboard input via X11 XTest using pure-Rust crates:
+
+- `atspi` (`0.30`, `https://github.com/odilia-app/atspi`) — **Apache-2.0 OR MIT**
+- `zbus` (`5`, `https://github.com/dbus2/zbus`) — **MIT**
+- `x11rb` (`0.13`, `https://github.com/psychon/x11rb`) — **MIT OR Apache-2.0**

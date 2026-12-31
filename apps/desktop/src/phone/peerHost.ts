@@ -1,14 +1,19 @@
-import type { AgentInfo, ChangeApplies, Layout, PeerBoard, PeerCatalog, PeerChat, PeerOlder, PeerRights, PeerTile, RemoteDevice } from "@desk2/protocol";
+import type { AgentInfo, ChangeApplies, HistorySession, Layout, PeerBoard, PeerCatalog, PeerChat, PeerOlder, PeerRights, PeerTalk, PeerTalkAsk, PeerTalks, PeerTile, RemoteDevice } from "@desk2/protocol";
 import { PEER_AWAY, PEER_SETTINGS } from "@desk2/protocol";
+import { BACKGROUND_KEY, backgroundApi, type BackgroundView } from "@/lib/background";
 import type { Catalog } from "@/lib/chatChoices";
+import { taskWaits } from "@/lib/childReports";
 import { configureChat } from "@/lib/botThread";
 import { getHistoryWindow, loadOlderHistory } from "@/lib/chatHistory";
 import type { AgentTurn, Block, Turn } from "@/lib/chatModel";
 import type { ChatChange, PickedAttachment, Thread } from "@/lib/chatStore";
 import { sessionTileViews } from "@/lib/chatUi";
-import { forgetTileChat } from "@/lib/keptChats";
+import { forgetTileChat, isLoose, TRANSCRIPT_ROW } from "@/lib/keptChats";
+import { inboxNow } from "@/lib/notices";
 import { quietThreads } from "@/lib/quietThreads";
-import { sessionOverrides } from "@/lib/sessionOverrides";
+import { loadHistory } from "@/lib/screenLive";
+import { hasAntigravity, sessionOverrides } from "@/lib/sessionOverrides";
+import { talkRows } from "@/lib/talkRows";
 import { tileChatId } from "@/lib/tileChat";
 import { lookers } from "@/peer/lookers";
 import type { PhoneParts } from "./bridge";
@@ -18,6 +23,9 @@ import type { PhoneParts } from "./bridge";
 
 export type PeerHostAsk =
   | { kind: "peerBoard"; from: string; after?: string | null; wait?: number }
+  | { kind: "peerTalks"; from: string; after?: string | null; wait?: number }
+  | { kind: "peerNewTalk" }
+  | { kind: "peerTalk"; slug: string; act: PeerTalkAsk["act"]; project?: string | null }
   | { kind: "peerChats"; from: string; want: { slug: string; after?: string | null; have?: string[] }[]; wait?: number }
   | { kind: "peerOlder"; slug: string; before: string }
   | { kind: "peerSay"; key: string; slug: string; text: string; files: PickedAttachment[] }
@@ -27,9 +35,14 @@ export type PeerHostAsk =
   | { kind: "peerCatalog" }
   | { kind: "peerOpened"; slug: string };
 
-/** What the bridge of the phone already does for one tile. */
+/** What the bridge of the phone already does for one conversation. */
 export interface PeerTools {
   tile: (slug: string) => string | null;
+  /** The chat behind a slug, of a tile or of Rozmowy; null: a terminal. Fails when a conversation is gone. */
+  chat: (slug: string) => Promise<string | null>;
+  history: () => Promise<{ transcripts: HistorySession[]; botSessions: ReadonlySet<string> }>;
+  newTalk: () => Promise<string>;
+  moveTalk: (slug: string, path: string) => Promise<unknown>;
   deliver: (id: string, text: string, files: PickedAttachment[]) => Promise<void>;
   shown: (slug: string) => Promise<unknown>;
   catalog: () => Promise<Catalog | undefined>;
@@ -45,6 +58,9 @@ const WORDS_MAX_MS = 2_000;
 const TICK_MS = 700;
 const KEYS = "desk2.peer-keys";
 const MAX_KEYS = 300;
+/** Removed conversations that the other computer can still bring back. */
+const MAX_REMOVED = 20;
+const NO_BACKGROUND: BackgroundView[] = [];
 
 /** Only how things look and what they are called. What the owner set for this computer stays here. */
 const LAYOUT = [
@@ -137,6 +153,11 @@ export class PeerHost {
   private held = new Map<string, (bye?: boolean) => void>();
   /** The same for the list. */
   private boards = new Map<string, (bye?: boolean) => void>();
+  /** The same for the list of Rozmowy. */
+  private lists = new Map<string, (bye?: boolean) => void>();
+  /** The rows that each computer has, as they were written out: only what changed goes there. */
+  private given = new Map<string, { rev: string; order: string; rows: Map<string, string> }>();
+  private removed = new Map<string, () => void>();
   private quiet: () => Thread[];
   private board: { from: unknown[]; board: PeerBoard } | null = null;
 
@@ -147,6 +168,9 @@ export class PeerHost {
   answer(ask: PeerHostAsk): Promise<unknown> {
     switch (ask.kind) {
       case "peerBoard": return this.showBoard(ask);
+      case "peerTalks": return this.talks(ask);
+      case "peerNewTalk": return this.tools.newTalk().then((id) => ({ slug: `talk:${id}` }));
+      case "peerTalk": return this.talk(ask);
       case "peerChats": return this.chats(ask);
       case "peerOlder": return this.older(ask.slug, ask.before);
       case "peerSay": return this.say(ask);
@@ -164,6 +188,7 @@ export class PeerHost {
     if (after === PEER_AWAY) {
       this.boards.get(from)?.(true);
       this.held.get(from)?.(true);
+      this.lists.get(from)?.(true);
       return { rev: PEER_AWAY, same: true };
     }
     this.boards.get(from)?.();
@@ -234,6 +259,96 @@ export class PeerHost {
     return board;
   }
 
+  // ---- Rozmowy -----------------------------------------------------------------------------------------------
+
+  private async talks({ from, after, wait = 0 }: Extract<PeerHostAsk, { kind: "peerTalks" }>): Promise<PeerTalks> {
+    this.lists.get(from)?.();
+    const answered = lookers.asks(from);
+    let over = false;
+    let left = false;
+    let wake = () => {};
+    const end = (bye = false) => { over = true; left = bye; wake(); };
+    this.lists.set(from, end);
+    try {
+      const until = Date.now() + wait * 1000;
+      const history = await this.tools.history();
+      for (;;) {
+        const all = await this.readTalks(history);
+        const { rows, cut: more } = fitTalks(all);
+        const now = { rows: new Map(rows.map((r) => [r.slug, JSON.stringify(r)])), order: rows.map((r) => r.slug).join("\n"), rev: "" };
+        now.rev = revOfText(`${more}\n${[...now.rows.values()].join("\n")}`);
+        if (now.rev !== after) {
+          left = false;
+          const had = this.given.get(from);
+          this.given.set(from, now);
+          // Only on top of exactly what that computer has: an answer may have been lost on the way.
+          if (!after || had?.rev !== after) return { rev: now.rev, rows, order: rows.map((r) => r.slug), cut: more };
+          return { rev: now.rev, part: true, rows: rows.filter((r) => had.rows.get(r.slug) !== now.rows.get(r.slug)), ...(had.order !== now.order && { order: rows.map((r) => r.slug) }), cut: more };
+        }
+        if (over || Date.now() >= until) return { rev: now.rev, same: true };
+        await Promise.race([later(Math.min(TICK_MS, Math.max(0, until - Date.now()))), new Promise<void>((done) => { wake = done; })]);
+      }
+    } finally {
+      if (this.lists.get(from) === end) this.lists.delete(from);
+      answered(left);
+    }
+  }
+
+  private list: { from: unknown[]; rows: PeerTalk[] } | null = null;
+
+  /** The list as Rozmowy shows it here, without the temporary ones: they are for nobody else. */
+  private async readTalks({ transcripts, botSessions }: Awaited<ReturnType<PeerTools["history"]>>): Promise<PeerTalk[]> {
+    const { kept, queue, qc, desk } = this.p;
+    const background = await qc.fetchQuery({ queryKey: BACKGROUND_KEY, queryFn: backgroundApi.view, staleTime: 3_000, retry: false }).catch(() => NO_BACKGROUND);
+    const { layout, agents, tr } = desk();
+    if (!layout) throw new Error(tr("Okno Deska jeszcze się wczytuje."));
+    const threads = this.quiet();
+    const records = kept.loose();
+    const notices = inboxNow();
+    const waits = threads.filter((t) => isLoose(t) && taskWaits(queue, t.meta.id)).map((t) => t.meta.id);
+    const from = [threads, records, notices, background, layout.saved, agents, tr, transcripts, botSessions, waits.join()];
+    if (this.list && this.list.from.every((part, i) => part === from[i])) return this.list.rows;
+    // The names that the owner saved conversations under.
+    const names = new Map(Object.values(layout.saved ?? {}).flatMap((all) => Object.entries(all)));
+    const mine = (sessionId: string | null | undefined) => !botSessions.has(sessionId ?? "");
+    const rows = talkRows({
+      threads: threads.filter((t) => isLoose(t) && !t.meta.temporary && mine(t.chat.sessionId)), records: records.filter((r) => mine(r.sessionId)), transcripts: transcripts.filter((t) => mine(t.id)),
+      queued: (id) => waits.includes(id), notices, background, agyInstalled: hasAntigravity(agents), live: loadHistory(this.storage), tr,
+    }).map(({ id, title, projectName, at, agent, preview, byMe, status, unread, now, wakesAt, screenLive, liveCommand, liveDurationMs, liveActions, sessionId }): PeerTalk => ({
+      slug: `talk:${id}`, title: cut(names.get(sessionId ?? "") ?? title, 300), projectName, at, ...(agent && { agent }), ...(preview && { preview, byMe: !!byMe }), status, unread, ...(now && { now }), ...(wakesAt && { wakesAt }),
+      ...(screenLive && { screenLive, ...(liveCommand && { liveCommand: cut(liveCommand, 300) }), ...(liveDurationMs !== undefined && { liveDurationMs }), ...(liveActions !== undefined && { liveActions }) }),
+    }));
+    this.list = { from, rows };
+    return rows;
+  }
+
+  private async talk({ slug, act, project }: Extract<PeerHostAsk, { kind: "peerTalk" }>): Promise<unknown> {
+    const { store, kept, queue, desk } = this.p;
+    const id = slug.slice("talk:".length);
+    if (act === "open") return { slug: `talk:${await this.tools.chat(slug)}` };
+    if (act === "move") return this.tools.moveTalk(slug, project ?? "");
+    if (act === "restore") {
+      const back = this.removed.get(id);
+      if (!back) throw new Error(desk().tr("Nie ma już zapisu tej rozmowy."));
+      this.removed.delete(id);
+      back();
+      return {};
+    }
+    const thread = store.get(id);
+    if (act === "discard") {
+      // Made for the other computer and left empty. Whatever anybody wrote in it, there or here, stays.
+      const empty = thread && isLoose(thread) && !thread.meta.temporary && !thread.chat.turns.length && !thread.chat.sessionId && !thread.chat.busy
+        && !queue.list(id).length && !kept.loose().some((r) => r.id === id) && !kept.tabs.get().ids.includes(id);
+      if (empty) await store.close(id);
+      return {};
+    }
+    // Only what stands on that list. The transcript of a terminal belongs to its agent.
+    if (id.startsWith(TRANSCRIPT_ROW) || !(await this.readTalks(await this.tools.history())).some((r) => r.slug === slug)) throw new Error(desk().tr("Nie ma już zapisu tej rozmowy."));
+    this.removed.set(id, kept.remove(id));
+    for (const old of [...this.removed.keys()].slice(0, -MAX_REMOVED)) this.removed.delete(old);
+    return {};
+  }
+
   // ---- the conversations -------------------------------------------------------------------------------------
 
   private async chats({ from, want, wait = 0 }: Extract<PeerHostAsk, { kind: "peerChats" }>): Promise<{ chats: PeerChat[] }> {
@@ -246,7 +361,8 @@ export class PeerHost {
     this.held.set(from, end);
     const answered = lookers.asks(from);
     const until = Date.now() + wait * 1000;
-    const ids = want.map((w) => ({ ...w, id: this.tools.tile(w.slug) }));
+    // One that is gone is answered as a terminal is: there is no chat.
+    const ids = await Promise.all(want.map(async (w) => ({ ...w, id: await this.tools.chat(w.slug).catch(() => null) })));
     let news = false;
     const off = ids.flatMap(({ id }) => (id ? [store.subscribeThread(id, () => { news = true; wake(); }), queue.subscribe(() => { news = true; wake(); })] : []));
     /** Until something happens in one of them, or for `ms`. */
@@ -307,7 +423,7 @@ export class PeerHost {
 
   private async older(slug: string, before: string): Promise<PeerOlder | null> {
     const { store } = this.p;
-    const id = this.tools.tile(slug);
+    const id = await this.tools.chat(slug);
     if (!id) return null;
     const at = () => store.get(id)?.chat.turns.findIndex((t) => t.id === before) ?? -1;
     if (at() === 0 && more(id)) await loadOlderHistory(id);
@@ -316,7 +432,7 @@ export class PeerHost {
   }
 
   private async say({ key, slug, text, files }: Extract<PeerHostAsk, { kind: "peerSay" }>) {
-    const id = this.tools.tile(slug);
+    const id = await this.tools.chat(slug);
     if (!id) return null;
     // Kept on the disk: the other computer asks again also after this Desk was started anew.
     if (!this.remember(key)) return {};
@@ -351,7 +467,7 @@ export class PeerHost {
   /** Only to the very request that stands there: a late yes, or one to another question, does nothing. */
   private async decide({ slug, request, allow, always, answers }: Extract<PeerHostAsk, { kind: "peerAnswer" }>) {
     const { store } = this.p;
-    const id = this.tools.tile(slug);
+    const id = await this.tools.chat(slug);
     if (!id) return null;
     if (store.get(id)?.chat.pending?.id !== request) return { stale: true };
     const done = allow && Object.keys(answers).length ? await store.answerQuestion(id, request, answers) : await store.answerPending(id, request, allow, always);
@@ -361,7 +477,7 @@ export class PeerHost {
   private async configure({ slug, change }: Extract<PeerHostAsk, { kind: "peerConfigure" }>): Promise<{ applies: ChangeApplies } | null> {
     const { store, qc, desk } = this.p;
     const { tr, accounts } = desk();
-    const id = this.tools.tile(slug);
+    const id = await this.tools.chat(slug);
     const before = id ? store.get(id)?.meta : undefined;
     if (!id || !before) return null;
     // Rust has looked at the names already; here at the values that name something on this computer.
@@ -372,7 +488,7 @@ export class PeerHost {
   }
 
   private async sendQueued({ slug, id: item }: Extract<PeerHostAsk, { kind: "peerQueueSend" }>) {
-    const id = this.tools.tile(slug);
+    const id = await this.tools.chat(slug);
     if (!id) return null;
     this.p.queue.sendNow(id, item);
     return {};
@@ -394,6 +510,13 @@ export class PeerHost {
     this.tools.tile(slug);
     return {};
   }
+}
+
+/** The newest conversations that fit one answer. */
+function fitTalks(all: PeerTalk[]): { rows: PeerTalk[]; cut: number } {
+  let bytes = 0;
+  const end = all.findIndex((r) => (bytes += utf8.encode(JSON.stringify(r)).length + 60) > MAX_BYTES);
+  return end < 0 ? { rows: all, cut: 0 } : { rows: all.slice(0, end), cut: all.length - end };
 }
 
 const wired = ({ rev, turn }: Packed) => ({ rev, turn: turn as unknown as Record<string, unknown> });

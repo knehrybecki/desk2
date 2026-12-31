@@ -2995,7 +2995,7 @@ pub fn templates() -> Vec<Template> {
             description: "Weekday morning brief of priorities, commits, open PRs, and commitments tracked in MEMORY.md.".into(),
             spec: BotSpec {
                 name: "Szef Sztabu".into(),
-                avatar: "bot-pet-owl".into(),
+                avatar: "bot-blob-violet".into(),
                 prompt: "Jesteś osobistym Szefem Sztabu właściciela. Każdego roboczego ranka przygotowujesz zwięzły brief priorytetów na dziś: zbierasz ostatnie commity, otwarte PR-y, blokery oraz zaległe zobowiązania zapisane w MEMORY.md. Śledzisz postęp ustaleń w MEMORY.md i sygnalizujesz wyłącznie konkretne decyzje lub pilne zadania.".into(),
                 agent: "claude".into(),
                 auto_failover: true,
@@ -3011,7 +3011,7 @@ pub fn templates() -> Vec<Template> {
             description: "Monitors competitors, news and web sources using the bot's own browser and MEMORY.md.".into(),
             spec: BotSpec {
                 name: "Badacz Sieci".into(),
-                avatar: "bot-pet-squirrel".into(),
+                avatar: "bot-blob-yellow".into(),
                 prompt: "Jesteś osobistym Badaczem Sieci. Monitorujesz konkurencję, nowości branżowe i wskazane strony w sieci, korzystając z własnej przeglądarki bota. Porównujesz bieżące znaleziska z historią w MEMORY.md, raportujesz wyłącznie istotne zmiany ze źródłami i aktualizujesz kluczowe fakty w MEMORY.md.".into(),
                 agent: "claude".into(),
                 auto_failover: true,
@@ -3043,7 +3043,7 @@ pub fn templates() -> Vec<Template> {
             description: "Architectural and diff reviews citing exact file:line findings.".into(),
             spec: BotSpec {
                 name: "Recenzent Kodu".into(),
-                avatar: "bot-pet-beaver".into(),
+                avatar: "bot-blob-orange".into(),
                 prompt: "Jesteś starszym Recenzentem Kodu. Analizujesz architekturę, diffy, regresje, bezpieczeństwo oraz testy, wskazując każde znalezisko z dokładnym odniesieniem plik:linia i konkretną rekomendacją naprawy. Niczego nie modyfikujesz samodzielnie.".into(),
                 agent: "codex".into(),
                 auto_failover: true,
@@ -3673,12 +3673,12 @@ mod tests {
             assert!(validate(&t.spec).is_ok(), "{}", t.id);
             assert_eq!(t.spec.permissions, usual_permissions(), "{}", t.id);
         }
-        assert_eq!(list[4].spec.avatar, "bot-pet-owl");
+        assert_eq!(list[4].spec.avatar, "bot-blob-violet");
         assert!(list[4].spec.auto_failover);
-        assert_eq!(list[5].spec.avatar, "bot-pet-squirrel");
+        assert_eq!(list[5].spec.avatar, "bot-blob-yellow");
         assert!(list[5].spec.quiet_when_no_action);
         assert_eq!(list[6].spec.avatar, "bot-blob-blue");
-        assert_eq!(list[7].spec.avatar, "bot-pet-beaver");
+        assert_eq!(list[7].spec.avatar, "bot-blob-orange");
     }
 
     #[test]

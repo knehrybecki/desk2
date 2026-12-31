@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { SHOW_BOT, takeBot } from "@/lib/showBot";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -7,11 +7,11 @@ import {
   ArrowUp,
   Brain,
   Clock,
+  FileText,
   Globe,
   Info,
   LayoutGrid,
   Loader2,
-  Paperclip,
   Pencil,
   Play,
   Plus,
@@ -23,7 +23,8 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { clipText, splitRun, type Bot, type BotPermissionMode, type BotRun, type BotSpec, type BotTrigger } from "@desk2/protocol";
+import { Button, Check, DialogFoot, DialogHead } from "@desk2/ui";
+import { clipText, resolveAvatarSpec, splitRun, type AvatarState, type Bot, type BotPermissionMode, type BotRun, type BotSpec, type BotTrigger } from "@desk2/protocol";
 import { api, isTauriRuntime } from "@/lib/api";
 import { listMotion } from "@/lib/listMotion";
 import { SCREEN_ROUTE } from "@/lib/nav";
@@ -31,9 +32,10 @@ import { useDesk } from "@/state/deskContext";
 import { useChats } from "@/state/chats";
 import { useToast } from "@/components/ui/toast";
 import { useTr } from "@/dc/useTr";
-import { AgentAvatar } from "@/components/AgentAvatar";
+import { AgentAvatar, avatarToneStyle } from "@/components/AgentAvatar";
 import { ChatPane } from "@/components/chat/ChatPane";
 import { RichMarkdown } from "@/components/chat/RichMarkdown";
+import { UserMessageText } from "@/components/chat/UserMessageText";
 import { AskDeleteBot } from "@/components/bots/AskDeleteBot";
 import { BotInspector, type InspectorTab } from "@/components/bots/BotInspector";
 import { RunCard } from "@/components/bots/RunCard";
@@ -97,6 +99,14 @@ interface ChatGptDotStatus {
   accountEmail: string | null;
   transport: string;
   detail: string;
+}
+
+/** The face of a bot, the same in the list and over its chat. `stopped`: Desk took it off the work after errors. */
+function botFace(bot: Bot, working: boolean, stopped: boolean): AvatarState {
+  if (working) return "working";
+  if (stopped) return "error";
+  const hold = bot.wakes?.hold;
+  return bot.paused || hold === "night" || hold === "pace" || hold === "own" ? "asleep" : "idle";
 }
 
 /** The hour, with the day in front when it was not today. */
@@ -220,35 +230,30 @@ function ChatGptDotPane({
   return (
     <>
       <header className="pane-bar row between bots-main-head">
-        <div className="row" style={{ gap: 10, minWidth: 0 }}>
+        <div className="row" style={{ gap: 8, minWidth: 0 }}>
           {lead}
           <span className="bots-dot-av-wrap">
             <AgentAvatar id="codex" size="sm" busy={sending || awaitingReply} />
             <span className="bots-dot-live-dot" data-on={status.connected} aria-hidden="true" />
           </span>
-          <div className="stack" style={{ gap: 1, minWidth: 0 }}>
+          <div className="stack" style={{ gap: 2, minWidth: 0 }}>
             <div className="row" style={{ gap: 6, minWidth: 0 }}>
               <span className="ui-strong clip">{dotTitle}</span>
               <span className="bots-dot-pill" data-on={status.connected}>
                 {status.connected ? tr("ChatGPT Dot · sync") : tr("ChatGPT Dot")}
               </span>
             </div>
-            <span className="muted clip" style={{ fontSize: 11}}>
+            <span className="muted clip" style={{ fontSize: 11 }}>
               {status.accountEmail ? `${status.accountEmail} · ` : ""}
               {status.connected ? tr("Zsynchronizowany z ChatGPT") : status.detail}
             </span>
           </div>
         </div>
         <div className="row" style={{ gap: 4, flex: "none" }}>
-          <button
-            type="button"
-            className="bots-browser-btn"
-            onClick={onOpenBrowser}
-            title={tr("Otwórz ChatGPT Dot we wbudowanej przeglądarce bota")}
-          >
-            <Globe size={13} aria-hidden="true" />
-            <span>{tr("Przeglądarka bota")}</span>
-          </button>
+          <Button onClick={onOpenBrowser} title={tr("Otwórz ChatGPT Dot we wbudowanej przeglądarce bota")} aria-label={tr("Przeglądarka bota")}>
+            <Globe size={14} aria-hidden="true" />
+            <span className="bots-word">{tr("Przeglądarka bota")}</span>
+          </Button>
           <button
             type="button"
             className="icon-btn"
@@ -259,16 +264,10 @@ function ChatGptDotPane({
           >
             <RefreshCw size={14} className={refreshing || historyQuery.isFetching ? "is-loading-icon" : undefined} />
           </button>
-          <button
-            type="button"
-            className="bots-routines-btn"
-            aria-pressed={inspectorOpen}
-            title={tr("Informacje o połączeniu Dot")}
-            onClick={onToggleInspector}
-          >
-            <Info size={13} aria-hidden="true" />
-            <span>{tr("Info")}</span>
-          </button>
+          <Button aria-pressed={inspectorOpen} title={tr("Informacje o połączeniu Dot")} aria-label={tr("Info")} onClick={onToggleInspector}>
+            <Info size={14} aria-hidden="true" />
+            <span className="bots-word">{tr("Info")}</span>
+          </Button>
         </div>
       </header>
 
@@ -277,7 +276,7 @@ function ChatGptDotPane({
           {!status.connected && (
             <div className="bots-dot-banner" role="status">
               <div className="stack" style={{ gap: 4, minWidth: 0 }}>
-                <strong style={{ fontSize: 12}}>{tr("ChatGPT Dot nie jest jeszcze połączony")}</strong>
+                <strong style={{ fontSize: 12 }}>{tr("ChatGPT Dot nie jest jeszcze połączony")}</strong>
                 <span className="muted" style={{ fontSize: 12 }}>{status.detail}</span>
               </div>
               <div className="row" style={{ gap: 6, flex: "none" }}>
@@ -310,9 +309,7 @@ function ChatGptDotPane({
 
               {!historyQuery.isPending && !messages.length && !outgoing.length && (
                 <div className="bots-dot-empty">
-                  <span className="bots-dot-hero-badge">
-                    <Sparkles size={18} aria-hidden="true" />
-                  </span>
+                  <AgentAvatar id="codex" size={48} state={status.connected ? "idle" : "asleep"} />
                   <div className="hero-title" style={{ fontSize: 18 }}>{dotTitle}</div>
                   <p className="muted">
                     {status.connected
@@ -328,20 +325,27 @@ function ChatGptDotPane({
               )}
 
               {messages.map((m) => {
-                const files = m.files?.map((name, i) => (
-                  <div key={i} className="row mono muted bots-dot-file"><Paperclip size={13} aria-hidden="true" /> {name || tr("Plik bez nazwy")}</div>
-                ));
+                const files = m.files?.length ? (
+                  <div className="sent-files">
+                    {m.files.map((name, i) => (
+                      <span key={i} className="sent-file">
+                        <FileText size={14} aria-hidden="true" />
+                        <b>{name || tr("Plik bez nazwy")}</b>
+                      </span>
+                    ))}
+                  </div>
+                ) : null;
                 return m.role === "user" ? (
                   <div key={m.id} className="stack user-turn">
-                    {m.text && <div className="bubble say">{m.text}</div>}
+                    {m.text && <div className="bubble say"><UserMessageText text={m.text} /></div>}
                     {files}
                     <div className="msg-actions is-user"><span className="msg-time">{fmtMsgClock(m.createdAtMs)}</span></div>
                   </div>
                 ) : (
-                  <div key={m.id} className="agent-turn">
+                  <div key={m.id} className="agent-turn" data-agent="codex">
                     <div className="row" style={{ gap: 6, alignItems: "center" }}>
                       <AgentAvatar id="codex" size="xs" />
-                      <span className="ui-strong" style={{ fontSize: 12}}>{status.dotName || "Dot"}</span>
+                      <span className="ui-strong" style={{ fontSize: 12 }}>{status.dotName || "Dot"}</span>
                       <span className="msg-time">{fmtMsgClock(m.createdAtMs)}</span>
                     </div>
                     <div className="turn-body">
@@ -354,7 +358,7 @@ function ChatGptDotPane({
 
               {outgoing.map((m) => (
                 <div key={m.requestId} className="stack user-turn">
-                  <div className="bubble say is-pending">{m.text}</div>
+                  <div className="bubble say is-pending"><UserMessageText text={m.text} /></div>
                   {m.error ? (
                     <div className="row bots-dot-failed" role="alert">
                       <span>{tr("Nie wysłano.")} {m.error}</span>
@@ -369,8 +373,8 @@ function ChatGptDotPane({
 
               {awaitingReply && (
                 <div className="agent-turn bots-dot-thinking">
-                  <div className="row work-line">
-                    <Loader2 size={13} className="is-loading-icon" aria-hidden="true" />
+                  <div className="row work-line" role="status">
+                    <AgentAvatar id="codex" size="xs" state="working" />
                     <span>{tr("Czekam na odpowiedź Dota…")}</span>
                   </div>
                 </div>
@@ -472,7 +476,7 @@ function ChatGptDotPane({
                 )}
                 <div className="bots-insp-kv">
                   <span className="muted">{tr("Wiadomości")}</span>
-                  <span className="mono">{messages.length}</span>
+                  <span className="bots-num">{messages.length}</span>
                 </div>
               </div>
             </div>
@@ -839,7 +843,7 @@ export function BotsView() {
     ? visibleRuns.map((run) => ({
         at: run.startedMs,
         id: run.id,
-        card: <RunCard key={run.id} run={run} now={Date.now()} busy={runningBot || activeBotRunning} onRun={() => void runBotNow(activeBot, run)}
+        card: <RunCard key={run.id} run={run} botAvatar={activeBot.avatar} now={Date.now()} busy={runningBot || activeBotRunning} onRun={() => void runBotNow(activeBot, run)}
           fullAccess={activeBot.permissions?.mode === "yolo"} onEdit={() => openEdit(activeBot)} onDiscuss={discussCase}
           onDiscussRun={() => discussRunInChat(run)} focus={focusForBot?.id === run.id ? focusForBot.at : undefined} />,
       }))
@@ -1165,7 +1169,7 @@ export function BotsView() {
         <header className="bots-side-head between">
           <div className="row" style={{ gap: 8 }}>
             <span className="bots-side-title">{tr("Boty")}</span>
-            <span className="badge mono">{totalCount}</span>
+            <span className="badge bots-num">{totalCount}</span>
           </div>
           <div className="row" style={{ gap: 2 }}>
             <button
@@ -1196,7 +1200,7 @@ export function BotsView() {
               aria-label={tr("Szukaj bota")}
             />
             {botFilter && (
-              <button type="button" className="icon-btn" style={{ width: 18, height: 18 }} onClick={() => setBotFilter("")}>
+              <button type="button" className="icon-btn" style={{ width: 20, height: 20 }} aria-label={tr("Wyczyść szukanie")} title={tr("Wyczyść szukanie")} onClick={() => setBotFilter("")}>
                 <X size={11} />
               </button>
             )}
@@ -1205,7 +1209,7 @@ export function BotsView() {
 
         <div className="bots-list" ref={rows}>
           {hasChatGptDot && dotStatus && (
-            <div className="bots-row bots-row--dot" data-active={isDotSelected}>
+            <div className="bots-row bots-row--dot" data-active={isDotSelected} style={avatarToneStyle("codex")}>
               <button
                 type="button"
                 className="bot-item grow"
@@ -1224,8 +1228,8 @@ export function BotsView() {
                         : "Dot (ChatGPT)"}
                     </span>
                   </span>
-                  <span className="bots-row-sub clip bots-row-sub--dot">
-                    {tr("ChatGPT Dot · sync")}
+                  <span className={`bots-row-sub clip ${dotStatus.connected ? "bots-row-sub--dot" : "muted"}`}>
+                    {dotStatus.connected ? tr("ChatGPT Dot · sync") : tr("Rozłączony")}
                   </span>
                 </span>
               </button>
@@ -1233,7 +1237,7 @@ export function BotsView() {
           )}
 
           {bots.length > 0 && (
-            <div className="bots-row bots-row--team" data-active={isTeamSelected}>
+            <div className="bots-row bots-row--team" data-active={isTeamSelected} style={{ "--av-base": "var(--accent)" } as CSSProperties}>
               <button
                 type="button"
                 className="bot-item grow"
@@ -1264,9 +1268,12 @@ export function BotsView() {
             const badge = formatBotModelBadge(bot, catalog, geminiProgram);
             const asleep = listLine(bot, tr);
             const Sign = bot.triggers.some(isEvent) ? Zap : Clock;
+            const botAvatar = bot.avatar || "bot-blob-yellow";
+            const botState = botFace(bot, isRunning, asleep?.tone === "rose");
             return (
               <Fragment key={bot.id}>
-              <div className="bots-row" data-row={bot.id} data-active={active} data-unread={dots.has(bot.id) || undefined}
+              <div className="bots-row" data-row={bot.id} data-active={active} data-status={botState} data-unread={dots.has(bot.id) || undefined}
+                style={avatarToneStyle(botAvatar)}
                 onContextMenu={(e) => { e.preventDefault(); setBotMenu({ id: bot.id, x: e.clientX, y: e.clientY }); }}
                 onKeyDown={(e) => {
                   if (e.key !== "ContextMenu" && !(e.shiftKey && e.key === "F10")) return;
@@ -1281,18 +1288,13 @@ export function BotsView() {
                   onClick={() => pick(bot.id)}
                 >
                   <span className="bots-dot-av-wrap">
-                    <AgentAvatar id={bot.avatar || "bot-blob-yellow"} size="sm" busy={isRunning} />
-                    <span
-                      className="bots-state-dot"
-                      data-state={isRunning ? "busy" : hasRoutine && !asleep?.idle ? "active" : "idle"}
-                      {...(isRunning ? { role: "img", "aria-label": tr("pracuje"), title: tr("pracuje") } : { "aria-hidden": true })}
-                    />
+                    <AgentAvatar id={botAvatar} size="sm" state={botState} label={isRunning ? tr("pracuje") : undefined} />
                   </span>
                   <span className="bots-row-meta grow">
                     <span className="row" style={{ gap: 4, minWidth: 0 }}>
                       <span className="ui-strong clip">{bot.name}</span>
                       {mutedBots.has(bot.id) && <MutedMark />}
-                      {hasRoutine && <Sign size={11} className="t-amber" style={{ flex: "none" }} aria-label={tr("Aktywna rutyna")} />}
+                      {hasRoutine && <Sign size={12} className="muted" style={{ flex: "none" }} aria-label={tr("Aktywna rutyna")} />}
                     </span>
                     {asleep ? <span className="clip bots-row-sub bz-teraz" data-zle={asleep.tone}>{asleep.text}</span> : (
                       <span className="muted clip bots-row-sub">
@@ -1365,10 +1367,11 @@ export function BotsView() {
         ) : activeBot ? (
           <>
             <header className="pane-bar row between bots-main-head">
-              <div className="row" style={{ gap: 10, minWidth: 0 }}>
+              <div className="row" style={{ gap: 8, minWidth: 0 }}>
                 {openList}
-                <AgentAvatar id={activeBot.avatar || "bot-blob-yellow"} size="sm" busy={activeBotRunning || chatWorking.has(activeBot.id)} />
-                <div className="stack" style={{ gap: 1, minWidth: 0 }}>
+                <AgentAvatar id={activeBot.avatar || "bot-blob-yellow"} size="sm"
+                  state={botFace(activeBot, activeBotRunning || chatWorking.has(activeBot.id), listLine(activeBot, tr)?.tone === "rose")} />
+                <div className="stack" style={{ gap: 2, minWidth: 0 }}>
                   <div className="row" style={{ gap: 6, minWidth: 0 }}>
                     <span className="ui-strong clip">{activeBot.name}</span>
                     <button
@@ -1381,28 +1384,21 @@ export function BotsView() {
                       {activeBot.autoFailover && activeBot.agent !== "auto" && " · Failover"}
                     </button>
                   </div>
-                  <span className="muted clip" style={{ fontSize: 11}}>
+                  <span className="muted clip" style={{ fontSize: 11 }}>
                     {activeAgentLabel}
                     {activeBot.projectPath ? ` · ${baseName(activeBot.projectPath)}` : ` · ${tr("Prywatna przestrzeń")}`}
                   </span>
                 </div>
               </div>
               <div className="row" style={{ gap: 4, flex: "none" }}>
-                <button
-                  type="button"
-                  className="bots-browser-btn"
-                  aria-pressed={browserOpen}
-                  title={tr("Własna przeglądarka tego bota, obok rozmowy")}
-                  onClick={toggleBotBrowser}
-                >
-                  <Globe size={13} aria-hidden="true" />
-                  <span>{tr("Przeglądarka")}</span>
-                </button>
-                <button
-                  type="button"
-                  className="bots-routines-btn"
+                <Button aria-pressed={browserOpen} title={tr("Własna przeglądarka tego bota, obok rozmowy")} aria-label={tr("Przeglądarka")} onClick={toggleBotBrowser}>
+                  <Globe size={14} aria-hidden="true" />
+                  <span className="bots-word">{tr("Przeglądarka")}</span>
+                </Button>
+                <Button
                   aria-pressed={inspectorOpen && inspectorTab === "memory"}
                   title={tr("Pamięć długoterminowa bota (MEMORY.md)")}
+                  aria-label={activeMemoryCount > 0 ? `${tr("Pamięć")} (${activeMemoryCount})` : tr("Pamięć")}
                   onClick={() => {
                     if (inspectorOpen && inspectorTab === "memory") setInspectorOpen(false);
                     else {
@@ -1411,15 +1407,14 @@ export function BotsView() {
                     }
                   }}
                 >
-                  <Brain size={13} aria-hidden="true" />
-                  <span>{tr("Pamięć")}</span>
-                  {activeMemoryCount > 0 && <span className="bots-routines-count mono">{activeMemoryCount}</span>}
-                </button>
-                <button
-                  type="button"
-                  className="bots-routines-btn"
+                  <Brain size={14} aria-hidden="true" />
+                  <span className="bots-word">{tr("Pamięć")}</span>
+                  {activeMemoryCount > 0 && <span className="badge bots-num">{activeMemoryCount}</span>}
+                </Button>
+                <Button
                   aria-pressed={inspectorOpen && inspectorTab === "routines"}
                   title={tr("Rutyny, wyzwalacze i inspektor")}
+                  aria-label={activeRoutines > 0 ? `${tr("Rutyny")} (${activeRoutines})` : tr("Rutyny")}
                   onClick={() => {
                     if (inspectorOpen && inspectorTab === "routines") setInspectorOpen(false);
                     else {
@@ -1428,20 +1423,20 @@ export function BotsView() {
                     }
                   }}
                 >
-                  <Clock size={13} aria-hidden="true" />
-                  <span>{tr("Rutyny")}</span>
-                  {activeRoutines > 0 && <span className="bots-routines-count mono">{activeRoutines}</span>}
-                </button>
-                <button
-                  type="button"
-                  className="icon-btn"
+                  <Clock size={14} aria-hidden="true" />
+                  <span className="bots-word">{tr("Rutyny")}</span>
+                  {activeRoutines > 0 && <span className="badge bots-num">{activeRoutines}</span>}
+                </Button>
+                <Button
                   disabled={runningBot || activeBotRunning}
+                  data-busy={runningBot || activeBotRunning ? "true" : undefined}
                   title={tr("Uruchom teraz w tle")}
-                  aria-label={tr("Uruchom teraz w tle")}
+                  aria-label={runningBot || activeBotRunning ? tr("Pracuję") : tr("Uruchom teraz w tle")}
                   onClick={() => void runBotNow(activeBot)}
                 >
-                  {runningBot || activeBotRunning ? <Loader2 size={14} className="is-loading-icon" /> : <Play size={14} />}
-                </button>
+                  {runningBot || activeBotRunning ? <span className="dot dot--emerald is-work" style={{ "--dot": "10px" } as CSSProperties} aria-hidden="true" /> : <Play size={14} aria-hidden="true" />}
+                  <span className="bots-word bots-word--run">{runningBot || activeBotRunning ? tr("Pracuję") : tr("Uruchom")}</span>
+                </Button>
                 <button type="button" className="icon-btn" title={tr("Edytuj bota")} aria-label={tr("Edytuj bota")} onClick={() => openEdit(activeBot)}>
                   <Pencil size={15} />
                 </button>
@@ -1510,7 +1505,7 @@ export function BotsView() {
           <div className="chat-host chat-none">
             {openList}
             <div className="stack bots-empty bots-empty--wide">
-              <AgentAvatar id="bot-pet-owl" size="xl" />
+              <AgentAvatar id="bot-blob-violet" size="xl" />
               <div className="hero-title">{tr("Twój zespół stałych botów")}</div>
               <p className="muted">
                 {tr("Każdy bot ma własną rolę, pamięć MEMORY.md, przeglądarkę, rutyny i automatyczny zapas przy limicie — na Twoich istniejących subskrypcjach.")}
@@ -1526,14 +1521,14 @@ export function BotsView() {
                     <AgentAvatar id={preset.avatar} size="sm" />
                     <div className="stack" style={{ gap: 2, minWidth: 0, textAlign: "left" }}>
                       <strong className="clip" style={{ fontSize: 13 }}>{tr(preset.name)}</strong>
-                      <span className="muted clip" style={{ fontSize: 11}}>{tr(preset.role)}</span>
+                      <span className="muted" style={{ fontSize: 11 }}>{tr(preset.role)}</span>
                     </div>
                   </button>
                 ))}
               </div>
-              <button type="button" className="btn-primary bots-empty-cta" onClick={() => openCreate()}>
-                <Plus size={15} /> {tr("Własny bot od zera")}
-              </button>
+              <Button variant="primary" onClick={() => openCreate()}>
+                <Plus size={14} aria-hidden="true" /> {tr("Własny bot od zera")}
+              </Button>
             </div>
           </div>
         )}
@@ -1541,7 +1536,7 @@ export function BotsView() {
 
       {modalOpen && (
         <div
-          className="nb-scrim"
+          className="scrim bots-form-scrim"
           onClick={closeModal}
           onKeyDown={(e) => {
             // Taken here: the report reader under this dialog closes with Escape too.
@@ -1554,13 +1549,8 @@ export function BotsView() {
             }
           }}
         >
-          <div className="nb-dlg" role="dialog" aria-modal="true" aria-label={editing ? tr("Edytuj bota") : tr("Nowy bot")} onClick={(e) => e.stopPropagation()}>
-            <div className="between">
-              <h2 className="nb-title">{editing ? tr("Edytuj bota") : tr("Nowy bot")}</h2>
-              <button type="button" className="icon-btn" onClick={closeModal} aria-label={tr("Zamknij")}>
-                <X size={16} />
-              </button>
-            </div>
+          <div className="dialog bots-form" role="dialog" aria-modal="true" aria-label={editing ? tr("Edytuj bota") : tr("Nowy bot")} onClick={(e) => e.stopPropagation()}>
+            <DialogHead title={editing ? tr("Edytuj bota") : tr("Nowy bot")} onClose={closeModal} closeLabel={tr("Zamknij")} closeDisabled={saving} />
 
             {/* Only this part scrolls: on a low window the button that saves stays in sight. */}
             <div className="nb-body">
@@ -1571,14 +1561,18 @@ export function BotsView() {
                   <span className="nb-pen" aria-hidden="true"><Pencil size={12} /></span>
                 </button>
                 {showAvatars && (
-                  <div className="menu glass nb-avpop" role="radiogroup" aria-label={tr("Wybierz awatar")}>
+                  <div className="menu nb-avpop" role="radiogroup" aria-label={tr("Wybierz awatar")}>
                     <div className="nb-avgrid">
                       {BOT_AVATARS.map((id) => (
                         <button
                           key={id}
                           type="button"
                           role="radio"
-                          aria-checked={avatar === id}
+                          aria-checked={
+                            avatar === id ||
+                            (!BOT_AVATARS.includes(avatar) &&
+                              resolveAvatarSpec(avatar).baseColor === resolveAvatarSpec(id).baseColor)
+                          }
                           onClick={() => {
                             setAvatar(id);
                             setShowAvatars(false);
@@ -1617,7 +1611,7 @@ export function BotsView() {
               <div>
                 <div className="nb-lab">{tr("Agent")}</div>
                 <select
-                  className="nb-select"
+                  className="field"
                   value={agent}
                   onChange={(e) => handleAgentChange(e.target.value)}
                   aria-label={tr("Agent")}
@@ -1636,7 +1630,7 @@ export function BotsView() {
               <div>
                 <div className="nb-lab">{tr("Model domyślny")}</div>
                 <select
-                  className="nb-select"
+                  className="field"
                   value={agent === "auto" ? "" : model}
                   disabled={agent === "auto"}
                   onChange={(e) => handleModelChange(e.target.value)}
@@ -1665,7 +1659,7 @@ export function BotsView() {
               <div>
                 <div className="nb-lab">{tr("Wysiłek")}</div>
                 <select
-                  className="nb-select"
+                  className="field"
                   value={agent === "auto" || !modalEfforts.length ? "" : effort}
                   disabled={agent === "auto" || !modalEfforts.length}
                   onChange={(e) => setEffort(e.target.value)}
@@ -1688,7 +1682,7 @@ export function BotsView() {
               <div>
                 <div className="nb-lab">{tr("Uprawnienia")}</div>
                 <select
-                  className="nb-select"
+                  className="field"
                   value={permMode}
                   onChange={(e) => setPermMode(e.target.value as BotPermissionMode)}
                   aria-label={tr("Uprawnienia")}
@@ -1710,7 +1704,7 @@ export function BotsView() {
                   <div>
                     <div className="nb-lab">{tr("Konto / Profil")}</div>
                     <select
-                      className="nb-select"
+                      className="field"
                       value={accountId}
                       onChange={(e) => setAccountId(e.target.value)}
                       aria-label={tr("Konto")}
@@ -1726,7 +1720,7 @@ export function BotsView() {
                 ) : (
                   <div>
                     <div className="nb-lab">{tr("Host")}</div>
-                    <select className="nb-select" value={host} onChange={(e) => setHost(e.target.value)} aria-label={tr("Host")}>
+                    <select className="field" value={host} onChange={(e) => setHost(e.target.value)} aria-label={tr("Host")}>
                       <option value="local">{tr("Ten Mac")}</option>
                       {remoteHosts.map((h) => <option key={h} value={h}>{h}</option>)}
                     </select>
@@ -1735,7 +1729,7 @@ export function BotsView() {
                 <div>
                   <div className="nb-lab">{tr("Zapasowy agent przy limicie")}</div>
                   <select
-                    className="nb-select"
+                    className="field"
                     value={fallbackAgent}
                     onChange={(e) => setFallbackAgent(e.target.value)}
                     aria-label={tr("Zapasowy agent przy limicie")}
@@ -1754,46 +1748,32 @@ export function BotsView() {
             )}
 
             {agent !== "auto" && (
-              <label className="bots-check-row">
-                <input
-                  type="checkbox"
-                  checked={autoFailover}
-                  onChange={(e) => setAutoFailover(e.target.checked)}
-                />
-                <span>
-                  {tr("Auto-failover przy limicie — automatycznie przełącz na kolejne konto lub dostępny model zamiast przerywać pracę")}
-                </span>
-              </label>
+              <Check className="bots-check-row" checked={autoFailover} onChange={(e) => setAutoFailover(e.target.checked)}>
+                {tr("Auto-failover przy limicie — automatycznie przełącz na kolejne konto lub dostępny model zamiast przerywać pracę")}
+              </Check>
             )}
 
-            <label className="bots-check-row">
-              <input
-                type="checkbox"
-                checked={quietWhenNoAction}
-                onChange={(e) => setQuietWhenNoAction(e.target.checked)}
-              />
-              <span>
-                {tr("Cisza, gdy nie ma nic nowego — bot nie wysyła wtedy powiadomienia")}
-              </span>
-            </label>
+            <Check className="bots-check-row" checked={quietWhenNoAction} onChange={(e) => setQuietWhenNoAction(e.target.checked)}>
+              {tr("Cisza, gdy nie ma nic nowego — bot nie wysyła wtedy powiadomienia")}
+            </Check>
 
             <div>
               {!showProject ? (
                 <div className="between" style={{ gap: 8 }}>
-                  <button type="button" className="nb-link" onClick={() => setShowProject(true)}>
-                    <Plus size={13} /> {tr("Podepnij do projektu")}
-                  </button>
+                  <Button onClick={() => setShowProject(true)}>
+                    <Plus size={14} aria-hidden="true" /> {tr("Podepnij do projektu")}
+                  </Button>
                   <span className="muted" style={{ fontSize: 11 }}>
                     {tr("Domyślnie: prywatny folder bota")}
                   </span>
                 </div>
               ) : (
                 <div className="row" style={{ gap: 8 }}>
-                  <select className="nb-select grow" value={projectPath} onChange={(e) => setProjectPath(e.target.value)} aria-label={tr("Projekt")}>
+                  <select className="field grow" value={projectPath} onChange={(e) => setProjectPath(e.target.value)} aria-label={tr("Projekt")}>
                     <option value="">{tr("Prywatny folder bota (bez projektu)")}</option>
                     {roots.filter((p) => p.path !== cleanDir).map((p) => <option key={p.path} value={p.path}>{p.name}</option>)}
                   </select>
-                  <button type="button" className="icon-btn" onClick={() => { setProjectPath(""); setShowProject(false); }} aria-label={tr("Odepnij projekt")}>
+                  <button type="button" className="icon-btn" onClick={() => { setProjectPath(""); setShowProject(false); }} aria-label={tr("Odepnij projekt")} title={tr("Odepnij projekt")}>
                     <X size={14} />
                   </button>
                 </div>
@@ -1805,14 +1785,14 @@ export function BotsView() {
             {showTemplates && (
               <div className="nb-tpls">
                 {OPENBOT_QUICK_PRESETS.map((p) => (
-                  <button key={p.id} type="button" className="nb-tpl-chip" onClick={() => applyTemplate(p.id)}>
+                  <button key={p.id} type="button" className="chip nb-tpl-chip" onClick={() => applyTemplate(p.id)}>
                     {tr(p.name)}
                   </button>
                 ))}
                 {templates
                   .filter((t) => t.spec.host === "local" && !OPENBOT_QUICK_PRESETS.some((p) => p.id === t.id))
                   .map((t) => (
-                    <button key={t.id} type="button" className="nb-tpl-chip" onClick={() => applyTemplate(t.id)}>
+                    <button key={t.id} type="button" className="chip nb-tpl-chip" onClick={() => applyTemplate(t.id)}>
                       {tr(t.spec.name)}
                     </button>
                   ))}
@@ -1821,15 +1801,16 @@ export function BotsView() {
 
             {error && <p className="t-rose" role="alert" style={{ margin: 0, fontSize: 12 }}>{error}</p>}
 
-            <div className="nb-foot">
-              <button type="button" className="nb-tpl-btn" onClick={() => setShowTemplates((v) => !v)}>
-                <LayoutGrid size={14} /> {tr("Szablony")}
-              </button>
-              <button type="button" className="btn-primary" disabled={saving} onClick={() => void submit()}>
+            <DialogFoot>
+              <Button className="bots-form-tpl" aria-expanded={showTemplates} onClick={() => setShowTemplates((v) => !v)}>
+                <LayoutGrid size={14} aria-hidden="true" /> {tr("Szablony")}
+              </Button>
+              <Button variant="quiet" disabled={saving} onClick={closeModal}>{tr("Anuluj")}</Button>
+              <Button variant="primary" busy={saving} onClick={() => void submit()}>
                 <span>{editing ? tr("Zapisz") : tr("Utwórz")}</span>
                 <span className="kbd">⌘↵</span>
-              </button>
-            </div>
+              </Button>
+            </DialogFoot>
           </div>
         </div>
       )}

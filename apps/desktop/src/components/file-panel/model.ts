@@ -32,9 +32,9 @@ export function filePanelToggleHint(mac: boolean): string {
   return mac ? "⌘⇧E" : "Ctrl+Shift+Alt+E";
 }
 
-export function filePath(root: string, value: string): string | null {
+export function filePath(root: string | null | undefined, value: string): string | null {
   let path = value.trim().replace(/:\d+(?::\d+)?$/, "").replace(/#L\d+(?:-L\d+)?$/, "");
-  const base = root.replace(/\\/g, "/").replace(/\/+$/, "");
+  const base = (root ?? "").replace(/\\/g, "/").replace(/\/+$/, "");
   path = path.replace(/\\/g, "/");
   if (path.startsWith(base + "/")) path = path.slice(base.length + 1);
   if (path.startsWith("./")) path = path.slice(2);

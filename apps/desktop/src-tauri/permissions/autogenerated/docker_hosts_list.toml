@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-docker-hosts-list"
+description = "Enables the docker_hosts_list command without any pre-configured scope."
+commands.allow = ["docker_hosts_list"]
+
+[[permission]]
+identifier = "deny-docker-hosts-list"
+description = "Denies the docker_hosts_list command without any pre-configured scope."
+commands.deny = ["docker_hosts_list"]

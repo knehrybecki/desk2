@@ -7,14 +7,26 @@ use tauri_plugin_global_shortcut::Shortcut;
 const ID: &str = "freefall";
 /// Options show the first one. The second is what other assistants use, but
 /// macOS takes it on a Mac with more than one keyboard layout.
-const OWN: [&str; 2] = ["Alt+Shift+Space", "Control+Space"];
+const OWN_MAC: [&str; 2] = ["Alt+Shift+Space", "Control+Space"];
+/// On Windows and Linux, Control+Space belongs to IDE completion and IMEs.
+const OWN_OTHER: [&str; 1] = ["Alt+Shift+Space"];
 
-/// What the person has chosen in Options, or the two of Desk's own.
+/// What the person has chosen in Options, or Desk's platform defaults.
 pub fn wanted(keys: &BTreeMap<String, String>) -> Result<Vec<Shortcut>, String> {
+    wanted_for(keys, cfg!(target_os = "macos"))
+}
+
+pub fn wanted_for(keys: &BTreeMap<String, String>, mac: bool) -> Result<Vec<Shortcut>, String> {
     let parse = |keys: &str| keys.parse::<Shortcut>().map_err(|e| tr!(format!("skrót {keys}: {e}"), format!("shortcut {keys}: {e}")));
     match keys.get(ID) {
-        None => OWN.into_iter().map(parse).collect(),
-        Some(combo) => crate::dropdown::combo_to_accelerator(combo, true)?.iter().map(|keys| parse(keys)).collect(),
+        None => {
+            if mac {
+                OWN_MAC.into_iter().map(parse).collect()
+            } else {
+                OWN_OTHER.into_iter().map(parse).collect()
+            }
+        }
+        Some(combo) => crate::dropdown::combo_to_accelerator(combo, mac)?.iter().map(|keys| parse(keys)).collect(),
     }
 }
 
@@ -47,12 +59,12 @@ pub fn swap<S: Copy + PartialEq>(
 
 #[cfg(test)]
 mod tests {
-    use super::{Shortcut, swap, wanted};
+    use super::{Shortcut, swap, wanted_for};
     use std::cell::RefCell;
     use std::collections::BTreeMap;
 
-    fn chosen(combo: &str) -> Result<Vec<Shortcut>, String> {
-        wanted(&BTreeMap::from([("freefall".to_string(), combo.to_string())]))
+    fn chosen(combo: &str, mac: bool) -> Result<Vec<Shortcut>, String> {
+        wanted_for(&BTreeMap::from([("freefall".to_string(), combo.to_string())]), mac)
     }
     fn parsed(keys: &[&str]) -> Vec<Shortcut> {
         keys.iter().map(|k| k.parse().unwrap()).collect()
@@ -60,11 +72,14 @@ mod tests {
 
     #[test]
     fn the_keys_chosen_in_options_replace_the_two_of_desk() {
-        assert_eq!(wanted(&BTreeMap::new()).unwrap(), parsed(&["Alt+Shift+Space", "Control+Space"]));
-        assert_eq!(chosen("⌘⌥J").unwrap(), parsed(&["Super+Alt+KeyJ"]));
-        assert_eq!(chosen("⌥⇧Spacja").unwrap(), parsed(&["Alt+Shift+Space"]));
-        assert_eq!(chosen("").unwrap(), []);
-        assert!(chosen("⌘?").is_err());
+        assert_eq!(wanted_for(&BTreeMap::new(), true).unwrap(), parsed(&["Alt+Shift+Space", "Control+Space"]));
+        assert_eq!(wanted_for(&BTreeMap::new(), false).unwrap(), parsed(&["Alt+Shift+Space"]));
+        assert_eq!(chosen("⌘⌥J", true).unwrap(), parsed(&["Super+Alt+KeyJ"]));
+        assert_eq!(chosen("⌥⇧Spacja", true).unwrap(), parsed(&["Alt+Shift+Space"]));
+        assert_eq!(chosen("Alt+Shift+Spacja", false).unwrap(), parsed(&["Alt+Shift+Space"]));
+        assert_eq!(chosen("", true).unwrap(), []);
+        assert_eq!(chosen("", false).unwrap(), []);
+        assert!(chosen("⌘?", true).is_err());
     }
 
     /// Changes `current` to `wanted` on a Mac where `taken` cannot be registered.

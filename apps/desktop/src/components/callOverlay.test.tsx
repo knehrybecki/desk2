@@ -51,9 +51,13 @@ it("shows a native conversation although no agent is calling, in the look chosen
   expect(stage()).toBeNull();
   await live({ kind: "start", mode: "thinking", text: "Uruchamiam…" });
   expect(stage()?.dataset.look).toBe("zorza");
+  expect(box.querySelector(".live-stage-status")?.textContent).toBe("Uruchamiam…");
+  await live({ kind: "status", mode: "thinking", text: "Łączę głos…" });
+  expect(box.querySelector(".live-stage-status")?.textContent).toBe("Łączę głos…");
   await live({ kind: "status", mode: "listening", text: "Ty: pokaż limity" });
   expect(stage()?.dataset.mode).toBe("listening");
   expect(box.querySelector(".live-stage-caption")?.textContent).toBe("pokaż limity");
+  expect(box.querySelector(".live-stage-status")?.textContent).not.toBe("Łączę głos…");
   await act(async () => setLiveLook("fala"));
   expect(stage()?.dataset.look).toBe("fala");
   await live({ kind: "stop" });

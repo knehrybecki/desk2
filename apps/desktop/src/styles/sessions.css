@@ -1,7 +1,11 @@
-.scr.se{container:deskSessions / inline-size;min-width:0;outline:none;--se-tint:var(--accent-soft,color-mix(in srgb,var(--accent) 12%,transparent));--se-line:var(--accent-line,color-mix(in srgb,var(--accent) 36%,transparent))}
+@import "@desk2/ui/styles/branch.css";
+
+.scr.se{container:deskSessions / inline-size;min-width:0;outline:none;--lum:.72;--am:var(--amber);--se-thread:color-mix(in oklab,var(--fg) 17%,var(--rail));--se-tint:var(--accent-soft,color-mix(in srgb,var(--accent) 12%,transparent));--se-line:var(--accent-line,color-mix(in srgb,var(--accent) 36%,transparent))}
+:is([data-theme="light"],[data-theme="mgla"],[data-theme="sakura"]) .scr.se{--lum:.62;--am:oklch(from var(--amber) .78 .15 h)}
+.se :is(.se-item-row,.ftab){--k:oklch(from var(--av-base,var(--accent)) var(--lum) min(calc(c * 1.8),.17) h);--kk:oklch(from var(--av-base,var(--accent)) var(--lum) min(calc(c * 1.8),.16) calc(h + var(--av-k2,55)))}
 .main .scr.se{height:auto;background:transparent}
 .se *{scrollbar-width:thin;scrollbar-color:var(--hairline-strong) transparent}
-.se svg:not(.chat-tile svg){flex:none;width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.se svg:not(.chat-tile svg, :where(.desk-av svg)){flex:none;width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
 .se .se-col{display:flex;flex-direction:column;min-height:0;min-width:0}
 .se .cut{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .se button{white-space:nowrap}
@@ -36,59 +40,55 @@
 .se .se-heading{flex:none;height:58px;padding:0 var(--space-3) 0 var(--space-5)}
 .se .se-side>.kw-waiting{flex:none;max-height:50%;margin:0 var(--space-3) var(--space-3);overflow:auto}
 .se .se-tree{overflow:auto;flex:1;padding:0 var(--space-3) var(--space-3)}
-.se .se-host,.se .se-project,.se .se-work,.se .se-item{display:flex;align-items:center;text-align:left;width:100%;border-radius:8px;gap:var(--space-1\.5)}
-.se .se-host{height:34px;padding:0 8px;font-size:13px;font-weight:600;background:color-mix(in srgb,var(--elevated-2) 64%,transparent);border:1px solid var(--hairline)}
-.se .se-host .mono{font-size:11px;font-weight:400}
+:is(.se,.dc-talk) .se-host,.se .se-project,.se .se-work{display:flex;align-items:center;text-align:left;width:100%;border-radius:8px;gap:var(--space-1\.5)}
+:is(.se,.dc-talk) .se-host{height:34px;padding:0 8px;font-size:13px;font-weight:600;background:color-mix(in srgb,var(--elevated-2) 64%,transparent);border:1px solid var(--hairline)}
+:is(.se,.dc-talk) .se-host .mono{font-size:11px;font-weight:400}
 .se .se-hosts+.se-hosts{margin-top:12px}
 .se .se-project{height:30px;font-weight:600;font-size:13px;gap:6px;padding:0 var(--space-1\.5)}
 .se .se-empty-project{display:flex;align-items:center;gap:var(--space-1);margin-left:var(--space-5)}
 .se .se-remove-project{opacity:0;position:relative}
 .se .se-empty-project:hover .se-remove-project,.se .se-empty-project:focus-within .se-remove-project{opacity:1}
-/* Render the remove hint as part of the button so removing the row dismisses it immediately on WebKit. */
-.se .se-remove-project[data-tip]:hover::after,.se .se-remove-project[data-tip]:focus-visible::after{content:attr(data-tip);position:absolute;right:0;bottom:calc(100% + 4px);z-index:20;width:max-content;max-width:210px;white-space:normal;text-align:left;padding:4px 8px;border-radius:var(--radius-md);background:var(--elevated);border:1px solid var(--hairline-strong);box-shadow:var(--shadow-lg);color:var(--fg);font:11px/15px var(--font-sans);pointer-events:none}
-.se .se-proj{margin:var(--space-1) 0 0 var(--space-2);gap:0}
-.se .se-work{padding:var(--space-1) var(--space-2);gap:6px;color:var(--fg-muted);font:11px/15px var(--font-mono)}
-.se .se-work .badge{padding:0;border:0;background:none;color:var(--fg-muted);font:11px/15px var(--font-sans)}
-.se .se-node{margin:0 0 var(--space-1) 20px;position:relative}
-.se .se-item-row{margin-top:var(--space-0\.5)}
-.se .se-node::before{content:"";position:absolute;left:-9px;top:-2px;bottom:-3px;border-left:1px solid var(--hairline)}
-/* The open branch has a brighter line; only the open session has a background. */
-.se .se-node[data-on=true]::before{border-color:var(--se-line)}
+.se .se-proj{margin:var(--space-2) 0 0;gap:0}
+.se .se-work{position:relative;min-height:24px;padding:var(--space-1) var(--space-2) var(--space-1) var(--space-4);gap:var(--space-2\.5);color:var(--fg-muted);font:11px/16px var(--font-mono)}
+.se .se-work>.dot{flex:none;width:8px;height:8px;border-radius:50%;box-shadow:0 0 0 3px var(--rail)}
+.se .se-work .badge{padding:0;border:0;background:none;color:var(--fg-muted);font:11px/16px var(--font-sans)}
+.se .se-sum{display:flex;align-items:center;gap:4px;font:11px/16px var(--font-sans);font-variant-numeric:tabular-nums;color:var(--fg-muted);flex:none}
+.se .se-sum .se-state{margin-left:4px}
+.se .se-node{margin:0 0 var(--space-1\.5);position:relative}
 .se .se-node[data-on=true] .se-work{color:var(--fg)}
-.se .se-item{min-height:44px;padding:var(--space-1) var(--space-2);gap:var(--space-2)}
 /* A right click would select the word under it. */
 .se .se-host,.se .se-project,.se .se-work,.se .se-item{user-select:none;-webkit-user-select:none}
 /* The crown of a session in Manager mode sits on top of its avatar, clear of the logo. */
 .se .se-face{position:relative;display:inline-flex;flex:none}
-.se .se-crown{position:absolute;left:0;right:0;bottom:calc(100% - 4px);display:flex;justify-content:center;color:var(--amber)}
-.se .se-crown svg{width:13px;height:13px}
+.se .se-crown{position:absolute;left:0;right:0;bottom:calc(100% - 5px);display:flex;justify-content:center;color:var(--amber)}
+.se .se-face .se-crown svg{width:12px;height:12px;fill:currentColor}
 .se .se-item:has(.se-crown){padding-top:12px}
-/* Delegated work hangs under the session that gave it. */
-.se [data-depth="1"]{padding-left:16px}
-.se [data-depth="2"]{padding-left:32px}
-.se [data-depth="3"]{padding-left:48px}
-.se [data-depth="4"]{padding-left:64px}
-.se .se-branch{color:var(--fg-subtle);flex:none}
-.se .se-item-row .se-branch + .se-item{padding-left:4px}
-.se .se-helper{gap:6px;min-width:0;width:calc(100% - var(--space-4));margin-left:var(--space-4);padding-top:var(--space-1);padding-bottom:var(--space-0\.5);padding-right:var(--space-2);font-size:11px;text-align:left;border-radius:8px}
+.se .se-fold{width:24px;height:24px;border-radius:8px;color:var(--fg-muted)}
+.se .se-item-row .icon-btn.se-fold[aria-expanded=true]:not(:hover){background:transparent;color:var(--fg-muted)}
+.se .se-item-row .icon-btn.se-fold:hover:not(:disabled){background:color-mix(in oklab,var(--fg) 9%,transparent);color:var(--fg)}
 /* Why a build or a test suite of the session does not run yet. */
-.se .pp-queue{align-items:flex-start;white-space:normal;line-height:16px;color:var(--fg)}
+.se .pp-queue{align-items:center;white-space:normal;line-height:16px;color:var(--fg)}
 .se .pp-queue .se-meta{flex:none;margin:0}
-.se .se-helper:hover{background:var(--hairline)}
-.se-helper-dialog{margin:auto;width:min(760px,92vw);max-height:80vh;display:flex;flex-direction:column;gap:12px;padding:20px;background:var(--elevated)}
-.se-helper-dialog::backdrop{background:color-mix(in srgb,var(--stage) 55%,transparent)}
+.se .se-helper:hover{background:color-mix(in oklab,var(--fg) 6%,transparent)}
+.se-helper-dialog{margin:auto;width:min(760px,92vw);max-height:80vh;display:flex;flex-direction:column;gap:12px;padding:20px}
 .se-helper-work{min-height:0;overflow:hidden auto}
 .se .se-helper[data-status=working] .se-meta{color:var(--emerald)}
 .se .se-helper[data-status=error] .se-meta{color:var(--rose)}
-.se .se-item[aria-current=true]{background:color-mix(in oklab,var(--fg) 5%,var(--elevated-2))}
-.se .se-item[aria-current=true]:hover{background:color-mix(in oklab,var(--fg) 9%,var(--elevated-2))}
-.se .se-item .se-meta{font-family:var(--font-sans);font-variant-numeric:tabular-nums}
+/* Lights of the row: static gradients counted from the agent colour or amber; only faces and state circles move. */
+:where(html:not([data-arranging])) :is(.se,.dc-talk) :is(.se-host,.se-project,.se-work):hover{background:color-mix(in oklab,var(--fg) 6%,transparent)}
+:where(html:not([data-arranging])) .se .se-item:not([aria-current=true]):hover{background-color:color-mix(in oklab,var(--fg) 7%,transparent)}
+.se .se-item[aria-current=true] .se-task{font-weight:600}
+.se .se-item[aria-current=true] :is(.se-meta,.se-key){color:color-mix(in oklab,var(--fg) 55%,var(--fg-muted))}
+.se .se-item .se-meta{font-family:var(--font-sans);font-variant-numeric:tabular-nums;min-width:0;max-width:100%;overflow:hidden}
+.se .se-item .se-meta>:not(.cut){flex:none}
+.se .se-word{font-weight:500}
+.se .se-word[data-status=waiting]{color:var(--amber)}
+.se .se-word[data-status=error]{color:color-mix(in oklab,var(--rose) 80%,var(--fg))}
 /* A folded row with the open session inside. */
-.se :is(.se-project,.se-work)[aria-current=true],.se .se-under[data-holds=true]{background:var(--se-tint);color:var(--fg)}
+.se :is(.se-project,.se-work)[aria-current=true],.se .se-under[data-holds=true]{background:color-mix(in oklab,var(--accent) 14%,transparent);color:var(--fg)}
 /* In place of what is folded under a session: how many they are and what they do. */
 .se .se-under .se-state svg{width:11px;height:11px}
 .se .se-under .se-state + .se-meta{margin:0 0 0 -4px}
-:where(html:not([data-arranging])) .se :is(.se-host,.se-project,.se-work,.se-item):hover{background:var(--hairline)}
 .se .se-task{font-size:13px;line-height:18px;font-weight:500;display:block}
 .se .se-meta{font-size:11px;line-height:16px;display:flex;align-items:center;gap:var(--space-1);margin-top:1px;color:var(--fg-muted)}
 .se .se-cache-timer{margin-left:auto;padding:0 var(--space-1\.5);border-radius:9999px;font-size:11px;line-height:15px;color:var(--amber);background:color-mix(in oklab,var(--amber) 14%,transparent);border:1px solid color-mix(in oklab,var(--amber) 32%,transparent);white-space:nowrap}
@@ -98,7 +98,6 @@
 :is(.se,.dc-talk) .se-state:is([data-status=idle],[data-status=finished]) svg{color:var(--fg-subtle)}
 :is(.se,.dc-talk) .se-state[data-status=background] svg{color:var(--emerald);animation:se-spin var(--m-state-background) linear infinite}
 /* The state itself, not a decoration: without it nobody sees who works. */
-@keyframes se-spin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){:is(.se,.dc-talk) .se-state svg{animation:none!important}}
 :is(.se,.dc-talk) .se-state[data-status=waiting] svg{color:var(--amber);fill:currentColor}
 :is(.se,.dc-talk) .se-state:is([data-status=queued],[data-status=wakes]) svg{color:var(--fg-muted)}
@@ -148,7 +147,7 @@ html[data-arranging],html[data-arranging] *{cursor:grabbing!important;user-selec
 .se .se-controls{gap:0;flex:none}
 .se .se-controls button.icon-btn{width:24px;height:24px}
 .se .se-controls svg{width:14px;height:14px}
-.se .se-tile-layout[aria-pressed=true]{background:var(--elevated-2);color:var(--fg)}
+.se .se-controls .se-tile-more{min-height:24px;height:24px;padding:0 var(--space-1\.5);gap:var(--space-1);font-size:11px;color:var(--fg-muted)}
 .se .se-closed{padding:var(--space-2) var(--space-2) var(--space-2) var(--space-3);min-height:44px}
 .se .se-closed button{color:var(--accent);font-weight:600}
 .se .se-closed button:hover{text-decoration:underline}
@@ -194,11 +193,9 @@ html[data-arranging],html[data-arranging] *{cursor:grabbing!important;user-selec
 
 .se .se-tabs{padding:var(--space-1\.5) var(--space-3) 0;align-items:center;gap:6px;flex:none;border-bottom:1px solid var(--hairline)}
 .se .ftabs{padding:0;gap:4px;scrollbar-width:thin;background:transparent;border:none}
-.se .ftab{min-width:132px;max-width:210px;gap:2px;flex:1;padding:var(--space-1) var(--space-1) var(--space-1) var(--space-2);border:1px solid transparent;border-bottom:none}
-.se .ftab[data-on=true]{color:var(--fg);background:var(--elevated);border-color:var(--hairline-strong)}
-.se .ftab:hover{background:var(--elevated-2)}
-.se .ftab .icon-btn{width:20px;height:20px}
-.se .ftab .icon-btn svg{width:12px}
+.se .ftab{min-width:132px;max-width:none;gap:2px;flex:0 0 auto;padding:0 var(--space-1) 0 0;border:0;border-radius:12px}
+.se .ftab .icon-btn{width:24px;height:24px}
+.se .ftab .icon-btn svg{width:13px;height:13px}
 .se .se-assignment,.se .se-worker{margin:10px 12px;border-radius:12px;overflow:hidden;flex:none}
 .se .se-worker{margin:0}
 .se .se-detail{display:flex;align-items:center;gap:var(--space-1\.5);padding:10px 12px;font-size:13px;width:100%;text-align:left;white-space:normal;line-height:19px}
@@ -251,8 +248,8 @@ html[data-arranging],html[data-arranging] *{cursor:grabbing!important;user-selec
 .se .se-view textarea.code{height:100%;resize:none;outline:none;border:none}
 .se .se-menu-shade{position:absolute;inset:0;z-index:39;cursor:default}
 /* The menus of a tile. Those of the chat in it hang on small buttons, so a share of their height is almost nothing. */
-.se .menu:where(:not(.dc-talk *)){width:238px;min-width:0;max-width:95%;max-height:min(310px,95%);overflow:auto;box-shadow:var(--shadow-window)}
-.se .menu button:where(:not(.switch)){padding:var(--space-2);min-height:32px;gap:var(--space-1\.5);font-size:13px}
+.se .menu:where(:not(.dc-talk *)){width:238px;min-width:0;max-width:95%;max-height:min(310px,95%);overflow:auto}
+.se .menu button:where(:not(.switch)){padding:var(--space-1) var(--space-2);min-height:30px;gap:var(--space-2);font-size:13px}
 .se-ctx-layer{position:fixed;z-index:120;outline:none}
 .se-ctx-menu{position:relative;width:234px;padding:var(--space-1);display:flex;flex-direction:column;gap:1px;overflow:visible}
 .se-ctx-menu.is-sub{width:196px;max-height:min(320px,calc(100vh - 24px));overflow-y:auto;scrollbar-width:thin}
@@ -263,7 +260,6 @@ html[data-arranging],html[data-arranging] *{cursor:grabbing!important;user-selec
 .se-new-keep{height:28px;padding:0 var(--space-2);font-size:var(--text-ui)}
 .se-new-hint{margin:0;padding:0 var(--space-2) var(--space-1);font-size:var(--text-caption);line-height:16px;color:var(--fg-muted)}
 .se-ctx-ico{color:var(--fg-muted);flex:none}
-.se-ctx-item:hover .se-ctx-ico,.se-ctx-item:focus-visible .se-ctx-ico,.se-ctx-item.is-open .se-ctx-ico{color:var(--fg)}
 .se-ctx-item.is-danger .se-ctx-ico{color:var(--rose)}
 .se-ctx-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .se-ctx-chev{margin-left:auto;color:var(--fg-subtle);flex:none}
@@ -273,8 +269,7 @@ html[data-arranging],html[data-arranging] *{cursor:grabbing!important;user-selec
 .se-ctx-sub-pop[data-side="left"]{left:auto;right:calc(100% + 4px)}
 .se-ctx-sub-pop::before{content:"";position:absolute;top:0;bottom:0;left:-8px;width:10px}
 .se-ctx-sub-pop[data-side="left"]::before{left:auto;right:-8px}
-.se-ctx-dialog{margin:auto;width:min(420px,92vw);display:flex;flex-direction:column;gap:var(--space-4);padding:var(--space-5);background:var(--elevated)}
-.se-ctx-dialog::backdrop{background:color-mix(in srgb,var(--stage) 55%,transparent)}
+.se-ctx-dialog{margin:auto;width:min(420px,92vw);display:flex;flex-direction:column;gap:var(--space-4);padding:var(--space-5)}
 .se-ctx-swatches{display:grid;grid-template-columns:repeat(8,26px);justify-content:space-between;row-gap:12px;padding:4px}
 .se-ctx-swatch{width:26px;height:26px;border-radius:9999px;border:0;cursor:pointer}
 .se-ctx-own{display:flex;align-items:center;gap:10px;padding:4px}
@@ -299,7 +294,7 @@ html[data-arranging],html[data-arranging] *{cursor:grabbing!important;user-selec
 .se .se-proj .se-project,.se .se-item-row .se-item,.se .se-mini-row .mini,.se .se-work-row .se-work{width:auto;flex:1;min-width:0}
 .se .se-proj[data-unread=true] .se-project,.se .se-item[data-unread=true] .se-task{font-weight:700}
 .se .se-flag{font-size:11px;color:var(--fg-muted);flex:none}
-.se .se-item[data-slept=true]{opacity:.72}
+.se .se-item[data-slept=true] :is(.se-task,.se-meta){color:var(--fg-muted)}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 .se .se-modal{align-items:center;padding:16px 0}
 .se .se-modal .dialog{max-height:100%;gap:var(--space-4);padding:var(--space-5)}
@@ -356,7 +351,6 @@ html[data-arranging],html[data-arranging] *{cursor:grabbing!important;user-selec
 }
 @container deskSessions (max-width:810px){
   .se .se-side{position:absolute;inset:0 auto 0 0;width:min(290px,90%);z-index:20;background:var(--rail);box-shadow:var(--shadow-window)}
-  .se .se-changes-word{display:none}
   .se .se-side[data-compact=true]{display:flex}
   .se .se-side[data-drawer=false]{display:none}
   .se .se-open-tree,.se :is(.se-bar,.rj) .se-open-tree[data-hidden="true"]{display:flex}
@@ -374,10 +368,6 @@ html[data-arranging],html[data-arranging] *{cursor:grabbing!important;user-selec
   .se .se-preview{flex-basis:460px;min-width:0}
   .se .se-lone{flex:1 0 430px}
 }
-/* The time gives way to the name first where the layout icons are; the sessions below show it too. */
-@container deskTile (max-width:560px){
-  .se .frame-head:has(.se-tile-layout) .se-tick{display:none}
-}
 @container deskTile (max-width:435px){
   .se .frame-head{padding-inline:8px;gap:var(--space-1)}
   .se .se-controls button.icon-btn{width:22px}
@@ -387,7 +377,9 @@ html[data-arranging],html[data-arranging] *{cursor:grabbing!important;user-selec
 }
 /* In a narrow column the name and the buttons matter most; the branch is in the work tree as well. */
 @container deskTile (max-width:400px){
-  .se .frame-head .se-tick,.se .frame-head button.branch,.se .frame-head .se-tile-layout{display:none}
+  .se .frame-head .se-tick,.se .frame-head button.branch{display:none}
+  .se .se-tile-more>span{display:none}
+  .se .se-controls .se-tile-more{padding:0 var(--space-1)}
   .se .frame-head .se-name{flex:0 1 auto;max-width:none;min-width:48px}
 }
 @container deskTile (max-width:345px){
@@ -423,26 +415,57 @@ html[data-arranging],html[data-arranging] *{cursor:grabbing!important;user-selec
   .scr.se,.se *,.se *::before,.se *::after{animation:none!important;transition:none!important}
 }
 .se .se-bar{flex:none;gap:6px;padding:var(--space-1\.5) var(--space-2);min-height:46px;border-bottom:1px solid var(--hairline);background:var(--rail);flex-wrap:nowrap;position:relative;z-index:6}
-.se .se-bar .ftabs{display:flex;gap:4px;overflow-x:auto;min-width:0;scrollbar-width:none}
-.se .se-bar .ftab{width:auto;min-width:min-content;max-width:none;flex:0 1 auto;height:32px;padding:0 4px 0 8px;border-radius:8px;border:1px solid transparent}
+.se .se-bar .ftabs{display:flex;align-items:center;gap:4px;overflow-x:auto;min-width:0;scrollbar-width:none}
+.se .se-bar .ftab{position:relative;width:auto;min-width:min-content;max-width:none;flex:0 1 auto;height:34px;padding:0 var(--space-1) 0 0;border-radius:12px;border:0;color:var(--fg-muted)}
 /* Tabs give up their shortcuts first; the row scrolls only when the names alone do not fit. */
-.se .se-bar .ftab>button.grow{min-width:108px}
-.se .se-bar .ftab .se-fit>.cut{max-width:200px}
-.se .se-bar .ftab[data-on=true]{background:var(--elevated-2);border-color:var(--hairline-strong)}
+.se .se-bar .ftab>button.grow{height:100%;min-width:104px;padding:0 var(--space-1) 0 var(--space-2\.5);gap:var(--space-1\.5);border-radius:12px}
+.se .se-bar .ftab>.se-rename{min-width:104px}
+.se .se-bar .ftab .se-fit{min-width:min-content}
+.se .se-bar .ftab .se-fit>.cut{max-width:200px;font-weight:500}
+.se .se-bar .ftab:not([data-on=true]):hover{background-color:color-mix(in oklab,var(--fg) 7%,transparent)}
+.se .se-bar .ftab[data-status=waiting]:not([data-on=true]){background-image:radial-gradient(110px 26px at 36px 0,color-mix(in oklab,var(--am) 24%,transparent),transparent);box-shadow:inset 0 1px 0 color-mix(in oklab,var(--am) 50%,transparent)}
+.se .se-bar .ftab[data-on=true]{color:var(--fg);background:radial-gradient(130px 30px at 30px 116%,color-mix(in oklab,var(--k) 40%,transparent),transparent),radial-gradient(110px 26px at 70% 124%,color-mix(in oklab,var(--kk) 36%,transparent),transparent),linear-gradient(180deg,color-mix(in oklab,var(--fg) 9%,var(--elevated)),var(--elevated));box-shadow:inset 0 0 0 1px var(--hairline-strong),inset 0 1px 0 color-mix(in oklab,white 9%,transparent)}
+:is([data-theme="light"],[data-theme="mgla"],[data-theme="sakura"]) .se .se-bar .ftab[data-on=true]{background:radial-gradient(130px 30px at 30px 116%,color-mix(in oklab,var(--k) 30%,transparent),transparent),var(--elevated);box-shadow:inset 0 0 0 1px var(--hairline-strong)}
+.se .se-bar .ftab[data-on=true] .se-fit>.cut{font-weight:600}
+.se .se-bar .ftab[data-on=true] .se-key{color:color-mix(in oklab,var(--fg) 55%,var(--fg-muted))}
+.se .se-bar .ftab .icon-btn{width:24px;height:24px;border-radius:8px;color:var(--fg-muted)}
+.se .se-bar .ftab .icon-btn:hover{background:color-mix(in oklab,var(--fg) 9%,transparent);color:var(--fg)}
 .se .se-bar .se-views button{padding:var(--space-1\.5) var(--space-2)}
 .se .se-bar .se-views svg,.se .se-bar .icon-btn svg{width:16px;height:16px}
 .se .se-bar .icon-btn{width:30px;height:30px;flex:none}
-.se .se-bar .icon-btn.se-changes{width:auto;gap:var(--space-1\.5);padding:0 var(--space-2);font-size:12px}
+/* What is not plain from a picture has its word. In a smaller window „Historia” and „Obok” go whole into „Więcej”, and the
+   view says „Widok”: a button never shows a cut word. */
+.se .se-bar{container:deskBar / inline-size}
+.se .se-bar .btn-quiet{flex:none;height:30px;padding:0 var(--space-2);white-space:nowrap}
+.se .se-bar .btn-quiet svg{flex:none;width:15px;height:15px}
+.se .se-bar .btn-quiet:not(.se-view){color:var(--fg-muted)}
+.se .se-bar .btn-quiet:is(:hover,[aria-pressed="true"],[aria-expanded="true"]):not(:disabled){color:var(--fg)}
+.se .se-narrow{display:none}
+@media (max-width:899px){
+  .se .se-wide{display:none}
+  .se div.se-narrow{display:block}
+  .se span.se-narrow{display:inline}
+}
+@container deskBar (max-width:700px){
+  .se .se-wide{display:none}
+  .se div.se-narrow{display:block}
+  .se span.se-narrow{display:inline}
+}
+/* The grid has its own switches in the same row. */
+@container deskBar (max-width:800px){
+  .se .se-bar:has(.se-layout) .se-wide{display:none}
+  .se .se-bar:has(.se-layout) div.se-narrow{display:block}
+  .se .se-bar:has(.se-layout) span.se-narrow{display:inline}
+}
 .se .se-open-tree[data-hidden="true"]{display:none}
 /* The list is hidden: its button says how many wait. */
 .se .se-open-tree[data-waits]{position:relative}
 .se .se-open-tree[data-waits]::after{content:attr(data-waits);position:absolute;top:-4px;right:-4px;min-width:16px;padding:0 var(--space-1);border-radius:9999px;background:var(--amber);color:var(--canvas);font:600 11px/16px var(--font-sans);text-align:center}
-.se .se-barmenu{position:absolute;right:0;top:36px;width:max-content;min-width:270px;max-width:none;max-height:calc(100vh - 140px);flex-direction:column;z-index:40;padding:6px}
-.se .gear-pop .gp-head{display:flex;justify-content:space-between;gap:12px;padding:8px 10px 4px;font-size:12px;color:var(--fg-muted)}
-.se .se-barmenu.gear-pop button[role]{display:flex;justify-content:space-between;align-items:center;width:100%;padding:var(--space-1\.5) var(--space-2\.5) var(--space-1\.5) var(--space-8);text-align:left;position:relative}
-.se .se-barmenu.gear-pop button[aria-checked=true]::before{content:"";position:absolute;left:14px;top:50%;width:7px;height:7px;transform:translateY(-50%);border-radius:50%;background:var(--fg)}
-.se .se-barmenu button[role=menuitem]{display:flex;justify-content:space-between;align-items:center;width:100%;padding:8px 10px;border-radius:8px;text-align:left}
-.se .se-barmenu button[role=menuitem]:hover{background:var(--elevated-2)}
+.se .se-barmenu{position:absolute;right:0;top:36px;width:max-content;min-width:256px;max-width:none;max-height:calc(100vh - 56px);overflow-y:auto;flex-direction:column;z-index:40;padding:var(--space-1)}
+.se .se-barmenu>*{flex:none}
+@media (max-height:599px){.se .se-barmenu button[role]{min-height:28px}}
+.se .menu>.gp-head{display:flex;justify-content:space-between;gap:12px;padding:var(--space-1) var(--space-2);font-size:11px;line-height:16px;font-weight:500;color:var(--fg-muted)}
+.se .se-barmenu button[role]{display:flex;align-items:center;width:100%;padding:var(--space-1) var(--space-2);text-align:left}
 .se .se-board:has(.se-lone){padding:0}
 .se .se-lone .frame.live-border::before{display:none}
 .se .se-lone .frame{border:0;border-radius:0;box-shadow:none;min-height:0}
@@ -463,9 +486,4 @@ html[data-arranging],html[data-arranging] *{cursor:grabbing!important;user-selec
 .se .se-split-item:hover{background:var(--elevated-2)}
 .se .se-split-item svg{color:var(--fg-muted);flex:none}
 
-.se .se-empty-sign{position:relative;display:grid;place-items:center;width:36px;height:36px;margin-bottom:var(--space-2);border:1px solid var(--hairline-strong);border-radius:8px;background:var(--elevated)}
-/* Three sheets under one sign (coss ui, Empty). */
-.se .se-empty-sign::before,.se .se-empty-sign::after{content:"";position:absolute;inset:0;z-index:-1;border:1px solid var(--hairline-strong);border-radius:8px;background:var(--elevated)}
-.se .se-empty-sign::before{transform-origin:bottom left;transform:translateX(-2px) rotate(-10deg) scale(.84)}
-.se .se-empty-sign::after{transform-origin:bottom right;transform:translateX(2px) rotate(10deg) scale(.84)}
 .se .se-empty-board{isolation:isolate;margin:auto;align-items:center;gap:var(--space-3);text-align:center}
