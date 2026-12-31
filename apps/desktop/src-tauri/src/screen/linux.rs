@@ -646,6 +646,12 @@ async fn atspi_invoke(key: u64) -> Result<bool, String> {
 
 /// The screen is locked by the system: what is typed would go to the field for the password. False when nobody tells.
 async fn session_locked() -> bool {
+    session_lock_state().await == Some(true)
+}
+
+/// None: no service of the desktop and no `logind` answered.
+async fn session_lock_state() -> Option<bool> {
+    let mut told = None;
     async fn asked(conn: &zbus::Connection, name: &str, path: &str) -> Option<bool> {
         let message = conn
             .call_method(Some(name), path, Some(name), "GetActive", &())
@@ -667,10 +673,13 @@ async fn session_locked() -> bool {
             let Ok(own) = zbus::names::BusName::try_from(name) else {
                 continue;
             };
-            if bus.name_has_owner(own).await.unwrap_or(false)
-                && asked(&session, name, path).await == Some(true)
-            {
-                return true;
+            if !bus.name_has_owner(own).await.unwrap_or(false) {
+                continue;
+            }
+            match asked(&session, name, path).await {
+                Some(true) => return Some(true),
+                Some(false) => told = Some(false),
+                None => {}
             }
         }
     }
@@ -686,7 +695,12 @@ async fn session_locked() -> bool {
         .get_property::<bool>("LockedHint")
         .await
     };
-    hint.await.unwrap_or(false)
+    hint.await.ok().or(told)
+}
+
+/// For unlocking, where "nobody tells" must not pass for "unlocked".
+pub(crate) fn screen_lock_state() -> Option<bool> {
+    within(STATUS_LIMIT, session_lock_state()).flatten()
 }
 
 pub(crate) fn require_unlocked_screen() -> Result<(), String> {
