@@ -3,7 +3,7 @@
 .wn .opt-rail nav { margin-top: var(--space-3) }
 .desk-options.wn .opt-rail .nav-btn { gap: var(--space-2) }
 .wn .nav-btn > span:first-child { gap: var(--space-2); min-width: 0; font-variant-numeric: tabular-nums }
-.wn-date { color: var(--fg-muted); font-size: var(--text-caption); font-variant-numeric: tabular-nums; white-space: nowrap }
+.wn-date { color: var(--fg-muted); font-size: var(--text-caption); font-variant-numeric: tabular-nums; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis }
 .wn-dot { background: var(--accent) }
 .wn-panel .page { max-width: 760px }
 .wn-panel p,.wn-points { font-size: var(--text-body); line-height: 20px }

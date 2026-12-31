@@ -220,7 +220,7 @@ export function NativeStartView() {
         const session = [...sessions, ...hiddenSessions].find(s => s.path === path);
         if (session) {
           desk.setActiveSlug(session.slug);
-          void desk.restoreSessionTiles([session.slug]);
+          void desk.restoreSessionTiles([session.slug]).catch(e => toast(String(e)));
         }
         void navigate({ to: SCREEN_ROUTE.sesje });
       }}

@@ -742,7 +742,8 @@
 
 /* Preview Shell (non-Tauri standalone demo page) */
 .lb-preview-page {
-  min-height: 100vh;
+  height: 100vh;
+  overflow-y: auto;
   background: var(--stage);
   color: var(--fg);
   display: flex;
@@ -829,3 +830,11 @@
     align-items: stretch;
   }
 }
+
+/* A word longer than its place is broken, not laid on the next column. */
+.lb-strip { flex-wrap: wrap; }
+.lb-strip > button { max-width: 100%; overflow-wrap: anywhere; }
+.lb-col-val, .lb-col-label { max-width: 100%; min-width: 0; }
+.lb-col-val { overflow: hidden; text-overflow: ellipsis; }
+.lb-col-name, .lb-col-formula { max-width: 100%; overflow-wrap: anywhere; }
+.lb-preview-caption > * { min-width: 0; overflow-wrap: anywhere; }

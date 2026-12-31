@@ -13,6 +13,9 @@
 .nz-stack { position: fixed; top: 16px; right: 16px; z-index: 80; width: calc(min(400px, 100vw - 32px) + 56px); margin: -16px -16px 0 -40px; padding: 16px 16px 64px 40px; max-height: calc(100vh - 32px); overflow: visible auto; scrollbar-width: none; display: flex; flex-direction: column; gap: var(--space-2); pointer-events: none; }
 .nz-stack[data-behind] { z-index: 45; }
 .nz-stack > * { pointer-events: auto; flex: none; }
+/* Only the cards take clicks: the gaps between them leave the screen below to the person. */
+.nz-stack > .nz-cards { pointer-events: none; }
+.nz-slot:not([data-leave]) > * { pointer-events: auto; }
 /* Transition duration signals real browser styles to `hasCssTransition` so exit slots animate on screen. */
 .nz-cards { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; transition: opacity var(--m-fast) ease; }
 
@@ -165,3 +168,9 @@
   .nz-slot[data-leave] { translate: none; animation: none !important; }
   .nz-slot[data-leave] > .nz { animation: nz-leave-fade 140ms ease forwards !important; }
 }
+
+/* A word longer than the card is broken, not let out of it. */
+.nz-acts > button { max-width: 100%; overflow-wrap: anywhere; }
+.nz-kind { max-width: 100%; overflow-wrap: anywhere; }
+.nz-kind :is(svg, i) { flex: none; }
+.nz-head > .mono { min-width: 0; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

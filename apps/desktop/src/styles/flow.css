@@ -153,3 +153,10 @@ button.fl-node:hover{border-color:var(--hairline-strong)}
 @media (prefers-reduced-motion:reduce){
   .fl *,.fl *::before,.fl *::after,.fl-scroll *{animation:none!important;transition:none!important}
 }
+
+/* ── Long names: broken or shortened inside their own box ─────────────────── */
+.fl-title{max-width:100%;flex-wrap:wrap}
+.fl-title>span{min-width:0;max-width:100%;overflow-wrap:anywhere}
+.fl-text .section{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fl-top>.fl-status{max-width:70%}
+.fl-word{min-width:0;overflow:hidden;text-overflow:ellipsis}

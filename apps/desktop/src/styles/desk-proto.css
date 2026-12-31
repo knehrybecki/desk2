@@ -447,3 +447,6 @@ table.data tr:hover td { background: rgba(255,255,255,0.02); }
 .app2 { min-height: 0; }
 /* DELIBERATE: Tailwind utilities `ring` (box-shadow) and `overline` (text-decoration) share names with mockup classes. */
 .ring, .overline { box-shadow: none; text-decoration: none; }
+/* A word longer than its place is broken or shortened. */
+.listen-pop .subheading { min-width: 0; overflow-wrap: anywhere; }
+.rail-more small { max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

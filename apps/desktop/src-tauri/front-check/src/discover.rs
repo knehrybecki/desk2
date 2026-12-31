@@ -194,7 +194,12 @@ fn inspect_front(root: &Path, dir: &Path, rel: &str) -> Option<FrontProject> {
     let screens = routes.len().max(1);
     let themes = detect_themes(dir);
     let languages = detect_languages(dir);
-    let sizes = vec![FrontSize::Desktop, FrontSize::Phone];
+    let small = if smallest_window_width(dir).is_some_and(|width| width >= 600.0) {
+        FrontSize::Window
+    } else {
+        FrontSize::Phone
+    };
+    let sizes = vec![FrontSize::Desktop, small];
 
     Some(FrontProject {
         root: root.to_string_lossy().to_string(),
@@ -208,6 +213,17 @@ fn inspect_front(root: &Path, dir: &Path, rel: &str) -> Option<FrontProject> {
         data_modes: FrontDataMode::all(),
         allowed: true,
     })
+}
+
+/// The narrowest window that a Tauri app lets its owner make, over all its windows. `None`: not such an app, or one of
+/// its windows has no limit.
+fn smallest_window_width(dir: &Path) -> Option<f64> {
+    let conf = read_json(&dir.join("src-tauri/tauri.conf.json"))?;
+    let windows = conf.get("app")?.get("windows")?.as_array()?;
+    windows
+        .iter()
+        .map(|w| w.get("minWidth").and_then(Value::as_f64).unwrap_or(0.0))
+        .reduce(f64::min)
 }
 
 fn is_non_web_package(pkg: &Value, dir: &Path) -> bool {
@@ -896,6 +912,22 @@ mod tests {
         assert_eq!(fronts[0].label, "HTML");
         assert_eq!(fronts[0].start, "builtin:static");
         assert_eq!(fronts[0].screens, 2);
+    }
+
+    #[test]
+    fn a_desktop_app_is_checked_in_its_smallest_window_and_not_as_a_phone() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("index.html"), "<html><body>Hi</body></html>").unwrap();
+        let sizes = || discover_fronts(dir.path()).unwrap()[0].sizes.clone();
+        assert_eq!(sizes(), [FrontSize::Desktop, FrontSize::Phone]);
+
+        fs::create_dir_all(dir.path().join("src-tauri")).unwrap();
+        let conf = dir.path().join("src-tauri/tauri.conf.json");
+        fs::write(&conf, r#"{"app":{"windows":[{"label":"main","minWidth":800}]}}"#).unwrap();
+        assert_eq!(sizes(), [FrontSize::Desktop, FrontSize::Window]);
+        // Without a limit the window can be as narrow as a phone.
+        fs::write(&conf, r#"{"app":{"windows":[{"label":"main","minWidth":800},{"label":"bar"}]}}"#).unwrap();
+        assert_eq!(sizes(), [FrontSize::Desktop, FrontSize::Phone]);
     }
 
     #[test]

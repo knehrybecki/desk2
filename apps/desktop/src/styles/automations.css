@@ -23,7 +23,7 @@
 .desk-auto .auto-list .job:last-child{border-bottom:0}
 .desk-auto .auto-list .job:hover{background:color-mix(in oklab,var(--elevated-2) 60%,var(--elevated))}
 .desk-auto .job-grid{display:grid;align-items:center;gap:12px;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr) minmax(92px,.7fr) minmax(92px,.65fr) 232px;padding:0 12px}
-.desk-auto .job-grid>div{min-width:0}
+.desk-auto .job-grid>div{min-width:0;overflow-wrap:anywhere}
 .desk-auto .job-body{min-height:48px;padding-block:8px}
 .desk-auto .job-main{gap:8px;min-width:0}
 .desk-auto .job-name-col{display:flex;flex-direction:column;gap:2px;min-width:0}
@@ -32,7 +32,9 @@
 .desk-auto .job .when{display:flex;flex-direction:column;gap:2px;font-size:12px;line-height:16px;font-variant-numeric:tabular-nums}
 .desk-auto .job code{font-size:11px;color:var(--fg-muted);overflow-wrap:anywhere}
 .desk-auto .job-agent{gap:8px;font-size:12px;min-width:0}
-.desk-auto .job .last{display:flex;flex-direction:column;align-items:flex-start;gap:2px}
+.desk-auto .job .last{display:flex;flex-direction:column;align-items:flex-start;gap:2px;overflow-wrap:anywhere}
+.desk-auto .job .last>.badge{max-width:100%;white-space:normal}
+.desk-auto .job .when .clip{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .desk-auto .job[data-enabled="false"] :is(.section,.when){color:var(--fg-muted)}
 .desk-auto .job .controls{justify-content:flex-end;gap:4px}
 .desk-auto .controls .history-btn{color:var(--fg-muted)}

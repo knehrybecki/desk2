@@ -56,7 +56,17 @@ function lay(spots: Spot[], node: PageNode): Spot[] | null {
   return color[3] === 0 ? next : next.map((s) => ({ letter: over(s.letter, color), ground: over(s.ground, color) }));
 }
 
+/** A mask or a cut lets only a part of the picture through, like a frame drawn as a full plane without its middle. */
+const isCut = ({ style }: PageNode) => (style.maskImage || style.webkitMaskImage || "none") !== "none" || style.clipPath !== "none";
+
 const done = (spots: Spot[]) => spots.every((s) => s.ground[3] > 0.995);
+
+/** The floor and what is around it, up to the ancestor that it shares with the text. */
+function ways(floor: PageNode, common: PageNode): PageNode[] {
+  const list: PageNode[] = [];
+  for (let n: PageNode | null = floor; n && n !== common; n = n.parent) list.push(n);
+  return list;
+}
 
 /** Null: the text is hidden under something. "unknown": it lies on a picture. */
 function look(node: PageNode, color: Color, box: Box, floors: PageNode[]): Spot[] | null | "unknown" {
@@ -70,15 +80,15 @@ function look(node: PageNode, color: Color, box: Box, floors: PageNode[]): Spot[
     if (isWithin(node, floor) || isWithin(floor, node)) continue;
     const s = floor.clip.see;
     if (s.left > x || s.right < x || s.top > y || s.bottom < y) continue;
-    const ways = branches(floor, node);
-    if (!ways.common) continue;
-    if (isAbove(floor, node, ways)) {
+    const paths = branches(floor, node);
+    if (!paths.common) continue;
+    if (isAbove(floor, node, paths)) {
       // Something above mixes its colour with the letters.
       if (floor.style.mixBlendMode !== "normal") return "unknown";
       if (floor.opacity > 0.9 && (floor.tag === "img" || (parseColor(floor.style.backgroundColor)?.[3] ?? 0) > 0.9)) return null;
       continue;
     }
-    below.set(ways.common, [...(below.get(ways.common) ?? []), floor]);
+    below.set(paths.common, [...(below.get(paths.common) ?? []), floor]);
   }
 
   for (let n: PageNode | null = node; n; n = n.parent) {
@@ -92,7 +102,9 @@ function look(node: PageNode, color: Color, box: Box, floors: PageNode[]): Spot[
         const seen = MEDIA.has(floor.tag) ? PICTURE : lay([{ letter: [0, 0, 0, 0], ground: [0, 0, 0, 0] }], floor)?.map((f) => f.ground);
         if (!seen) return "unknown";
         const alpha = floor.opacity / n.opacity;
-        spots = under(spots, seen.map((c) => fade(c, alpha)));
+        const painted = under(spots, seen.map((c) => fade(c, alpha)));
+        // It may lie under the letters or not: both are counted.
+        spots = ways(floor, n).some(isCut) ? [...spots, ...painted] : painted;
         if (spots.length > 64) return "unknown";
       }
     }

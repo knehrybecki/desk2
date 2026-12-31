@@ -1,5 +1,5 @@
 //! Deterministic variant matrices without AI:
-//! sizes (desktop, phone), themes (light, dark), languages (pl, en, ...),
+//! sizes (desktop, and phone or the smallest window), themes (light, dark), languages (pl, en, ...),
 //! and data modes (normal, empty, error, long).
 
 use crate::types::{FrontDataMode, FrontProject, FrontSize, VariantSpec};
@@ -116,11 +116,11 @@ pub fn build_variants(project: &FrontProject, preset: VariantPreset) -> Vec<Vari
                     data: FrontDataMode::Normal,
                 });
             }
-            // 5. Non-normal data modes: empty & error on primary size, long text on phone (or primary)
+            // 5. Non-normal data modes: empty & error on primary size, long text on the smallest size
             let stress_size = sizes
                 .iter()
                 .copied()
-                .find(|s| *s == FrontSize::Phone)
+                .find(|s| matches!(s, FrontSize::Phone | FrontSize::Window))
                 .unwrap_or(primary_size);
             for mode in data_modes {
                 if mode == FrontDataMode::Normal {

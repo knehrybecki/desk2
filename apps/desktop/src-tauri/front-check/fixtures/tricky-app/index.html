@@ -45,6 +45,15 @@
       <button id="add-cart-btn" type="button">Add to Cart</button>
       <span id="cart-badge">Cart: 0</span>
 
+      <!-- A button of a row that comes under the pointer, over what lies there otherwise. -->
+      <style>.hover-row { position: relative; width: 200px; height: 30px } .hover-row > * { position: absolute; inset: 0 }
+        .hover-row:hover > span { visibility: hidden }</style>
+      <div class="hover-row"><button type="button">Hover Action</button><span>3 min ago</span></div>
+      <!-- A button under a floating message that can be closed: not a dead click. -->
+      <button type="button" style="position: fixed; right: 20px; bottom: 20px">Under Message</button>
+      <div role="alert" style="position: fixed; right: 0; bottom: 0; width: 220px; height: 80px; background: #fff">
+        Saved <button type="button" onclick="this.parentElement.remove()" style="position: absolute; left: 4px; top: 4px">Close Message</button>
+      </div>
       <!-- Trap 6: Button covered by a transparent overlay (definite dead-click!) -->
       <div class="covered-wrap">
         <button id="covered-btn" type="button">Covered Action</button>

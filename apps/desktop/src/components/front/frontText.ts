@@ -148,6 +148,7 @@ export const FRONT_SIZE_LABEL: Record<FrontSize, FrontText> = {
   desktop: { pl: "Komputer", en: "Desktop" },
   tablet: { pl: "Tablet", en: "Tablet" },
   phone: { pl: "Telefon", en: "Phone" },
+  window: { pl: "Najmniejsze okno", en: "Smallest window" },
 };
 
 export function frontText(text: FrontText, lang: FrontLang): string {

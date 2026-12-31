@@ -863,6 +863,14 @@ pub fn prepare_action_target_js(act: &str, selector: &str, label: &str) -> Strin
   const topEl = document.elementFromPoint(x, y);
   if (topEl && topEl !== el && !el.contains(topEl) && !topEl.contains(el)) {{
     const cls = typeof topEl.className === "string" ? topEl.className.trim().split(/\s+/).filter(Boolean).slice(0, 2).join(".") : "";
+    // A message (a toast, a request) that floats over the page and can be closed is not a dead button: the person closes
+    // it and clicks. Such a button is left out, not reported.
+    const note = topEl.closest('[role="alert"], [role="status"]');
+    let layer = topEl;
+    while (layer && getComputedStyle(layer).position !== "fixed") layer = layer.parentElement;
+    if (note && layer && !layer.contains(el) && note.querySelector("button")) {{
+      return {{ ok: false, error: "target under a message: " + (label || selector) }};
+    }}
     coveredBy = topEl.id ? `#${{topEl.id}}` : (cls ? `${{topEl.tagName.toLowerCase()}}.${{cls}}` : topEl.tagName.toLowerCase());
   }}
 

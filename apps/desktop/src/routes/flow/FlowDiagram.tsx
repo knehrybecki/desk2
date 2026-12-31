@@ -11,7 +11,7 @@ export function StatusText({ tone, text }: { tone: Tone; text: string }) {
   return (
     <span className="fl-status" data-tone={tone}>
       <span className={`dot ${DOT[tone]}`} aria-hidden="true" />
-      {text}
+      <span className="fl-word">{text}</span>
     </span>
   );
 }

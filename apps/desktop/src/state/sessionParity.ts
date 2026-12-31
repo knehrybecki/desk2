@@ -158,6 +158,14 @@ export function forgetOldSession(layout: Layout, slug: string): Partial<Layout> 
   };
 }
 
+/** The session ended and nothing of it was kept to open it again. */
+export class SessionGone extends Error {
+  constructor(slug: string) {
+    super(`Session ${slug} is no longer available`);
+    this.name = "SessionGone";
+  }
+}
+
 /** Reattach a live session, or ask the backend to resume the same identity if it ended. */
 export async function reopenTile(
   slug: string,
@@ -167,6 +175,6 @@ export async function reopenTile(
 ): Promise<string> {
   const found = live.find((session) => session.slug === slug);
   if (found) return found.slug;
-  if (!saved) throw new Error(`Session ${slug} is no longer available`);
+  if (!saved) throw new SessionGone(slug);
   return open(saved);
 }

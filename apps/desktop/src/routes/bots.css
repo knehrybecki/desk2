@@ -655,6 +655,11 @@
 }
 
 .bots-model-pill--head {
+  display: block;
+  /* The name gives way first; only a very long model is shortened. */
+  max-width: max(96px, 50%);
+  overflow: hidden;
+  text-overflow: ellipsis;
   min-height: 20px;
   border-radius: 8px;
   cursor: pointer;
@@ -982,3 +987,6 @@ body:has(.bots-workspace) .toast-stack {
     transition: none !important;
   }
 }
+
+/* A word longer than its button is shortened; the button says it whole to a screen reader and in its hint. */
+.bots-main-head .bots-word { max-width: 84px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

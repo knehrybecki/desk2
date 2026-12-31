@@ -72,6 +72,8 @@
 
 .dc-talk .rz-strip { display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:var(--space-1\.5) var(--space-4); border-bottom:1px solid var(--hairline); font-size:var(--text-caption); background:color-mix(in oklab, var(--rail) 45%, transparent) }
 .dc-talk .rz-empty { align-items:center; text-align:center; gap:var(--space-3) }
+.dc-talk .rz-empty > * { max-width:100% }
+.dc-talk .rz-empty :is(.hero-title,button) { min-width:0; overflow-wrap:anywhere }
 .dc-talk .rz-empty-cta { padding:var(--space-2) var(--space-4); font-size:13px }
 .dc-talk .rz-empty-ghost { padding:var(--space-2) var(--space-4); font-size:13px }
 .dc-talk .overline { font-size:11px; color:var(--fg-muted) }
@@ -149,6 +151,7 @@
 .dc-talk .ctools > div:has(> .model-pick) { flex:0 1 auto; min-width:0 }
 .dc-talk .ctool { width:32px; height:32px; border-radius:var(--radius-lg); display:grid; place-items:center; color:var(--fg-muted); flex:none }
 .dc-talk .ctool.has-text { display:inline-flex; align-items:center; justify-content:center; gap:var(--space-1\.5); width:auto; min-width:32px; padding:0 var(--space-2); font-size:12px; line-height:16px; font-weight:500; white-space:nowrap; font-variant-numeric:tabular-nums }
+.dc-talk .ctool-text { max-width:136px; overflow:hidden; text-overflow:ellipsis }
 .dc-talk .ctool:hover,.dc-talk .ctool[aria-expanded="true"] { background:var(--elevated-2); color:var(--fg) }
 .dc-talk .ctool[data-mode="full"] { color:var(--amber) }
 .dc-talk .model-pick { height:32px; padding:0 var(--space-2); border-radius:var(--radius-lg); border:1px solid transparent; display:inline-flex; align-items:center; gap:var(--space-1\.5); font-size:var(--text-body); font-weight:500; color:var(--fg); min-width:0; max-width:100%; flex:0 1 auto; overflow:hidden }

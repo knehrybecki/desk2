@@ -246,6 +246,7 @@
   gap: 2px;
 }
 
+.fr-metric { max-width: 100%; overflow-wrap: anywhere; }
 .fr-metric-val {
   font-size: 24px;
   line-height: 28px;
@@ -1028,7 +1029,9 @@
 
 /* ---- Standalone preview bar (no Tauri) ---- */
 .fr-preview-shell {
-  min-height: 100vh;
+  /* The page itself does not scroll. */
+  height: 100vh;
+  overflow-y: auto;
   background: var(--stage);
   display: flex;
   flex-direction: column;
@@ -1049,7 +1052,7 @@
 }
 
 .fr-preview-stage {
-  flex: 1;
+  flex: 1 0 auto;
   width: 100%;
   max-width: 1440px;
   margin: 0 auto;

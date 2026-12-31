@@ -366,12 +366,11 @@
   font-size: var(--text-micro);
   line-height: 13px;
   font-family: var(--font-mono, monospace);
-  color: var(--fg-subtle);
+  color: var(--fg-muted);
   white-space: nowrap;
-  opacity: 0.82;
 }
 .model-bench-tag.is-stale {
-  opacity: 0.65;
+  color: var(--fg-subtle);
 }
 .se .menu.model-menu-pop .model-bench-refresh,
 .dc-talk .menu.model-menu-pop .model-bench-refresh,

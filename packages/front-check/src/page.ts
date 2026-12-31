@@ -152,6 +152,9 @@ function twists(style: CSSStyleDeclaration): boolean {
 
 const limited = (overflow: string) => overflow === "hidden" || overflow === "clip";
 
+/** A list turned upside down (the newest at the bottom) starts at its end: what is out of sight lies above. */
+const reversed = (style: CSSStyleDeclaration, way: "row" | "column") => style.display.includes("flex") && style.flexDirection === `${way}-reverse`;
+
 export function readPage(options: { touch?: boolean; waitedMs?: number }): PageModel {
   const nodes: PageNode[] = [];
   const texts: PageNode[] = [];
@@ -211,9 +214,9 @@ export function readPage(options: { touch?: boolean; waitedMs?: number }): PageM
         reach.left = Math.max(reach.left, pad.left);
         reach.right = Math.min(reach.right, pad.right);
       } else {
-        const rtl = style.direction === "rtl";
-        reach.left = rtl ? -FAR : pad.left - el.scrollLeft;
-        reach.right = rtl ? pad.right - el.scrollLeft : FAR;
+        const back = (style.direction === "rtl") !== reversed(style, "row");
+        reach.left = back ? -FAR : pad.left - el.scrollLeft;
+        reach.right = back ? pad.right - el.scrollLeft : FAR;
       }
     }
     if (oy !== "visible") {
@@ -224,8 +227,9 @@ export function readPage(options: { touch?: boolean; waitedMs?: number }): PageM
         reach.top = Math.max(reach.top, pad.top);
         reach.bottom = Math.min(reach.bottom, pad.bottom);
       } else {
-        reach.top = pad.top - el.scrollTop;
-        reach.bottom = FAR;
+        const back = reversed(style, "column");
+        reach.top = back ? -FAR : pad.top - el.scrollTop;
+        reach.bottom = back ? pad.bottom - el.scrollTop : FAR;
       }
     }
     return { see, reach, hidesX, hidesY, widensPage: from.widensPage && ox === "visible" };
