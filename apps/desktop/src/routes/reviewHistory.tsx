@@ -106,6 +106,7 @@ export function ReviewHistory({ projectPath, branch, onFileMenu }: { projectPath
   const [sideOpen, setSideOpen] = useState(false);
   const list = useRef<HTMLDivElement>(null);
   const backTo = useRef("");
+  const backButton = useRef<HTMLButtonElement>(null);
 
   const commitsQuery = useQuery({
     queryKey: ["review-commits", projectPath, all, limit],
@@ -147,8 +148,10 @@ export function ReviewHistory({ projectPath, branch, onFileMenu }: { projectPath
     backTo.current = hash;
     setFile("");
   };
-  // The list is drawn again after a file: the keyboard goes on from the same commit.
+  // WebKit gives a clicked button no focus, so Escape would never get here: the way back takes it. When the file closes
+  // the list is drawn again, and the keyboard goes on from the same commit.
   useEffect(() => {
+    if (file) backButton.current?.focus();
     if (file || !backTo.current) return;
     focusRow(backTo.current);
     backTo.current = "";
@@ -175,12 +178,13 @@ export function ReviewHistory({ projectPath, branch, onFileMenu }: { projectPath
   const reach = shown.some(({ row }) => row.commit.hash === hash) ? hash : shown[0]?.row.commit.hash;
 
   return (
-    <div className="rv-hist" onKeyDown={onKey}>
+    // A click on the lines of a file keeps the keyboard inside, not on the page behind.
+    <div className="rv-hist" tabIndex={-1} style={{ outline: "none" }} onKeyDown={onKey}>
       <div className="rv-hist-main">
         {file ? (
           <>
             <div className="rv-hist-tools">
-              <button type="button" className="btn-ghost btn-sm" onClick={back}>{tr("← Historia")}</button>
+              <button ref={backButton} type="button" className="btn-ghost btn-sm" onClick={back}>{tr("← Historia")}</button>
               <span className="mono rv-cut grow" title={file} onContextMenu={(e) => onFileMenu(e, file)}>{open?.oldPath ? `${open.oldPath} → ${file}` : file}</span>
               {open && <span className="mono"><span className="t-emerald">+{open.added}</span> <span className="t-rose">-{open.removed}</span></span>}
               <button type="button" className="btn-ghost btn-sm rv-narrow" onClick={() => setSideOpen(true)}>{tr("Zmienione pliki")}</button>
