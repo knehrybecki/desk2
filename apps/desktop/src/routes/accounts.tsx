@@ -11,7 +11,8 @@ import { useTr } from "@/dc/useTr";
 import { useDesk } from "@/state/deskContext";
 import { useToast } from "@/components/ui/toast";
 import { InstallAgentDialog, type PendingAgentInstall } from "@/components/InstallAgentDialog";
-import type { AccountAgent, AgentInfo } from "@desk2/protocol";
+import type { AccountAgent } from "@desk2/protocol";
+import { isMissingAgent } from "@/lib/agentCatalog";
 import { buildAccountRows, type AccountRow } from "./accountsModel";
 import { Component } from "./dc/accounts.logic";
 import template from "./dc/accounts.tpl.html?raw";
@@ -56,16 +57,16 @@ export function AccountsView() {
     qc.invalidateQueries({ queryKey: ["agents"] }),
   ]);
 
-  const freshAgentInfo = async (agent: string): Promise<AgentInfo | undefined> => {
-    const id = catalogIdOf(agent);
+  /** Asked anew: it may have been installed meanwhile. `known`: what counts when the list cannot be read. */
+  const missingNow = async (agent: string, known = false): Promise<boolean> => {
     if (isTauriRuntime()) {
       const list = await api.listAgents().catch(() => null);
-      if (list) {
+      if (list?.length) {
         qc.setQueryData(["agents"], list);
-        return list.find((a) => a.id === id);
+        return isMissingAgent(list, agent);
       }
     }
-    return desk.agents.find((a) => a.id === id);
+    return known || isMissingAgent(desk.agents, agent);
   };
 
   const askInstallThenRun = async (agent: string, onConfirmed: () => Promise<void>): Promise<boolean> => {
@@ -125,9 +126,7 @@ export function AccountsView() {
     },
     login: openShell,
     loginAccount: async (row: AccountRow) => {
-      const info = await freshAgentInfo(row.agent);
-      const installed = info ? info.installed : row.cliInstalled !== false;
-      if (!installed) {
+      if (await missingNow(row.agent, row.cliInstalled === false)) {
         await askInstallThenRun(row.agent, async () => {
           const script = isTauriRuntime()
             ? await api.agentCliCommand(row.agent, { account: row.id, runLogin: true })
@@ -144,8 +143,7 @@ export function AccountsView() {
     },
     /** Creates the account, then runs the returned login command in a new terminal tile. */
     startLogin: async (agent: AccountAgent, name: string): Promise<boolean> => {
-      const info = await freshAgentInfo(agent);
-      if (info && !info.installed) {
+      if (await missingNow(agent)) {
         return await askInstallThenRun(agent, async () => {
           const added = await api.accountAdd(agent, name);
           await reload();

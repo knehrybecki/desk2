@@ -74,8 +74,9 @@ it("a woken session gets its own number back and its kept chat is never gone", a
 });
 
 it("only a missing agent that the person opens may be installed, and in a terminal they see", async () => {
-  const agent = (id: string, installed: boolean) => ({ id, name: id, command: id, installed, installable: true, builtin: true, acp: false, installHint: "" });
-  vi.spyOn(api, "listAgents").mockResolvedValue([agent("claude", true), agent("codex", false)] as never);
+  // As the core answers: Codex is not on this computer, so it is not on the list.
+  const agent = (id: string) => ({ id, name: id, command: id, installed: true, installable: false, builtin: true, acp: false, installHint: "" });
+  vi.spyOn(api, "listAgents").mockResolvedValue([agent("claude"), agent("shell")] as never);
   await start([]);
   const opened = async (id: string) => {
     let slug = "";

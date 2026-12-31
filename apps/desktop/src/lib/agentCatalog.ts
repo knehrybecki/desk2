@@ -16,6 +16,16 @@ export function launchableAgents(agents: readonly AgentInfo[]): AgentInfo[] {
   return agents.filter((a) => a.id !== "shell" && a.installed);
 }
 
+/**
+ * The core lists only agents that are installed, so a missing one is not on the list. Before the list came nothing is
+ * known. The shell and a command of a project ("run") are no agents.
+ */
+export function isMissingAgent(agents: readonly Pick<AgentInfo, "id" | "installed">[] | undefined, id: string): boolean {
+  if (!agents?.length || id === "shell" || id === "run") return false;
+  const own = id === "agy" ? "antigravity" : id;
+  return !agents.some((a) => a.id === own && a.installed);
+}
+
 /** Agents Auto routing may choose from: installed ones only. */
 export function autoCandidates(agents: readonly AgentInfo[]): string[] {
   return agents.filter((a) => a.id !== "shell" && a.installed).map((a) => a.id);

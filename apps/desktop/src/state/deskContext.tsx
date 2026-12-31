@@ -7,6 +7,7 @@ import { focusShortcutIndex, matchesKeyEvent } from "@/lib/keys";
 import { hasDeskModifier } from "@/lib/platform";
 import { showSwarm } from "@/lib/shownSwarm";
 import { sessionTileViews } from "@/lib/chatUi";
+import { isMissingAgent } from "@/lib/agentCatalog";
 import { CLOUD_RUNS_KEY, isCloudSlug, stillActive, type ActivePlace } from "@/lib/cloud";
 import { focusQuietly } from "@/lib/quietFocus";
 import { forgetTileChat, moveTileChat, releaseTileChat, tileChatSessionId } from "@/lib/keptChats";
@@ -597,7 +598,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
         opts.wake?.instance,
       );
       // It is installed in this terminal, where the person sees it: a chat would hide that.
-      const missing = qc.getQueryData<AgentInfo[]>(["agents"])?.some((a) => a.id === agent && !a.installed) ?? false;
+      const missing = isMissingAgent(qc.getQueryData<AgentInfo[]>(["agents"]), agent);
       try {
         const slug = await api.openSession(
           path,
