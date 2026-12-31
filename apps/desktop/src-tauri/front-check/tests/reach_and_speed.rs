@@ -83,6 +83,10 @@ async fn tricky_app_proves_cdp_clicks_dead_clicks_list_grouping_and_skipped() {
         "covered button must produce definite FrontKind::DeadClick matching fromDeadClick; got {:?}",
         map.problems.values().map(|p| (&p.kind, &p.title.en, &p.title.pl)).collect::<Vec<_>>()
     );
+    assert!(
+        !map.problems.values().any(|p| p.title.en.contains("Under Message")),
+        "a button under a message that can be closed is not a dead click"
+    );
     // 7) Silent no-op button is in `suspected_dead_clicks`, NOT in `problems`!
     assert!(
         map.suspected_dead_clicks

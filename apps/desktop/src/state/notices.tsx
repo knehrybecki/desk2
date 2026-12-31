@@ -17,6 +17,7 @@ import { faultText } from "@/peer/peerWords";
 import { sessionsHere } from "@/peer/sessionsHere";
 import { useChatsCore } from "./chats";
 import { useDesk } from "./deskContext";
+import { SessionGone } from "./sessionParity";
 
 export interface Notices {
   view: NoticeView;
@@ -125,12 +126,12 @@ export function NoticesProvider({ children }: { children: ReactNode }) {
     act({ act: "seen", chat });
     if (latest.current.back) act({ act: "back" });
     openChat(chat, (slug) => {
-      void restoreSessionTiles([slug]);
+      void restoreSessionTiles([slug]).catch((e) => toast(e instanceof SessionGone ? tr("Tej sesji już nie ma.") : String(e)));
       setActiveSlug(slug);
       sessionsHere();
       window.location.hash = "#/sessions";
     }, runId);
-  }, [act, restoreSessionTiles, setActiveSlug]);
+  }, [act, restoreSessionTiles, setActiveSlug, toast, tr]);
 
   const asked = useCallback((n: Notice) => (n.computer ? null : isTauriRuntime() ? askedBy(store, n) : noticeFixtureAsked(n)), [store]);
 

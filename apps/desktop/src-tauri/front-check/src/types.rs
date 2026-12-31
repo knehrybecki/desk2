@@ -9,6 +9,8 @@ use std::collections::BTreeMap;
 pub enum FrontSize {
     Phone,
     Tablet,
+    /// The smallest window of a desktop app that cannot be made as narrow as a phone.
+    Window,
     Desktop,
 }
 
@@ -17,6 +19,7 @@ impl FrontSize {
         match self {
             Self::Phone => "phone",
             Self::Tablet => "tablet",
+            Self::Window => "window",
             Self::Desktop => "desktop",
         }
     }
@@ -25,6 +28,7 @@ impl FrontSize {
         match self {
             Self::Phone => (390, 844, true),
             Self::Tablet => (820, 1180, true),
+            Self::Window => (800, 600, false),
             Self::Desktop => (1280, 820, false),
         }
     }

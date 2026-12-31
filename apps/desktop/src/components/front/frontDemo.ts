@@ -119,6 +119,7 @@ const PROBLEM_SHOT_SPECS: Record<string, ShotSpec> = {
 function defaultShotDims(size: FrontSize): { width: number; height: number } {
   if (size === "phone") return { width: 390, height: 680 };
   if (size === "tablet") return { width: 768, height: 640 };
+  if (size === "window") return { width: 800, height: 600 };
   return { width: 520, height: 360 };
 }
 

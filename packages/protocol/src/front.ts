@@ -13,7 +13,8 @@
  * come in both languages, or as a code that the app puts into words.
  */
 
-export type FrontSize = "phone" | "tablet" | "desktop";
+/** "window": the smallest window of a desktop app that cannot be as narrow as a phone. */
+export type FrontSize = "phone" | "tablet" | "window" | "desktop";
 
 /** The made-up data: as prepared, empty lists, an error of the server, very long texts. */
 export type FrontDataMode = "normal" | "empty" | "error" | "long";

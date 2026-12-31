@@ -134,7 +134,8 @@
 .dkr .dkr-filter-wrap svg{position:absolute;left:10px;color:var(--fg-subtle);pointer-events:none}
 .dkr .dkr-filter-wrap .field{padding:6px 10px 6px 32px;font-size:12px}
 .dkr .dkr-follow-toggle{display:inline-flex;align-items:center;gap:8px;font-size:12px;color:var(--fg-muted);white-space:nowrap}
-.dkr .dkr-log-body{flex:1;min-height:0;overflow:auto;background:var(--terminal-bg);color:var(--terminal-fg);padding:12px 16px;display:flex;flex-direction:column;gap:2px;font-family:var(--font-mono);font-size:12px;line-height:1.65}
+/* A terminal is dark in every theme, so its letters take the dark tones too. */
+.dkr .dkr-log-body{--fg-muted:#B8B8C2;--fg-subtle:#9A9AA6;--amber:#DEB055;--rose:#E5827E;flex:1;min-height:0;overflow:auto;background:var(--terminal-bg);color:var(--terminal-fg);padding:12px 16px;display:flex;flex-direction:column;gap:2px;font-family:var(--font-mono);font-size:12px;line-height:1.65}
 .dkr .dkr-log-body.is-follow{flex-direction:column-reverse}
 .dkr .dkr-log-line{display:flex;gap:10px;align-items:baseline;padding:2px 6px;border-radius:4px;white-space:pre-wrap;overflow-wrap:anywhere}
 .dkr .dkr-log-ts{color:var(--fg-subtle);flex:none}

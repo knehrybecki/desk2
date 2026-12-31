@@ -47,9 +47,9 @@ const SPEAKER_COLORS = [
   "var(--amber)",
   "var(--accent-2)",
   "var(--rose)",
-  "#22d3ee",
-  "#a3e635",
-  "#f472b6",
+  "var(--agent-gemini)",
+  "var(--agent-amp)",
+  "var(--agent-claude)",
 ] as const;
 
 export function speakerColor(speakerId: string): string {
