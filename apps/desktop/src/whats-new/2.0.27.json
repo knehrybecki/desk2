@@ -1,0 +1,55 @@
+{
+  "top": [
+    {
+      "show": "zdalnie",
+      "pl": {
+        "title": "Ekran Windowsa i Linuksa na telefonie",
+        "text": "Z telefonu widzisz teraz ekran komputera z Windowsem albo Linuksem i sterujesz nim tak jak Makiem: klikasz, przewijasz, przeciągasz i piszesz, także z polskimi znakami.",
+        "limit": "Na Linuksie działa w sesji X11, jeszcze nie na Waylandzie. Windows nie pozwala odblokować komputera z telefonu."
+      },
+      "en": {
+        "title": "The screen of Windows and Linux on your phone",
+        "text": "From your phone you now see the screen of a Windows or Linux computer and control it like a Mac: click, scroll, drag and type, also with Polish letters.",
+        "limit": "On Linux it works in an X11 session, not on Wayland yet. Windows does not let a phone unlock the computer."
+      }
+    },
+    {
+      "show": "przeglad",
+      "pl": {
+        "title": "Historia pokazuje, co zmienił każdy commit",
+        "text": "W Przeglądzie wybierasz commit i widzisz jego opis, autora i zmienione pliki, a po kliknięciu pliku same zmiany. Możesz szukać, filtrować po autorze i pokazać wszystkie gałęzie."
+      },
+      "en": {
+        "title": "History shows what each commit changed",
+        "text": "In Review you choose a commit and see its message, author and changed files, and after a click on a file the changes themselves. You can search, filter by author and show all branches."
+      }
+    },
+    {
+      "show": "sesje",
+      "pl": {
+        "title": "Desk mówi, którego agenta brakuje",
+        "text": "Zamiast „claude not found” widzisz, którego programu brakuje, na którym komputerze i jak go zainstalować. Nic nie instaluje się już samo przy starcie, tylko po Twoim kliknięciu.",
+        "limit": "Desk na Windowsie potrzebuje agenta zainstalowanego w Windowsie. Tego z WSL jeszcze nie uruchamia."
+      },
+      "en": {
+        "title": "Desk says which agent is missing",
+        "text": "Instead of “claude not found” you see which program is missing, on which computer, and how to install it. Nothing installs on its own at the start any more, only after your click.",
+        "limit": "Desk on Windows needs the agent installed in Windows. It does not start the one from WSL yet."
+      }
+    }
+  ],
+  "fixes": [
+    {
+      "pl": "Historia w Przeglądzie znów pokazuje commity w projektach z wieloma gałęziami.",
+      "en": "History in Review shows the commits again in projects with many branches."
+    },
+    {
+      "pl": "Windows: skrót klawiszowy wysłany przez agenta nie gubi już Ctrl.",
+      "en": "Windows: a keyboard shortcut sent by an agent no longer loses Ctrl."
+    },
+    {
+      "pl": "Linux: na obciążonym komputerze nie ginie już ostatnia litera ani ruch wskaźnika, a Ctrl nie zostaje wciśnięty.",
+      "en": "Linux: on a busy computer the last letter and the movement of the pointer are no longer lost, and Ctrl does not stay held down."
+    }
+  ]
+}

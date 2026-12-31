@@ -245,7 +245,7 @@ export function ReviewHistory({ projectPath, branch, onFileMenu }: { projectPath
                       const flag = DIFF_FLAG[f.status];
                       return (
                         <button key={f.path} type="button" className="rv-file" aria-pressed={f.path === file} title={f.path} onContextMenu={(e) => onFileMenu(e, f.path)}
-                          onClick={() => { setFile(f.path); setSideOpen(false); }}>
+                          onClick={() => { setPicked(hash); setFile(f.path); setSideOpen(false); }}>
                           <span className={`mono ui-strong ${fileTone(flag)}`}>{flag}</span>
                           <span className="mono rv-cut">{splitPath(f.path).name}</span>
                           <span className="mono rv-count"><span className="t-emerald">+{f.added}</span> <span className="t-rose">-{f.removed}</span></span>
