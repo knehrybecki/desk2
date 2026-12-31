@@ -460,7 +460,7 @@ mod linux_monitor {
                     }
                     esc_was_down = esc_now;
                     // Any new physical key press while an agent is acting triggers takeover pause.
-                    let desk_sending = super::super::linux::DESK_INJECTING.load(Ordering::SeqCst);
+                    let desk_sending = super::super::linux::may_be_desk();
                     if !desk_sending && !esc_now {
                         let newly_pressed = keys
                             .iter()
@@ -505,7 +505,7 @@ mod linux_monitor {
         gtk_win.connect_button_press_event(move |w, ev| {
             use crate::computer::{GestureKind, GesturePhase, record_local_gesture};
             let physical = ev.as_ref().send_event == 0
-                && !super::super::linux::DESK_INJECTING.load(Ordering::SeqCst);
+                && !super::super::linux::may_be_desk();
             if physical && w.is_active() && ev.button() == 1 && is_plain(ev.state()) {
                 crate::brake::consent::pressed(Instant::now());
                 record_local_gesture(&app_down, GestureKind::Pointer, GesturePhase::Press);
@@ -519,7 +519,7 @@ mod linux_monitor {
         gtk_win.connect_button_release_event(move |w, ev| {
             use crate::computer::{GestureKind, GesturePhase, record_local_gesture};
             let physical = ev.as_ref().send_event == 0
-                && !super::super::linux::DESK_INJECTING.load(Ordering::SeqCst);
+                && !super::super::linux::may_be_desk();
             if physical && w.is_active() && ev.button() == 1 && is_plain(ev.state()) {
                 crate::brake::consent::released(Instant::now());
                 record_local_gesture(&app_up, GestureKind::Pointer, GesturePhase::Release);
@@ -538,7 +538,7 @@ mod linux_monitor {
                 super::pressed(&app_kd);
             }
             let physical = ev.as_ref().send_event == 0
-                && !super::super::linux::DESK_INJECTING.load(Ordering::SeqCst);
+                && !super::super::linux::may_be_desk();
             if !physical || !w.is_active() || !is_plain(ev.state()) {
                 crate::computer::clear_local_gesture(&app_kd);
                 crate::brake::consent::no_press();
@@ -562,7 +562,7 @@ mod linux_monitor {
             use crate::computer::{GestureKind, GesturePhase, record_local_gesture};
             use gtk::gdk::keys::constants as k;
             let physical = ev.as_ref().send_event == 0
-                && !super::super::linux::DESK_INJECTING.load(Ordering::SeqCst);
+                && !super::super::linux::may_be_desk();
             if !physical || !w.is_active() || !is_plain(ev.state()) {
                 return gtk::glib::Propagation::Proceed;
             }

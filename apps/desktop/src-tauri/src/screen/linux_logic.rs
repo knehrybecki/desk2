@@ -647,6 +647,23 @@ pub(crate) fn char_to_keysym(ch: char) -> u32 {
     }
 }
 
+/// X11 knows only whole notches of a wheel, and a finger moves in smaller steps.
+const NOTCH: f64 = 40.;
+
+/// The wheel buttons (4 up, 5 down, 6 left, 7 right) for how far the fingers went; the rest stays in `rolled`.
+/// Fingers that go down show what is above, fingers that go right what is on the left.
+pub(crate) fn x11_wheel(rolled: &mut (f64, f64), (dx, dy): (f64, f64)) -> Vec<u8> {
+    let mut presses = Vec::new();
+    for (left, by, forward, back) in [(&mut rolled.1, dy, 4, 5), (&mut rolled.0, dx, 6, 7)] {
+        *left += by;
+        let notches = (*left / NOTCH).trunc();
+        *left -= notches * NOTCH;
+        let button = if notches > 0. { forward } else { back };
+        presses.extend(std::iter::repeat_n(button, notches.abs().min(30.) as usize));
+    }
+    presses
+}
+
 /// Clear one-sentence message for operations Wayland intentionally forbids.
 pub(crate) fn wayland_unsupported_reason(op: &str) -> String {
     match op {
@@ -697,6 +714,14 @@ mod tests {
             parent: None,
             text_value: None,
         }
+    }
+
+    #[test]
+    fn fingers_turn_the_x11_wheel_the_way_they_go() {
+        let mut rolled = (0., 0.);
+        assert!(x11_wheel(&mut rolled, (0., 30.)).is_empty(), "not a whole notch yet");
+        assert_eq!(x11_wheel(&mut rolled, (0., 60.)), [4, 4]);
+        assert_eq!(x11_wheel(&mut rolled, (45., -100.)), [5, 5, 6]);
     }
 
     #[test]
