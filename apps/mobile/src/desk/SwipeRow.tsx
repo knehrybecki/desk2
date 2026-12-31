@@ -188,7 +188,7 @@ export function SwipeRow({
 }) {
   const group = useContext(SwipeContext);
   const reducedMotion = useReducedMotionSafe();
-  const dims = typeof useWindowDimensions === 'function' ? useWindowDimensions() : { width: 390, fontScale: 1 };
+  const dims = useWindowDimensions();
   const actionWidth = Math.round(ACTION_WIDTH * Math.min(Math.max(dims.fontScale || 1, 1), 1.35));
 
   const [isOpen, setIsOpen] = useState(false);
