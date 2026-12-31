@@ -98,7 +98,7 @@ type Sheet =
   | { k: 'ask'; id: string }
   | { k: 'project'; place: Place }
   | { k: 'queue'; id: string }
-  | { k: 'confirm'; title: string; text: string; yes: string; bad: boolean; run: () => void }
+  | { k: 'confirm'; title: string; text: string; yes: string; bad: boolean; run: () => void; cancel?: () => void }
   | { k: 'report'; id: string; answer: Answer; send: (text: string) => Promise<void> }
   | { k: 'menu' | 'rename' | 'move' | 'routines' | 'memory' | 'account'; slug: string }
   | { k: 'model' | 'permission' | 'clipboard' | 'options' | 'when' | 'unlock' | 'theme' | 'evening' | 'computers' }
@@ -646,7 +646,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     }
   }, [explain, notify]);
 
-  const confirm = (title: string, text: string, yes: string, run: () => void, bad = true) => setSheet({ k: 'confirm', title, text, yes, bad, run });
+  const confirm = (title: string, text: string, yes: string, run: () => void, bad = true, cancel?: () => void) => setSheet({ k: 'confirm', title, text, yes, bad, run, cancel });
 
   const onAct = (what: Act) => {
     if (what === 'files') { setTrail([]); open({ k: 'files' }); }
@@ -1039,7 +1039,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   const goBack = useRef((): boolean => false);
   goBack.current = () => {
     if (link) { cancelAsk(); return true; }
-    if (sheet) { setSheet(null); return true; }
+    if (sheet) { if (sheet.k === 'confirm') sheet.cancel?.(); setSheet(null); return true; }
     if (tree) { setTree(false); return true; }
     if (calling && phase !== 'ended') { if (phase === 'ringing') live.decline(); else live.end(); return true; }
     if (top?.k === 'files' && trail.length) { setTrail(trail.slice(0, -1)); return true; }
@@ -1262,11 +1262,46 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     askSwarm();
     return ok;
   };
+  /** Shared confirmation + removal flow for both menus and swipe gestures, always targeting this computer. */
+  const removeSpec = (id: string): { ask: string; text: string; label: string; yes: string; d: string; run: () => Promise<unknown>; after: () => void } | null => {
+    const what = kindOf(id);
+    if (voiceOf(id)) {
+      return {
+        ask: w.deleteTalkAsk, text: many ? w.voice.deleteOn(name) : w.voice.deleteText, label: w.deleteTalk, yes: w.deleteTalk, d: ICON.trash,
+        run: () => act({ kind: 'deleteTalk', id }),
+        after: () => { setVoice((all) => (Array.isArray(all) ? all.filter((x) => x.id !== id) : all)); askTalks(); },
+      };
+    }
+    if (what === 'talk') {
+      const mine = talks?.find((x) => x.id === id) ?? null;
+      if (mine && !mine.canDelete) return null;
+      return {
+        ask: w.deleteTalkAsk, text: many ? w.deleteTalkOn(name) : w.deleteTalkText, label: w.deleteTalk, yes: w.deleteTalk, d: ICON.trash,
+        run: () => act({ kind: 'deleteTalk', id }),
+        after: () => { setTalks((all) => all?.filter((x) => x.id !== id) ?? null); askTalks(); },
+      };
+    }
+    if (what === 'session') {
+      return {
+        ask: w.closeAsk, text: many ? w.closeTextOn(name) : w.closeText, label: w.closeSession, yes: w.closeYes, d: ICON.close,
+        run: () => act({ kind: 'closeSession', slug: id }), after: askSessions,
+      };
+    }
+    return null;
+  };
+  const askRemove = (id: string, reset?: () => void) => {
+    const spec = removeSpec(id);
+    if (!spec) { reset?.(); return; }
+    confirm(spec.ask, spec.text, spec.yes, () => {
+      reset?.();
+      void attempt(spec.run).then((ok) => { if (ok) { if (slugRef.current === id) leaveSession(); spec.after(); } });
+    }, true, reset);
+  };
   const shared: TreeProps = {
     w, locale, now, news: marks, places: treePlaces, computer: name, online: on, message: sessions === null ? homeError ?? silent ?? w.loading : treePlaces.length ? null : homeError,
     swarms: { runs, usage: usage ?? NONE, sessions: openSlugs, onOpen: openSwarm },
     waits: allWaits, switcher, onWait: (wait) => { setTree(false); onWait(wait); },
-    onComputer: () => open({ k: 'computer' }), onOpen: (id) => openSession(id, agentOf(id)), onNew: (project) => { setTree(false); setSheet({ k: 'new', place: project }); }, onProject: (place) => { setTree(false); setSheet({ k: 'project', place }); },
+    onComputer: () => open({ k: 'computer' }), onOpen: (id) => openSession(id, agentOf(id)), onCloseSession: (id, reset) => { setTree(false); askRemove(id, reset); }, onNew: (project) => { setTree(false); setSheet({ k: 'new', place: project }); }, onProject: (place) => { setTree(false); setSheet({ k: 'project', place }); },
     frontByProject: frontStatesByProject,
     onOpenFront: (place) => { setTree(false); open({ k: 'front', path: place.path, name: place.name }); },
   };
@@ -1607,7 +1642,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
           w={w} locale={locale} now={now} banner={banner} view={talkView} onView={setTalkView} days={seesVoice ? voiceDays(spoken, now, w, talkQuery) : NONE}
           talks={talkQuery.trim() ? talkRows(talks ?? NONE, w, talkQuery) : talked} count={(seesVoice ? spoken : talked).length} query={talkQuery} onQuery={setTalkQuery} online={on}
           message={seesVoice && voice === 'old' ? w.oldDesk : (seesVoice ? voice : talks) === null ? talkError ?? silent ?? w.loading : talkError}
-          onOpen={(id) => openSession(id)} onMore={(id) => setSheet({ k: 'menu', slug: id })} onNew={newTalk}
+          onOpen={(id) => openSession(id)} onMore={(id) => setSheet({ k: 'menu', slug: id })} onDelete={askRemove} onNew={newTalk}
         />
       );
       case 'mockups': return <MockupsScreen w={w} locale={locale} now={now} mockups={mockups} message={mockupError ?? silent} banner={banner} read={readMockup} onOpen={(id) => open({ k: 'mockup', id })} />;
@@ -1652,7 +1687,6 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   const menu = (id: string): Item[] => {
     const what = kindOf(id);
     const its = chats[id];
-    const mine = what === 'talk' ? talks?.find((x) => x.id === id) ?? null : null;
     const helper = what === 'bot' ? bots?.bots.find((b) => `bot:${b.id}` === id) ?? null : null;
     const turns = its?.turns ?? NONE;
     const title = menuTitle(id);
@@ -1695,17 +1729,16 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     const byVoice = voiceOf(id);
     if (byVoice) {
       // Its name is what was said first, and it belongs to its own list, so there is nothing to rename or to move.
+      const spec = removeSpec(id);
       return [
         ...(byVoice === 'talk' ? account : []),
         ...(turns.some((x) => x.files.length) ? [changed] : []),
         ...hush,
-        gone(w.deleteTalkAsk, many ? w.voice.deleteOn(name) : w.voice.deleteText, w.deleteTalk, () => act({ kind: 'deleteTalk', id }), () => {
-          setVoice((all) => (Array.isArray(all) ? all.filter((x) => x.id !== id) : all));
-          askTalks();
-        }),
+        ...(spec ? [{ d: spec.d, name: spec.label, run: () => askRemove(id) }] : []),
       ];
     }
     if (what === 'talk') {
+      const spec = removeSpec(id);
       return [
         { d: ICON.pencil, name: w.rename, run: () => setSheet({ k: 'rename', slug: id }) },
         ...account,
@@ -1718,20 +1751,18 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
         },
         ...(turns.some((x) => x.files.length) ? [changed] : []),
         ...hush,
-        ...(mine && !mine.canDelete ? [{ d: ICON.trash, name: w.deleteTalk, note: w.onlyRecord }] : [gone(w.deleteTalkAsk, w.deleteTalkText, w.deleteTalk, () => act({ kind: 'deleteTalk', id }), () => {
-          setTalks((all) => all?.filter((x) => x.id !== id) ?? null);
-          askTalks();
-        })]),
+        ...(!spec ? [{ d: ICON.trash, name: w.deleteTalk, note: w.onlyRecord }] : [{ d: spec.d, name: spec.label, run: () => askRemove(id) }]),
       ];
     }
     const shell = isShell(agentOf(id) ?? its?.agent ?? 'shell');
+    const closeSpec = removeSpec(id);
     return [
       ...account,
       ...(shell ? [] : [changed]),
       { d: ICON.panel, name: w.openSessions, note: w.openSessionsNote, run: () => { setSheet(null); setTree(true); } },
       ...(!shell && state === 'working' ? [{ d: ICON.stop, name: w.stopAgent, run: () => { setSheet(null); void attempt(() => act({ kind: 'interrupt', slug: id }), w.stopped); } }] : []),
       ...hush,
-      gone(w.closeAsk, w.closeText, w.closeSession, () => act({ kind: 'closeSession', slug: id }), askSessions, ICON.close, w.closeYes),
+      ...(closeSpec ? [{ d: closeSpec.d, name: closeSpec.label, run: () => askRemove(id) }] : []),
     ];
   };
   const menuTitle = (id: string): string => {
@@ -1804,7 +1835,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
         );
       }
       case 'otherAsk': return otherAsk && <OtherAskSheet w={w} wait={otherAsk} busy={false} onAnswer={(allow) => answerOther(otherAsk, allow)} onOpen={otherAsk.slug || !otherAsk.whole ? () => openOther(otherAsk) : undefined} onClose={close} />;
-      case 'confirm': return <ConfirmSheet w={w} title={sheet.title} text={sheet.text} yes={sheet.yes} bad={sheet.bad} onClose={close} onYes={() => { close(); sheet.run(); }} />;
+      case 'confirm': return <ConfirmSheet w={w} title={sheet.title} text={sheet.text} yes={sheet.yes} bad={sheet.bad} onClose={() => { sheet.cancel?.(); close(); }} onYes={() => { close(); sheet.run(); }} />;
       case 'report': return <ReportSheet w={w} answer={sheet.answer} send={sheet.send} onSent={() => setReported((all) => new Set([...all, sheet.id]))} onClose={close} />;
       case 'ask': return asked && <AskSheet w={w} agent={asked.agent || 'desk'} ask={askOf(asked)} busy={approvals.answering} onAnswer={(allow) => { void approvals.answer(asked, allow); }} onClose={close} />;
       case 'project': {

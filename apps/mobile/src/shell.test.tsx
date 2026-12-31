@@ -1785,6 +1785,66 @@ describe('computer', () => {
     expect(s.there.filter((r) => r.action?.kind === 'deleteTalk')).toEqual([]);
   });
 
+  it('asks before deleting a swiped talk or closing a swiped session, resets on cancel, and targets only the selected computer', async () => {
+    const w = words('en');
+    const can = { id: 'talk:1', title: 'Dinner', agent: 'claude', at: Date.now(), state: 'idle', said: 'Soup', project: '', canDelete: true };
+    const no = { id: 'talk:2', title: 'Agent record', agent: 'claude', at: Date.now(), state: 'idle', said: 'Hi', project: '', canDelete: false };
+    const s = await two({
+      on: {
+        talks: () => ({ type: 'done', data: { talks: [can, no] } }),
+        deleteTalk: () => ({ type: 'done', data: {} }),
+        closeSession: () => ({ type: 'done', data: {} }),
+      },
+    });
+    await s.pass(0);
+
+    // 1) Talks: swipe delete asks with the computer name; Cancel resets the row and sends nothing.
+    s.get('Tabs').onOpen('talks');
+    await s.settle();
+    const resetTalk = vi.fn();
+    s.get('TalksScreen').onDelete('talk:1', resetTalk);
+    await s.settle();
+    expect(s.get('ConfirmSheet')).toMatchObject({ title: w.deleteTalkAsk, text: w.deleteTalkOn('Mac'), yes: w.deleteTalk });
+    s.get('ConfirmSheet').onClose();
+    await s.settle();
+    expect(resetTalk).toHaveBeenCalledOnce();
+    expect(s.actions('deleteTalk')).toEqual([]);
+
+    // Non-deletable talk (canDelete: false) does not open ConfirmSheet and resets immediately.
+    const resetNo = vi.fn();
+    s.get('TalksScreen').onDelete('talk:2', resetNo);
+    await s.settle();
+    expect(resetNo).toHaveBeenCalledOnce();
+    expect(s.get('ConfirmSheet')).toBeUndefined();
+
+    // Confirm sends deleteTalk only to the selected computer (never to the other one).
+    s.get('TalksScreen').onDelete('talk:1', vi.fn());
+    await s.settle();
+    s.get('ConfirmSheet').onYes();
+    await s.settle();
+    expect(s.actions('deleteTalk')).toEqual([{ kind: 'deleteTalk', id: 'talk:1' }]);
+    expect(s.there.filter((r) => r.action?.kind === 'deleteTalk')).toEqual([]);
+
+    // 2) Sessions: swipe close asks with closeAsk + closeTextOn(name), cancels cleanly, confirms on selected computer only.
+    s.get('Tabs').onOpen('sessions');
+    await s.settle();
+    const resetSession = vi.fn();
+    s.get('SessionsScreen').onCloseSession(slug, resetSession);
+    await s.settle();
+    expect(s.get('ConfirmSheet')).toMatchObject({ title: w.closeAsk, text: w.closeTextOn('Mac'), yes: w.closeYes });
+    s.get('ConfirmSheet').onClose();
+    await s.settle();
+    expect(resetSession).toHaveBeenCalledOnce();
+    expect(s.actions('closeSession')).toEqual([]);
+
+    s.get('SessionsScreen').onCloseSession(slug, vi.fn());
+    await s.settle();
+    s.get('ConfirmSheet').onYes();
+    await s.settle();
+    expect(s.actions('closeSession')).toEqual([{ kind: 'closeSession', slug }]);
+    expect(s.there.filter((r) => r.action?.kind === 'closeSession')).toEqual([]);
+  });
+
   it('shows the selected computer name and its own controls on the computer screen, and names it in inbox', async () => {
     const s = await two({ computer: { name: 'RawMac', os: 'macos', locked: false, battery: null, celsius: null, awake: false, seesScreen: true, controls: false, network: [], rights } });
     await s.pass(0);

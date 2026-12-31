@@ -45,7 +45,7 @@ const pl = {
   waitsInTerminal: 'Agent czeka na odpowiedź. Wybór z listy zrobisz w terminalu.', showTerminal: 'Pokaż terminal', showChat: 'Pokaż rozmowę',
   fileChanges: 'Zmiany w plikach', noChanges: 'Agent nie zmienił jeszcze plików.',
   stopAgent: 'Zatrzymaj agenta', stopped: 'Agent zatrzymany', closeSession: 'Zamknij i zakończ sesję', closeYes: 'Zamknij sesję', closeAsk: 'Zamknąć tę sesję?',
-  closeText: 'Agent przestanie pracować. Zmiany w plikach zostaną.', cancel: 'Anuluj',
+  closeText: 'Agent przestanie pracować. Zmiany w plikach zostaną.', closeTextOn: (name: string) => `Agent na ${name} przestanie pracować. Zmiany w plikach zostaną.`, cancel: 'Anuluj', remove: 'Usuń',
   model: 'Model', modelOther: 'Model tego agenta zmienisz w terminalu.', modelUnknown: 'Model', modelDefault: 'Domyślny model',
   models: { opus: 'Najlepszy do trudnych zadań', sonnet: 'Szybszy, na co dzień', haiku: 'Najszybszy' } as Record<string, string>,
   modelHint: 'Możesz zmieniać także wtedy, gdy agent pracuje.', modelNew: 'Dla tej nowej rozmowy.', modelMove: (agent: string) => `Wybierz model, żeby przełączyć na: ${agent}.`,
@@ -126,7 +126,7 @@ const pl = {
 
   projects: 'Projekty', talks: 'Rozmowy', newIn: (name: string) => `Nowa sesja w ${name}`, waits: (n: number) => (n % 10 > 1 && n % 10 < 5 && (n % 100 < 10 || n % 100 > 20) ? `${n} czekają` : `${n} czeka`),
   newTalk: 'Nowa rozmowa', noProject: 'Bez projektu', noProjectSmall: 'bez projektu', talkTitle: 'Od czego zaczynamy?', talkText: 'Zapytaj o cokolwiek. Rozmowa nie potrzebuje projektu.', writeMessage: 'Napisz wiadomość',
-  backToList: 'Wróć do listy', defaultAgent: 'Domyślny agent', rename: 'Zmień nazwę', talkName: 'Nazwa rozmowy', toProject: 'Przenieś do projektu', deleteTalk: 'Usuń rozmowę', deleteTalkAsk: 'Usunąć tę rozmowę?', deleteTalkText: 'Zniknie też z Deska na komputerze.', moved: 'Rozmowa przeniesiona', save: 'Zapisz', saving: 'Zapisuję…',
+  backToList: 'Wróć do listy', defaultAgent: 'Domyślny agent', rename: 'Zmień nazwę', talkName: 'Nazwa rozmowy', toProject: 'Przenieś do projektu', deleteTalk: 'Usuń rozmowę', deleteTalkAsk: 'Usunąć tę rozmowę?', deleteTalkText: 'Zniknie też z Deska na komputerze.', deleteTalkOn: (name: string) => `Zniknie też z Deska na ${name}.`, moved: 'Rozmowa przeniesiona', save: 'Zapisz', saving: 'Zapisuję…',
   onlyRecord: 'Tę rozmowę trzyma sam agent. Napisz w niej, a potem usuniesz ją tutaj.',
   /** The conversations held by voice. The same words as in Głos on the computer. */
   voice: {
@@ -316,7 +316,7 @@ const en: Words = {
   waitsInTerminal: 'The agent waits for an answer. Choose from its list in the terminal.', showTerminal: 'Show the terminal', showChat: 'Show the conversation',
   fileChanges: 'File changes', noChanges: 'The agent has not changed any files yet.',
   stopAgent: 'Stop the agent', stopped: 'Agent stopped', closeSession: 'Close and end the session', closeYes: 'Close the session', closeAsk: 'Close this session?',
-  closeText: 'The agent will stop working. File changes stay.', cancel: 'Cancel',
+  closeText: 'The agent will stop working. File changes stay.', closeTextOn: (name) => `The agent on ${name} will stop working. File changes stay.`, cancel: 'Cancel', remove: 'Delete',
   model: 'Model', modelOther: 'Change the model of this agent in the terminal.', modelUnknown: 'Model', modelDefault: 'Default model',
   models: { opus: 'Best for hard tasks', sonnet: 'Faster, for every day', haiku: 'The fastest' },
   modelHint: 'You can change it also while the agent works.', modelNew: 'For this new chat.', modelMove: (agent) => `Choose a model to switch to ${agent}.`,
@@ -397,7 +397,7 @@ const en: Words = {
 
   projects: 'Projects', talks: 'Chats', newIn: (name) => `New session in ${name}`, waits: (n) => `${n} waiting`,
   newTalk: 'New chat', noProject: 'No project', noProjectSmall: 'no project', talkTitle: 'Where do we start?', talkText: 'Ask about anything. A chat needs no project.', writeMessage: 'Write a message',
-  backToList: 'Back to the list', defaultAgent: 'Default agent', rename: 'Rename', talkName: 'Name of the chat', toProject: 'Move to a project', deleteTalk: 'Delete the chat', deleteTalkAsk: 'Delete this chat?', deleteTalkText: 'It also disappears from Desk on the computer.', moved: 'Chat moved', save: 'Save', saving: 'Saving…',
+  backToList: 'Back to the list', defaultAgent: 'Default agent', rename: 'Rename', talkName: 'Name of the chat', toProject: 'Move to a project', deleteTalk: 'Delete the chat', deleteTalkAsk: 'Delete this chat?', deleteTalkText: 'It also disappears from Desk on the computer.', deleteTalkOn: (name) => `It also disappears from Desk on ${name}.`, moved: 'Chat moved', save: 'Save', saving: 'Saving…',
   onlyRecord: 'Only the agent keeps this chat. Write in it, then you can delete it here.',
   voice: {
     tab: 'Voice conversations', screen: 'Live Screen', untitled: 'No command', me: (text) => `You: ${text}`,

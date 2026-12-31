@@ -8,6 +8,7 @@ import { FromLine } from './FromLine';
 import { metaOf, type Place, type TreeRow, type Wait } from './logic';
 import type { News } from './inboxLogic';
 import { SwarmTreeRow } from './SwarmList';
+import { SwipeGroup, SwipeRow, useSwipeGroup } from './SwipeRow';
 import { After, Button, C, Empty, Icon, IconButton, ICON, Mark, MEDIUM, NewsDot, Page, Scroll, StateIcon, STRONG, T, themed, Top, TOUCH } from './ui';
 import type { Words } from './words';
 
@@ -24,6 +25,8 @@ export interface TreeProps {
   /** Stands in place of the name of the computer, when there are more of them. */
   switcher?: ReactNode;
   onComputer: () => void; onOpen: (slug: string) => void;
+  /** Asks before closing and ending the session (same flow as its menu). */
+  onCloseSession?: (slug: string, reset?: () => void) => void;
   /** `project`: the folder of the project whose plus was pressed. */
   onNew: (project?: string) => void; onProject: (place: Place) => void;
   /** Optional front state per project path (absent on older Desk). */
@@ -45,8 +48,8 @@ function HelperRow({ w, helper, indent }: { w: Words; helper: PhoneHelper; inden
   );
 }
 
-function SessionRowView({ w, locale, now, row, news, online, current, onOpen }: {
-  w: Words; locale: string; now: number; row: TreeRow; news?: News; online: boolean; current: boolean; onOpen: () => void;
+function SessionRowView({ w, locale, now, row, news, online, current, surface, onOpen, onCloseSession }: {
+  w: Words; locale: string; now: number; row: TreeRow; news?: News; online: boolean; current: boolean; surface: string; onOpen: () => void; onCloseSession?: (reset?: () => void) => void;
 }) {
   const { session, group } = row;
   const fresh = news ? !current && news.has(session.slug) : row.fresh;
@@ -57,25 +60,32 @@ function SessionRowView({ w, locale, now, row, news, online, current, onOpen }: 
   const deeper = Math.max(0, Math.min(row.depth, 3) - 1) * 16;
   return (
     <>
-      <View collapsable={false} style={[s.session, current && { backgroundColor: C.tint }]}>
-        {row.depth ? <View style={[s.elbow, { marginLeft: 14 + deeper, marginRight: 4, marginTop: -8 }]} /> : null}
-        <Pressable
-          accessibilityRole="button" accessibilityState={{ selected: current }} onPress={onOpen}
-          accessibilityLabel={[row.title, news && fresh ? news.words.news : '', muted, crown ? w.manager : '', row.depth ? w.subsession : '', what, time, online ? state : ''].filter(Boolean).join(', ')}
-          style={({ pressed }) => [s.sessionButton, crown && { minHeight: 68, paddingTop: 16 }, row.depth ? { paddingLeft: 6 } : null, pressed && { backgroundColor: C.raised }]}
-        >
-          {fresh ? <NewsDot /> : null}
-          <Mark agent={session.agent} crown={crown} busy={online && group === 'working'} />
-          <View style={{ flex: 1, minWidth: 0 }}>
-            <T numberOfLines={2} style={fresh ? STRONG : MEDIUM}>{row.title}{muted ? <After text={muted} /> : null}</T>
-            <View style={{ flexDirection: 'row', gap: 4 }}>
-              <T look="sm" muted one style={s.meta}>{what}</T>
-              {time ? <T look="sm" muted style={[s.meta, { flexShrink: 0 }]}>{`· ${time}`}</T> : null}
+      <SwipeRow
+        id={session.slug} enabled={!!onCloseSession} label={w.close} actionLabel={w.closeSession} closeLabel={w.close} d={ICON.close} surface={surface} radius={8}
+        onAction={onCloseSession}
+      >
+        <View collapsable={false} style={[s.session, current && { backgroundColor: C.tint }]}>
+          {row.depth ? <View style={[s.elbow, { marginLeft: 14 + deeper, marginRight: 4, marginTop: -8 }]} /> : null}
+          <Pressable
+            accessibilityRole="button" accessibilityState={{ selected: current }} onPress={onOpen}
+            accessibilityActions={onCloseSession ? [{ name: 'close', label: w.closeSession }] : undefined}
+            onAccessibilityAction={onCloseSession ? (e) => { if (e.nativeEvent.actionName === 'close') onCloseSession(); } : undefined}
+            accessibilityLabel={[row.title, news && fresh ? news.words.news : '', muted, crown ? w.manager : '', row.depth ? w.subsession : '', what, time, online ? state : ''].filter(Boolean).join(', ')}
+            style={({ pressed }) => [s.sessionButton, crown && { minHeight: 68, paddingTop: 16 }, row.depth ? { paddingLeft: 6 } : null, pressed && { backgroundColor: C.raised }]}
+          >
+            {fresh ? <NewsDot /> : null}
+            <Mark agent={session.agent} crown={crown} busy={online && group === 'working'} />
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <T numberOfLines={2} style={fresh ? STRONG : MEDIUM}>{row.title}{muted ? <After text={muted} /> : null}</T>
+              <View style={{ flexDirection: 'row', gap: 4 }}>
+                <T look="sm" muted one style={s.meta}>{what}</T>
+                {time ? <T look="sm" muted style={[s.meta, { flexShrink: 0 }]}>{`· ${time}`}</T> : null}
+              </View>
             </View>
-          </View>
-          {online ? <StateIcon state={group} label={state} /> : null}
-        </Pressable>
-      </View>
+            {online ? <StateIcon state={group} label={state} /> : null}
+          </Pressable>
+        </View>
+      </SwipeRow>
       {session.helpers?.map((h) => <HelperRow key={h.id} w={w} helper={h} indent={26 + deeper + (row.depth ? 16 : 0)} />)}
     </>
   );
@@ -103,20 +113,27 @@ function ProjectBlock({ p, place }: { p: TreeProps; place: Place }) {
           {p.swarms?.runs.filter((r) => r.project === place.path).map((run) => (
             <SwarmTreeRow key={run.id} w={w} locale={p.locale} now={p.now} run={run} usage={p.swarms!.usage} online={online} sessions={p.swarms!.sessions} onOpen={() => p.swarms!.onOpen(run)} onSession={p.onOpen} />
           ))}
-          {place.branches.map((b) => (
-            <View key={b.name} collapsable={false} style={[s.branch, b.rows.some((r) => r.session.slug === current) && { backgroundColor: C.card }]}>
-              {b.name ? (
-                <View style={[s.branchTop, !b.rows.length && { height: 28 }]}>
-                  <View style={[s.dot, b.rows.some((r) => r.group === 'waiting') ? { backgroundColor: C.waiting, opacity: 1 } : b.rows.some((r) => r.group === 'working') && { backgroundColor: C.done, opacity: 1 }]} />
-                  <T mono look="xs" one color={b.rows.length ? C.muted : C.subtle} style={{ flexShrink: 1 }}>{b.name}</T>
-                  {b.main ? <View style={s.main}><T look="xs" muted>{w.mainBranch}</T></View> : null}
-                </View>
-              ) : null}
-              {b.rows.map((row) => (
-                <SessionRowView key={row.session.slug} w={w} locale={p.locale} now={p.now} row={row} news={p.news} online={online} current={row.session.slug === current} onOpen={() => p.onOpen(row.session.slug)} />
-              ))}
-            </View>
-          ))}
+          {place.branches.map((b) => {
+            const activeBranch = b.rows.some((r) => r.session.slug === current);
+            return (
+              <View key={b.name} collapsable={false} style={[s.branch, activeBranch && { backgroundColor: C.card }]}>
+                {b.name ? (
+                  <View style={[s.branchTop, !b.rows.length && { height: 28 }]}>
+                    <View style={[s.dot, b.rows.some((r) => r.group === 'waiting') ? { backgroundColor: C.waiting, opacity: 1 } : b.rows.some((r) => r.group === 'working') && { backgroundColor: C.done, opacity: 1 }]} />
+                    <T mono look="xs" one color={b.rows.length ? C.muted : C.subtle} style={{ flexShrink: 1 }}>{b.name}</T>
+                    {b.main ? <View style={s.main}><T look="xs" muted>{w.mainBranch}</T></View> : null}
+                  </View>
+                ) : null}
+                {b.rows.map((row) => (
+                  <SessionRowView
+                    key={row.session.slug} w={w} locale={p.locale} now={p.now} row={row} news={p.news} online={online} current={row.session.slug === current}
+                    surface={activeBranch ? C.card : C.bg} onOpen={() => p.onOpen(row.session.slug)}
+                    onCloseSession={p.onCloseSession ? (reset) => p.onCloseSession!(row.session.slug, reset) : undefined}
+                  />
+                ))}
+              </View>
+            );
+          })}
           {p.frontByProject?.[place.path] && p.onOpenFront ? (
             <FrontSummaryEntry
               state={p.frontByProject[place.path]}
@@ -190,17 +207,20 @@ const countOf = (all: Place[]) => all.reduce((n, p) => n + p.branches.reduce((m,
 
 export function SessionsScreen({ banner, onSearch, ...p }: TreeProps & { banner: ReactNode; onSearch: () => void }) {
   const { w } = p;
+  const swipe = useSwipeGroup();
   return (
     <Page>
-      <Scroll middle={!p.places.length}>
-        {banner}
-        <Top title={w.tabSessions} count={countOf(p.places) + (p.swarms?.runs.length ?? 0)}>
-          <IconButton d={ICON.search} label={w.search} onPress={onSearch} />
-          <IconButton d={ICON.plus} label={w.newSession} disabled={!p.online} onPress={() => p.onNew()} />
-        </Top>
-        {!p.online && p.places.length ? <T look="sm" muted style={{ paddingHorizontal: 16, paddingBottom: 8 }}>{w.lastSessionsNote}</T> : null}
-        <SessionTree {...p} />
-      </Scroll>
+      <SwipeGroup controller={swipe}>
+        <Scroll middle={!p.places.length} onScrollBeginDrag={swipe.closeAll} onTouchStart={swipe.onListTouchStart}>
+          {banner}
+          <Top title={w.tabSessions} count={countOf(p.places) + (p.swarms?.runs.length ?? 0)}>
+            <IconButton d={ICON.search} label={w.search} onPress={onSearch} />
+            <IconButton d={ICON.plus} label={w.newSession} disabled={!p.online} onPress={() => p.onNew()} />
+          </Top>
+          {!p.online && p.places.length ? <T look="sm" muted style={{ paddingHorizontal: 16, paddingBottom: 8 }}>{w.lastSessionsNote}</T> : null}
+          <SessionTree {...p} />
+        </Scroll>
+      </SwipeGroup>
     </Page>
   );
 }
@@ -210,6 +230,7 @@ export function SessionDrawer({ onClose, ...p }: TreeProps & { onClose: () => vo
   const insets = useSafeAreaInsets();
   const { reducedMotion } = useTheme();
   const { w } = p;
+  const swipe = useSwipeGroup();
   const [at] = useState(() => new Animated.Value(reducedMotion ? 1 : 0));
   useEffect(() => { Animated.timing(at, { toValue: 1, duration: reducedMotion ? 0 : 220, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start(); }, [at, reducedMotion]);
   return (
@@ -221,14 +242,16 @@ export function SessionDrawer({ onClose, ...p }: TreeProps & { onClose: () => vo
         accessibilityViewIsModal
         style={[s.drawer, { paddingTop: insets.top, paddingBottom: insets.bottom, paddingLeft: insets.left, transform: [{ translateX: at.interpolate({ inputRange: [0, 1], outputRange: [-420, 0] }) }] }]}
       >
-        <Scroll>
-          {p.switcher}
-          <Top title={w.tabSessions} count={countOf(p.places) + (p.swarms?.runs.length ?? 0)}>
-            <IconButton d={ICON.plus} label={w.newSession} disabled={!p.online} onPress={() => p.onNew()} />
-            <IconButton d={ICON.panel} label={w.hideTree} onPress={onClose} />
-          </Top>
-          <SessionTree {...p} />
-        </Scroll>
+        <SwipeGroup controller={swipe}>
+          <Scroll onScrollBeginDrag={swipe.closeAll} onTouchStart={swipe.onListTouchStart}>
+            {p.switcher}
+            <Top title={w.tabSessions} count={countOf(p.places) + (p.swarms?.runs.length ?? 0)}>
+              <IconButton d={ICON.plus} label={w.newSession} disabled={!p.online} onPress={() => p.onNew()} />
+              <IconButton d={ICON.panel} label={w.hideTree} onPress={onClose} />
+            </Top>
+            <SessionTree {...p} />
+          </Scroll>
+        </SwipeGroup>
       </Animated.View>
     </Modal>
   );

@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
-import { ScrollView, View } from 'react-native';
+import { ScrollView, View, type AccessibilityActionEvent, type AccessibilityActionInfo } from 'react-native';
 import { ago, type TalkRow, type VoiceDay } from './logic';
+import { SwipeGroup, SwipeRow, useSwipeGroup } from './SwipeRow';
 import { Button, C, Choice, Empty, Group, Icon, IconButton, ICON, Mark, Page, Row, Scroll, SearchField, T, Top, TOUCH } from './ui';
 import type { Words } from './words';
 
@@ -10,11 +11,16 @@ export type TalkView = 'talks' | 'voice';
 /** So many voice conversations at first: a year of them would make the screen slow. */
 const FIRST = 60;
 
-export function TalkLine({ w, locale, now, row: { talk, title }, onPress, tight }: { w: Words; locale: string; now: number; row: TalkRow; onPress: () => void; tight?: boolean }) {
+export function TalkLine({ w, locale, now, row: { talk, title }, onPress, tight, accessibilityActions, onAccessibilityAction }: {
+  w: Words; locale: string; now: number; row: TalkRow; onPress: () => void; tight?: boolean;
+  accessibilityActions?: readonly AccessibilityActionInfo[];
+  onAccessibilityAction?: (e: AccessibilityActionEvent) => void;
+}) {
   const waiting = talk.state === 'waiting';
   return (
     <Row
       tight={tight} left={<Mark agent={talk.agent} busy={talk.state === 'working'} />} title={title} note={waiting ? w.isWaiting : talk.project || w.noProjectSmall} noteColor={waiting ? C.waiting : undefined}
+      accessibilityActions={accessibilityActions} onAccessibilityAction={onAccessibilityAction}
       onPress={onPress} right={<T look="sm" color={C.subtle}>{ago(talk.at, now, w, locale)}</T>}
     />
   );
@@ -28,10 +34,11 @@ const Beside = ({ children, label, onMore }: { children: ReactNode; label: strin
   </View>
 );
 
-function VoiceList({ w, days, onOpen, onMore }: { w: Words; days: VoiceDay[]; onOpen: (id: string) => void; onMore: (id: string) => void }) {
+function VoiceList({ w, days, onOpen, onMore, onDelete }: { w: Words; days: VoiceDay[]; onOpen: (id: string) => void; onMore: (id: string) => void; onDelete?: (id: string, reset?: () => void) => void }) {
   const [all, setAll] = useState(false);
   const total = days.reduce((n, d) => n + d.rows.length, 0);
   let left = all ? total : FIRST;
+  const actions = onDelete ? [{ name: 'delete', label: w.deleteTalk }] : undefined;
   return (
     <>
       {days.map(({ day, rows }) => {
@@ -40,12 +47,18 @@ function VoiceList({ w, days, onOpen, onMore }: { w: Words; days: VoiceDay[]; on
         return shown.length ? (
           <Group key={day} name={w.voice.days[day]}>
             {shown.map(({ talk, title, line, time }) => (
-              <Beside key={talk.id} label={w.moreFor(title)} onMore={() => onMore(talk.id)}>
-                <Row
-                  tight left={<Mark agent={talk.agent} busy={talk.state === 'working'} />} title={title} note={line} noteColor={talk.state === 'waiting' ? C.waiting : undefined}
-                  onPress={() => onOpen(talk.id)} right={<T look="sm" color={C.subtle}>{time}</T>}
-                />
-              </Beside>
+              <SwipeRow
+                key={talk.id} id={talk.id} enabled={!!onDelete} label={w.remove} actionLabel={w.deleteTalk} closeLabel={w.close} d={ICON.trash} surface={C.card}
+                onAction={onDelete ? (reset) => onDelete(talk.id, reset) : undefined}
+              >
+                <Beside label={w.moreFor(title)} onMore={() => onMore(talk.id)}>
+                  <Row
+                    tight left={<Mark agent={talk.agent} busy={talk.state === 'working'} />} title={title} note={line} noteColor={talk.state === 'waiting' ? C.waiting : undefined}
+                    accessibilityActions={actions} onAccessibilityAction={onDelete ? (e) => { if (e.nativeEvent.actionName === 'delete') onDelete(talk.id); } : undefined}
+                    onPress={() => onOpen(talk.id)} right={<T look="sm" color={C.subtle}>{time}</T>}
+                  />
+                </Beside>
+              </SwipeRow>
             ))}
           </Group>
         ) : null;
@@ -65,40 +78,55 @@ export function OnlyRead({ text }: { text: string }) {
   );
 }
 
-export function TalksScreen({ w, locale, now, banner, view, onView, talks, days, count, query, onQuery, message, online, onOpen, onMore, onNew }: {
+export function TalksScreen({ w, locale, now, banner, view, onView, talks, days, count, query, onQuery, message, online, onOpen, onMore, onDelete, onNew }: {
   w: Words; locale: string; now: number; banner: ReactNode; view: TalkView; onView: (view: TalkView) => void;
   talks: TalkRow[];
   /** The conversations held by voice, for their own view. */
   days: VoiceDay[];
   /** All of the open list, also when only some match the query. */
   count: number; query: string; onQuery: (text: string) => void; message: string | null; online: boolean;
-  onOpen: (id: string) => void; onMore: (id: string) => void; onNew: () => void;
+  onOpen: (id: string) => void; onMore: (id: string) => void; onDelete?: (id: string, reset?: () => void) => void; onNew: () => void;
 }) {
   const voice = view === 'voice';
+  const swipe = useSwipeGroup(view);
   const start = <Button kind="main" d={ICON.plus} label={w.newTalk} disabled={!online} onPress={onNew} />;
   return (
     <Page>
-      <Scroll middle={!count}>
-        {banner}
-        <Top title={w.talks} count={count}>{voice ? null : <IconButton d={ICON.plus} label={w.newTalk} disabled={!online} onPress={onNew} />}</Top>
-        {/* Large letters: the two scroll instead of being cut. */}
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} accessibilityRole="radiogroup" style={{ flexGrow: 0, marginTop: 2, marginBottom: 8 }} contentContainerStyle={{ gap: 4, paddingHorizontal: 16 }}>
-          <Choice label={w.talks} on={!voice} onPress={() => onView('talks')} />
-          <Choice label={w.voice.tab} on={voice} onPress={() => onView('voice')} />
-        </ScrollView>
-        {count ? <SearchField label={w.searchTalks} value={query} onChange={onQuery} /> : null}
-        {voice && days.length ? <VoiceList w={w} days={days} onOpen={onOpen} onMore={onMore} /> : !voice && talks.length ? (
-          <Group name={w.recent}>
-            {talks.map((row) => (
-              <Beside key={row.talk.id} label={w.moreFor(row.title)} onMore={() => onMore(row.talk.id)}>
-                <TalkLine tight w={w} locale={locale} now={now} row={row} onPress={() => onOpen(row.talk.id)} />
-              </Beside>
-            ))}
-          </Group>
-        ) : count ? <Empty text={w.nothingFound} /> : message ? <Empty text={message} />
-          : voice ? <Empty d={ICON.wave} title={w.voice.noneTitle} text={w.voice.noneText} />
-            : <Empty d={ICON.chat} title={w.talkTitle} text={w.talkText}>{start}</Empty>}
-      </Scroll>
+      <SwipeGroup controller={swipe}>
+        <Scroll middle={!count} onScrollBeginDrag={swipe.closeAll} onTouchStart={swipe.onListTouchStart}>
+          {banner}
+          <Top title={w.talks} count={count}>{voice ? null : <IconButton d={ICON.plus} label={w.newTalk} disabled={!online} onPress={onNew} />}</Top>
+          {/* Large letters: the two scroll instead of being cut. */}
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} accessibilityRole="radiogroup" style={{ flexGrow: 0, marginTop: 2, marginBottom: 8 }} contentContainerStyle={{ gap: 4, paddingHorizontal: 16 }}>
+            <Choice label={w.talks} on={!voice} onPress={() => onView('talks')} />
+            <Choice label={w.voice.tab} on={voice} onPress={() => onView('voice')} />
+          </ScrollView>
+          {count ? <SearchField label={w.searchTalks} value={query} onChange={onQuery} /> : null}
+          {voice && days.length ? <VoiceList w={w} days={days} onOpen={onOpen} onMore={onMore} onDelete={onDelete} /> : !voice && talks.length ? (
+            <Group name={w.recent}>
+              {talks.map((row) => {
+                const canDelete = row.talk.canDelete && !!onDelete;
+                return (
+                  <SwipeRow
+                    key={row.talk.id} id={row.talk.id} enabled={canDelete} label={w.remove} actionLabel={w.deleteTalk} closeLabel={w.close} d={ICON.trash} surface={C.card}
+                    onAction={canDelete ? (reset) => onDelete(row.talk.id, reset) : undefined}
+                  >
+                    <Beside label={w.moreFor(row.title)} onMore={() => onMore(row.talk.id)}>
+                      <TalkLine
+                        tight w={w} locale={locale} now={now} row={row} onPress={() => onOpen(row.talk.id)}
+                        accessibilityActions={canDelete ? [{ name: 'delete', label: w.deleteTalk }] : undefined}
+                        onAccessibilityAction={canDelete ? (e) => { if (e.nativeEvent.actionName === 'delete') onDelete(row.talk.id); } : undefined}
+                      />
+                    </Beside>
+                  </SwipeRow>
+                );
+              })}
+            </Group>
+          ) : count ? <Empty text={w.nothingFound} /> : message ? <Empty text={message} />
+            : voice ? <Empty d={ICON.wave} title={w.voice.noneTitle} text={w.voice.noneText} />
+              : <Empty d={ICON.chat} title={w.talkTitle} text={w.talkText}>{start}</Empty>}
+        </Scroll>
+      </SwipeGroup>
     </Page>
   );
 }

@@ -1,7 +1,7 @@
 import { Children, createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import {
   Animated, Easing, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
-  type PressableProps, type StyleProp, type TextProps, type TextStyle, type ViewStyle,
+  type AccessibilityActionEvent, type AccessibilityActionInfo, type PressableProps, type StyleProp, type TextProps, type TextStyle, type ViewStyle,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Defs, G, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
@@ -246,17 +246,21 @@ export const After = ({ text }: { text: string }) => <T color={C.subtle} style={
 export const NewsDot = () => <View pointerEvents="none" style={{ position: 'absolute', left: 1, top: '50%', marginTop: -3.5, width: 7, height: 7, borderRadius: 4, backgroundColor: C.text }} />;
 
 /** A row of a list: something on the left, one or two lines, something on the right (an arrow, when it can be opened). */
-export function Row({ left, d, title, after, note, noteColor, bold, right, onPress, onLongPress, min = 52, label, tight, style }: {
+export function Row({ left, d, title, after, note, noteColor, bold, right, onPress, onLongPress, min = 52, label, tight, accessibilityActions, onAccessibilityAction, style }: {
   left?: ReactNode; d?: string; title: string; note?: ReactNode;
   /** Said quietly behind the title. */
   after?: string; noteColor?: string; bold?: boolean; right?: ReactNode;
   /** Another button stands right after it. */
   tight?: boolean;
-  onPress?: () => void; onLongPress?: () => void; min?: number; label?: string; style?: StyleProp<ViewStyle>;
+  onPress?: () => void; onLongPress?: () => void; min?: number; label?: string;
+  accessibilityActions?: readonly AccessibilityActionInfo[];
+  onAccessibilityAction?: (e: AccessibilityActionEvent) => void;
+  style?: StyleProp<ViewStyle>;
 }) {
   return (
     <Pressable
       accessibilityRole={onPress ? 'button' : 'text'} accessibilityLabel={label ?? [title, after, typeof note === 'string' && note].filter(Boolean).join(', ')}
+      accessibilityActions={accessibilityActions} onAccessibilityAction={onAccessibilityAction}
       disabled={!onPress && !onLongPress} onPress={onPress} onLongPress={onLongPress}
       style={({ pressed }) => [styles.row, { minHeight: min }, tight && { paddingRight: 4 }, pressed && { backgroundColor: C.raised }, style]}
     >
@@ -325,8 +329,8 @@ export function Page({ children, bottom, color, edge }: { children: ReactNode; b
 }
 
 /** What scrolls under a header. */
-export function Scroll({ children, middle }: { children: ReactNode; middle?: boolean }) {
-  return <ScrollView keyboardShouldPersistTaps="handled" style={{ flex: 1 }} contentContainerStyle={[{ paddingBottom: 20 }, middle && { flexGrow: 1 }]}>{children}</ScrollView>;
+export function Scroll({ children, middle, onScrollBeginDrag, onTouchStart }: { children: ReactNode; middle?: boolean; onScrollBeginDrag?: () => void; onTouchStart?: () => void }) {
+  return <ScrollView keyboardShouldPersistTaps="handled" onScrollBeginDrag={onScrollBeginDrag} onTouchStart={onTouchStart} style={{ flex: 1 }} contentContainerStyle={[{ paddingBottom: 20 }, middle && { flexGrow: 1 }]}>{children}</ScrollView>;
 }
 
 /** The name of a screen, like the panels on the computer. */
