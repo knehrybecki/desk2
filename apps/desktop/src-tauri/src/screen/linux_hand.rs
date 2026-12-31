@@ -56,14 +56,20 @@ impl Hand for X11 {
     fn access(&self) -> Result<(), String> {
         connect()?;
         // The password field takes a password from a phone only through "Unlock", which has its own right.
-        if linux::is_screen_locked() {
-            return Err(tr!(
+        match linux::screen_lock_state() {
+            Some(false) => Ok(()),
+            Some(true) => Err(tr!(
                 "Komputer jest zablokowany. Z telefonu odblokujesz go przyciskiem „Odblokuj”.",
                 "The computer is locked. From the phone, unlock it with the “Unlock” button."
             )
-            .into());
+            .into()),
+            // Nobody told in time: it may be the lock screen that takes the letters.
+            None => Err(tr!(
+                "System nie mówi teraz, czy ekran jest zablokowany, więc Desk nic nie robi. Spróbuj za chwilę.",
+                "The system does not tell whether the screen is locked, so Desk does nothing. Try again in a moment."
+            )
+            .into()),
         }
-        Ok(())
     }
 
     fn pointer(&self) -> Result<Point, String> {
