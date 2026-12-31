@@ -1,6 +1,6 @@
 # Kilka komputerów w telefonie: etap 3, powiadomienia i dzwonienie
 
-Stan: 29.12.2026, gałąź `wf/telefon/kilka-komputerow`. Kod jest gotowy, a Kotlin, Swift i Rust nie były tu kompilowane. Serwer nie jest wdrożony. Plan całości: [telefon-kilka-komputerow.md](telefon-kilka-komputerow.md).
+Stan: 31.12.2026, gałąź `wf/telefon/kilka-komputerow` (po scaleniu `main` 2.0.26, `10a07d79`). Kod aplikacji mobilnej i serwera powiadomień jest domknięty (w tym Rozmowy głosowe, nazwy komputerów na ekranie powiadomień, ekranie komputera i w trakcie połączenia oraz osobne `controls` na wybranym komputerze). Kotlin, Swift i Rust nie były kompilowane w tej podsesji; serwer powiadomień nie jest wdrożony. Plan całości: [telefon-kilka-komputerow.md](telefon-kilka-komputerow.md).
 
 ## Jak to działa
 
@@ -25,20 +25,29 @@ Przy jednym komputerze tytułem zostaje „Desk”.
 
 Każdy komputer ma własną pętlę, ale wspólne są: gniazdo sieciowe (Rust, `SOCKETS`), blokada uśpienia i budzik (`Together.kt`). Budzik ustawia się na najbliższy termin i zabiera wszystkich, którzy mieli przyjść w ciągu najbliższych 5 minut. W symulacji pięciu komputerów wyszło 145 budzików na dobę, tyle co przy jednym.
 
+### Co jeszcze jest spięte z wybranym komputerem
+
+- **Rozmowy głosowe** (przełącznik „Rozmowy / Rozmowy głosowe” z 2.0.25): pokazują listę z wybranego komputera (na górze stoi pasek wyboru komputera), po otwarciu podają nazwę komputera pod tytułem, a potwierdzenie usunięcia nazywa komputer i wysyła `deleteTalk` wyłącznie do niego.
+- **Skrzynka powiadomień (`InboxScreen`)**: pokazuje nazwę wybranego komputera w nagłówku oraz nad każdą kartą czekającą na zgodę (`FromLine`), więc przyciski „Zezwól / Odrzuć” zawsze mówią, którego komputera dotyczą.
+- **Ekran komputera i sterowanie (`ComputerScreen`, `RemoteScreen`)**: pokazują nazwę wybranego komputera (także zmienioną w telefonie) i sprawdzają jego własne `seesScreen` oraz `controls` (komputer bez `controls`, np. starszy Windows/Linux lub Wayland, nie pobiera klatek i nie wysyła sterowania, nie blokując Maca). Po scaleniu równoległej gałęzi `wf/telefon/ekran-win-linux` sterowanie Windowsem i Linuksem zadziała z telefonu bez dodatkowych zmian w aplikacji.
+- **Trwające połączenie (`CallScreen`)**: nazwa komputera zostaje w nagłówku także po odebraniu połączenia od agenta lub bota (`<kto> · <komputer>`).
+
 ## Do skompilowania i uruchomienia
 
-Od `e4477071` Rust się nie zmienił.
+Od `e4477071` kod Rusta w `apps/mobile/native/desk-iroh/src/lib.rs` się nie zmienił (przeszedł wcześniej 8 testów). Przy budowaniu aplikacji na telefony trzeba zbudować natywne biblioteki Rusta oraz kod Kotlina i Swifta:
 
 ```sh
+# 1. Android (Rust + Kotlin + testy natywne)
 pnpm -C apps/mobile exec expo prebuild --platform android --no-install
 cd apps/mobile/android
 ./gradlew :desk-iroh:testDebugUnitTest :desk-calls:compileDebugKotlin -PreactNativeArchitectures=arm64-v8a
 ./gradlew :desk-iroh:connectedDebugAndroidTest -PreactNativeArchitectures=x86_64   # emulator, magazyn z poprzedniej wersji
 ```
 
-1. **Android:** nowe testy to `TogetherTest` (budzik, blokada, dzwonki, te same numery z dwóch komputerów) i `KeepAliveTest.theOnlyComputerOfAnOlderApp…` (zapis starszej aplikacji). Potem `scripts/dev-phone.sh`.
-2. **iPhone:** `native/build-ios.sh`, `expo prebuild --platform ios`, `pod install`, archiwum. Projekt ma nowy cel `DeskNotices` (`app.desk2.mobile.notices`) i grupę `group.app.desk2.mobile`. Wygenerowanie projektu sprawdzone, kompilacja nie. `-allowProvisioningUpdates` powinno samo założyć identyfikator i grupę na koncie Apple. Jeśli odmówi, trzeba je dodać w Apple Developer.
-3. **Podpis darmowym kontem i SideStore:** rozszerzenie to dodatkowy identyfikator w limicie Apple. Bez grupy nazwy się nie pokażą, reszta działa.
+1. **Rust (`apps/mobile/native/desk-iroh`):** zbudować przed wydaniem (`native/build-android.sh`, `native/build-ios.sh`), zweryfikować `cargo test` w CI lub sesji Kierownika.
+2. **Android (Kotlin):** nowe testy to `TogetherTest` (budzik, blokada, dzwonki, te same numery z dwóch komputerów) i `KeepAliveTest.theOnlyComputerOfAnOlderApp…` (zapis starszej aplikacji). Potem `scripts/dev-phone.sh`.
+3. **iPhone (Swift):** `native/build-ios.sh`, `expo prebuild --platform ios`, `pod install`, archiwum. Projekt ma nowy cel `DeskNotices` (`app.desk2.mobile.notices`) i grupę `group.app.desk2.mobile`. Wygenerowanie projektu sprawdzone, kompilacja nie. `-allowProvisioningUpdates` powinno samo założyć identyfikator i grupę na koncie Apple. Jeśli odmówi, trzeba je dodać w Apple Developer.
+4. **Podpis darmowym kontem i SideStore:** rozszerzenie to dodatkowy identyfikator w limicie Apple. Bez grupy nazwy się nie pokażą, reszta działa.
 
 ## Wdrożenie: kolejność
 
@@ -101,10 +110,12 @@ Potrzebne: Android, Mac i Windows z Deskiem, sparowane w tej kolejności. Około
 1. Zaktualizuj aplikację. Mac ma zostać połączony **bez nowego kodu**. Dodaj Windowsa kodem.
 2. Zgaś ekran. Na Windowsie poproś agenta o coś, co wymaga zgody. Powiadomienie ma tytuł „Windows…”, a dotknięcie pokazuje tę prośbę. Odrzuć ją i sprawdź na Windowsie.
 3. To samo na obu naraz: dwa powiadomienia, każde ze swoją nazwą, żadne nie znika przez drugie.
-4. Niech agent z Windowsa zadzwoni, gdy na telefonie wybrany jest Mac: najpierw „Odrzuć”, potem drugi raz „Odbierz”. Rozmowa ma być z Windowsem.
+4. Niech agent z Windowsa zadzwoni, gdy na telefonie wybrany jest Mac: najpierw „Odrzuć”, potem drugi raz „Odbierz”. Rozmowa ma być z Windowsem, a w nagłówku w trakcie połączenia ma stać nazwa Windowsa.
 5. Napisz pół zdania w rozmowie na Macu, przełącz na Windowsa i z powrotem. Tekst ma zostać.
-6. Przejdź z Wi-Fi na sieć komórkową i powtórz krok 2.
-7. Rozłącz Windowsa. Jego powiadomienia znikają, nowe nie przychodzą, Mac działa.
+6. Otwórz zakładkę Rozmowy → „Rozmowy głosowe” na Macu i na Windowsie: na górze stoi nazwa wybranego komputera, otwarcie pokazuje nazwę pod tytułem, a usunięcie rozmowy na jednym komputerze nazywa ten komputer w potwierdzeniu i nie usuwa nic z drugiego.
+7. Otwórz Więcej → ekran komputera i „Steruj ekranem” na Macu, a potem na Windowsie: ekran pokazuje nazwę wybranego komputera (również zmienioną w telefonie) i jego własne `controls` (bez sterowania na komputerze, który go nie obsługuje).
+8. Przejdź z Wi-Fi na sieć komórkową i powtórz krok 2.
+9. Rozłącz Windowsa. Jego powiadomienia znikają, nowe nie przychodzą, Mac działa.
 
 iPhone, po wdrożeniu serwera: kroki 1, 2 i 7 oraz dzwonienie jako zwykłe powiadomienie z nazwą. Do sprawdzenia: czy nazwa jest też na telefonie świeżo po restarcie, przed pierwszym odblokowaniem (wtedy może stać „Desk”).
 

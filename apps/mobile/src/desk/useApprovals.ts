@@ -127,7 +127,7 @@ export function useApprovals({ transport, off, quiet, t, w, locale, name = '', n
         if (!result.newlyStored.length || await quiet()) return;
         for (const reply of result.newlyStored) {
           const now = live.current;
-          const title = `${reply.name}: ${reply.failed ? now.t.botRunFailed : now.t.botRunDone}`;
+          const title = [now.name, `${reply.name}: ${reply.failed ? now.t.botRunFailed : now.t.botRunDone}`].filter(Boolean).join(' · ');
           if (AppState.currentState === 'active') now.notify(title);
           // On Android the service tells about it; two notifications of one reply would come.
           else if (now.enabled && Platform.OS !== 'android' && !now.off.includes('botReply')) await presentBotReplyNotification(reply.id, noticeText('botReply', now.locale), now.name || 'Desk').catch(() => {});

@@ -124,7 +124,7 @@ describe('the call screen', () => {
     expect(texts()).toContain('Fixer is calling');
     expect(texts()).not.toContain('Fixer dzwoni');
     shown.unmount();
-    expect(screen({ ring }).texts()).toContain('Fixer');
+    expect(screen({ ring }).texts()).toContain('Fixer · Mac');
   });
 
   it('greets by owner name in Desk two-tone typography and omits the name when absent', () => {

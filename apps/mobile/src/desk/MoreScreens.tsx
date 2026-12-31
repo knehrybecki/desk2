@@ -59,11 +59,11 @@ export function MoreScreen({ banner, w, computer, state, bots, swarms, unread, l
 
 export interface Notice { id: string; title: string; text: string; when: string; failed: boolean; read: boolean }
 
-export function NotificationsScreen({ w, items, onOpen, onBack }: { w: Words; items: Notice[]; onOpen: (id: string) => void; onBack: () => void }) {
+export function NotificationsScreen({ w, computer, items, onOpen, onBack }: { w: Words; computer?: string; items: Notice[]; onOpen: (id: string) => void; onBack: () => void }) {
   return (
     <Page>
       <Scroll middle={!items.length}>
-        <Top title={w.notifications} count={items.filter((n) => !n.read).length} onBack={onBack} backLabel={w.back} />
+        <Top title={w.notifications} note={computer} count={items.filter((n) => !n.read).length} onBack={onBack} backLabel={w.back} />
         {items.length ? (
           <Group>
             {items.map((n) => (

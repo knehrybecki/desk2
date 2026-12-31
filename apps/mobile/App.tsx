@@ -331,11 +331,13 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     return !!nightOf(computerRef.current, Date.now());
   }, [readComputer]);
 
+  const many = computers.length > 1;
+  const name = computers.find((c) => c.host.node === node)?.host.label ?? computer?.name ?? last?.name ?? 'Desk';
   /** A notification of one computer was touched; set below, where the other computers are known. */
   const goToRef = useRef<(to: string, what: Wish['open']) => void>(() => {});
   const fromNotice = useRef<(from: string, what: string, chat?: string) => void>(() => {});
   const approvals = useApprovals({
-    transport, off: inbox?.off ?? NONE, quiet, t, w, locale, notify, name: computers.length > 1 ? computers.find((c) => c.host.node === node)?.host.label ?? computer?.name ?? last?.name : '',
+    transport, off: inbox?.off ?? NONE, quiet, t, w, locale, notify, name: many ? name : '',
     onElsewhere: (from) => fromNotice.current(from, 'approval'),
     onPush: (tag, what) => { void hostOfTag(tag).catch(() => null).then((from) => { if (from) fromNotice.current(from, what); }); },
     onOpen: (id) => {
@@ -1002,7 +1004,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     else if (action !== 'end') goToRef.current(one.host.node, action === 'open' ? 'start' : { ring: { action, id: ring } });
     return true;
   };
-  const live = useLiveCall({ name: computers.length > 1 ? computers.find((c) => c.host.node === node)?.host.label ?? computer?.name ?? last?.name : undefined, elsewhere: ringElsewhere, evening, quiet, transport, appActive: approvals.active, speaker, lang: speechLang(locale), phoneEars: loadPhoneEars, notificationsEnabled: approvals.enabled, texts: callTexts, onDevOpen: () => openCall.current() });
+  const live = useLiveCall({ name: many ? name : undefined, elsewhere: ringElsewhere, evening, quiet, transport, appActive: approvals.active, speaker, lang: speechLang(locale), phoneEars: loadPhoneEars, notificationsEnabled: approvals.enabled, texts: callTexts, onDevOpen: () => openCall.current() });
   const showCall = useCallback(() => {
     setSheet(null);
     setTree(false);
@@ -1071,7 +1073,6 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
 
   // ---------------------------------------------------------------- view ----
 
-  const name = computers.find((c) => c.host.node === node)?.host.label ?? computer?.name ?? last?.name ?? 'Desk';
   const on = online === true;
   /** Instead of "Loading", which would never end. */
   const silent = online === false ? w.noConnection : null;
@@ -1083,7 +1084,6 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   const openSlugs = useMemo(() => new Set((sessions ?? NONE).map((x) => x.slug)), [sessions]);
   const talked = useMemo(() => talkRows(talks ?? NONE, w), [talks, w]);
   const seconds = Math.floor(now / 1000);
-  const many = computers.length > 1;
   const others = useOthers(computers, node, active && !['remote', 'call', 'pair'].includes(at), w, locale);
   const nameOf = (c: DeskTransportState['computers'][number]) => (c.host.node === node ? name : c.host.label ?? others.news[c.host.node]?.last?.name ?? w.computer);
   // The names stand over the notifications, also while this app sleeps. With one computer there is nothing to tell apart.
@@ -1520,12 +1520,12 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
       case 'files': return <FilesScreen w={w} act={act} explain={explain} trail={trail} onTrail={setTrail} onClose={back} onCopy={(text) => { void attempt(() => Clipboard.setStringAsync(text), w.copied); }} />;
       case 'notifications': if (!noInbox) return (
         <InboxScreen
-          w={w} i={i} locale={locale} now={now} inbox={inbox ?? NO_INBOX} message={inbox ? (inbox.locked ? w.deskLocked : null) : inboxError ?? (online === false ? w.noConnection : w.loading)} banner={banner}
+          w={w} i={i} locale={locale} now={now} inbox={inbox ?? NO_INBOX} from={many && node ? { node, name, os: computer?.os ?? last?.os } : undefined} message={inbox ? (inbox.locked ? w.deskLocked : null) : inboxError ?? (online === false ? w.noConnection : w.loading)} banner={banner}
           bots={bots?.bots ?? NONE} rights={myRights?.approvals ?? false} online={on} busy={settling} onAnswer={(n, how) => { void settleNotice(n, how); }} onOpen={openNotice}
           onRead={() => { void attempt(() => tellInbox({ act: 'readFinished' })); }} onSettings={() => open({ k: 'settings' })} onBack={back}
         />
       );
-      return <NotificationsScreen w={w} items={notices} onOpen={(id) => setReadIds((r) => new Set([...r, id]))} onBack={() => { setReadIds(new Set(notices.map((n) => n.id))); back(); }} />;
+      return <NotificationsScreen w={w} computer={many ? name : undefined} items={notices} onOpen={(id) => setReadIds((r) => new Set([...r, id]))} onBack={() => { setReadIds(new Set(notices.map((n) => n.id))); back(); }} />;
       case 'pair': return <HelloScreen w={w} onCode={askFor} onBack={back} />;
       case 'access': return (
         <RemoteAccessScreen
@@ -1571,7 +1571,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
         );
       }
       case 'computer': return on && computer ? (
-        <ComputerScreen w={w} computer={computer} frame={frame} screenNote={screenNote} onControl={() => open({ k: 'remote' })} onAct={onAct} onAwake={keepAwake} onAccess={() => open({ k: 'access' })} onBack={back} />
+        <ComputerScreen w={w} computer={computer} name={name} frame={frame} screenNote={screenNote} onControl={() => open({ k: 'remote' })} onAct={onAct} onAwake={keepAwake} onAccess={() => open({ k: 'access' })} onBack={back} />
       ) : (
         <AsleepScreen
           w={w} locale={locale} now={now} name={name} slept={last?.slept ?? false} seen={last?.seen ?? null} waking={waking > 0 || online === null} failed={wakeFailed}
@@ -1580,7 +1580,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
       );
       case 'remote': return (
         <RemoteScreen
-          w={w} frame={frame} pointer={pointer} error={screenNote ?? (screenError && (online === false ? w.noConnection : w.failed(screenError)))} onMove={move} onSend={send} onSharp={setSharp} onClipboard={() => setSheet({ k: 'clipboard' })} onClose={back}
+          w={w} computer={name} frame={frame} pointer={pointer} error={screenNote ?? (screenError && (online === false ? w.noConnection : w.failed(screenError)))} onMove={screenNote ? () => {} : move} onSend={screenNote ? () => {} : send} onSharp={setSharp} onClipboard={() => setSheet({ k: 'clipboard' })} onClose={back}
           dictating={dictation.recording} dictationSource={dictation.source} onDictate={() => { void dictation.toggle(); }} dictated={dictated}
         />
       );
@@ -1699,7 +1699,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
         ...(byVoice === 'talk' ? account : []),
         ...(turns.some((x) => x.files.length) ? [changed] : []),
         ...hush,
-        gone(w.deleteTalkAsk, w.voice.deleteText, w.deleteTalk, () => act({ kind: 'deleteTalk', id }), () => {
+        gone(w.deleteTalkAsk, many ? w.voice.deleteOn(name) : w.voice.deleteText, w.deleteTalk, () => act({ kind: 'deleteTalk', id }), () => {
           setVoice((all) => (Array.isArray(all) ? all.filter((x) => x.id !== id) : all));
           askTalks();
         }),

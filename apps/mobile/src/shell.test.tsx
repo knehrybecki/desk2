@@ -1757,6 +1757,53 @@ describe('computer', () => {
     expect(s.wish.current).toEqual({ node: 'pc', open: 'notifications' });
   });
 
+  it('keeps voice conversations on the selected computer and names it when opening and deleting', async () => {
+    const w = words('en');
+    const row = { id: 'talk:fn', title: 'Check build', agent: 'claude', at: Date.now(), state: 'idle', said: 'Passing.', byMe: false };
+    const s = await two({
+      on: {
+        talks: (a: any) => ({ type: 'done', data: { talks: [], ...(a.voice && { voice: [row] }) } }),
+        chat: () => ({ type: 'done', data: { ...chatOf(), window: true, voice: 'talk' } }),
+        deleteTalk: () => ({ type: 'done', data: {} }),
+      },
+    });
+    await s.pass(0);
+    s.get('Tabs').onOpen('talks');
+    await s.settle();
+    s.get('TalksScreen').onView('voice');
+    await s.settle();
+    expect(s.get('TalksScreen').days[0].rows[0].talk.id).toBe('talk:fn');
+    s.get('TalksScreen').onOpen('talk:fn');
+    await s.settle();
+    expect(s.get('ChatScreen').computer).toBe('Mac');
+    s.get('ChatScreen').onMenu();
+    item(s.get, w.deleteTalk).run();
+    expect(s.get('ConfirmSheet').text).toBe(w.voice.deleteOn('Mac'));
+    s.get('ConfirmSheet').onYes();
+    await s.settle();
+    expect(s.actions('deleteTalk')).toEqual([{ kind: 'deleteTalk', id: 'talk:fn' }]);
+    expect(s.there.filter((r) => r.action?.kind === 'deleteTalk')).toEqual([]);
+  });
+
+  it('shows the selected computer name and its own controls on the computer screen, and names it in inbox', async () => {
+    const s = await two({ computer: { name: 'RawMac', os: 'macos', locked: false, battery: null, celsius: null, awake: false, seesScreen: true, controls: false, network: [], rights } });
+    await s.pass(0);
+    await s.more('notifications');
+    expect(s.get('InboxScreen').from).toMatchObject({ node: 'fixture', name: 'RawMac' });
+    s.get('InboxScreen').onBack();
+    await s.settle();
+    await s.more('computer');
+    expect(s.get('ComputerScreen')).toMatchObject({ name: 'RawMac', screenNote: expect.any(String) });
+    // Even if RemoteScreen is opened directly while controls is false, it names the computer and sends no input.
+    s.get('ComputerScreen').onControl();
+    await s.settle();
+    expect(s.get('RemoteScreen')).toMatchObject({ computer: 'RawMac', error: expect.any(String) });
+    s.get('RemoteScreen').onSend({ kind: 'click', double: false });
+    await s.settle();
+    expect(s.actions('input')).toEqual([]);
+    expect(s.there.filter((r) => r.action?.kind === 'screen' || r.action?.kind === 'input')).toEqual([]);
+  });
+
   it('hangs up on the other computers when the app leaves the screen', async () => {
     const s = await two();
     await s.pass(0);

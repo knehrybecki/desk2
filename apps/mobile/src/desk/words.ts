@@ -136,6 +136,7 @@ const pl = {
     noneTitle: 'Nie ma jeszcze rozmów głosowych', noneText: 'Tu pojawią się pytania zadane z klawiszem Fn, połączenia i „Ekran na żywo”.',
     empty: 'W tej rozmowie nic nie padło.', onlyRead: '„Ekran na żywo” można tylko przeczytać.',
     deleteText: 'Zniknie z listy, także w Desku na komputerze. Zapisu, który należy do Claude albo Codexa, Desk nie kasuje.',
+    deleteOn: (name: string) => `Zniknie z listy na ${name}. Zapisu, który należy do Claude albo Codexa, Desk nie kasuje.`,
   },
 
   yourBots: 'Twoje boty', team: 'Kanał zespołu', teamNote: (n: number) => (n === 1 ? 'Wspólna rozmowa z 1 botem' : `Wspólna rozmowa z ${n} botami`), teamHint: (name: string) => `Napisz do botów, np. @${name}`, teamEmpty: 'Napisz do wszystkich botów naraz. Żeby zapytać jednego, zacznij od @ i jego nazwy.',
@@ -405,6 +406,7 @@ const en: Words = {
     noneTitle: 'No voice conversations yet', noneText: 'Questions asked with the Fn key, calls and “Live Screen” will appear here.',
     empty: 'Nothing was said in this conversation.', onlyRead: '“Live Screen” can only be read.',
     deleteText: 'It leaves the list, also in Desk on the computer. The record that belongs to Claude or Codex is not deleted.',
+    deleteOn: (name) => `It leaves the list on ${name}. The record that belongs to Claude or Codex is not deleted.`,
   },
 
   yourBots: 'Your bots', team: 'Team channel', teamNote: (n) => (n === 1 ? 'A shared chat with 1 bot' : `A shared chat with ${n} bots`), teamHint: (name) => `Write to the bots, e.g. @${name}`, teamEmpty: 'Write to all bots at once. To ask one, start with @ and its name.',
