@@ -54,7 +54,16 @@ fn press_and_release(conn: &RustConnection, root: Window, number: u8, held: Dura
 
 impl Hand for X11 {
     fn access(&self) -> Result<(), String> {
-        connect().map(|_| ())
+        connect()?;
+        // The password field takes a password from a phone only through "Unlock", which has its own right.
+        if linux::is_screen_locked() {
+            return Err(tr!(
+                "Komputer jest zablokowany. Z telefonu odblokujesz go przyciskiem „Odblokuj”.",
+                "The computer is locked. From the phone, unlock it with the “Unlock” button."
+            )
+            .into());
+        }
+        Ok(())
     }
 
     fn pointer(&self) -> Result<Point, String> {
@@ -107,12 +116,14 @@ impl Hand for X11 {
     }
 
     fn look(&self, width: u32) -> Result<Shot, String> {
-        connect()?;
+        self.access()?;
         let at = self.pointer()?;
         let displays = self.displays();
         let area = frame::display_at(at, &displays).map(|i| displays[i]).ok_or("No display")?;
         let (picture, taken) =
             x11::capture_region_rgba(area.x as i32, area.y as i32, area.w as u32, area.h as u32)?;
+        // It may have been locked while the picture was taken.
+        self.access()?;
         let size = picture_size(width, taken);
         Ok(Shot {
             jpeg: jpeg(picture, size)?,

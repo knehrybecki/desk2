@@ -501,10 +501,16 @@ mod linux_monitor {
                     | gtk::gdk::ModifierType::META_MASK,
             )
         };
+        // Input that a program made (`XTest`: an agent, a phone) comes from a device that says so. Unlike the clock
+        // of `may_be_desk`, this holds however late GTK gets to the event.
+        let from_hardware = |ev: &gtk::gdk::Event| {
+            ev.source_device().is_some_and(|device| device.name().is_some_and(|name| !name.contains("XTEST")))
+        };
         let app_down = app.clone();
         gtk_win.connect_button_press_event(move |w, ev| {
             use crate::computer::{GestureKind, GesturePhase, record_local_gesture};
             let physical = ev.as_ref().send_event == 0
+                && from_hardware(ev)
                 && !super::super::linux::may_be_desk();
             if physical && w.is_active() && ev.button() == 1 && is_plain(ev.state()) {
                 crate::brake::consent::pressed(Instant::now());
@@ -519,6 +525,7 @@ mod linux_monitor {
         gtk_win.connect_button_release_event(move |w, ev| {
             use crate::computer::{GestureKind, GesturePhase, record_local_gesture};
             let physical = ev.as_ref().send_event == 0
+                && from_hardware(ev)
                 && !super::super::linux::may_be_desk();
             if physical && w.is_active() && ev.button() == 1 && is_plain(ev.state()) {
                 crate::brake::consent::released(Instant::now());
@@ -538,6 +545,7 @@ mod linux_monitor {
                 super::pressed(&app_kd);
             }
             let physical = ev.as_ref().send_event == 0
+                && from_hardware(ev)
                 && !super::super::linux::may_be_desk();
             if !physical || !w.is_active() || !is_plain(ev.state()) {
                 crate::computer::clear_local_gesture(&app_kd);
@@ -562,6 +570,7 @@ mod linux_monitor {
             use crate::computer::{GestureKind, GesturePhase, record_local_gesture};
             use gtk::gdk::keys::constants as k;
             let physical = ev.as_ref().send_event == 0
+                && from_hardware(ev)
                 && !super::super::linux::may_be_desk();
             if !physical || !w.is_active() || !is_plain(ev.state()) {
                 return gtk::glib::Propagation::Proceed;

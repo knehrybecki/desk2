@@ -13,7 +13,8 @@ const TRIES: u32 = 5;
 static FAILED: AtomicU32 = AtomicU32::new(0);
 
 trait LockScreen {
-    fn locked(&self) -> bool;
+    /// Fails when the system does not tell: then nothing is typed and no failure is forgotten.
+    fn locked(&self) -> Result<bool, String>;
     fn wake(&self) -> Result<(), String>;
     /// Empties the password field.
     fn clear(&self) -> Result<(), String>;
@@ -23,7 +24,7 @@ trait LockScreen {
 }
 
 fn unlock(screen: &impl LockScreen, password: &str, failed: &AtomicU32) -> Result<(), String> {
-    if !screen.locked() {
+    if !screen.locked()? {
         failed.store(0, SeqCst);
         return Ok(());
     }
@@ -37,22 +38,22 @@ fn unlock(screen: &impl LockScreen, password: &str, failed: &AtomicU32) -> Resul
     screen.wake()?;
     // The password field shows up a moment after the display.
     screen.wait(Duration::from_millis(1000));
-    if screen.locked() {
+    if screen.locked()? {
         screen.clear()?;
     }
     for letter in password.chars() {
         // Somebody at the desk was faster: the rest would land in their window.
-        if !screen.locked() {
+        if !screen.locked()? {
             return Ok(());
         }
         screen.letter(letter)?;
         screen.wait(Duration::from_millis(15));
     }
-    if screen.locked() {
+    if screen.locked()? {
         screen.enter()?;
     }
     for _ in 0..50 {
-        if !screen.locked() {
+        if !screen.locked()? {
             failed.store(0, SeqCst);
             return Ok(());
         }
@@ -75,19 +76,30 @@ mod x11 {
 
     const XK_SHIFT_L: u32 = 0xFFE1;
 
-    pub fn locked() -> bool {
-        let locked = linux::is_screen_locked();
-        if !locked {
+    fn state() -> Option<bool> {
+        let state = linux::screen_lock_state();
+        // Only a plain "unlocked" forgets the wrong passwords: an answer that did not come proves nothing.
+        if state == Some(false) {
             FAILED.store(0, SeqCst);
         }
-        locked
+        state
+    }
+
+    pub fn locked() -> bool {
+        state() == Some(true)
     }
 
     struct X11;
 
     impl LockScreen for X11 {
-        fn locked(&self) -> bool {
-            locked()
+        fn locked(&self) -> Result<bool, String> {
+            state().ok_or_else(|| {
+                tr!(
+                    "System nie mówi teraz, czy ekran jest zablokowany, więc Desk nic więcej nie wpisuje.",
+                    "The system does not tell whether the screen is locked, so Desk types nothing more."
+                )
+                .into()
+            })
         }
         fn wake(&self) -> Result<(), String> {
             // Without `xset` the key below wakes the display too.
@@ -113,7 +125,10 @@ mod x11 {
     }
 
     pub fn type_password(password: &str) -> Result<(), String> {
-        remote_hand::system().access()?;
+        // Not `access`: that one refuses on the lock screen.
+        if linux::on_wayland() {
+            return Err(crate::screen::linux_logic::wayland_read_only_reason());
+        }
         // Nothing else from a phone may come between the letters.
         let _hand = remote_hand::hand();
         unlock(&X11, password, &FAILED)
@@ -160,8 +175,8 @@ mod mac {
     struct Mac;
 
     impl LockScreen for Mac {
-        fn locked(&self) -> bool {
-            locked()
+        fn locked(&self) -> Result<bool, String> {
+            Ok(locked())
         }
         fn wake(&self) -> Result<(), String> {
             crate::phone_host::screen_on()
@@ -201,17 +216,22 @@ mod tests {
         locked: Cell<bool>,
         typed: RefCell<String>,
         by_hand: usize,
+        /// From this many letters on the system does not tell whether it is locked.
+        silent_after: usize,
     }
 
     impl Fake {
         fn new(locked: bool) -> Self {
-            Self { locked: Cell::new(locked), typed: RefCell::default(), by_hand: usize::MAX }
+            Self { locked: Cell::new(locked), typed: RefCell::default(), by_hand: usize::MAX, silent_after: usize::MAX }
         }
     }
 
     impl LockScreen for Fake {
-        fn locked(&self) -> bool {
-            self.locked.get()
+        fn locked(&self) -> Result<bool, String> {
+            if self.typed.borrow().len() >= self.silent_after {
+                return Err("nobody tells".into());
+            }
+            Ok(self.locked.get())
         }
         fn wake(&self) -> Result<(), String> {
             Ok(())
@@ -255,6 +275,15 @@ mod tests {
         let meanwhile = Fake { by_hand: 2, ..Fake::new(true) };
         assert!(unlock(&meanwhile, "tajne", &AtomicU32::new(0)).is_ok());
         assert_eq!(*meanwhile.typed.borrow(), "ta");
+    }
+
+    #[test]
+    fn a_system_that_does_not_tell_stops_the_typing_and_keeps_the_failures() {
+        let failed = AtomicU32::new(3);
+        let screen = Fake { silent_after: 2, ..Fake::new(true) };
+        assert!(unlock(&screen, "tajne", &failed).is_err());
+        assert_eq!(*screen.typed.borrow(), "ta");
+        assert_eq!(failed.load(SeqCst), 3);
     }
 
     #[test]
