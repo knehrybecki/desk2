@@ -18,6 +18,8 @@ const commit = (name: string, parent?: string): GraphCommit => ({
   parents: parent ? [parent.repeat(40)] : [], refs: "",
 });
 const settle = () => act(async () => { for (let i = 0; i < 8; i++) await new Promise((r) => setTimeout(r, 0)); });
+/** The list, then the files of its first commit: git is asked for them a moment later. */
+const loaded = async () => { for (let i = 0; i < 100 && !button("a.ts"); i++) await act(async () => { await new Promise((r) => setTimeout(r, 10)); }); };
 const button = (text: string) => [...host.querySelectorAll("button")].find((b) => b.textContent?.includes(text));
 const title = () => host.querySelector(".rv-hist-title")?.textContent;
 
@@ -28,7 +30,7 @@ beforeEach(async () => {
   root = createRoot(host);
   client = new QueryClient();
   await act(async () => root.render(<QueryClientProvider client={client}><ReviewHistory projectPath="/p" branch="main" onFileMenu={() => {}} /></QueryClientProvider>));
-  await settle();
+  await loaded();
 });
 afterEach(async () => {
   await act(async () => root.unmount());
