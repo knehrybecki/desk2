@@ -2,11 +2,13 @@ import type { ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 import type { Notice, NoticeKind, PhoneBot, PhoneInbox } from '@desk2/protocol';
 import { BotFace } from './BotFace';
+import { FromLine } from './FromLine';
 import { answersOf, bellOf, KINDS, nameOf, noConversation, partsOf } from './inboxLogic';
 import type { InboxWords } from './inboxWords';
 import { ago } from './logic';
 import { useSettled } from './settled';
 import { Button, C, Count, Empty, Group, Icon, IconButton, ICON, Link, Mark, MEDIUM, Page, Row, Scroll, STRONG, SwitchRow, T, themed, Top } from './ui';
+import type { From } from './useOthers';
 import type { Words } from './words';
 
 /** The way to the list, with how much is there. */
@@ -55,8 +57,8 @@ function KindLine({ i, n }: { i: InboxWords; n: Notice }) {
 
 export type Say = { allow: boolean } | { text: string };
 
-function WaitingCard({ w, i, n, when, rights, busy, bots, onAnswer, onOpen }: {
-  w: Words; i: InboxWords; n: Notice; when: string; rights: boolean; busy: boolean; bots: readonly PhoneBot[]; onAnswer: (how: Say) => void; onOpen: () => void;
+function WaitingCard({ w, i, n, from, when, rights, busy, bots, onAnswer, onOpen }: {
+  w: Words; i: InboxWords; n: Notice; from?: From; when: string; rights: boolean; busy: boolean; bots: readonly PhoneBot[]; onAnswer: (how: Say) => void; onOpen: () => void;
 }) {
   const can = answersOf(n, rights);
   const asks = n.kind === 'approval' || n.kind === 'question';
@@ -64,6 +66,7 @@ function WaitingCard({ w, i, n, when, rights, busy, bots, onAnswer, onOpen }: {
     <View style={s.card}>
       <Face n={n} bots={bots} />
       <View style={{ flex: 1, minWidth: 0 }}>
+        <FromLine from={from} />
         <View style={s.head}>
           <T numberOfLines={2} accessibilityRole="header" style={{ flex: 1, ...STRONG }}>{nameOf(n, i)}</T>
           <T look="sm" color={C.subtle}>{when}</T>
@@ -86,8 +89,10 @@ function WaitingCard({ w, i, n, when, rights, busy, bots, onAnswer, onOpen }: {
 }
 
 /** The same list as under the bell on the computer. */
-export function InboxScreen({ w, i, locale, now, inbox, message, banner, bots, rights, online, busy, onAnswer, onOpen, onRead, onSettings, onBack }: {
-  w: Words; i: InboxWords; locale: string; now: number; inbox: PhoneInbox; bots: readonly PhoneBot[]; banner: ReactNode;
+export function InboxScreen({ w, i, locale, now, inbox, from, message, banner, bots, rights, online, busy, onAnswer, onOpen, onRead, onSettings, onBack }: {
+  w: Words; i: InboxWords; locale: string; now: number; inbox: PhoneInbox;
+  /** Which computer this inbox belongs to, once the phone has several. */
+  from?: From; bots: readonly PhoneBot[]; banner: ReactNode;
   /** Why there is nothing to show (still loading, Desk locked). */
   message: string | null;
   /** This phone may answer the agents. */
@@ -112,13 +117,13 @@ export function InboxScreen({ w, i, locale, now, inbox, message, banner, bots, r
     <Page>
       <Scroll middle={quiet && !earlier.length}>
         {banner}
-        <Top title={w.notifications} onBack={onBack} backLabel={w.back}><IconButton d={ICON.sliders} label={i.settings} onPress={onSettings} /></Top>
+        <Top title={w.notifications} note={from?.name} onBack={onBack} backLabel={w.back}><IconButton d={ICON.sliders} label={i.settings} onPress={onSettings} /></Top>
         {message ? <Empty text={message} /> : quiet ? <Empty d={ICON.bell} title={i.empty} text={i.emptyText} /> : null}
         {waiting.length ? (
           <Group plain name={i.waiting} right={<Count n={waiting.length} waiting />}>
             <View style={s.box}>
               {waiting.map((n, at) => (
-                <View key={n.id} style={at ? s.ruled : null}><WaitingCard w={w} i={i} n={n} when={when(n)} rights={rights} busy={busy || !online || !still} bots={bots} onAnswer={(how) => onAnswer(n, how)} onOpen={() => onOpen(n)} /></View>
+                <View key={n.id} style={at ? s.ruled : null}><WaitingCard w={w} i={i} n={n} from={from} when={when(n)} rights={rights} busy={busy || !online || !still} bots={bots} onAnswer={(how) => onAnswer(n, how)} onOpen={() => onOpen(n)} /></View>
               ))}
             </View>
           </Group>

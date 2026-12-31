@@ -102,6 +102,46 @@ test("nobody else can send, and a new computer or switching off ends the old rig
   assert.equal(seen.length, 1);
 });
 
+test("several computers send to one phone, each under its own tag, and leaving one ends only its right", async () => {
+  const [mac, pc] = [{ key: hex(), tag: "a".repeat(16) }, { key: hex(), tag: "b".repeat(16) }];
+  const p = { token: hex(), owner: hex(), key: mac.key };
+  assert.deepEqual(await post("/v1/phone", { ...p, keys: [mac, pc] }), { status: 200, code: "OK", keys: 2 });
+  // An older Desk sends exactly what it always sent.
+  for (const one of [mac, pc]) assert.equal((await send({ ...p, key: one.key }, { kind: "approval" })).status, 200);
+  assert.deepEqual(seen.map((s) => s.headers["apns-collapse-id"]), [`desk-approval.${mac.tag}`, `desk-approval.${pc.tag}`]);
+  assert.deepEqual(seen[1].body, {
+    aps: { alert: { title: "Desk", body: NOTICES.approval.pl }, sound: "default", "interruption-level": "time-sensitive", "mutable-content": 1 },
+    body: { kind: "desk_push", from: pc.tag, what: "approval" },
+  });
+  await post("/v1/phone", { ...p, keys: [mac] });
+  assert.equal((await send({ ...p, key: pc.key })).code, "NOT_PAIRED");
+  assert.equal((await send(p)).status, 200);
+  await post("/v1/phone", { ...p, key: null, keys: [] });
+  assert.equal((await send(p)).code, "NOT_PAIRED");
+});
+
+test("an older app after a newer one keeps one computer, with the notification it knows", async () => {
+  const [mac, pc] = [{ key: hex(), tag: "a".repeat(16) }, { key: hex(), tag: "b".repeat(16) }];
+  const p = { token: hex(), owner: hex(), key: mac.key };
+  await post("/v1/phone", { ...p, keys: [mac, pc] });
+  assert.deepEqual(await post("/v1/phone", p), { status: 200, code: "OK" });
+  assert.equal((await send({ ...p, key: pc.key })).code, "NOT_PAIRED");
+  assert.equal((await send(p)).status, 200);
+  assert.equal(seen[0].headers["apns-collapse-id"], "desk-finished");
+  assert.deepEqual(seen[0].body.body, { kind: "desk_push" });
+});
+
+test("a tag cannot carry a name, and the list has an end", async () => {
+  const p = { token: hex(), owner: hex(), key: null };
+  const one = (more = {}) => ({ key: hex(), tag: hex().slice(0, 16), ...more });
+  const twice = one();
+  for (const keys of ["x", [null], [one({ tag: "Mac w biurze" })], [one({ key: "x" })], [twice, twice], Array.from({ length: 11 }, () => one())]) {
+    assert.equal((await post("/v1/phone", { ...p, keys })).code, "BAD_REQUEST");
+  }
+  // The longest token and ten computers still fit into one request.
+  assert.equal((await post("/v1/phone", { token: hex().repeat(4), owner: hex(), key: hex(), keys: Array.from({ length: 10 }, () => one()) })).keys, 10);
+});
+
 test("a phone gets at most 30 a minute and 500 a day", async () => {
   // Not across the change of a minute.
   const left = 60000 - (Date.now() % 60000);
@@ -177,8 +217,8 @@ test("keeps digests only, and an unused phone goes away by itself", async () => 
   await send(p);
   const { PHONES } = await server.getWorker().getEnv();
   const stored = PHONES.getByName(sha(p.token));
-  assert.equal(await stored.spend(p.key), "stranger");
-  assert.equal(await stored.spend(sha(p.key)), "ok");
+  assert.equal((await stored.spend(p.key)).right, "stranger");
+  assert.equal((await stored.spend(sha(p.key))).right, "ok");
   await stored.forget(); // what the alarm does
   assert.equal((await send(p)).code, "NOT_PAIRED");
   assert.ok(!JSON.stringify(server.getLogs()).includes(p.token));

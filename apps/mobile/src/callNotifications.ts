@@ -116,8 +116,10 @@ export async function presentIncomingCallNotification(ring: {
   }
 }
 
+/** `ringId`: `<computer>/<ring>`; only `<computer>/` is all of its rings. A ring of another computer stays. */
 export async function dismissIncomingCallNotification(ringId: string): Promise<void> {
   if (Platform.OS === 'web') return;
+  const computer = ringId.slice(0, ringId.indexOf('/') + 1);
   const native = loadCallAlerts();
   try {
     await native?.dismiss?.(ringId);
@@ -125,7 +127,7 @@ export async function dismissIncomingCallNotification(ringId: string): Promise<v
     // Already gone.
   }
   try {
-    await native?.endNativeCall?.(ringId);
+    await native?.endNativeCall?.(ringId === computer ? '' : ringId);
   } catch {
     // Already gone.
   }
@@ -137,7 +139,7 @@ export async function dismissIncomingCallNotification(ringId: string): Promise<v
       const presented = await Notifications.getPresentedNotificationsAsync();
       await Promise.all(
         presented
-          .filter((n) => ringIdFromNotificationData(n.request.content.data) !== null)
+          .filter((n) => ringIdFromNotificationData(n.request.content.data)?.startsWith(computer))
           .map((n) => Notifications.dismissNotificationAsync(n.request.identifier).catch(() => {})),
       );
     }

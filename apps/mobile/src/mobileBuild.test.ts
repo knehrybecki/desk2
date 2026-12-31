@@ -64,7 +64,7 @@ describe('mobile distribution contracts', () => {
     expect(calls).toContain('val pkg = context.packageName');
     expect(calls).not.toContain('app.desk2.mobile');
     const keepAlive = read('apps/mobile/modules/desk-iroh/android/src/main/java/expo/modules/deskiroh/DeskKeepAliveService.kt');
-    expect(keepAlive).toContain('Intent(Intent.ACTION_VIEW, Uri.parse("desk://notifications")).setPackage(packageName)');
+    expect(keepAlive).toContain('Intent(Intent.ACTION_VIEW, link("desk://notifications", notice.kind)).setPackage(packageName)');
     expect(keepAlive).not.toContain('app.desk2.mobile');
   });
   it('keeps the store builds out of the public draft', () => {

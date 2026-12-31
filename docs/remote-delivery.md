@@ -8,7 +8,8 @@ Droga: komputer z Deskiem → serwer Deska (`push-server/`) → Apple → aplika
 2. Ten sam klucz podaje komputerowi przez sparowane połączenie (`pushToken`).
 3. Desk bez własnego klucza Apple wysyła na serwer adres, klucz, rodzaj zdarzenia i język (`push_server.rs`). Tekst układa serwer.
 
-- Nowe sparowanie z innym komputerem, wyłączenie powiadomień i rozłączenie unieważniają stary klucz, także gdy tamten komputer jest wyłączony.
+- Każdy komputer telefonu ma własny klucz i losowy znacznik. Rozłączenie unieważnia tylko klucz tego komputera, także gdy jest wyłączony; wyłączenie powiadomień unieważnia wszystkie.
+- Nazwę komputera dopisuje na telefonie rozszerzenie `DeskNotices`, i tylko gdy komputerów jest kilka. Powiadomienie z jednego komputera nie zastępuje powiadomienia z drugiego.
 - Komputer dostaje adres telefonu dopiero po pierwszej rejestracji na serwerze: serwer uznaje za właściciela adresu tego, kto poda go pierwszy. Odwołanie, którego serwer nie usłyszał, telefon ponawia, także po restarcie aplikacji.
 - Telefon rejestruje się także wtedy, gdy Desk ma własny klucz Apple; serwer zapisuje tylko skróty.
 - Gdy serwer nie działa, powiadomienie czeka w kolejce i Desk ponawia je sam. „Wyślij próbne” podaje powód.
@@ -39,7 +40,8 @@ Android nie potrzebuje serwera ani klucza. Usługa w Kotlinie (`NoticeLoop.kt`) 
 
 - **Komputer coś robi:** połączenie zostaje otwarte, a telefon śpi. Budzi go pakiet z powiadomieniem.
 - **Nic się nie dzieje:** po 5 minutach bez pracy (w tym bez budów/testów w tle) i bez właściciela przy komputerze Desk dodaje do odpowiedzi `"rest": 600` (lub krótszy czas, gdy zbliża się zaplanowany bot dzwoniący, odłożone połączenie albo oczekiwanie na zgodę). Telefon rozłącza się i pyta ponownie po tym czasie, po włączeniu ekranu albo po otwarciu aplikacji. Pierwsze niezaplanowane powiadomienie po takiej ciszy może więc przyjść około 10 minut później, a gdy Android opóźni budzik w Doze, do 18 minut (połączenie ważne 60 s może wtedy wygasnąć). Obecność właściciela Desk rozpoznaje tylko na Macu.
-- **Komputer nie odpowiada:** kolejne próby są po 1, 3 i 10 s, dwie co minutę, sześć co 10 minut, a potem co 30 minut.
+- **Komputer nie odpowiada:** kolejne próby są po 1, 3 i 10 s, dwie co minutę, sześć co 10 minut, przez dobę co 30 minut, a potem co 3 godziny.
+- **Kilka komputerów:** jedna usługa, jedno gniazdo sieciowe, jedna blokada uśpienia i jeden budzik (`Together.kt`). Kto miał przyjść w ciągu 5 minut, przychodzi razem z innymi.
 - **Telefon nie ma sieci:** nie dzwoni wcale. Próbuje, gdy sieć wróci.
 - **Otwarta rozmowa głosowa:** Desk dodaje `"call": true` i telefon nie śpi do jej końca.
 - **Telefon przespał powiadomienie:** przez następne 30 minut nie śpi, a gdy to się powtarza, przez 1, 2, 4 i 8 godzin.
@@ -50,7 +52,7 @@ Pozostałe zasady:
 
 - Powiadomienia pokazują się też przy otwartej aplikacji. Wyjątek: rozmowa, która jest akurat na ekranie.
 - Telefon potwierdza powiadomienie dopiero, gdy je pokazał. Nieodebrane potwierdzenie nie dubluje powiadomienia.
-- Na telefonie wiszą najwyżej dwa powiadomienia: co czeka i co skończone. Nowsze z tej samej grupy zastępuje starsze, jak na iPhonie.
+- Z jednego komputera wiszą najwyżej dwa powiadomienia: co czeka i co skończone. Nowsze z tej samej grupy zastępuje starsze, jak na iPhonie.
 - Gdy na liście Deska nic z grupy już nie zostało, telefon sam zdejmuje jej powiadomienie. iPhone robi to dopiero po otwarciu aplikacji, a wysłanego przez ntfy nie da się cofnąć.
 - Zgoda na powiadomienia odebrana w ustawieniach telefonu wyłącza je także w aplikacji i w Desku; oddana włącza je z powrotem, jeśli nie wyłączono ich w aplikacji.
 - O prośbach o zgodę dowiaduje się tylko telefon z prawem do zgód, a o rozmowach tylko telefon z prawem do sesji. To samo dotyczy iPhone’a.

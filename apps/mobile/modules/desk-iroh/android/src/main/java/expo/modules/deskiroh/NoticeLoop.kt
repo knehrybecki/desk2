@@ -6,7 +6,7 @@ import org.json.JSONObject
 /** `chat` is the conversation it is about, never shown; empty from an older Desk. */
 internal class Notice(val id: String, val kind: String, val text: String, val chat: String = "") {
   /** The owner has this very conversation before their eyes. Being in the app somewhere else is not enough. */
-  fun isOnScreen(inFront: Boolean, open: String?): Boolean = inFront && chat.isNotEmpty() && chat == open
+  fun isOnScreen(inFront: Boolean, open: String?, samePlace: Boolean = true): Boolean = inFront && samePlace && chat.isNotEmpty() && chat == open
 
   companion object {
     fun from(item: JSONObject) = Notice(item.getString("id"), item.getString("kind"), item.getString("text"), item.optString("chat"))
@@ -24,6 +24,10 @@ internal const val ALARM = "desk-alarm"
 internal const val CALL = "desk-call"
 /** A missed-call notification; stays until read and opens the conversation that called. */
 internal const val MISSED_CALL = "desk-missed-call"
+
+/** A ring as the app and `desk-calls` know it: two computers may name their rings the same. */
+internal fun ringOf(node: String, ringId: String): String = "$node/$ringId"
+internal fun isRingOf(ring: String, node: String): Boolean = ring.startsWith("$node/")
 
 /** `QUIET`: nothing works on the computer, so the phone has hung up and looks again later. */
 internal enum class LinkState { ON, OFF, OLD_DESK, AWAY, QUIET }
@@ -55,11 +59,16 @@ internal fun retryDelay(failures: Int): Long = when {
   failures < LONG_AWAY -> 60_000L
   failures < LONG_AWAY + 6 -> 600_000L
   // Off since an hour. The screen and a new network bring a try at once (`look`).
-  else -> 1_800_000L
+  failures < DAY_AWAY -> 1_800_000L
+  else -> 10_800_000L
 }
 
 /** So many failures mean a computer that is off. */
 internal const val LONG_AWAY = 6
+/** Off for about a day: a computer that is rarely used must not cost as much as one that works. */
+internal const val DAY_AWAY = LONG_AWAY + 6 + 48
+/** Such a computer is not dialed at every look at the phone either, only after so long. */
+internal const val DAY_AWAY_REST_MS = 1_800_000L
 
 /** For how long this phone stays awake with its questions, after it slept through an answer so often. */
 internal fun awakeFor(missed: Int): Long = minOf(1_800_000L shl (missed - 1).coerceIn(0, 4), 28_800_000L)
@@ -127,6 +136,7 @@ internal class NoticeLoop(val settings: LinkSettings, private val host: Host, pr
   /** In a pause in which the phone may sleep, and since when; `away` when the computer did not answer. */
   @Volatile private var restingSince = 0L
   @Volatile private var away = false
+  @Volatile private var longGone = false
   /** When the last question left. A computer that is there answers it within 25 s. */
   @Volatile private var askedAt = 0L
 
@@ -138,7 +148,9 @@ internal class NoticeLoop(val settings: LinkSettings, private val host: Host, pr
   /** A good moment to look: the screen went on (`network` false) or the phone has a network again. */
   fun look(network: Boolean) {
     val since = restingSince
-    if (since != 0L && (if (network) away else host.clock() - since > 60_000)) poke()
+    if (since == 0L) return
+    val rested = host.clock() - since
+    if (if (longGone) rested > DAY_AWAY_REST_MS else if (network) away else rested > 60_000) poke()
   }
 
   /** Tries now instead of at the end of a pause. */
@@ -202,6 +214,7 @@ internal class NoticeLoop(val settings: LinkSettings, private val host: Host, pr
           host.stayAwake(this, WORK_MS)
           if (stopped) return
           failures = 0
+          longGone = false
           rested = false
           call = data.call
           // It slept and heard the answer all the same.
@@ -213,7 +226,7 @@ internal class NoticeLoop(val settings: LinkSettings, private val host: Host, pr
           if (data.waiting != null && data.finished != null) settledGroups(data.waiting, data.finished, data.notices).forEach(host::hide)
           if (!data.silent) host.hide(ALARM)
           if (!data.ringing && data.notices.none { it.kind == CALL }) host.hide(CALL)
-          ack = data.notices.filter { showOnce(it, host) }.map { it.id }
+          ack = data.notices.filter { showOnce(it, host, settings.link.node) }.map { it.id }
           if (quiet) {
             rest(data.rest.coerceIn(60, 1_800) * 1_000L, false)
             guardedTill = 0L
@@ -243,6 +256,7 @@ internal class NoticeLoop(val settings: LinkSettings, private val host: Host, pr
           // The computer spoke and the phone did not wake up, or the network was gone and nothing said so.
           if (waits && host.slept() - slept > 30_000) awakeTill = host.clock() + awakeFor(++missed)
           failures++
+          longGone = failures >= DAY_AWAY
           // A few tries on the same client first: it dials again by itself.
           if (pointer != 0L && failures % 3 == 0) {
             // Also what the app may still hold: it would look for the computer all the time.
@@ -275,10 +289,12 @@ internal class NoticeLoop(val settings: LinkSettings, private val host: Host, pr
     private val shown = LinkedHashSet<String>()
 
     /** True when the phone has shown it, now or before: it comes again when the confirmation was lost. */
-    fun showOnce(notice: Notice, host: Host): Boolean = synchronized(shown) {
-      if (notice.id in shown) return true
+    fun showOnce(notice: Notice, host: Host, node: String = ""): Boolean = synchronized(shown) {
+      // Each computer counts its notices by itself.
+      val id = "$node ${notice.id}"
+      if (id in shown) return true
       if (!host.show(notice)) return false
-      shown.add(notice.id)
+      shown.add(id)
       if (shown.size > 200) shown.remove(shown.first())
       true
     }

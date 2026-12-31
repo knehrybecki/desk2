@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Desk na telefonie: kilka komputerów</title>
+<style>
+:root { --app:#0A0A0B; --rail:#121215; --surface:#17171B; --surface2:#1F1F24; --line:rgba(255,255,255,.08); --line2:rgba(255,255,255,.15); --fg:#F2F2F5; --fg2:#B8B8C2; --fg3:#9A9AA6; --accent:#8EA8CF; --ok:#5CC292; --warn:#DEB055; --bad:#E5827E; --cta:#F2F2F5; --ctafg:#0A0A0B; --body:#26262B; --out:cubic-bezier(.23,1,.32,1); color-scheme:dark }
+:root[data-theme="light"] { --app:#ECECEF; --rail:#F1F1F4; --surface:#FFFFFF; --surface2:#EFEFF3; --line:rgba(15,23,42,.09); --line2:rgba(15,23,42,.17); --fg:#111114; --fg2:#44444D; --fg3:#5E5E68; --accent:#365694; --ok:#226845; --warn:#7B4A04; --bad:#AC2828; --cta:#111114; --ctafg:#FFFFFF; --body:#1B1B1F; color-scheme:light }
+* { box-sizing:border-box }
+body { margin:0; background:var(--app); color:var(--fg); font:14px/21px Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; -webkit-font-smoothing:antialiased }
+button { font:inherit; color:inherit; background:none; border:0; padding:0; cursor:pointer; transition:transform 140ms var(--out),background-color 140ms ease,color 140ms ease }
+button:active { transform:scale(.97) }
+button:focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+h1,h2,h3,p { margin:0 }
+.top { position:sticky; top:0; z-index:5; display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; padding:12px 20px; background:var(--rail); border-bottom:1px solid var(--line) }
+.top h1 { font-size:16px; line-height:24px; font-weight:600; margin-right:8px }
+.tabs { display:flex; flex-wrap:wrap; gap:4px }
+.tabs button { min-height:32px; padding:4px 12px; border-radius:8px; font-size:13px; font-weight:500; color:var(--fg2) }
+.tabs button:hover, .tabs button[aria-selected="true"] { background:var(--surface2); color:var(--fg) }
+.seg { display:inline-flex; flex-wrap:wrap; gap:2px; padding:2px; border-radius:10px; background:var(--surface2) }
+.seg button, .one { min-height:28px; padding:2px 12px; border-radius:8px; font-size:13px; font-weight:500; color:var(--fg2); white-space:nowrap }
+.seg button[aria-pressed="true"] { background:var(--cta); color:var(--ctafg) }
+.one { min-height:32px; background:var(--surface2) } .one:hover { color:var(--fg) }
+section[role="tabpanel"] { padding:16px 20px 32px }
+section[hidden] { display:none }
+.bar { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; margin-bottom:12px }
+.screens { display:flex; flex-wrap:wrap; gap:8px 16px; margin-bottom:12px }
+.screens > div { display:flex; flex-wrap:wrap; align-items:center; gap:4px }
+.screens span { font-size:12px; color:var(--fg3); margin-right:4px }
+.screens button { min-height:28px; padding:2px 10px; border-radius:8px; font-size:13px; color:var(--fg2); background:var(--surface) }
+.screens button:hover { color:var(--fg) }
+.screens button[aria-pressed="true"] { background:var(--accent); color:var(--app); font-weight:600 }
+#stage { display:flex; flex-wrap:wrap; justify-content:center; align-items:flex-start; gap:24px }
+figure { margin:0; display:grid; justify-items:center; gap:8px }
+figcaption { font-size:13px; font-weight:600; color:var(--fg2) }
+.phone { position:relative; padding:10px; border-radius:48px; background:var(--body); box-shadow:0 0 0 1px var(--line2) }
+.glass { position:relative; overflow:hidden; border-radius:38px; background:#0E0E10 }
+.phone[data-os="se"] { padding:64px 10px; border-radius:40px } .phone[data-os="se"] .glass { border-radius:2px }
+.phone[data-os="se"]::after { content:""; position:absolute; left:50%; bottom:12px; width:40px; height:40px; margin-left:-20px; border-radius:50%; border:2px solid #55555c }
+.glass iframe { display:block; border:0 }
+.glass .wait { position:absolute; inset:0; z-index:3; display:grid; place-items:center; background:var(--surface); color:var(--fg2); font-size:13px }
+.sys { position:absolute; z-index:2; left:0; right:0; top:0; pointer-events:none; display:flex; align-items:center; justify-content:space-between; padding:0 20px; font:600 13px/1 system-ui; color:#F2F2F5 }
+.glass[data-look="light"] .sys { color:#111114 }
+.phone[data-os="ios"] .sys { padding:0 32px; font-size:15px }
+.phone[data-os="ios"] .sys::before { content:""; position:absolute; left:50%; top:11px; width:112px; height:32px; margin-left:-56px; border-radius:20px; background:#000 }
+.home { position:absolute; z-index:4; left:50%; bottom:8px; width:120px; height:4px; margin-left:-60px; border-radius:4px; background:#F2F2F5; pointer-events:none } .glass[data-look="light"] .home { background:#111114 }
+.phone[data-os="se"] .home { display:none }
+.notes { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:8px; max-width:1000px; margin:0 auto 16px }
+.note { padding:12px 16px; border-radius:12px; background:var(--surface) }
+.note h3 { font-size:14px; line-height:20px; font-weight:600; margin-bottom:4px } .note p, .lead { color:var(--fg2) }
+.doc { max-width:1160px; margin:0 auto }
+.doc h2 { font-size:18px; line-height:26px; font-weight:600; margin:28px 0 8px } .doc h2:first-child { margin-top:8px }
+.lead { max-width:74ch }
+.wrap { overflow-x:auto; margin-top:12px; border-radius:12px; background:var(--surface) }
+table { width:100%; border-collapse:collapse; font-size:13px; line-height:20px }
+th { text-align:left; font-weight:500; color:var(--fg3); font-size:12px; padding:10px 16px; border-bottom:1px solid var(--line2); white-space:nowrap }
+td { padding:10px 16px; border-bottom:1px solid var(--line); vertical-align:top } tr:last-child td { border-bottom:0 } td:first-child { font-weight:600 }
+td.n { font-variant-numeric:tabular-nums; white-space:nowrap }
+.same { color:var(--fg3) } .better { color:var(--ok); font-weight:600 }
+.big { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px } .big div { flex:1 1 180px; padding:12px 16px; border-radius:12px; background:var(--surface) } .big b { display:block; font-size:24px; line-height:32px; font-weight:600; font-variant-numeric:tabular-nums } .big span { color:var(--fg2) }
+.tag { display:inline-block; padding:0 8px; border-radius:4px; font-size:12px; line-height:20px; background:var(--surface2); color:var(--fg2); white-space:nowrap } .tag[data-k="b"] { color:var(--warn) }
+ol.steps { list-style:none; margin:12px 0 0; padding:0; display:grid; gap:8px }
+ol.steps li { display:grid; grid-template-columns:32px minmax(0,1fr) auto; gap:4px 12px; padding:12px 16px; border-radius:12px; background:var(--surface) }
+ol.steps li > b { font-size:18px; line-height:24px; color:var(--fg3) } ol.steps h3 { font-size:14px; line-height:24px } ol.steps p { grid-column:2 / -1; color:var(--fg2) }
+@media (max-width:720px) { section[role="tabpanel"] { padding:12px } ol.steps li { grid-template-columns:24px minmax(0,1fr) } ol.steps li > div { grid-column:2 } }
+@media (prefers-reduced-motion:reduce) { button:active { transform:none } }
+
+.glass .first { position:absolute; inset:0; z-index:3; width:100%; height:100%; object-fit:cover; object-position:top }
+.glass .wait { z-index:4 } .glass .first + .wait { background:none }
+#stage { align-items:flex-start } @media (max-width:480px) { main { overflow-x:auto } #stage { justify-content:flex-start } }
+#notes { max-width:360px; margin:0; grid-template-columns:1fr; flex:1 1 260px }
+h2 { font-size:18px; line-height:26px; font-weight:600; margin:32px 0 8px }
+.ask { display:grid; gap:8px; max-width:1000px } .ask article { padding:16px; border-radius:12px; background:var(--surface) }
+.ask h3 { font-size:14px; line-height:20px; font-weight:600; margin-bottom:4px } .ask p { color:var(--fg2) } .ask p + p { margin-top:4px } .ask b { color:var(--fg); font-weight:600 }
+.wrapq { max-width:1000px; margin:0 auto } main { padding:16px 20px 40px }
+@media (max-width:720px) { main { padding:12px } }
+</style>
+</head>
+<body>
+<header class="top"><h1>Desk na telefonie: kilka komputerów</h1>
+  <div class="seg" id="phone"></div>
+  <div class="seg" id="look"><button data-to="obsidian">Ciemny</button><button data-to="light">Jasny</button></div>
+  <div class="seg" id="letters"><button data-to="1">Zwykłe pismo</button><button data-to="1.6">Duże pismo</button></div>
+  <div class="seg" id="lang"><button data-to="pl">Polski</button><button data-to="en">English</button></div>
+</header>
+<main>
+  <div class="screens" id="screens"></div>
+  <div class="bar"><button class="one" id="back">Wstecz</button><button class="one" id="again">Od nowa</button><span class="lead">Telefon działa: można klikać. Dane są zmyślone.</span></div>
+  <div id="stage">
+    <figure><div class="phone"><div class="glass"><!--FIRST--><div class="wait"></div><div class="sys"><span>10:44</span><span>82%</span></div><div class="home"></div></div></div></figure>
+    <div class="notes" id="notes"></div>
+  </div>
+  <div class="wrapq">
+    <h2>Cztery pytania</h2>
+    <div class="ask">
+      <article><h3>1. Wybór komputera: lista czy nazwy obok siebie?</h3><p><b>Proponuję listę pod jednym paskiem.</b> Mieści się pięć komputerów, długie nazwy i to, co się na nich dzieje.</p><p>Nazwy obok siebie są o jedno dotknięcie szybsze, ale wygodne tylko przy dwóch. Stan „Komputery obok siebie”.</p></article>
+      <article><h3>2. Czy „Zezwól” działa od razu na Starcie także dla drugiego komputera?</h3><p><b>Proponuję: tak</b>, gdy widać całe polecenie, tak jak dziś. Nazwa komputera stoi nad prośbą.</p><p>Ostrożniej: przy drugim komputerze tylko „Otwórz”. Jedno dotknięcie więcej przy każdej zgodzie.</p></article>
+      <article><h3>3. Gdy drugi komputer woła w trakcie rozmowy: pasek czy sama liczba?</h3><p><b>Proponuję pasek</b>, który da się schować. Zgoda z terminala czeka tylko 55 sekund.</p><p>Spokojniej: sama liczba przy strzałce powrotu.</p></article>
+      <article><h3>4. Nazwa komputera w powiadomieniu na zablokowanym ekranie?</h3><p><b>Proponuję: tak, od dwóch komputerów.</b> Treść zostaje ogólna, bez projektu i polecenia.</p><p>Nazwę dopisuje telefon. Nie trafia ani do Apple, ani na serwer Deska.</p></article>
+    </div>
+  </div>
+</main>
+<!--BOX-->
+<script>/*SCENES*/</script>
+<script>
+const HAND = /*HAND*/, BASE = /*BASE*/;
+const $ = (q, el = document) => el.querySelector(q), $$ = (q, el = document) => [...el.querySelectorAll(q)];
+const state = { scene: "dwa", look: "obsidian", phone: "android", letters: "1", lang: "pl" };
+let app = null, fonts = "", n = 0;
+const inScript = (js) => js.replace(/<\/script/gi, "<\\/script").replace(/<(?=!--)/g, "\\x3c");
+const scene = () => SCENES.find((s) => s.id === state.scene);
+function open() {
+  const glass = $(".glass"), p = PHONES[state.phone];
+  $("iframe", glass)?.remove(); $(".wait", glass).style.display = "";
+  $(".phone").dataset.os = state.phone === "iphone-maly" ? "se" : p.os; glass.dataset.look = state.look;
+  Object.assign(glass.style, { width: p.w + "px", height: p.h + "px" }); $(".sys", glass).style.height = p.insets.top + "px";
+  const f = document.createElement("iframe"), about = makeScene(scene(), state.phone, state.look, +state.letters, state.lang, { frame: ++n });
+  f.title = "Telefon"; f.width = p.w; f.height = p.h; f.dataset.n = n;
+  f.srcdoc = `<!doctype html><html lang="${state.lang}"><meta charset="utf-8"><style>${fonts}${BASE}</style><script>window.__scene=${inScript(JSON.stringify(about))}<\/script><script>${inScript(HAND)}<\/script><div id="root"></div><script>${inScript(app)}<\/script></html>`;
+  glass.append(f);
+}
+function show() {
+  for (const id of ["look", "phone", "letters", "lang"]) for (const b of $$(`#${id} button`)) b.setAttribute("aria-pressed", b.dataset.to === state[id]);
+  for (const b of $$("#screens button")) b.setAttribute("aria-pressed", b.dataset.to === state.scene);
+  document.documentElement.dataset.theme = state.look === "light" ? "light" : "dark";
+  $("#notes").innerHTML = scene().notes.map(([h, p]) => `<div class="note"><h3>${h}</h3><p>${p}</p></div>`).join("");
+  if (app) open();
+}
+$("#screens").innerHTML = [...new Set(SCENES.map((s) => s.group))].map((g) => `<div><span>${g}</span>${SCENES.filter((s) => s.group === g).map((s) => `<button data-to="${s.id}">${s.name}</button>`).join("")}</div>`).join("");
+$("#phone").innerHTML = Object.entries(PHONES).map(([id, p]) => `<button data-to="${id}">${p.name}</button>`).join("");
+$("#screens").onclick = (e) => { const to = e.target.closest("button")?.dataset.to; if (to) { state.scene = to; show(); } };
+for (const id of ["look", "phone", "letters", "lang"]) $(`#${id}`).onclick = (e) => { const to = e.target.closest("button")?.dataset.to; if (to) { state[id] = to; show(); } };
+$("#back").onclick = () => $("#stage iframe")?.contentWindow.postMessage({ back: 1 }, "*");
+$("#again").onclick = show;
+window.LOG = [];
+addEventListener("message", (e) => { const m = e.data; if (!m?.phone) return; LOG.push(m); if (m.ready && $(`iframe[data-n="${m.frame}"]`)) { $(".wait").style.display = "none"; $(".first")?.remove(); } });
+show();
+(async () => {
+  const raw = Uint8Array.from(atob($("#box").textContent.trim()), (c) => c.charCodeAt(0));
+  const got = JSON.parse(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream("gzip"))).text());
+  ({ app, fonts } = got); $("#box").remove(); show();
+})().catch((error) => { $(".wait").textContent = "Nie udało się otworzyć podglądu: " + error; });
+</script>
+</body>
+</html>

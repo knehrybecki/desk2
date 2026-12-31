@@ -149,6 +149,16 @@ describe('approvalNotifications', () => {
       expect(plan.nextState.noncesById.size).toBe(0);
     });
 
+    it('a notification of another computer answers nothing here, even with the same request waiting and the right nonce', () => {
+      const answer = (pc: string | undefined, actionIdentifier: string) => resolveApprovalNotificationAction({
+        actionIdentifier, data: { kind: APPROVAL_NOTIFICATION_KIND, requestId: 'same', nonce: 'n', ...(pc && { pc }) }, defaultActionIdentifier: DEFAULT_ACTION, platform: 'ios',
+        responseDateMs: FRESH_DATE_MS, nowSec: NOW_SEC, ttlSec: APPROVAL_NOTIFICATION_TTL_SEC, pendingRequestIds: new Set(['same']), expectedNonces: new Map([['same', 'n']]), here: 'mac',
+      });
+      for (const action of [APPROVAL_ACTION_REJECT, DEFAULT_ACTION]) expect(answer('pc', action)).toEqual({ type: 'elsewhere', pc: 'pc' });
+      expect(answer('mac', APPROVAL_ACTION_REJECT)).toMatchObject({ type: 'answer', requestId: 'same', allow: false });
+      expect(answer(undefined, APPROVAL_ACTION_REJECT), 'shown by an older app').toMatchObject({ type: 'answer' });
+    });
+
     it('ignores Reject responses with missing, empty, or mismatched nonce', () => {
       const nonces = new Map([['mig', 'expected-nonce']]);
       const pending = new Set(['mig']);

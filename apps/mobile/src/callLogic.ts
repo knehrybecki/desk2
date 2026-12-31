@@ -406,6 +406,15 @@ export function ringIdFromNotificationData(data: unknown): string | null {
   return d.kind === CALL_NOTIFICATION_KIND && typeof d.ringId === 'string' && d.ringId ? d.ringId : null;
 }
 
+/**
+ * What the service of Android adds to the link of a notification: the computer it is from and its kind
+ * (`&pc=<node>&kind=<kind>` at the end). `rest` is the link as it was before several computers.
+ */
+export function parseNoticeUrl(url: string | null | undefined): { rest: string | null; pc: string | null; kind: string } {
+  const found = url?.match(/^(desk:\/\/.*?)[?&]pc=([0-9a-zA-Z]{1,64})(?:&kind=([a-z-]{1,32}))?$/);
+  return found ? { rest: found[1], pc: found[2], kind: (found[3] ?? '').replace(/^desk-/, '') } : { rest: url ?? null, pc: null, kind: '' };
+}
+
 /** Extracts the target conversation key from a `desk://open?chat=<chat>` notification deep link. */
 export function parseDeskOpenChatUrl(url: string | null | undefined): string | null {
   if (!url || !url.startsWith('desk://open?chat=')) return null;

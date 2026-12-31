@@ -8,8 +8,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 - Review → History shows what a commit changed. Next to the list are the full message, the author and the files of the chosen commit; a click on a file shows its changes, and Escape goes back to the list. The history starts with the current branch, can show all branches, can be searched by subject, hash and author, and loads older commits on request.
 - The right mouse button on a changed file in Review copies its absolute or relative path.
+- Phone: several computers in one phone, for example a Mac and a PC with Windows, up to ten. Pairing another one no longer takes the place of the first. A bar at the top says which computer is on the screen and opens the list: who works, who waits for you and who does not answer. You can give a computer a name of its own, see what the phone may do there and disconnect it without touching the others. With one computer the app looks as before, and nobody has to pair again.
+- Phone: "Waiting for you" collects the requests of all computers, each with the name of its computer, and your answer goes only to the one that asked. Under the title of a conversation stands the computer that gets your message. When another computer asks for something while you write, a bar says so, and the conversation stays where it is.
+- Phone: notifications and calls come from all computers and say which one it is. Touching one opens that computer. The name is added by the phone itself, so neither Apple nor the server of Desk learns it. After you disconnect a computer, its notifications stop and an old one cannot be answered any more.
+- Phone: swipe a row left in Chats (including Voice conversations) to reveal a red Delete button, or in Sessions to reveal a red Close button; a full swipe triggers the same confirmation dialog (naming the computer when several are paired) and returns the row on Cancel. Rows that cannot be deleted keep only the menu, screen readers expose the same action in `accessibilityActions`, and Reduced Motion settles without animation.
 
 ### Changed
+- Phone, Android: one service watches all computers over one connection of the phone and with one alarm, and a computer that has been off for a day is looked for every three hours in the background. Opening the app looks at once.
 - Desk installs a missing agent only after your click, in a terminal you see, and never the same agent twice at once. Sessions that come back when Desk starts no longer run an installer: with an agent that is missing, each of them used to start its own in a hidden terminal.
 
 ### Fixed

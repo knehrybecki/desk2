@@ -24,17 +24,27 @@ class KeepAliveTest {
   private val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
   private val store = LinkStore(context)
   private val blocked = InstrumentationRegistry.getArguments().getString("blocked") == "true"
-  private lateinit var settings: LinkSettings
+  private lateinit var settings: Places
 
   @Before fun prepare() {
     if (Build.VERSION.SDK_INT >= 33 && !blocked) automation.grantRuntimePermission(context.packageName, "android.permission.POST_NOTIFICATIONS")
     val absent = NativeBridge.publicId(NativeBridge.generateSecretKey()).toString(Charsets.UTF_8)
-    settings = LinkSettings(Link(NativeBridge.generateSecretKey().toString(Charsets.UTF_8), absent, null, listOf("127.0.0.1:9")), notices = true, english = true)
+    val secret = NativeBridge.generateSecretKey().toString(Charsets.UTF_8)
+    settings = Places(listOf(Place(Link(secret, absent, null, listOf("127.0.0.1:9")), "")), notices = true, english = true)
   }
 
   @After fun clean() {
     DeskKeepAliveService.stop(context)
     await("the service ends") { !runs() }
+  }
+
+  /** The update of the app finds the one computer of the version before, also before the app is opened. */
+  @Test fun theOnlyComputerOfAnOlderAppStaysAndSeveralComeBackAsTheyWere() {
+    val old = org.json.JSONObject().put("secret", "s").put("node", "n").put("relay", org.json.JSONObject.NULL).put("addrs", org.json.JSONArray(listOf("10.0.0.1:1"))).put("notices", true).put("english", false)
+    assertEquals(Places(listOf(Place(Link("s", "n", null, listOf("10.0.0.1:1")), "")), notices = true, english = false), Places.from(old))
+    val two = Places(listOf(Place(Link("s", "n", "https://r", emptyList()), "Mac w biurze"), Place(Link("s", "m", null, emptyList()), "Windows w domu")), notices = true, english = false)
+    store.save(two)
+    assertEquals(two, store.load())
   }
 
   @Test fun aStopFromTheNotificationHoldsUntilTheUserResumes() {

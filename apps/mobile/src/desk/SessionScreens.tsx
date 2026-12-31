@@ -27,7 +27,9 @@ function SessionTop({ w, title, note, mark, state, onBack, onMenu, onTabs }: {
 
 const TERM_KEYS: [string, string][] = [['Escape', 'Esc'], ['Tab', 'Tab'], ['Ctrl', 'Ctrl'], ['Up', '↑'], ['Down', '↓'], ['Left', '←'], ['Right', '→'], ['C-c', '^C']];
 
-export function TerminalScreen({ w, title, note, state, text, error, loading, offline, onKey, onRun, onChat, onBack, onMenu, onTabs, ask, agent, manager, answering, onAnswer }: {
+export function TerminalScreen({ strip, w, title, note, state, text, error, loading, offline, onKey, onRun, onChat, onBack, onMenu, onTabs, ask, agent, manager, answering, onAnswer }: {
+  /** Another computer asks for something. */
+  strip?: ReactNode;
   w: Words; title: string; note: string; state?: [string, Tone]; text: string; error: string; loading: boolean;
   /** Stands in place of the field while the computer does not answer. */
   offline?: ReactNode;
@@ -63,6 +65,7 @@ export function TerminalScreen({ w, title, note, state, text, error, loading, of
   return (
     <Page bottom color={C.canvas}>
       <SessionTop w={w} title={title} note={note} mark={<Mark agent={agent} crown={manager} />} state={state} onBack={onBack} onMenu={onMenu} onTabs={onTabs} />
+      {strip}
       <Keyboard>
         <ScrollView
           ref={list} style={{ flex: 1, backgroundColor: TERMINAL.bg }} contentContainerStyle={{ padding: 14 }} scrollEventThrottle={100}

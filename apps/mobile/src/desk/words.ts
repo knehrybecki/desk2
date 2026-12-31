@@ -45,7 +45,7 @@ const pl = {
   waitsInTerminal: 'Agent czeka na odpowiedź. Wybór z listy zrobisz w terminalu.', showTerminal: 'Pokaż terminal', showChat: 'Pokaż rozmowę',
   fileChanges: 'Zmiany w plikach', noChanges: 'Agent nie zmienił jeszcze plików.',
   stopAgent: 'Zatrzymaj agenta', stopped: 'Agent zatrzymany', closeSession: 'Zamknij i zakończ sesję', closeYes: 'Zamknij sesję', closeAsk: 'Zamknąć tę sesję?',
-  closeText: 'Agent przestanie pracować. Zmiany w plikach zostaną.', cancel: 'Anuluj',
+  closeText: 'Agent przestanie pracować. Zmiany w plikach zostaną.', closeTextOn: (name: string) => `Agent na ${name} przestanie pracować. Zmiany w plikach zostaną.`, cancel: 'Anuluj', remove: 'Usuń',
   model: 'Model', modelOther: 'Model tego agenta zmienisz w terminalu.', modelUnknown: 'Model', modelDefault: 'Domyślny model',
   models: { opus: 'Najlepszy do trudnych zadań', sonnet: 'Szybszy, na co dzień', haiku: 'Najszybszy' } as Record<string, string>,
   modelHint: 'Możesz zmieniać także wtedy, gdy agent pracuje.', modelNew: 'Dla tej nowej rozmowy.', modelMove: (agent: string) => `Wybierz model, żeby przełączyć na: ${agent}.`,
@@ -108,7 +108,7 @@ const pl = {
   choose: 'Wybierz', task: 'Co jest do zrobienia?', start: 'Zacznij', starting: 'Zaczynam…', loading: 'Wczytywanie…',
 
   notifications: 'Powiadomienia', newCount: (n: number) => (n === 0 ? 'Nic nowego' : `Nowe: ${n}`), talk: 'Rozmowa na żywo', speak: 'Mów do Desk',
-  connectedComputer: 'Połączony komputer', changeComputer: 'Połącz inny komputer', settings: 'Opcje', language: 'Język', phoneNotifications: 'Powiadomienia z Deska',
+  connectedComputer: 'Połączony komputer', changeComputer: 'Dodaj komputer', settings: 'Opcje', language: 'Język', phoneNotifications: 'Powiadomienia z Deska',
   phoneNotificationsNote: 'Koniec pracy agenta, prośby o zgodę, połączenia i odpowiedzi botów, także gdy ekran jest wyłączony.',
   noticesTitle: 'Włączyć powiadomienia?', noticesText: 'Desk da znać, gdy agent skończy pracę albo zapyta o zgodę, także gdy ekran jest wyłączony.',
   noticesBlocked: 'Powiadomienia z Deska są zablokowane w ustawieniach telefonu. Włącz je tam i wróć do aplikacji.',
@@ -126,7 +126,7 @@ const pl = {
 
   projects: 'Projekty', talks: 'Rozmowy', newIn: (name: string) => `Nowa sesja w ${name}`, waits: (n: number) => (n % 10 > 1 && n % 10 < 5 && (n % 100 < 10 || n % 100 > 20) ? `${n} czekają` : `${n} czeka`),
   newTalk: 'Nowa rozmowa', noProject: 'Bez projektu', noProjectSmall: 'bez projektu', talkTitle: 'Od czego zaczynamy?', talkText: 'Zapytaj o cokolwiek. Rozmowa nie potrzebuje projektu.', writeMessage: 'Napisz wiadomość',
-  backToList: 'Wróć do listy', defaultAgent: 'Domyślny agent', rename: 'Zmień nazwę', talkName: 'Nazwa rozmowy', toProject: 'Przenieś do projektu', deleteTalk: 'Usuń rozmowę', deleteTalkAsk: 'Usunąć tę rozmowę?', deleteTalkText: 'Zniknie też z Deska na komputerze.', moved: 'Rozmowa przeniesiona', save: 'Zapisz', saving: 'Zapisuję…',
+  backToList: 'Wróć do listy', defaultAgent: 'Domyślny agent', rename: 'Zmień nazwę', talkName: 'Nazwa rozmowy', toProject: 'Przenieś do projektu', deleteTalk: 'Usuń rozmowę', deleteTalkAsk: 'Usunąć tę rozmowę?', deleteTalkText: 'Zniknie też z Deska na komputerze.', deleteTalkOn: (name: string) => `Zniknie też z Deska na ${name}.`, moved: 'Rozmowa przeniesiona', save: 'Zapisz', saving: 'Zapisuję…',
   onlyRecord: 'Tę rozmowę trzyma sam agent. Napisz w niej, a potem usuniesz ją tutaj.',
   /** The conversations held by voice. The same words as in Głos on the computer. */
   voice: {
@@ -136,6 +136,7 @@ const pl = {
     noneTitle: 'Nie ma jeszcze rozmów głosowych', noneText: 'Tu pojawią się pytania zadane z klawiszem Fn, połączenia i „Ekran na żywo”.',
     empty: 'W tej rozmowie nic nie padło.', onlyRead: '„Ekran na żywo” można tylko przeczytać.',
     deleteText: 'Zniknie z listy, także w Desku na komputerze. Zapisu, który należy do Claude albo Codexa, Desk nie kasuje.',
+    deleteOn: (name: string) => `Zniknie z listy na ${name}. Zapisu, który należy do Claude albo Codexa, Desk nie kasuje.`,
   },
 
   yourBots: 'Twoje boty', team: 'Kanał zespołu', teamNote: (n: number) => (n === 1 ? 'Wspólna rozmowa z 1 botem' : `Wspólna rozmowa z ${n} botami`), teamHint: (name: string) => `Napisz do botów, np. @${name}`, teamEmpty: 'Napisz do wszystkich botów naraz. Żeby zapytać jednego, zacznij od @ i jego nazwy.',
@@ -178,6 +179,15 @@ const pl = {
   toReview: (n: number) => `${n} ${n === 1 ? 'czeka' : few(n) ? 'czekają' : 'czeka'} na Twoją ocenę`,
   searchAll: 'Projekty, sesje, rozmowy i akcje', searchTalks: 'Szukaj rozmowy…', actions: 'Akcje', moreFor: (name: string) => `Więcej działań: ${name}`,
   isConnected: 'połączony', notAnswering: 'nie odpowiada', lastSessionsNote: 'Ostatnie sesje. Otworzysz je, a pisać możesz, gdy komputer wróci.', mainBranch: 'główny', newCopyLong: 'Nowy worktree', hideTree: 'Ukryj drzewo pracy', showTree: 'Pokaż drzewo sesji', openSessions: 'Otwarte sesje', openSessionsNote: 'Drzewo z projektami i gałęziami',
+  /** Several computers in one phone. */
+  fleet: {
+    title: 'Komputery', showList: 'Pokazuje listę komputerów', onOthers: (waits: string) => `Na innych: ${waits}`, forYou: (waits: string) => `${waits} na Ciebie`, last: (when: string) => `ostatnio ${when}`, today: (time: string) => `dziś o ${time}`, yesterday: (time: string) => `wczoraj o ${time}`,
+    works: (n: number) => (n ? `${n} ${few(n) ? 'pracują' : 'pracuje'}` : 'Nic nie pracuje'),
+    noneOn: 'Żaden komputer nie odpowiada', noneOnText: 'Sprawdź internet w telefonie. Desk połączy się sam.',
+    hide: 'Schowaj', rings: 'Dzwoni', openThere: 'Otwórz rozmowę', stays: (name: string) => `${name} zostaje połączony.`, eachApart: 'Zgubiony telefon trzeba rozłączyć na każdym komputerze osobno.',
+    rename: 'Zmień nazwę', renameNote: 'Nowa nazwa będzie tylko w tym telefonie', nameTitle: 'Nazwa komputera', nameHint: 'Nazwa w tym telefonie', may: 'Co może ten telefon', sameWifi: 'Działa w tej samej sieci Wi-Fi',
+    leave: 'Rozłączyć?', leaveText: (name: string) => `Ten telefon przestanie widzieć ${name} i dostawać z niego powiadomienia. Agenci pracują tam dalej.`, othersStay: 'Pozostałe komputery zostają połączone.', back: 'Żeby wrócić, zeskanuj nowy kod.',
+  },
   view: 'Widok', chat: 'Czat', fileChangesNote: 'Co agent zmienił w plikach', startedIn: (where: string) => `Start w ${where}`, orOwn: 'Możesz też napisać własną odpowiedź poniżej.', allowCommand: 'Zezwolić na polecenie?', alwaysAllow: 'Zawsze',
   live: 'Rozmowa na żywo', permissions: 'Uprawnienia agenta', permissionOf: (name: string) => `Uprawnienia: ${name}`,
   permissionNotes: { ask: 'Agent pyta przed każdą zmianą pliku i poleceniem.', read: 'Agent czyta i planuje, niczego nie zmienia.', yolo: 'Domyślnie. Zmienia pliki i uruchamia polecenia bez pytania. Claude, a w rozmowie też OpenCode i Vibe, pyta przed wysłaniem na obcy adres, płatnością, publikacją i trwałym usunięciem. Inni agenci pracują bez hamulca.' }, permissionDone: (name: string) => `Uprawnienia: ${name}`,
@@ -306,7 +316,7 @@ const en: Words = {
   waitsInTerminal: 'The agent waits for an answer. Choose from its list in the terminal.', showTerminal: 'Show the terminal', showChat: 'Show the conversation',
   fileChanges: 'File changes', noChanges: 'The agent has not changed any files yet.',
   stopAgent: 'Stop the agent', stopped: 'Agent stopped', closeSession: 'Close and end the session', closeYes: 'Close the session', closeAsk: 'Close this session?',
-  closeText: 'The agent will stop working. File changes stay.', cancel: 'Cancel',
+  closeText: 'The agent will stop working. File changes stay.', closeTextOn: (name) => `The agent on ${name} will stop working. File changes stay.`, cancel: 'Cancel', remove: 'Delete',
   model: 'Model', modelOther: 'Change the model of this agent in the terminal.', modelUnknown: 'Model', modelDefault: 'Default model',
   models: { opus: 'Best for hard tasks', sonnet: 'Faster, for every day', haiku: 'The fastest' },
   modelHint: 'You can change it also while the agent works.', modelNew: 'For this new chat.', modelMove: (agent) => `Choose a model to switch to ${agent}.`,
@@ -369,7 +379,7 @@ const en: Words = {
   choose: 'Choose', task: 'What is to be done?', start: 'Start', starting: 'Starting…', loading: 'Loading…',
 
   notifications: 'Notifications', newCount: (n) => (n === 0 ? 'Nothing new' : `New: ${n}`), talk: 'Live talk', speak: 'Talk to Desk',
-  connectedComputer: 'Connected computer', changeComputer: 'Connect another computer', settings: 'Options', language: 'Language', phoneNotifications: 'Notifications from Desk',
+  connectedComputer: 'Connected computer', changeComputer: 'Add a computer', settings: 'Options', language: 'Language', phoneNotifications: 'Notifications from Desk',
   phoneNotificationsNote: 'Finished work, approval requests, calls and bot replies, also while the screen is off.',
   noticesTitle: 'Turn notifications on?', noticesText: 'Desk tells you when an agent finishes or asks for approval, also while the screen is off.',
   noticesBlocked: 'Notifications from Desk are blocked in the settings of the phone. Turn them on there and come back.',
@@ -387,7 +397,7 @@ const en: Words = {
 
   projects: 'Projects', talks: 'Chats', newIn: (name) => `New session in ${name}`, waits: (n) => `${n} waiting`,
   newTalk: 'New chat', noProject: 'No project', noProjectSmall: 'no project', talkTitle: 'Where do we start?', talkText: 'Ask about anything. A chat needs no project.', writeMessage: 'Write a message',
-  backToList: 'Back to the list', defaultAgent: 'Default agent', rename: 'Rename', talkName: 'Name of the chat', toProject: 'Move to a project', deleteTalk: 'Delete the chat', deleteTalkAsk: 'Delete this chat?', deleteTalkText: 'It also disappears from Desk on the computer.', moved: 'Chat moved', save: 'Save', saving: 'Saving…',
+  backToList: 'Back to the list', defaultAgent: 'Default agent', rename: 'Rename', talkName: 'Name of the chat', toProject: 'Move to a project', deleteTalk: 'Delete the chat', deleteTalkAsk: 'Delete this chat?', deleteTalkText: 'It also disappears from Desk on the computer.', deleteTalkOn: (name) => `It also disappears from Desk on ${name}.`, moved: 'Chat moved', save: 'Save', saving: 'Saving…',
   onlyRecord: 'Only the agent keeps this chat. Write in it, then you can delete it here.',
   voice: {
     tab: 'Voice conversations', screen: 'Live Screen', untitled: 'No command', me: (text) => `You: ${text}`,
@@ -396,6 +406,7 @@ const en: Words = {
     noneTitle: 'No voice conversations yet', noneText: 'Questions asked with the Fn key, calls and “Live Screen” will appear here.',
     empty: 'Nothing was said in this conversation.', onlyRead: '“Live Screen” can only be read.',
     deleteText: 'It leaves the list, also in Desk on the computer. The record that belongs to Claude or Codex is not deleted.',
+    deleteOn: (name) => `It leaves the list on ${name}. The record that belongs to Claude or Codex is not deleted.`,
   },
 
   yourBots: 'Your bots', team: 'Team channel', teamNote: (n) => (n === 1 ? 'A shared chat with 1 bot' : `A shared chat with ${n} bots`), teamHint: (name) => `Write to the bots, e.g. @${name}`, teamEmpty: 'Write to all bots at once. To ask one, start with @ and its name.',
@@ -436,6 +447,14 @@ const en: Words = {
   toReview: (n) => `${n} ${n === 1 ? 'waits' : 'wait'} for your review`,
   searchAll: 'Projects, sessions, chats and actions', searchTalks: 'Search chats…', actions: 'Actions', moreFor: (name) => `More actions: ${name}`,
   isConnected: 'connected', notAnswering: 'not answering', lastSessionsNote: 'The last sessions. You can open them, and write once the computer is back.', mainBranch: 'main', newCopyLong: 'New worktree', hideTree: 'Hide the work tree', showTree: 'Show the session tree', openSessions: 'Open sessions', openSessionsNote: 'The tree of projects and branches',
+  fleet: {
+    title: 'Computers', showList: 'Shows the list of computers', onOthers: (waits) => `On the others: ${waits}`, forYou: (waits) => `${waits} for you`, last: (when) => `last seen ${when}`, today: (time) => `today at ${time}`, yesterday: (time) => `yesterday at ${time}`,
+    works: (n) => (n ? `${n} working` : 'Nothing is working'),
+    noneOn: 'No computer answers', noneOnText: 'Check the internet on the phone. Desk will connect by itself.',
+    hide: 'Hide', rings: 'Calling', openThere: 'Open the conversation', stays: (name) => `${name} stays connected.`, eachApart: 'A lost phone has to be disconnected on each computer.',
+    rename: 'Rename', renameNote: 'The new name stays in this phone', nameTitle: 'Name of the computer', nameHint: 'Name in this phone', may: 'What this phone may do', sameWifi: 'Works in the same Wi-Fi network',
+    leave: 'Disconnect?', leaveText: (name) => `This phone will no longer see ${name} or get its notifications. The agents there go on working.`, othersStay: 'The other computers stay connected.', back: 'To come back, scan a new code.',
+  },
   view: 'View', chat: 'Chat', fileChangesNote: 'What the agent changed in files', startedIn: (where) => `Started in ${where}`, orOwn: 'You can also write your own answer below.', allowCommand: 'Allow this command?', alwaysAllow: 'Always',
   live: 'Live talk', permissions: 'Permissions of the agent', permissionOf: (name) => `Permissions: ${name}`,
   permissionNotes: { ask: 'The agent asks before each file change and command.', read: 'The agent reads and plans, and changes nothing.', yolo: 'Default. Changes files and runs commands without asking. Claude, and in a chat also OpenCode and Vibe, asks before sending to a foreign address, paying, publishing and deleting for good. Other agents work without the safety brake.' }, permissionDone: (name) => `Permissions: ${name}`,

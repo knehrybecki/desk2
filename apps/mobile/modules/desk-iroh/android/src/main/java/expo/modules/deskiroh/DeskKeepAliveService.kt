@@ -51,11 +51,17 @@ class DeskKeepAliveService : Service() {
     const val CALL_CHANNEL_ID = "desk-incoming-call-v1"
     const val NOTICE_ID = 4202
     @Volatile private var running: DeskKeepAliveService? = null
-    /** The conversation open in the app, as Desk names it. */
+    /** The computer and the conversation open in the app, as Desk names it. */
+    @Volatile var openNode: String? = null
     @Volatile var openChat: String? = null
 
+    /** Each computer has its own place on the phone: what one says never replaces the word of another. */
+    private fun tagOf(kind: String, node: String) = "$kind:$node"
+    /** A notification of this computer, from here or from `desk-calls`, or from the time of a single computer. */
+    private fun isOf(tag: String?, node: String): Boolean = tag != null && (tag.endsWith(":$node") || tag.startsWith("$CALL:$node/") || ':' !in tag)
+
     /** The app says what is set there. It cannot undo a stop: only `clearStop` or "Resume" does. */
-    internal fun start(context: Context, settings: LinkSettings): Boolean {
+    internal fun start(context: Context, settings: Places): Boolean {
       val store = LinkStore(context)
       store.save(settings)
       if (mayRun(context)) return launch(context)
@@ -69,7 +75,7 @@ class DeskKeepAliveService : Service() {
       return false
     }
 
-    internal fun mayRun(context: Context): Boolean = LinkStore(context).let { mayRun(it.load(), it.stopped, canShow(context)) }
+    internal fun mayRun(context: Context): Boolean = LinkStore(context).let { mayRunAny(it.load(), it.stopped, canShow(context)) }
 
     /** Notifications of Desk are allowed in the settings of the phone. */
     private fun canShow(context: Context): Boolean {
@@ -125,15 +131,18 @@ class DeskKeepAliveService : Service() {
     /** False when the service does not run. */
     internal fun poke(): Boolean {
       val service = running ?: return false
-      val loop = service.loop ?: return false
-      if (loop.isResting()) {
-        // Before the alarm's own hold on the processor ends; the loop lets go when it rests again.
-        service.hold(loop, WORK_MS)
-        loop.poke()
-      } else {
-        // Only awake does the phone learn that the connection is gone, and then the loop dials.
-        if (loop.isLost()) service.hold(loop, WORK_MS)
-        service.wakeLater(GUARD_MS)
+      if (service.loops.isEmpty()) return false
+      for (node in service.wakes.due()) {
+        val loop = service.loops[node] ?: continue
+        if (loop.isResting()) {
+          // Before the alarm's own hold on the processor ends; the loop lets go when it rests again.
+          service.hold(loop, WORK_MS)
+          loop.poke()
+        } else {
+          // Only awake does the phone learn that the connection is gone, and then the loop dials.
+          if (loop.isLost()) service.hold(loop, WORK_MS)
+          service.wakes.plan(node, GUARD_MS)
+        }
       }
       return true
     }
@@ -146,19 +155,19 @@ class DeskKeepAliveService : Service() {
       return if (lastColon > 0) rest.substring(0, lastColon) else ""
     }
 
-    /** The user is in the app and sees everything there. */
-    fun clearNotices(context: Context) {
+    /** The user has this computer on the screen and sees everything there. The others go on waiting. */
+    fun clearNotices(context: Context, node: String) {
       val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
       var hadCall = false
       manager.activeNotifications.forEach { n ->
-        val isCall = n.tag == CALL || (n.tag != null && n.tag.startsWith("desk-call:"))
-        if (n.id == NOTICE_ID || isCall) {
+        val isCall = n.tag != null && (n.tag == CALL || n.tag.startsWith("$CALL:"))
+        if ((n.id == NOTICE_ID || isCall) && isOf(n.tag, node)) {
           if (isCall) hadCall = true
           manager.cancel(n.tag, n.id)
         }
       }
       if (hadCall) {
-        context.sendBroadcast(Intent("expo.modules.deskcalls.action.DISMISS_RING").setPackage(context.packageName))
+        context.sendBroadcast(Intent("expo.modules.deskcalls.action.DISMISS_RING").setPackage(context.packageName).putExtra("node", node))
       }
     }
 
@@ -180,9 +189,15 @@ class DeskKeepAliveService : Service() {
     }
   }
 
-  @Volatile private var loop: NoticeLoop? = null
+  /** One for each computer, by its node. They share the socket (`SOCKETS` in the Rust library), the wake lock and the alarm. */
+  private val loops = java.util.concurrent.ConcurrentHashMap<String, NoticeLoop>()
+  @Volatile private var places: Map<String, Place> = emptyMap()
+  private val wakes = Wakes({ SystemClock.elapsedRealtime() }, ::setAlarm)
+  private val holds = Holds { SystemClock.elapsedRealtime() }
+  private val links = Links()
+  /** The computers that count on this phone to show their notices. */
+  private val counting = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
   private var awake: PowerManager.WakeLock? = null
-  private var state: LinkState? = null
   private var english = false
   /** Saying goodbye, without a notification of its own. */
   @Volatile private var quiet = false
@@ -190,22 +205,23 @@ class DeskKeepAliveService : Service() {
   private val main = Handler(Looper.getMainLooper())
 
   private val screen = object : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) { loop?.look(network = false) }
+    override fun onReceive(context: Context, intent: Intent) { loops.values.forEach { it.look(network = false) } }
   }
   private val declineCallReceiver = object : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
       if (intent.action != ACTION_DECLINE_CALL) return
       val ringId = intent.getStringExtra("ringId").orEmpty()
-      cancelCallNotifications()
+      places.keys.filter { isRingOf(ringId, it) }.forEach(::cancelCallNotifications)
       if (ringId.isNotBlank()) declineCallInBackground(ringId)
     }
   }
   private val network = object : ConnectivityManager.NetworkCallback() {
     override fun onAvailable(network: Network) {
-      val loop = loop ?: return
-      // From Wi-Fi to the mobile network: the old connection is silent, and only awake does the phone notice.
-      if (!loop.isResting()) hold(loop, WORK_MS)
-      loop.look(network = true)
+      for (loop in loops.values) {
+        // From Wi-Fi to the mobile network: the old connection is silent, and only awake does the phone notice.
+        if (!loop.isResting()) hold(loop, WORK_MS)
+        loop.look(network = true)
+      }
     }
   }
   private val networks get() = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
@@ -236,15 +252,20 @@ class DeskKeepAliveService : Service() {
 
   /** Swiping Desk out of Recents on OEM builds (e.g. Xiaomi/MIUI) can stop the service; schedule a clean restart. */
   override fun onTaskRemoved(rootIntent: Intent?) {
-    if (mayRun(this)) wakeLater(2_000L)
+    if (mayRun(this)) setAlarm(2_000L)
     super.onTaskRemoved(rootIntent)
   }
 
   private fun end() {
-    val old = loop
-    loop = null
-    old?.finish()
+    loops.keys.toList().forEach(::endOne)
     synchronized(this) { awake?.takeIf { it.isHeld }?.release() }
+  }
+
+  private fun endOne(node: String) {
+    val old = loops.remove(node) ?: return
+    old.finish()
+    wakes.forget(node)
+    synchronized(this) { holds.hold(node, 0) }
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -287,47 +308,74 @@ class DeskKeepAliveService : Service() {
       return START_NOT_STICKY
     }
     // Something may have changed between the call and now, or Android has brought the service back.
-    if (settings == null || !mayRun(settings, store.stopped, canShow(this))) return goQuiet(settings)
+    if (settings == null || !mayRunAny(settings, store.stopped, canShow(this))) return goQuiet(settings)
     follow(settings)
     return START_STICKY
   }
 
-  private fun follow(settings: LinkSettings) {
+  private fun follow(settings: Places) {
     running = this
-    val old = loop
-    if (old != null && old.settings == settings && old.isAlive) {
-      old.poke()
-      return
+    val next = settings.all.associateBy { it.link.node }
+    // A computer that has left this phone: nothing of it stays on the screen, so nothing of it can be answered.
+    for (gone in places.keys - next.keys) {
+      endOne(gone)
+      counting.remove(gone)
+      cancelNotices(gone)
     }
-    end()
+    places = next
+    // Also what stayed from a time when the service did not run.
     try {
-      NativeBridge.prepare(this)
-      // Started only once it is the current one, or its first call for the wake lock would be ignored.
-      NoticeLoop(settings, Hands()).let { loop = it; it.start() }
-    } catch (_: LinkageError) {
-      // A build without the native library has no connection at all.
+      manager.activeNotifications.filter { n -> n.id == NOTICE_ID && n.tag?.contains(':') == true && next.keys.none { isOf(n.tag, it) } }.forEach { manager.cancel(it.tag, it.id) }
+    } catch (_: Exception) {}
+    links.keep(next.keys)
+    for ((node, place) in next) {
+      val wanted = settings.of(place)
+      val old = loops[node]
+      if (old != null && old.settings == wanted && old.isAlive) {
+        old.poke()
+        continue
+      }
+      endOne(node)
+      try {
+        NativeBridge.prepare(this)
+        // Started only once it is the current one, or its first call for the wake lock would be ignored.
+        NoticeLoop(wanted, Hands(node)).let { loops[node] = it; it.start() }
+      } catch (_: LinkageError) {
+        // A build without the native library has no connection at all.
+      }
     }
+    if (!quiet) manager.notify(NOTIFICATION_ID, buildNotification(stateText()))
+  }
+
+  private fun cancelNotices(node: String) {
+    cancelCallNotifications(node)
+    try {
+      manager.activeNotifications.filter { it.id == NOTICE_ID && isOf(it.tag, node) }.forEach { manager.cancel(it.tag, it.id) }
+    } catch (_: Exception) {}
   }
 
   /** The notification goes at once. Desk hears of it in the next seconds, and then the service ends. */
-  private fun goQuiet(settings: LinkSettings?): Int {
+  private fun goQuiet(settings: Places?): Int {
     quiet = true
     stopForeground(STOP_FOREGROUND_REMOVE)
     if (settings != null) follow(settings.copy(notices = false))
-    val goodbye = loop
-    if (settings == null || goodbye == null) {
+    val goodbye = loops.values.toList()
+    if (settings == null || goodbye.isEmpty()) {
       end()
       stopSelf(lastId)
     } else {
       // Dialing a computer that is off takes over a minute. Desk hears it then at the next opening of the app.
-      main.postDelayed({ leave(goodbye) }, GOODBYE_MS)
+      main.postDelayed({ goodbye.forEach(::leave) }, GOODBYE_MS)
     }
     return START_NOT_STICKY
   }
 
-  /** On the main thread, where a new start would have replaced this loop. */
+  /** On the main thread, where a new start would have replaced this loop. The last one ends the service. */
   private fun leave(done: NoticeLoop) {
-    if (done !== loop) return
+    val node = done.settings.link.node
+    if (done !== loops[node]) return
+    endOne(node)
+    if (loops.isNotEmpty()) return
     end()
     stopForeground(STOP_FOREGROUND_REMOVE)
     stopSelf(lastId)
@@ -335,40 +383,46 @@ class DeskKeepAliveService : Service() {
 
   /** Always with an end: whatever happens to the loop, the phone falls asleep again. */
   @Synchronized private fun hold(loop: NoticeLoop, ms: Long) {
-    if (loop !== this.loop || !loop.isAlive) return
+    val node = loop.settings.link.node
+    if (loop !== loops[node] || !loop.isAlive) return
     val lock = awake ?: (getSystemService(Context.POWER_SERVICE) as PowerManager)
       .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "desk:notices").apply { setReferenceCounted(false) }.also { awake = it }
-    // Without counting: a new time takes the place of the old one, also a shorter one.
-    if (ms > 0) lock.acquire(ms) else if (lock.isHeld) lock.release()
+    // Without counting: a new time takes the place of the old one, also a shorter one. It is the longest that any of them needs.
+    val left = holds.hold(node, ms)
+    if (left > 0) lock.acquire(left) else if (lock.isHeld) lock.release()
   }
 
-  private fun wakeLater(delay: Long) {
+  /** The only alarm of the service, for all computers. */
+  private fun setAlarm(delay: Long) {
     val intent = Intent(this, DeskWakeReceiver::class.java).setAction(DeskWakeReceiver.ACTION_POKE)
     val alarm = PendingIntent.getBroadcast(this, 3, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     (getSystemService(Context.ALARM_SERVICE) as AlarmManager)
       .setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + delay, alarm)
   }
 
-  private fun cancelCallNotifications() {
-    manager.cancel(CALL, NOTICE_ID)
+  private fun cancelCallNotifications(node: String) {
+    manager.cancel(tagOf(CALL, node), NOTICE_ID)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
       try {
         manager.activeNotifications
-          .filter { it.tag == CALL || (it.tag != null && it.tag.startsWith("desk-call:")) }
+          .filter { it.tag == CALL || it.tag == tagOf(CALL, node) || it.tag?.startsWith("$CALL:$node/") == true }
           .forEach { manager.cancel(it.tag, it.id) }
       } catch (_: Exception) {}
     }
-    sendBroadcast(Intent("expo.modules.deskcalls.action.DISMISS_RING").setPackage(packageName))
+    // The ring of another computer stays on the screen.
+    sendBroadcast(Intent("expo.modules.deskcalls.action.DISMISS_RING").setPackage(packageName).putExtra("node", node))
   }
 
   private fun declineCallInBackground(ringId: String) {
-    val settings = LinkStore(this).load() ?: return
+    // Only the computer that rings hears it; the ring of one that has left goes nowhere.
+    val place = LinkStore(this).load()?.all?.firstOrNull { isRingOf(ringId, it.link.node) } ?: return
+    val id = ringId.removePrefix("${place.link.node}/").ifEmpty { return }
     Thread({
       var ptr = 0L
       try {
         NativeBridge.prepare(this)
-        ptr = DeskClients.shared.acquire(settings.link)
-        val req = JSONObject().put("type", "callEnd").put("callId", ringId).toString()
+        ptr = DeskClients.shared.acquire(place.link)
+        val req = JSONObject().put("type", "callEnd").put("callId", id).toString()
         NativeBridge.request(ptr, req.toByteArray(Charsets.UTF_8))
       } catch (_: Throwable) {
         // Best-effort; JS also drops the ring if it wakes up.
@@ -388,40 +442,50 @@ class DeskKeepAliveService : Service() {
   private val manager get() = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
   /** What the loop needs from Android. */
-  private inner class Hands : NoticeLoop.Host {
+  private inner class Hands(private val node: String) : NoticeLoop.Host {
+    private val name get() = places[node]?.name.orEmpty()
+    private val title get() = name.ifEmpty { "Desk" }
+    /** Two notifications of different computers must not share an intent: Android would put the newer one into both. */
+    private fun code(what: Int) = (node.hashCode() shl 3) or what
+    private fun link(base: String, kind: String) = Uri.parse("$base${if ('?' in base) '&' else '?'}pc=$node&kind=$kind")
+
     override fun canShow(): Boolean = canShow(this@DeskKeepAliveService)
 
     override fun isRingBlocked(): Boolean = isCallSilenced(this@DeskKeepAliveService)
 
-    override fun told(shows: Boolean) { LinkStore(this@DeskKeepAliveService).expected = shows }
+    override fun told(shows: Boolean) {
+      if (shows) counting.add(node) else counting.remove(node)
+      LinkStore(this@DeskKeepAliveService).expected = counting.isNotEmpty()
+    }
 
     override fun done(loop: NoticeLoop) { main.post { leave(loop) } }
 
     override fun show(notice: Notice): Boolean {
       val inFront = isInFront()
       if (notice.kind == CALL) {
-        // When the app is awake on screen, `useLiveCall` shows the incoming call screen and plays the ringtone itself.
-        if (inFront) return true
+        // When the app is awake with this computer on its screen, `useLiveCall` shows the call and plays the ringtone itself.
+        if (inFront && (openNode == null || openNode == node)) return true
         if (!canShowCall(this@DeskKeepAliveService)) return false
-        val ringId = callIdFromNoticeId(notice.id)
+        val ringId = ringOf(node, callIdFromNoticeId(notice.id))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
           try {
             manager.activeNotifications
-              .filter { it.tag != null && it.tag.startsWith("desk-call:") }
+              .filter { it.tag == tagOf(CALL, node) || it.tag?.startsWith("$CALL:$node/") == true }
               .forEach { manager.cancel(it.tag, it.id) }
           } catch (_: Exception) {}
         }
-        val open = packageManager.getLaunchIntentForPackage(packageName)
-        val tap = open?.let { pending(it, 2) }
+        val open = if (name.isEmpty()) packageManager.getLaunchIntentForPackage(packageName)
+          else Intent(Intent.ACTION_VIEW, link("desk://notifications", CALL)).setPackage(packageName)
+        val tap = open?.let { pending(it, code(2)) }
         val ringScreenIntent = Intent("expo.modules.deskcalls.action.RING")
           .setPackage(packageName)
           .putExtra("ringId", ringId)
-          .putExtra("title", "Desk")
+          .putExtra("title", if (name.isEmpty()) "Desk" else "Desk · $name")
           .putExtra("body", notice.text)
-          .putExtra("tag", notice.kind)
+          .putExtra("tag", tagOf(notice.kind, node))
           .putExtra("notificationId", NOTICE_ID)
         val fullScreenTarget = if (packageManager.resolveActivity(ringScreenIntent, 0) != null) {
-          pending(ringScreenIntent, 4)
+          pending(ringScreenIntent, code(4))
         } else {
           tap
         }
@@ -429,10 +493,10 @@ class DeskKeepAliveService : Service() {
           .setPackage(packageName)
           .putExtra("directAction", "answer")
           .putExtra("ringId", ringId)
-          .putExtra("tag", notice.kind)
+          .putExtra("tag", tagOf(notice.kind, node))
           .putExtra("notificationId", NOTICE_ID)
         val answerTarget = if (packageManager.resolveActivity(answerIntent, 0) != null) {
-          pending(answerIntent, 5)
+          pending(answerIntent, code(5))
         } else {
           tap
         }
@@ -440,11 +504,11 @@ class DeskKeepAliveService : Service() {
           .setPackage(packageName)
           .putExtra("ringId", ringId)
         val declineTarget = PendingIntent.getBroadcast(
-          this@DeskKeepAliveService, 6, declineIntent,
+          this@DeskKeepAliveService, code(6), declineIntent,
           PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val builder = builder(CALL_CHANNEL_ID)
-          .setContentTitle("Desk")
+          .setContentTitle(title)
           .setContentText(notice.text)
           .setStyle(Notification.BigTextStyle().bigText(notice.text))
           .setAutoCancel(true)
@@ -463,50 +527,51 @@ class DeskKeepAliveService : Service() {
         }
         val notification = builder.build()
         notification.flags = notification.flags or Notification.FLAG_INSISTENT
-        manager.notify(notice.kind, NOTICE_ID, notification)
+        manager.notify(tagOf(notice.kind, node), NOTICE_ID, notification)
         return true
       }
-      if (notice.isOnScreen(inFront, openChat)) return true
+      if (notice.isOnScreen(inFront, openChat, samePlace = openNode == node)) return true
       // Switched off while the question waited: Android would drop it without a word.
       if (!canShow()) return false
       val missed = notice.kind == MISSED_CALL && notice.chat.isNotEmpty()
       val open = if (missed) {
-        Intent(Intent.ACTION_VIEW, Uri.parse("desk://open?chat=" + Uri.encode(notice.chat))).setPackage(packageName)
+        Intent(Intent.ACTION_VIEW, link("desk://open?chat=" + Uri.encode(notice.chat), notice.kind)).setPackage(packageName)
       } else {
-        Intent(Intent.ACTION_VIEW, Uri.parse("desk://notifications")).setPackage(packageName)
+        Intent(Intent.ACTION_VIEW, link("desk://notifications", notice.kind)).setPackage(packageName)
       }
       val builder = builder(NOTICE_CHANNEL_ID)
-        .setContentTitle("Desk")
+        .setContentTitle(title)
         .setContentText(notice.text)
         .setStyle(Notification.BigTextStyle().bigText(notice.text))
         .setAutoCancel(true)
         .setCategory(Notification.CATEGORY_MESSAGE)
-        // The text names nothing, so it may stand on a locked screen.
+        // The text names nothing but the computer, so it may stand on a locked screen.
         .setVisibility(Notification.VISIBILITY_PUBLIC)
-      builder.setContentIntent(pending(open, if (missed) 3 else 1))
-      // A newer one of the same kind takes the place of the older, as on the iPhone, and sounds again.
+      builder.setContentIntent(pending(open, code(if (missed) 3 else 1)))
+      // A newer one of the same kind and computer takes the place of the older, as on the iPhone, and sounds again.
       // Android drops everything above 50 notifications of one app.
-      manager.notify(notice.kind, NOTICE_ID, builder.build())
+      manager.notify(tagOf(notice.kind, node), NOTICE_ID, builder.build())
       return true
     }
 
     override fun hide(group: String) {
       if (group == CALL) {
-        cancelCallNotifications()
+        cancelCallNotifications(node)
       } else {
+        manager.cancel(tagOf(group, node), NOTICE_ID)
+        // From before several computers.
         manager.cancel(group, NOTICE_ID)
       }
     }
 
     override fun state(loop: NoticeLoop, state: LinkState) {
-      if (quiet || loop !== this@DeskKeepAliveService.loop || this@DeskKeepAliveService.state == state) return
-      this@DeskKeepAliveService.state = state
+      if (quiet || loop !== loops[node] || !links.set(node, state)) return
       manager.notify(NOTIFICATION_ID, buildNotification(stateText()))
     }
 
     override fun stayAwake(loop: NoticeLoop, ms: Long) = hold(loop, ms)
 
-    override fun wakeLater(delay: Long) = this@DeskKeepAliveService.wakeLater(delay)
+    override fun wakeLater(delay: Long) = wakes.plan(node, delay)
 
     override fun inFront(): Boolean = isInFront()
 
@@ -517,7 +582,20 @@ class DeskKeepAliveService : Service() {
     override fun slept(): Long = SystemClock.elapsedRealtime() - SystemClock.uptimeMillis()
   }
 
-  private fun stateText(): String = when (state) {
+  private fun stateText(): String {
+    val n = places.size
+    if (n < 2) return oneText(places.keys.firstOrNull()?.let(links::of))
+    return when (links.common()) {
+      LinkState.ON -> inAppLanguage("Połączono z $n komputerami, powiadomienia działają", "Connected to $n computers, notifications work")
+      LinkState.OFF -> inAppLanguage("Połączono z $n komputerami, powiadomienia wyłączone", "Connected to $n computers, notifications are off")
+      LinkState.OLD_DESK -> inAppLanguage("Zaktualizuj Desk na komputerach, żeby dostawać powiadomienia", "Update Desk on the computers to get notifications")
+      LinkState.QUIET -> inAppLanguage("Na komputerach nic nie pracuje, sprawdzam co kilka minut", "Nothing works on the computers, checking every few minutes")
+      LinkState.AWAY -> inAppLanguage("Brak połączenia z komputerami", "No connection to the computers")
+      null -> inAppLanguage("Dostępne komputery: ${links.there()} z $n, powiadomienia działają", "Computers there: ${links.there()} of $n, notifications work")
+    }
+  }
+
+  private fun oneText(state: LinkState?): String = when (state) {
     LinkState.ON -> inAppLanguage("Połączono z komputerem, powiadomienia działają", "Connected to the computer, notifications work")
     LinkState.OFF -> inAppLanguage("Połączono z komputerem, powiadomienia wyłączone", "Connected to the computer, notifications are off")
     LinkState.OLD_DESK -> inAppLanguage("Zaktualizuj Desk na komputerze, żeby dostawać powiadomienia", "Update Desk on the computer to get notifications")

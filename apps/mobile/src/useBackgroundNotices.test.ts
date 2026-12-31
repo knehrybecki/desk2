@@ -7,7 +7,7 @@ const env = vi.hoisted(() => {
     change(s: string) { env.now = s; for (const f of [...listeners]) f(s); },
   };
 });
-vi.mock('react', () => ({ useEffect: (run: () => void, deps: unknown[]) => { env.effects.push(run); env.deps.push(deps); } }));
+vi.mock('react', () => ({ useRef: (current: unknown) => ({ current }), useEffect: (run: () => void, deps: unknown[]) => { env.effects.push(run); env.deps.push(deps); } }));
 vi.mock('react-native', () => ({
   Platform: { get OS() { return env.os; } },
   AppState: { get currentState() { return env.now; }, addEventListener: (_: string, f: (s: string) => void) => { env.listeners.add(f); return { remove: () => { env.listeners.delete(f); } }; } },
@@ -28,7 +28,7 @@ function run(on: boolean | null, paired = true) {
 describe('useBackgroundNotices', () => {
   it('gives the service the computer and the switch, also at every return to the app', () => {
     const { startKeepAlive, clearNotices, leave, stop } = run(true);
-    expect(startKeepAlive).toHaveBeenCalledWith('key', 'home', null, ['10.0.0.1:1'], true, true);
+    expect(startKeepAlive).toHaveBeenCalledWith('key', JSON.stringify([{ ...host, name: '' }]), true, true);
     env.change!('background');
     expect(startKeepAlive).toHaveBeenCalledTimes(1);
     env.change!('active');
@@ -48,19 +48,19 @@ describe('useBackgroundNotices', () => {
   });
   it('names the conversation on the screen, and forgets it when the screen changes', () => {
     const { setOpenChat, leave } = run(true);
-    expect(setOpenChat.mock.calls).toEqual([['app-1']]);
+    expect(setOpenChat.mock.calls).toEqual([['home', 'app-1']]);
     leave!();
-    expect(setOpenChat).toHaveBeenLastCalledWith(null);
+    expect(setOpenChat).toHaveBeenLastCalledWith(null, null);
   });
   // Android calls the app visible for some 5 s after it has left the screen. A notice of that time was confirmed and never shown.
   it('no conversation is on the screen from the moment the app leaves it', () => {
     const { setOpenChat } = run(true);
     env.change!('background');
-    expect(setOpenChat).toHaveBeenLastCalledWith(null);
+    expect(setOpenChat).toHaveBeenLastCalledWith(null, null);
     env.change!('active');
-    expect(setOpenChat).toHaveBeenLastCalledWith('app-1');
+    expect(setOpenChat).toHaveBeenLastCalledWith('home', 'app-1');
     env.now = 'background';
-    expect(run(true).setOpenChat.mock.calls).toEqual([[null]]);
+    expect(run(true).setOpenChat.mock.calls).toEqual([[null, null]]);
     env.now = 'active';
   });
   // The service itself refuses until then, so the switch it hears about stays as the user set it.
@@ -74,7 +74,7 @@ describe('useBackgroundNotices', () => {
     expect(env.deps[0]).toEqual(env.deps[2]);
   });
   it('tells the service that notifications are off, and nothing before the switch is known', () => {
-    expect(run(false).startKeepAlive).toHaveBeenCalledWith('key', 'home', null, ['10.0.0.1:1'], false, true);
+    expect(run(false).startKeepAlive).toHaveBeenCalledWith('key', JSON.stringify([{ ...host, name: '' }]), false, true);
     expect(run(null).startKeepAlive).not.toHaveBeenCalled();
     expect(run(true, false).startKeepAlive).not.toHaveBeenCalled();
     env.os = 'ios';

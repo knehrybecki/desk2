@@ -27,6 +27,8 @@ export type ApprovalNotificationData = {
   kind: typeof APPROVAL_NOTIFICATION_KIND;
   requestId: string;
   nonce: string;
+  /** The computer that asked; missing from an older app. */
+  pc?: string;
 };
 
 export interface ApprovalNotificationPayload {
@@ -51,6 +53,8 @@ export interface ReconcileApprovalNotificationsInput {
   appState: string | null | undefined;
   enabled: boolean;
   redactedBody?: string;
+  /** The computer that asks. Its name is the title when the phone has several. */
+  pc?: { node: string; name: string };
   nowSec?: number;
   ttlSec?: number;
   generateNonce?: () => string | null;
@@ -70,7 +74,10 @@ export type ApprovalNotificationDecision =
       nonce: string;
       requiresAuth: boolean;
     }
-  | { type: 'open'; requestId?: string; reason: 'tap' | 'expired' }
+  /** `from`, `what`: the tag and the kind of a notification that came through the server. */
+  | { type: 'open'; requestId?: string; reason: 'tap' | 'expired'; from?: string; what?: string }
+  /** It belongs to another computer than the one on the screen: nothing is answered here. */
+  | { type: 'elsewhere'; pc: string }
   | {
       type: 'ignore';
       reason:
@@ -91,6 +98,8 @@ export interface ResolveApprovalNotificationActionInput {
   ttlSec?: number;
   pendingRequestIds: ReadonlySet<string>;
   expectedNonces: ReadonlyMap<string, string>;
+  /** The computer that `pendingRequestIds` and `expectedNonces` belong to. */
+  here?: string | null;
 }
 
 export function createEmptyApprovalNotificationState(): ApprovalNotificationState {
@@ -226,6 +235,7 @@ export function reconcileApprovalNotifications(
     nowSec,
     ttlSec,
     generateNonce,
+    pc,
   } = input;
 
   const uniqueActive: RemotePermissionRequest[] = [];
@@ -261,12 +271,13 @@ export function reconcileApprovalNotifications(
       notify.push({
         id: request.id,
         notificationId: getApprovalNotificationId(request.id),
-        title: 'Desk',
+        title: pc?.name || 'Desk',
         body: redactedBody.trim() || APPROVAL_NOTIFICATION_REDACTED_BODY,
         data: {
           kind: APPROVAL_NOTIFICATION_KIND,
           requestId: request.id,
           nonce,
+          ...(pc && { pc: pc.node }),
         },
         categoryIdentifier: APPROVAL_NOTIFICATION_CATEGORY,
       });
@@ -329,11 +340,16 @@ export function resolveApprovalNotificationAction(
     ttlSec,
     pendingRequestIds,
     expectedNonces,
+    here,
   } = input;
 
   if (typeof data === 'object' && data !== null && 'kind' in data && data.kind === DESK_PUSH_KIND) {
     return actionIdentifier === defaultActionIdentifier
-      ? { type: 'open', reason: 'tap' }
+      ? {
+          type: 'open', reason: 'tap',
+          ...('from' in data && typeof data.from === 'string' && { from: data.from }),
+          ...('what' in data && typeof data.what === 'string' && { what: data.what }),
+        }
       : { type: 'ignore', reason: 'unknown_action' };
   }
   if (
@@ -351,6 +367,9 @@ export function resolveApprovalNotificationAction(
   ) {
     return { type: 'ignore', reason: 'invalid' };
   }
+
+  // Before anything else: the same id may wait on two computers, and only the one that asked may hear an answer.
+  if (here && 'pc' in data && typeof data.pc === 'string' && data.pc !== here) return { type: 'elsewhere', pc: data.pc };
 
   // Approving is never a notification action: a legacy "allow" response opens the app like a tap.
   const isAnswerAction = actionIdentifier === APPROVAL_ACTION_REJECT;

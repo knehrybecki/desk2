@@ -12,36 +12,57 @@ import javax.crypto.spec.GCMParameterSpec
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** What the background service needs to work without the app: `notices` and `english` as set in the app. */
+/** What the loop of one computer needs to work without the app: `notices` and `english` as set in the app. */
 internal data class LinkSettings(val link: Link, val notices: Boolean, val english: Boolean)
+
+/** One computer of this phone. `name` stands over its notifications; empty when there is only one. */
+internal data class Place(val link: Link, val name: String)
+
+/** All computers of this phone, for the one service that watches them. */
+internal data class Places(val all: List<Place>, val notices: Boolean, val english: Boolean) {
+  fun of(place: Place) = LinkSettings(place.link, notices, english)
+
+  fun toJson(): JSONObject = JSONObject().put("notices", notices).put("english", english)
+    .put("secret", all.firstOrNull()?.link?.secret ?: "")
+    .put("places", JSONArray(all.map { (link, name) ->
+      JSONObject().put("node", link.node).put("relay", link.relay ?: JSONObject.NULL).put("addrs", JSONArray(link.addrs)).put("name", name)
+    }))
+
+  companion object {
+    /** Also what an older app has left: the one computer in the place of the list. */
+    fun from(json: JSONObject): Places {
+      val secret = json.getString("secret")
+      val list = json.optJSONArray("places") ?: JSONArray().put(json)
+      return Places(read(secret, list), json.getBoolean("notices"), json.getBoolean("english"))
+    }
+
+    fun read(secret: String, list: JSONArray): List<Place> = List(list.length()) { i ->
+      val one = list.getJSONObject(i)
+      val addrs = one.getJSONArray("addrs")
+      Place(Link(secret, one.getString("node"), if (one.isNull("relay")) null else one.getString("relay"), List(addrs.length()) { addrs.getString(it) }), one.optString("name"))
+    }
+  }
+}
 
 /** The only rule for the service in the background: without a notice to show it has no reason to run. */
 internal fun mayRun(settings: LinkSettings?, stopped: Boolean, canShow: Boolean): Boolean = settings?.notices == true && !stopped && canShow
+internal fun mayRunAny(places: Places?, stopped: Boolean, canShow: Boolean): Boolean = mayRun(places?.all?.firstOrNull()?.let(places::of), stopped, canShow)
 
 /** Kept for the time after a restart of the phone or of the process. A key in Android Keystore encrypts it. */
 internal class LinkStore(context: Context) {
   private val prefs = context.applicationContext.getSharedPreferences("desk-link", Context.MODE_PRIVATE)
 
-  fun save(value: LinkSettings) {
-    val json = JSONObject()
-      .put("secret", value.link.secret).put("node", value.link.node).put("relay", value.link.relay ?: JSONObject.NULL)
-      .put("addrs", JSONArray(value.link.addrs)).put("notices", value.notices).put("english", value.english)
+  fun save(value: Places) {
     val cipher = Cipher.getInstance(TRANSFORMATION).apply { init(Cipher.ENCRYPT_MODE, key()) }
-    val sealed = cipher.iv + cipher.doFinal(json.toString().toByteArray(Charsets.UTF_8))
+    val sealed = cipher.iv + cipher.doFinal(value.toJson().toString().toByteArray(Charsets.UTF_8))
     prefs.edit().putString(NAME, Base64.encodeToString(sealed, Base64.NO_WRAP)).apply()
   }
 
-  fun load(): LinkSettings? = try {
+  fun load(): Places? = try {
     prefs.getString(NAME, null)?.let { text ->
       val sealed = Base64.decode(text, Base64.NO_WRAP)
       val cipher = Cipher.getInstance(TRANSFORMATION).apply { init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, sealed, 0, IV)) }
-      val json = JSONObject(String(cipher.doFinal(sealed, IV, sealed.size - IV), Charsets.UTF_8))
-      val addrs = json.getJSONArray("addrs")
-      val link = Link(
-        json.getString("secret"), json.getString("node"),
-        if (json.isNull("relay")) null else json.getString("relay"), List(addrs.length()) { addrs.getString(it) }
-      )
-      LinkSettings(link, json.getBoolean("notices"), json.getBoolean("english"))
+      Places.from(JSONObject(String(cipher.doFinal(sealed, IV, sealed.size - IV), Charsets.UTF_8)))
     }
   } catch (_: Exception) {
     null

@@ -17,8 +17,9 @@ const Next = ({ n, waiting }: { n: number; waiting?: boolean }) => (
 export type MorePlace = 'computer' | 'files' | 'review' | 'bots' | 'swarms' | 'voice' | 'notifications' | 'usage' | 'access' | 'theme' | 'settings' | 'remote' | 'search';
 
 /** Everything that has no place of its own in the bar. */
-export function MoreScreen({ w, computer, state, bots, swarms, unread, look, awake, onAwake, onOpen }: {
-  w: Words; computer: string; state: string; bots: number;
+export function MoreScreen({ banner, w, computer, state, bots, swarms, unread, look, awake, onAwake, onOpen }: {
+  /** Which computer it is, when there are more. */
+  banner?: ReactNode; w: Words; computer: string; state: string; bots: number;
   /** The name of the screen of swarms, and how many there are. */
   swarms: { name: string; count: number }; unread: number; look: LookId;
   /** Null: the computer does not say, or does not answer. */
@@ -27,6 +28,7 @@ export function MoreScreen({ w, computer, state, bots, swarms, unread, look, awa
   return (
     <Page>
       <Scroll>
+        {banner}
         <Top title={w.tabMore}><IconButton d={ICON.search} label={w.search} onPress={() => onOpen('search')} /></Top>
         <Group><Row d={ICON.laptop} title={computer} note={state} onPress={() => onOpen('computer')} /></Group>
         <Group>
@@ -57,11 +59,11 @@ export function MoreScreen({ w, computer, state, bots, swarms, unread, look, awa
 
 export interface Notice { id: string; title: string; text: string; when: string; failed: boolean; read: boolean }
 
-export function NotificationsScreen({ w, items, onOpen, onBack }: { w: Words; items: Notice[]; onOpen: (id: string) => void; onBack: () => void }) {
+export function NotificationsScreen({ w, computer, items, onOpen, onBack }: { w: Words; computer?: string; items: Notice[]; onOpen: (id: string) => void; onBack: () => void }) {
   return (
     <Page>
       <Scroll middle={!items.length}>
-        <Top title={w.notifications} count={items.filter((n) => !n.read).length} onBack={onBack} backLabel={w.back} />
+        <Top title={w.notifications} note={computer} count={items.filter((n) => !n.read).length} onBack={onBack} backLabel={w.back} />
         {items.length ? (
           <Group>
             {items.map((n) => (

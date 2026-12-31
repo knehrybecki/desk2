@@ -1569,6 +1569,24 @@ describe('single-accept incoming call, double-tap safety, cleanup, and voice lev
     expect(callEnd).not.toHaveBeenCalled();
   });
 
+  it('a tap on the ring of another computer neither answers nor ends the same ring here', async () => {
+    const [callStart, callEnd] = [vi.fn(async () => ({ callId: 'ring-1', greeting: null })), vi.fn(async () => {})];
+    const { view, opts } = mount(client({ pushHostId: 'mac', pendingCalls: async () => [{ id: 'ring-1', agent: 'claude', title: 'Claude', reason: '', project: null, initialPrompt: null, ts: 13 }], callStart, callEnd }));
+    opts.elsewhere = vi.fn((_: string, id: string) => id.startsWith('pc/'));
+    view();
+    await flush();
+    expect(view().state.phase).toBe('ringing');
+    alerts.emit('onCallAction', { action: 'decline', id: 'pc/ring-1' });
+    alerts.emit('onCallAction', { action: 'answer', id: 'pc/ring-1' });
+    await flush();
+    expect(opts.elsewhere.mock.calls).toEqual([['decline', 'pc/ring-1'], ['answer', 'pc/ring-1']]);
+    expect(callStart).not.toHaveBeenCalled();
+    expect(callEnd).not.toHaveBeenCalled();
+    alerts.emit('onCallAction', { action: 'answer', id: 'mac/ring-1' });
+    await flush();
+    expect(callStart).toHaveBeenCalledWith({ incomingId: 'ring-1' });
+  });
+
   it('dismisses any call notification when ringing in foreground and when the call ends from either side', async () => {
     const stopAudio = vi.fn(async () => {});
     let audioEvent!: (ev: any) => void;

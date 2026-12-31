@@ -14,7 +14,7 @@ import { MotionEnter, MotionPulse, motionTokens, useChatMotion } from './motion'
 import type { OnDemand } from './pictures';
 import { PictureView, type Seen } from './PictureView';
 import { answerOf } from './reportText';
-import { AgentIcon, C, Icon, ICON, Keyboard, Page, Spinner, STRONG, themed } from './ui';
+import { AgentIcon, C, Icon, ICON, Keyboard, Page, Spinner, STRONG, themed, T } from './ui';
 import type { Words } from './words';
 
 type OnCopy = (text: string) => Promise<boolean>;
@@ -41,13 +41,18 @@ export interface ChatView {
 }
 
 /** Whose conversation it is. What it does now stands at the bottom, where the finger is. */
-function ChatTop({ w, title, bot, busy, onBack, onMenu, onTabs }: { w: Words; title: string; bot?: PhoneBot; busy: boolean; onBack: () => void; onMenu?: () => void; onTabs: () => void }) {
+function ChatTop({ w, title, computer, bot, busy, onBack, onMenu, onTabs }: { w: Words; title: string; computer?: string; bot?: PhoneBot; busy: boolean; onBack: () => void; onMenu?: () => void; onTabs: () => void }) {
   return (
     <View style={s.top}>
       <Tap d={ICON.back} label={w.backToSessions} color={C.text} onPress={onBack} />
-      <Pressable accessibilityRole="button" accessibilityLabel={title} accessibilityHint={w.conv.switchTo} onPress={onTabs} style={s.title}>
+      <Pressable accessibilityRole="button" accessibilityLabel={[title, computer].filter(Boolean).join(', ')} accessibilityHint={w.conv.switchTo} onPress={onTabs} style={s.title}>
         {bot ? <BotFace bot={bot} row busy={busy} /> : null}
-        <Txt strong one style={{ flexShrink: 1 }}>{title}</Txt>
+        {computer ? (
+          <View style={{ flexShrink: 1, minWidth: 0 }}>
+            <Txt strong one>{title}</Txt>
+            <T look="xs" one muted maxFontSizeMultiplier={1.2}>{computer}</T>
+          </View>
+        ) : <Txt strong one style={{ flexShrink: 1 }}>{title}</Txt>}
         <Icon d={ICON.down} size={16} color={C.muted} />
       </Pressable>
       {onMenu ? <Tap d={ICON.more} label={w.more} color={C.text} onPress={onMenu} /> : <View style={{ width: TOUCH }} />}
@@ -279,7 +284,11 @@ function useTyping(): boolean {
 /** Android keeps it until the list has its height and stops at the end. iOS would show the empty room below. */
 const FROM_END = Platform.OS === 'android' ? { x: 0, y: 1_000_000 } : undefined;
 
-export function ChatScreen({ w, locale, now, chat, run, made, ask, answering, terminalHint, onAnswer, onTerminal, onStarter, composer, queue, reported, load, onReport, onCopy, onQuote, onAnother, onStop, onRetry, onModel, onBack, onMenu, onTabs }: {
+export function ChatScreen({ computer, strip, w, locale, now, chat, run, made, ask, answering, terminalHint, onAnswer, onTerminal, onStarter, composer, queue, reported, load, onReport, onCopy, onQuote, onAnother, onStop, onRetry, onModel, onBack, onMenu, onTabs }: {
+  /** Where a message goes, once the phone has more than one computer. */
+  computer?: string;
+  /** Another computer asks for something. */
+  strip?: ReactNode;
   w: Words; locale: string; now: number; chat: ChatView; ask: Ask | null; answering: boolean; terminalHint: boolean;
   /** Missing where there is no computer to ask. */
   load?: OnDemand;
@@ -382,7 +391,8 @@ export function ChatScreen({ w, locale, now, chat, run, made, ask, answering, te
   const later = run ? turns.findIndex((turn) => turn.started > run.at) : -1;
   return (
     <Page bottom color={C.p0} edge={C.p0}>
-      <ChatTop w={w} title={chat.title} bot={chat.bot} busy={chat.busy} onBack={onBack} onMenu={onMenu} onTabs={onTabs} />
+      <ChatTop w={w} title={chat.title} computer={computer} bot={chat.bot} busy={chat.busy} onBack={onBack} onMenu={onMenu} onTabs={onTabs} />
+      {strip}
       <Keyboard>
         <View style={{ flex: 1 }}>
           <Fade height={16} style={{ top: 0 }} />

@@ -18,6 +18,8 @@ export interface Ask {
   who?: string;
   /** The project and the branch in which it would happen. */
   where?: string;
+  /** On which computer, once the phone has more than one. */
+  computer?: string;
   /** The agent can be allowed the same thing from now on: what exactly. */
   always?: string;
 }
@@ -59,7 +61,7 @@ function useSeen(some: boolean) {
 }
 
 /** Nothing is sent by a tap on an answer: "Answer" sends. The first answer is chosen, as the agent puts its best one first; for a consent the owner chooses. */
-function Questions({ w, who, questions, busy, onAnswer }: { w: Words; who: string; questions: Question[]; busy: boolean; onAnswer: OnAnswer }) {
+function Questions({ w, who, where, questions, busy, onAnswer }: { w: Words; who: string; where?: string; questions: Question[]; busy: boolean; onAnswer: OnAnswer }) {
   const { width, height } = useWindowDimensions();
   const one = quick(questions);
   const { more, ready, still, next, watch } = useSeen(true);
@@ -75,7 +77,7 @@ function Questions({ w, who, questions, busy, onAnswer }: { w: Words; who: strin
   };
   return (
     <Kard
-      d={ICON.chat} tone="waiting" title={questions.length === 1 ? questions[0].question : w.asksYou(who)}
+      d={ICON.chat} tone="waiting" title={questions.length === 1 ? questions[0].question : w.asksYou(who)} note={where}
       footer={(
         <Pair
           side={{ label: w.reject, disabled: busy || !still, onPress: () => onAnswer(false) }}
@@ -120,10 +122,10 @@ function Card({ w, agent, ask, busy, onAnswer }: CardProps) {
   const { more, ready, still, next, watch } = useSeen(!!ask.view.full);
   const who = ask.who ?? agentName(agent, w);
   const content = ask.questions?.length ? (
-    <Questions w={w} who={who} questions={ask.questions} busy={busy} onAnswer={onAnswer} />
+    <Questions w={w} who={who} where={ask.computer} questions={ask.questions} busy={busy} onAnswer={onAnswer} />
   ) : (() => {
     const wait = busy || !ready;
-    const note = [ask.title && w.wants(who), ask.where].filter(Boolean).join(', ');
+    const note = [ask.title && w.wants(who), ask.computer, ask.where].filter(Boolean).join(', ');
     return (
       <Kard
         d={ICON.shieldCheck} tone="waiting" title={ask.title || w.wants(who)} note={note}

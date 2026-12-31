@@ -463,8 +463,8 @@ export function CallScreen(props: Props) {
   const busy = connecting || phase === 'thinking' || !!state.working;
   const empty = !lines.length && !heard && !error;
   const caller = calledBy(state.ring?.title) ?? state.ring?.title;
-  const who = caller || computer;
-  const meta = incoming ? `Desk · ${computer}` : empty ? (caller || `Desk · ${computer}`) : `${who} · ${clock(state.sec)}`;
+  const who = caller ? `${caller} · ${computer}` : computer;
+  const meta = incoming ? `Desk · ${computer}` : empty ? (caller ? who : `Desk · ${computer}`) : `${who} · ${clock(state.sec)}`;
   const voiceRouteLine = !incoming && !ended ? formatVoiceRoute(state.voiceRoute, t, locale) : '';
   const botConsentOnRing = incoming && !!state.ring?.botOpenaiConsentNeeded;
   const botCanUseLocalVoice = botConsentOnRing && state.ring?.botWordsNeedOpenai === false;

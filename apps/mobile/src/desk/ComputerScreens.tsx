@@ -35,8 +35,10 @@ export function computerState(computer: PhoneComputer, w: Words): string {
   return [w.connectedState, battery, computer.celsius === null ? null : `${Math.round(computer.celsius)}°C`].filter(Boolean).join(' · ');
 }
 
-export function ComputerScreen({ w, computer, frame, drawn, screenNote, onControl, onAct, onAwake, onAccess, onBack }: {
-  w: Words; computer: PhoneComputer; frame: Frame | null;
+export function ComputerScreen({ w, computer, name, frame, drawn, screenNote, onControl, onAct, onAwake, onAccess, onBack }: {
+  w: Words; computer: PhoneComputer;
+  /** The computer's name in this phone; missing: as the computer calls itself. */
+  name?: string; frame: Frame | null;
   /** Stands in place of the live picture: the demo has no computer to look at. */
   drawn?: ReactNode;
   /** Why there is no picture. */
@@ -52,7 +54,7 @@ export function ComputerScreen({ w, computer, frame, drawn, screenNote, onContro
   return (
     <Page>
       <Scroll>
-        <Top title={computer.name} note={computerState(computer, w)} onBack={onBack} backLabel={w.back} />
+        <Top title={name || computer.name} note={computerState(computer, w)} onBack={onBack} backLabel={w.back} />
         <Pressable accessibilityRole="button" accessibilityLabel={shut ? w.unlock : w.openScreen} disabled={off} onPress={shut ? () => onAct('unlock') : onControl} style={({ pressed }) => [s.preview, pressed && { opacity: 0.8 }]}>
           <View style={s.picture}>{screenNote ? <T look="sm" muted style={{ padding: 24, textAlign: 'center' }}>{screenNote}</T> : drawn ?? <Picture frame={frame} cover />}</View>
           {off ? null : <View style={s.control}><Icon d={shut ? ICON.unlock : ICON.monitor} /><T style={STRONG}>{shut ? w.unlock : w.control}</T></View>}
@@ -188,8 +190,10 @@ export function usePad({ turned, onMove, onSend, onPinch }: {
   }, []);
 }
 
-export function RemoteScreen({ w, frame, drawn, note, pointer, error, onMove, onSend, onSharp, onClipboard, onFull, onClose, dictating, dictationSource, onDictate, dictated }: {
-  w: Words; frame: Frame | null; pointer: { x: number; y: number } | null; error: string;
+export function RemoteScreen({ w, computer, frame, drawn, note, pointer, error, onMove, onSend, onSharp, onClipboard, onFull, onClose, dictating, dictationSource, onDictate, dictated }: {
+  w: Words;
+  /** The computer whose screen this is. */
+  computer?: string; frame: Frame | null; pointer: { x: number; y: number } | null; error: string;
   /** In place of the live picture, and what is said about it. */
   drawn?: ReactNode; note?: string;
   /** Instead of filling the phone with the picture. */
@@ -271,7 +275,7 @@ export function RemoteScreen({ w, frame, drawn, note, pointer, error, onMove, on
     <Page bottom color={C.canvas}>
       <View style={s.top}>
         <IconButton d={ICON.back} label={w.endControl} onPress={onClose} />
-        <View style={{ flex: 1, minWidth: 0 }}><T accessibilityRole="header" one style={{ lineHeight: 19, ...STRONG }}>{w.computerScreen}</T><T look="xs" muted one>{note ?? w.dragHint}</T></View>
+        <View style={{ flex: 1, minWidth: 0 }}><T accessibilityRole="header" one style={{ lineHeight: 19, ...STRONG }}>{computer || w.computerScreen}</T><T look="xs" muted one>{note ?? w.dragHint}</T></View>
         <IconButton d={ICON.full} label={w.fullScreen} onPress={onFull ?? (() => setFull(true))} />
       </View>
       <Keyboard>
