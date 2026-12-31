@@ -11,7 +11,16 @@ const tabs = (id, screen, at, list, { noFirst, ...more } = {}) => ({
 });
 const empty = (id, screen, at, answers, { chats, ...more } = {}) => ({ id, screen, at: `${at}${QUIET}`, tall: true, setup: { answers, ...(chats === false && { chats }) }, states: one("pusty"), ...more });
 
-const NO_SESSIONS = { listSessions: [], listProjects: [], sessionHistory: [], sessionHistoryListing: { sessions: [], botSessions: [] } };
+/** The history of a repository with so many branches that the drawing alone is wider than its card. */
+const MANY_BRANCHES = Array.from({ length: 70 }, (_, i) => ({
+  lanes: `${"| ".repeat(i)}* `, refs: i ? `origin/feature/${i}` : "HEAD -> dev, origin/dev",
+  commit: {
+    hash: `${i}`.padStart(40, "a"), shortHash: `${i}`.padStart(8, "a"), authorName: "Adam Kowalski", authorEmail: "adam@example.com",
+    date: "2026-01-10T10:00:00+01:00", subject: `fix(orders): filters of the list keep their place, part ${i + 1}`, body: "",
+  },
+}));
+
+const NO_SESSIONS ={ listSessions: [], listProjects: [], sessionHistory: [], sessionHistoryListing: { sessions: [], botSessions: [] } };
 /** Conversations held by voice: a live session, a held-Fn question and two calls known from their transcripts. */
 const NOW = Date.parse("2026-10-14T08:30:00Z");
 const voiceCall = (id, title, minutes, last) => ({ id, agent: "claude", account: "claude-default", path: "/tmp/desk-chat", title, last: { mine: false, text: last }, model: "claude-sonnet-5-6", branch: null, messages: null, modifiedMs: NOW - minutes * 60_000, tile: null, voice: true });
@@ -138,7 +147,8 @@ export const SCREENS = [
   empty("workflow: bez workflow", "workflow", "/workflow", { flowList: [], flowRuns: [], workflowList: [] }, { tall: false }),
 
   tabs("przegląd", "przeglad", "/przeglad", [["historia", "Historia"], ["actions", "Actions"], ["zmiany w stage", "Zmiany", "W stage"], ["pull request", "PR #219"], ["nowy pull request", "Nowy PR"]], { tall: false }),
-  empty("przegląd: bez zmian", "przeglad", "/przeglad", { reviewStatus: { branch: "main", base: "main", files: [], ahead: 0, behind: 0 }, reviewDiff: [], reviewListPrs: [], reviewListCommits: [] }, { tall: false }),
+  { id: "przegląd: historia wielu gałęzi", screen: "przeglad", at: `/przeglad${QUIET}`, setup: { answers: { reviewGraph: MANY_BRANCHES } }, states: [{ name: "historia", steps: [click("Historia")] }] },
+  empty("przegląd: bez zmian","przeglad", "/przeglad", { reviewStatus: { branch: "main", base: "main", files: [], ahead: 0, behind: 0 }, reviewDiff: [], reviewListPrs: [], reviewListCommits: [] }, { tall: false }),
 
   tabs("automatyzacje", "automaty", "/automations", [["kanały", "Kanały automatyzacji"], ["dziennik MCP", "Dziennik akcji MCP"], ["historia jednej", "Historia i opcje"]]),
   empty("automatyzacje: bez automatyzacji", "automaty", "/automations", { automationsList: [], mcpActionLog: [], automationsRuns: [] }),

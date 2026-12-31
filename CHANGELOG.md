@@ -5,6 +5,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+- Review → History shows the commits again in a repository with many branches. The drawing of the branches took the whole card and pushed the commits out of it.
+
 ## [2.0.26] - 2026-12-30
 
 ### Added
