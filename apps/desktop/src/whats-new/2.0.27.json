@@ -44,6 +44,10 @@
       "en": "History in Review shows the commits again in projects with many branches."
     },
     {
+      "pl": "Długie słowa nie wychodzą już poza przyciski i karty, a powiadomienia nie przechwytują kliknięć obok siebie.",
+      "en": "Long words no longer run out of buttons and cards, and notices no longer catch clicks next to them."
+    },
+    {
       "pl": "Windows: skrót klawiszowy wysłany przez agenta nie gubi już Ctrl.",
       "en": "Windows: a keyboard shortcut sent by an agent no longer loses Ctrl."
     },

@@ -28,6 +28,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 - When an agent is not installed, the conversation and the terminal of the session say which one, on which computer, and how to install it, instead of only "claude not found". This also shows when you look from another computer, and your message stays in the conversation. For a project in WSL, Desk adds that on Windows it needs the agent installed in Windows, because it does not start the one from WSL yet.
 - Review → History shows the commits again in a repository with many branches. The drawing of the branches took the whole card and pushed the commits out of it.
+- Long words stay inside their buttons, cards and columns on many screens, Docker logs and the names of speakers in transcripts can be read in light themes, and the gaps between notices no longer catch clicks. The notice of a session that is gone says so.
+- Checking the screens of a project: a desktop app is checked in its smallest window instead of the width of a phone, and a button under a message that can be closed, or one that shows only under the pointer, is no longer called dead.
 - Windows: a keyboard shortcut sent by Desk, by an agent or by a phone, sometimes arrived without Ctrl and typed the letter instead.
 - Linux X11: on a busy computer, input sent by an agent or a phone could get lost: a movement of the pointer, the last letter, or the release of Ctrl, which then stayed held down.
 
