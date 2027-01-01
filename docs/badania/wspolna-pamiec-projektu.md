@@ -1,8 +1,8 @@
 # Wspólna pamięć projektu
 
-Propozycja do oceny właściciela, 1.01.2027. [Źródła makiety](../mockups/wspolna-pamiec-projektu/) · karta Deska `wspolna-pamiec-projektu-ae6fbd`, wersja 1. Polecenie `node docs/mockups/wspolna-pamiec-projektu/build.mjs` tworzy samodzielny plik `.dot-tmp/wspolna-pamiec.html`. Dane są przykładowe i znikają po odświeżeniu.
+Makieta w wersji 1 zaakceptowana przez właściciela 1.01.2027, wdrożenie niezaczęte. [Źródła makiety](../mockups/wspolna-pamiec-projektu/) · karta Deska `wspolna-pamiec-projektu-ae6fbd`, wersja 1. Polecenie `node docs/mockups/wspolna-pamiec-projektu/build.mjs` tworzy samodzielny plik `.dot-tmp/wspolna-pamiec.html`. Dane są przykładowe i znikają po odświeżeniu.
 
-**Decyzja do zatwierdzenia.** Rozwijamy zakładkę „Pamięć”. Właściciel widzi tam propozycje, fakty, autorów i koszt całego bloku. „Podgląd” pokazuje treść dla wybranego agenta. W oknie do 1000 px panel zasłania część podglądu i można go schować. Odrzucenie propozycji usuwa ją z kolejki. Nie oznacza zakazu stosowania pomysłu.
+**Decyzja.** Rozwijamy zakładkę „Pamięć”. Właściciel widzi tam propozycje, fakty, autorów i koszt całego bloku. „Podgląd” pokazuje treść dla wybranego agenta. W oknie do 1000 px panel zasłania część podglądu i można go schować. Odrzucenie propozycji usuwa ją z kolejki. Nie oznacza zakazu stosowania pomysłu.
 
 ## Co działa dzisiaj
 
