@@ -5,7 +5,6 @@ import { KeptChats } from "./keptChats";
 import { keepBotThreads, markSavedBotSwitched, openBotThread } from "./botThread";
 import { buildCarryOverNote, contextBudgetChars, DEFAULT_HANDOFF_CHARS, readConversationAccess } from "./chatHandoff";
 import { TeamChannel } from "./teamChannel";
-import { addProjectMemoryItem } from "./projectMemory";
 import { addRejectedIdea, clearRejectedIdeasCache } from "./rejectedIdeas";
 import { api } from "./api";
 import { setAcpAgents } from "./tileChat";
@@ -130,13 +129,12 @@ describe("chat keeps the full conversation across agent, account, and folder swi
     expect(sent.at(-1)!.text).toContain("Odpowiedź Mistral w międzyczasie.");
   });
 
-  it("carries conversation and re-injects project memory and rejected ideas on Codex account, Antigravity account, and folder switches", async () => {
+  it("carries conversation and re-injects rejected ideas on Codex account, Antigravity account, and folder switches", async () => {
     const storage = memory();
     vi.stubGlobal("window", { localStorage: storage });
     vi.stubGlobal("localStorage", storage);
     const { b, sent } = mkBackend();
     const store = new ChatStore(b, () => 1000);
-    addProjectMemoryItem("/proj", "Zawsze uruchamiaj lint przed commitem", "manual");
     addRejectedIdea("/proj", "task", "Migracja", "Nie usuwaj tabeli historii");
 
     // Codex account switch
@@ -149,7 +147,6 @@ describe("chat keeps the full conversation across agent, account, and folder swi
     const toCodex2 = sent.at(-1)!.text;
     expect(toCodex2).toContain("Zacznij refaktor");
     expect(toCodex2).toContain("Zrobiłem krok 1.");
-    expect(toCodex2).toContain("Zawsze uruchamiaj lint przed commitem");
     expect(toCodex2).toContain("Nie usuwaj tabeli historii");
     expect(allTurnText(store, codexId)).not.toContain("nie mógł wznowić");
 

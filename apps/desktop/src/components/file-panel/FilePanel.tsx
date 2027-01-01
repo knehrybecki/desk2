@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -12,12 +12,10 @@ import {
   FolderOpen,
   GitBranch,
   Globe,
-  Plus,
   RefreshCw,
-  Sparkles,
-  Trash2,
   X,
 } from "lucide-react";
+import { useTr } from "@/dc/useTr";
 import { useT } from "@/state/prefs";
 import { useDesk } from "@/state/deskContext";
 import { useToast } from "@/components/ui/toast";
@@ -33,18 +31,11 @@ import { usePageStage } from "@/lib/pageStage";
 import type { Turn } from "@/lib/chatModel";
 import { ArtifactPanel } from "@/routes/artifacts/ArtifactViewer";
 import { closeArtifactPanel, registerArtifactPanel, useShownArtifact } from "@/routes/artifacts/artifactData";
-import {
-  addProjectMemoryItem,
-  clearProjectMemory,
-  extractMemoryFromTurns,
-  getProjectMemory,
-  removeProjectMemoryItem,
-  setProjectMemoryEnabled,
-  subscribeProjectMemory,
-  type ProjectMemoryState,
-} from "@/lib/projectMemory";
+import { useProjectMemory, type MemoryHandle } from "@/lib/projectMemory";
 import { ensureRejectedSync, getRejectedIdeas, subscribeRejectedIdeas } from "@/lib/rejectedIdeas";
-import { RejectedIdeasSection } from "./RejectedIdeasSection";
+import { MemoryDialog, type MemoryEdit } from "./MemoryDialog";
+import { MemoryPanel } from "./MemoryPanel";
+import { MemoryPreview } from "./MemoryPreview";
 import { filesBackend } from "./backend";
 import { GitPane } from "./GitPane";
 import { SessionNote } from "./SessionNote";
@@ -78,6 +69,9 @@ interface OpenFileTab {
   mode: "preview" | "diff";
 }
 
+/** The tab with what the agents get. No file has such a path. */
+const MEMORY_TAB = ":memory";
+
 function fileBasename(p: string): string {
   return p.split(/[\\/]/).filter(Boolean).pop() ?? p;
 }
@@ -103,6 +97,10 @@ export function FilePanelLayout({
   const [modalOpen, setModalOpen] = useState(false);
   const [openTabs, setOpenTabs] = useState<OpenFileTab[]>([]);
   const [activeFileTab, setActiveFileTab] = useState<string | null>(null);
+  const tr = useTr();
+  const memory = useProjectMemory(root, !desk.locked);
+  const [memoryEdit, setMemoryEdit] = useState<MemoryEdit | null>(null);
+  const [memoryAsked, setMemoryAsked] = useState(0);
   const { open, request } = useLinks();
   const browserSession = sessionBrowserId(sessionKey);
   const beside = open.has(browserSession);
@@ -120,6 +118,7 @@ export function FilePanelLayout({
     // Reset open file tabs when switching project root
     setOpenTabs([]);
     setActiveFileTab(null);
+    setMemoryEdit(null);
   }, [root]);
 
   useEffect(() => {
@@ -135,8 +134,15 @@ export function FilePanelLayout({
     return () => observer.disconnect();
   }, []);
 
+  const closeMemoryEdit = useCallback(() => setMemoryEdit(null), []);
+  const showMemory = () => {
+    setOpenTabs((cur) => (cur.some((t) => t.path === MEMORY_TAB) ? cur : [...cur, { path: MEMORY_TAB, mode: "preview" }]));
+    setActiveFileTab(MEMORY_TAB);
+  };
+
   const blocked =
-    modalOpen ||
+    // Its own dialog does not close the panel it came from.
+    (modalOpen && !memoryEdit) ||
     desk.locked ||
     desk.paletteOpen ||
     desk.runOpen ||
@@ -219,6 +225,7 @@ export function FilePanelLayout({
             </button>
             {openTabs.map((ft) => {
               const on = activeFileTab === ft.path;
+              const name = ft.path === MEMORY_TAB ? tr("Co dostają agenci") : ft.path;
               return (
                 <div key={ft.path} className="fp-main-tab-wrap" data-active={on}>
                   <button
@@ -226,16 +233,16 @@ export function FilePanelLayout({
                     role="tab"
                     aria-selected={on}
                     className="fp-main-tab"
-                    title={ft.path}
+                    title={name}
                     onClick={() => setActiveFileTab(ft.path)}
                   >
-                    <File size={13} aria-hidden="true" />
-                    <span className="clip">{fileBasename(ft.path)}</span>
+                    {ft.path === MEMORY_TAB ? <BookOpen size={13} aria-hidden="true" /> : <File size={13} aria-hidden="true" />}
+                    <span className="clip">{fileBasename(name)}</span>
                   </button>
                   <button
                     type="button"
                     className="fp-main-tab-x"
-                    aria-label={`Zamknij ${ft.path}`}
+                    aria-label={`Zamknij ${name}`}
                     onClick={() => closeFileTab(ft.path)}
                   >
                     <X size={12} aria-hidden="true" />
@@ -253,7 +260,9 @@ export function FilePanelLayout({
           {children}
         </div>
 
-        {currentTabObj && root && (
+        {currentTabObj?.path === MEMORY_TAB ? (
+          <MemoryPreview handle={memory} onPanel={() => setMemoryAsked((n) => n + 1)} />
+        ) : currentTabObj && root && (
           <FilePreviewTabPane
             key={currentTabObj.path}
             root={root}
@@ -282,12 +291,19 @@ export function FilePanelLayout({
         blocked={blocked}
         selectedFile={activeFileTab ?? ""}
         onOpenFile={openInTab}
+        memory={memory}
+        memoryAsked={memoryAsked}
+        onMemoryEdit={setMemoryEdit}
+        onMemoryPreview={showMemory}
         conversation={conversation}
         temporary={temporary}
         review={review}
         onReview={review ? () => void navigate({ to: SCREEN_ROUTE.przeglad, search: review }) : undefined}
         showSessionTools={Boolean(sessionKey && !desk.locked)}
       />
+      {memoryEdit && memory.memory && !desk.locked && (
+        <MemoryDialog root={root} edit={memoryEdit} memory={memory.memory} handle={memory} onClose={closeMemoryEdit} />
+      )}
     </div>
   );
 }
@@ -451,6 +467,10 @@ function FilePanel({
   blocked,
   selectedFile,
   onOpenFile,
+  memory,
+  memoryAsked,
+  onMemoryEdit,
+  onMemoryPreview,
   conversation,
   temporary,
   review,
@@ -460,6 +480,11 @@ function FilePanel({
   blocked: boolean;
   selectedFile: string;
   onOpenFile: (path: string, mode?: "preview" | "diff") => void;
+  memory: MemoryHandle;
+  /** Goes up when the preview asks for the "Pamięć" tab. */
+  memoryAsked: number;
+  onMemoryEdit: (edit: MemoryEdit) => void;
+  onMemoryPreview: () => void;
   conversation?: string | null;
   temporary?: boolean;
   review?: { tile: string } | { thread: string };
@@ -467,21 +492,14 @@ function FilePanel({
   showSessionTools?: boolean;
 }) {
   const t = useT();
-  const toast = useToast();
+  const tr = useTr();
   const key = JSON.stringify([root, sessionKey]);
   const [settings, setSettings] = useState<PanelSettings>(() => loadSettings(window.localStorage, key));
   const [drawerMode, setDrawerMode] = useState<"files" | "memory" | "git">("files");
   const [query, setQuery] = useState("");
   const [tab, setTab] = useState<"all" | "artifacts" | "changes">("all");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
-  const [memState, setMemState] = useState<ProjectMemoryState>(() => getProjectMemory(root));
   const [rejectedCount, setRejectedCount] = useState<number>(() => getRejectedIdeas(root, sessionKey).length);
-  const [memDraft, setMemDraft] = useState("");
-
-  useEffect(() => {
-    setMemState(getProjectMemory(root));
-    return subscribeProjectMemory(() => setMemState(getProjectMemory(root)));
-  }, [root]);
 
   useEffect(() => {
     ensureRejectedSync();
@@ -489,10 +507,18 @@ function FilePanel({
     return subscribeRejectedIdeas(() => setRejectedCount(getRejectedIdeas(root, sessionKey).length));
   }, [root, sessionKey]);
 
-  const totalMemoryCount = memState.items.length + rejectedCount;
+  const waiting = memory.memory?.pending.length ?? 0;
+  const memoryName = waiting ? `${t("fp.projectMemory")} · ${tr("Do decyzji")}: ${waiting}` : t("fp.projectMemory");
 
   const open = settings.open && Boolean(root) && !blocked;
   const patch = (p: Partial<PanelSettings>) => setSettings((s) => panelSettings({ ...s, ...p }));
+  const seen = useRef(memoryAsked);
+  useEffect(() => {
+    if (seen.current === memoryAsked) return;
+    seen.current = memoryAsked;
+    setDrawerMode("memory");
+    setSettings((s) => ({ ...s, open: true }));
+  }, [memoryAsked]);
   useEffect(() => saveSettings(window.localStorage, key, settings), [key, settings]);
 
   const evidence = useMemo(() => fileEdits(root, turns), [root, turns]);
@@ -545,27 +571,6 @@ function FilePanel({
     };
   }, [dragging]);
 
-  const submitMemory = () => {
-    if (!memDraft.trim() || !root) return;
-    const added = addProjectMemoryItem(root, memDraft, "manual");
-    setMemDraft("");
-    if (added) toast("Zapisano w pamięci projektu.");
-  };
-
-  const captureFromSession = () => {
-    if (!root) return;
-    const facts = extractMemoryFromTurns(turns);
-    if (!facts.length) {
-      toast("Brak nowych faktów w tej rozmowie — możesz wpisać notatkę ręcznie.");
-      return;
-    }
-    let added = 0;
-    for (const f of facts) {
-      if (addProjectMemoryItem(root, f, "auto")) added += 1;
-    }
-    toast(added ? `Zapamiętano ${added} wpisów z tej rozmowy.` : "Wszystkie fakty z tej rozmowy są już zapisane.");
-  };
-
   if (!open) {
     return (
       <div className="fp-closed" data-tips="left">
@@ -587,11 +592,10 @@ function FilePanel({
         {root && (
           <button
             type="button"
-            className="fp-rk fp-mem-rail-btn"
-            title={`${t("fp.projectMemory")} (${totalMemoryCount})`}
-            aria-label={t("fp.projectMemory")}
+            className="fp-rk"
+            title={memoryName}
+            aria-label={memoryName}
             disabled={blocked}
-            data-has-items={(memState.items.length > 0 && memState.enabled) || rejectedCount > 0}
             onClick={() => {
               setDrawerMode("memory");
               patch({ open: true });
@@ -599,6 +603,7 @@ function FilePanel({
           >
             <BookOpen size={16} aria-hidden="true" />
             <span>{t("fp.word.memory")}</span>
+            {waiting > 0 && <b className="fp-mem-wait" aria-hidden="true">{waiting}</b>}
           </button>
         )}
         {showSessionTools && (
@@ -669,14 +674,14 @@ function FilePanel({
             type="button"
             role="tab"
             aria-selected={drawerMode === "memory"}
-            aria-label={t("fp.word.memory")}
-            title={t("fp.word.memory")}
+            aria-label={memoryName}
+            title={memoryName}
             className={drawerMode === "memory" ? "active" : ""}
             onClick={() => setDrawerMode("memory")}
           >
             <BookOpen size={13} aria-hidden="true" />
             <span>{t("fp.word.memory")}</span>
-            {totalMemoryCount > 0 && <span className="fp-mem-count mono">{totalMemoryCount}</span>}
+            {waiting > 0 && <b className="fp-mem-wait" aria-hidden="true">{waiting}</b>}
           </button>
           {showSessionTools && review && onReview && (
             <button
@@ -790,89 +795,19 @@ function FilePanel({
       ) : drawerMode === "git" && onReview ? (
         <GitPane root={root} onReview={onReview} />
       ) : (
-        <div className="fp-memory">
-          <RejectedIdeasSection root={root} sessionKey={sessionKey} />
-          <div className="fp-mem-toggle-row">
-            <div className="stack" style={{ gap: 2 }}>
-              <strong style={{ fontSize: 12}}>Pamiętaj ten projekt</strong>
-              <span className="muted" style={{ fontSize: 11 }}>
-                Automatycznie przekazuje kontekst do nowych rozmów.
-              </span>
-            </div>
-            <button
-              type="button"
-              className="switch"
-              role="switch"
-              aria-checked={memState.enabled}
-              aria-label="Włącz pamięć projektu"
-              onClick={() => setProjectMemoryEnabled(root, !memState.enabled)}
-            />
-          </div>
-
-          <div className="fp-mem-add">
-            <input
-              className="fp-mem-input"
-              placeholder="Dodaj fakt, np. stack, zasady, decyzje…"
-              value={memDraft}
-              maxLength={400}
-              onChange={(e) => setMemDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && memDraft.trim()) {
-                  e.preventDefault();
-                  submitMemory();
-                }
-              }}
-            />
-            <button type="button" className="icon-btn fp-mem-add-btn" disabled={!memDraft.trim()} title="Dodaj" aria-label="Dodaj do pamięci" onClick={submitMemory}>
-              <Plus size={14} />
-            </button>
-          </div>
-
-          <div className="between" style={{ gap: 8 }}>
-            <button type="button" className="btn-ghost btn-sm fp-mem-capture" onClick={captureFromSession}>
-              <Sparkles size={12} aria-hidden="true" />
-              <span>Zapamiętaj z tej rozmowy</span>
-            </button>
-            {memState.items.length > 0 && (
-              <button
-                type="button"
-                className="fp-mem-clear"
-                onClick={() => {
-                  clearProjectMemory(root);
-                  toast("Wyczyszczono pamięć projektu.");
-                }}
-              >
-                <Trash2 size={12} aria-hidden="true" />
-                <span>Wyczyść</span>
-              </button>
-            )}
-          </div>
-
-          <div className="fp-mem-list">
-            {memState.items.length === 0 ? (
-              <p className="fp-hint" style={{ padding: "12px 2px" }}>
-                Brak zapisanych faktów. Możesz dodać je wyżej albo napisać w czacie np. <code>zapamiętaj: ...</code>.
-              </p>
-            ) : (
-              memState.items.map((item) => (
-                <div key={item.id} className="fp-mem-card">
-                  <p className="fp-mem-text">{item.text}</p>
-                  <div className="between fp-mem-card-foot">
-                    <span className="fp-mem-tag">{item.source === "auto" ? "Auto" : "Ręcznie"}</span>
-                    <button
-                      type="button"
-                      className="fp-mem-del"
-                      aria-label="Usuń wpis z pamięci"
-                      onClick={() => removeProjectMemoryItem(root, item.id)}
-                    >
-                      <X size={12} />
-                    </button>
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
-        </div>
+        <MemoryPanel
+          root={root}
+          sessionKey={sessionKey}
+          turns={turns}
+          handle={memory}
+          rejected={rejectedCount}
+          onEdit={onMemoryEdit}
+          onPreview={() => {
+            onMemoryPreview();
+            // In a small window the panel lies over the preview.
+            if (window.innerWidth <= 1000) patch({ open: false });
+          }}
+        />
       )}
     </aside>
   );

@@ -1,10 +1,20 @@
 # Wspólna pamięć projektu
 
-Makieta w wersji 1 zaakceptowana przez właściciela 1.01.2027, wdrożenie niezaczęte. [Źródła makiety](../mockups/wspolna-pamiec-projektu/) · karta Deska `wspolna-pamiec-projektu-ae6fbd`, wersja 1. Polecenie `node docs/mockups/wspolna-pamiec-projektu/build.mjs` tworzy samodzielny plik `.dot-tmp/wspolna-pamiec.html`. Dane są przykładowe i znikają po odświeżeniu.
+Makieta w wersji 1 zaakceptowana przez właściciela 1.01.2027. Etapy 1–3 są w kodzie, opisuje je rozdział „Jak to działa w kodzie”. Próba w uruchomionej aplikacji jeszcze przed nami. [Źródła makiety](../mockups/wspolna-pamiec-projektu/) · karta Deska `wspolna-pamiec-projektu-ae6fbd`, wersja 1. Polecenie `node docs/mockups/wspolna-pamiec-projektu/build.mjs` tworzy samodzielny plik `.dot-tmp/wspolna-pamiec.html`. Dane są przykładowe i znikają po odświeżeniu.
 
 **Decyzja.** Rozwijamy zakładkę „Pamięć”. Właściciel widzi tam propozycje, fakty, autorów i koszt całego bloku. „Podgląd” pokazuje treść dla wybranego agenta. W oknie do 1000 px panel zasłania część podglądu i można go schować. Odrzucenie propozycji usuwa ją z kolejki. Nie oznacza zakazu stosowania pomysłu.
 
-## Co działa dzisiaj
+## Jak to działa w kodzie
+
+- **Magazyn** to [project_memory.rs](../../apps/desktop/src-tauri/src/project_memory.rs) i jeden prywatny plik Deska `project-memory.json`. Kluczem jest główny folder projektu, więc wszystkie worktree mają tę samą pamięć. Pliku, którego nie da się odczytać, Desk nie nadpisuje.
+- **Zmiana wobec planu: nie ma pliku `.desk/memory.v1.json` w projekcie.** Nikt by go nie czytał, a cudza gałąź, checkout albo dowiązanie mogłyby nim podłożyć fakty. Bez niego znika też przegląd różnic i wykluczanie z Git. Gdyby pamięć miała wędrować przez repozytorium, trzeba wrócić do rozdziału „Jeden plik dla worktree”.
+- **Reguły** (180 znaków, 1200 B na blok, sekrety, próby obejścia zgody, niewidoczne znaki) sprawdza tylko rdzeń, przy propozycji i jeszcze raz przy zapisie. Okno pokazuje jego odpowiedź (`project_memory_check`).
+- **Agent** ma narzędzie `propose_memory`. Sekret jest odrzucany bez zapisu. Podejrzane polecenie czeka w kolejce z ostrzeżeniem i nie da się go zapisać. Kolejka mieści 10 propozycji, a sesja zgłosi najwyżej 5 w 10 minut. Odrzucone słowa nie wracają od agentów.
+- **Dotychczasowe wpisy** z każdego worktree trafiają raz do kolejki jako „Dotychczasowa pamięć”. Do czasu decyzji właściciela agenci ich nie dostają. Oryginał zostaje w `localStorage`, a pamięć wyłączona w którymkolwiek worktree jest na początku wyłączona.
+- **Wysyłka** jest w `Chat::send_for_turn`: blok idzie z pierwszą wiadomością, po zmianie pamięci, po skróceniu rozmowy i z nowym procesem agenta. Polecenia zaczynające się od `/` idą bez niego. Pierwsze zadanie podsesji w terminalu dostaje ten sam blok (`before_task`).
+- **Bez pamięci zostają**: wiadomość dosłana w trakcie pracy (fakty przyjdą z następną), tekst wpisany ręcznie w terminalu, „Ekran na żywo”, szybkie pytanie z paska, kroki workflow bez własnej sesji i zapas Claude przez API (wznawia rozmowę, w której blok już był).
+
+## Co było przed wdrożeniem
 
 - [FilePanel](../../apps/desktop/src/components/file-panel/FilePanel.tsx) przełącza Pliki, Pamięć i warunkowo Git. Strona ma osobny przycisk. [Notatka](../../apps/desktop/src/components/file-panel/SessionNote.tsx) należy do sesji lub rozmowy. Plik `.desk/notes.md` z [transkrypcji](../../apps/desktop/src-tauri/src/voice/transcription.rs) też ma inne przeznaczenie.
 - [projectMemory.ts](../../apps/desktop/src/lib/projectMemory.ts) zapisuje w `localStorage` pod `desk.projectMemory.v1` do 40 faktów po 400 znaków. Klucz to ścieżka po usunięciu skrajnych spacji i końcowych separatorów. Panel używa `root`, a [chatStore.ts](../../apps/desktop/src/lib/chatStore.ts) używa `meta.projectPath`. Różne worktree mogą więc widzieć różne fakty. „Zapamiętaj z tej rozmowy” może od razu zapisać nawet pięć fragmentów, także punkty z odpowiedzi agenta.
@@ -13,7 +23,7 @@ Makieta w wersji 1 zaakceptowana przez właściciela 1.01.2027, wdrożenie nieza
 
 ## Jeden plik dla worktree
 
-Proponuję lokalny plik UTF-8 `.desk/memory.v1.json` w głównym katalogu projektu. Rdzeń ustala katalog z zarejestrowanej sesji i sprawdza powiązanie zwrotne worktree przez [discovery::project_of](../../apps/desktop/src-tauri/src/discovery.rs). Dla projektu bez Git używa jego kanonicznego korzenia. Przy niejednoznacznej tożsamości, w luźnej rozmowie lub na obcym komputerze niczego nie dołącza. Osobny klon wymaga osobnego włączenia. Bez synchronizacji przez Git w pierwszej wersji.
+Tego wariantu nie wdrożyliśmy, powód jest wyżej. Proponuję lokalny plik UTF-8 `.desk/memory.v1.json` w głównym katalogu projektu. Rdzeń ustala katalog z zarejestrowanej sesji i sprawdza powiązanie zwrotne worktree przez [discovery::project_of](../../apps/desktop/src-tauri/src/discovery.rs). Dla projektu bez Git używa jego kanonicznego korzenia. Przy niejednoznacznej tożsamości, w luźnej rozmowie lub na obcym komputerze niczego nie dołącza. Osobny klon wymaga osobnego włączenia. Bez synchronizacji przez Git w pierwszej wersji.
 
 ```json
 {

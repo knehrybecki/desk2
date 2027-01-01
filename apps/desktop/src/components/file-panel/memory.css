@@ -1,0 +1,92 @@
+/* The shared memory of a project: the "Pamięć" tab, its dialogs and "Co dostają agenci" (docs/mockups/wspolna-pamiec-projektu). */
+.mem-panel{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:16px 20px 20px;font-variant-numeric:tabular-nums}
+.mem-panel :is(h2,h3,p),.mem-preview :is(h1,h3,p,ol,pre){margin:0}
+.mem-panel h3,.mem-sheet h3,.mem-state h3{font-size:14px;line-height:20px;font-weight:600}
+.mem-panel small,.mem-sheet small{color:var(--fg-muted);font-size:11px;line-height:16px}
+.mem-row{display:flex;align-items:center;gap:8px}
+.mem-row>:is(h1,h2,h3):first-child,.mem-row>small:first-child,.mem-give>span{flex:1;min-width:0}
+.mem-title{font-size:16px;line-height:24px;font-weight:600}
+.mem-give{margin:12px 4px 8px 0;font-size:12px}
+.mem-quota{padding:4px 0}
+.mem-bar{margin-top:6px;height:4px;border-radius:9999px;overflow:hidden;background:color-mix(in oklab,var(--fg) 12%,transparent)}
+.mem-bar>div{height:100%;border-radius:inherit;background:var(--accent)}
+.mem-quota[data-tight] .mem-bar>div{background:var(--amber)}
+.mem-warn{display:flex;align-items:flex-start;gap:6px;font-size:12px;line-height:18px;color:var(--amber)}
+.mem-warn svg{flex:none;margin-top:2px}
+.mem-quota .mem-warn{margin-top:8px}
+
+/* What waits for the owner has the light of the consent card: amber from the top edge. */
+.mem-waiting{margin-top:16px}
+.mem-waiting>.mem-row{gap:4px;min-height:28px}
+.mem-proposal{margin:6px -8px 0;padding:12px;border-radius:12px;border:1px solid color-mix(in oklab,var(--amber) 28%,transparent);background:radial-gradient(80% 90px at 50% 0,color-mix(in oklab,var(--amber) 14%,transparent),transparent),var(--elevated)}
+.mem-proposal>p{margin-top:8px;font-size:13px;line-height:20px;overflow-wrap:anywhere}
+.mem-proposal>p.mem-warn{font-size:12px;line-height:18px}
+.mem-acts{margin-top:12px;flex-wrap:wrap}
+.mem-acts .btn-quiet{padding-inline:4px}
+.mem-who{display:flex;align-items:baseline;gap:4px;flex:1;min-width:0;font-size:12px}
+.mem-who b{font-weight:600;flex:none}
+.mem-who small{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+.mem-saved{margin:20px 0 8px}
+.mem-find{position:relative;display:flex;align-items:center;margin:0 -8px 4px}
+.mem-find svg{position:absolute;left:10px;color:var(--fg-subtle);pointer-events:none}
+.mem-find .field{padding-left:32px;font-size:12px}
+.mem-list{margin:0;padding:0;list-style:none}
+.mem-entry{padding:8px 0 12px}
+.mem-entry+.mem-entry{border-top:1px solid var(--hairline)}
+.mem-entry .mem-row{gap:4px;margin-right:-8px}
+.mem-entry p{margin-top:2px;font-size:13px;line-height:20px;overflow-wrap:anywhere}
+.mem-entry .icon-btn{width:24px;height:24px}
+.mem-panel .mem-entry .icon-btn[aria-pressed="true"]{color:var(--accent)}
+.mem-del:is(:hover,:focus-visible){color:var(--rose)}
+.mem-capture{margin:4px 0 12px -8px}
+.mem-rejected{border-top:1px solid var(--hairline);padding-top:12px;font-size:12px;color:var(--fg-muted)}
+.mem-rejected summary{cursor:pointer}
+.mem-rejected .fp-rej-sec{margin-top:8px;padding-bottom:0;border-bottom:0}
+/* Its name is in the summary. */
+.mem-rejected .fp-rej-head{display:none}
+.mem-state{display:flex;flex-direction:column;align-items:center;gap:8px;padding:32px 16px;text-align:center;color:var(--fg)}
+.mem-state>span{color:var(--fg-muted)}
+.mem-state p{max-width:280px;color:var(--fg-muted);font-size:13px;line-height:20px}
+/* A number on the word "Pamięć": proposals that wait. */
+.fp-mem-wait{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 4px;border-radius:9999px;font-size:11px;line-height:16px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--amber);background:color-mix(in oklab,var(--amber) 16%,var(--rail))}
+.fp-rk .fp-mem-wait{position:absolute;top:2px;right:8px}
+
+.mem-dialog .lbl{display:flex;flex-direction:column;gap:4px}
+.mem-dialog .mem-hint{color:var(--fg-muted);font-size:11px;line-height:16px;font-variant-numeric:tabular-nums}
+.mem-dialog .lbl+.mem-hint{margin-top:-8px}
+.mem-quote{margin:0;font-size:13px;line-height:20px;overflow-wrap:anywhere}
+
+.mem-preview{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;container:mem-preview / inline-size;font-variant-numeric:tabular-nums}
+.mem-preview-in{max-width:760px;margin:auto;padding:32px}
+.mem-preview h1{font-size:24px;line-height:32px;font-weight:600}
+.mem-preview-in>p{margin-top:6px;color:var(--fg-muted);font-size:13px;line-height:20px}
+/* The panel with the memory is already open. */
+.file-panel-layout:has(.mem-panel) .mem-open{display:none}
+.mem-agents{display:flex;flex-wrap:nowrap;margin:20px 0 16px}
+.mem-agents.seg button{display:flex;flex:1;align-items:center;justify-content:center;gap:6px;min-width:0;min-height:40px;padding:6px 8px}
+.mem-sheet{overflow:hidden;border:1px solid var(--hairline-strong);border-radius:12px;background:var(--rail);box-shadow:var(--shadow-control)}
+.mem-sheet header{padding:12px 20px;border-bottom:1px solid var(--hairline);background:var(--elevated)}
+.mem-sheet-name{display:flex;flex:1;flex-direction:column;min-width:0}
+.mem-sheet ol{padding:0 20px;list-style:none}
+.mem-sheet li{display:grid;grid-template-columns:112px 1fr;gap:12px;padding:16px 0;font-size:14px;line-height:22px;overflow-wrap:anywhere}
+.mem-sheet li+li{border-top:1px solid var(--hairline)}
+.mem-kind{display:flex;align-items:center;gap:6px;align-self:start;font-size:12px;line-height:22px;font-weight:500;color:var(--fg-muted)}
+.mem-kind[data-pinned]{color:var(--accent)}
+.mem-sheet pre{padding:20px;font:13px/22px var(--font-mono);white-space:pre-wrap;overflow-wrap:anywhere}
+.mem-sheet footer{justify-content:space-between;padding:8px 20px;border-top:1px solid var(--hairline);font-size:11px;color:var(--fg-muted)}
+.mem-preview-in>.mem-note{display:flex;align-items:flex-start;gap:8px;margin-top:16px;font-size:12px;line-height:18px}
+.mem-note svg{flex:none;margin-top:2px;color:var(--accent)}
+@container mem-preview (width <= 560px){
+.mem-preview-in{padding:20px}
+.mem-agents.seg{display:grid;grid-template-columns:1fr 1fr}
+.mem-sheet li{grid-template-columns:1fr;gap:2px;padding:8px 0}
+}
+/* As in every narrow panel: the edge of the text is at 16. */
+@media(max-width:1000px){.mem-panel{padding-inline:16px}}
+@media(max-height:540px){
+.mem-panel{padding-top:12px}
+.mem-waiting,.mem-saved{margin-top:12px}
+.dialog.mem-dialog{--dlg-pad:16px;gap:12px;max-height:calc(100vh - 16px)}
+.mem-dialog textarea.field{min-height:52px;height:52px}
+}

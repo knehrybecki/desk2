@@ -102,7 +102,11 @@ import {
   type FrontRun,
   type FrontSnapshot,
   type FrontText,
+  PROJECT_MEMORY_EVENT,
+  type MemoryCheck,
+  type MemoryDraft,
   type Passes,
+  type ProjectMemory,
   type RejectedIdea,
   type RejectedSource,
 } from "@desk2/protocol";
@@ -2758,6 +2762,32 @@ export const api = {
   onRejectedChanged: async (cb: () => void): Promise<() => void> => {
     if (!isTauriRuntime()) return () => {};
     return listen<void>(REJECTED_CHANGED_EVENT, () => cb());
+  },
+
+  // --- Shared memory of a project (project_memory.rs). Null: the folder is no project ---
+  projectMemoryView: async (folder: string): Promise<ProjectMemory | null> =>
+    isTauriRuntime() ? invoke<ProjectMemory | null>("project_memory_view", { folder }) : null,
+  projectMemoryCheck: async (folder: string, draft: MemoryDraft): Promise<MemoryCheck | null> =>
+    isTauriRuntime() ? invoke<MemoryCheck | null>("project_memory_check", { folder, draft }) : null,
+  projectMemorySave: async (folder: string, draft: MemoryDraft): Promise<ProjectMemory | null> =>
+    isTauriRuntime() ? invoke<ProjectMemory | null>("project_memory_save", { folder, draft }) : null,
+  projectMemoryRemove: async (folder: string, id: string): Promise<ProjectMemory | null> =>
+    isTauriRuntime() ? invoke<ProjectMemory | null>("project_memory_remove", { folder, id }) : null,
+  projectMemoryReject: async (folder: string, id: string): Promise<ProjectMemory | null> =>
+    isTauriRuntime() ? invoke<ProjectMemory | null>("project_memory_reject", { folder, id }) : null,
+  projectMemoryUndo: async (folder: string): Promise<ProjectMemory | null> =>
+    isTauriRuntime() ? invoke<ProjectMemory | null>("project_memory_undo", { folder }) : null,
+  projectMemoryEnable: async (folder: string, on: boolean): Promise<ProjectMemory | null> =>
+    isTauriRuntime() ? invoke<ProjectMemory | null>("project_memory_enable", { folder, on }) : null,
+  /** Into the queue. Returns how many were new. */
+  projectMemorySuggest: async (folder: string, texts: string[], owner: boolean, source: string): Promise<number> =>
+    isTauriRuntime() ? invoke<number>("project_memory_suggest", { folder, texts, owner, source }) : 0,
+  projectMemoryImport: async (old: Record<string, unknown>): Promise<void> => {
+    if (isTauriRuntime()) await invoke<void>("project_memory_import", { old });
+  },
+  onProjectMemoryChanged: async (cb: () => void): Promise<() => void> => {
+    if (!isTauriRuntime()) return () => {};
+    return listen<void>(PROJECT_MEMORY_EVENT, () => cb());
   },
 
   // --- servers (servers.rs) ---

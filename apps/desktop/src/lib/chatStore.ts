@@ -5,7 +5,7 @@ import { CHAT_MODELS, DEFAULT_CHAT, effortArg } from "./chatCatalog";
 import { accountNote, isAccountNote } from "./accountNote";
 import { draftTitle, legacyDraft, nextTopic, titleMessage } from "./chatTopic";
 import { routedModel,type SelectedModel, type RouteDecision,type ChatRouteOptions } from "./chatChoices";
-import { addProjectMemoryItem, formatMemoryPrompt, parseExplicitMemoryNote } from "./projectMemory";
+import { suggestFromMessage } from "./projectMemory";
 import { addRejectedIdea, ensureRejectedSync, formatRejectedPrompt, parseExplicitRejection } from "./rejectedIdeas";
 import { parseCommand } from "./slashCommands";
 import { isLiveShot } from "./screenLive";
@@ -499,7 +499,7 @@ export class ChatStore {
 
   /** What the agent was to be told belongs to the conversation that was here. */
   private forgetNotes(id: string) {
-    for (const kept of [this.memoryInjected, this.rejectedInjected, this.managerTold, this.injectedBotContext, this.carryOver, this.notes, this.unknown, this.gone, this.owners, this.lastSent, this.moves, this.settingsRestart]) kept.delete(id);
+    for (const kept of [this.rejectedInjected, this.managerTold, this.injectedBotContext, this.carryOver, this.notes, this.unknown, this.gone, this.owners, this.lastSent, this.moves, this.settingsRestart]) kept.delete(id);
   }
 
   subscribe = (l: () => void) => {
@@ -1173,13 +1173,11 @@ export class ChatStore {
     const sameProgram = (next.selectedModel?.program || nextM.agent) === (prev.selectedModel?.program || prevM.agent);
     return nextM.agent !== prevM.agent || !sameProgram || next.cwd !== prev.cwd || next.account !== prev.account;
   }
-  private memoryInjected=new Set<string>();
   private rejectedInjected = new Map<string, string>();
   /** The rules of Manager mode that the agent has, and how many messages went since. */
   private managerTold = new Map<string, { rules: string; since: number }>();
   /** The agent no longer has what Desk told it once in this conversation. */
   private tellAgain(id: string) {
-    this.memoryInjected.delete(id);
     this.rejectedInjected.delete(id);
     this.managerTold.delete(id);
   }
@@ -1274,7 +1272,7 @@ export class ChatStore {
       && threadModel(meta).agent === "claude" && !ChatStore.fresh(meta);
     // A session of another agent or account is not one to resume. Auto picks its agent with the first message.
     if (!moved && owner && chat.sessionId && !meta.autoModel && !sameOwner(owner, ownerOf(meta))) chat = { ...chat, sessionId: null };
-    for (const kept of [this.memoryInjected, this.rejectedInjected, this.managerTold, this.injectedBotContext, this.carryOver, this.unknown, this.gone, this.lastSent, this.moves, this.settingsRestart]) {
+    for (const kept of [this.rejectedInjected, this.managerTold, this.injectedBotContext, this.carryOver, this.unknown, this.gone, this.lastSent, this.moves, this.settingsRestart]) {
       kept.delete(meta.id);
     }
     if (moved) this.moves.set(meta.id, options!.moveFrom!.from);
@@ -2124,18 +2122,12 @@ export class ChatStore {
     }
   }
 
-  /** The project's memory (once in a conversation), rejected ideas (re-injected on change/restart/compaction), and active modes. */
+  /** Rejected ideas (re-injected on change/restart/compaction) and active modes. The core adds the memory of the project (project_memory.rs). */
   private deskNotes(id: string, meta: ThreadMeta, text: string): string[] {
     ensureRejectedSync();
     const notes: string[] = [];
     if (meta.projectPath) {
-      const explicitNote = parseExplicitMemoryNote(text);
-      if (explicitNote) addProjectMemoryItem(meta.projectPath, explicitNote, "auto");
-      if (!this.memoryInjected.has(id)) {
-        const memPrompt = formatMemoryPrompt(meta.projectPath);
-        if (memPrompt) notes.push(memPrompt);
-        this.memoryInjected.add(id);
-      }
+      suggestFromMessage(meta.projectPath, text, meta.title);
     }
     const explicitReject = parseExplicitRejection(text);
     if (explicitReject) {
