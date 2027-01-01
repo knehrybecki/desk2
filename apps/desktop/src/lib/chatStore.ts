@@ -1653,14 +1653,24 @@ export class ChatStore {
   }
 
   /**
+   * Whether this thread's agent accepts mid-turn messages without interrupting the running turn (Claude headless).
+   * False for Antigravity, Codex, Gemini, OpenCode, mirrored terminals, and API fallback.
+   */
+  supportsSteer(id: string): boolean {
+    const t = this.threads.get(id);
+    if (!t || t.meta.mirror || t.meta.apiFallback || (t.meta.autoModel && !t.meta.autoDecision)) return false;
+    return threadModel(t.meta).agent === "claude";
+  }
+
+  /**
    * The agent can be given a message while it works; Claude reads it at its next step.
    * False: the message waits for the end of the turn. So it does with an open permission
    * request or question, and in a terminal, where pasted text could answer such a dialog.
    */
   canSteer(id: string): boolean {
     const t = this.threads.get(id);
-    if (!t?.chat.busy || t.chat.pending || t.meta.mirror || t.meta.mcpChanging || this.suspended.has(id) || this.configuring.has(id)) return false;
-    return !!this.backend.steer && !!t.meta.started && !t.meta.apiFallback && threadModel(t.meta).agent === "claude";
+    if (!t?.chat.busy || t.chat.pending || t.meta.mcpChanging || this.suspended.has(id) || this.configuring.has(id)) return false;
+    return !!this.backend.steer && !!t.meta.started && this.supportsSteer(id);
   }
 
   /** `messageId`: a new UUID, which `message_taken` repeats. `hint` and `owner`: as in `send`. False: the agent did not get it. */

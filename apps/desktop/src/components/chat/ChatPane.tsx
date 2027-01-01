@@ -302,11 +302,9 @@ export function ChatPane({
           ? queue.add(id, text, attachments)
           : store.send(id, text, attachments))),
         queue,
-        enqueue: (text, attachments, swarm, when) => told(text, () => {
-          const marks = swarm ? { swarm } : { owner: true as const };
-          if (when === "after") return queue.add(id, text, attachments, "after", marks);
-          return queue.addNow(id, text, attachments, marks).id;
-        }),
+        enqueue: (text, attachments, swarm, when) => told(text, () =>
+          queue.addFromComposer(id, text, attachments, when, swarm ? { swarm } : { owner: true }),
+        ),
         interrupt: () => { queue.cancelPreempt(id); void store.interrupt(id); },
         answer: (rid, allow, always) => void store.answer(id, rid, allow, always),
         answerQuestion: (rid, answers) => store.answerQuestion(id, rid, answers),

@@ -553,4 +553,55 @@ describe("MessageQueue", () => {
     expect(q.list(id)).toEqual([]);
     expect(q.outcomeOf(a1)).toBe("removed");
   });
+
+  it("queues composer messages on busy Antigravity without interrupting, preserves FIFO and side talk, and keeps live steer on Claude", async () => {
+    // Antigravity (agy): default Enter in composer MUST queue as `after` without calling interrupt or steer.
+    const agy = mk(memory(), {
+      selectedModel: { agent: "gemini", program: "agy", id: "gemini-neon", name: "Gemini Neon", efforts: ["high"], effort: "high" },
+    });
+    await agy.s.send(agy.id, "first task");
+    agy.q.addFromComposer(agy.id, "follow-up 1", [], "now", { owner: true });
+    agy.q.addFromComposer(agy.id, "follow-up 2", [], "now", { owner: true });
+    await tick();
+    expect(agy.b.interrupt).not.toHaveBeenCalled();
+    expect(agy.b.steer).not.toHaveBeenCalled();
+    expect(agy.q.list(agy.id).map((m) => [m.text, m.mode])).toEqual([
+      ["follow-up 1", "after"],
+      ["follow-up 2", "after"],
+    ]);
+
+    // When the turn finishes naturally, queued messages run in FIFO order without any interrupted-turn note.
+    await agy.end(false);
+    expect(vi.mocked(agy.b.send).mock.calls[1][1]).toBe("follow-up 1");
+    expect(vi.mocked(agy.b.send).mock.calls[1][1]).not.toMatch(/przerwan|interrupted/i);
+    await agy.end(false);
+    expect(vi.mocked(agy.b.send).mock.calls[2][1]).toBe("follow-up 2");
+
+    // Active side conversation ("Odpowiedz teraz") on busy Antigravity still continues seamlessly.
+    await agy.q.setMode(agy.id, agy.q.addFromComposer(agy.id, "side question", [], "now", { owner: true }), "now");
+    await tick();
+    agy.q.addFromComposer(agy.id, "side follow-up", [], "now", { owner: true });
+    await tick();
+    expect(agy.b.interrupt).not.toHaveBeenCalled();
+    expect(agy.q.list(agy.id).map((m) => [m.text, m.mode])).toEqual([
+      ["side question", "now"],
+      ["side follow-up", "now"],
+    ]);
+
+    // Claude headless: default Enter in composer still steers live without interrupting, and "after" waits.
+    const claude = mk();
+    claude.reads();
+    await claude.s.send(claude.id, "first task");
+    claude.q.addFromComposer(claude.id, "steer now", [], "now", { owner: true });
+    claude.q.addFromComposer(claude.id, "wait after", [], "after", { owner: true });
+    await tick();
+    expect(claude.b.interrupt).not.toHaveBeenCalled();
+    expect(claude.b.steer).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(claude.b.steer!).mock.calls[0][2]).toBe("steer now");
+    expect(vi.mocked(claude.b.steer!).mock.calls[0][5]).toBe(true);
+    expect(claude.q.list(claude.id).map((m) => [m.text, m.mode, m.state])).toEqual([
+      ["steer now", "during", "sent"],
+      ["wait after", "after", undefined],
+    ]);
+  });
 });

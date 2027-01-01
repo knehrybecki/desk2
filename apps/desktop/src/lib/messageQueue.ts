@@ -234,8 +234,8 @@ export class MessageQueue {
     // Written under a side answer: it goes on with that conversation.
     const before = this.list(threadId).findLast((m) => m.mode !== "later");
     const beside = !mode && !marks.swarm && before?.mode === "now" && before.state !== "failed" && !!this.store.get(threadId)?.chat.busy;
-    // The agent runs a command only as the start of a turn.
-    const ownTurn = !!mode || text.trimStart().startsWith("/");
+    // The agent runs a command only as the start of a turn; agents without mid-turn steer also take messages only after the turn.
+    const ownTurn = !!mode || text.trimStart().startsWith("/") || !this.store.supportsSteer(threadId);
     const item: QueuedMessage = { id: `q${this.now().toString(36)}-${++this.n}`, text, attachments, ...(beside ? { mode: "now", state: "running" } : { mode: ownTurn ? "after" : "during" }), ...marksOf(marks) };
     this.set(threadId, [...this.list(threadId), item]);
     if (beside) this.askNext(threadId);
@@ -378,7 +378,26 @@ export class MessageQueue {
   }
 
   /**
-   * Urgent delivery (`when: "now"` or Enter while working):
+   * Message written by the owner in the composer while the agent is busy:
+   * - `when === "after"`: queues behind the current turn.
+   * - Otherwise, if the running agent supports mid-turn steer right now (`canSteer`), steers without interrupting.
+   * - Otherwise (Antigravity and other non-steer agents, or while an approval is pending), queues cleanly via `add`
+   *   without interrupting the running turn (continuing an active side conversation if one is open).
+   */
+  addFromComposer(
+    threadId: string,
+    text: string,
+    attachments: PickedAttachment[],
+    when: "now" | "after" = "now",
+    marks: Marks = {},
+  ): string {
+    if (when === "after") return this.add(threadId, text, attachments, "after", marks);
+    if (this.store.canSteer(threadId)) return this.addNow(threadId, text, attachments, marks).id;
+    return this.add(threadId, text, attachments, undefined, marks);
+  }
+
+  /**
+   * Urgent delivery (`when: "now"` from MCP `send_task` or live steer on Claude):
    * - Idle: starts immediately.
    * - Busy Claude (`canSteer`): steers into the running turn without interrupting.
    * - Busy non-steer agent: placed at the front of the queue (preserving FIFO order of `now` messages) and safely

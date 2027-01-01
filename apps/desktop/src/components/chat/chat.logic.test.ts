@@ -1013,4 +1013,49 @@ describe("composer while agent is busy", () => {
     vals().sendAfter();
     expect(enqueue).toHaveBeenLastCalledWith("Nowe zadanie", [], undefined, "after");
   });
+
+  it("shows clear queue UI on busy Antigravity instead of send-now and keeps manual Stop", () => {
+    const s = screen(false, {
+      id: "busy-agy-composer-test",
+      selectedModel: { agent: "gemini", program: "agy", id: "gemini-neon", name: "Gemini Neon", efforts: ["high"], effort: "high" },
+    });
+    const enqueue = vi.fn();
+    s.actions.enqueue = enqueue;
+    s.actions.queue = { subscribe: () => () => {}, list: () => [] } as never;
+    s.logic.props.thread.chat.busy = true;
+
+    const vals = () => s.logic.renderVals() as unknown as {
+      working: boolean;
+      showSendAfter: boolean;
+      showSend: boolean;
+      sendQueues: boolean;
+      sendClass: string;
+      sendQueueText: string;
+      sendLabel: string;
+      promptHint: string;
+      typeDraft: (e: { target: { value: string } }) => void;
+      send: () => void;
+      stop: () => void;
+    };
+    expect(vals().promptHint).toBe("Dopisz coś — Enter doda do kolejki");
+    expect(vals().showSendAfter).toBe(false);
+    expect(vals().working).toBe(true);
+
+    vals().typeDraft({ target: { value: "Popraw też testy" } });
+    expect(vals().showSendAfter).toBe(false);
+    expect(vals().showSend).toBe(true);
+    expect(vals().sendQueues).toBe(true);
+    expect(vals().sendClass).toBe("btn-round send has-text");
+    expect(vals().sendQueueText).toBe("Do kolejki");
+    expect(vals().sendLabel).toBe("Dodaj do kolejki (Enter)");
+    expect(s.html()).toContain("Do kolejki");
+
+    vals().send();
+    expect(enqueue).toHaveBeenLastCalledWith("Popraw też testy", []);
+    expect(s.actions.interrupt).not.toHaveBeenCalled();
+
+    // Conscious manual Stop still interrupts.
+    vals().stop();
+    expect(s.actions.interrupt).toHaveBeenCalledTimes(1);
+  });
 });
