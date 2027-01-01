@@ -1,0 +1,1815 @@
+<!DOCTYPE html>
+<html lang="pl" data-watch-bg="amoled" data-reduced-motion="false">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Garmin „Powiedz do Deska” — Makieta Connect IQ 9.3+</title>
+<style>
+  :root {
+    /* Desk Obsidian tokens (packages/ui/src/styles/tokens.css) */
+    --stage: #0A0A0B;
+    --canvas: #0E0E10;
+    --rail: #121215;
+    --elevated: #17171B;
+    --elevated-2: #1F1F24;
+    --hairline: rgba(255, 255, 255, 0.08);
+    --hairline-strong: rgba(255, 255, 255, 0.15);
+    --fg: #F2F2F5;
+    --fg-muted: #B8B8C2;
+    --fg-subtle: #9A9AA6;
+    --accent: #8EA8CF;
+    --accent-soft: rgba(142, 168, 207, 0.13);
+    --accent-line: rgba(142, 168, 207, 0.36);
+    --emerald: #5CC292;
+    --emerald-soft: rgba(92, 194, 146, 0.13);
+    --emerald-line: rgba(92, 194, 146, 0.34);
+    --amber: #DEB055;
+    --amber-soft: rgba(222, 176, 85, 0.12);
+    --amber-line: rgba(222, 176, 85, 0.36);
+    --rose: #E5827E;
+    --rose-soft: rgba(229, 130, 126, 0.13);
+    --rose-line: rgba(229, 130, 126, 0.36);
+    --violet: #A855F7;
+    --agent-claude: #E89272;
+    --agent-gemini: #7EB4FF;
+    --cta-bg: #F2F2F5;
+    --cta-fg: #0A0A0B;
+
+    /* Watch surface (AMOLED true black default, toggleable to Obsidian) */
+    --watch-bg: #000000;
+    --watch-card: #141418;
+    --watch-card-hi: #1D1D23;
+    --watch-size: 454px;
+
+    /* Motion (packages/ui/src/styles/motion.css) */
+    --m-fast: 140ms;
+    --m-base: 200ms;
+    --m-enter: 240ms;
+    --m-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+    --m-state-work: 1.1s;
+
+    --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+
+  [data-watch-bg="obsidian"] {
+    --watch-bg: #0A0A0B;
+    --watch-card: #17171B;
+    --watch-card-hi: #1F1F24;
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--stage);
+    color: var(--fg);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    min-height: 100vh;
+  }
+
+  .num { font-variant-numeric: tabular-nums; }
+
+  /* ---------- Page shell ---------- */
+  .page {
+    max-width: 1180px;
+    margin: 0 auto;
+    padding: 24px 24px 40px;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+  }
+
+  .top-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding-bottom: 16px;
+    border-bottom: 1px solid var(--hairline);
+  }
+
+  .brand-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .brand-tile {
+    width: 36px;
+    height: 36px;
+    border-radius: 12px;
+    background: var(--elevated);
+    border: 1px solid var(--hairline-strong);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .top-title {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+    color: var(--fg);
+  }
+
+  .top-sub {
+    margin: 2px 0 0;
+    font-size: 12px;
+    color: var(--fg-subtle);
+  }
+
+  .top-badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+  }
+
+  .pill-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 9999px;
+    background: var(--elevated);
+    border: 1px solid var(--hairline);
+    font-size: 11px;
+    color: var(--fg-muted);
+  }
+
+  .workspace {
+    display: grid;
+    grid-template-columns: minmax(340px, 1fr) 360px;
+    gap: 24px;
+    align-items: start;
+  }
+
+  @media (max-width: 960px) {
+    .workspace {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  /* ---------- Watch Stage ---------- */
+  .stage-card {
+    background: var(--canvas);
+    border: 1px solid var(--hairline);
+    border-radius: 16px;
+    padding: 28px 20px 24px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 20px;
+    position: relative;
+  }
+
+  .watch-rig {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px 68px;
+  }
+
+  @media (max-width: 640px) {
+    .watch-rig {
+      padding: 16px 12px;
+      transform: scale(0.76);
+      transform-origin: top center;
+      margin-bottom: -100px;
+    }
+  }
+
+  /* Physical Fenix 8/9 titanium-DLC bezel */
+  .bezel-outer {
+    position: relative;
+    width: calc(var(--watch-size) + 46px);
+    height: calc(var(--watch-size) + 46px);
+    border-radius: 50%;
+    background: linear-gradient(145deg, #272930 0%, #15161A 45%, #0D0E11 100%);
+    box-shadow:
+      0 28px 64px -16px rgba(0, 0, 0, 0.85),
+      inset 0 2px 3px rgba(255, 255, 255, 0.14),
+      inset 0 -3px 6px rgba(0, 0, 0, 0.85),
+      0 0 0 1px rgba(255, 255, 255, 0.08);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: width var(--m-base) var(--m-ease-out), height var(--m-base) var(--m-ease-out);
+  }
+
+  /* Subtle minute ticks on bezel */
+  .bezel-ticks {
+    position: absolute;
+    inset: 5px;
+    border-radius: 50%;
+    pointer-events: none;
+    background: repeating-conic-gradient(
+      from -0.5deg,
+      rgba(255, 255, 255, 0.18) 0deg 1deg,
+      transparent 1deg 30deg
+    );
+    -webkit-mask: radial-gradient(circle, transparent calc(50% - 7px), #000 calc(50% - 6px));
+    mask: radial-gradient(circle, transparent calc(50% - 7px), #000 calc(50% - 6px));
+  }
+
+  .bezel-inner-ring {
+    width: calc(var(--watch-size) + 10px);
+    height: calc(var(--watch-size) + 10px);
+    border-radius: 50%;
+    background: #040405;
+    padding: 5px;
+    box-shadow: inset 0 2px 8px rgba(0, 0, 0, 0.95), 0 0 0 1px rgba(255, 255, 255, 0.05);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: width var(--m-base) var(--m-ease-out), height var(--m-base) var(--m-ease-out);
+  }
+
+  /* 5 Physical Hardware Buttons around Fenix case */
+  .hw-btn {
+    position: absolute;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: transparent;
+    border: 0;
+    color: var(--fg-subtle);
+    font-family: var(--font-sans);
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+    padding: 4px;
+    transition: color var(--m-fast) var(--m-ease-out), transform var(--m-fast) var(--m-ease-out);
+    z-index: 4;
+  }
+
+  .hw-btn:hover { color: var(--fg); }
+  .hw-btn:active { transform: scale(0.95); }
+  .hw-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+
+  .hw-nub {
+    width: 12px;
+    height: 36px;
+    border-radius: 4px;
+    background: linear-gradient(90deg, #32353E, #1D1F25);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.6);
+    flex-shrink: 0;
+  }
+
+  .hw-btn--start .hw-nub {
+    background: linear-gradient(90deg, #383B45, #252830);
+    border-color: var(--accent-line);
+    box-shadow: 0 0 0 1px rgba(142, 168, 207, 0.25), 0 2px 8px rgba(0, 0, 0, 0.6);
+  }
+
+  .hw-label {
+    white-space: nowrap;
+    letter-spacing: 0.02em;
+    font-size: 11px;
+  }
+
+  .hw-btn--light { left: -54px; top: 21%; flex-direction: row-reverse; }
+  .hw-btn--up    { left: -40px; top: 50%; transform: translateY(-50%); flex-direction: row-reverse; }
+  .hw-btn--up:active { transform: translateY(-50%) scale(0.95); }
+  .hw-btn--down  { left: -56px; bottom: 21%; flex-direction: row-reverse; }
+  .hw-btn--start { right: -56px; top: 21%; }
+  .hw-btn--back  { right: -50px; bottom: 21%; }
+
+  .hw-btn--light .hw-nub { transform: rotate(-28deg); }
+  .hw-btn--down  .hw-nub { transform: rotate(28deg); }
+  .hw-btn--start .hw-nub { transform: rotate(28deg); }
+  .hw-btn--back  .hw-nub { transform: rotate(-28deg); }
+
+  /* ---------- Circular AMOLED Display ---------- */
+  .watch-screen {
+    position: relative;
+    width: var(--watch-size);
+    height: var(--watch-size);
+    border-radius: 50%;
+    overflow: hidden;
+    background: var(--watch-bg);
+    color: var(--fg);
+    user-select: none;
+    transition: width var(--m-base) var(--m-ease-out), height var(--m-base) var(--m-ease-out), background var(--m-base) var(--m-ease-out);
+  }
+
+  /* Safe-area debug overlay (inscribed square ~70.7% of diameter) */
+  .safe-overlay {
+    display: none;
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 20;
+    align-items: center;
+    justify-content: center;
+  }
+  .safe-overlay.is-visible { display: flex; }
+  .safe-box {
+    width: 70.7%;
+    height: 70.7%;
+    border: 1px dashed rgba(142, 168, 207, 0.55);
+    border-radius: 8px;
+    position: relative;
+  }
+  .safe-box::after {
+    content: 'Bezpieczna strefa 320×320';
+    position: absolute;
+    top: -18px;
+    left: 50%;
+    transform: translateX(-50%);
+    font-size: 10px;
+    color: var(--accent);
+    white-space: nowrap;
+  }
+
+  /* Screen views */
+  .w-view {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: space-between;
+    padding: 24px 36px 26px;
+    text-align: center;
+    animation: wScreenIn var(--m-base) var(--m-ease-out);
+  }
+
+  .w-view[hidden] {
+    display: none !important;
+  }
+
+  @keyframes wScreenIn {
+    from { opacity: 0.35; transform: translateY(6px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+
+  /* Top status strip inside watch curve */
+  .w-top {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    max-width: 240px;
+    z-index: 2;
+  }
+
+  .w-clock-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--fg-subtle);
+  }
+
+  .w-pc-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 236px;
+    padding: 6px 12px;
+    border-radius: 9999px;
+    background: var(--watch-card);
+    border: 1px solid var(--hairline-strong);
+    color: var(--fg);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background var(--m-fast) var(--m-ease-out), transform var(--m-fast) var(--m-ease-out);
+  }
+
+  .w-pc-chip:hover { background: var(--watch-card-hi); }
+  .w-pc-chip:active { transform: scale(0.97); }
+  .w-pc-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  .w-pc-chip-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .w-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 9999px;
+    flex-shrink: 0;
+  }
+  .w-dot--online { background: var(--emerald); }
+  .w-dot--offline { background: var(--fg-subtle); }
+  .w-dot--warn { background: var(--amber); }
+  .w-dot--bad { background: var(--rose); }
+
+  /* ---------- VIEW 1: GOTOWOŚĆ (READY — completely still!) ---------- */
+  .ready-center {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 16px;
+    z-index: 2;
+  }
+
+  .mic-cta {
+    width: 124px;
+    height: 124px;
+    border-radius: 50%;
+    border: 1px solid var(--accent-line);
+    background: radial-gradient(circle at 35% 30%, #242B38 0%, #151922 65%, #111319 100%);
+    color: var(--fg);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    cursor: pointer;
+    box-shadow: 0 10px 28px -8px rgba(0, 0, 0, 0.75), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+    transition: transform var(--m-fast) var(--m-ease-out), border-color var(--m-fast) var(--m-ease-out), background var(--m-fast) var(--m-ease-out);
+  }
+
+  .mic-cta:hover {
+    border-color: var(--accent);
+    background: radial-gradient(circle at 35% 30%, #2B3445 0%, #191E2A 65%, #13161E 100%);
+  }
+  .mic-cta:active { transform: scale(0.96); }
+  .mic-cta:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+
+  .mic-cta-label {
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    color: var(--fg);
+  }
+
+  .ready-title {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+    color: var(--fg);
+  }
+
+  .ready-hint {
+    margin: 0;
+    font-size: 12px;
+    color: var(--fg-subtle);
+    line-height: 1.35;
+    max-width: 240px;
+  }
+
+  .w-bottom-hint {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--fg-subtle);
+    z-index: 2;
+  }
+
+  .key-cap {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 6px;
+    border-radius: 4px;
+    background: var(--watch-card);
+    border: 1px solid var(--hairline-strong);
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--fg-muted);
+  }
+
+  /* ---------- VIEW 2: NAGRYWANIE (RECORDING — Zorza bottom light + live waveform) ---------- */
+  .zorza-glow {
+    position: absolute;
+    left: -10%;
+    right: -10%;
+    bottom: -44px;
+    height: 170px;
+    border-radius: 50%;
+    pointer-events: none;
+    z-index: 1;
+    filter: blur(26px);
+    opacity: 0.42;
+  }
+
+  .zorza-glow--accent {
+    background: radial-gradient(ellipse at 50% 60%, var(--accent) 0%, rgba(142, 168, 207, 0.25) 48%, transparent 75%);
+    animation: zorzaBreath 2.2s ease-in-out infinite;
+  }
+
+  .zorza-glow--violet {
+    background: radial-gradient(ellipse at 50% 60%, var(--violet) 0%, rgba(168, 85, 247, 0.22) 50%, transparent 75%);
+    animation: zorzaBreath 1.6s ease-in-out infinite;
+  }
+
+  @keyframes zorzaBreath {
+    0%, 100% { transform: scale(1) translateY(0); opacity: 0.34; }
+    50%      { transform: scale(1.06) translateY(-6px); opacity: 0.54; }
+  }
+
+  .rec-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 12px;
+    border-radius: 9999px;
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-line);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--fg);
+  }
+
+  .rec-timer {
+    font-size: 32px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    color: var(--fg);
+    line-height: 1.1;
+  }
+
+  .rec-max {
+    font-size: 12px;
+    color: var(--fg-subtle);
+  }
+
+  .waveform {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 76px;
+    width: 100%;
+    max-width: 280px;
+    z-index: 2;
+  }
+
+  .wf-bar {
+    width: 6px;
+    height: 16px;
+    border-radius: 9999px;
+    background: var(--accent);
+    transform-origin: center;
+    animation: wfWave 1.1s ease-in-out infinite;
+  }
+
+  .wf-bar:nth-child(1)  { height: 22px; animation-delay: 0.00s; opacity: 0.55; }
+  .wf-bar:nth-child(2)  { height: 34px; animation-delay: 0.12s; opacity: 0.72; }
+  .wf-bar:nth-child(3)  { height: 50px; animation-delay: 0.24s; opacity: 0.88; }
+  .wf-bar:nth-child(4)  { height: 64px; animation-delay: 0.08s; opacity: 1; }
+  .wf-bar:nth-child(5)  { height: 42px; animation-delay: 0.32s; opacity: 0.92; }
+  .wf-bar:nth-child(6)  { height: 70px; animation-delay: 0.18s; opacity: 1; }
+  .wf-bar:nth-child(7)  { height: 54px; animation-delay: 0.40s; opacity: 0.92; }
+  .wf-bar:nth-child(8)  { height: 66px; animation-delay: 0.14s; opacity: 1; }
+  .wf-bar:nth-child(9)  { height: 46px; animation-delay: 0.28s; opacity: 0.86; }
+  .wf-bar:nth-child(10) { height: 32px; animation-delay: 0.06s; opacity: 0.72; }
+  .wf-bar:nth-child(11) { height: 20px; animation-delay: 0.20s; opacity: 0.55; }
+
+  @keyframes wfWave {
+    0%, 100% { transform: scaleY(0.38); }
+    50%      { transform: scaleY(1); }
+  }
+
+  .w-actions-row {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    width: 100%;
+    max-width: 280px;
+    z-index: 2;
+  }
+
+  .w-btn {
+    min-height: 48px;
+    padding: 0 20px;
+    border-radius: 9999px;
+    border: 1px solid var(--hairline-strong);
+    background: var(--watch-card);
+    color: var(--fg);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    cursor: pointer;
+    transition: transform var(--m-fast) var(--m-ease-out), background var(--m-fast) var(--m-ease-out);
+  }
+
+  .w-btn:hover { background: var(--watch-card-hi); }
+  .w-btn:active { transform: scale(0.97); }
+  .w-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  .w-btn--primary {
+    background: var(--cta-bg);
+    color: var(--cta-fg);
+    border-color: transparent;
+  }
+  .w-btn--primary:hover { background: #FFFFFF; }
+
+  .w-btn--quiet {
+    background: transparent;
+    border-color: var(--hairline-strong);
+    color: var(--fg-muted);
+    padding: 0 16px;
+  }
+
+  .w-btn--compact {
+    min-height: 44px;
+    padding: 0 16px;
+    font-size: 13px;
+  }
+
+  /* ---------- VIEW 3: WYSYŁANIE / MYŚLENIE (SENDING — Desk open spinner .se-state) ---------- */
+  .send-center {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 16px;
+    width: 100%;
+    max-width: 300px;
+    z-index: 2;
+  }
+
+  .spinner-wrap {
+    width: 64px;
+    height: 64px;
+    border-radius: 50%;
+    background: var(--watch-card);
+    border: 1px solid var(--hairline-strong);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .se-spin {
+    width: 32px;
+    height: 32px;
+    animation: spinRing var(--m-state-work) linear infinite;
+  }
+
+  @keyframes spinRing {
+    to { transform: rotate(360deg); }
+  }
+
+  .send-title {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 600;
+    color: var(--fg);
+  }
+
+  .send-steps {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    background: var(--watch-card);
+    border: 1px solid var(--hairline);
+    border-radius: 12px;
+    padding: 12px 16px;
+    text-align: left;
+  }
+
+  .send-step {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 13px;
+    color: var(--fg-subtle);
+  }
+
+  .send-step.is-done { color: var(--fg-muted); }
+  .send-step.is-active { color: var(--fg); font-weight: 500; }
+
+  .send-step-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  /* ---------- VIEW 4: ODPOWIEDŹ AGENTA (REPLY) ---------- */
+  .top-lamp {
+    position: absolute;
+    top: -10px;
+    left: 15%;
+    right: 15%;
+    height: 72px;
+    border-radius: 50%;
+    pointer-events: none;
+    filter: blur(22px);
+    opacity: 0.32;
+    z-index: 1;
+  }
+  .top-lamp--claude { background: var(--agent-claude); }
+  .top-lamp--amber  { background: var(--amber); opacity: 0.42; }
+  .top-lamp--rose   { background: var(--rose); opacity: 0.34; }
+
+  .reply-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    z-index: 2;
+  }
+
+  .reply-agent {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--fg);
+  }
+
+  .reply-pc {
+    font-size: 12px;
+    color: var(--fg-subtle);
+  }
+
+  .reply-body-card {
+    width: 100%;
+    max-width: 316px;
+    background: var(--watch-card);
+    border: 1px solid var(--hairline-strong);
+    border-radius: 16px;
+    padding: 16px;
+    text-align: left;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    z-index: 2;
+  }
+
+  .reply-body-card--amber {
+    border-color: var(--amber-line);
+    background: linear-gradient(180deg, rgba(222, 176, 85, 0.10) 0%, var(--watch-card) 48%);
+  }
+
+  .reply-heard {
+    font-size: 12px;
+    color: var(--fg-subtle);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .reply-text {
+    margin: 0;
+    font-size: 16px;
+    line-height: 1.38;
+    color: var(--fg);
+    font-weight: 450;
+  }
+
+  .reply-note {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--amber);
+    font-weight: 500;
+    margin-top: 2px;
+  }
+
+  .reply-note--muted {
+    color: var(--fg-muted);
+    font-weight: 400;
+  }
+
+  /* ---------- VIEW 5: WYBÓR KOMPUTERA (PICKER) ---------- */
+  .picker-title {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--fg);
+  }
+
+  .pc-list {
+    width: 100%;
+    max-width: 320px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    z-index: 2;
+  }
+
+  .pc-row {
+    width: 100%;
+    min-height: 60px;
+    padding: 10px 14px;
+    border-radius: 12px;
+    border: 1px solid var(--hairline);
+    background: var(--watch-card);
+    color: var(--fg);
+    font-family: var(--font-sans);
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    text-align: left;
+    cursor: pointer;
+    transition: background var(--m-fast) var(--m-ease-out), border-color var(--m-fast) var(--m-ease-out);
+  }
+
+  .pc-row:hover { background: var(--watch-card-hi); }
+  .pc-row.is-selected {
+    background: var(--watch-card-hi);
+    border-color: var(--accent-line);
+  }
+  .pc-row.is-offline { opacity: 0.65; }
+  .pc-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  .pc-row-info {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .pc-row-name {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--fg);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .pc-row-meta {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--fg-muted);
+  }
+
+  /* ---------- VIEW 6: BŁĄD / BRAK TELEFONU (ERROR — static rose + X icon) ---------- */
+  .err-center {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+    max-width: 300px;
+    z-index: 2;
+  }
+
+  .err-icon-wrap {
+    width: 60px;
+    height: 60px;
+    border-radius: 50%;
+    background: var(--rose-soft);
+    border: 1px solid var(--rose-line);
+    color: var(--rose);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .err-title {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 600;
+    color: var(--fg);
+  }
+
+  .err-desc {
+    margin: 0;
+    font-size: 14px;
+    line-height: 1.4;
+    color: var(--fg-muted);
+  }
+
+  .err-code {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--fg-subtle);
+    background: var(--watch-card);
+    padding: 4px 8px;
+    border-radius: 4px;
+    border: 1px solid var(--hairline);
+  }
+
+  /* ---------- Right Control Panel (Tafla) ---------- */
+  .panel {
+    background: var(--elevated);
+    border: 1px solid var(--hairline);
+    border-radius: 16px;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  .panel-section {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .panel-label {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--fg-subtle);
+  }
+
+  .state-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+
+  .ctl-btn {
+    min-height: 36px;
+    padding: 6px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--hairline-strong);
+    background: var(--canvas);
+    color: var(--fg-muted);
+    font-family: var(--font-sans);
+    font-size: 12px;
+    font-weight: 500;
+    text-align: left;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+    transition: background var(--m-fast) var(--m-ease-out), color var(--m-fast) var(--m-ease-out), border-color var(--m-fast) var(--m-ease-out), transform var(--m-fast) var(--m-ease-out);
+  }
+
+  .ctl-btn:hover { background: var(--elevated-2); color: var(--fg); }
+  .ctl-btn:active { transform: scale(0.97); }
+  .ctl-btn.is-active {
+    background: var(--accent-soft);
+    border-color: var(--accent-line);
+    color: var(--fg);
+    font-weight: 600;
+  }
+  .ctl-btn--flow {
+    grid-column: 1 / -1;
+    justify-content: center;
+    background: var(--cta-bg);
+    color: var(--cta-fg);
+    border-color: transparent;
+    font-weight: 600;
+  }
+  .ctl-btn--flow:hover { background: #FFFFFF; color: var(--cta-fg); }
+
+  .seg-row {
+    display: flex;
+    gap: 4px;
+    padding: 4px;
+    border-radius: 8px;
+    background: var(--canvas);
+    border: 1px solid var(--hairline);
+  }
+
+  .seg-btn {
+    flex: 1;
+    min-height: 28px;
+    padding: 4px 8px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--fg-muted);
+    font-family: var(--font-sans);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background var(--m-fast) var(--m-ease-out), color var(--m-fast) var(--m-ease-out);
+  }
+
+  .seg-btn.is-active {
+    background: var(--elevated-2);
+    color: var(--fg);
+    font-weight: 600;
+  }
+
+  .sub-variants {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: var(--canvas);
+    border: 1px solid var(--hairline);
+  }
+
+  .sub-variants[hidden] { display: none; }
+
+  .toggle-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--fg-muted);
+    padding: 4px 0;
+    cursor: pointer;
+  }
+
+  .toggle-row input {
+    accent-color: var(--accent);
+    width: 16px;
+    height: 16px;
+    cursor: pointer;
+  }
+
+  .legend-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--fg-muted);
+  }
+
+  .legend-list li {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .legend-list strong {
+    color: var(--fg);
+    font-weight: 600;
+    font-family: var(--font-mono);
+    font-size: 11px;
+  }
+
+  .caption-bar {
+    width: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-top: 12px;
+    border-top: 1px solid var(--hairline);
+    font-size: 12px;
+    color: var(--fg-subtle);
+  }
+
+  /* Reduced motion support */
+  [data-reduced-motion="true"] *,
+  [data-reduced-motion="true"] *::before,
+  [data-reduced-motion="true"] *::after {
+    animation: none !important;
+    transition-duration: 0ms !important;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation: none !important;
+      transition-duration: 0ms !important;
+    }
+  }
+</style>
+</head>
+<body>
+  <div class="page">
+    <header class="top-bar">
+      <div class="brand-row">
+        <div class="brand-tile" aria-hidden="true">
+          <!-- Authentic DeskMark geometric logo -->
+          <svg width="22" height="22" viewBox="0 0 48 48" fill="none">
+            <rect x="6" y="6" width="15" height="36" rx="3" fill="#E6E7EC" />
+            <path d="M24 6h7.5C37.3 6 42 10.7 42 16.5V22H24V6Z" fill="#7D9CC8" />
+            <circle cx="32.2" cy="14.2" r="3" fill="#17171B" />
+            <path d="M24 25h18v5.5C42 36.3 37.3 41 31.5 41H24V25Z" fill="#5A5F6E" />
+          </svg>
+        </div>
+        <div>
+          <h1 class="top-title">Garmin „Powiedz do Deska”</h1>
+          <p class="top-sub">Klikalna makieta Connect IQ 9.3+ (API 6.0.3 · ekran AMOLED 416 / 454 / 466 px · 5 przycisków)</p>
+        </div>
+      </div>
+      <div class="top-badges">
+        <span class="pill-meta"><span class="w-dot w-dot--online"></span>Tylko na wierzchu (AudioInput)</span>
+        <span class="pill-meta num" id="badgeRes">454 × 454 px · 47 mm</span>
+      </div>
+    </header>
+
+    <div class="workspace">
+      <!-- LEFT: WATCH HARDWARE + INTERACTIVE AMOLED SCREEN -->
+      <section class="stage-card" aria-label="Podgląd zegarka Garmin">
+        <div class="watch-rig">
+          <div class="bezel-outer">
+            <!-- Hardware buttons anchored directly to the Fenix bezel -->
+            <button type="button" class="hw-btn hw-btn--light" data-hw="light" title="LIGHT — skrót podświetlenia (bez akcji w aplikacji)">
+              <span class="hw-nub"></span><span class="hw-label">LIGHT</span>
+            </button>
+            <button type="button" class="hw-btn hw-btn--up" data-hw="up" title="UP — góra / wybór komputera">
+              <span class="hw-nub"></span><span class="hw-label">UP</span>
+            </button>
+            <button type="button" class="hw-btn hw-btn--down" data-hw="down" title="DOWN — dół / wybór komputera">
+              <span class="hw-nub"></span><span class="hw-label">DOWN</span>
+            </button>
+            <button type="button" class="hw-btn hw-btn--start" data-hw="start" title="START — mów / wyślij / zatwierdź">
+              <span class="hw-nub"></span><span class="hw-label">START</span>
+            </button>
+            <button type="button" class="hw-btn hw-btn--back" data-hw="back" title="BACK — anuluj / wróć">
+              <span class="hw-nub"></span><span class="hw-label">BACK</span>
+            </button>
+            <div class="bezel-ticks" aria-hidden="true"></div>
+            <div class="bezel-inner-ring">
+              <div class="watch-screen" id="watchScreen" role="region" aria-label="Ekran aplikacji Powiedz do Deska">
+                <div class="safe-overlay" id="safeOverlay" aria-hidden="true"><div class="safe-box"></div></div>
+
+                <!-- 1. GOTOWOŚĆ (Default visible without JS for crisp thumbnail!) -->
+                <div class="w-view" id="view-ready" data-view="ready">
+                  <div class="w-top">
+                    <div class="w-clock-row num">
+                      <svg width="14" height="14" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+                        <rect x="6" y="6" width="15" height="36" rx="3" fill="#E6E7EC" />
+                        <path d="M24 6h7.5C37.3 6 42 10.7 42 16.5V22H24V6Z" fill="#8EA8CF" />
+                        <circle cx="32.2" cy="14.2" r="3" fill="#000" />
+                        <path d="M24 25h18v5.5C42 36.3 37.3 41 31.5 41H24V25Z" fill="#5A5F6E" />
+                      </svg>
+                      <span>14:28</span>
+                    </div>
+                    <button type="button" class="w-pc-chip" id="readyPcChip" aria-label="Zmień komputer docelowy">
+                      <span class="w-dot w-dot--online" id="readyPcDot"></span>
+                      <span class="w-pc-chip-name" id="readyPcName">Mac Studio Biuro</span>
+                      <svg id="readyPcChevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                    </button>
+                  </div>
+
+                  <div class="ready-center">
+                    <button type="button" class="mic-cta" id="btnStartDictate" aria-label="Rozpocznij dyktowanie do Deska">
+                      <svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="#F2F2F5" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <rect x="9" y="2" width="6" height="12" rx="3" />
+                        <path d="M5 10a7 7 0 0 0 14 0" />
+                        <path d="M12 17v4" />
+                        <path d="M8 21h8" />
+                      </svg>
+                      <span class="mic-cta-label">Mów</span>
+                    </button>
+                    <div>
+                      <h2 class="ready-title">Powiedz do Deska</h2>
+                      <p class="ready-hint" id="readySubHint">Dotknij albo naciśnij START</p>
+                    </div>
+                  </div>
+
+                  <div class="w-bottom-hint">
+                    <span class="key-cap">START</span>
+                    <span>Mów</span>
+                    <span id="readySwitchHint">· <span class="key-cap">UP</span> Zmień PC</span>
+                  </div>
+                </div>
+
+                <!-- 2. NAGRYWANIE -->
+                <div class="w-view" id="view-recording" data-view="recording" hidden>
+                  <div class="zorza-glow zorza-glow--accent" aria-hidden="true"></div>
+                  <div class="w-top">
+                    <div class="rec-badge">
+                      <span class="w-dot" style="background: var(--accent);"></span>
+                      <span>Słucham</span>
+                    </div>
+                    <div class="reply-pc" id="recPcLabel">Mac Studio Biuro</div>
+                  </div>
+
+                  <div class="ready-center" style="gap: 10px;">
+                    <div class="rec-timer num" id="recTimer">0:07</div>
+                    <div class="waveform" aria-label="Poziom głosu">
+                      <span class="wf-bar"></span>
+                      <span class="wf-bar"></span>
+                      <span class="wf-bar"></span>
+                      <span class="wf-bar"></span>
+                      <span class="wf-bar"></span>
+                      <span class="wf-bar"></span>
+                      <span class="wf-bar"></span>
+                      <span class="wf-bar"></span>
+                      <span class="wf-bar"></span>
+                      <span class="wf-bar"></span>
+                      <span class="wf-bar"></span>
+                    </div>
+                    <div class="rec-max num">Opus 16 kbps · maks. 0:20</div>
+                  </div>
+
+                  <div class="w-actions-row">
+                    <button type="button" class="w-btn w-btn--quiet" id="btnCancelRec">Anuluj</button>
+                    <button type="button" class="w-btn w-btn--primary" id="btnSendRec">Wyślij</button>
+                  </div>
+                </div>
+
+                <!-- 3. WYSYŁANIE / PRZETWARZANIE -->
+                <div class="w-view" id="view-sending" data-view="sending" hidden>
+                  <div class="zorza-glow zorza-glow--violet" aria-hidden="true"></div>
+                  <div class="w-top">
+                    <div class="w-clock-row num"><span>14:28</span></div>
+                    <div class="reply-pc" id="sendPcLabel">Mac Studio Biuro</div>
+                  </div>
+
+                  <div class="send-center">
+                    <div class="spinner-wrap" aria-hidden="true">
+                      <svg class="se-spin" viewBox="0 0 24 24" fill="none" stroke="#8EA8CF" stroke-width="2.6" stroke-linecap="round">
+                        <path d="M21 12a9 9 0 1 1-6.219-8.56" />
+                      </svg>
+                    </div>
+                    <h2 class="send-title" id="sendStatusTitle">Wysyłam do telefonu…</h2>
+                    <div class="send-steps">
+                      <div class="send-step is-active" id="stepBle">
+                        <span class="send-step-left">
+                          <span class="w-dot" style="background: var(--accent);"></span>
+                          <span>Przesył przez telefon</span>
+                        </span>
+                        <span class="num" id="stepBleMeta">4/6</span>
+                      </div>
+                      <div class="send-step" id="stepStt">
+                        <span class="send-step-left">
+                          <span class="w-dot w-dot--offline"></span>
+                          <span>Rozpoznawanie mowy</span>
+                        </span>
+                        <span class="num" id="stepSttMeta">—</span>
+                      </div>
+                      <div class="send-step" id="stepAgent">
+                        <span class="send-step-left">
+                          <span class="w-dot w-dot--offline"></span>
+                          <span>Odpowiedź agenta</span>
+                        </span>
+                        <span class="num" id="stepAgentMeta">—</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="w-bottom-hint">
+                    <span class="key-cap">BACK</span>
+                    <span>Anuluj</span>
+                  </div>
+                </div>
+
+                <!-- 4. ODPOWIEDŹ AGENTA -->
+                <div class="w-view" id="view-reply" data-view="reply" hidden>
+                  <div class="top-lamp top-lamp--claude" id="replyLamp" aria-hidden="true"></div>
+                  <div class="w-top">
+                    <div class="reply-head">
+                      <!-- Authentic Desk Stworek clover silhouette in Claude coral #E89272 -->
+                      <svg width="26" height="26" viewBox="0 0 100 100" fill="none" aria-hidden="true" id="replyAvatarSvg">
+                        <path d="M50 14C61 14 68 23 70 31C78 33 86 40 86 50C86 61 78 68 70 70C68 79 60 86 50 86C39 86 32 79 30 70C21 68 14 60 14 50C14 39 22 32 30 30C32 21 39 14 50 14Z" fill="#E89272" />
+                        <circle cx="40" cy="48" r="5" fill="#17171B" />
+                        <circle cx="60" cy="48" r="5" fill="#17171B" />
+                      </svg>
+                      <span class="reply-agent" id="replyAgentName">Claude</span>
+                    </div>
+                    <div class="reply-pc" id="replyPcName">Mac Studio Biuro · Rozmowy głosowe</div>
+                  </div>
+
+                  <div class="reply-body-card" id="replyCard">
+                    <div class="reply-heard" id="replyHeard">„Sprawdź, czy przeszły testy w sklepie.”</div>
+                    <p class="reply-text" id="replyBodyText">Wszystkie 42 testy przeszły bez błędów. Gałąź gotowa do scalenia.</p>
+                    <div class="reply-note reply-note--muted" id="replyFooterNote" hidden></div>
+                  </div>
+
+                  <div class="w-actions-row">
+                    <button type="button" class="w-btn w-btn--quiet w-btn--compact" id="btnReplyDone">Gotowe</button>
+                    <button type="button" class="w-btn w-btn--primary w-btn--compact" id="btnReplyAgain">Mów dalej</button>
+                  </div>
+                </div>
+
+                <!-- 5. WYBÓR KOMPUTERA -->
+                <div class="w-view" id="view-picker" data-view="picker" hidden>
+                  <div class="w-top">
+                    <div class="w-clock-row num"><span>14:28</span></div>
+                    <h2 class="picker-title">Wybierz komputer</h2>
+                  </div>
+
+                  <div class="pc-list" id="pcList" role="radiogroup" aria-label="Komputery powiązane z telefonem">
+                    <button type="button" class="pc-row is-selected" data-pc-index="0" role="radio" aria-checked="true">
+                      <span class="w-dot w-dot--online"></span>
+                      <span class="pc-row-info">
+                        <span class="pc-row-name">Mac Studio Biuro</span>
+                        <span class="pc-row-meta">Połączony · gotowy</span>
+                      </span>
+                      <svg class="pc-check" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#8EA8CF" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
+                    </button>
+
+                    <button type="button" class="pc-row" data-pc-index="1" role="radio" aria-checked="false">
+                      <span class="w-dot w-dot--online"></span>
+                      <span class="pc-row-info">
+                        <span class="pc-row-name">ThinkPad Dom</span>
+                        <span class="pc-row-meta">Połączony · 2 pracują</span>
+                      </span>
+                      <svg class="pc-check" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#8EA8CF" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="visibility:hidden;"><path d="M20 6 9 17l-5-5"/></svg>
+                    </button>
+
+                    <button type="button" class="pc-row is-offline" data-pc-index="2" role="radio" aria-checked="false">
+                      <span class="w-dot w-dot--offline"></span>
+                      <span class="pc-row-info">
+                        <span class="pc-row-name">Serwer WSL</span>
+                        <span class="pc-row-meta">Nie odpowiada · wczoraj 21:40</span>
+                      </span>
+                      <svg class="pc-check" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#8EA8CF" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="visibility:hidden;"><path d="M20 6 9 17l-5-5"/></svg>
+                    </button>
+                  </div>
+
+                  <div class="w-bottom-hint">
+                    <span class="key-cap">UP/DOWN</span>
+                    <span>Wybierz</span>
+                    <span>·</span>
+                    <span class="key-cap">START</span>
+                    <span>OK</span>
+                  </div>
+                </div>
+
+                <!-- 6. BŁĄD / BRAK TELEFONU -->
+                <div class="w-view" id="view-error" data-view="error" hidden>
+                  <div class="top-lamp top-lamp--rose" aria-hidden="true"></div>
+                  <div class="w-top">
+                    <div class="w-clock-row num"><span>14:28</span></div>
+                    <div class="reply-pc" id="errPcLabel">Mac Studio Biuro</div>
+                  </div>
+
+                  <div class="err-center">
+                    <div class="err-icon-wrap" aria-hidden="true">
+                      <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
+                        <path d="M6 6l12 12M18 6 6 18" />
+                      </svg>
+                    </div>
+                    <h2 class="err-title" id="errTitle">Brak połączenia z telefonem</h2>
+                    <p class="err-desc" id="errDesc">Zbliż telefon i sprawdź, czy Bluetooth oraz Garmin Connect są włączone.</p>
+                    <span class="err-code" id="errCode">BLE_NO_PHONE</span>
+                  </div>
+
+                  <div class="w-actions-row">
+                    <button type="button" class="w-btn w-btn--quiet w-btn--compact" id="btnErrSecondary">Komputery</button>
+                    <button type="button" class="w-btn w-btn--primary w-btn--compact" id="btnErrRetry">Ponów</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="caption-bar">
+          <span id="stageStatusNote">Stan: Gotowość — w spoczynku nic się nie rusza w pętli (zasada ruchu Deska).</span>
+          <span class="num" id="stageTargetInfo">Cel: Mac Studio Biuro</span>
+        </div>
+      </section>
+
+      <!-- RIGHT: INTERACTIVE CONTROLS & SCENARIO INSPECTOR -->
+      <aside class="panel" aria-label="Sterowanie makietą">
+        <div class="panel-section">
+          <div class="panel-label">Stany ekranu</div>
+          <div class="state-grid">
+            <button type="button" class="ctl-btn ctl-btn--flow" id="btnAutoFlow">▶ Symuluj całe dyktowanie</button>
+            <button type="button" class="ctl-btn is-active" data-goto="ready">1. Gotowość</button>
+            <button type="button" class="ctl-btn" data-goto="recording">2. Nagrywanie</button>
+            <button type="button" class="ctl-btn" data-goto="sending">3. Wysyłanie</button>
+            <button type="button" class="ctl-btn" data-goto="reply">4. Odpowiedź</button>
+            <button type="button" class="ctl-btn" data-goto="picker">5. Wybór PC</button>
+            <button type="button" class="ctl-btn" data-goto="error">6. Błąd / brak tel.</button>
+          </div>
+        </div>
+
+        <!-- Contextual sub-variants for Reply -->
+        <div class="sub-variants" id="subReply" hidden>
+          <div class="panel-label">Wariant odpowiedzi</div>
+          <div class="seg-row">
+            <button type="button" class="seg-btn is-active" data-reply-variant="short">Krótka</button>
+            <button type="button" class="seg-btn" data-reply-variant="long">Długa</button>
+            <button type="button" class="seg-btn" data-reply-variant="approval">Zgoda</button>
+          </div>
+        </div>
+
+        <!-- Contextual sub-variants for Error -->
+        <div class="sub-variants" id="subError" hidden>
+          <div class="panel-label">Rodzaj błędu</div>
+          <div class="seg-row">
+            <button type="button" class="seg-btn is-active" data-err-variant="no_phone">Brak tel.</button>
+            <button type="button" class="seg-btn" data-err-variant="ios_sleep">Uśpiony iOS</button>
+            <button type="button" class="seg-btn" data-err-variant="pc_off">PC offline</button>
+          </div>
+        </div>
+
+        <div class="panel-section">
+          <div class="panel-label">Liczba komputerów</div>
+          <div class="seg-row">
+            <button type="button" class="seg-btn is-active" data-pc-mode="many">3 komputery</button>
+            <button type="button" class="seg-btn" data-pc-mode="one">Tylko 1 komputer</button>
+          </div>
+        </div>
+
+        <div class="panel-section">
+          <div class="panel-label">Rozmiar tarczy AMOLED</div>
+          <div class="seg-row">
+            <button type="button" class="seg-btn" data-size="416">416 px</button>
+            <button type="button" class="seg-btn is-active" data-size="454">454 px</button>
+            <button type="button" class="seg-btn" data-size="466">466 px</button>
+          </div>
+        </div>
+
+        <div class="panel-section">
+          <div class="panel-label">Tło ekranu</div>
+          <div class="seg-row">
+            <button type="button" class="seg-btn is-active" data-bg="amoled">AMOLED #000</button>
+            <button type="button" class="seg-btn" data-bg="obsidian">Obsydian</button>
+          </div>
+        </div>
+
+        <div class="panel-section">
+          <div class="panel-label">Sprawdzenie układu i ruchu</div>
+          <label class="toggle-row">
+            <span>Pokaż bezpieczną strefę 320×320</span>
+            <input type="checkbox" id="chkSafe" />
+          </label>
+          <label class="toggle-row">
+            <span>Ogranicz animacje (reduced motion)</span>
+            <input type="checkbox" id="chkReduced" />
+          </label>
+        </div>
+
+        <div class="panel-section">
+          <div class="panel-label">Przyciski fizyczne (klikalne na tarczy)</div>
+          <ul class="legend-list">
+            <li><strong>START</strong><span>Mów / Wyślij / Zatwierdź</span></li>
+            <li><strong>UP / DOWN</strong><span>Zmień komputer / Przewiń</span></li>
+            <li><strong>BACK</strong><span>Anuluj / Wróć do gotowości</span></li>
+          </ul>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+<script>
+(function () {
+  const PCS = [
+    { name: 'Mac Studio Biuro', online: true,  meta: 'Połączony · gotowy' },
+    { name: 'ThinkPad Dom',     online: true,  meta: 'Połączony · 2 pracują' },
+    { name: 'Serwer WSL',       online: false, meta: 'Nie odpowiada · wczoraj 21:40' },
+  ];
+
+  const REPLY_VARIANTS = {
+    short: {
+      lamp: 'top-lamp--claude',
+      cardClass: 'reply-body-card',
+      agent: 'Claude',
+      heard: '„Sprawdź, czy przeszły testy w sklepie.”',
+      body: 'Wszystkie 42 testy przeszły bez błędów. Gałąź gotowa do scalenia.',
+      note: '',
+      noteClass: 'reply-note reply-note--muted',
+      status: 'Stan: Krótka odpowiedź — agent skończył, Stworek stoi, jedno kliknięcie wraca do mowy.',
+    },
+    long: {
+      lamp: 'top-lamp--claude',
+      cardClass: 'reply-body-card',
+      agent: 'Claude',
+      heard: '„Podsumuj dzisiejsze zmiany w CRM.”',
+      body: 'Zaktualizowano 7 plików: poprawki walidacji faktur i kolejki webhooków. Szczegóły i diff czekają na telefonie.',
+      note: 'Skrót 118 zn. · Pełna odpowiedź w telefonie',
+      noteClass: 'reply-note reply-note--muted',
+      status: 'Stan: Długa odpowiedź — zegarek dostaje krótki skrót, pełna treść zostaje w Rozmowach głosowych na telefonie.',
+    },
+    approval: {
+      lamp: 'top-lamp--amber',
+      cardClass: 'reply-body-card reply-body-card--amber',
+      agent: 'Claude',
+      heard: '„Wypchnij poprawkę na produkcję.”',
+      body: 'Agent prosi o zgodę na uruchomienie polecenia wdrożenia.',
+      note: '▲ Otwórz w telefonie — zgody nie zatwierdza się z zegarka',
+      noteClass: 'reply-note',
+      status: 'Stan: Czeka na zgodę — bursztynowa Latarnia, bez przycisku Zezwól na małym ekranie (zasada bezpieczeństwa Deska).',
+    },
+  };
+
+  const ERROR_VARIANTS = {
+    no_phone: {
+      title: 'Brak połączenia z telefonem',
+      desc: 'Zbliż telefon i sprawdź, czy Bluetooth oraz Garmin Connect są włączone.',
+      code: 'BLE_NO_PHONE',
+      secondary: 'Gotowość',
+      status: 'Stan: Błąd połączenia BT — kolor różowy i krzyżyk, wyraźna akcja Ponów.',
+    },
+    ios_sleep: {
+      title: 'Otwórz Desk na telefonie',
+      desc: 'iOS uśpił aplikację Desk w tle. Otwórz ją raz na telefonie i spróbuj ponownie.',
+      code: 'IOS_APP_SUSPENDED',
+      secondary: 'Gotowość',
+      status: 'Stan: Ograniczenie iOS — Connect IQ nie wybudzi ubitej aplikacji iOS, zegarek daje jasny komunikat.',
+    },
+    pc_off: {
+      title: 'Komputer nie odpowiada',
+      desc: 'Wybrany komputer jest uśpiony albo Desk nie działa. Wybierz inny albo wybudź go w telefonie.',
+      code: 'IROH_UNREACHABLE',
+      secondary: 'Komputery',
+      status: 'Stan: Komputer offline — można od razu przełączyć się na inny komputer z listy.',
+    },
+  };
+
+  const STATE_NOTES = {
+    ready: 'Stan: Gotowość — w spoczynku nic się nie rusza w pętli (zasada ruchu Deska).',
+    recording: 'Stan: Nagrywanie — aktywna fala głosu, licznik tabular-nums i dolne światło Zorzy.',
+    sending: 'Stan: Wysyłanie — kolejno paczki BLE przez telefon, transkrypcja i praca agenta.',
+    picker: 'Stan: Wybór komputera — lista z aplikacji mobilnej Desk (obsługa dotykiem oraz UP/DOWN/START).',
+  };
+
+  let state = 'ready';
+  let pcMode = 'many';
+  let selectedPc = 0;
+  let replyVariant = 'short';
+  let errorVariant = 'no_phone';
+  let recSeconds = 7;
+  let recTimerId = null;
+  let flowTimers = [];
+
+  const views = document.querySelectorAll('.w-view');
+  const gotoBtns = document.querySelectorAll('[data-goto]');
+  const statusNote = document.getElementById('stageStatusNote');
+  const targetInfo = document.getElementById('stageTargetInfo');
+  const subReply = document.getElementById('subReply');
+  const subError = document.getElementById('subError');
+
+  function clearTimers() {
+    if (recTimerId) { clearInterval(recTimerId); recTimerId = null; }
+    flowTimers.forEach(clearTimeout);
+    flowTimers = [];
+  }
+
+  function formatTime(sec) {
+    const m = Math.floor(sec / 60);
+    const s = String(sec % 60).padStart(2, '0');
+    return `${m}:${s}`;
+  }
+
+  function updatePcBindings() {
+    const pc = PCS[selectedPc];
+    const readyChip = document.getElementById('readyPcChip');
+    const readyDot = document.getElementById('readyPcDot');
+    const readyName = document.getElementById('readyPcName');
+    const readyChev = document.getElementById('readyPcChevron');
+    const readySwitchHint = document.getElementById('readySwitchHint');
+
+    readyName.textContent = pc.name;
+    readyDot.className = 'w-dot ' + (pc.online ? 'w-dot--online' : 'w-dot--offline');
+    readyChip.style.display = pcMode === 'many' ? 'inline-flex' : 'none';
+    readyChev.style.display = pcMode === 'many' ? 'inline' : 'none';
+    readySwitchHint.style.display = pcMode === 'many' ? 'inline' : 'none';
+
+    document.getElementById('recPcLabel').textContent = pc.name;
+    document.getElementById('sendPcLabel').textContent = pc.name;
+    document.getElementById('replyPcName').textContent = pcMode === 'many'
+      ? `${pc.name} · Rozmowy głosowe`
+      : 'Rozmowy głosowe';
+    document.getElementById('errPcLabel').textContent = pc.name;
+    targetInfo.textContent = `Cel: ${pc.name}${pc.online ? '' : ' (offline)'}`;
+
+    document.querySelectorAll('.pc-row').forEach((row, idx) => {
+      const active = idx === selectedPc;
+      row.classList.toggle('is-selected', active);
+      row.setAttribute('aria-checked', String(active));
+      const check = row.querySelector('.pc-check');
+      if (check) check.style.visibility = active ? 'visible' : 'hidden';
+    });
+  }
+
+  function applyReplyVariant(key) {
+    replyVariant = key;
+    const v = REPLY_VARIANTS[key];
+    document.getElementById('replyLamp').className = 'top-lamp ' + v.lamp;
+    document.getElementById('replyCard').className = v.cardClass;
+    document.getElementById('replyAgentName').textContent = v.agent;
+    document.getElementById('replyHeard').textContent = v.heard;
+    document.getElementById('replyBodyText').textContent = v.body;
+    const noteEl = document.getElementById('replyFooterNote');
+    noteEl.className = v.noteClass;
+    if (v.note) {
+      noteEl.textContent = v.note;
+      noteEl.hidden = false;
+    } else {
+      noteEl.hidden = true;
+    }
+    document.querySelectorAll('[data-reply-variant]').forEach((b) => {
+      b.classList.toggle('is-active', b.dataset.replyVariant === key);
+    });
+    if (state === 'reply') statusNote.textContent = v.status;
+  }
+
+  function applyErrorVariant(key) {
+    errorVariant = key;
+    const v = ERROR_VARIANTS[key];
+    document.getElementById('errTitle').textContent = v.title;
+    document.getElementById('errDesc').textContent = v.desc;
+    document.getElementById('errCode').textContent = v.code;
+    document.getElementById('btnErrSecondary').textContent = v.secondary;
+    document.querySelectorAll('[data-err-variant]').forEach((b) => {
+      b.classList.toggle('is-active', b.dataset.errVariant === key);
+    });
+    if (state === 'error') statusNote.textContent = v.status;
+  }
+
+  function setSendingPhase(phase) {
+    const title = document.getElementById('sendStatusTitle');
+    const s1 = document.getElementById('stepBle');
+    const s2 = document.getElementById('stepStt');
+    const s3 = document.getElementById('stepAgent');
+    const m1 = document.getElementById('stepBleMeta');
+    const m2 = document.getElementById('stepSttMeta');
+    const m3 = document.getElementById('stepAgentMeta');
+
+    [s1, s2, s3].forEach((el) => {
+      el.classList.remove('is-done', 'is-active');
+      el.querySelector('.w-dot').style.background = 'var(--fg-subtle)';
+    });
+
+    if (phase === 1) {
+      title.textContent = 'Wysyłam do telefonu…';
+      s1.classList.add('is-active');
+      s1.querySelector('.w-dot').style.background = 'var(--accent)';
+      m1.textContent = '4/6';
+      m2.textContent = '—';
+      m3.textContent = '—';
+    } else if (phase === 2) {
+      title.textContent = 'Rozpoznaję mowę…';
+      s1.classList.add('is-done');
+      s1.querySelector('.w-dot').style.background = 'var(--emerald)';
+      s2.classList.add('is-active');
+      s2.querySelector('.w-dot').style.background = 'var(--accent)';
+      m1.textContent = 'OK';
+      m2.textContent = 'TinyASR';
+      m3.textContent = '—';
+    } else {
+      title.textContent = 'Agent przygotowuje odpowiedź…';
+      s1.classList.add('is-done');
+      s1.querySelector('.w-dot').style.background = 'var(--emerald)';
+      s2.classList.add('is-done');
+      s2.querySelector('.w-dot').style.background = 'var(--emerald)';
+      s3.classList.add('is-active');
+      s3.querySelector('.w-dot').style.background = 'var(--violet)';
+      m1.textContent = 'OK';
+      m2.textContent = 'OK';
+      m3.textContent = '…';
+    }
+  }
+
+  function showState(next, opts) {
+    clearTimers();
+    state = next;
+    views.forEach((v) => { v.hidden = v.dataset.view !== next; });
+    gotoBtns.forEach((b) => { b.classList.toggle('is-active', b.dataset.goto === next); });
+    subReply.hidden = next !== 'reply';
+    subError.hidden = next !== 'error';
+
+    if (next === 'recording') {
+      recSeconds = (opts && opts.fromZero) ? 0 : 7;
+      document.getElementById('recTimer').textContent = formatTime(recSeconds);
+      recTimerId = setInterval(() => {
+        recSeconds = Math.min(20, recSeconds + 1);
+        document.getElementById('recTimer').textContent = formatTime(recSeconds);
+        if (recSeconds >= 20) finishRecording();
+      }, 1000);
+    }
+
+    if (next === 'sending') {
+      setSendingPhase(1);
+    }
+
+    if (next === 'reply') {
+      statusNote.textContent = REPLY_VARIANTS[replyVariant].status;
+    } else if (next === 'error') {
+      statusNote.textContent = ERROR_VARIANTS[errorVariant].status;
+    } else {
+      statusNote.textContent = STATE_NOTES[next] || '';
+    }
+  }
+
+  function finishRecording() {
+    if (!PCS[selectedPc].online) {
+      applyErrorVariant('pc_off');
+      showState('error');
+      return;
+    }
+    showState('sending');
+    flowTimers.push(setTimeout(() => setSendingPhase(2), 950));
+    flowTimers.push(setTimeout(() => setSendingPhase(3), 1850));
+    flowTimers.push(setTimeout(() => showState('reply'), 2900));
+  }
+
+  function runAutoFlow() {
+    if (!PCS[selectedPc].online) {
+      selectedPc = 0;
+      updatePcBindings();
+    }
+    showState('recording', { fromZero: true });
+    flowTimers.push(setTimeout(() => finishRecording(), 3200));
+  }
+
+  /* Sidebar state buttons */
+  gotoBtns.forEach((btn) => {
+    btn.addEventListener('click', () => showState(btn.dataset.goto));
+  });
+  document.getElementById('btnAutoFlow').addEventListener('click', runAutoFlow);
+
+  /* Watch on-screen touch controls */
+  document.getElementById('btnStartDictate').addEventListener('click', () => showState('recording', { fromZero: true }));
+  document.getElementById('readyPcChip').addEventListener('click', () => showState('picker'));
+  document.getElementById('btnCancelRec').addEventListener('click', () => showState('ready'));
+  document.getElementById('btnSendRec').addEventListener('click', finishRecording);
+  document.getElementById('btnReplyDone').addEventListener('click', () => showState('ready'));
+  document.getElementById('btnReplyAgain').addEventListener('click', () => showState('recording', { fromZero: true }));
+  document.getElementById('btnErrRetry').addEventListener('click', () => {
+    if (errorVariant === 'pc_off' && !PCS[selectedPc].online) {
+      showState('picker');
+    } else {
+      showState('ready');
+    }
+  });
+  document.getElementById('btnErrSecondary').addEventListener('click', () => {
+    showState(errorVariant === 'pc_off' ? 'picker' : 'ready');
+  });
+
+  /* Computer picker rows */
+  document.querySelectorAll('.pc-row').forEach((row) => {
+    row.addEventListener('click', () => {
+      selectedPc = Number(row.dataset.pcIndex);
+      updatePcBindings();
+      showState('ready');
+    });
+  });
+
+  /* Hardware 5-button Fenix simulation */
+  document.querySelectorAll('[data-hw]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const key = btn.dataset.hw;
+      if (key === 'start') {
+        if (state === 'ready') showState('recording', { fromZero: true });
+        else if (state === 'recording') finishRecording();
+        else if (state === 'reply') showState('recording', { fromZero: true });
+        else if (state === 'picker') showState('ready');
+        else if (state === 'error') showState('ready');
+      } else if (key === 'back') {
+        if (state !== 'ready') showState('ready');
+      } else if (key === 'up' || key === 'down') {
+        if (state === 'ready' && pcMode === 'many') {
+          showState('picker');
+        } else if (state === 'picker') {
+          const dir = key === 'down' ? 1 : -1;
+          selectedPc = (selectedPc + dir + PCS.length) % PCS.length;
+          updatePcBindings();
+        } else if (state === 'reply') {
+          const order = ['short', 'long', 'approval'];
+          const idx = order.indexOf(replyVariant);
+          applyReplyVariant(order[(idx + (key === 'down' ? 1 : -1) + order.length) % order.length]);
+        }
+      }
+    });
+  });
+
+  /* Variant & display controls */
+  document.querySelectorAll('[data-reply-variant]').forEach((b) => {
+    b.addEventListener('click', () => applyReplyVariant(b.dataset.replyVariant));
+  });
+  document.querySelectorAll('[data-err-variant]').forEach((b) => {
+    b.addEventListener('click', () => applyErrorVariant(b.dataset.errVariant));
+  });
+  document.querySelectorAll('[data-pc-mode]').forEach((b) => {
+    b.addEventListener('click', () => {
+      pcMode = b.dataset.pcMode;
+      document.querySelectorAll('[data-pc-mode]').forEach((x) => x.classList.toggle('is-active', x === b));
+      if (pcMode === 'one') {
+        selectedPc = 0;
+        if (state === 'picker') showState('ready');
+      }
+      updatePcBindings();
+    });
+  });
+  document.querySelectorAll('[data-size]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const sz = b.dataset.size;
+      const mm = sz === '416' ? '43 mm' : sz === '466' ? '51 mm' : '47 mm';
+      document.documentElement.style.setProperty('--watch-size', sz + 'px');
+      document.getElementById('badgeRes').textContent = `${sz} × ${sz} px · ${mm}`;
+      document.querySelectorAll('[data-size]').forEach((x) => x.classList.toggle('is-active', x === b));
+    });
+  });
+  document.querySelectorAll('[data-bg]').forEach((b) => {
+    b.addEventListener('click', () => {
+      document.documentElement.setAttribute('data-watch-bg', b.dataset.bg);
+      document.querySelectorAll('[data-bg]').forEach((x) => x.classList.toggle('is-active', x === b));
+    });
+  });
+  document.getElementById('chkSafe').addEventListener('change', (e) => {
+    document.getElementById('safeOverlay').classList.toggle('is-visible', e.target.checked);
+  });
+  document.getElementById('chkReduced').addEventListener('change', (e) => {
+    document.documentElement.setAttribute('data-reduced-motion', String(e.target.checked));
+  });
+
+  updatePcBindings();
+  applyReplyVariant('short');
+  applyErrorVariant('no_phone');
+})();
+</script>
+</body>
+</html>
