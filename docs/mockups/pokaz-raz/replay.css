@@ -1,0 +1,58 @@
+/* Nowe części Deska w tej makiecie: zakładka „Powtórki” i stany paska. Kolory tylko z ról, odstępy i rogi z docs/LAYOUT.md.
+   Przyciski, okna, pola, karta zgody, lewy pasek i tło paska nad systemem pochodzą ze stylów Deska. */
+.win { position: absolute; inset: 0; display: flex; background: var(--canvas); color: var(--fg); overflow: hidden; }
+.win .page { flex: 1; min-width: 0; height: 100%; max-width: none; margin: 0; padding: 20px 24px 0; gap: 12px; }
+.win .page-head { align-items: center; min-height: 32px; } .win .page > :is(.page-head, .tabs) { flex: none; }
+.win .tabs button { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; line-height: 20px; }
+.pc[data-size="small"] .win .page { padding: 16px 20px 0; }
+.win .dialog { max-height: calc(100% - 16px); } .win .scrim { padding-top: 40px; } .pc[data-size="small"] .win .scrim { padding-top: 24px; }
+.pw-body { flex: 1; min-height: 0; display: flex; flex-direction: column; } .pc[data-size="small"] .pw-body { overflow-y: auto; padding-bottom: 20px; }
+.pw-cols { flex: 1; min-height: 0; display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 24px; }
+
+/* Lista */
+.pw-list { margin: 0 -8px; padding: 4px 0 0; list-style: none; display: flex; flex-direction: column; gap: 2px; }
+.pw-item { position: relative; display: flex; align-items: center; gap: 4px; padding-right: 8px; border-radius: 8px; }
+.pw-item:hover { background: color-mix(in oklab, var(--fg) 6%, transparent); }
+.pw-item[data-on="true"] { background: radial-gradient(180px 72px at 0 50%, color-mix(in oklab, var(--kit-c1) 22%, transparent), transparent), var(--elevated-2); box-shadow: inset 0 0 0 1px var(--hairline-strong); }
+.pw-open { --press: 1; flex: 1; min-width: 0; min-height: 52px; padding: 6px 8px; border-radius: 8px; text-align: left; }
+.pw-open b { display: block; font-size: 13px; line-height: 20px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pw-open > span { display: block; font-size: 12px; line-height: 16px; color: var(--fg-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pw-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; text-align: center; } .pw-empty h2 { font-size: 16px; line-height: 24px; font-weight: 600; } .pw-empty p { max-width: 440px; }
+
+/* Szczegóły */
+.pw-detail { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 12px; padding: 4px 4px 24px 24px; border-left: 1px solid var(--hairline); overflow-y: auto; } .pw-detail > * { flex: none; } .pw-detail h3 { padding-top: 8px; font-size: 14px; line-height: 20px; font-weight: 600; }
+.pc[data-size="small"] .pw-detail { padding: 0; border: 0; overflow: visible; } .pc[data-size="small"] .pw-detail > .btn-quiet { align-self: flex-start; margin-left: -12px; }
+.pw-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px 16px; } .pw-head > div:first-child { flex: 1 1 240px; min-width: 0; } .pw-head p { font-size: 12px; line-height: 16px; }
+.pw-name { display: flex; align-items: center; gap: 4px; min-height: 28px; } .pw-name h2 { font-size: 16px; line-height: 24px; font-weight: 600; overflow-wrap: anywhere; } .pw-name .icon-btn { flex: none; } .pw-name .field { flex: 1; max-width: 360px; margin-right: 4px; }
+.pw-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.pw-fresh { display: flex; align-items: flex-start; gap: 8px; padding: 8px 12px; border-radius: 12px; background: color-mix(in oklab, var(--emerald) 10%, transparent); } .pw-fresh svg { flex: none; margin-top: 2px; color: var(--emerald); }
+.pw-launch { display: flex; flex-wrap: wrap; gap: 4px 20px; padding: 8px 12px; border-radius: 12px; background: var(--elevated); box-shadow: inset 0 0 0 1px var(--hairline); } .pw-launch > div { display: flex; align-items: center; gap: 8px; min-height: 32px; } .pw-launch .field { width: 220px; } .pw-launch .field-err { flex: 0 0 100%; }
+.pw-lab { flex: none; font-size: 12px; line-height: 16px; color: var(--fg-muted); } .pw-say { font-weight: 500; } .pw-launch .kbd { color: var(--fg); }
+
+/* Kroki wiszą na jednej nici, jak praca agenta. */
+.pw-steps { margin: 0; padding: 0; list-style: none; }
+.pw-step { position: relative; } .pw-step::before { content: ""; position: absolute; left: 11px; top: 0; bottom: 0; width: 2px; background: var(--hairline-strong); } .pw-step:first-child::before { top: 26px; } .pw-step:last-child::before { bottom: auto; height: 26px; } .pw-step:only-child::before { display: none; }
+.pw-line { display: flex; align-items: center; gap: 12px; min-height: 52px; }
+.pw-num { position: relative; flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 9999px; background: var(--elevated-2); box-shadow: 0 0 0 3px var(--canvas), inset 0 0 0 1px var(--hairline-strong); font-size: 11px; line-height: 16px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.pw-step[data-bad="true"] .pw-num { color: var(--rose); box-shadow: 0 0 0 3px var(--canvas), inset 0 0 0 1px var(--rose); }
+.pw-two { flex: 1; min-width: 0; } .pw-two > b { display: block; font-size: 13px; line-height: 20px; font-weight: 500; overflow-wrap: anywhere; } .pw-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; font-size: 12px; line-height: 16px; color: var(--fg-muted); } .pw-sub .badge { color: var(--fg); }
+.pw-tools { flex: none; display: flex; gap: 2px; }
+/* Wycinek cudzego programu, więc w jego kolorach. */
+.pw-crop.pw-crop { flex: none; display: grid; place-items: center; width: 124px; height: 36px; padding: 0 6px; border-radius: 8px; overflow: hidden; background: var(--pa); box-shadow: inset 0 0 0 1px var(--hairline-strong); color: var(--pt); font: 11px/16px system-ui, sans-serif; }
+.pw-crop.pw-crop b { font-size: 11px; line-height: 16px; max-width: 100%; padding: 2px 6px; border: 1px solid var(--pl); border-radius: 4px; background: var(--pb); font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .pw-crop[data-k="type"] b { width: 100%; background: none; color: var(--pm); text-align: left; } .pw-crop i { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 4px; background: var(--pk); color: #fff; font-style: normal; font-weight: 600; } .pw-crop[data-k="secret"] { color: var(--pm); }
+.pw-edit { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; margin: 0 0 12px 36px; padding: 12px; border-radius: 12px; background: var(--elevated); box-shadow: inset 0 0 0 1px var(--hairline); animation: pwFade var(--m-base) var(--m-ease-out); } .pw-edit > * { min-width: 0; } .pw-edit > label { display: flex; flex-direction: column; gap: 4px; } .pw-edit > label:first-child:not(:has(+ label)), .pw-edit > :is(.pw-switch, .pw-target, .pw-note, .pw-acts) { grid-column: 1 / -1; }
+.pw-switch { display: flex; align-items: flex-start; gap: 12px; } .pw-switch .switch { margin-top: 2px; } .pw-switch b { display: block; font-weight: 500; } .pw-switch span { font-size: 12px; line-height: 16px; color: var(--fg-muted); }
+.pw-target p { padding-top: 2px; } .pw-note { display: flex; align-items: flex-start; gap: 8px; } .pw-note svg { flex: none; margin-top: 3px; }
+.pw-facts { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 12px; } .pw-facts li { display: flex; gap: 12px; } .pw-facts svg { flex: none; margin-top: 2px; color: var(--fg-muted); } .pw-facts b { font-weight: 600; }
+.pw-perm { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; } .pw-ask { display: flex; flex-direction: column; gap: 4px; } .win .dialog { font-size: 13px; line-height: 20px; }
+.win .toast-stack { right: 16px; bottom: 16px; }
+@keyframes pwFade { from { opacity: 0; } }
+
+/* Pasek nad systemem: tło, światło i przyciski jak przy dyktowaniu i rysowaniu. */
+.pw-bar { border-radius: 0 0 16px 16px; background: #000; } .pw-bar[data-msg] { width: 460px; gap: 12px; --dov-top: 40px; }
+.pw-bar:is([data-state="pass"], [data-state="listen"]):not([data-msg]) { width: 540px; } .pw-bar[data-state="ask"]:not([data-msg]) { width: 540px; padding-bottom: 8px; }
+.pw-bar[data-state="ask"] .dov-ico { color: var(--c1); } .pw-bar .dov-row > div:first-child b { display: block; overflow-wrap: anywhere; } .pw-bar[data-state="pass"] .dov-sign { border-radius: 2px; background: var(--fg-muted); }
+.pw-bar .dov-msg > div { flex: 1; } .pw-bar figure { flex: none; margin: 0; text-align: center; } .pw-bar figcaption { padding-top: 2px; font-size: 11px; line-height: 16px; color: var(--fg-muted); }
+/* W pasku kręci się tylko trwająca praca. Światło stoi. */
+.pw-bar .dov-light i { animation: none !important; }
+@media (prefers-reduced-motion: reduce) { .pc *, .pw-edit { animation: none !important; } }
