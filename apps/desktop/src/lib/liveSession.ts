@@ -47,6 +47,8 @@ export interface LiveConsent {
   target: LiveTarget | null;
   /** Set when Desk asks about it in every mode; then there is no "do not ask again". */
   risk?: LiveRisk | null;
+  /** Of a drawing: the program does not tell what lies where it would begin, so only the person sees that it is a canvas. */
+  vague?: boolean;
   /** When it was put in front of the person (`LiveDeps.now`): only an answer begun after that counts. */
   at?: number;
 }
@@ -329,6 +331,8 @@ const NOT_ALONE = "Nie widzę tego w oknie na wierzchu albo nie umiem tego zrobi
 
 const TOO_LONG = "To za długie na krótkie polecenie. Nic nie wykonano. Dłuższy tekst podyktuj prosto do programu.";
 
+/** Under the question about a drawing. */
+export const VAGUE_CANVAS = "Program nie podaje, co jest w tym miejscu. Zezwól tylko wtedy, gdy to naprawdę płótno.";
 const UNREAD_CANVAS = "Desk nie może odczytać tego okna, więc nie wie, czy pod kreską nie ma przycisku";
 
 const NOBODY_CAN_TELL = (): LiveRisk => ({ kind: "unnamed", label: "", about: "" });
@@ -459,6 +463,8 @@ interface Job {
   part: number;
   /** What each brush and colour was when the person said yes (`pickMark`). */
   picks: Map<string, string>;
+  /** They were told that the program does not say what is on the canvas. */
+  vague: boolean;
 }
 
 const pickKey = (p: Spot) => `${p.x},${p.y}`;
@@ -505,7 +511,7 @@ export class LiveSession {
   /** What is not finished goes on after a pause, without another question. */
   private job: Job | null = null;
   /** Of the drawing that is asked about now. */
-  private agreedPicks = new Map<string, string>();
+  private agreedTo: Pick<Job, "picks" | "vague"> = { picks: new Map(), vague: false };
   private refusals = 0;
   private guarded: LiveGuard = "off";
   private stopPoll: (() => void) | null = null;
@@ -931,14 +937,15 @@ export class LiveSession {
   }
 
   /**
-   * Null when none of these strokes begins or ends on something that takes a press. A dot is a click, and so is a line that
+   * Why these strokes may not be drawn: one begins or ends on something that takes a press. Otherwise whether the program
+   * leaves it to the person to say what lies there. A dot is a click, and so is a line that
    * comes back to where it began: without this a drawing could press what Desk asks about.
    */
-  private async onControl(strokes: DrawStroke[], from: number, shot: ScreenCapture, window: number): Promise<string | null> {
+  private async onControl(strokes: DrawStroke[], from: number, shot: ScreenCapture, window: number): Promise<string | { vague: boolean }> {
     const met = await this.under(strokes.flatMap(({ points }) => pressedAt(points, from)), shot, window);
     if (!met || met.some((m) => !m.mark)) return UNREAD_CANVAS;
     const hit = met.find((m) => m.press);
-    return hit ? `kreska zaczyna się albo kończy na elemencie „${oneLine(hit.label, MAX_NAME_CHARS)}”, który można nacisnąć` : null;
+    return hit ? `kreska zaczyna się albo kończy na elemencie „${oneLine(hit.label, MAX_NAME_CHARS)}”, który można nacisnąć` : { vague: met.some((m) => m.vague) };
   }
 
   private riskOf(action: LiveAction, shot: ScreenCapture): Promise<LiveAssessment | null> {
@@ -1075,6 +1082,7 @@ export class LiveSession {
         display: words ? "" : `${shot.screenWidth}x${shot.screenHeight}`,
         target: target && { ...target, app: oneLine(target.app, MAX_NAME_CHARS), window: oneLine(target.window, MAX_NAME_CHARS) },
         risk: risk && { kind: risk.kind, label: oneLine(risk.label, MAX_NAME_CHARS), about: oneLine(risk.about, 120) },
+        ...(action.type === "draw" && this.agreedTo.vague && { vague: true, text: `${consentText(action)}. ${VAGUE_CANVAS}` }),
         at: this.deps.now(),
       },
       // The person sees where the click will land (the cursor marker) next to the card, not only the agent's words.
@@ -1594,8 +1602,8 @@ export class LiveSession {
         if (typeof picks === "string") return end("view", `nie narysowano: ${picks}`);
         const pressed = await this.onControl(drawn.strokes, 0, view.shot, window);
         if (!here()) return end("cut");
-        if (pressed) return end("view", `nie narysowano: ${pressed}`);
-        this.agreedPicks = picks;
+        if (typeof pressed === "string") return end("view", `nie narysowano: ${pressed}`);
+        this.agreedTo = { picks, vague: pressed.vague };
       }
       let assessment: LiveAssessment | null = null;
       let risk: LiveRisk | null = null;
@@ -1763,7 +1771,7 @@ export class LiveSession {
         notes.push(`nie wykonano: ${consentText(action)} (Desk nie wie, w którym oknie to jest)`);
         return "refused";
       }
-      this.job = { action, shot, target: { ...target, id: target.id }, place, next: 0, part: 0, picks: this.agreedPicks };
+      this.job = { action, shot, target: { ...target, id: target.id }, place, next: 0, part: 0, ...this.agreedTo };
       return this.drawOn(id, epoch, notes);
     }
     let stillCurrent = true;
@@ -1891,7 +1899,9 @@ export class LiveSession {
         const pressed = await this.onControl([action.strokes[job.next]], job.part, job.shot, target.id);
         if (!this.alive(id)) throw new Stopped();
         if (!here()) return "interrupted";
-        if (pressed) return give(pressed);
+        if (typeof pressed === "string") return give(pressed);
+        // The canvas had a name when the person said yes, and this has none.
+        if (pressed.vague && !job.vague) return give("program nie podaje już, co jest pod kreską");
         const { done, halt } = await hand.stroke(action.strokes[job.next].points, job.shot, job.part, target.id, job.place);
         if (!this.alive(id)) throw new Stopped();
         job.part = done;

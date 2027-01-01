@@ -292,6 +292,7 @@ describe("a drawing on the bar", () => {
       mode: "consent", once: true, frame: shot.path,
       draw: { state: "ask", title: "Narysować w aplikacji Paint?", line: "domek · Kresek: 2 · wybór koloru lub pędzla: 1 × · tylko na płótnie" },
     });
+    expect(view({ ...asked, consent: { ...asked.consent, vague: true } }).draw!.line).toContain("Zezwól tylko wtedy, gdy to naprawdę płótno.");
     expect(barMarks({ ...IDLE_STATE, ...asked })!.target!.ring).toEqual({ x: 200, y: 100, width: 800, height: 600 });
   });
 

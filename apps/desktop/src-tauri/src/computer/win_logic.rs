@@ -283,6 +283,7 @@ mod tests {
             read_only: false,
             scrollable: false,
             press: false,
+            unread: false,
             state: None,
             text_value: None,
         }

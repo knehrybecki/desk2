@@ -4,7 +4,7 @@ import type { DictationAct, DictationLook, DrawingLook } from "@desk2/ui";
 import type { Lang } from "@/i18n";
 import type { BarTalkState } from "./barTalk";
 import { dictationLook, isDictationAct, type HoldState } from "./dictation";
-import type { LiveOutcome, LiveRisk, LiveState, LiveWaiting } from "./liveSession";
+import { type LiveOutcome, type LiveRisk, type LiveState, type LiveWaiting, VAGUE_CANVAS } from "./liveSession";
 import type { QuickState } from "./quickBar";
 import type { LiveAction } from "./screenLive";
 import type { ClickSpeechMode } from "./voiceDefaults";
@@ -273,7 +273,7 @@ function question(a: LiveAction, window: string, tr: Tr): Pick<BarView, "text" |
 }
 
 /** The question about a whole drawing: what it is, and how much the mouse will do. */
-function drawingAsked(a: Extract<LiveAction, { type: "draw" }>, app: string, who: string, tr: Tr): DrawingLook {
+function drawingAsked(a: Extract<LiveAction, { type: "draw" }>, app: string, who: string, vague: boolean, tr: Tr): DrawingLook {
   const picks = a.strokes.filter((s) => s.pick).length;
   const n = a.strokes.length;
   return {
@@ -281,7 +281,7 @@ function drawingAsked(a: Extract<LiveAction, { type: "draw" }>, app: string, who
     title: app ? tr("Narysować w aplikacji {x}?", { x: app }) : tr("Narysować w aplikacji?"),
     line: [
       a.why, tr("Kresek: {n}", { n }), picks ? tr("wybór koloru lub pędzla: {n} ×", { n: picks }) : "", tr("tylko na płótnie"),
-    ].filter(Boolean).join(" · "),
+    ].filter(Boolean).join(" · ") + (vague ? `. ${tr(VAGUE_CANVAS)}` : ""),
     acts: [{ id: "yes", label: tr("Zezwól") }, { id: "no", label: tr("Odrzuć") }],
   };
 }
@@ -393,7 +393,7 @@ export function barView(s: BarState, tr: Tr): BarView {
     const { action, target, frame, risk } = live.consent;
     const window = target?.window ?? "";
     if (action.type === "draw") {
-      const draw = drawingAsked(action, target?.app ?? "", live.source ?? "", tr);
+      const draw = drawingAsked(action, target?.app ?? "", live.source ?? "", live.consent.vague === true, tr);
       return show("consent", { text: `${draw.title} ${action.why}`, yes: draw.acts[0].label, no: draw.acts[1].label, once: true, frame, app: target?.app ?? "", draw });
     }
     let asked: Partial<BarView> = question(action, window, tr);

@@ -654,6 +654,11 @@ fn identity(el: &IUIAutomationElement) -> (i32, String, Rect) {
     (control_type, name, rect)
 }
 
+/// Windows answered well, and there is nothing: a null pointer.
+fn is_nothing(e: &windows::core::Error) -> bool {
+    e.code().is_ok()
+}
+
 fn extract_node(el: &IUIAutomationElement, parent: Option<usize>) -> RawUiaNode {
     let (control_type, name, rect) = identity(el);
     let help = unsafe { el.CachedHelpText() }.map(|b| b.to_string()).unwrap_or_default();
@@ -701,13 +706,24 @@ fn extract_node(el: &IUIAutomationElement, parent: Option<usize>) -> RawUiaNode 
             .map(|b| i64::from(b.as_bool()))
         });
 
-    // The patterns are in the cache, so "no" means that it has none.
-    let press = unsafe {
-        el.GetCachedPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId).is_ok()
-            || el.GetCachedPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId).is_ok()
-            || el.GetCachedPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId).is_ok()
-            || el.GetCachedPatternAs::<IUIAutomationExpandCollapsePattern>(UIA_ExpandCollapsePatternId).is_ok()
+    // A pattern that it does not have comes back as nothing, which is not an error of Windows.
+    let patterns = unsafe {
+        [
+            el.GetCachedPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId).map(drop),
+            el.GetCachedPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId).map(drop),
+            el.GetCachedPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId).map(drop),
+            el.GetCachedPatternAs::<IUIAutomationExpandCollapsePattern>(UIA_ExpandCollapsePatternId).map(drop),
+        ]
     };
+    let press = patterns.iter().any(Result::is_ok);
+    let unread = patterns.iter().any(|one| one.as_ref().is_err_and(|e| !is_nothing(e)))
+        || unsafe {
+            el.CachedControlType().is_err()
+                || el.CachedName().is_err()
+                || el.CachedHelpText().is_err()
+                || el.CachedBoundingRectangle().is_err()
+                || el.CachedIsOffscreen().is_err()
+        };
     let key = element_key(control_type, &name, &rect);
     RawUiaNode {
         key,
@@ -724,6 +740,7 @@ fn extract_node(el: &IUIAutomationElement, parent: Option<usize>) -> RawUiaNode 
         read_only,
         scrollable,
         press,
+        unread,
         text_value,
     }
 }
@@ -792,13 +809,18 @@ pub(crate) fn read_window_nodes(hwnd: HWND, limit: Duration) -> Result<(Vec<RawU
         if skip_children {
             continue;
         }
-        if let Ok(children) = unsafe { el.GetCachedChildren() } {
-            let count = unsafe { children.Length() }.unwrap_or(0);
-            for i in 0..count {
-                if let Ok(child) = unsafe { children.GetElement(i) } {
-                    queue.push_back((child, Some(my_idx)));
+        match unsafe { el.GetCachedChildren() } {
+            Ok(children) => {
+                let count = unsafe { children.Length() };
+                raw[my_idx].unread |= count.is_err();
+                for i in 0..count.unwrap_or(0) {
+                    match unsafe { children.GetElement(i) } {
+                        Ok(child) => queue.push_back((child, Some(my_idx))),
+                        Err(_) => raw[my_idx].unread = true,
+                    }
                 }
             }
+            Err(e) => raw[my_idx].unread |= !is_nothing(&e),
         }
     }
     Ok((raw, complete))
@@ -909,7 +931,7 @@ impl ScreenPlatform for WindowsPlatform {
         Ok(Some(WindowRead {
             app: app_name,
             view,
-            lying: complete.then(|| lying(&raw)),
+            lying: complete.then(|| lying(&raw)).flatten(),
         }))
     }
 

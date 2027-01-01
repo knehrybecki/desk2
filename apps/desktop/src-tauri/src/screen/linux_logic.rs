@@ -230,8 +230,9 @@ pub(crate) struct RawAtspiNode {
     pub unread: bool,
 }
 
-/// Actions that do nothing to what the program shows; every other one is a press.
-const HARMLESS: &[&str] = &["setfocus", "showmenu", "showcontextmenu"];
+/// Actions that a left click does not do; every other one is a press. Not "ShowMenu": in Qt that is also what a button with
+/// a menu does.
+const HARMLESS: &[&str] = &["setfocus", "showcontextmenu"];
 
 pub(crate) fn is_press(action: &str) -> bool {
     let name: String = action.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect();
@@ -1003,10 +1004,10 @@ mod tests {
         let found = lying(&[root, child(2, false), child(3, true)]).unwrap();
         assert_eq!(found.iter().map(|one| (one.key, one.press)).collect::<Vec<_>>(), [(2, Press::No), (3, Press::Ask)]);
         assert!(lying(&[child(2, false), RawAtspiNode { unread: true, ..child(3, false) }]).is_none());
-        for name in ["Press", "click", "click ancestor", "Toggle", ""] {
+        for name in ["Press", "click", "click ancestor", "Toggle", "ShowMenu", ""] {
             assert!(is_press(name), "{name}");
         }
-        for name in ["SetFocus", "Set focus", "ShowMenu", "showContextMenu"] {
+        for name in ["SetFocus", "Set focus", "showContextMenu"] {
             assert!(!is_press(name), "{name}");
         }
     }

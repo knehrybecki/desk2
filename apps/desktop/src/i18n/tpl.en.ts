@@ -791,6 +791,7 @@ export const tplEn = {
   "bar.drawStrokes": "Strokes: {n}",
   "bar.drawPicks": "picking a colour or a brush: {n} ×",
   "bar.drawCanvas": "only on the canvas",
+  "bar.drawVague": "The program does not tell what is there. Allow it only when this really is a canvas.",
   "bar.drawOf": "{n} of {all}",
   "bar.drawThere": "{n} of {all} are there.",
   "bar.drawMoved": "The {x} window has moved",

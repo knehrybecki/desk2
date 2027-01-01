@@ -792,6 +792,7 @@ export const tplPl = {
   "bar.drawStrokes": "Kresek: {n}",
   "bar.drawPicks": "wybór koloru lub pędzla: {n} ×",
   "bar.drawCanvas": "tylko na płótnie",
+  "bar.drawVague": "Program nie podaje, co jest w tym miejscu. Zezwól tylko wtedy, gdy to naprawdę płótno.",
   "bar.drawOf": "{n} z {all}",
   "bar.drawThere": "Narysowane {n} z {all}.",
   "bar.drawMoved": "Okno {x} się przesunęło",

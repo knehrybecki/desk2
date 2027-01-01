@@ -697,6 +697,9 @@ pub struct Met {
     /// Something there takes a press. Nobody is asked about it: the drawing does not go there.
     pub press: bool,
     pub label: String,
+    /// The program gives no name to what lies there. So does a canvas, and so does a button that the program draws itself and
+    /// tells nobody about: the person is told, and only they can say which it is.
+    pub vague: bool,
     /// The same as long as the same thing is at the same place of its window; empty when there is nothing but the window.
     pub mark: String,
 }
@@ -723,7 +726,8 @@ pub fn met(chain: &[(Under, u64, Option<Rect>)], origin: (f64, f64)) -> Met {
         rect.map(|r| [r.x - origin.0, r.y - origin.1, r.w, r.h].map(|v| v.round() as i64)).hash(&mut hash);
     }
     let mark = if chain.is_empty() { String::new() } else { format!("{:x}", hash.finish()) };
-    Met { press: found.is_some(), label, mark }
+    let vague = chain.first().is_none_or(|(under, ..)| under.names.iter().all(|name| norm(name).is_empty()));
+    Met { press: found.is_some(), label, vague, mark }
 }
 
 /// A click of an agent at a place. `chain`: what is there, the deepest first; `around`: as in `of_button`.
@@ -1477,7 +1481,8 @@ mod tests {
         // Under a plain picture lies a button.
         let deep = met(&[(under("AXImage", "", false), 1, rect(5.)), (under("AXButton", "Wyślij", true), 2, rect(5.))], (0., 0.));
         assert_eq!((deep.press, deep.label.as_str()), (true, "Wyślij"));
-        assert_eq!(met(&[], (0., 0.)), Met { press: false, label: String::new(), mark: String::new() });
+        assert_eq!(met(&[], (0., 0.)), Met { press: false, label: String::new(), vague: true, mark: String::new() });
+        assert!(one(under("AXGroup", "", false)).vague && !one(under("AXImage", "Szkic", false)).vague);
     }
 
     #[test]

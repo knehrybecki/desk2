@@ -2377,7 +2377,7 @@ describe("a drawing in another program", () => {
   function drawing(replies: string[], extra: Partial<LiveDeps> = {}) {
     const strokes: Stroke[] = [];
     const ends: { done: number; halt: "taken" | "moved" | "stopped" | null }[] = [];
-    const now = { place: box as typeof box | null, readable: true, button: null as { x: number; y: number } | null, colour: "czerwony" };
+    const now = { place: box as typeof box | null, readable: true, button: null as { x: number; y: number } | null, colour: "czerwony", vague: false };
     const t = setup(replies, {
       target: async () => paint,
       under: async () => paint,
@@ -2387,7 +2387,7 @@ describe("a drawing in another program", () => {
           if (!now.readable) throw new Error("unread");
           return points.map((p) => {
             const press = now.button !== null && p.x === now.button.x && p.y === now.button.y;
-            return { press, label: press ? "Wyślij" : "", mark: p.x === red.x ? now.colour : "płótno" };
+            return { press, label: press ? "Wyślij" : "", vague: now.vague, mark: p.x === red.x ? now.colour : "płótno" };
           });
         },
         stroke: async (points, at, from) => {
@@ -2476,6 +2476,28 @@ describe("a drawing in another program", () => {
     await until(() => during.prompts.length === 2);
     expect(during.strokes).toHaveLength(2);
     expect(during.prompts[1]).toContain("jest 2 z 3 pociągnięć");
+  });
+
+  /** A button that a program draws itself and tells nobody about looks the same as a canvas. */
+  it("tells the person when the program does not say what is there, and stops when that comes later", async () => {
+    const told = drawing([reply([house])]);
+    told.now.vague = true;
+    await told.session.start({ ...opts, free: true });
+    told.session.say("narysuj domek");
+    await until(() => told.session.getState().consent !== null);
+    expect(told.session.getState().consent).toMatchObject({ vague: true, text: expect.stringContaining("Program nie podaje") });
+    told.session.allow();
+    await until(() => told.strokes.length === 3);
+
+    const later = drawing([reply([house])]);
+    await later.session.start(opts);
+    later.session.say("narysuj domek");
+    await until(() => later.session.getState().consent !== null);
+    expect(later.session.getState().consent!.vague).toBeUndefined();
+    later.now.vague = true;
+    later.session.allow();
+    await until(() => later.prompts.length === 2);
+    expect(later.strokes).toEqual([]);
   });
 
   it("does not draw in a window that it cannot read", async () => {

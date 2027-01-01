@@ -49,6 +49,8 @@ pub(crate) struct RawUiaNode {
     pub scrollable: bool,
     /// It offers a pattern that acts on a press, whatever kind it is: also a picture or a group of a page.
     pub press: bool,
+    /// Something about it, or what lies in it, did not come with the window.
+    pub unread: bool,
     /// Toggle state (`0` off, `1` on, `2` indeterminate) or selection state (`0`/`1`).
     pub state: Option<i64>,
     /// Text value of a non-password field. Must always be `None` when `password` is true.
@@ -171,9 +173,10 @@ pub(crate) fn build_view(
 }
 
 /// All that is on the screen in the window, also the kinds that `build_view` leaves out. Not the window itself, which has
-/// no parent.
-pub(crate) fn lying(raw: &[RawUiaNode]) -> Vec<Lying> {
-    raw.iter()
+/// no parent. None when anything was not read.
+pub(crate) fn lying(raw: &[RawUiaNode]) -> Option<Vec<Lying>> {
+    let read = raw.iter().all(|node| !node.unread);
+    read.then(|| raw.iter()
         .filter(|node| node.parent.is_some() && !node.offscreen && node.rect.w > 0. && node.rect.h > 0.)
         .map(|node| Lying {
             key: node.key,
@@ -182,7 +185,7 @@ pub(crate) fn lying(raw: &[RawUiaNode]) -> Vec<Lying> {
             rect: node.rect,
             press: if node.press || node.password { Press::Yes } else { Press::No },
         })
-        .collect()
+        .collect())
 }
 
 /// Converts a virtual-desktop physical pixel `(x, y)` to the `0..=65535` range
@@ -391,6 +394,7 @@ mod tests {
             read_only: false,
             scrollable: false,
             press: false,
+            unread: false,
             text_value: None,
         }
     }
@@ -506,8 +510,10 @@ mod tests {
         };
         let hidden = RawUiaNode { offscreen: true, ..inside(node(5, UIA_BUTTON, "Stary", 0.0, 0.0), true) };
         let raw = [root, inside(node(2, CUSTOM, "", 0.0, 0.0), false), inside(node(3, CUSTOM, "Kup", 0.0, 0.0), true), hidden];
-        let found: Vec<_> = lying(&raw).into_iter().map(|one| (one.key, one.press)).collect();
+        let found: Vec<_> = lying(&raw).unwrap().into_iter().map(|one| (one.key, one.press)).collect();
         assert_eq!(found, [(2, Press::No), (3, Press::Yes)]);
+        let part = RawUiaNode { unread: true, ..raw[1].clone() };
+        assert!(lying(&[raw[0].clone(), part]).is_none(), "nobody knows what was not read");
     }
 
 }

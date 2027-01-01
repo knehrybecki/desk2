@@ -1607,8 +1607,11 @@ export interface ScreenBox { x: number; y: number; w: number; h: number }
 /** What cut a movement of the mouse short: the person, a window that has moved, or a stop. */
 export type ScreenHalt = "taken" | "moved" | "stopped";
 
-/** What a stroke meets where the button goes down or up. `mark` stays the same while the same thing is there. */
-export interface ScreenMet { press: boolean; label: string; mark: string }
+/**
+ * What a stroke meets where the button goes down or up. `vague`: the program gives no name to it, as to a canvas and to a
+ * button that it tells nobody about. `mark` stays the same while the same thing is there.
+ */
+export interface ScreenMet { press: boolean; label: string; vague: boolean; mark: string }
 
 /** `done`: how much of a stroke is there, 0 to 1. */
 export interface ScreenDrawn { done: number; halt: ScreenHalt | null }
