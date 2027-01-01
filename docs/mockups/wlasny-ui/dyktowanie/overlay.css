@@ -1,0 +1,88 @@
+/* Nakładka dyktowania. Kolory tylko z ról, światło policzone jak w `composer.css` (Zorza), ruch z `motion.css`. */
+.dk {
+  --glow: var(--accent); --glow-max: .17; --lum: .7; --h2: 58; --h3: 52; --aura: .5; --lvl: 0;
+  --c1: oklch(from var(--glow) var(--lum) min(calc(c * 2.5), var(--glow-max)) h);
+  --c2: oklch(from var(--glow) var(--lum) min(calc(c * 2.5), var(--glow-max)) calc(h + var(--h2)));
+  --c3: oklch(from var(--glow) calc(var(--lum) + .06) min(calc(c * 2.2), calc(var(--glow-max) * .82)) calc(h - var(--h3)));
+  position: relative; isolation: isolate; overflow: clip; width: 460px; max-width: 100%; color: var(--fg); font-size: 13px; line-height: 20px;
+  display: flex; flex-direction: column; gap: 8px; padding: 12px 16px;
+}
+html[data-theme="light"] .dk[data-host="pill"] { --lum: .76; }
+.dk[data-st="work"] { --glow: var(--violet); }
+.dk[data-st="done"] { --glow: var(--emerald); --h2: 20; --h3: 12; }
+.dk:is([data-st="unheard"], [data-st="nomic"], [data-st="nodev"]) { --glow: var(--rose); --h2: 0; --h3: 14; }
+.dk:is([data-st="copied"], [data-st="pass"]) { --aura: .16; }
+
+/* Pasek wyrasta z wcięcia i jest czarny w każdym motywie, tak jak dziś. Pigułka bierze motyw. */
+.dk[data-host="bar"] { margin: 0 auto; padding: 0 16px 12px; background: #000; border-radius: 0 0 16px 16px; }
+.dk[data-host="pill"] { margin: 0 auto; border-radius: 16px; background: linear-gradient(180deg, color-mix(in oklab, var(--fg) 4%, var(--elevated)), var(--elevated) 62%); box-shadow: inset 0 0 0 1px var(--hairline-strong), var(--shadow-dialog); }
+.dk[data-host="pill"] { width: 420px; }
+.dk:is([data-st="done"], [data-st="pass"], [data-st="copied"]) { width: 360px; }
+.dk:is([data-st="unheard"], [data-st="nomic"], [data-st="nodev"]) { width: 400px; }
+
+.dk-top { display: flex; align-items: center; justify-content: space-between; min-height: 20px; }
+.dk[data-host="bar"] .dk-top { min-height: 32px; }
+.dk-who { display: inline-flex; align-items: center; gap: 8px; }
+.dk b { font-size: 13px; font-weight: 600; }
+.dk[data-host="bar"] .dk-who b { font-size: 12px; line-height: 16px; }
+.dk-clock { font-size: 12px; line-height: 16px; color: var(--fg-muted); font-variant-numeric: tabular-nums; }
+
+/* Kształt mówi stan bez koloru: otwarte kółko włącza i rozpoznaje, pełna kropka słucha. */
+.dk-sign { flex: none; width: 8px; height: 8px; margin: 2px; border-radius: 9999px; background: var(--c1); }
+.dk:is([data-st="start"], [data-st="work"]) .dk-sign { width: 12px; height: 12px; margin: 0; background: none; border: 2.5px solid var(--c1); border-right-color: transparent; animation: dkSpin 1.1s linear infinite; }
+.dk[data-st="start"] .dk-sign { border-color: var(--fg-muted); border-right-color: transparent; }
+
+.dk-wave { display: flex; align-items: center; justify-content: space-between; height: 28px; mask: linear-gradient(90deg, transparent, black 18%); -webkit-mask: linear-gradient(90deg, transparent, black 18%); }
+.dk-wave i { width: 3px; height: 28px; border-radius: 9999px; background: linear-gradient(180deg, var(--c3), var(--c1) 50%, var(--c2)); transition: opacity var(--m-base) ease; }
+.dk[data-st="start"] .dk-wave i { background: var(--fg-subtle); opacity: .5; }
+.dk[data-st="pause"] .dk-wave i { opacity: .7; }
+.dk[data-st="work"] .dk-wave { animation: dkBreathe 1.2s var(--m-ease-sway) infinite alternate; }
+
+/* Dwie ostatnie linie tego, co słychać. Miejsce jest stałe, więc nic nie skacze przy pierwszym słowie. */
+.dk-words { height: 40px; overflow: hidden; display: flex; flex-direction: column-reverse; font-size: 14px; line-height: 20px; }
+.dk-words p { margin: 0; overflow-wrap: anywhere; text-wrap: pretty; }
+.dk-words:has(.dk-ghost) { justify-content: flex-end; }
+.dk-ghost, .dk-words .was { color: var(--fg-muted); }
+.dk-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 20px; font-size: 12px; line-height: 16px; color: color-mix(in oklab, var(--fg) 45%, var(--fg-muted)); }
+.dk-foot > span:first-child { white-space: nowrap; }
+.dk-to { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.dk-app { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dk-copy { display: inline-flex; align-items: center; gap: 4px; }
+.dk kbd { display: inline-block; padding: 0 4px; border-radius: 4px; font: 500 11px/16px var(--font-sans); color: var(--fg); background: color-mix(in oklab, var(--fg) 12%, transparent); box-shadow: inset 0 0 0 1px var(--hairline-strong); }
+
+.dk-msg { display: flex; align-items: flex-start; gap: 12px; }
+.dk[data-host="bar"] .dk-msg { padding-top: 12px; }
+/* Obok wcięcia Maca nie ma miejsca na środku, więc słowa zaczynają się pod nim. */
+html[data-os="mac"] .dk[data-host="bar"] .dk-msg { padding-top: 40px; }
+.dk-msg > div { min-width: 0; } .dk-msg p { margin: 0; font-size: 12px; line-height: 16px; color: color-mix(in oklab, var(--fg) 45%, var(--fg-muted)); }
+.dk-ico { flex: none; display: grid; place-items: center; height: 20px; color: var(--fg-muted); }
+.dk[data-st="done"] .dk-ico { color: var(--emerald); }
+.dk:is([data-st="unheard"], [data-st="nomic"], [data-st="nodev"]) .dk-ico { color: var(--rose); }
+.dk-acts { display: flex; gap: 8px; padding-left: 28px; }
+.dk-b { min-height: 28px; padding: 4px 12px; border: 0; border-radius: 8px; font: 500 12px/16px var(--font-sans); color: var(--fg); background: color-mix(in oklab, var(--fg) 12%, transparent); cursor: pointer; transition: scale var(--m-fast) var(--m-ease-out), background-color var(--m-fast) ease; }
+.dk-b:hover { background: color-mix(in oklab, var(--fg) 19%, transparent); } .dk-b:active { scale: .97; }
+.dk-b.is-main { background: var(--cta-bg); color: var(--cta-fg); }
+.dk-b:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+
+/* Światło Zorzy przy dolnej krawędzi: podnosi się z głosem (`--lvl`), przy gotowym błyska raz. */
+.dk-light { position: absolute; inset: 0; z-index: -1; overflow: hidden; border-radius: inherit; pointer-events: none; opacity: calc(var(--aura) * (.55 + var(--lvl) * .7)); -webkit-mask: linear-gradient(0deg, black, transparent 80%); mask: linear-gradient(0deg, black, transparent 80%); }
+.dk-light i { position: absolute; bottom: -120px; width: 56%; height: 190px; border-radius: 9999px; }
+.dk-light i:nth-child(1) { left: -12%; background: radial-gradient(closest-side, var(--c1), transparent); }
+.dk-light i:nth-child(2) { left: 24%; background: radial-gradient(closest-side, var(--c2), transparent); }
+.dk-light i:nth-child(3) { right: -12%; background: radial-gradient(closest-side, var(--c3), transparent); }
+.dk[data-st="start"] .dk-light { opacity: .08; }
+.dk[data-st="done"] .dk-light { opacity: .14; animation: dkFlash 1.6s ease-out; }
+.dk:is([data-st="listen"], [data-st="work"]) .dk-light i { animation: dkDrift 4.4s var(--m-ease-sway) infinite alternate; }
+.dk[data-st="work"] .dk-light i { animation-duration: 1.9s; }
+.dk.comes { animation: dkIn var(--m-base) var(--m-ease-out); }
+.dk.goes { opacity: 0; transition: opacity var(--m-fast) ease; }
+@keyframes dkSpin { to { rotate: 360deg; } }
+@keyframes dkBreathe { from { opacity: .45; } }
+@keyframes dkDrift { from { transform: translateX(-14%); } to { transform: translateX(18%) scale(1.1, 1.15); } }
+@keyframes dkFlash { from { opacity: .6; } }
+@keyframes dkIn { from { opacity: 0; transform: translateY(var(--from, -6px)); } }
+.dk[data-host="pill"] { --from: 6px; }
+.page-hidden .dk * { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) {
+  .dk, .dk * { animation: none !important; }
+}

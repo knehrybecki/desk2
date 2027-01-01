@@ -1,7 +1,10 @@
 // Runs the bar over the system from Desk's window: takes the orders of its page, steers the session and the microphone,
 // and sends back what the page should show. Everything outside is injected (see state/bar.tsx). No DOM, no Tauri.
 import type { Lang } from "@/i18n";
-import { barMarks, barView, quickFrame, quickMarks, type BarHoldState, type BarMarks, type BarOrder, type BarPermissionId, type BarView } from "./bar";
+import type { DictationAct } from "@desk2/ui";
+import type { HoldState } from "./dictation";
+import { isMac } from "./platform";
+import { barMarks, barView, quickFrame, quickMarks, type BarMarks, type BarOrder, type BarPermissionId, type BarView } from "./bar";
 import type { BarTalk } from "./barTalk";
 import type { EveningWords } from "./eveningWords";
 import type { LiveMic } from "./liveMic";
@@ -60,6 +63,8 @@ export interface BarHostDeps {
   evening?: EveningWords;
   /** Short commands without a model; without it the bar has none. */
   quick?: Omit<QuickDeps, "mic" | "tr" | "policy">;
+  /** The overlay of the dictation has come or gone, or a button of it was pressed. */
+  dictation?: { shown(on: boolean): void; act(act: DictationAct): void };
   /** Shows the bar without taking the keyboard from the application in front. */
   appear?(): void;
   settings(): {
@@ -120,7 +125,7 @@ export class BarHost {
   /** Quick-bar consent id already read aloud. */
   private quickAskedId: number | null = null;
   /** Held Fn / global dictation session: shown over the system without taking keyboard focus. */
-  private hold: BarHoldState | null = null;
+  private hold: HoldState | null = null;
   /** The bar came up only for `hold`, so it goes away cleanly when `hold` ends. */
   private broughtForHold = false;
 
@@ -169,18 +174,12 @@ export class BarHost {
   }
 
   /** Updates the held-Fn / global dictation view in the bar without taking keyboard focus. */
-  setHold(next: BarHoldState | null): void {
-    const prev = this.hold;
-    if (
-      prev?.phase === next?.phase &&
-      prev?.kind === next?.kind &&
-      prev?.toggle === next?.toggle &&
-      prev?.toggleKey === next?.toggleKey &&
-      prev?.heard === next?.heard
-    ) return;
+  setHold(next: HoldState | null): void {
+    if (this.hold === next) return;
     if (!next) {
-      this.hold = null;
-      if (this.broughtForHold) this.shut();
+      const alone = this.broughtForHold;
+      this.endHold();
+      if (alone) this.shut();
       else if (this.open) this.refresh();
       return;
     }
@@ -191,6 +190,7 @@ export class BarHost {
       return;
     }
     this.hold = next;
+    this.deps.dictation?.shown(true);
     if (!this.open) {
       this.open = true;
       this.broughtForHold = true;
@@ -274,6 +274,10 @@ export class BarHost {
       if (phase !== "running" || status === "listening") this.shut();
       return;
     }
+    if (order.type === "dictate") {
+      if (this.hold) this.deps.dictation?.act(order.act);
+      return;
+    }
     // Desk's window may have started again under a bar that was open.
     let mode = this.open ? this.view?.mode : undefined;
     this.open = true;
@@ -281,8 +285,7 @@ export class BarHost {
       case "opened":
         // The person calls the bar itself: any short command or hold view gives way.
         if (this.broughtForHold) {
-          this.broughtForHold = false;
-          this.hold = null;
+          this.endHold();
           mode = undefined;
         }
         if (this.quickBar?.state) {
@@ -661,13 +664,19 @@ export class BarHost {
     this.handed = false;
   }
 
+  /** The overlay of the dictation leaves the bar. */
+  private endHold() {
+    this.broughtForHold = false;
+    if (this.hold) this.deps.dictation?.shown(false);
+    this.hold = null;
+  }
+
   /** The bar goes away, together with its own session. */
   private shut() {
     const { mic } = this.deps;
     this.open = false;
     this.brought = false;
-    this.broughtForHold = false;
-    this.hold = null;
+    this.endHold();
     this.answering = false;
     this.hadConsent = false;
     this.quickBar?.close();
@@ -737,6 +746,7 @@ export class BarHost {
         again: this.again !== null,
         off: !enabled,
         missing: this.missing,
+        mac: isMac(),
         shortcut,
         lang,
         speech: this.speechMode,

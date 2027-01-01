@@ -47,6 +47,8 @@ const LABEL: &str = "freefall";
 const MARKS: &str = "freefall-marks";
 /// "Look into the mailbox": to Desk's window and to the bar.
 const ORDERS: &str = "freefall://orders";
+/// How loud the person is, for the wave in the bar.
+const LEVEL: &str = "voice://level";
 const VIEW: &str = "freefall://view";
 /// "Look at the board": to the drawing.
 const MARKS_CHANGED: &str = "freefall://marks";
@@ -65,8 +67,12 @@ fn board() -> MutexGuard<'static, Board> {
     BOARD.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Tells Desk's window something. The bar only gets what the window shows in it.
+/// Tells Desk's window something. The bar only gets what the window shows in it, and how loud the person is: that
+/// comes fifteen times a second, too often for a whole new view.
 pub fn emit_ui<R: Runtime, S: Serialize + Clone>(app: &AppHandle<R>, event: &str, payload: S) {
+    if event == LEVEL {
+        let _ = app.emit_to(LABEL, LEVEL, payload.clone());
+    }
     let _ = app.emit_to("main", event, payload);
 }
 

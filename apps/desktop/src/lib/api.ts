@@ -56,6 +56,7 @@ import {
   voiceFixtureHold,
   voiceFixtureListenState,
 } from "./voiceFixture";
+import type { Dictated } from "./dictation";
 import { liveFixtureActivity, liveFixtureCapture, liveFixtureDo } from "./liveFixture";
 import {
   AUTOMATIONS_RUN_EVENT,
@@ -2852,6 +2853,9 @@ export const api = {
       await invoke("voice_retry_last");
     }
   },
+  voiceOpenMicSettings: async (sound: boolean): Promise<void> => {
+    if (isTauriRuntime()) await invoke("voice_open_mic_settings", { sound });
+  },
   voiceShortcut: async (): Promise<VoiceShortcut> =>
     isTauriRuntime() ? invoke<VoiceShortcut>("voice_shortcut") : voiceFixtureShortcut(),
   voiceSetShortcut: async (shortcut: string): Promise<VoiceShortcut> =>
@@ -2948,6 +2952,8 @@ export const api = {
     isTauriRuntime()
       ? listenLocal<VoiceEvents["voice://state"]>(VOICE_STATE_EVENT, cb)
       : voiceFixtureListenState(cb),
+  onVoiceStarting: async (cb: (e: VoiceEvents["voice://starting"]) => void): Promise<() => void> =>
+    isTauriRuntime() ? listenLocal<VoiceEvents["voice://starting"]>("voice://starting", cb) : () => {},
   onVoiceError: async (cb: (e: VoiceEvents["voice://error"]) => void): Promise<() => void> =>
     isTauriRuntime()
       ? listenLocal<VoiceEvents["voice://error"]>("voice://error", cb)
@@ -2989,9 +2995,10 @@ export const api = {
     if (isTauriRuntime()) await invoke("screen_type", { text });
     else liveFixtureDo(`type ${text.length}`);
   },
-  screenDictateInsert: async (text: string): Promise<boolean> => {
-    if (isTauriRuntime()) return invoke<boolean>("screen_dictate_insert", { text });
-    return false;
+  /** `enter`: Enter after the words, or alone for the words typed before. */
+  screenDictateInsert: async (text: string, enter: boolean): Promise<Dictated> => {
+    if (isTauriRuntime()) return invoke<Dictated>("screen_dictate_insert", { text, enter });
+    return "desk";
   },
   screenKey: async (combo: string): Promise<void> => {
     if (isTauriRuntime()) await invoke("screen_key", { combo });

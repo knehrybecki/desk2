@@ -17,6 +17,7 @@ html, body { background: transparent; overflow: hidden; }
 /* It hangs from the top edge of the screen; two concave corners join it with the edge. */
 .pk-shape { position: relative; margin: 0 auto; background: #000; border-radius: 0 0 30px 30px; }
 [data-mode="working"] .pk-shape, [data-mode="done"] .pk-shape, [data-mode="numbers"] .pk-shape { border-radius: 0 0 24px 24px; }
+[data-mode="dictate"] .pk-shape { border-radius: 0 0 16px 16px; }
 [data-mode="hidden"] .pk-shape { border-radius: 0 0 11px 11px; }
 .pk-shape::before, .pk-shape::after { content: ""; position: absolute; top: 0; width: 14px; height: 12px; background: radial-gradient(circle at 0 100%, transparent 11.5px, #000 12px); }
 .pk-shape::before { right: calc(100% - 2px); }
@@ -27,6 +28,9 @@ html, body { background: transparent; overflow: hidden; }
    the focus would scroll to the field while the shape is still small. */
 .pk-view { height: 100%; overflow: clip; border-radius: inherit; display: flex; flex-direction: column; align-items: center; }
 .pk-fit { flex: none; }
+/* The overlay of the dictation (dictation.css). Beside a notch there is no room in the middle: what it tells starts below. */
+.pk-dict { --dov-top: 12px; }
+.pk-dict[data-notch="true"] { --dov-top: calc(var(--pk-top) + 8px); }
 
 /* ---- The wave ---- */
 .pk-wave { flex: none; width: 27px; height: 22px; display: inline-flex; align-items: center; justify-content: space-between; }
@@ -120,7 +124,7 @@ html, body { background: transparent; overflow: hidden; }
 /* The core keeps the window large enough for 520 ms after a change (MOVE in freefall/bar.rs). */
 @media (prefers-reduced-motion: no-preference) {
   .pk-shape { transition: width 0.46s var(--pk-ease), height 0.46s var(--pk-ease), border-radius 0.46s var(--pk-ease); }
-  .pk-mini, .pk-large { animation: pkIn 0.32s 0.05s var(--pk-ease) both; }
+  .pk-mini, .pk-large, .pk-dict { animation: pkIn 0.32s 0.05s var(--pk-ease) both; }
   .pk-wave i { transition: clip-path 0.3s var(--pk-ease), opacity 0.3s; }
   [data-listening="true"] .pk-wave i { animation: pkTalk var(--t) ease-in-out infinite alternate; }
   [data-mode="working"] .pk-wave i { animation: pkRun 1.5s var(--d) ease-in-out infinite; }

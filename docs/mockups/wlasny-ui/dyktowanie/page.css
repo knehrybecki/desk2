@@ -1,0 +1,54 @@
+/* Strona makiety wokół nakładki. */
+* { box-sizing: border-box; }
+html, body { overflow: visible; }
+body { margin: 0; background: var(--stage); color: var(--fg); font: 400 13px/20px var(--font-sans); -webkit-font-smoothing: antialiased; }
+main { max-width: 1240px; margin: 0 auto; padding: 0 24px 64px; }
+h1 { margin: 0; font-size: 24px; line-height: 32px; font-weight: 600; letter-spacing: -.025em; }
+main > h2 { margin: 36px 0 12px; font-size: 16px; line-height: 24px; font-weight: 600; }
+p { margin: 0; } .muted { color: var(--fg-muted); }
+header { padding: 28px 0 12px; }
+.tools { position: sticky; top: 0; z-index: 20; display: flex; flex-wrap: wrap; gap: 8px 12px; padding: 12px 0; background: var(--stage); }
+.pseg { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 2px; border-radius: 8px; background: color-mix(in oklab, var(--fg) 6%, var(--canvas)); box-shadow: inset 0 0 0 1px var(--hairline); }
+.pbtn { min-height: 28px; padding: 4px 12px; border: 0; border-radius: 8px; background: none; color: var(--fg-muted); font: 500 12px/16px var(--font-sans); cursor: pointer; white-space: nowrap; transition: scale var(--m-fast) var(--m-ease-out), background-color var(--m-fast) ease; }
+.pbtn:hover { color: var(--fg); } .pbtn:active { scale: .97; }
+.pbtn[aria-pressed="true"] { background: var(--elevated-2); color: var(--fg); box-shadow: inset 0 0 0 1px var(--hairline-strong); }
+.pbtn.go { background: var(--cta-bg); color: var(--cta-fg); } .pbtn.go:hover { color: var(--cta-fg); }
+:is(.pbtn, .sw):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.rec { margin-left: 6px; padding: 0 6px; border-radius: 4px; background: color-mix(in oklab, var(--fg) 12%, transparent); font-size: 11px; }
+
+/* Ekran komputera. */
+.scene { position: relative; height: 440px; overflow: hidden; border-radius: 16px; background: var(--canvas); box-shadow: inset 0 0 0 1px var(--hairline); }
+.notch { position: absolute; z-index: 1; top: 0; left: 50%; width: 186px; height: 32px; margin-left: -93px; border-radius: 0 0 12px 12px; background: #000; }
+.scene:not([data-os="mac"]) .notch { display: none; }
+.host { position: absolute; z-index: 2; left: 16px; right: 16px; }
+.scene[data-host="bar"] .host { top: 0; } .scene[data-host="pill"] .host { bottom: 24px; }
+.app { position: absolute; inset: 64px 0 0; margin: 0 auto; width: min(1040px, calc(100% - 48px)); display: flex; flex-direction: column; border-radius: 16px 16px 0 0; background: var(--elevated); box-shadow: inset 0 0 0 1px var(--hairline-strong); }
+.app-h { padding: 12px 16px; border-bottom: 1px solid var(--hairline); font-size: 13px; font-weight: 600; }
+.app-m { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; gap: 8px; padding: 16px; font-size: 13px; }
+.app-m p { align-self: flex-start; max-width: 70%; padding: 8px 12px; border-radius: 12px; background: var(--elevated-2); } .app-m .me { align-self: flex-end; }
+.app-f { margin: 0 16px 16px; min-height: 40px; padding: 10px 12px; border-radius: 8px; background: var(--control-field); box-shadow: inset 0 0 0 1px var(--hairline-strong); }
+.caret { display: inline-block; width: 1px; height: 16px; margin-left: 1px; vertical-align: -3px; background: var(--fg); }
+.ph { color: var(--fg-subtle); }
+.line { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; padding-top: 12px; }
+.say { padding-top: 12px; text-align: center; color: var(--fg-muted); min-height: 32px; }
+
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; } .two > * { min-width: 0; }
+.box { padding: 20px; border-radius: 16px; background: var(--canvas); box-shadow: inset 0 0 0 1px var(--hairline); }
+.box h3 { margin: 0 0 4px; font-size: 14px; line-height: 20px; font-weight: 600; }
+.side { min-height: 296px; margin-top: 16px; display: flex; flex-direction: column; justify-content: center; gap: 8px; overflow: hidden; }
+.now-bar { zoom: .9; padding: 0 16px; } .now-bar .pk-large { animation: none; } .now-bar .pk-shape { max-width: 100%; }
+.now-pill { padding-top: 4px; } .now-pill .fn-hold-pill { position: static; transform: none; animation: none; width: fit-content; margin: 0 auto; }
+.now-cap { font-size: 12px; line-height: 16px; color: var(--fg-muted); text-align: center; }
+.now-none { text-align: center; max-width: 360px; margin: 0 auto; } .now-none p { color: var(--fg-muted); }
+
+/* Ustawienia, układ karty „Dyktowanie”. */
+.set { border-radius: 12px; background: var(--elevated); box-shadow: inset 0 0 0 1px var(--hairline); }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 20px; } .row + .row { border-top: 1px solid var(--hairline); }
+.row b { font-weight: 500; } .row p { font-size: 12px; line-height: 16px; color: var(--fg-muted); max-width: 620px; }
+.new { margin-left: 8px; padding: 0 6px; border-radius: 4px; font-size: 11px; line-height: 16px; font-weight: 500; color: var(--fg); background: color-mix(in oklab, var(--accent) 24%, transparent); }
+.sw { flex: none; position: relative; width: 36px; height: 20px; padding: 0; border: 0; border-radius: 9999px; background: var(--control-track); cursor: pointer; transition: background-color var(--m-fast) ease; }
+.sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 9999px; background: var(--control-thumb); transition: transform var(--m-fast) var(--m-ease-out); }
+.sw[aria-checked="true"] { background: var(--emerald); } .sw[aria-checked="true"]::after { transform: translateX(16px); }
+.pick { flex: none; }
+.notes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; } .notes p { color: var(--fg-muted); }
+@media (max-width: 900px) { .two, .notes { grid-template-columns: 1fr; } .row { flex-wrap: wrap; } main { padding: 0 16px 48px; } }

@@ -23,6 +23,7 @@ const api = vi.hoisted(() => {
     onLiveStop: listen("stop"),
     onGlobalDictateToggle: listen("dictate"),
     onVoiceState: listen("state"),
+    onVoiceStarting: listen("starting"),
     onVoicePartial: listen("partial"),
     onVoiceFinal: listen("final"),
     onVoiceError: listen("error"),
@@ -45,7 +46,7 @@ const api = vi.hoisted(() => {
     screenMove: vi.fn(async (_x: number, _y: number) => {}),
     screenType: vi.fn(async (_text: string) => {}),
     screenKey: vi.fn(async (_key: string) => {}),
-    screenDictateInsert: vi.fn(async (_text: string) => true),
+    screenDictateInsert: vi.fn(async (_text: string, _enter: boolean) => "typed"),
     showDesk: vi.fn(async () => {}),
   };
 });
@@ -387,7 +388,7 @@ describe("a Live session on the Mac", () => {
   it("leaves the dictation for other applications alone", async () => {
     act(() => on.final({ text: "dzień dobry", owner: "hold", holdId: 3 }));
     await wait();
-    expect(api.screenDictateInsert).toHaveBeenCalledWith("dzień dobry");
+    expect(api.screenDictateInsert).toHaveBeenCalledWith("dzień dobry", false);
   });
 
   it("works without a microphone, and ends without a word when it is asked to", async () => {

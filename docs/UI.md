@@ -24,6 +24,7 @@ Zasady dla każdego nowego elementu w oknie na komputerze. Odstępy i układ są
 | Nić i Latarnia | `WorkTrail`, `HelperBranch`, `PlanRail`, `ContextCells`, `CondensedBar`, `Sign`, `Mark`, `ConsentCard`, `ConsentAnswer`, `WaitingCard`, `WaitingList` |
 | Latarenki | `NoticeCard` |
 | Gałązka i Gałązka rozmów | `BranchThread`, `ThreadRow` |
+| Nakładka dyktowania | `DictationOverlay` |
 | Nić dnia | `DayThread`, `DaySection`, `DayHeading`, `DayList`, `DayRow` |
 
 Nowy wspólny element dodaj w `packages/ui/src` i wyeksportuj z `index.ts`. Dane, podpisy, tłumaczenia i akcje przekaż przez właściwości komponentu. Nawigację, odczyt stanu i wywołania Tauri zostaw w aplikacji. Styl dodaj w `src/styles` pakietu, uwzględnij go w `styles/index.css` i w odpowiednim miejscu w Desku. Sprawdź oba miejsca użycia, obsługę klawiaturą i ograniczenie ruchu.
@@ -268,6 +269,17 @@ Zakładka na ekranie Głos: `components/VoiceTalks.tsx`, `lib/voiceTalks.ts`, st
 - **„Usuń” zdejmuje rozmowę z listy** i ma „Cofnij”. Zapisu, który należy do programu agenta, Desk nie kasuje.
 - Panel sam wjeżdża w widok, bo w niskim oknie stoi pod stanem sterowania.
 - **Na telefonie** są pod zakładką Rozmowy, za przełącznikiem „Rozmowy / Rozmowy głosowe” (`desk/Talks.tsx`), z tymi samymi dniami, nazwami i drugą linią. „Ekran na żywo” można tam tylko przeczytać: zamiast pola pisania stoi jedno zdanie.
+
+## Nakładka dyktowania
+
+Dziesiąty element „Własny UI”: makieta „Własny UI 10: nakładka dyktowania”, wariant „Pasek u góry”, przyjęta 1.01.2027 (`docs/mockups/wlasny-ui/dyktowanie`). Kod: `packages/ui/src/DictationOverlay.tsx`, `@desk2/ui/styles/dictation.css`, słowa i przebieg w `lib/dictation.ts`.
+
+- **Jest jedna.** Stoi na pasku nad systemem (czarna w każdym motywie), a w oknie Deska tylko wtedy, gdy pasek jest zajęty czymś innym (pigułka w kolorach motywu, `lib/holdPlace.ts`).
+- **„Słucham” znaczy, że mikrofon naprawdę słyszy.** Wcześniej stoi „Włączam mikrofon” z nieruchomą falą. Po krótkim naciśnięciu klawisza (do 150 ms) nic się nie pokazuje, bo `Fn` służy też do innych rzeczy.
+- **Pauza niczego nie zamyka.** Dopóki klawisz jest trzymany, nakładka zostaje, a wpisane zdania są spokojniejsze.
+- **Zawsze mówi, co się stało z tekstem**: wpisany, w schowku, pole hasła, niedosłyszany, brak mikrofonu. Kto dyktuje w innym programie, nie widzi okna Deska, więc nie zastępuj tego krótkim komunikatem w oknie.
+- Klawisz ma prawdziwą nazwę z ustawień (`Fn`, „Prawy Ctrl”), a stan ma własny znak, nie tylko kolor.
+- Nie zabiera klawiatury. Rusza się tylko, gdy ktoś mówi albo Desk rozpoznaje mowę; poziom głosu idzie prosto z rdzenia, bez rysowania strony.
 
 ## Lewy pasek, widok i Ustawienia
 
