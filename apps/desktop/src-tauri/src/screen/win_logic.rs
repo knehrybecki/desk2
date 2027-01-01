@@ -3,6 +3,7 @@
 //! elevation checks are unit-tested on every operating system.
 use super::{
     frame::Rect,
+    platform::{Lying, Press},
     quick::judge::{Thing, Value, View, Window},
 };
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -46,6 +47,8 @@ pub(crate) struct RawUiaNode {
     pub read_only: bool,
     /// True when the control exposes UIA `ScrollPattern` and can scroll in at least one axis.
     pub scrollable: bool,
+    /// It offers a pattern that acts on a press, whatever kind it is: also a picture or a group of a page.
+    pub press: bool,
     /// Toggle state (`0` off, `1` on, `2` indeterminate) or selection state (`0`/`1`).
     pub state: Option<i64>,
     /// Text value of a non-password field. Must always be `None` when `password` is true.
@@ -165,6 +168,21 @@ pub(crate) fn build_view(
         });
     }
     view
+}
+
+/// All that is on the screen in the window, also the kinds that `build_view` leaves out. Not the window itself, which has
+/// no parent.
+pub(crate) fn lying(raw: &[RawUiaNode]) -> Vec<Lying> {
+    raw.iter()
+        .filter(|node| node.parent.is_some() && !node.offscreen && node.rect.w > 0. && node.rect.h > 0.)
+        .map(|node| Lying {
+            key: node.key,
+            role: map_uia_role(node.control_type).map_or_else(|| format!("control {}", node.control_type), str::to_string),
+            names: [&node.name, &node.help].into_iter().map(|name| name.trim().to_string()).filter(|name| !name.is_empty()).collect(),
+            rect: node.rect,
+            press: if node.press || node.password { Press::Yes } else { Press::No },
+        })
+        .collect()
 }
 
 /// Converts a virtual-desktop physical pixel `(x, y)` to the `0..=65535` range
@@ -372,6 +390,7 @@ mod tests {
             state: None,
             read_only: false,
             scrollable: false,
+            press: false,
             text_value: None,
         }
     }
@@ -474,4 +493,21 @@ mod tests {
         assert_eq!(resolve_win_app_alias("Bitwarden"), None);
         assert_eq!(resolve_win_app_alias("Desk"), None);
     }
+
+    /// What has no name among quick commands still takes a press.
+    #[test]
+    fn a_picture_that_can_be_invoked_and_an_unknown_kind_are_not_lost() {
+        const CUSTOM: i32 = 50025;
+        let root = node(1, 50032, "Paint", 0.0, 0.0);
+        let inside = |mut node: RawUiaNode, press| {
+            node.parent = Some(0);
+            node.press = press;
+            node
+        };
+        let hidden = RawUiaNode { offscreen: true, ..inside(node(5, UIA_BUTTON, "Stary", 0.0, 0.0), true) };
+        let raw = [root, inside(node(2, CUSTOM, "", 0.0, 0.0), false), inside(node(3, CUSTOM, "Kup", 0.0, 0.0), true), hidden];
+        let found: Vec<_> = lying(&raw).into_iter().map(|one| (one.key, one.press)).collect();
+        assert_eq!(found, [(2, Press::No), (3, Press::Yes)]);
+    }
+
 }

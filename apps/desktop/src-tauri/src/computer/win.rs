@@ -290,6 +290,8 @@ fn extract_raw(el: &IUIAutomationElement, parent: Option<usize>) -> RawUiaNode {
         parent,
         read_only,
         scrollable,
+        // Only for drawings, which read the window themselves.
+        press: false,
         state,
         text_value: None,
     }

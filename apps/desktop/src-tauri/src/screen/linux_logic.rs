@@ -6,6 +6,7 @@ use super::{
     Capabilities, Permissions,
     frame::Rect,
     keys::Focus,
+    platform::{Lying, Press},
     quick::judge::{Thing, Value, View, Window},
 };
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -223,6 +224,48 @@ pub(crate) struct RawAtspiNode {
     pub parent: Option<usize>,
     /// Never populated when `password` is true.
     pub text_value: Option<String>,
+    /// It has actions. In Qt everything has one, if only to take the keyboard.
+    pub acts: bool,
+    /// It did not tell where it is or what it can do.
+    pub unread: bool,
+}
+
+/// Actions that do nothing to what the program shows; every other one is a press.
+const HARMLESS: &[&str] = &["setfocus", "showmenu", "showcontextmenu"];
+
+pub(crate) fn is_press(action: &str) -> bool {
+    let name: String = action.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect();
+    !HARMLESS.contains(&name.as_str())
+}
+
+/// All that is on the screen in the window, also the kinds that `build_view` leaves out. Not the window itself, which has
+/// no parent. None when something did not answer.
+pub(crate) fn lying(raw: &[RawAtspiNode]) -> Option<Vec<Lying>> {
+    if raw.iter().any(|node| node.unread) {
+        return None;
+    }
+    let shown = raw.iter().filter(|node| node.parent.is_some() && node.showing && node.rect.w > 0. && node.rect.h > 0.);
+    Some(
+        shown
+            .map(|node| Lying {
+                key: node.key,
+                role: map_atspi_role(node.role).map_or_else(|| format!("{:?}", node.role), str::to_string),
+                names: [&node.name, &node.description, &node.help]
+                    .into_iter()
+                    .map(|name| name.trim().to_string())
+                    .filter(|name| !name.is_empty())
+                    .collect(),
+                rect: node.rect,
+                press: if node.password {
+                    Press::Yes
+                } else if node.acts {
+                    Press::Ask
+                } else {
+                    Press::No
+                },
+            })
+            .collect(),
+    )
 }
 
 pub(crate) fn map_atspi_role(role: AtspiRole) -> Option<&'static str> {
@@ -713,6 +756,8 @@ mod tests {
             password: false,
             parent: None,
             text_value: None,
+            acts: false,
+            unread: false,
         }
     }
 
@@ -950,4 +995,20 @@ mod tests {
         assert_eq!(char_to_keysym('ż'), 0x0100_017C);
         assert_eq!(char_to_keysym('Ż'), 0x0100_017B);
     }
+
+    #[test]
+    fn what_has_actions_is_asked_for_their_names_and_an_unread_thing_stops_everything() {
+        let child = |key, acts| RawAtspiNode { parent: Some(0), acts, ..node(key, AtspiRole::Button, "", 0.0, 0.0) };
+        let root = node(1, AtspiRole::Button, "Okno", 0.0, 0.0);
+        let found = lying(&[root, child(2, false), child(3, true)]).unwrap();
+        assert_eq!(found.iter().map(|one| (one.key, one.press)).collect::<Vec<_>>(), [(2, Press::No), (3, Press::Ask)]);
+        assert!(lying(&[child(2, false), RawAtspiNode { unread: true, ..child(3, false) }]).is_none());
+        for name in ["Press", "click", "click ancestor", "Toggle", ""] {
+            assert!(is_press(name), "{name}");
+        }
+        for name in ["SetFocus", "Set focus", "ShowMenu", "showContextMenu"] {
+            assert!(!is_press(name), "{name}");
+        }
+    }
+
 }

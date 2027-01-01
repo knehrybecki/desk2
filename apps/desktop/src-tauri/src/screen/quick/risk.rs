@@ -258,7 +258,8 @@ pub fn met(pid: i32, (x, y): (f64, f64), origin: (f64, f64)) -> Option<judge::Me
         node = node.answer_within(0.2);
         let role = answered(&node, "AXRole").filter(|role| !role.is_empty())?;
         if matches!(role.as_str(), "AXWindow" | "AXApplication") {
-            return Some(judge::met(&chain, origin));
+            // Only the window: the program does not tell what it shows there.
+            return (!chain.is_empty()).then(|| judge::met(&chain, origin));
         }
         let (names, all) = names(&node);
         if !all {

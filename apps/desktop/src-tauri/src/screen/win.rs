@@ -11,7 +11,7 @@ use super::{
     programs,
     win_logic::{
         RawUiaNode, allowed_win_pid, bgra_to_rgba, build_view, check_password, crop_rect_within,
-        map_uia_role, refuse_elevated, resolve_win_app_alias, to_virtual_abs, win_vk,
+        lying, map_uia_role, refuse_elevated, resolve_win_app_alias, to_virtual_abs, win_vk,
     },
 };
 use std::{
@@ -47,10 +47,10 @@ use windows::Win32::{
     UI::{
         Accessibility::{
             CUIAutomation8, IUIAutomation, IUIAutomation2, IUIAutomationCacheRequest, IUIAutomationElement,
-            IUIAutomationInvokePattern, IUIAutomationScrollPattern, IUIAutomationSelectionItemPattern,
+            IUIAutomationExpandCollapsePattern, IUIAutomationInvokePattern, IUIAutomationScrollPattern, IUIAutomationSelectionItemPattern,
             IUIAutomationTogglePattern, IUIAutomationValuePattern, ToggleState_Indeterminate,
             ToggleState_On, TreeScope_Element, TreeScope_Subtree, UIA_BoundingRectanglePropertyId,
-            UIA_ControlTypePropertyId, UIA_HasKeyboardFocusPropertyId, UIA_HelpTextPropertyId,
+            UIA_ControlTypePropertyId, UIA_ExpandCollapsePatternId, UIA_HasKeyboardFocusPropertyId, UIA_HelpTextPropertyId,
             UIA_InvokePatternId, UIA_IsControlElementPropertyId, UIA_IsEnabledPropertyId,
             UIA_IsOffscreenPropertyId, UIA_IsPasswordPropertyId, UIA_NamePropertyId,
             UIA_ProcessIdPropertyId, UIA_ScrollHorizontallyScrollablePropertyId,
@@ -619,9 +619,11 @@ fn build_subtree_cache(uia: &IUIAutomation) -> Result<IUIAutomationCacheRequest,
             UIA_TogglePatternId,
             UIA_SelectionItemPatternId,
             UIA_InvokePatternId,
+            UIA_ExpandCollapsePatternId,
             UIA_ScrollPatternId,
         ] {
-            let _ = req.AddPattern(pat);
+            // Without one of them a button could pass for a plain picture.
+            req.AddPattern(pat).map_err(|e| format!("AddPattern: {e}"))?;
         }
     }
     Ok(req)
@@ -699,6 +701,13 @@ fn extract_node(el: &IUIAutomationElement, parent: Option<usize>) -> RawUiaNode 
             .map(|b| i64::from(b.as_bool()))
         });
 
+    // The patterns are in the cache, so "no" means that it has none.
+    let press = unsafe {
+        el.GetCachedPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId).is_ok()
+            || el.GetCachedPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId).is_ok()
+            || el.GetCachedPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId).is_ok()
+            || el.GetCachedPatternAs::<IUIAutomationExpandCollapsePattern>(UIA_ExpandCollapsePatternId).is_ok()
+    };
     let key = element_key(control_type, &name, &rect);
     RawUiaNode {
         key,
@@ -714,6 +723,7 @@ fn extract_node(el: &IUIAutomationElement, parent: Option<usize>) -> RawUiaNode 
         state,
         read_only,
         scrollable,
+        press,
         text_value,
     }
 }
@@ -899,6 +909,7 @@ impl ScreenPlatform for WindowsPlatform {
         Ok(Some(WindowRead {
             app: app_name,
             view,
+            lying: complete.then(|| lying(&raw)),
         }))
     }
 

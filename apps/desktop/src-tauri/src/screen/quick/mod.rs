@@ -317,6 +317,7 @@ mod desk {
         Some(crate::screen::platform::WindowRead {
             app: front.name,
             view: tree.view,
+            lying: None,
         })
     }
 

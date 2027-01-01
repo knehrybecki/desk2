@@ -12,7 +12,7 @@ use super::{
     keys,
     linux_logic::{
         AtspiRole, LinuxSession, RawAtspiNode, allowed_linux_pid, build_view, char_to_keysym,
-        check_linux_privilege, clamp_window_rect, decode_x11_zpixmap, detect_session, focused,
+        check_linux_privilege, clamp_window_rect, decode_x11_zpixmap, detect_session, focused, is_press, lying,
         parse_proc_status_uids, permissions_for_linux, wayland_read_only_reason,
         wayland_unsupported_reason, x11_keysym,
     },
@@ -453,14 +453,19 @@ async fn read_node(
         proxy.help_text(),
     );
     let (role, states) = (map_role(role.ok()?), states.ok()?);
+    let mut unread = interfaces.is_err();
     let interfaces = interfaces.unwrap_or_default();
     let password = role == AtspiRole::PasswordText;
     let showing = states.contains(State::Showing);
     let (x, y, w, h) = if showing && interfaces.contains(Interface::Component) {
-        extents(conn, bus, path).await.unwrap_or_default()
+        let place = extents(conn, bus, path).await;
+        unread |= place.is_err();
+        place.unwrap_or_default()
     } else {
         (0, 0, 0, 0)
     };
+    // A name that was not read may be "Delete".
+    unread |= showing && name.is_err();
     // Never inspect text content of password fields.
     let holds_text = matches!(role, AtspiRole::Entry | AtspiRole::Text | AtspiRole::SpinButton);
     let text_value = if !password && showing && holds_text && interfaces.contains(Interface::Text) {
@@ -507,6 +512,8 @@ async fn read_node(
         password,
         parent,
         text_value,
+        acts: interfaces.contains(Interface::Action),
+        unread,
     };
     Some((node, children))
 }
@@ -630,6 +637,30 @@ pub(crate) async fn atspi_invoke_at(bus: &str, path: &str) -> Result<bool, Strin
     }
     // An error may come after the press, so only a plain "no" lets a real click follow.
     Ok(action.do_action(0).await.unwrap_or(true))
+}
+
+/// Whether any action of the control with this key is a press. An error when it did not answer.
+async fn atspi_presses(key: u64) -> Result<bool, String> {
+    let known = node_cache().lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned();
+    let (bus, path) = known.ok_or_else(no_answer)?;
+    let names = async {
+        let a11y = AccessibilityConnection::new().await.ok()?;
+        let action = ActionProxy::builder(a11y.connection())
+            .destination(bus)
+            .ok()?
+            .path(path)
+            .ok()?
+            .cache_properties(zbus::proxy::CacheProperties::No)
+            .build()
+            .await
+            .ok()?;
+        let mut names = Vec::new();
+        for i in 0..action.n_actions().await.ok()? {
+            names.push(action.get_name(i).await.ok()?);
+        }
+        Some(names)
+    };
+    Ok(names.await.ok_or_else(no_answer)?.iter().any(|name| is_press(name)))
 }
 
 async fn atspi_invoke(key: u64) -> Result<bool, String> {
@@ -1903,6 +1934,7 @@ impl ScreenPlatform for LinuxPlatform {
         Ok(Some(WindowRead {
             app: win.app_name,
             view: build_view(win.window_key, win.window_title, win.modal, &raw, complete),
+            lying: complete.then(|| lying(&raw)).flatten(),
         }))
     }
 
@@ -1983,6 +2015,10 @@ impl ScreenPlatform for LinuxPlatform {
         check()?;
         // After a press nobody answered: it may have worked, so it is not repeated.
         within(PRESS_LIMIT, atspi_invoke(key)).unwrap_or(Ok(true))
+    }
+
+    fn presses(&self, key: u64) -> Result<bool, String> {
+        within(PRESS_LIMIT, atspi_presses(key)).unwrap_or_else(|| Err(no_answer()))
     }
 
     fn type_text(&self, text: &str, check: Check) -> Result<(), String> {

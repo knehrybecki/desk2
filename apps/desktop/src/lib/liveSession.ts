@@ -936,7 +936,7 @@ export class LiveSession {
    */
   private async onControl(strokes: DrawStroke[], from: number, shot: ScreenCapture, window: number): Promise<string | null> {
     const met = await this.under(strokes.flatMap(({ points }) => pressedAt(points, from)), shot, window);
-    if (!met) return UNREAD_CANVAS;
+    if (!met || met.some((m) => !m.mark)) return UNREAD_CANVAS;
     const hit = met.find((m) => m.press);
     return hit ? `kreska zaczyna się albo kończy na elemencie „${oneLine(hit.label, MAX_NAME_CHARS)}”, który można nacisnąć` : null;
   }

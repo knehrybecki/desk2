@@ -245,14 +245,15 @@ impl Node {
     }
     /// None when the application did not answer.
     pub(super) fn takes_press(&self) -> Option<bool> {
-        /// The element is gone, and the application is busy.
-        const NO_ANSWER: [i32; 2] = [-25202, -25204];
+        /// It has no actions: unsupported (an attribute, an action), not implemented, no value. Any other code, such as of
+        /// an application that is busy, tells nothing.
+        const NONE: [i32; 4] = [-25205, -25206, -25208, -25212];
         let mut out = ptr::null();
         // SAFETY: Copy returns an owned array of strings or an error code.
         let names = unsafe {
             let code = AXUIElementCopyActionNames(self.0.as_CFTypeRef(), &mut out);
             if code != 0 || out.is_null() {
-                return (!NO_ANSWER.contains(&code)).then_some(false);
+                return NONE.contains(&code).then_some(false);
             }
             CFArray::<CFString>::wrap_under_create_rule(out)
         };
