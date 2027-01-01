@@ -715,8 +715,7 @@ impl Own {
     /// The message with what the person stopped, and the names in it. A command of the CLI goes as it is.
     pub fn note(&self, text: String) -> (String, Vec<String>) {
         let names = self.all.untold(&self.chat);
-        let command = text.trim_start().strip_prefix('/').is_some_and(|rest| command_name(rest.split_whitespace().next().unwrap_or_default()));
-        if names.is_empty() || command { return (text, vec![]); }
+        if names.is_empty() || is_command(&text) { return (text, vec![]); }
         (noted(&text, &names), names)
     }
 
@@ -736,6 +735,11 @@ impl Own {
             self.all.told(&self.chat, &names);
         }
     }
+}
+
+/// A command of the CLI: it is one only at the very start of a message.
+pub(super) fn is_command(text: &str) -> bool {
+    text.trim_start().strip_prefix('/').is_some_and(|rest| command_name(rest.split_whitespace().next().unwrap_or_default()))
 }
 
 /// Ends with the process of the agent, however that ends.

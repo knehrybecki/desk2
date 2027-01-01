@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-project-memory-reject"
+description = "Enables the project_memory_reject command without any pre-configured scope."
+commands.allow = ["project_memory_reject"]
+
+[[permission]]
+identifier = "deny-project-memory-reject"
+description = "Denies the project_memory_reject command without any pre-configured scope."
+commands.deny = ["project_memory_reject"]

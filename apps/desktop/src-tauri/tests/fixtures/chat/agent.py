@@ -93,7 +93,8 @@ if mode == "claude":
             assert reply["request"]["subtype"] == "interrupt"
         else:
             assert reply["response"]["request_id"] == "q"
-            assert reply["response"]["response"]["behavior"] == prompt
+            # Desk may put a note before the words.
+            assert prompt.endswith(reply["response"]["response"]["behavior"])
         send(type="result", subtype="success")
 
 if mode == "fallback":

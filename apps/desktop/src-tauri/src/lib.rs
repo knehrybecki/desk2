@@ -97,6 +97,7 @@ pub mod file_panel;
 pub mod file_panel_preview;
 pub mod flow;
 pub mod project;
+pub mod project_memory;
 pub mod prompt_ai;
 pub mod pty;
 pub mod push_server;
@@ -4527,6 +4528,10 @@ impl mcp::McpHost for DesktopMcpHost {
             .as_deref()
             .map(|task| agents::task_args_for_agent(&req.agent, task, Some(project_dir), term_has_mcp))
             .transpose()?;
+        // The task is the last argument. A chat adds the memory of the project by itself.
+        if let Some(text) = extra.as_mut().and_then(|args| args.last_mut()) {
+            *text = project_memory::before_task(&self.app, project_dir, std::mem::take(text));
+        }
         // The task goes to what the tile will show, chat or terminal. Without the window that is not known: a task in
         // the terminal under an empty chat would look lost.
         let for_chat = match &req.task {
@@ -4874,6 +4879,9 @@ impl mcp::McpHost for DesktopMcpHost {
     }
 
     fn artifact_tool(&self, who: artifacts::tools::Caller, tool: &str, args: &serde_json::Value) -> Result<serde_json::Value, String> {
+        if tool == project_memory::TOOL {
+            return project_memory::tool(&self.app, &who, args);
+        }
         artifacts::host::tool(&self.app, who, tool, args)
     }
 
@@ -5607,6 +5615,7 @@ pub fn run() {
             pictures::host::setup(app.handle(), &support);
             front::setup(app.handle(), &support);
             rejected::setup(app.handle(), &support);
+            project_memory::setup(app.handle(), &support);
             let mut disabled_guardian = saved.guardian.clone();
             disabled_guardian.enabled = false;
             app.manage(guardian::AppGuardian(guardian::Guardian::new(
@@ -5670,6 +5679,15 @@ pub fn run() {
             rejected::rejected_list,
             rejected::rejected_add,
             rejected::rejected_remove,
+            project_memory::project_memory_view,
+            project_memory::project_memory_check,
+            project_memory::project_memory_save,
+            project_memory::project_memory_remove,
+            project_memory::project_memory_reject,
+            project_memory::project_memory_undo,
+            project_memory::project_memory_enable,
+            project_memory::project_memory_suggest,
+            project_memory::project_memory_import,
             child_commits,
             tile_views,
             chat::background::background_view,
