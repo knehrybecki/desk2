@@ -1,0 +1,21 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.deskgarmin'
+version = '0.1.0'
+
+android {
+  namespace "expo.modules.deskgarmin"
+  defaultConfig {
+    versionCode 1
+    versionName "0.1.0"
+  }
+}
+
+dependencies {
+  // Optional Garmin Connect IQ Mobile SDK AAR/JAR dropped into android/libs/ before hardware trials.
+  // When libs/ is absent or empty, the module compiles cleanly with zero external SDK dependencies.
+  implementation fileTree(dir: 'libs', include: ['*.aar', '*.jar'])
+}

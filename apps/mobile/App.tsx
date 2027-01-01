@@ -78,6 +78,7 @@ import { speechLang } from './src/callVoice';
 import { hostOfTag, tagsOf } from './src/pushServer';
 import { useApplePush } from './src/useApplePush';
 import { useBackgroundNotices } from './src/useBackgroundNotices';
+import { useGarminBridge } from './src/garmin/useGarminBridge';
 import { useStoppedNotices } from './src/useStoppedNotices';
 import { useNtfy } from './src/useNtfy';
 
@@ -1147,6 +1148,19 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
       node: c.host.node, name: nameOf(c), os: here ? computer?.os ?? last?.os : news?.last?.os, online: here ? online : news?.online ?? null, seen: known?.seen ? seenAt(known.seen, now, w, locale) : undefined,
       working: here ? rows.filter((r) => r.group === 'working').length : news?.working ?? 0, waiting: here ? waiting.length : news?.waits.length ?? 0,
     };
+  });
+  useGarminBridge({
+    activeNode: node,
+    computers: computers.map((c, idx) => {
+      const pc = pcs[idx];
+      return {
+        host: c.host,
+        transport: c.transport,
+        name: pc?.name ?? nameOf(c),
+        online: pc?.online !== false,
+        working: pc?.working ?? 0,
+      };
+    }),
   });
   const noneOn = many && pcs.every((pc) => pc.online === false);
   const goTo = (to: string, what: Wish['open']) => { setSheet(null); if (wish) wish.current = { node: to, open: what }; void choose?.(to); };

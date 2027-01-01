@@ -1,0 +1,8 @@
+{
+  "name": "desk-garmin",
+  "version": "0.1.0",
+  "description": "Optional Garmin Connect IQ Mobile SDK transport bridge for Desk",
+  "main": "src/index.ts",
+  "license": "MIT",
+  "private": true
+}

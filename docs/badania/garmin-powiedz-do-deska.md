@@ -157,6 +157,38 @@ Każda wiadomość to niewielki słownik Connect IQ (z polami jednoliterowymi dl
 | Tel → Zegarek | `ok` | `s`, `ag` (nazwa agenta), `cl` (kolor marki), `tx` (skrót <= 220 B), `tr` (0/1 ucięte), `ap` (0/1 czeka na zgodę) | ~120–320 B |
 | Tel → Zegarek | `er` | `s`, `cd` (`BLE_NO_PHONE`, `IOS_APP_SUSPENDED`, `IROH_UNREACHABLE`, `STT_EMPTY`, `PC_LOCKED`), `tx` | ~90 B |
 
+### 3.4. Zaimplementowany mostek w `apps/mobile` i podpięcie Connect IQ Mobile SDK przed próbą
+
+Warstwa mobilna jest gotowa w dwóch częściach, przy czym **buildy Androida i iOS w CI pozostają w 100% zielone bez dodawania binarnego Connect IQ Mobile SDK do repozytorium**:
+
+- **Logika protokołu i routingu (`apps/mobile/src/garmin/`):**
+  - `protocol.ts` — parser i buildery 1:1 z `apps/garmin/PROTOCOL.md`, przycinanie UTF-8 do `≤ 220 B` (`tr: 1`), migawka `st` `< 450 B`, oraz twarda blokada wiadomości próbujących zatwierdzić/odrzucić zgodę (`CONSENT_FORBIDDEN`).
+  - `adpcm.ts` — dekoder/enkoder 4-bit IMA ADPCM (Plan B zgodny z `apps/garmin/source/AudioCaptureManager.mc` i `apps/desktop/src-tauri/src/remote_audio.rs`), resampling `8 kHz -> 16 kHz` oraz pakowanie RIFF/WAVE.
+  - `reassembler.ts` — składanie paczek `≤ 448 B` (deduplikacja, kolejność out-of-order, ACK `k`, limit rozmiaru, limit `20 s`, idle timeout).
+  - `router.ts` — ścisłe mapowanie `pcId` (`shortId` lub pełny `node`) na sparowane komputery z `pairingStore.ts` (nigdy cichy fallback na inny komputer) i okrojony interfejs transportu bez `answerPermission`.
+  - `audioPipeline.ts`, `bridge.ts`, `useGarminBridge.ts` — kaskada STT (wybrany komputer → fallback telefonu), wysyłka do **Rozmów głosowych** (`voice: true`) przez szyfrowany transport Deska oraz podpięcie do `App.tsx`.
+- **Opcjonalny moduł natywny (`apps/mobile/modules/desk-garmin/`):**
+  - **Android (`DeskGarminModule.kt`, `android/build.gradle`):** bez AAR kompiluje się czysto (`fileTree(dir: 'libs', include: ['*.aar', '*.jar'])`, ładowanie `com.garmin.android.connectiq.ConnectIQ` przez bezpieczną refleksję). Gdy `isSdkLinked() == false`, moduł zwraca `false` bez błędu.
+  - **iOS (`DeskGarminModule.swift`, `ios/DeskGarmin.podspec`):** bez XCFrameworka podspec nie dodaje `vendored_frameworks`, a Swift kompiluje pustą zaślepkę poza `#if canImport(ConnectIQ)`.
+
+#### Jak podpiąć Garmin Connect IQ Mobile SDK przed próbą na zegarku
+
+1. **Android (`connectiq-android-sdk-*.aar`):**
+   - Pobierz oficjalny plik `.aar` z Garmin Connect IQ Mobile SDK (Android).
+   - Skopiuj go do katalogu:
+     `apps/mobile/modules/desk-garmin/android/libs/connectiq-android-sdk.aar`
+   - Uruchom lokalny build zgodnie z `docs/ANDROID.md` (`npx expo prebuild --platform android` / `npx expo run:android`). Gradle automatycznie dołączy plik `.aar`, a `DeskGarmin.isSdkLinked()` zwróci `true`.
+   - Domyślny UUID aplikacji zegarkowej (`DEFAULT_GARMIN_WATCH_APP_ID` w `apps/mobile/modules/desk-garmin/src/index.ts`) jest już spięty z `apps/garmin/manifest.xml` (`d35c9301-4a7b-4f1e-9c2d-8a1e7b6f5001`).
+2. **iOS (`ConnectIQ.xcframework`):**
+   - Pobierz oficjalny `ConnectIQ.xcframework` z Garmin Connect IQ Mobile SDK (iOS).
+   - Skopiuj go do katalogu:
+     `apps/mobile/modules/desk-garmin/ios/Frameworks/ConnectIQ.xcframework`
+   - W `apps/mobile/app.json` w sekcji `expo.ios.infoPlist` dodaj:
+     - `"LSApplicationQueriesSchemes": ["gcm-ciq"]`
+     - (opcjonalnie do próby w tle) `"external-accessory"` / `"bluetooth-central"` do `UIBackgroundModes`.
+   - Przebuduj projekt iOS (`npx expo prebuild --platform ios` + `pod install` zgodnie z `docs/IPHONE.md`). `DeskGarmin.podspec` automatycznie wykryje `Frameworks/ConnectIQ.xcframework`, włączy gałąź `#if canImport(ConnectIQ)` i `DeskGarmin.isSdkLinked()` zwróci `true`.
+   - W `App.tsx` (obsługa `Linking`) przekaż zwrotny URL wyboru urządzenia z Garmin Connect Mobile do `loadDeskGarmin()?.handleOpenUrl?.(url)`.
+
 ---
 
 ## 4. Instalacja próbna na zegarku (`.prg` przez USB/MTP i Connect IQ Beta)
