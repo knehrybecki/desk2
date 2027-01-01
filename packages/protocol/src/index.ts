@@ -1607,6 +1607,9 @@ export interface ScreenBox { x: number; y: number; w: number; h: number }
 /** What cut a movement of the mouse short: the person, a window that has moved, or a stop. */
 export type ScreenHalt = "taken" | "moved" | "stopped";
 
+/** What a stroke meets where the button goes down or up. `mark` stays the same while the same thing is there. */
+export interface ScreenMet { press: boolean; label: string; mark: string }
+
 /** `done`: how much of a stroke is there, 0 to 1. */
 export interface ScreenDrawn { done: number; halt: ScreenHalt | null }
 
@@ -1642,6 +1645,8 @@ export interface VoiceScreenCommands {
   /** Omit the coordinates to click at the current pointer. */
   screen_click(args?: ScreenClick): void;
   screen_window_box(args: { window: number }): ScreenBox | null;
+  /** Fails when not all that lies at these points of the window was read. */
+  screen_under(args: { points: [number, number][]; window: number }): ScreenMet[];
   /** One stroke with the left button held; `place`: where the window has to be. */
   screen_draw(args: { points: [number, number][]; from: number; window: number; place: ScreenBox }): ScreenDrawn;
   /** Without a point the front window scrolls. `pages`: of the window, otherwise points. */

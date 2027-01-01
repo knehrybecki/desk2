@@ -17,7 +17,7 @@ import { LiveAsk } from "@/lib/liveAsk";
 import { spokenAnswer } from "@/lib/spokenAnswer";
 import { LiveBlocked, LiveSession, LiveTaken, type LiveDeps, type LiveOptions, type LiveState, type StopReason } from "@/lib/liveSession";
 import { liveFixtureAsk } from "@/lib/liveFixture";
-import { addHistory, fnThreadOptions, isInDisplay, liveThreadOptions, LIVE_PERMISSION, loadHistory, toScreenPoint, type LiveAction, type LiveHistoryEntry } from "@/lib/screenLive";
+import { addHistory, fnThreadOptions, isInDisplay, liveThreadOptions, LIVE_PERMISSION, loadHistory, exactPoint, toScreenPoint, type LiveAction, type LiveHistoryEntry } from "@/lib/screenLive";
 import { showVoice } from "@/lib/keptChats";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import { useDeskLocked } from "@/components/lockContext";
@@ -324,13 +324,10 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       ask,
       hand: {
         place: api.screenWindowBox,
+        under: (points, shot, window) => api.screenUnder(points.map((p) => exactPoint(p, shot)), window),
         stroke: async (points, shot, from, window, place) => {
-          // Not rounded: a curve would get steps.
-          const at = (p: { x: number; y: number }): [number, number] => [
-            (shot.screenX ?? 0) + (p.x * shot.screenWidth) / shot.width, (shot.screenY ?? 0) + (p.y * shot.screenHeight) / shot.height,
-          ];
           try {
-            return await api.screenDraw(points.map(at), from, window, place);
+            return await api.screenDraw(points.map((p) => exactPoint(p, shot)), from, window, place);
           } catch (e) {
             throw await because(e, "accessibility");
           }

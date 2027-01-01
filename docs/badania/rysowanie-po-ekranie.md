@@ -23,8 +23,9 @@ Jeszcze nie ma: „Cofnij rysunek”, „Przewijaj powoli”, `draw` i `scroll` 
 
 - poprawka tego samego rysunku pyta drugi raz,
 - **rysunek pyta o zgodę w każdym trybie**, także przy „Działaj bez pytania”. Kreska z jednego punktu to kliknięcie, a kreska, która wraca na początek, też nim bywa,
-- przed zgodą i przed każdą kreską Desk czyta okno i sprawdza, czy kreska nie zaczyna się ani nie kończy na przycisku, linku albo polu (`onControl` w `lib/liveSession.ts`). **Gdy okna nie da się odczytać, nie rysuje.** Programy bez dostępności odpadają, a każda kreska trwa o ten odczyt dłużej (do zmierzenia),
-- kolor albo pędzel musi być przy kliknięciu tym samym, na co człowiek się zgodził. Przycisk typu Usuń albo Wyślij podany jako kolor zatrzymuje rysunek przed pytaniem. Programów, w których się nie rysuje, pilnuje `programs::may_draw`,
+- przed zgodą i przed każdą kreską rdzeń mówi, czy na jej początku albo końcu leży coś, co przyjmuje naciśnięcie (`screen_under`, reguły w `judge::met`): przycisk, link, pole, komórka, klikalny obrazek albo cokolwiek z ryzykowną nazwą. **Gdy czegoś nie da się odczytać, Desk nie rysuje.** Programy bez dostępności odpadają, a każda kreska trwa o ten odczyt dłużej (do zmierzenia),
+- kolor albo pędzel musi być przy kliknięciu tym samym elementem w tym samym miejscu okna, na który człowiek się zgodził, także gdy nie ma nazwy. Przycisk typu Usuń albo Wyślij podany jako kolor zatrzymuje rysunek przed pytaniem,
+- na Windowsie i Linuksie odczyt okna nie mówi, że zwykły obrazek jest klikalny, więc obrazek z niewinną nazwą przejdzie. Na Macu to widać. Programów, w których się nie rysuje, pilnuje `programs::may_draw`,
 - gdy okno się tylko przesunęło, „Rysuj dalej” przesuwa rysunek razem z nim. Inny rozmiar okna kończy rysunek.
 
 ## Wnioski

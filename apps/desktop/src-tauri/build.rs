@@ -90,6 +90,7 @@ const COMMANDS: &[&str] = &[
     "screen_move",
     "screen_click",
     "screen_window_box",
+    "screen_under",
     "screen_draw",
     "screen_scroll",
     "screen_capture",

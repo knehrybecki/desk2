@@ -681,6 +681,40 @@ fn typed(view: &View, window: usize, act: &Act) -> Result<Assessment, String> {
     })
 }
 
+/// What lies at these points of one window, for strokes that would begin or end there. An error when not all was read.
+pub fn under(app: &AppHandle, points: &[(f64, f64)], window: i64) -> Result<Vec<judge::Met>, String> {
+    let backend = platform::backend();
+    let epoch = begin_unlocked(app)?;
+    backend.require_access()?;
+    let unread = || String::from("This window cannot be read");
+    let view = backend.read_front_window(READ_LIMIT, None)?.ok_or_else(unread)?.view;
+    let front = judge::front_window(&view);
+    if !view.complete || view.windows.get(front).map(|one| one.key) != Some(window as u64) {
+        return Err(unread());
+    }
+    let place = backend.window_box(window)?.ok_or_else(unread)?;
+    let mut met = Vec::new();
+    for &(x, y) in points {
+        if backend.window_at(app, x, y)?.id != Some(window) {
+            return Err("Another window lies there".into());
+        }
+        let here = |r: &Rect| x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+        let mut hits: Vec<&Thing> = view
+            .things
+            .iter()
+            .filter(|t| t.window == front && here(&t.rect) && !matches!(t.role.as_str(), "AXWindow" | "AXApplication"))
+            .collect();
+        hits.sort_by(|a, b| (a.rect.w * a.rect.h).total_cmp(&(b.rect.w * b.rect.h)));
+        let chain: Vec<_> = hits
+            .into_iter()
+            .map(|t| (Under { role: t.role.clone(), names: t.names.clone(), press: false }, t.key, Some(t.rect)))
+            .collect();
+        met.push(judge::met(&chain, (place.x, place.y)));
+    }
+    app.state::<crate::lock::Lock>().still_unlocked(epoch)?;
+    Ok(met)
+}
+
 /// Why Desk must ask before this step of an agent. An error counts as "nobody can tell", never as an ordinary step.
 pub fn risk(app: &AppHandle, act: &Act) -> Result<Assessment, String> {
     let backend = platform::backend();

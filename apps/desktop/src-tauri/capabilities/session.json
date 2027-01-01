@@ -76,6 +76,7 @@
     "allow-screen-move",
     "allow-screen-click",
     "allow-screen-window-box",
+    "allow-screen-under",
     "allow-screen-draw",
     "allow-screen-scroll",
     "allow-screen-capture",

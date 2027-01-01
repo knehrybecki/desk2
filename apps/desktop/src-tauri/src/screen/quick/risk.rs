@@ -245,6 +245,32 @@ pub fn click(pid: i32, dock: bool, at: (f64, f64), single_left: bool) -> Assessm
     local.unwrap_or_else(|| Assessment::local(None))
 }
 
+/// What lies at a point, for a stroke that would begin or end there. None when not all of it was read.
+pub fn met(pid: i32, (x, y): (f64, f64), origin: (f64, f64)) -> Option<judge::Met> {
+    let until = Instant::now() + Duration::from_millis(900);
+    let mut chain = Vec::new();
+    let mut node = app_of(pid)?.at(x, y)?;
+    loop {
+        // Deeper than any page that was seen; whatever is above it would stay unknown.
+        if chain.len() >= 60 || Instant::now() > until {
+            return None;
+        }
+        node = node.answer_within(0.2);
+        let role = answered(&node, "AXRole").filter(|role| !role.is_empty())?;
+        if matches!(role.as_str(), "AXWindow" | "AXApplication") {
+            return Some(judge::met(&chain, origin));
+        }
+        let (names, all) = names(&node);
+        if !all {
+            return None;
+        }
+        let press = node.takes_press()?;
+        chain.push((Under { role, names, press }, node.key(), node.rect()));
+        // Without a parent nobody knows what it lies in.
+        node = node.node("AXParent")?;
+    }
+}
+
 /// The name that made it risky, and only without one the first name there is.
 fn label_of<'a>(names: impl Iterator<Item = &'a String> + Clone) -> String {
     names.clone().find(|name| judge::words_risk(name).is_some()).or_else(|| names.clone().next()).cloned().unwrap_or_default()

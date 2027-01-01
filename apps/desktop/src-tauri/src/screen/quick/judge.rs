@@ -691,6 +691,41 @@ pub fn takes_press(under: &Under) -> bool {
     PRESSED.contains(&role) || (under.press && !matches!(role, "AXStaticText" | "AXImage" | "AXWindow" | "AXApplication"))
 }
 
+/// What a stroke of a drawing meets where the button goes down or up.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Met {
+    /// Something there takes a press. Nobody is asked about it: the drawing does not go there.
+    pub press: bool,
+    pub label: String,
+    /// The same as long as the same thing is at the same place of its window; empty when there is nothing but the window.
+    pub mark: String,
+}
+
+/// More than a click asks about: whatever might answer to a press, also a picture or a text whose name tells of a risk.
+fn answers(under: &Under) -> bool {
+    let role = under.role.as_str();
+    under.press
+        || PRESSED.contains(&role)
+        || FIELDS.contains(&role)
+        || matches!(role, "AXRow" | "AXCell" | "AXSlider" | "AXScrollBar" | "AXSplitter" | "AXMenuBarItem")
+        || any_risk(under.names.iter().map(String::as_str)).is_some()
+}
+
+/// `chain`: all that lies at the point but the window itself, the deepest first, with the key and the place of each.
+/// `origin`: the corner of the window, which the person may move.
+pub fn met(chain: &[(Under, u64, Option<Rect>)], origin: (f64, f64)) -> Met {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let found = chain.iter().position(|(under, ..)| answers(under));
+    let label = found.and_then(|i| chain[i].0.names.first().cloned()).unwrap_or_default();
+    let mut hash = DefaultHasher::new();
+    for (under, key, rect) in chain.iter().take(found.unwrap_or(0) + 1) {
+        (&under.role, &under.names, key).hash(&mut hash);
+        rect.map(|r| [r.x - origin.0, r.y - origin.1, r.w, r.h].map(|v| v.round() as i64)).hash(&mut hash);
+    }
+    let mark = if chain.is_empty() { String::new() } else { format!("{:x}", hash.finish()) };
+    Met { press: found.is_some(), label, mark }
+}
+
 /// A click of an agent at a place. `chain`: what is there, the deepest first; `around`: as in `of_button`.
 pub fn risk_under(chain: &[Under], around: Option<&[String]>) -> Option<Kind> {
     let words = |under: &Under| any_risk(under.names.iter().map(String::as_str));
@@ -1426,4 +1461,33 @@ mod tests {
         assert_eq!(part("aa", "aaa"), (2, String::new(), "a".into()));
         assert_eq!(part("x😀y", "x😁y"), (1, "😀".into(), "😁".into()));
     }
+
+    /// A stroke must not begin or end on anything that would take it for a click.
+    #[test]
+    fn a_stroke_meets_pictures_that_take_a_press_and_everything_with_a_risky_name() {
+        let under = |role: &str, name: &str, press| Under { role: role.into(), names: vec![name.into()], press };
+        let rect = |x| Some(Rect { x, y: 10., w: 20., h: 20. });
+        let one = |u: Under| met(&[(u, 1, rect(5.))], (0., 0.));
+        assert!(!one(under("AXGroup", "", false)).press, "a canvas");
+        assert!(!one(under("AXImage", "Szkic", false)).press);
+        for taken in [under("AXImage", "Szkic", true), under("AXHeading", "Usuń", false), under("AXTextArea", "", false), under("AXButton", "", false), under("AXCell", "", false)] {
+            let what = format!("{} {:?}", taken.role, taken.names);
+            assert!(one(taken).press, "{what}");
+        }
+        // Under a plain picture lies a button.
+        let deep = met(&[(under("AXImage", "", false), 1, rect(5.)), (under("AXButton", "Wyślij", true), 2, rect(5.))], (0., 0.));
+        assert_eq!((deep.press, deep.label.as_str()), (true, "Wyślij"));
+        assert_eq!(met(&[], (0., 0.)), Met { press: false, label: String::new(), mark: String::new() });
+    }
+
+    #[test]
+    fn a_colour_is_the_same_one_only_while_the_same_thing_is_there() {
+        let red = |key, x, name: &str| (Under { role: "AXButton".into(), names: vec![name.into()], press: true }, key, Some(Rect { x, y: 10., w: 20., h: 20. }));
+        let agreed = met(&[red(1, 5., "")], (0., 0.)).mark;
+        assert_eq!(met(&[red(1, 105., "")], (100., 0.)).mark, agreed, "the window has moved with it");
+        for other in [red(2, 5., ""), red(1, 30., ""), red(1, 5., "OK")] {
+            assert_ne!(met(&[other], (0., 0.)).mark, agreed);
+        }
+    }
+
 }

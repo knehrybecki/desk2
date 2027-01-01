@@ -2377,13 +2377,19 @@ describe("a drawing in another program", () => {
   function drawing(replies: string[], extra: Partial<LiveDeps> = {}) {
     const strokes: Stroke[] = [];
     const ends: { done: number; halt: "taken" | "moved" | "stopped" | null }[] = [];
-    const now = { place: box as typeof box | null, readable: true, items: [] as LookItem[] };
+    const now = { place: box as typeof box | null, readable: true, button: null as { x: number; y: number } | null, colour: "czerwony" };
     const t = setup(replies, {
       target: async () => paint,
       under: async () => paint,
-      look: async () => ({ app: "Paint", window: "Bez nazwy", complete: now.readable, items: now.items }),
       hand: {
         place: async () => now.place,
+        under: async (points) => {
+          if (!now.readable) throw new Error("unread");
+          return points.map((p) => {
+            const press = now.button !== null && p.x === now.button.x && p.y === now.button.y;
+            return { press, label: press ? "Wyślij" : "", mark: p.x === red.x ? now.colour : "płótno" };
+          });
+        },
         stroke: async (points, at, from) => {
           strokes.push({ from, x: points[0].x, shotX: at.screenX ?? 0 });
           return ends.shift() ?? { done: 1, halt: null };
@@ -2451,13 +2457,10 @@ describe("a drawing in another program", () => {
     expect(t.prompts[1]).toContain("jest 0 z 3 pociągnięć");
   });
 
-  const button = (x: number, y: number): LookItem => ({ role: "button", name: "Wyślij", state: "", x, y, w: 40, h: 20 });
-
   /** A dot is a click: it must not press what Desk would have asked about. */
   it("never begins or ends a stroke on a control, also one that came up meanwhile", async () => {
     const before = drawing([reply([house])]);
-    // The dot at 110, 200 of the picture, which shows twice as much of the desktop.
-    before.now.items = [button(210, 390)];
+    before.now.button = { x: 110, y: 200 };
     await before.session.start({ ...opts, free: true });
     before.session.say("narysuj domek");
     await until(() => before.prompts.length === 2);
@@ -2468,7 +2471,7 @@ describe("a drawing in another program", () => {
     await during.session.start(opts);
     during.session.say("narysuj domek");
     await until(() => during.session.getState().consent !== null);
-    during.now.items = [button(590, 590)];
+    during.now.button = { x: 300, y: 300 };
     during.session.allow();
     await until(() => during.prompts.length === 2);
     expect(during.strokes).toHaveLength(2);
@@ -2494,13 +2497,13 @@ describe("a drawing in another program", () => {
     expect(bad.prompts[1]).toContain("„Usuń” to nie wybór koloru");
     expect([bad.strokes, bad.executed]).toEqual([[], []]);
 
-    let kind: "unnamed" | null = null;
-    const other = drawing([reply([house])], { risk: async (a) => (a.type === "click" && kind ? { kind, label: "", about: "", seen: "" } : null) });
+    const other = drawing([reply([house])]);
     // Also when nothing else is asked about.
     await other.session.start({ ...opts, free: true });
     other.session.say("narysuj domek");
     await until(() => other.session.getState().consent !== null);
-    kind = "unnamed";
+    // Just as ordinary and just as nameless, but another button.
+    other.now.colour = "zielony";
     other.session.allow();
     await until(() => other.prompts.length === 2);
     expect(other.prompts[1]).toContain("w miejscu koloru jest teraz inny przycisk");

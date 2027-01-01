@@ -391,6 +391,11 @@ export function toScreenPoint(p: { x: number; y: number }, s: LiveScreen): { x: 
   };
 }
 
+/** The same without rounding, for a stroke: a curve would get steps. */
+export const exactPoint = (p: { x: number; y: number }, s: LiveScreen): [number, number] => [
+  (s.screenX ?? 0) + (p.x * s.screenWidth) / s.width, (s.screenY ?? 0) + (p.y * s.screenHeight) / s.height,
+];
+
 /** The way back: a point of the desktop -> screenshot pixels (outside of the picture when it is not on it). */
 export function toPicturePoint(p: { x: number; y: number }, s: LiveScreen): { x: number; y: number } {
   return {

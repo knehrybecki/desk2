@@ -177,6 +177,7 @@ import type {
   ScreenBox,
   ScreenDrawn,
   ScreenHalt,
+  ScreenMet,
   ScreenFront,
   ScreenCapture,
   ScreenPermissions,
@@ -2993,6 +2994,9 @@ export const api = {
   /** Where the window with this number is, in points of the desktop; null when it is gone. */
   screenWindowBox: async (window: number): Promise<ScreenBox | null> =>
     isTauriRuntime() ? invoke<ScreenBox | null>("screen_window_box", { window }) : { x: 0, y: 0, w: 1568, h: 980 },
+  /** What takes a press at these points of a window; fails when not all of it was read. */
+  screenUnder: async (points: [number, number][], window: number): Promise<ScreenMet[]> =>
+    isTauriRuntime() ? invoke<ScreenMet[]>("screen_under", { points, window }) : points.map((p) => ({ press: false, label: "", mark: p.join() })),
   /** One stroke with the button held, from the share `from` of it, only while the window is at `place`. */
   screenDraw: async (points: [number, number][], from: number, window: number, place: ScreenBox): Promise<ScreenDrawn> => {
     if (isTauriRuntime()) return invoke<ScreenDrawn>("screen_draw", { points, from, window, place });
