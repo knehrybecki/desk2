@@ -98,6 +98,11 @@ describe("a report with the agreed headings", () => {
     await click("Omów w czacie");
     expect(onDiscussRun).toHaveBeenCalledOnce();
     expect(host.querySelector('button[aria-label="Kopiuj raport"]')).not.toBeNull();
+    // A reply influenced by a stranger must not become a prompt to the owner's tool-enabled chat.
+    await show({ trigger: "git-issue", summary: SHAPED + "\n![x](https://example.org/pixel)" });
+    expect(button("Omów")).toBeUndefined();
+    expect(button("Omów w czacie")).toBeUndefined();
+    expect(host.querySelector(".br-body img")).toBeNull();
     await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Uruchom ponownie"]')!.click());
     expect(onRun).toHaveBeenCalledOnce();
   });

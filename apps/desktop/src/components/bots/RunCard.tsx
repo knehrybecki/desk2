@@ -66,6 +66,8 @@ export function RunCard({ run, botAvatar, now, onRun, busy, fullAccess, onEdit, 
     card.current?.focus({ preventScroll: true });
   }, [focus, run.id]);
   const view = readRun(run);
+  const isolated = run.woke?.by.some((h) => h.what === "pull" || h.what === "issue" || h.what === "testResult")
+    || ["git-pr", "git-issue", "test-result"].includes(run.trigger);
   const { state, report, text } = view;
   const title = runTitle(run, view, now, tr);
   const others = state === "urgent" ? report.count - report.urgent.length : 0;
@@ -79,7 +81,7 @@ export function RunCard({ run, botAvatar, now, onRun, busy, fullAccess, onEdit, 
   const partial = done ? (
     <section className="br-partial">
       <h4>{tr("Co bot zdążył zrobić")}</h4>
-      <div className="br-body"><RichMarkdown text={done} short /></div>
+      <div className="br-body">{isolated ? done : <RichMarkdown text={done} short />}</div>
     </section>
   ) : null;
 
@@ -110,11 +112,14 @@ export function RunCard({ run, botAvatar, now, onRun, busy, fullAccess, onEdit, 
       </header>
       {runNotes(run, view, now, tr).map((note) => <p key={note} className="br-note">{note}</p>)}
 
-      {written && <Report view={view} onDiscuss={onDiscuss} />}
+      {isolated && <p className="br-note">{tr("Dane z GitHuba. Bot czyta bez narzędzi. Tylko Ty decydujesz, co zrobić dalej.")}</p>}
+      {written && (isolated
+        ? <div className="br-body" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{text.answer}</div>
+        : <Report view={view} onDiscuss={onDiscuss} />)}
 
       {state === "running" && (
         <div className="br-body">
-          {text.answer ? <RichMarkdown text={text.answer} short /> : <p>{tr("Raport pojawi się w tym miejscu, gdy bot skończy.")}</p>}
+          {text.answer ? (isolated ? text.answer : <RichMarkdown text={text.answer} short />) : <p>{tr("Raport pojawi się w tym miejscu, gdy bot skończy.")}</p>}
         </div>
       )}
 
@@ -172,7 +177,7 @@ export function RunCard({ run, botAvatar, now, onRun, busy, fullAccess, onEdit, 
         </details>
       )}
 
-      {text.answer && state !== "skipped" && (
+      {!isolated && text.answer && state !== "skipped" && (
         <footer className="br-foot">
           <button type="button" className="br-btn br-quiet" onClick={onDiscussRun}>
             <MessageSquare size={14} aria-hidden="true" />

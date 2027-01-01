@@ -12,11 +12,27 @@ export const SCHEDULES = [
 ] as const;
 
 export const EVENTS = {
-  gitPr: "PR otwarty",
+  gitPr: "Nowy lub zmieniony PR",
   gitPush: "Git push",
   webhook: "Webhook",
   fileChange: "Zmiana plików",
+  testResult: "Wynik testów",
+  gitIssue: "Zgłoszenie",
 } as const;
+
+export type GitHubTrigger = Extract<BotTrigger, { kind: "gitPr" | "gitIssue" | "testResult" }>;
+export const isGitHub = (t: BotTrigger): t is GitHubTrigger => t.kind === "gitPr" || t.kind === "gitIssue" || t.kind === "testResult";
+export const canReadGitHub = (agent: string) => agent === "auto" || agent === "claude" || agent.startsWith("api:");
+export const READER_HINT = "Desk sprawdza GitHuba przez gh co 2 minuty. Bot czyta bez narzędzi i zapisuje raport tylko w Desku.";
+export const READER_REQUIRED = "Do raportów z GitHuba wybierz Claude, Auto lub profil API.";
+
+export function cleanGitHub(t: GitHubTrigger): GitHubTrigger {
+  switch (t.kind) {
+    case "gitPr": return t;
+    case "gitIssue": return { kind: t.kind, ...(t.label?.trim() ? { label: t.label.trim() } : {}) };
+    case "testResult": return { kind: t.kind, ...(t.branch?.trim() ? { branch: t.branch.trim() } : {}), failuresOnly: t.failuresOnly !== false };
+  }
+}
 
 export const AGENTS = { auto: "Auto", agy: "Antigravity (agy)", claude: "Claude", codex: "Codex", gemini: "Gemini", opencode: "OpenCode", "mistral-vibe": "Mistral Vibe" } as const;
 /** Where a new bot says that it is done, as `usual_replies` in automations.rs. */
@@ -52,6 +68,8 @@ export function primaryTrigger(spec: BotSpec): BotTrigger {
 export function triggerLabel(t: BotTrigger, tr: Tr = identity): string {
   if (t.kind === "manual") return tr("Ręcznie");
   if (t.kind === "schedule") return tr(SCHEDULES.find((s) => s.cron === t.cron)?.label ?? `Cron ${t.cron}`);
+  if (t.kind === "testResult") return [tr(t.failuresOnly === false ? "Wynik testów" : "Nieudane testy"), t.branch].filter(Boolean).join(" · ");
+  if (t.kind === "gitIssue") return [tr(EVENTS.gitIssue), t.label].filter(Boolean).join(" · ");
   const detail = t.kind === "gitPush" ? t.branch : t.kind === "webhook" ? t.path : t.kind === "fileChange" ? [t.folder && baseName(t.folder), t.glob].filter(Boolean).join(" · ") : "";
   return [tr(EVENTS[t.kind]), detail].filter(Boolean).join(" · ");
 }
@@ -99,7 +117,9 @@ export const TRIGGER_LABELS: Record<string, string> = {
   manual: "Ręcznie",
   webhook: "Webhook",
   "git-push": "Git push",
-  "git-pr": "PR otwarty",
+  "git-pr": EVENTS.gitPr,
+  "git-issue": EVENTS.gitIssue,
+  "test-result": EVENTS.testResult,
   "file-change": "Zmiana plików",
 };
 
@@ -212,6 +232,8 @@ export interface JobDraft {
   preset: number;
   cron: string;
   branch: string;
+  failuresOnly: boolean;
+  issueLabel: string;
   path: string;
   glob: string;
   /** What this form does not show of a trigger on files, and how such things wake the bot. */
@@ -254,7 +276,9 @@ export function draftFromSpec(project: string, spec?: BotSpec, templateId = ""):
     kind: t.kind,
     preset: preset < 0 ? SCHEDULES.length - 1 : preset,
     cron,
-    branch: t.kind === "gitPush" ? t.branch ?? "" : "",
+    branch: t.kind === "gitPush" || t.kind === "testResult" ? t.branch ?? "" : "",
+    failuresOnly: t.kind !== "testResult" || t.failuresOnly !== false,
+    issueLabel: t.kind === "gitIssue" ? t.label ?? "" : "",
     path: t.kind === "webhook" ? t.path : "/webhook",
     glob: t.kind === "fileChange" ? t.glob : "src/**/*",
     files: t.kind === "fileChange" ? { folder: t.folder, added: t.added, task: t.task } : {},
@@ -279,6 +303,8 @@ function triggerFromDraft(d: JobDraft): BotTrigger {
   switch (d.kind) {
     case "schedule": return { kind: d.kind, cron: SCHEDULES[d.preset].cron || d.cron.trim() };
     case "gitPush": return { kind: d.kind, branch: d.branch.trim() || null };
+    case "testResult": return cleanGitHub({ kind: d.kind, branch: d.branch, failuresOnly: d.failuresOnly });
+    case "gitIssue": return cleanGitHub({ kind: d.kind, label: d.issueLabel });
     case "webhook": return { kind: d.kind, path: d.path.trim() };
     case "fileChange": return { kind: d.kind, glob: d.glob.trim(), ...d.files };
     default: return { kind: d.kind };
@@ -307,7 +333,7 @@ export function specFromDraft(d: JobDraft, projectPath = d.project): BotSpec {
     effort: d.effort.trim(),
     tokenBudget: d.tokenBudget ? Number(d.tokenBudget) : 0,
     projectPath,
-    triggers: [triggerFromDraft(d), ...d.additional.filter((t) => t.kind !== d.kind || (t.kind === "fileChange" && !!t.folder))],
+    triggers: [triggerFromDraft(d), ...d.additional.filter((t) => t.kind !== d.kind || t.kind === "testResult" || t.kind === "gitIssue" || (t.kind === "fileChange" && !!t.folder))],
     permissions: d.permissions,
     replies: d.replies,
     dailyLimit: d.dailyLimit === "" ? null : Number(d.dailyLimit),

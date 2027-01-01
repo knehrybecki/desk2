@@ -64,6 +64,8 @@ pub enum What {
     Removed,
     Push,
     Pull,
+    Issue,
+    TestResult,
     Call,
 }
 
@@ -73,8 +75,14 @@ impl What {
             Self::Added | Self::Changed | Self::Removed => "file-change",
             Self::Push => "git-push",
             Self::Pull => "git-pr",
+            Self::Issue => "git-issue",
+            Self::TestResult => "test-result",
             Self::Call => "webhook",
         }
+    }
+
+    fn report_only(self) -> bool {
+        matches!(self, Self::Pull | Self::Issue | Self::TestResult)
     }
 }
 
@@ -90,6 +98,9 @@ pub struct Happening {
     pub what: What,
     /// A path in the folder, a branch or a number. Never text that somebody else wrote.
     pub name: String,
+    /// External text is never interpolated into a task, a trigger name or an argument.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub github: Option<serde_json::Value>,
     /// Where a file is.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub folder: String,
@@ -108,7 +119,7 @@ pub struct Happening {
 
 impl Happening {
     pub(super) fn new(key: String, what: What, name: String) -> Self {
-        Happening { key, what, name, folder: String::new(), rules: Vec::new(), at_ms: 0, during: false, held: false }
+        Happening { key, what, name, github: None, folder: String::new(), rules: Vec::new(), at_ms: 0, during: false, held: false }
     }
 
     /// A file. Two folders can have files with one name.
@@ -130,11 +141,15 @@ pub struct Woke {
 }
 
 impl Woke {
+    pub(super) fn report_only(&self) -> bool {
+        self.by.iter().any(|h| h.what.report_only())
+    }
+
     fn is_after_itself(&self) -> bool {
         self.by.iter().all(|h| h.during)
     }
 
-    /// For the agent: names and numbers, as data.
+    /// Only the isolated reader receives text from GitHub.
     pub(super) fn data(&self) -> Option<String> {
         let of = |kinds: &[What]| -> Vec<&Happening> { self.by.iter().filter(|h| kinds.contains(&h.what)).collect() };
         let mut data = serde_json::Map::new();
@@ -153,6 +168,9 @@ impl Woke {
         let pulls = of(&[What::Pull]);
         if !pulls.is_empty() {
             data.insert("pullRequests".into(), pulls.iter().filter_map(|h| h.name.parse::<u64>().ok()).collect::<Vec<_>>().into());
+        }
+        if self.report_only() {
+            data.insert("github".into(), self.by.iter().filter_map(|h| h.github.as_ref()).cloned().collect::<Vec<_>>().into());
         }
         (!data.is_empty()).then(|| serde_json::Value::Object(data).to_string())
     }
@@ -330,8 +348,19 @@ pub(super) fn take(store: &mut Store, bot: &Bot, ask: &Ask, working: bool, night
         }
     }
     state.waiting.retain(|h| !keys.contains(&h.key));
-    let more = state.waiting.len().min(room);
-    by.extend(state.waiting.drain(..more));
+    // A folder task must not be consumed by a GitHub report (or vice versa).
+    let report = by.first().or_else(|| state.waiting.iter().find(|h| !h.held))
+        .or_else(|| state.waiting.first()).is_some_and(|h| h.what.report_only());
+    let mut left = room;
+    state.waiting.retain(|h| {
+        if left > 0 && h.what.report_only() == report {
+            by.push(h.clone());
+            left -= 1;
+            false
+        } else {
+            true
+        }
+    });
     if state.waiting.len() < WAITING_MAX {
         state.told_full = false;
     }
@@ -382,6 +411,8 @@ pub(super) fn rule_id(trigger: &Trigger, project: &str) -> Option<String> {
             None => format!("push|{project}|any"),
         }),
         Trigger::GitPr => (!project.is_empty()).then(|| format!("pull|{project}")),
+        Trigger::GitIssue { label } => (!project.is_empty()).then(|| format!("issue|{project}|{label}")),
+        Trigger::TestResult { branch, failures_only } => (!project.is_empty()).then(|| format!("ci|{project}|{branch:?}|{failures_only}")),
         Trigger::Webhook { path } => Some(format!("webhook|{}", webhook::route(path).ok()?)),
         Trigger::Schedule { .. } | Trigger::Manual => None,
     }
@@ -401,14 +432,22 @@ fn trigger_matches(bot: &Bot, trigger: &Trigger, h: &Happening) -> bool {
                 || h.rules.iter().any(|r| r.starts_with(&format!("push|{}|", s.project_path)));
             same_project && branch.as_ref().is_none_or(|b| b == &h.name)
         }
-        (Trigger::GitPr, What::Pull) if !s.project_path.is_empty() => h
-            .key
-            .strip_prefix("pull|")
-            .and_then(|rest| rest.rsplit_once('|'))
-            .is_none_or(|(project, _)| project == s.project_path),
+        (Trigger::GitPr, What::Pull) => same_source(h, "pull", &s.project_path),
+        (Trigger::GitIssue { label }, What::Issue) => same_source(h, "issue", &s.project_path)
+            && (label.is_empty() || h.github.as_ref().and_then(|d| d["labels"].as_array())
+                .is_some_and(|labels| labels.iter().any(|l| l.as_str() == Some(label.as_str())))),
+        (Trigger::TestResult { branch, failures_only }, What::TestResult) => same_source(h, "ci", &s.project_path)
+            && h.github.as_ref().is_some_and(|d| {
+                (!failures_only || d["failed"] == true)
+                    && branch.as_ref().is_none_or(|b| d["branch"].as_str() == Some(b.as_str()))
+            }),
         (Trigger::Webhook { path }, What::Call) => webhook::route(path).as_ref() == Ok(&h.name),
         _ => false,
     }
+}
+
+fn same_source(h: &Happening, kind: &str, project: &str) -> bool {
+    !project.is_empty() && h.key.rsplit_once('|').is_some_and(|(source, _)| source == format!("{kind}|{project}"))
 }
 
 pub(super) fn matching_rules(bot: &Bot, h: &Happening) -> Vec<String> {
@@ -760,7 +799,7 @@ pub(super) fn tasks(bot: &Bot, woke: &Woke) -> Vec<String> {
 
 /// How a run that things had woken is called in the log.
 pub(super) fn trigger_of(woke: &Woke) -> &'static str {
-    woke.by.first().map_or("event", |h| h.what.trigger())
+    woke.by.iter().find(|h| h.what.report_only()).or_else(|| woke.by.first()).map_or("event", |h| h.what.trigger())
 }
 
 #[cfg(test)]

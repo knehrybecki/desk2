@@ -1338,6 +1338,9 @@ export type BotTrigger =
   | { kind: "schedule"; cron: string }
   | { kind: "gitPush"; branch: string | null }
   | { kind: "gitPr" }
+  | { kind: "gitIssue"; label?: string }
+  /** Completed GitHub Actions runs. Missing failuresOnly means failures only. */
+  | { kind: "testResult"; branch?: string; failuresOnly?: boolean }
   | { kind: "webhook"; path: string }
   /** `glob` is relative to `folder`, and without one to the project. `added`: only files that come. `task`: what the bot does with them. */
   | { kind: "fileChange"; glob: string; folder?: string; added?: boolean; task?: string }
@@ -1354,7 +1357,10 @@ export interface BotWake {
 
 export interface BotHappening {
   key: string;
-  what: "added" | "changed" | "removed" | "push" | "pull" | "call";
+  what: "added" | "changed" | "removed" | "push" | "pull" | "issue" | "testResult" | "call";
+  /** Untrusted excerpts for a tool-free report. Never forward these to a bot chat. */
+  github?: { kind: "pull" | "issue"; number: number; state: string; updatedAt: string; title: string; body: string; lastComment: string; head: string | null; labels: string[] }
+    | { kind: "testResult"; run: number; name: string; branch: string | null; commit: string; conclusion: string; failed: boolean; error?: string };
   /** A path in the folder, a branch or a number. */
   name: string;
   folder?: string;
@@ -1376,7 +1382,7 @@ export interface BotSleep {
   /** Looks of today that found nothing for the agent. */
   checks: number;
   checkedMs: number;
-  /** `source`: "folder|<path>", "git", "github" or "webhook". */
+  /** `source`: "folder|<path>", "git", "github", "issues", "ci" or "webhook". */
   trouble: { source: string; sinceMs: number; text: string } | null;
 }
 

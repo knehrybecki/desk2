@@ -2,7 +2,7 @@
 import { CircleX, Lock, Moon, SkipForward, type LucideIcon } from "lucide-react";
 import type { Bot } from "@desk2/protocol";
 import { useTr } from "@/dc/useTr";
-import { baseName, fmtRunTime } from "@/routes/automationsModel";
+import { baseName, fmtRunTime, isGitHub } from "@/routes/automationsModel";
 import type { AskRoutine } from "./Routines";
 import { fill, folderOf, hour, stateOf, thingsWait, times, troubled, type StateKind } from "./wakeWords";
 import "./report.css";
@@ -37,7 +37,7 @@ export function WakeCard({ bot, now, busy, onWake, onLook, onRoutine, onEdit }: 
 
   const words: Record<StateKind, { title: string; meta: string; at: number | null; text: string[] }> = {
     trouble: {
-      title: files ? tr("Nie mogę sprawdzić folderu") : at?.kind === "gitPr" ? tr("Nie mogę sprawdzić GitHuba") : tr("Nie mogę sprawdzić zmian"),
+      title: files ? tr("Nie mogę sprawdzić folderu") : at && isGitHub(at) ? tr("Nie mogę sprawdzić GitHuba") : tr("Nie mogę sprawdzić zmian"),
       meta: files ? baseName(folderOf(files, bot.projectPath)) : baseName(bot.projectPath),
       at: s.trouble?.sinceMs ?? null,
       text: [

@@ -1,11 +1,11 @@
 /** When a bot works: at a time, or when something happens. Below the fields one sentence says what comes out of them. */
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
-import { ChevronDown, Clock, Folder, GitPullRequest, ShieldCheck, Upload, Webhook, Zap, type LucideIcon } from "lucide-react";
+import { ChevronDown, CircleDot, Clock, Folder, GitPullRequest, ListChecks, ShieldCheck, Upload, Webhook, Zap, type LucideIcon } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import type { Bot, BotSpec, BotTrigger, BotWake } from "@desk2/protocol";
 import { api, isTauriRuntime } from "@/lib/api";
 import { describeCron } from "@/lib/routineParser";
-import { baseName, specOf } from "@/routes/automationsModel";
+import { baseName, canReadGitHub, cleanGitHub, EVENTS, isGitHub, READER_HINT, READER_REQUIRED, specOf, type GitHubTrigger } from "@/routes/automationsModel";
 import {
   FILE_WHENS, LIMITS, PACES, PATTERN_NAME, USUAL_WAKE, fileWhen, fill, folderOf, isEvent, times, wakeSentence,
   type EventTrigger, type FileWhen,
@@ -23,12 +23,42 @@ type Source = EventTrigger["kind"];
 const SOURCES: { kind: Source; name: string; Icon: LucideIcon; project: boolean }[] = [
   { kind: "fileChange", name: "Plik w folderze", Icon: Folder, project: false },
   { kind: "gitPush", name: "Push na gałąź", Icon: Upload, project: true },
-  { kind: "gitPr", name: "Nowy PR", Icon: GitPullRequest, project: true },
+  { kind: "testResult", name: EVENTS.testResult, Icon: ListChecks, project: true },
+  { kind: "gitIssue", name: EVENTS.gitIssue, Icon: CircleDot, project: true },
+  { kind: "gitPr", name: "PR na GitHubie", Icon: GitPullRequest, project: true },
   { kind: "webhook", name: "Webhook", Icon: Webhook, project: false },
 ];
 
 const slug = (name: string) =>
   name.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ł/g, "l").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "bot";
+
+export function GitHubFields({ value, change, agent, tr }: {
+  value: GitHubTrigger; change: (next: GitHubTrigger) => void; agent: string; tr: (text: string) => string;
+}) {
+  return <>
+    {value.kind === "testResult" && <>
+      <label className="bz-pole">
+        <span>{tr("Gałąź")}</span>
+        <input className="bots-routine-input mono" placeholder={tr("Gałąź (puste = dowolna)")} value={value.branch ?? ""} onChange={(e) => change({ ...value, branch: e.target.value })} />
+      </label>
+      <label className="bz-pole">
+        <span>{tr("Obudź, gdy")}</span>
+        <select className="nb-select" value={value.failuresOnly === false ? "all" : "failed"} onChange={(e) => change({ ...value, failuresOnly: e.target.value !== "all" })}>
+          <option value="failed">{tr("testy się nie udadzą")}</option>
+          <option value="all">{tr("testy się skończą")}</option>
+        </select>
+      </label>
+    </>}
+    {value.kind === "gitIssue" && <label className="bz-pole">
+      <span>{tr("Etykieta")}</span>
+      <input className="bots-routine-input" placeholder={tr("Dowolne zgłoszenie")} value={value.label ?? ""} onChange={(e) => change({ ...value, label: e.target.value })} />
+    </label>}
+    <p className="bz-obce">
+      <ShieldCheck size={16} strokeWidth={1.75} aria-hidden="true" />
+      <span>{tr(canReadGitHub(agent) ? READER_HINT : READER_REQUIRED)}</span>
+    </p>
+  </>;
+}
 
 export interface RoutineFormProps {
   bot: Bot;
@@ -51,6 +81,7 @@ export function RoutineForm({ bot, edit, mode: startMode = "event", focus, onAdd
   const startWake = bot.wake ?? USUAL_WAKE;
   const [mode, setMode] = useState<"time" | "event">(edit ? "event" : startMode);
   const [source, setSource] = useState<Source>(edit?.kind ?? "fileChange");
+  const [github, setGithub] = useState<GitHubTrigger | undefined>(edit && isGitHub(edit) ? edit : undefined);
   const [folder, setFolder] = useState(file ? folderOf(file, bot.projectPath) : "");
   const [when, setWhen] = useState<FileWhen>(file ? fileWhen(file) : "pdf");
   const [glob, setGlob] = useState(file?.glob ?? "**/*.txt");
@@ -82,7 +113,7 @@ export function RoutineForm({ bot, edit, mode: startMode = "event", focus, onAdd
     if (timed) return { kind: "schedule", cron: usedCron };
     switch (source) {
       case "gitPush": return { kind: source, branch: branch.trim() || null };
-      case "gitPr": return { kind: source };
+      case "gitPr": case "gitIssue": case "testResult": return github?.kind === source ? github : { kind: source };
       case "webhook": return { kind: source, path: path.trim().replace(/^\/+/, "") };
       case "fileChange": {
         const rule = when === "pattern" ? { glob: glob.trim(), added: file && fileWhen(file) === "pattern" ? !!file.added : false } : FILE_WHENS[when];
@@ -99,7 +130,7 @@ export function RoutineForm({ bot, edit, mode: startMode = "event", focus, onAdd
 
   const ofFiles = trigger.kind === "fileChange" ? trigger : null;
   const complete = ofFiles ? !!folder && !!ofFiles.glob : trigger.kind !== "webhook" || !!trigger.path;
-  const refused = !!ofFiles && others;
+  const refused = (!!ofFiles && others) || (isGitHub(trigger) && (!bot.projectPath || !canReadGitHub(bot.agent)));
   const week = useQuery({
     queryKey: ["automation-week", folder, ofFiles?.glob, !!ofFiles?.added],
     queryFn: () => api.automationsWeek(folder, ofFiles!.glob, !!ofFiles!.added),
@@ -135,11 +166,12 @@ export function RoutineForm({ bot, edit, mode: startMode = "event", focus, onAdd
     if (timed) return save(() => onAddSchedule(bot, usedCron, task), tr("Dodano rutynę · {label}").replace("{label}", describeCron(usedCron)));
     // One pull request trigger and one webhook are enough; folders and branches can be several.
     const alone = trigger.kind === "gitPr" || trigger.kind === "webhook";
-    const same = JSON.stringify(trigger);
+    const saved = isGitHub(trigger) ? cleanGitHub(trigger) : trigger;
+    const same = JSON.stringify(saved);
     const others = bot.triggers.filter((t) => t.kind !== "manual" && t !== edit && !(alone && t.kind === trigger.kind) && JSON.stringify(t) !== same);
     return save(
-      () => onUpdateSpec(bot, { ...specOf(bot), triggers: [...others, trigger], wake, paused: edit ? bot.paused : false }),
-      `${tr("Zapisano.")} ${wakeSentence(trigger, bot.projectPath, tr)}`,
+      () => onUpdateSpec(bot, { ...specOf(bot), triggers: [...others, saved], wake, paused: edit ? bot.paused : false }),
+      `${tr("Zapisano.")} ${wakeSentence(saved, bot.projectPath, tr)}`,
     );
   };
 
@@ -217,6 +249,7 @@ export function RoutineForm({ bot, edit, mode: startMode = "event", focus, onAdd
                 </label>
               </>
             )}
+            {isGitHub(trigger) && <GitHubFields value={trigger} change={setGithub} agent={bot.agent} tr={tr} />}
             {source === "gitPush" && (
               <label className="bz-pole">
                 <span>{tr("Gałąź")}</span>
@@ -263,7 +296,7 @@ export function RoutineForm({ bot, edit, mode: startMode = "event", focus, onAdd
           </details>
         )}
 
-        {refused && (
+        {ofFiles && refused && (
           <p className="bz-obce" id={`${id}-others`}>
             <ShieldCheck size={16} strokeWidth={1.75} aria-hidden="true" />
             <span>{tr("Takie pliki bot ma czytać bez narzędzi i haseł, a tego Desk jeszcze nie umie. Wybierz folder, do którego wkładasz pliki tylko Ty.")}</span>

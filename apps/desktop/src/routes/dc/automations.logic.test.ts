@@ -181,6 +181,12 @@ describe("automation dialog and cards", () => {
     view().events[1].pick();
     view().typeBranch(input("topic"));
     expect(specFromDraft(view().draft).triggers).toEqual([{ kind: "gitPush", branch: "topic" }]);
+    view().events[4].pick();
+    view().pickResult(input("all"));
+    expect(specFromDraft(view().draft).triggers).toEqual([{ kind: "testResult", branch: "topic", failuresOnly: false }]);
+    view().events[5].pick();
+    view().typeIssueLabel(input("bug"));
+    expect(specFromDraft(view().draft).triggers).toEqual([{ kind: "gitIssue", label: "bug" }]);
     view().events[3].pick();
     view().typeGlob(input("docs/*.md"));
     await view().saveJob();
@@ -230,6 +236,10 @@ describe("automation dialog and cards", () => {
     expect(ev().additionalTriggers.map((t) => t.label)).toEqual(["Git push · main"]);
     ev().additionalTriggers[0].remove();
     expect(ev().hasAdditional).toBe(false);
+    await ev().saveJob();
+    expect(actions.save).not.toHaveBeenCalled();
+    expect(ev().readerHint).toContain("Claude");
+    ev().pickAgent(input("claude"));
     await ev().saveJob();
     expect(actions.save).toHaveBeenLastCalledWith(expect.objectContaining({
       triggers: [{ kind: "gitPr" }],
