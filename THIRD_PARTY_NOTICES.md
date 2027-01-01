@@ -289,3 +289,13 @@ X11, and sends pointer and keyboard input via X11 XTest using pure-Rust crates:
 - `atspi` (`0.30`, `https://github.com/odilia-app/atspi`) — **Apache-2.0 OR MIT**
 - `zbus` (`5`, `https://github.com/dbus2/zbus`) — **MIT**
 - `x11rb` (`0.13`, `https://github.com/psychon/x11rb`) — **MIT OR Apache-2.0**
+
+## Strokes and smooth scrolling of the screen agent
+
+How the agent draws in another program and scrolls
+(`apps/desktop/src-tauri/src/screen/stroke.rs`) is modelled on
+[BlueSki](https://github.com/gvbytes/BlueSki), MIT, Copyright (c) 2026 Blueski
+contributors: one press through many points, the pauses after the press and
+before the release, a release whatever happens, and scrolling in parts that get
+smaller. The code was written for Desk. Full licence:
+[`licenses/BlueSki-MIT.txt`](licenses/BlueSki-MIT.txt).

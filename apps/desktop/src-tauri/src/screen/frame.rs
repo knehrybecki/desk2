@@ -2,7 +2,7 @@
 //! Quartz points: the origin is the top left corner of the main display, so
 //! displays to the left of it or above it have negative ones.
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub(crate) struct Rect {
     pub x: f64,
     pub y: f64,

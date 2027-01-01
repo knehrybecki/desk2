@@ -300,6 +300,20 @@ fn main_scroll(tree: &Tree) -> Option<(usize, tree::Scrolled)> {
     clear.then_some(first)
 }
 
+/// The bar of a window, moved as a hand would move it: at once, and gently to the end. A stop leaves it where it is.
+fn glide(at: &tree::Scrolled, to: f64, check: Check) {
+    const TIME: f64 = 0.32;
+    let began = Instant::now();
+    loop {
+        let clock = (began.elapsed().as_secs_f64() / TIME).min(1.);
+        at.go(at.offset + (to - at.offset) * (1. - (1. - clock).powi(3)));
+        if clock >= 1. || check().is_err() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(16));
+    }
+}
+
 fn until<T>(most: Duration, mut look: impl FnMut() -> Option<T>) -> Option<T> {
     let end = Instant::now() + most;
     loop {
@@ -387,7 +401,7 @@ pub fn run(plan: Plan, app: Option<&App>, speaker: &dyn Speaker, check: Check, a
                 return Ok((Report::new(State::Done, end), vec![]));
             }
             check()?;
-            at.go(to);
+            glide(&at, to, check);
             let node = &tree.nodes[i].0;
             let moved = until(SOON, || tree::scrolled(node).filter(|now| (now.offset - at.offset).abs() > 1.));
             let what = tr!("przewinięcie", "scrolling");

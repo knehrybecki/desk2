@@ -34,6 +34,7 @@
 @import "@desk2/ui/styles/kit-work.css";
 @import "@desk2/ui/styles/composer.css";
 @import "@desk2/ui/styles/dictation.css";
+@import "@desk2/ui/styles/drawing.css";
 
 /*
  * Tailwind v4 theme = the mockup tokens. Values live in @desk2/ui/styles/tokens.css (:root and

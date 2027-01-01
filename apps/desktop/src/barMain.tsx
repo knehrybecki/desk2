@@ -5,6 +5,7 @@ import "@fontsource/inter/600.css";
 import "./styles/desk-proto.css";
 import "@desk2/ui/styles/motion.css";
 import "@desk2/ui/styles/dictation.css";
+import "@desk2/ui/styles/drawing.css";
 import "./styles/bar.css";
 import { setReducedMotion } from "@desk2/ui/reducedMotion";
 import { readPrefs } from "./state/prefs";

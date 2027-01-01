@@ -30,6 +30,9 @@ struct Target {
     /// The button that is there.
     #[serde(skip_deserializing)]
     around: Option<Area>,
+    /// The part of the area that the question is about, when it is not a button: where Desk would draw.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ring: Option<Area>,
 }
 
 /// The area starts at the top left corner of the main display, all the rest is
@@ -45,6 +48,40 @@ impl Marks {
     /// Where the click would go, on the desktop.
     pub fn place(&self) -> Option<(f64, f64)> {
         self.target.map(|to| (self.area.x + to.x, self.area.y + to.y))
+    }
+
+    /// Draws the ring around the part that came with the question. False: nothing came, so the button there gets it.
+    pub fn ringed(&mut self) -> bool {
+        let Some(target) = &mut self.target else { return false };
+        target.around = target.ring.or(target.around);
+        target.ring.is_some()
+    }
+
+    /// The middle of the area on the desktop.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    pub fn middle(&self) -> (f64, f64) {
+        (self.area.x + self.area.width / 2., self.area.y + self.area.height / 2.)
+    }
+
+    /// The same drawing for a page that has `scale` pixels of the desktop in one of its own.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    pub fn scaled(mut self, scale: f64) -> Self {
+        let area = |a: Area| Area { x: a.x / scale, y: a.y / scale, width: a.width / scale, height: a.height / scale };
+        self.area = area(self.area);
+        for label in &mut self.labels {
+            (label.x, label.y) = (label.x / scale, label.y / scale);
+        }
+        if let Some(target) = &mut self.target {
+            (target.x, target.y) = (target.x / scale, target.y / scale);
+            (target.around, target.ring) = (target.around.map(area), target.ring.map(area));
+        }
+        self
+    }
+
+    /// The corner and the size of the area on the desktop.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    pub fn place_on_desktop(&self) -> (f64, f64, f64, f64) {
+        (self.area.x, self.area.y, self.area.width, self.area.height)
     }
 
     /// The button at that place, on the desktop: x, y, width and height.
@@ -153,6 +190,17 @@ mod tests {
         let again = board.draw(None);
         assert!(!board.empty_since(gone), "this one still fades out");
         assert!(board.empty_since(again));
+    }
+
+    #[test]
+    fn a_question_about_a_part_of_a_window_gets_its_ring_from_the_question() {
+        let mut drawn = marks(json!([]), json!({ "x": 450, "y": 600, "ring": { "x": 100, "y": 200, "width": 700, "height": 800 } }));
+        assert!(drawn.ringed());
+        // A page at 200%: half as many pixels of its own.
+        let page = serde_json::to_value(drawn.scaled(2.)).unwrap();
+        assert_eq!(page["target"]["around"], json!({ "x": 50.0, "y": 100.0, "width": 350.0, "height": 400.0 }));
+        assert_eq!(page["area"]["width"], json!(900.0));
+        assert!(!question().ringed());
     }
 
     /// Labels go away when the person goes on in another application, and a

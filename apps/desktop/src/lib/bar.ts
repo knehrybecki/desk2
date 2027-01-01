@@ -1,10 +1,10 @@
 // The bar over the whole system. Its page only shows a BarView and sends back BarOrders; the session, the
 // microphone and the screen belong to Desk's window (state/bar.tsx). Pure rules, no DOM, no Tauri.
-import type { DictationAct, DictationLook } from "@desk2/ui";
+import type { DictationAct, DictationLook, DrawingLook } from "@desk2/ui";
 import type { Lang } from "@/i18n";
 import type { BarTalkState } from "./barTalk";
 import { dictationLook, isDictationAct, type HoldState } from "./dictation";
-import type { LiveOutcome, LiveRisk, LiveState, LiveWaiting } from "./liveSession";
+import { type LiveOutcome, type LiveRisk, type LiveState, type LiveWaiting, VAGUE_CANVAS } from "./liveSession";
 import type { QuickState } from "./quickBar";
 import type { LiveAction } from "./screenLive";
 import type { ClickSpeechMode } from "./voiceDefaults";
@@ -61,6 +61,8 @@ export interface BarView {
   queued?: string;
   /** Only with the mode "dictate". */
   dictate?: DictationLook;
+  /** Desk draws in another program, or asks to: shown instead of the usual question, line or pause. */
+  draw?: DrawingLook;
 }
 
 /** What comes of it, under a question about something risky. */
@@ -114,8 +116,8 @@ export interface BarMarks {
    * "pointer" on it, "part" in the middle of one of the six parts of the area, "frame" is that part without its number.
    */
   labels: { x: number; y: number; text: string; kind?: "number" | "chosen" | "pointer" | "part" | "frame" }[];
-  /** The place that gets the click Desk asks about. */
-  target: { x: number; y: number } | null;
+  /** The place that gets the click Desk asks about. `ring`: the canvas, when the question is about a drawing. */
+  target: { x: number; y: number; ring?: { x: number; y: number; width: number; height: number } } | null;
 }
 
 export type BarOrder =
@@ -131,6 +133,7 @@ export type BarOrder =
   | { type: "stop" }
   /** Takes back what was heard and waits. */
   | { type: "forget" }
+  | { type: "pause" }
   | { type: "resume" }
   | { type: "retry" }
   | { type: "answer"; allow: boolean; always: boolean; frame: string }
@@ -205,6 +208,8 @@ const KEYS: Record<string, string> = {
 const keysText = (combo: string, tr: Tr): string =>
   combo.split("+").map((k) => (k === "space" ? tr("Spacja") : (KEYS[k] ?? k.toUpperCase()))).join("");
 
+const SCROLLS = { down: "Przewijam w dół", up: "Przewijam w górę", right: "Przewijam w prawo", left: "Przewijam w lewo" } as const;
+
 /** What Desk does at the moment. */
 function activity(live: LiveState, tr: Tr): string {
   const last = live.lines.at(-1);
@@ -226,6 +231,10 @@ function activity(live: LiveState, tr: Tr): string {
       return tr("Naciskam {x}", { x: keysText(a.key, tr) });
     case "open":
       return tr("Otwieram {x}", { x: a.app });
+    case "scroll":
+      return tr(SCROLLS[a.way]);
+    case "draw":
+      return tr("Rysuję");
     case "move":
     case "label":
       return tr("Pokazuję na ekranie");
@@ -247,6 +256,8 @@ function question(a: LiveAction, window: string, tr: Tr): Pick<BarView, "text" |
       return { text: tr("Nacisnąć {x}?", { x: keysText(a.key, tr) }), detail: where, yes: tr("Naciśnij"), no: tr("Nie naciskaj") };
     case "open":
       return { text: tr("Otworzyć aplikację {x}?", { x: a.app }), detail: "", yes: tr("Otwórz"), no: tr("Nie otwieraj") };
+    case "draw":
+      return { text: tr("Narysować w aplikacji?"), detail: a.why, yes: tr("Zezwól"), no: tr("Odrzuć") };
     default: {
       const click = a.type === "click" ? a : null;
       const text = !click?.why
@@ -259,6 +270,41 @@ function question(a: LiveAction, window: string, tr: Tr): Pick<BarView, "text" |
       return { text, detail: where, yes: tr("Kliknij"), no: tr("Nie klikaj") };
     }
   }
+}
+
+/** The question about a whole drawing: what it is, and how much the mouse will do. */
+function drawingAsked(a: Extract<LiveAction, { type: "draw" }>, app: string, who: string, vague: boolean, tr: Tr): DrawingLook {
+  const picks = a.strokes.filter((s) => s.pick).length;
+  const n = a.strokes.length;
+  return {
+    state: "ask", who,
+    title: app ? tr("Narysować w aplikacji {x}?", { x: app }) : tr("Narysować w aplikacji?"),
+    line: [
+      a.why, tr("Kresek: {n}", { n }), picks ? tr("wybór koloru lub pędzla: {n} ×", { n: picks }) : "", tr("tylko na płótnie"),
+    ].filter(Boolean).join(" · ") + (vague ? `. ${tr(VAGUE_CANVAS)}` : ""),
+    acts: [{ id: "yes", label: tr("Zezwól") }, { id: "no", label: tr("Odrzuć") }],
+  };
+}
+
+function drawingLook({ what, done, total, app, halt }: NonNullable<LiveState["drawing"]>, tr: Tr): DrawingLook {
+  const end = { id: "stop" as const, label: tr("Zakończ") };
+  const there = tr("Narysowane {n} z {all}.", { n: done, all: total });
+  if (halt === "moved") {
+    return {
+      state: "lost", title: app ? tr("Okno {x} się przesunęło", { x: app }) : tr("Okno się przesunęło"),
+      line: `${there} ${tr("Nie rysuję poza płótnem.")}`, acts: [{ id: "go", label: tr("Rysuj dalej") }, end],
+    };
+  }
+  if (halt) {
+    return {
+      state: "hold", title: tr("Pauza, mysz jest Twoja"), line: `${there} ${tr("Resztę dokończę, gdy pozwolisz.")}`,
+      acts: [{ id: "go", label: tr("Dokończ") }, end],
+    };
+  }
+  return {
+    state: "draw", who: tr("Rysuję"), title: what, at: tr("{n} z {all}", { n: Math.min(done + 1, total), all: total }), part: done / total,
+    acts: [{ id: "hold", label: tr("Pauza") }, { id: "stop", label: tr("Zatrzymaj"), keys: ["Esc", "Esc"] }],
+  };
 }
 
 /** A task that is simply over folds into one line; what the person should read or answer stays open. */
@@ -346,6 +392,10 @@ export function barView(s: BarState, tr: Tr): BarView {
   if (live.consent) {
     const { action, target, frame, risk } = live.consent;
     const window = target?.window ?? "";
+    if (action.type === "draw") {
+      const draw = drawingAsked(action, target?.app ?? "", live.source ?? "", live.consent.vague === true, tr);
+      return show("consent", { text: `${draw.title} ${action.why}`, yes: draw.acts[0].label, no: draw.acts[1].label, once: true, frame, app: target?.app ?? "", draw });
+    }
     let asked: Partial<BarView> = question(action, window, tr);
     if (risk && action.type === "click") {
       asked = riskQuestion(risk, window, tr, { double: action.double, right: action.button === "right", why: action.why });
@@ -353,6 +403,10 @@ export function barView(s: BarState, tr: Tr): BarView {
     // A key or a text keeps its question, with what comes of it below.
     else if (risk) asked = { ...asked, detail: [asked.detail, ...riskLines(risk, tr)].filter(Boolean).join("\n"), once: true };
     return show("consent", { ...asked, ...(live.source && { corner: live.source }), frame, app: target?.app ?? "" });
+  }
+  if (live.drawing) {
+    const draw = drawingLook(live.drawing, tr);
+    return show(live.phase === "paused" ? "paused" : "working", { text: draw.title, app: live.drawing.app, draw });
   }
   if (live.phase === "paused") return show("paused", { text: live.yielded ? tr("Pauza, mysz jest Twoja") : "" });
   if (live.phase === "running" && live.status !== "listening") {
@@ -403,6 +457,13 @@ export function quickMarks(q: QuickState | null | undefined): BarMarks | null {
 
 /** Null when there is nothing to draw. */
 export function barMarks({ shot, labels, consent, cursor }: LiveState): BarMarks | null {
+  if (shot && consent?.action.type === "draw") {
+    const { screenX = 0, screenY = 0, screenWidth: width, screenHeight: height } = shot;
+    const { x, y, w, h } = consent.action.canvas;
+    const [across, down] = [width / shot.width, height / shot.height];
+    const ring = { x: x * across, y: y * down, width: w * across, height: h * down };
+    return { area: { x: screenX, y: screenY, width, height }, labels: [], target: { x: ring.x + ring.width / 2, y: ring.y + ring.height / 2, ring } };
+  }
   const target = consent && cursor;
   if (!shot || (labels.length === 0 && !target)) return null;
   const { screenX = 0, screenY = 0, screenWidth: width, screenHeight: height } = shot;
@@ -429,6 +490,7 @@ export function parseOrder(text: string): BarOrder | null {
     case "typing":
     case "stop":
     case "forget":
+    case "pause":
     case "resume":
     case "retry":
       return { type: o.type };

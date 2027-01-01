@@ -5,7 +5,7 @@ use crate::screen::{
     Button, begin_unlocked,
     frame::Rect,
     keys,
-    platform::{self, Check},
+    platform::{self, Check, Lying, Press},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
@@ -679,6 +679,46 @@ fn typed(view: &View, window: usize, act: &Act) -> Result<Assessment, String> {
         }),
         None => Assessment::Local { local: at.and_then(|i| local(view, i, None)).unwrap_or_default() },
     })
+}
+
+/// What lies at these points of one window, for strokes that would begin or end there. An error when not all was read.
+pub fn under(app: &AppHandle, points: &[(f64, f64)], window: i64) -> Result<Vec<judge::Met>, String> {
+    let backend = platform::backend();
+    let epoch = begin_unlocked(app)?;
+    backend.require_access()?;
+    let unread = || String::from("This window cannot be read");
+    let read = backend.read_front_window(READ_LIMIT, None)?.ok_or_else(unread)?;
+    let front = judge::front_window(&read.view);
+    if !read.view.complete || read.view.windows.get(front).map(|one| one.key) != Some(window as u64) {
+        return Err(unread());
+    }
+    let lying = read.lying.ok_or_else(unread)?;
+    let place = backend.window_box(window)?.ok_or_else(unread)?;
+    let mut met = Vec::new();
+    for &(x, y) in points {
+        if backend.window_at(app, x, y)?.id != Some(window) {
+            return Err("Another window lies there".into());
+        }
+        let here = |r: &Rect| x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+        let mut hits: Vec<&Lying> = lying.iter().filter(|one| here(&one.rect)).collect();
+        // Only the window: the program does not tell what it shows there.
+        if hits.is_empty() {
+            return Err(unread());
+        }
+        hits.sort_by(|a, b| (a.rect.w * a.rect.h).total_cmp(&(b.rect.w * b.rect.h)));
+        let mut chain = Vec::new();
+        for one in hits {
+            let press = match one.press {
+                Press::No => false,
+                Press::Yes => true,
+                Press::Ask => backend.presses(one.key)?,
+            };
+            chain.push((Under { role: one.role.clone(), names: one.names.clone(), press }, one.key, Some(one.rect)));
+        }
+        met.push(judge::met(&chain, (place.x, place.y)));
+    }
+    app.state::<crate::lock::Lock>().still_unlocked(epoch)?;
+    Ok(met)
 }
 
 /// Why Desk must ask before this step of an agent. An error counts as "nobody can tell", never as an ordinary step.

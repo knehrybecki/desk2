@@ -241,15 +241,23 @@ impl Node {
         self.set("AXSelectedTextRange", value)
     }
     pub(super) fn can_press(&self) -> bool {
+        self.takes_press().unwrap_or(false)
+    }
+    /// None when the application did not answer.
+    pub(super) fn takes_press(&self) -> Option<bool> {
+        /// It has no actions: unsupported (an attribute, an action), not implemented, no value. Any other code, such as of
+        /// an application that is busy, tells nothing.
+        const NONE: [i32; 4] = [-25205, -25206, -25208, -25212];
         let mut out = ptr::null();
         // SAFETY: Copy returns an owned array of strings or an error code.
         let names = unsafe {
-            if AXUIElementCopyActionNames(self.0.as_CFTypeRef(), &mut out) != 0 || out.is_null() {
-                return false;
+            let code = AXUIElementCopyActionNames(self.0.as_CFTypeRef(), &mut out);
+            if code != 0 || out.is_null() {
+                return NONE.contains(&code).then_some(false);
             }
             CFArray::<CFString>::wrap_under_create_rule(out)
         };
-        names.iter().any(|name| *name == "AXPress")
+        Some(names.iter().any(|name| *name == "AXPress"))
     }
     /// False: the control has refused. An application that is busy with the
     /// window it has just opened does not answer in time, and that is no refusal.

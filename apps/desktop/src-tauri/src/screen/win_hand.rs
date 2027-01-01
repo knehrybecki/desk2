@@ -162,6 +162,15 @@ impl Hand for Windows {
         Ok(())
     }
 
+    /// Older programs wait until a whole notch has come together.
+    fn notch(&self) -> f64 {
+        100.
+    }
+
+    fn grain(&self) -> f64 {
+        1. / 1.2
+    }
+
     fn type_text(&self, text: &str) -> Result<(), String> {
         // SAFETY: takes nothing.
         let front = unsafe { GetForegroundWindow() };

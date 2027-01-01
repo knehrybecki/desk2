@@ -278,3 +278,31 @@ describe("orders from the bar", () => {
     expect(waitingLine([{ id: 0, text: "nie, w Brave", kind: "fix" }, { id: 1, text: "otwórz Safari", kind: "task" }], trEn)).toBe("Correction: “nie, w Brave” and 1 more");
   });
 });
+
+describe("a drawing on the bar", () => {
+  const action: LiveAction = {
+    type: "draw", why: "domek", canvas: { x: 100, y: 50, w: 400, h: 300 },
+    strokes: [{ points: [{ x: 110, y: 60 }], pick: { x: 5, y: 5, why: "czerwony" } }, { points: [{ x: 120, y: 60 }] }],
+  };
+  const drawing = { what: "domek", done: 1, total: 2, app: "Paint", halt: null };
+
+  it("is one question, with a ring around the canvas", () => {
+    const asked = consent(action, { app: "Paint", window: "Bez nazwy" });
+    expect(view(asked)).toMatchObject({
+      mode: "consent", once: true, frame: shot.path,
+      draw: { state: "ask", title: "Narysować w aplikacji Paint?", line: "domek · Kresek: 2 · wybór koloru lub pędzla: 1 × · tylko na płótnie" },
+    });
+    expect(view({ ...asked, consent: { ...asked.consent, vague: true } }).draw!.line).toContain("Zezwól tylko wtedy, gdy to naprawdę płótno.");
+    expect(barMarks({ ...IDLE_STATE, ...asked })!.target!.ring).toEqual({ x: 200, y: 100, width: 800, height: 600 });
+  });
+
+  it("tells which stroke it is, and how to go on after a pause", () => {
+    expect(view({ ...running, status: "acting", doing: action, drawing })).toMatchObject({ mode: "working", draw: { state: "draw", at: "2 z 2", part: 0.5 } });
+    for (const [halt, state] of [["taken", "hold"], ["paused", "hold"], ["moved", "lost"]] as const) {
+      const look = view({ phase: "paused", shot, drawing: { ...drawing, halt } });
+      expect(look).toMatchObject({ mode: "paused", draw: { state } });
+      expect(look.draw!.acts.map((a) => a.id)).toEqual(["go", "stop"]);
+    }
+    expect(parseOrder('{"type":"pause"}')).toEqual({ type: "pause" });
+  });
+});

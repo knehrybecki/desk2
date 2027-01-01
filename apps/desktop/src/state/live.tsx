@@ -17,7 +17,7 @@ import { LiveAsk } from "@/lib/liveAsk";
 import { spokenAnswer } from "@/lib/spokenAnswer";
 import { LiveBlocked, LiveSession, LiveTaken, type LiveDeps, type LiveOptions, type LiveState, type StopReason } from "@/lib/liveSession";
 import { liveFixtureAsk } from "@/lib/liveFixture";
-import { addHistory, fnThreadOptions, isInDisplay, liveThreadOptions, LIVE_PERMISSION, loadHistory, toScreenPoint, type LiveAction, type LiveHistoryEntry } from "@/lib/screenLive";
+import { addHistory, fnThreadOptions, isInDisplay, liveThreadOptions, LIVE_PERMISSION, loadHistory, exactPoint, toScreenPoint, type LiveAction, type LiveHistoryEntry } from "@/lib/screenLive";
 import { showVoice } from "@/lib/keptChats";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import { useDeskLocked } from "@/components/lockContext";
@@ -263,6 +263,13 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       } else if (a.type === "type") await api.screenType(a.text);
       else if (a.type === "key") await api.screenKey(a.key);
       else if (a.type === "open") return api.screenOpenApp(a.app);
+      else if (a.type === "scroll") {
+        const at = a.at && toScreenPoint(a.at, shot);
+        const by = a.way === "down" || a.way === "right" ? a.pages : -a.pages;
+        const halt = await api.screenScroll(at, a.way === "down" || a.way === "up" ? { right: 0, down: by } : { right: by, down: 0 });
+        if (halt === "taken") throw new LiveTaken("Mysz się poruszyła, więc przewijanie stanęło.");
+        if (halt) throw new Error("Przewijanie przerwano.");
+      }
     };
     /** Without its permission the same thing would only fail again and again. */
     const because = async (e: unknown, needs: "screenRecording" | "accessibility") => {
@@ -274,6 +281,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       try {
         return await touch(a, shot, agreed?.id ?? null);
       } catch (e) {
+        if (e instanceof LiveTaken) throw e;
         if (a.type === "click" && isMouseMoved(e)) throw new LiveTaken(String(e instanceof Error ? e.message : e));
         // Opening an application needs no permission.
         throw a.type === "open" ? e : await because(e, "accessibility");
@@ -314,6 +322,17 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       pageMatches: fixture ? undefined : api.screenQuickPageMatches,
       risk,
       ask,
+      hand: {
+        place: api.screenWindowBox,
+        under: (points, shot, window) => api.screenUnder(points.map((p) => exactPoint(p, shot)), window),
+        stroke: async (points, shot, from, window, place) => {
+          try {
+            return await api.screenDraw(points.map((p) => exactPoint(p, shot)), from, window, place);
+          } catch (e) {
+            throw await because(e, "accessibility");
+          }
+        },
+      },
       interrupt: () => talk.interrupt(),
       guard: api.liveGuard,
       every: (ms, fn) => {

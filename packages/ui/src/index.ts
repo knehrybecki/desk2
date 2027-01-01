@@ -42,3 +42,4 @@ export * from "./NoticeCard";
 export * from "./Thread";
 export * from "./DayThread";
 export * from "./DictationOverlay";
+export * from "./DrawingOverlay";

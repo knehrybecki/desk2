@@ -178,17 +178,20 @@ impl Drop for OutOfTheWay {
 /// Desk is about to click at this point of the desktop, in Quartz points: they
 /// start at the top left corner of the main display and y grows downwards.
 pub fn step_aside(app: &AppHandle, x: f64, y: f64) -> Result<Option<OutOfTheWay>, String> {
+    step_aside_for(app, vec![(x, y)])
+}
+
+/// The same for a stroke through all these points.
+pub fn step_aside_for(app: &AppHandle, points: Vec<(f64, f64)>) -> Result<Option<OutOfTheWay>, String> {
     let below = on_main(app, move |main| {
         let height = panel::displays(main).first().map_or(0., |(frame, _)| frame.h);
-        let below = panel::covers(x, height - y);
-        if below {
+        let below = points.into_iter().find(|&(x, y)| panel::covers(x, height - y));
+        if below.is_some() {
             panel::let_clicks_through(true);
         }
         below
     })?;
-    if !below {
-        return Ok(None);
-    }
+    let Some((x, y)) = below else { return Ok(None) };
     let aside = OutOfTheWay(app.clone());
     // macOS hears of it only some 10 ms later. Until then the bar would get the click.
     let since = Instant::now();

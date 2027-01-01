@@ -281,6 +281,15 @@ Dziesiąty element „Własny UI”: makieta „Własny UI 10: nakładka dyktowa
 - Klawisz ma prawdziwą nazwę z ustawień (`Fn`, „Prawy Ctrl”), a stan ma własny znak, nie tylko kolor.
 - Nie zabiera klawiatury. Rusza się tylko, gdy ktoś mówi albo Desk rozpoznaje mowę; poziom głosu idzie prosto z rdzenia, bez rysowania strony.
 
+## Rysowanie i przewijanie
+
+Jedenasty element „Własny UI”: makieta „Własny UI 11: rysowanie i płynne przewijanie” (wersja 2), przyjęta 1.01.2027 (`docs/mockups/wlasny-ui/rysowanie`). Kod: `packages/ui/src/DrawingOverlay.tsx`, `@desk2/ui/styles/drawing.css`, słowa w `drawingAsked` i `drawingLook` (`lib/bar.ts`). Jak to działa: `docs/badania/rysowanie-po-ekranie.md`.
+
+- **Jedna zgoda na cały rysunek.** Mówi, co powstanie, ile jest kresek i ile razy Desk wybierze kolor lub pędzel. Bursztynowy pierścień otacza płótno, tak jak przy kliknięciu otacza przycisk. Nie ma tu „Nie pytaj więcej”, a pytanie przychodzi w każdym trybie, także przy „Działaj bez pytania”: kropka to kliknięcie.
+- **Pasek mówi, która to kreska**, i ma „Pauza” oraz „Zatrzymaj Esc Esc”. Tło, światło i przyciski są te same co w nakładce dyktowania.
+- **Po przejęciu myszy Desk nie wraca sam**, inaczej niż przy klikaniu: człowiek mógł coś dorysować. Czeka na „Dokończ” i kończy kreskę od miejsca, w którym stanęła.
+- **Przewijanie nie pyta o zgodę** i w pasku ma jedną linię („Przewijam w dół”).
+
 ## Lewy pasek, widok i Ustawienia
 
 Makiety „Własny UI: jedno wejście do ustawień, od Claude” i „Własny UI: ikony, które się rozumie, od Claude”, przyjęte 29.12.2026 (`docs/mockups/wlasny-ui/ustawienia-wejscie`, `docs/mockups/wlasny-ui/ikony`).

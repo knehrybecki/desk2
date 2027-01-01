@@ -327,6 +327,9 @@ export class BarHost {
       case "forget":
         session.forget();
         break;
+      case "pause":
+        session.pause();
+        break;
       case "resume":
         session.resume();
         break;

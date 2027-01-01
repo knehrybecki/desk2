@@ -6,7 +6,7 @@ import {
 } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { DictationOverlay, isTalking } from "@desk2/ui";
+import { DictationOverlay, type DrawingAct, DrawingOverlay, isTalking } from "@desk2/ui";
 import { makeTr } from "@/i18n/tpl";
 import type { BarMode, BarOrder, BarView } from "@/lib/bar";
 import { useCore } from "@/lib/useCore";
@@ -93,7 +93,8 @@ function Bar({ view, notch }: { view: BarView | null; notch: Size | null }) {
   const before = useRef(mode);
   const empty = mode === "idle" && !draft && !menu;
   const dictate = mode === "dictate" ? view?.dictate : undefined;
-  const width = dictate ? dictateWidth(dictate) : isSmall(mode) ? SMALL : LARGE;
+  const draw = view?.draw;
+  const width = dictate ? dictateWidth(dictate) : draw ? (draw.state === "hold" || draw.state === "lost" ? 460 : LARGE) : isSmall(mode) ? SMALL : LARGE;
   const keyboard = !worksElsewhere(mode);
 
   useEffect(() => void (document.documentElement.lang = lang), [lang]);
@@ -184,6 +185,11 @@ function Bar({ view, notch }: { view: BarView | null; notch: Size | null }) {
     if (view && performance.now() - answersSeen.current > TOO_SOON_MS) pass({ type: "answer", allow, always, frame: view.frame });
   };
 
+  const drawn = (act: DrawingAct) => {
+    if (act === "yes" || act === "no") answer(act === "yes");
+    else pass({ type: act === "hold" ? "pause" : act === "go" ? "resume" : "stop" });
+  };
+
   const closed = notch ?? EDGE;
   const size = { width: view ? width : closed[0], height: view ? (height ?? closed[1]) : closed[1] };
   const heard = mode === "listening" ? view?.text : "";
@@ -205,6 +211,11 @@ function Bar({ view, notch }: { view: BarView | null; notch: Size | null }) {
               {dictate ? (
                 <div className="pk-dict" data-notch={!!notch}>
                   <DictationOverlay host="bar" look={dictate} levels={levels} onAct={(act) => pass({ type: "dictate", act })} />
+                </div>
+              ) : draw ? (
+                <div className="pk-dict" data-notch={!!notch} key={draw.state}>
+                  <DrawingOverlay look={draw} actsRef={draw.state === "ask" ? watchAnswers : undefined} onAct={drawn} />
+                  {trouble && <p className="pk-sub" role="alert" data-trouble="true">{trouble}</p>}
                 </div>
               ) : isSmall(mode) ? (
                 <div className="pk-mini" key="small" data-queued={!!view.queued}>

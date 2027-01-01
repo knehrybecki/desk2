@@ -65,6 +65,14 @@ pub(super) trait Hand: Sync {
     fn button(&self, down: bool) -> Result<(), String>;
     /// As the fingers went: down (`dy` above zero) shows what is above.
     fn scroll(&self, dx: f64, dy: f64) -> Result<(), String>;
+    /// The least that every program answers to, in the same units: one notch of a wheel where there are notches.
+    fn notch(&self) -> f64 {
+        1.
+    }
+    /// The least that the system can send.
+    fn grain(&self) -> f64 {
+        1.
+    }
     fn type_text(&self, text: &str) -> Result<(), String>;
     fn press(&self, combo: &str) -> Result<(), String>;
     /// The display that the pointer is on, at most `width` pixels wide.

@@ -317,6 +317,7 @@ mod desk {
         Some(crate::screen::platform::WindowRead {
             app: front.name,
             view: tree.view,
+            lying: None,
         })
     }
 
@@ -375,6 +376,24 @@ mod desk {
         };
         app.state::<crate::lock::Lock>().still_unlocked(epoch)?;
         Ok(found)
+    }
+
+    /// What lies at these points of one window, for strokes that would begin or end there. An error when not all was read.
+    pub fn under(app: &AppHandle, points: &[(f64, f64)], window: i64) -> Result<Vec<judge::Met>, String> {
+        let epoch = begin_unlocked(app)?;
+        input::require_access()?;
+        let unread = "This window cannot be read";
+        let place = crate::screen::platform::backend().window_box(window)?.ok_or(unread)?;
+        let mut met = Vec::new();
+        for &(x, y) in points {
+            if input::window_at(app, x, y)?.id != Some(window) {
+                return Err("Another window lies there".into());
+            }
+            let (pid, at) = input::receiver_of(app, x, y)?;
+            met.push(risk::met(pid, at, (place.x, place.y)).ok_or(unread)?);
+        }
+        app.state::<crate::lock::Lock>().still_unlocked(epoch)?;
+        Ok(met)
     }
 
     /// Longer than this and the person has gone away from the question.
@@ -476,6 +495,21 @@ pub async fn screen_risk(app: AppHandle, action: Json) -> Result<Json, String> {
             .map_err(|e| e.to_string())?
             .map(|risk| serde_json::json!(risk))
     }
+}
+
+/// For each of these points of a window `{ press, label, mark }`: whether something there takes a press, and a mark to
+/// tell after a yes that the same thing is still there. An error when anything was not read. Changes nothing.
+#[tauri::command]
+pub async fn screen_under(app: AppHandle, points: Vec<(f64, f64)>, window: i64) -> Result<Json, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(target_os = "macos")]
+        let met = desk::under(&app, &points, window)?;
+        #[cfg(not(target_os = "macos"))]
+        let met = cross::under(&app, &points, window)?;
+        serde_json::to_value(met).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// What a short command means on the screen: `{ id, label, asks, risk, x, y,

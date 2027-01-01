@@ -6,6 +6,7 @@
 //! rules live in the shared callers above this boundary.
 use super::{
     Activity, Button, Front, Permissions, Snapshot,
+    frame::Rect,
     quick::judge::View,
 };
 use std::time::Duration;
@@ -19,6 +20,32 @@ pub(crate) type Check<'a> = &'a dyn Fn() -> Result<(), String>;
 pub(crate) struct WindowRead {
     pub app: String,
     pub view: View,
+    /// All that lies in the window, for strokes of a drawing: also what `view` leaves out because quick commands have no
+    /// name for it. None when anything was not read, and on macOS, which tells what is at a point.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    pub lying: Option<Vec<Lying>>,
+}
+
+/// One thing of a window, whatever kind it is.
+#[derive(Clone, Debug)]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub(crate) struct Lying {
+    pub key: u64,
+    /// As in `judge`, or the system's own name of a kind that it does not know.
+    pub role: String,
+    pub names: Vec<String>,
+    pub rect: Rect,
+    pub press: Press,
+}
+
+/// Whether a thing takes a press.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub(crate) enum Press {
+    No,
+    Yes,
+    /// It has actions, and only their names tell (`ScreenPlatform::presses`).
+    Ask,
 }
 
 /// Platform backend for window inspection and input injection.
@@ -37,6 +64,9 @@ pub(crate) trait ScreenPlatform: Sync {
 
     /// Window that would receive a click at `(x, y)` (for consent prompts).
     fn window_at(&self, app: &AppHandle, x: f64, y: f64) -> Result<Front, String>;
+
+    /// Where the window with this number is; None when it is gone.
+    fn window_box(&self, window: i64) -> Result<Option<Rect>, String>;
 
     /// Reads the frontmost non-Desk application into `judge::View` within
     /// `limit`. Returns `Ok(None)` when there is no readable front application
@@ -85,6 +115,12 @@ pub(crate) trait ScreenPlatform: Sync {
         _check: Check,
     ) -> Result<bool, String> {
         Ok(false)
+    }
+
+    /// Whether the thing with this key of the last reading takes a press, when that was `Press::Ask`.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    fn presses(&self, _key: u64) -> Result<bool, String> {
+        Ok(true)
     }
 
     /// Types Unicode text into the frontmost non-Desk application, refusing
@@ -208,6 +244,10 @@ mod macos {
             input::window_at(app, x, y)
         }
 
+        fn window_box(&self, window: i64) -> Result<Option<Rect>, String> {
+            Ok(desktop::windows()?.into_iter().find(|one| one.number == window).map(|one| one.bounds))
+        }
+
         fn read_front_window(
             &self,
             limit: Duration,
@@ -299,6 +339,10 @@ mod unsupported {
         }
 
         fn window_at(&self, _app: &AppHandle, _x: f64, _y: f64) -> Result<Front, String> {
+            Err(UNSUPPORTED.into())
+        }
+
+        fn window_box(&self, _window: i64) -> Result<Option<Rect>, String> {
             Err(UNSUPPORTED.into())
         }
 

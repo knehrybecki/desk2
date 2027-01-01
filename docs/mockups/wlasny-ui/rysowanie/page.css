@@ -1,0 +1,47 @@
+/* Strona makiety wokół paska. Układ jak w makiecie „Własny UI 10”. */
+* { box-sizing: border-box; }
+html, body { overflow: visible; height: auto; }
+body { margin: 0; background: var(--stage); color: var(--fg); font: 400 13px/20px var(--font-sans); -webkit-font-smoothing: antialiased; }
+main { max-width: 1208px; margin: 0 auto; padding: 0 24px 64px; }
+h1 { margin: 0; font-size: 24px; line-height: 32px; font-weight: 600; letter-spacing: -.025em; }
+main > h2 { margin: 36px 0 12px; font-size: 16px; line-height: 24px; font-weight: 600; }
+p { margin: 0; } .muted { color: var(--fg-muted); }
+header.top { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px; padding: 28px 0 16px; }
+.pseg { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 2px; border-radius: 8px; background: color-mix(in oklab, var(--fg) 6%, var(--canvas)); box-shadow: inset 0 0 0 1px var(--hairline); }
+.pbtn { min-height: 28px; padding: 4px 12px; border: 0; border-radius: 8px; background: none; color: var(--fg-muted); font: 500 12px/16px var(--font-sans); cursor: pointer; white-space: nowrap; transition: scale var(--m-fast) var(--m-ease-out), background-color var(--m-fast) ease; }
+.pbtn:hover { color: var(--fg); } .pbtn:active { scale: .97; }
+.pbtn[aria-pressed="true"] { background: var(--elevated-2); color: var(--fg); box-shadow: inset 0 0 0 1px var(--hairline-strong); }
+.pbtn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.line { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; padding-top: 12px; } .line.is-left { justify-content: flex-start; padding: 0 0 12px; }
+.say { padding-top: 12px; text-align: center; color: var(--fg-muted); min-height: 32px; }
+
+/* Pulpit ma stałe wymiary, a w wąskim oknie maleje w całości. */
+.hold { border-radius: 16px; overflow: hidden; box-shadow: 0 0 0 1px var(--hairline-strong); }
+.pc, .sc-win { --pa: #1b2026; --pb: #262c34; --pl: #3a424d; --pt: #e8eaed; --pm: #a3abb5; color: var(--pt); font: 400 13px/20px system-ui, sans-serif; }
+html[data-theme="light"] :is(.pc, .sc-win) { --pa: #ffffff; --pb: #f1f3f5; --pl: #d5dae0; --pt: #1d2329; --pm: #5d6670; }
+.pc { position: relative; transform-origin: 0 0; width: 1160px; height: 600px; overflow: hidden; }
+.pc-paper { position: absolute; inset: 0; background: linear-gradient(160deg, #10222b, #24414a 48%, #6b4a3a); }
+html[data-theme="light"] .pc-paper { background: linear-gradient(160deg, #cfe3ea, #f2ead9 55%, #e6b79a); }
+.pc-sys { position: absolute; inset: 0 0 auto; height: 28px; display: flex; justify-content: space-between; align-items: center; padding: 0 16px; font-size: 12px; background: color-mix(in srgb, var(--pa) 55%, transparent); }
+.pc-notch { position: absolute; top: 0; left: 487px; width: 186px; height: 32px; border-radius: 0 0 12px 12px; background: #000; }
+.host { position: absolute; z-index: 5; top: 0; left: 0; right: 0; font-family: var(--font-sans); pointer-events: none; } .host .ds { pointer-events: auto; }
+.pt { position: absolute; left: 80px; top: 104px; width: 1000px; height: 444px; border-radius: 12px; overflow: hidden; background: var(--pb); box-shadow: 0 0 0 1px var(--pl), 0 24px 48px -16px rgba(0, 0, 0, .5); }
+.pt[data-st="lost"] { translate: 48px 20px; }
+.pt-title { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 16px; } .pt-title i { width: 12px; height: 12px; border-radius: 9999px; background: var(--pl); } .pt-title b { margin-left: 8px; font-weight: 600; }
+.pt-tools { display: flex; align-items: center; gap: 4px; height: 48px; padding: 0 20px 8px; } .pt-tool { padding: 4px 12px; border-radius: 6px; color: var(--pm); } .pt-tool[data-on] { background: color-mix(in srgb, var(--pt) 14%, transparent); color: var(--pt); }
+.pt-gap { flex: 1; } .pt-color { width: 24px; height: 24px; margin: 0 4px; border-radius: 6px; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .25); } .pt-color[data-on] { outline: 2px solid var(--pt); outline-offset: 2px; }
+.pt-canvas { position: absolute; left: 20px; top: 96px; display: block; border-radius: 4px; background: #fff; touch-action: none; }
+.pt-canvas path { fill: none; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1 1; }
+/* Ten sam bursztynowy pierścień co dziś przy zgodzie na kliknięcie: tylko tu mysz będzie rysować. */
+.pt-ring { position: absolute; left: 20px; top: 96px; width: 960px; height: 328px; border-radius: 4px; box-shadow: inset 0 0 0 3px #DEB055, inset 0 0 0 4px #0A0A0B; pointer-events: none; }
+.pt-pointer { position: absolute; left: 15px; top: 92px; pointer-events: none; will-change: transform; filter: drop-shadow(0 2px 3px rgba(8, 24, 32, .4)); } .pt-pointer svg { display: block; }
+
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; } .two > *, .notes > * { min-width: 0; }
+.box { padding: 20px; border-radius: 16px; background: var(--canvas); box-shadow: inset 0 0 0 1px var(--hairline); }
+.box h3 { margin: 0 0 4px; font-size: 14px; line-height: 20px; font-weight: 600; }
+.sc-win { margin-top: 16px; border-radius: 12px; overflow: hidden; background: var(--pa); box-shadow: 0 0 0 1px var(--pl); } .sc-win > b { display: block; padding: 8px 16px; font-weight: 600; background: var(--pb); border-bottom: 1px solid var(--pl); }
+.sc { height: 300px; overflow-y: auto; outline-offset: -2px; } .sc h4 { margin: 0; padding: 16px 16px 8px; font-size: 15px; font-weight: 600; } .sc p { display: flex; gap: 24px; padding: 8px 16px; border-bottom: 1px solid var(--pl); } .sc p span:first-child { width: 72px; color: var(--pm); }
+.talk { padding-top: 16px; display: flex; flex-direction: column; gap: 16px; }
+.talk-q { align-self: flex-end; max-width: 80%; padding: 8px 12px; border-radius: 16px 16px 4px 16px; background: var(--elevated-2); font-size: 14px; }
+.notes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; } .notes p, .box > p + p { color: var(--fg-muted); } .box > p + p { margin-top: 12px; }
+@media (max-width: 760px) { .two, .notes { grid-template-columns: 1fr; } main { padding: 0 16px 48px; } }

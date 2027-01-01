@@ -2,7 +2,8 @@
 // The agent writes its whole plan at once and Desk carries it out while it is being written; the agent is asked again
 // only when a step did not work, something unexpected came up, or nobody could check the end.
 // Everything outside (screen commands, the chat with the agent, timers) is injected, so the loop is testable.
-import type { ScreenActivity, ScreenCapture } from "@desk2/protocol";
+import type { ScreenActivity, ScreenCapture, ScreenMet } from "@desk2/protocol";
+import { type Box, type DrawStroke, middleOfBox, pickFor, picksOf, pressedAt, type Spot } from "./liveDraw";
 import { isBusy, isCalled, isSilent, locate, lost, nameOf, print, surprise, worked } from "./livePlan";
 import { LONGEST, parseQuick, webAddress, type QuickIntent } from "./quickCommands";
 import { spokenKind } from "./liveWords";
@@ -16,6 +17,7 @@ import {
   type LiveHistoryEntry,
   LiveReply,
   type LookItem,
+  MAX_SEEK_PAGES,
   MAX_SESSION_ACTIONS,
   middleOf,
   needsConsent,
@@ -45,6 +47,8 @@ export interface LiveConsent {
   target: LiveTarget | null;
   /** Set when Desk asks about it in every mode; then there is no "do not ask again". */
   risk?: LiveRisk | null;
+  /** Of a drawing: the program does not tell what lies where it would begin, so only the person sees that it is a canvas. */
+  vague?: boolean;
   /** When it was put in front of the person (`LiveDeps.now`): only an answer begun after that counts. */
   at?: number;
 }
@@ -118,6 +122,18 @@ export interface LiveDeps {
    * `heard` gets all of the answer written so far, as often as there is more of it.
    */
   ask(prompt: string, imagePath: string | null, shouldProceed?: () => boolean, heard?: (textSoFar: string) => void): Promise<string>;
+  /** For a drawing in another program. Without it nothing is drawn. */
+  hand?: {
+    /** Where the window with this number is, in points of the desktop; null when it is gone. */
+    place(window: number): Promise<Box | null>;
+    /** What takes a press at each of these points of the screenshot; fails when not all that lies there was read. */
+    under(points: Spot[], shot: ScreenCapture, window: number): Promise<ScreenMet[]>;
+    /**
+     * One stroke through points of the screenshot, from the share `from` of it that is there already, only while the
+     * window is at `place`. Tells how much of it is there, and what cut it short.
+     */
+    stroke(points: Spot[], shot: ScreenCapture, from: number, window: number, place: Box): Promise<{ done: number; halt: "taken" | "moved" | "stopped" | null }>;
+  };
   /** Stops the agent's running turn. */
   interrupt(): void;
   /**
@@ -206,6 +222,18 @@ export interface LiveState {
   blocked: boolean;
   options: LiveOptions;
   trusted: boolean;
+  /** Set while Desk draws in another program, also when that waits for the person. */
+  drawing: LiveDrawing | null;
+}
+
+export interface LiveDrawing {
+  what: string;
+  /** Strokes that are there, of all of them. */
+  done: number;
+  total: number;
+  app: string;
+  /** Why it waits: the person took the mouse or paused it, or the window went somewhere else. */
+  halt: "taken" | "moved" | "paused" | null;
 }
 
 const DEFAULT_OPTIONS: LiveOptions = { model: "", ask: true, takeover: true, draw: true };
@@ -230,6 +258,7 @@ export const IDLE_STATE: LiveState = {
   blocked: false,
   options: DEFAULT_OPTIONS,
   trusted: false,
+  drawing: null,
 };
 
 /** How often Desk looks at the person's hands. */
@@ -254,7 +283,7 @@ const WAIT_LISTED_MS = 1000;
 /** How long a new window may take to show what the plan wants from it. */
 const WAIT_WINDOW_MS = 700;
 /** How long the effect of a step may take. */
-const EFFECT_MS = { click: 1500, type: 1000, key: 1200, open: 5000, move: 0, label: 0 };
+const EFFECT_MS = { click: 1500, type: 1000, key: 1200, open: 5000, move: 0, label: 0, scroll: 700, draw: 0 };
 /** Before "done" the screen has to show the same thing for this long, and the plan waits for that at most so long. */
 const STILL_MS = 600;
 const CALM_MS = 4500;
@@ -301,6 +330,10 @@ const noPicture = (plan: QuickPlan): ScreenCapture => ({
 const NOT_ALONE = "Nie widzę tego w oknie na wierzchu albo nie umiem tego zrobić. Nic nie wykonano. Działa na przykład „kliknij Zapisz” i „wpisz dzień dobry”.";
 
 const TOO_LONG = "To za długie na krótkie polecenie. Nic nie wykonano. Dłuższy tekst podyktuj prosto do programu.";
+
+/** Under the question about a drawing. */
+export const VAGUE_CANVAS = "Program nie podaje, co jest w tym miejscu. Zezwól tylko wtedy, gdy to naprawdę płótno.";
+const UNREAD_CANVAS = "Desk nie może odczytać tego okna, więc nie wie, czy pod kreską nie ma przycisku";
 
 const NOBODY_CAN_TELL = (): LiveRisk => ({ kind: "unnamed", label: "", about: "" });
 const riskIn = (a: LiveAssessment | null): LiveRisk | null => (a && "kind" in a ? a : null);
@@ -417,6 +450,27 @@ interface Run {
   stopped: "cut" | "view" | "refused" | "denied" | "handed" | null;
 }
 
+type DrawAction = Extract<LiveAction, { type: "draw" }>;
+/** A drawing that the person has agreed to, and how far it is. */
+interface Job {
+  action: DrawAction;
+  /** Moved along with the window. */
+  shot: ScreenCapture;
+  target: LiveTarget & { id: number };
+  place: Box;
+  next: number;
+  /** Of the next stroke, when it was cut short. */
+  part: number;
+  /** What each brush and colour was when the person said yes (`pickMark`). */
+  picks: Map<string, string>;
+  /** They were told that the program does not say what is on the canvas. */
+  vague: boolean;
+}
+
+const pickKey = (p: Spot) => `${p.x},${p.y}`;
+/** The very thing at that place, and what a press of it means. */
+const pickMark = (met: ScreenMet, risk: LiveRisk | null) => JSON.stringify([met.mark, risk?.kind ?? "", risk?.label ?? ""]);
+
 type Opened = { apps: string[] } | { url: string; target: LiveTarget };
 type LiveTask = {
   utterance: string;
@@ -454,6 +508,10 @@ export class LiveSession {
   private ownHand = false;
   private resting: RestingHands | null = null;
   private returning = false;
+  /** What is not finished goes on after a pause, without another question. */
+  private job: Job | null = null;
+  /** Of the drawing that is asked about now. */
+  private agreedTo: Pick<Job, "picks" | "vague"> = { picks: new Map(), vague: false };
   private refusals = 0;
   private guarded: LiveGuard = "off";
   private stopPoll: (() => void) | null = null;
@@ -639,6 +697,7 @@ export class LiveSession {
   stop(reason: StopReason = "user") {
     if (!this.active) return;
     this.runId++;
+    this.job = null;
     this.pending = null;
     this.queue = [];
     this.dropTask = false;
@@ -695,7 +754,8 @@ export class LiveSession {
   private halt(yielded: boolean) {
     if (this.state.phase !== "running") return;
     this.cut();
-    this.set({ phase: "paused", yielded, consent: null, cursor: null });
+    const { drawing } = this.state;
+    this.set({ phase: "paused", yielded, consent: null, cursor: null, drawing: drawing && { ...drawing, halt: drawing.halt ?? "paused" } });
     this.resting = yielded ? new RestingHands(this.deps.now()) : null;
     void this.watch(yielded ? "yielded" : "listening");
   }
@@ -845,7 +905,47 @@ export class LiveSession {
 
   /** The window that gets this action: for a click the one at its place, for anything else the one in front. */
   private async receiver(action: LiveAction, shot: ScreenCapture, front: LiveTarget | null): Promise<LiveTarget | null> {
-    return action.type === "click" && this.deps.under ? this.deps.under(action, shot).catch(() => null) : front;
+    const at = action.type === "draw" ? { type: "click" as const, ...middleOfBox(action.canvas), button: "left" as const, double: false, why: "" } : action;
+    return at.type === "click" && this.deps.under ? this.deps.under(at, shot).catch(() => null) : front;
+  }
+
+  /** What lies at these points; null when it was not all read, also a moment later. */
+  private async under(points: Spot[], shot: ScreenCapture, window: number): Promise<ScreenMet[] | null> {
+    const ask = () => this.deps.hand?.under(points, shot, window).catch(() => null) ?? null;
+    let met = await ask();
+    if (!met) {
+      await this.deps.sleep(LOOK_AGAIN_MS);
+      met = await ask();
+    }
+    return met?.length === points.length ? met : null;
+  }
+
+  /** The brushes and colours that a drawing would press, or why it may not begin. One without a name is for the person to judge. */
+  private async checkPicks(action: DrawAction, shot: ScreenCapture, window: number): Promise<Map<string, string> | string> {
+    const marks = new Map<string, string>();
+    const picks = picksOf(action);
+    if (!picks.length) return marks;
+    const met = await this.under(picks, shot, window);
+    if (!met) return UNREAD_CANVAS;
+    for (const [i, pick] of picks.entries()) {
+      const risk = riskIn(await this.riskOf({ type: "click", x: pick.x, y: pick.y, button: "left", double: false, why: pick.why }, shot));
+      if (risk && risk.kind !== "unnamed") return `„${oneLine(risk.label, MAX_NAME_CHARS)}” to nie wybór koloru ani pędzla. Takie kliknięcie podaj osobno.`;
+      if (!met[i].mark) return "w miejscu koloru albo pędzla nic nie ma";
+      marks.set(pickKey(pick), pickMark(met[i], risk));
+    }
+    return marks;
+  }
+
+  /**
+   * Why these strokes may not be drawn: one begins or ends on something that takes a press. Otherwise whether the program
+   * leaves it to the person to say what lies there. A dot is a click, and so is a line that
+   * comes back to where it began: without this a drawing could press what Desk asks about.
+   */
+  private async onControl(strokes: DrawStroke[], from: number, shot: ScreenCapture, window: number): Promise<string | { vague: boolean }> {
+    const met = await this.under(strokes.flatMap(({ points }) => pressedAt(points, from)), shot, window);
+    if (!met || met.some((m) => !m.mark)) return UNREAD_CANVAS;
+    const hit = met.find((m) => m.press);
+    return hit ? `kreska zaczyna się albo kończy na elemencie „${oneLine(hit.label, MAX_NAME_CHARS)}”, który można nacisnąć` : { vague: met.some((m) => m.vague) };
   }
 
   private riskOf(action: LiveAction, shot: ScreenCapture): Promise<LiveAssessment | null> {
@@ -982,6 +1082,7 @@ export class LiveSession {
         display: words ? "" : `${shot.screenWidth}x${shot.screenHeight}`,
         target: target && { ...target, app: oneLine(target.app, MAX_NAME_CHARS), window: oneLine(target.window, MAX_NAME_CHARS) },
         risk: risk && { kind: risk.kind, label: oneLine(risk.label, MAX_NAME_CHARS), about: oneLine(risk.about, 120) },
+        ...(action.type === "draw" && this.agreedTo.vague && { vague: true, text: `${consentText(action)}. ${VAGUE_CANVAS}` }),
         at: this.deps.now(),
       },
       // The person sees where the click will land (the cursor marker) next to the card, not only the agent's words.
@@ -1011,6 +1112,14 @@ export class LiveSession {
     /** The work was cut short: by the person's hands, new words or a setting. False when the session is over. */
     const goOn = async (): Promise<boolean> => {
       if (!(await this.untilRunning(id))) return false;
+      if (this.job && !this.dropTask && this.cutBy === "hands") {
+        continuing = true;
+        return true;
+      }
+      if (this.job) {
+        notes.push(`przerwano rysunek „${this.job.action.why}”: jest ${this.job.next} z ${this.job.action.strokes.length} pociągnięć`);
+        this.dropJob();
+      }
       if (this.dropTask) {
         // "stop": the task is over. The agent hears of it with the next task.
         this.dropTask = false;
@@ -1062,6 +1171,17 @@ export class LiveSession {
         if (this.dropTask || !this.current(id, epoch)) {
           if (!(await goOn())) return;
           continue;
+        }
+
+        if (this.job) {
+          const ended = await this.drawOn(id, epoch, notes);
+          if (!this.alive(id)) return;
+          if (ended === "interrupted") {
+            if (!(await goOn())) return;
+            continue;
+          }
+          if (ended === "done") task.acted++;
+          // The agent looks at what has come of it.
         }
 
         // Without pictures no agent takes over, so words cut short by the person's hands are a command again after the pause.
@@ -1469,9 +1589,22 @@ export class LiveSession {
         if (place) action = { ...action, ...place };
       }
       const touches = needsConsent(action);
+      const drawn = action.type === "draw" ? action : null;
       const judged = touches && action.type !== "open";
       // What may send, publish, buy or delete is asked about in every mode.
-      const assess = () => judged && !this.opts.preview ? this.riskOf(action, view.shot) : Promise.resolve(null);
+      const assess = () => judged && !drawn && !this.opts.preview ? this.riskOf(action, view.shot) : Promise.resolve(null);
+      if (drawn && !this.opts.preview) {
+        const window = (await this.receiver(drawn, view.shot, view.target))?.id;
+        if (!here()) return end("cut");
+        if (window == null) return end("view", "nie narysowano: Desk nie wie, w którym oknie jest płótno");
+        const picks = await this.checkPicks(drawn, view.shot, window);
+        if (!here()) return end("cut");
+        if (typeof picks === "string") return end("view", `nie narysowano: ${picks}`);
+        const pressed = await this.onControl(drawn.strokes, 0, view.shot, window);
+        if (!here()) return end("cut");
+        if (typeof pressed === "string") return end("view", `nie narysowano: ${pressed}`);
+        this.agreedTo = { picks, vague: pressed.vague };
+      }
       let assessment: LiveAssessment | null = null;
       let risk: LiveRisk | null = null;
       let consents = false;
@@ -1489,7 +1622,7 @@ export class LiveSession {
         const decide = () => {
           const found = riskIn(assessment);
           const plain = !found && !!assessment && "local" in assessment && assessment.plain === true;
-          return { found, asks: found !== null || (touches && !plain && this.asks(action.type)) };
+          return { found, asks: found !== null || (drawn !== null && !this.opts.preview) || (touches && !plain && this.asks(action.type)) };
         };
         assessment = await assess();
         if (!here()) return end("cut");
@@ -1588,7 +1721,7 @@ export class LiveSession {
         if (result === "refused") return end("refused");
         if (result === "shown") continue;
         run.executed++;
-        if (!touches) continue;
+        if (!touches && action.type !== "scroll") continue;
         run.acted++;
         view.acted = true;
         task.acted++;
@@ -1624,10 +1757,22 @@ export class LiveSession {
     if (!this.alive(id)) throw new Stopped();
     if (!this.current(id, epoch)) return "interrupted";
     this.set({ status: "acting", doing: action });
-    if (this.opts.preview && needsConsent(action)) {
+    if (this.opts.preview && (needsConsent(action) || action.type === "scroll")) {
       if (action.type === "click") this.set({ labels: [...this.state.labels, { ...percent(action, shot), text: action.why || "Tutaj" }] });
       notes.push(`podgląd: nie wykonano, tylko pokazano: ${consentText(action)}`);
       return "shown";
+    }
+    if (action.type === "draw") {
+      const target = agreed ?? (await this.receiver(action, shot, view.target));
+      const place = target?.id != null ? await this.deps.hand?.place(target.id).catch(() => null) : null;
+      if (!this.alive(id)) throw new Stopped();
+      if (!this.current(id, epoch)) return "interrupted";
+      if (target?.id == null || !place) {
+        notes.push(`nie wykonano: ${consentText(action)} (Desk nie wie, w którym oknie to jest)`);
+        return "refused";
+      }
+      this.job = { action, shot, target: { ...target, id: target.id }, place, next: 0, part: 0, ...this.agreedTo };
+      return this.drawOn(id, epoch, notes);
     }
     let stillCurrent = true;
     if (action.type === "label") {
@@ -1638,7 +1783,8 @@ export class LiveSession {
       // A look taken before this step shows the window as it was: the next step must not take it for the present one.
       this.ahead = null;
       try {
-        const name = await this.deps.exec(action, shot, () => this.current(id, epoch), agreed);
+        const here = () => this.current(id, epoch);
+        const name = action.type === "scroll" && action.until ? await this.seek(action, shot, here, notes) : await this.deps.exec(action, shot, here, agreed);
         if (action.type === "open") view.opened = name ? [action.app, name] : [action.app];
       } catch (e) {
         if (!this.alive(id)) throw new Stopped();
@@ -1671,5 +1817,115 @@ export class LiveSession {
     this.log.push(actionNote(action));
     this.set({ actions: this.state.actions + 1 });
     return stillCurrent ? "done" : "interrupted";
+  }
+  /** Scrolls page by page until the text is on the screen, or the end of it. The agent need not look in between. */
+  private async seek(action: Extract<LiveAction, { type: "scroll" }>, shot: ScreenCapture, here: () => boolean, notes: string[]): Promise<void> {
+    const wanted = action.until.toLocaleLowerCase();
+    const has = (look: ScreenLook | null) => !!look?.items.some((i) => i.name.toLocaleLowerCase().includes(wanted));
+    const look = async () => {
+      const seen = (await this.deps.look?.().catch(() => null)) ?? null;
+      return seen && wholeLook(seen, shot);
+    };
+    let before = await look();
+    if (has(before)) return;
+    for (let page = 0; page < (before ? MAX_SEEK_PAGES : 1) && here(); page++) {
+      await this.deps.exec({ ...action, pages: 1, until: "" }, shot, here);
+      const now = await look();
+      if (has(now)) return;
+      // Nothing has moved: this is the end.
+      if (!now || (before && print(now) === print(before))) break;
+      before = now;
+    }
+    if (here()) notes.push(`po przewinięciu Desk nie znalazł napisu „${action.until}”`);
+  }
+
+  private dropJob() {
+    this.job = null;
+    this.set({ drawing: null });
+  }
+
+  /** The drawing waits until the person lets it go on: they may have drawn something themselves meanwhile. */
+  private holdDrawing(why: "taken" | "moved" | "paused"): "interrupted" {
+    const { drawing } = this.state;
+    if (drawing) this.set({ drawing: { ...drawing, halt: why } });
+    this.halt(false);
+    return "interrupted";
+  }
+
+  /** Draws what is left of the drawing. "refused": it ends here, and the agent is told why. */
+  private async drawOn(id: number, epoch: number, notes: string[]): Promise<"done" | "interrupted" | "refused"> {
+    const job = this.job!;
+    const { action, target } = job;
+    const hand = this.deps.hand!;
+    const total = action.strokes.length;
+    const here = () => this.current(id, epoch);
+    const shown = () => this.set({ drawing: { what: action.why, done: job.next, total, app: oneLine(target.app, MAX_NAME_CHARS), halt: null } });
+    const give = (why: string) => {
+      notes.push(`przerwano rysunek „${action.why}”: jest ${job.next} z ${total} pociągnięć (${why})`);
+      this.dropJob();
+      return "refused" as const;
+    };
+    this.set({ status: "acting", doing: action, consent: null, cursor: null });
+    shown();
+    this.ownHand = true;
+    this.ahead = null;
+    try {
+      const place = await hand.place(target.id);
+      if (!this.alive(id)) throw new Stopped();
+      if (!here()) return "interrupted";
+      if (!place || place.w !== job.place.w || place.h !== job.place.h) return give("okno zniknęło albo zmieniło rozmiar");
+      // Only moved: the canvas has moved with it.
+      const { shot } = job;
+      job.shot = { ...shot, screenX: (shot.screenX ?? 0) + place.x - job.place.x, screenY: (shot.screenY ?? 0) + place.y - job.place.y };
+      job.place = place;
+      // The person may have chosen another colour during the pause.
+      for (let pick = pickFor(action, job.next); job.next < total; pick = action.strokes[job.next]?.pick) {
+        if (pick) {
+          const press: LiveAction = { type: "click", x: pick.x, y: pick.y, button: "left", double: false, why: pick.why };
+          const risk = riskIn(await this.riskOf(press, job.shot));
+          if (!this.alive(id)) throw new Stopped();
+          if (!here()) return "interrupted";
+          const met = await this.under([pick], job.shot, target.id);
+          if (!this.alive(id)) throw new Stopped();
+          if (!here()) return "interrupted";
+          if (!met) return give(UNREAD_CANVAS);
+          // The person has agreed to one very thing, also when it has no name.
+          if (job.picks.get(pickKey(pick)) !== pickMark(met[0], risk)) return give("w miejscu koloru jest teraz inny przycisk");
+          await this.deps.exec(press, job.shot, here, target);
+          if (!this.alive(id)) throw new Stopped();
+          if (!here()) return "interrupted";
+        }
+        // Right before each one: a stroke may have brought up a window inside the program.
+        const pressed = await this.onControl([action.strokes[job.next]], job.part, job.shot, target.id);
+        if (!this.alive(id)) throw new Stopped();
+        if (!here()) return "interrupted";
+        if (typeof pressed === "string") return give(pressed);
+        // The canvas had a name when the person said yes, and this has none.
+        if (pressed.vague && !job.vague) return give("program nie podaje już, co jest pod kreską");
+        const { done, halt } = await hand.stroke(action.strokes[job.next].points, job.shot, job.part, target.id, job.place);
+        if (!this.alive(id)) throw new Stopped();
+        job.part = done;
+        if (!here()) return "interrupted";
+        if (halt) return this.holdDrawing(halt === "stopped" ? "paused" : halt);
+        job.next++;
+        job.part = 0;
+        shown();
+      }
+    } catch (e) {
+      if (!this.alive(id)) throw new Stopped();
+      if (!here()) return "interrupted";
+      if (e instanceof LiveTaken) return this.holdDrawing("taken");
+      if (e instanceof LiveBlocked || ++this.refusals >= MAX_REFUSALS) throw e;
+      return give(message(e));
+    } finally {
+      if (this.alive(id)) this.ownHand = false;
+    }
+    this.refusals = 0;
+    notes.push(actionNote(action));
+    this.log.push(actionNote(action));
+    this.dropJob();
+    this.handsOff();
+    this.set({ actions: this.state.actions + 1 });
+    return "done";
   }
 }

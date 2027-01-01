@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-screen-draw"
+description = "Enables the screen_draw command without any pre-configured scope."
+commands.allow = ["screen_draw"]
+
+[[permission]]
+identifier = "deny-screen-draw"
+description = "Denies the screen_draw command without any pre-configured scope."
+commands.deny = ["screen_draw"]
