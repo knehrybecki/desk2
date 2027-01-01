@@ -269,6 +269,7 @@ mod tests {
             control_type,
             name: name.into(),
             help: String::new(),
+            id: String::new(),
             rect: Rect {
                 x: 100.0,
                 y: 200.0,

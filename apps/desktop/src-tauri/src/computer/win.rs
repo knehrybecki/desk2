@@ -282,6 +282,8 @@ fn extract_raw(el: &IUIAutomationElement, parent: Option<usize>) -> RawUiaNode {
         control_type,
         name,
         help,
+        // Only for recorded steps, which do not read through this.
+        id: String::new(),
         rect,
         enabled,
         offscreen,

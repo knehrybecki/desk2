@@ -209,6 +209,8 @@ pub struct Thing {
     pub subrole: String,
     /// What the control is called, the best name first.
     pub names: Vec<String>,
+    /// The identifier the program itself gives it, the same each time it runs; empty when it gives none.
+    pub id: String,
     pub value: Value,
     pub rect: Rect,
     pub enabled: bool,
@@ -1054,6 +1056,7 @@ mod tests {
             role: role.into(),
             subrole: String::new(),
             names: if name.is_empty() { vec![] } else { vec![name.into()] },
+            id: String::new(),
             value: Value::None,
             rect: Rect { x: 0., y: 0., w: 10., h: 10. },
             enabled: true,

@@ -212,6 +212,8 @@ pub(crate) struct RawAtspiNode {
     pub name: String,
     pub description: String,
     pub help: String,
+    /// `accessible-id`; older libraries have none.
+    pub id: String,
     pub rect: Rect,
     pub enabled: bool,
     /// On the screen now. A control on another page of a tab is "visible" and still not there.
@@ -388,6 +390,7 @@ pub(crate) fn build_view(
                 String::new()
             },
             names,
+            id: node.id.clone(),
             value,
             rect: node.rect,
             enabled: node.enabled,
@@ -742,6 +745,7 @@ mod tests {
             name: name.into(),
             description: String::new(),
             help: String::new(),
+            id: String::new(),
             rect: Rect {
                 x,
                 y,

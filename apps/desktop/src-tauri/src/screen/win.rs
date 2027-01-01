@@ -49,7 +49,7 @@ use windows::Win32::{
             CUIAutomation8, IUIAutomation, IUIAutomation2, IUIAutomationCacheRequest, IUIAutomationElement,
             IUIAutomationExpandCollapsePattern, IUIAutomationInvokePattern, IUIAutomationScrollPattern, IUIAutomationSelectionItemPattern,
             IUIAutomationTogglePattern, IUIAutomationValuePattern, ToggleState_Indeterminate,
-            ToggleState_On, TreeScope_Element, TreeScope_Subtree, UIA_BoundingRectanglePropertyId,
+            ToggleState_On, TreeScope_Element, TreeScope_Subtree, UIA_AutomationIdPropertyId, UIA_BoundingRectanglePropertyId,
             UIA_ControlTypePropertyId, UIA_ExpandCollapsePatternId, UIA_HasKeyboardFocusPropertyId, UIA_HelpTextPropertyId,
             UIA_InvokePatternId, UIA_IsControlElementPropertyId, UIA_IsEnabledPropertyId,
             UIA_IsOffscreenPropertyId, UIA_IsPasswordPropertyId, UIA_NamePropertyId,
@@ -598,6 +598,7 @@ fn build_subtree_cache(uia: &IUIAutomation) -> Result<IUIAutomationCacheRequest,
             UIA_ControlTypePropertyId,
             UIA_NamePropertyId,
             UIA_HelpTextPropertyId,
+            UIA_AutomationIdPropertyId,
             UIA_BoundingRectanglePropertyId,
             UIA_IsEnabledPropertyId,
             UIA_IsPasswordPropertyId,
@@ -662,6 +663,7 @@ fn is_nothing(e: &windows::core::Error) -> bool {
 fn extract_node(el: &IUIAutomationElement, parent: Option<usize>) -> RawUiaNode {
     let (control_type, name, rect) = identity(el);
     let help = unsafe { el.CachedHelpText() }.map(|b| b.to_string()).unwrap_or_default();
+    let id = unsafe { el.CachedAutomationId() }.map(|b| b.to_string()).unwrap_or_default();
     let enabled = unsafe { el.CachedIsEnabled() }.map(|b| b.as_bool()).unwrap_or(true);
     let offscreen = unsafe { el.CachedIsOffscreen() }.map(|b| b.as_bool()).unwrap_or(false);
     // Not told: then it may be one.
@@ -730,6 +732,7 @@ fn extract_node(el: &IUIAutomationElement, parent: Option<usize>) -> RawUiaNode 
         control_type,
         name,
         help,
+        id,
         rect,
         enabled,
         offscreen,

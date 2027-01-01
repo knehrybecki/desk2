@@ -75,9 +75,10 @@ pub fn field_text(node: &Node) -> Option<String> {
     }
 }
 
-const KEYS: [&str; 15] = [
+const KEYS: [&str; 16] = [
     "AXRole", "AXSubrole", "AXTitle", "AXDescription", "AXHelp", "AXPosition", "AXSize", "AXChildren", "AXEnabled",
     "AXHidden", "AXFocused", "AXPlaceholderValue", "AXTitleUIElement", "AXProtectedContent", "AXSelected",
+    "AXIdentifier",
 ];
 
 struct Next {
@@ -233,7 +234,7 @@ pub fn read(app: &Node, most: Duration) -> Tree {
             if flag(10) == Some(1) && !matches!(role.as_str(), "AXWebArea" | "AXScrollArea") {
                 own_focus = Some(index);
             }
-            tree.view.things.push(Thing { key, role: role.clone(), subrole, names, value, rect, enabled: flag(8) != Some(0), secure, window, parent, web });
+            tree.view.things.push(Thing { key, role: role.clone(), subrole, names, id: text(15), value, rect, enabled: flag(8) != Some(0), secure, window, parent, web });
             tree.nodes.push(Held(node.clone()));
             parent = Some(index);
             if role == "AXScrollArea" {

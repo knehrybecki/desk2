@@ -755,7 +755,7 @@ mod tests {
 
     fn thing(key: u64, role: &str, name: &str, value: Value) -> Thing {
         let rect = Rect { x: 0., y: key as f64 * 40., w: 100., h: 30. };
-        Thing { key, role: role.into(), subrole: String::new(), names: vec![name.into()], value, rect, enabled: true, secure: false, window: 0, parent: None, web: false }
+        Thing { key, role: role.into(), subrole: String::new(), names: vec![name.into()], id: String::new(), value, rect, enabled: true, secure: false, window: 0, parent: None, web: false }
     }
     fn view(things: Vec<Thing>) -> View {
         View { windows: vec![Window { key: 9, title: "Okno".into(), modal: false }], things, focused: None, complete: true }
