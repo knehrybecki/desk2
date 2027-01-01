@@ -92,6 +92,11 @@ vi.mock('../modules/desk-iroh/src', () => ({ loadDeskIroh: () => ({
   takeDictationLink: () => { const url = env.shortcut; env.shortcut = null; return url; },
   addListener: (_: string, run: () => void) => { env.trigger = run; return { remove() {} }; },
 }) }));
+vi.mock('../modules/desk-garmin/src', () => ({
+  DEFAULT_GARMIN_WATCH_APP_ID: 'd35c9301-4a7b-4f1e-9c2d-8a1e7b6f5001',
+  loadDeskGarmin: () => null,
+  createNativeGarminTransport: () => null,
+}));
 vi.mock('./demo/DemoShell', () => ({ DemoShell: 'DemoShell' }));
 const names = (...all: string[]) => Object.fromEntries(all.map((n) => [n, n]));
 vi.mock('./components/Toast', () => ({ Toast: 'Toast' }));
