@@ -1,0 +1,33 @@
+<strings>
+    <string id="AppName">Powiedz do Deska</string>
+    <string id="ReadyTitle">Powiedz do Deska</string>
+    <string id="ReadyHint">Dotknij albo naciśnij START</string>
+    <string id="BtnSpeak">Mów</string>
+    <string id="BtnSend">Wyślij</string>
+    <string id="BtnCancel">Anuluj</string>
+    <string id="BtnDone">Gotowe</string>
+    <string id="BtnAgain">Mów dalej</string>
+    <string id="BtnRetry">Ponów</string>
+    <string id="BtnComputers">Komputery</string>
+    <string id="ListeningBadge">Słucham</string>
+    <string id="PickerTitle">Wybierz komputer</string>
+    <string id="VoiceTalksLabel">Rozmowy głosowe</string>
+    <string id="SendPhaseBle">Wysyłam do telefonu…</string>
+    <string id="SendPhaseStt">Rozpoznaję mowę…</string>
+    <string id="SendPhaseAgent">Agent odpowiada…</string>
+    <string id="StepBleLabel">Przesył przez telefon</string>
+    <string id="StepSttLabel">Rozpoznawanie mowy</string>
+    <string id="StepAgentLabel">Odpowiedź agenta</string>
+    <string id="ApprovalNote">Otwórz w telefonie — bez zgody z zegarka</string>
+    <string id="TruncatedNote">Pełna odpowiedź w telefonie</string>
+    <string id="ErrNoPhoneTitle">Brak telefonu</string>
+    <string id="ErrNoPhoneDesc">Zbliż telefon i sprawdź Bluetooth oraz Garmin Connect.</string>
+    <string id="ErrIosTitle">Otwórz Desk na telefonie</string>
+    <string id="ErrIosDesc">System uśpił Desk w tle. Otwórz go raz i ponów.</string>
+    <string id="ErrPcOffTitle">Komputer nie odpowiada</string>
+    <string id="ErrPcOffDesc">Komputer jest uśpiony albo Desk nie działa.</string>
+    <string id="ErrMicBgTitle">Nagrywanie przerwane</string>
+    <string id="ErrMicBgDesc">Mikrofon działa tylko na otwartym ekranie.</string>
+    <string id="ErrMicFmtTitle">Brak wsparcia audio</string>
+    <string id="ErrMicFmtDesc">Zegarek nie udostępnia wymaganego formatu audio.</string>
+</strings>

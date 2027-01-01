@@ -1,0 +1,55 @@
+<?xml version="1.0"?>
+<!--
+  Garmin Connect IQ 9.3+ (API Level 6.0.3+) — „Powiedz do Deska”
+  Rodzina zegarków z wbudowanym mikrofonem.
+  Zobacz README.md, jak dodać nowe warianty (np. fenix9* / enduro4 / fenix8pro*)
+  zainstalowane w lokalnym Connect IQ SDK Managerze.
+-->
+<iq:manifest version="3" xmlns:iq="http://www.garmin.com/xml/connectiq">
+    <iq:application
+        id="d35c93014a7b4f1e9c2d8a1e7b6f5001"
+        type="watch-app"
+        name="@Strings.AppName"
+        entry="DeskVoiceApp"
+        launcherIcon="@Drawables.LauncherIcon"
+        minApiLevel="6.0.3">
+
+        <iq:products>
+            <!-- Seria Fenix 8 (AMOLED i Solar) -->
+            <iq:product id="fenix843mm"/>
+            <iq:product id="fenix847mm"/>
+            <iq:product id="fenix8solar47mm"/>
+            <iq:product id="fenix8solar51mm"/>
+            <!-- Enduro 3 -->
+            <iq:product id="enduro3"/>
+            <!-- Forerunner z mikrofonem -->
+            <iq:product id="fr57047mm"/>
+            <iq:product id="fr970"/>
+            <!-- Venu 4 -->
+            <iq:product id="venu4"/>
+            <!--
+              Nowe modele z SDK 9.3+ (odkomentuj po pobraniu paczek urządzeń w SDK Managerze):
+              <iq:product id="fenix8pro47mm"/>
+              <iq:product id="fenix943mm"/>
+              <iq:product id="fenix947mm"/>
+              <iq:product id="fenix951mm"/>
+              <iq:product id="enduro4"/>
+              <iq:product id="fr57042mm"/>
+            -->
+        </iq:products>
+
+        <iq:permissions>
+            <!-- Mikrofon wyłącznie na pierwszym planie (API 6.0.3+) -->
+            <iq:uses-permission id="AudioInput"/>
+            <!-- Dwukierunkowa komunikacja BLE z aplikacją Desk na telefonie -->
+            <iq:uses-permission id="Communications"/>
+        </iq:permissions>
+
+        <iq:languages>
+            <iq:language>pol</iq:language>
+            <iq:language>eng</iq:language>
+        </iq:languages>
+
+        <iq:barrels/>
+    </iq:application>
+</iq:manifest>
