@@ -1,10 +1,23 @@
 # Pokaż raz, Desk powtórzy
 
-Data: 1.01.2027. Gałąź `wf/automaty/pokaz-raz-makieta`. Makieta: „Pokaż raz, Desk powtórzy” (`docs/mockups/pokaz-raz`), wersja 1, **czeka na ocenę właściciela**. Kodu aplikacji nie zmieniono.
+Data: 1.01.2027. Gałąź `wf/automaty/pokaz-raz-makieta`. Makieta: „Pokaż raz, Desk powtórzy” (`docs/mockups/pokaz-raz`), wersja 1, **przyjęta przez właściciela 1.01.2027**.
 
 **O co chodzi.** Właściciel robi coś raz, na przykład eksport raportu. Desk zapisuje kroki i potem powtarza je skrótem, głosem albo przyciskiem, bez agenta. Agent wchodzi tylko na prośbę, gdy program się zmienił.
 
 Podstawa: kod Deska i dokumentacja systemów. **Niczego tu nie próbowano na żywo.** Lista prób jest na końcu. Ścieżki względem `apps/desktop/src-tauri/src/screen`.
+
+## Stan budowy
+
+Na tej gałęzi, niewydane i jeszcze do niczego niepodłączone:
+
+| Co | Gdzie |
+| --- | --- |
+| Stały identyfikator elementu na trzech systemach | `Thing::id` w `quick/judge.rs`, odczyt w `quick/tree.rs`, `win.rs`, `linux.rs` |
+| Szukanie celu: dokładnie jeden albo żaden | `replay/target.rs` |
+| Kolejne kroki, zgoda hamulca, powody zatrzymania | `replay/play.rs`, na atrapie ekranu (`Hands`) |
+| Zapis, po jednym pliku na powtórkę | `replay/store.rs` |
+
+Nie ma jeszcze: nagrywania, prawdziwych `Hands`, poleceń dla okna ani ekranu. **Reguł hamulca nie zmieniono** („Zamówienia” nadal liczy się jak zakup): to rozluźnia ochronę także dla agentów, więc czeka na osobny przegląd. Inaczej niż w planie niżej: zamiast `expect` krok ma `quiet` (po naciśnięciu nic nie było widać) i `to` (stan pola wyboru po kliknięciu, żeby drugie kliknięcie go nie odznaczyło), a pole z tekstem człowieka jest nadpisywane tylko wtedy, gdy coś w nim stało także przy nagraniu (`replace`).
 
 ## Wnioski
 
@@ -83,14 +96,13 @@ Jeden plik JSON na powtórkę w danych aplikacji (`replays/<id>.json`), obrazki 
   "version": 1, "id": "raport-faktur", "name": "Raport faktur dla księgowej",
   "keys": "ctrl+alt+f", "voice": "zrób raport faktur",
   "steps": [
-    { "do": "open", "app": { "mac": "com.example.sprzedaz" } },
+    { "do": "open", "app": "com.example.sprzedaz" },
     { "do": "press", "target": {
         "app": "com.example.sprzedaz", "window": "Faktury", "role": "AXButton",
         "names": ["Eksportuj CSV"], "id": "exportCsv", "web": false,
-        "path": ["AXToolbar"], "near": ["Miesiąc", "Przekaż księgowej"] },
-      "picture": "3.png", "expect": "window" },
-    { "do": "type", "target": { "role": "AXTextField", "names": ["Miesiąc"] }, "text": "grudzień 2026", "ask": true },
-    { "do": "yourself", "why": "password", "target": { "role": "AXTextField", "names": ["Hasło do poczty"] } }
+        "path": ["AXScrollArea"], "near": ["Miesiąc", "Przekaż księgowej"] } },
+    { "do": "type", "target": { "role": "AXTextField", "names": ["Miesiąc"] }, "text": "grudzień 2026", "ask": true, "replace": true },
+    { "do": "yourself", "target": { "role": "AXTextField", "names": ["Hasło do poczty"], "secret": true } }
   ]
 }
 ```
@@ -98,7 +110,7 @@ Jeden plik JSON na powtórkę w danych aplikacji (`replays/<id>.json`), obrazki 
 - **Role i nazwy są te same co w `judge`**, już wspólne dla trzech systemów. Nagranie działa jednak tylko w systemie, w którym powstało, bo programy inaczej nazywają swoje części.
 - **`id`**: `AXIdentifier`, `AutomationId`, a na Linuksie `accessible-id`. Pomaga, ale nie wystarcza. Microsoft wymaga, by `AutomationId` był ten sam w każdym uruchomieniu i języku, lecz nie musi być jedyny i nie każdy program go podaje. Strony często losują identyfikatory, więc przy `web: true` liczy się słabiej.
 - **Nie zapisujemy `Thing::key`.** Na Macu żyje razem z oknem, a na Windowsie zawiera miejsce i rozmiar (`element_key`). Tak samo `RuntimeId`, które system może użyć ponownie.
-- **`expect`**: co się zmieniło po kroku przy nagrywaniu (okno, wartość, zaznaczenie, nic). Powtórka czeka właśnie na to.
+- **`quiet` i `to`**: czego powtórka ma się spodziewać po kroku. Bez nich czeka na widoczną zmianę, a gdy jej nie ma, staje.
 - **Zmienne części nazw.** Tytuł „Faktury (37)” porównujemy bez liczb i dat.
 
 ### Szukanie celu

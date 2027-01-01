@@ -444,13 +444,14 @@ async fn read_node(
     parent: Option<usize>,
 ) -> Option<(RawAtspiNode, Vec<(String, String)>)> {
     let proxy = accessible(conn, bus, path).await.ok()?;
-    let (role, states, interfaces, name, description, help) = tokio::join!(
+    let (role, states, interfaces, name, description, help, id) = tokio::join!(
         proxy.get_role(),
         proxy.get_state(),
         proxy.get_interfaces(),
         proxy.name(),
         proxy.description(),
         proxy.help_text(),
+        proxy.accessible_id(),
     );
     let (role, states) = (map_role(role.ok()?), states.ok()?);
     let mut unread = interfaces.is_err();
@@ -497,6 +498,7 @@ async fn read_node(
         name: name.unwrap_or_default(),
         description: description.unwrap_or_default(),
         help: help.unwrap_or_default(),
+        id: id.unwrap_or_default(),
         rect: Rect {
             x: f64::from(x),
             y: f64::from(y),
