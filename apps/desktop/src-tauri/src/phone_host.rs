@@ -45,6 +45,14 @@ pub(crate) fn run(app: &AppHandle, node: &str, action: Action) -> Result<Value, 
     match action {
         Action::Computer => Ok(computer(app)),
         Action::Overview => Ok(overview(app)),
+        Action::ReplyToNotice { reply, text } => {
+            let slug = crate::inbox::take_reply(app, &reply).ok_or("stale")?;
+            // Only a chat message. No bot management, permission answer or terminal fallback.
+            let ask = Action::Say { slug, text, files: vec![], quote: true };
+            let answer = phone_window::ask(app, &json!(ask), WRITE)?;
+            if answer.is_null() { return Err("stale".into()); }
+            Ok(answer)
+        }
         Action::Say { .. } | Action::Interrupt { .. } => {
             // A tile that shows the chat has a conversation of its own, apart from its terminal: the phone writes
             // where the owner looks. No answer is an error, never a second delivery to the terminal.

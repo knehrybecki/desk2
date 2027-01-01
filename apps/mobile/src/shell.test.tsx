@@ -29,6 +29,8 @@ const env = vi.hoisted(() => ({
   desk: {} as any,
   reports: [] as string[],
   tags: {} as Record<string, string>,
+  shortcut: null as string | null,
+  trigger: () => {},
   link: null as null | ((e: { url: string }) => void),
 }));
 vi.mock('./pushServer', () => ({ allowSending: async () => ({ keyOf: () => null, registered: Promise.resolve(true) }), hostOfTag: async (tag: string) => env.tags[tag] ?? null, tagsOf: async () => [], stopSending: async () => true, finishStopping: async () => true }));
@@ -86,6 +88,10 @@ vi.mock('./i18n', () => ({
 }));
 vi.mock('./theme', () => ({ ThemeProvider: 'ThemeProvider', useTheme: () => ({ look: 'obsidian', setLook: (id: string) => env.looks.push(id), reducedMotion: false }) }));
 vi.mock('./useDeskTransport', () => ({ useDeskTransport: () => env.desk }));
+vi.mock('../modules/desk-iroh/src', () => ({ loadDeskIroh: () => ({
+  takeDictationLink: () => { const url = env.shortcut; env.shortcut = null; return url; },
+  addListener: (_: string, run: () => void) => { env.trigger = run; return { remove() {} }; },
+}) }));
 vi.mock('./demo/DemoShell', () => ({ DemoShell: 'DemoShell' }));
 const names = (...all: string[]) => Object.fromEntries(all.map((n) => [n, n]));
 vi.mock('./components/Toast', () => ({ Toast: 'Toast' }));
@@ -215,6 +221,7 @@ beforeEach(() => {
   env.permission = 'granted';
   env.settingsOpened = 0;
   env.os = 'ios';
+  env.shortcut = null;
   env.store.clear();
   env.failSubstr = null;
   env.botNotifs.length = 0;
@@ -225,6 +232,45 @@ beforeEach(() => {
   rt = createRuntime();
 });
 afterEach(() => { rt.unmount(); vi.useRealTimers(); });
+
+it('only the private Action Button link starts the mic, in the visible chat and once after returning to the foreground', async () => {
+  const start = vi.fn(async () => true);
+  const s = await shell({}, { native: { startCallAudio: start } });
+  env.link!({ url: 'desk://dictate' });
+  await s.settle();
+  expect(start).not.toHaveBeenCalled();
+  env.shortcut = 'desk://dictate?pc=other';
+  env.trigger();
+  await s.settle();
+  expect(start).not.toHaveBeenCalled();
+  s.get('HomeScreen').onOpen(slug);
+  await s.settle();
+  s.composer().onDraft('keep this');
+  env.app.go('background');
+  await s.settle();
+  env.shortcut = 'desk://dictate';
+  await s.settle();
+  expect(start).not.toHaveBeenCalled();
+  env.app.go('active');
+  await s.settle();
+  env.trigger();
+  await s.settle();
+  expect(s.composer()).toMatchObject({ dictating: true, draft: 'keep this' });
+  expect(start).toHaveBeenCalledTimes(1);
+  expect(s.actions('say')).toEqual([]);
+  expect(s.actions('answer')).toEqual([]);
+});
+
+it('consumes a cold shortcut only when pairing is loaded and opens a new unsent draft', async () => {
+  env.shortcut = 'desk://dictate';
+  const s = await shell({}, { starting: true, native: { startCallAudio: async () => true } });
+  expect(env.shortcut).toBe('desk://dictate');
+  s.all.starting = false;
+  await s.settle();
+  expect(s.get('ChatScreen').chat.title).toBe(words('en').newTalk);
+  expect(s.composer().dictating).toBe(true);
+  expect(s.actions('newTalk')).toEqual([]);
+});
 
 describe('"Stop" in the notification of Android', () => {
   /** The service as the app sees it: a stop holds until `clearStop`. */

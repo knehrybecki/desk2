@@ -4,11 +4,22 @@ import { createRuntime, flush, type Runtime } from './testing/hookRuntime';
 vi.mock('react', async () => (await import('./testing/hookRuntime')).reactMock);
 
 const env = vi.hoisted(() => ({
+  reply: (_message: any) => {},
+  state: 'active',
+  unlock: () => {},
+  locked: false,
   receive: null as null | ((e: { url: string }) => void),
   native: null as any,
   store: new Map<string, string>(),
 }));
 vi.mock('react-native', () => ({
+  AppState: {
+    get currentState() { return env.state; },
+    addEventListener: (_: string, fn: (s: string) => void) => {
+      env.unlock = () => { env.locked = false; env.state = 'active'; fn('active'); };
+      return { remove() {} };
+    },
+  },
   Platform: { OS: 'ios' },
   Settings: { get: () => undefined, set: () => {} },
   Linking: {
@@ -21,10 +32,14 @@ vi.mock('react-native', () => ({
 }));
 vi.mock('../modules/desk-iroh/src', () => ({ loadDeskIroh: () => env.native, NATIVE_UNAVAILABLE_MESSAGE: 'native unavailable' }));
 const server = vi.hoisted(() => ({ dropped: [] as string[] }));
-vi.mock('./pushServer', () => ({ dropSending: async (host: string) => { server.dropped.push(host); return true; } }));
+vi.mock('./pushServer', () => ({ hostOfTag: async (tag: string) => tag === 'fromA' ? 'nodeA' : null, dropSending: async (host: string) => { server.dropped.push(host); return true; } }));
+vi.mock('./approvalNotificationService', () => ({
+  subscribeToNoticeReplies: (fn: typeof env.reply) => { env.reply = fn; return () => {}; },
+  noticeReplyFailed: async () => {},
+}));
 vi.mock('expo-secure-store', () => ({
   WHEN_UNLOCKED_THIS_DEVICE_ONLY: 'x',
-  getItemAsync: async (key: string) => env.store.get(key) ?? null,
+  getItemAsync: async (key: string) => { if (env.locked) throw new Error('locked'); return env.store.get(key) ?? null; },
   setItemAsync: async (key: string, value: string) => { env.store.set(key, value); },
   deleteItemAsync: async (key: string) => { env.store.delete(key); },
 }));
@@ -67,6 +82,8 @@ const pair = async (url: string) => {
 const kept = async () => { const { hosts, at } = await loadHosts(); return { nodes: hosts.map((h) => h.node), at }; };
 
 beforeEach(() => {
+  env.state = 'active';
+  env.locked = false;
   server.dropped = [];
   env.store.clear();
   rt = createRuntime();
@@ -194,6 +211,7 @@ describe('useDeskTransport', () => {
 
   /** Computers by node; a silent one takes every question and never answers, or does not even let itself be dialed. */
   function computers(silent: Set<string>, undialable = new Set<string>()) {
+    const messages: unknown[] = [];
     const nodes = new Map<number, string>();
     const late: Array<() => void> = [];
     const closed: string[] = [];
@@ -208,15 +226,46 @@ describe('useDeskTransport', () => {
       request: async (h: number, raw: string) => {
         const node = nodes.get(h)!;
         if (silent.has(node)) await new Promise<void>((done) => { late.push(done); });
-        const { type } = JSON.parse(raw);
+        const { type, action } = JSON.parse(raw);
+        if (type === 'do') { messages.push({ node, action }); return JSON.stringify({ type: 'done', data: {} }); }
         if (type === 'connect') paired.push(node);
         return JSON.stringify(type === 'connect' ? { type: 'paired' } : { type: 'sessions', sessions: [] });
       },
       close: async (h: number) => { closed.push(nodes.get(h)!); },
       generateSecretKey: () => 'a'.repeat(64),
     };
-    return { late, closed, paired };
+    return { late, closed, paired, messages };
   }
+
+  it('waits for unlock on cold launch and sends Watch text only to its paired sender, even with another computer selected', async () => {
+    const { messages } = computers(new Set());
+    hook();
+    await flush();
+    await pair(code('nodeA'));
+    await pair(code('nodeB'));
+    rt.unmount();
+    rt = createRuntime();
+    env.state = 'background';
+    env.locked = true;
+    hook();
+    const reply = { from: 'fromA', reply: 'c'.repeat(32), text: 'Yes', date: Date.now() };
+    env.reply(reply);
+    await flush();
+    expect(messages).toEqual([]);
+    env.unlock();
+    await flush();
+    expect(hook().transport.host?.node).toBe('nodeB');
+    expect(messages).toEqual([{ node: 'nodeA', action: { kind: 'replyToNotice', reply: reply.reply, text: 'Yes' } }]);
+    env.state = 'background';
+    env.reply({ ...reply, reply: 'd'.repeat(32) });
+    await flush();
+    expect(messages[1]).toMatchObject({ node: 'nodeA' });
+    await hook().disconnect('nodeA');
+    env.reply(reply);
+    env.reply({ ...reply, from: 'unknown' });
+    await flush();
+    expect(messages).toHaveLength(2);
+  });
 
   it('a silent old computer holds nothing up, and its late answer changes nothing at the new one', async () => {
     vi.useFakeTimers();

@@ -1,5 +1,6 @@
 import ExpoModulesCore
 import DeskIrohC
+import UIKit
 
 /// Swift side of the iroh client: calls the Rust staticlib through its C ABI
 /// (native/desk-iroh/desk_iroh.h). The Rust calls block, so every async
@@ -14,10 +15,33 @@ public class DeskIrohModule: Module {
   private let requestQueue = DispatchQueue(label: "desk.iroh.request", qos: .userInitiated, attributes: .concurrent)
   private let audioLock = NSLock()
   private var activeAudio: CallAudioEngine?
+  private var dictationObserver: NSObjectProtocol?
+  private var replies = Set<UIBackgroundTaskIdentifier>()
 
   public func definition() -> ModuleDefinition {
     Name("DeskIroh")
-    Events("onCallAudioEvent", "onCallAudioLevel")
+    Events("onCallAudioEvent", "onCallAudioLevel", "onDictationLink")
+
+    OnCreate {
+      self.dictationObserver = NotificationCenter.default.addObserver(forName: DeskDictationLink.ready, object: nil, queue: .main) { [weak self] _ in
+        self?.sendEvent("onDictationLink", [:])
+      }
+    }
+    Function("takeDictationLink") { DeskDictationLink.take() }
+
+    // Expo completes the notification callback before JS has dialed the computer.
+    AsyncFunction("beginNoticeReply") { () -> String in
+      var task = UIBackgroundTaskIdentifier.invalid
+      task = UIApplication.shared.beginBackgroundTask(withName: "Desk reply") { [weak self] in
+        self?.endReply(task)
+      }
+      if task != .invalid { self.replies.insert(task) }
+      return String(task.rawValue)
+    }.runOnQueue(.main)
+
+    AsyncFunction("endNoticeReply") { (id: String) in
+      if let raw = Int(id) { self.endReply(UIBackgroundTaskIdentifier(rawValue: raw)) }
+    }.runOnQueue(.main)
 
     Function("generateSecretKey") { () -> String in
       guard let p = desk_iroh_generate_key() else { return "" }
@@ -117,9 +141,15 @@ public class DeskIrohModule: Module {
     }.runOnQueue(queue)
 
     OnDestroy {
+      if let observer = self.dictationObserver { NotificationCenter.default.removeObserver(observer) }
+      DispatchQueue.main.async { self.replies.forEach { self.endReply($0) } }
       self.stopActiveAudio()
       self.registry.destroyAll()
     }
+  }
+
+  private func endReply(_ task: UIBackgroundTaskIdentifier) {
+    if replies.remove(task) != nil { UIApplication.shared.endBackgroundTask(task) }
   }
 
   private func stopActiveAudio() {

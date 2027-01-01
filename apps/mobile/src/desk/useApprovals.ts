@@ -81,7 +81,7 @@ export function useApprovals({ transport, off, quiet, t, w, locale, name = '', n
   }, []);
 
   useEffect(() => {
-    registerApprovalNotificationCategory({ reject: t.notifActionReject, channelName: t.notifChannelName }).catch(() => {});
+    registerApprovalNotificationCategory({ reject: t.notifActionReject, channelName: t.notifChannelName, reply: w.reply, send: w.send, message: w.message }).catch(() => {});
   }, [locale]); // eslint-disable-line react-hooks/exhaustive-deps -- the texts change only with the language
 
   useEffect(() => {

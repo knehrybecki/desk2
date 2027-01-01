@@ -1811,6 +1811,8 @@ export type PhoneAction =
   | { kind: "savePicture"; slug: string; id: string }
   /** `quote`: the text is a bot's own report sent back to it: Desk reads no order for itself in it. */
   | { kind: "say"; slug: string; text: string; files?: string[]; quote?: boolean }
+  /** One-use reference from the iPhone notification. Only the sending computer resolves it to a chat. */
+  | { kind: "replyToNotice"; reply: string; text: string }
   | { kind: "interrupt"; slug: string }
   /**
    * Yes or no to `PhoneChat.pending`, or the answers by the text of each question. `always`: also the next requests of

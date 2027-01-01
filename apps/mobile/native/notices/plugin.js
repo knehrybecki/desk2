@@ -4,10 +4,11 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
-const { withDangerousMod, withEntitlementsPlist, withXcodeProject } = require('expo/config-plugins');
+const { IOSConfig, withDangerousMod, withEntitlementsPlist, withXcodeProject } = require('expo/config-plugins');
 
 const NAME = 'DeskNotices';
 const SOURCE = 'NoticeNames.swift';
+const INTENT = 'DictateToDesk.swift';
 
 const plist = (body) => `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -90,6 +91,14 @@ const withNotices = (config) => {
     return mod;
   }]);
   return withXcodeProject(config, (mod) => {
+    // App Intents metadata belongs to the application, not the notification service extension.
+    const project = mod.modResults;
+    const groupName = mod.modRequest.projectName;
+    const filepath = path.join(groupName, INTENT);
+    fs.copyFileSync(path.join(__dirname, INTENT), path.join(mod.modRequest.platformProjectRoot, filepath));
+    if (!project.hasFile(filepath)) {
+      IOSConfig.XcodeUtils.addBuildSourceFileToGroup({ project, groupName, filepath, targetUuid: project.getFirstTarget().uuid });
+    }
     addExtension(mod.modResults, { bundleIdentifier: mod.ios.bundleIdentifier, version: mod.version, buildNumber: mod.ios.buildNumber ?? '1' });
     return mod;
   });
