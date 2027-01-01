@@ -48,7 +48,11 @@ export function wakeSentence(t: BotTrigger, project: string, tr: Tr): string {
     case "gitPush": return t.branch
       ? fill(tr("Obudzi się, gdy wypchniesz zmiany z {project} na gałąź {branch}."), { project: at, branch: t.branch })
       : fill(tr("Obudzi się, gdy wypchniesz zmiany z {project} na dowolną gałąź."), { project: at });
-    case "gitPr": return fill(tr("Obudzi się, gdy w {project} pojawi się nowy PR."), { project: at });
+    case "gitPr": return fill(tr("Obudzi się, gdy w {project} pojawi się lub zmieni PR."), { project: at });
+    case "gitIssue": return fill(tr(t.label ? "Obudzi się, gdy w {project} pojawi się lub zmieni zgłoszenie z etykietą {label}." : "Obudzi się, gdy w {project} pojawi się lub zmieni zgłoszenie."), { project: at, label: t.label ?? "" });
+    case "testResult": return fill(tr("Obudzi się, gdy w {project} na gałęzi {branch} {when}."), {
+      project: at, branch: t.branch || tr("dowolnej"), when: tr(t.failuresOnly === false ? "testy się skończą" : "testy się nie udadzą"),
+    });
     case "webhook": return fill(tr("Obudzi się, gdy inny program wywoła adres {path}."), { path: t.path });
   }
 }
@@ -62,14 +66,14 @@ export function routineName(t: EventTrigger, project: string, tr: Tr): { title: 
       return { title, at: baseName(folderOf(t, project)) };
     }
     case "gitPush": return { title: t.branch ? fill(tr("Push na gałąź {branch}"), { branch: t.branch }) : tr("Push na dowolną gałąź"), at: baseName(project) };
-    case "gitPr": return { title: tr("Nowy PR"), at: baseName(project) };
+    case "gitPr": case "gitIssue": case "testResult": return { title: triggerLabel(t, tr), at: baseName(project) };
     case "webhook": return { title: triggerLabel(t, tr), at: "" };
   }
 }
 
 /** The name that `trouble.source` has for this trigger. */
 const sourceOf = (t: EventTrigger, project: string) =>
-  t.kind === "fileChange" ? `folder|${folderOf(t, project)}` : t.kind === "gitPush" ? "git" : t.kind === "gitPr" ? "github" : "webhook";
+  t.kind === "fileChange" ? `folder|${folderOf(t, project)}` : ({ gitPush: "git", gitPr: "github", gitIssue: "issues", testResult: "ci", webhook: "webhook" })[t.kind];
 
 /** The trigger that cannot be read now. */
 export const troubled = (bot: Bot): EventTrigger | undefined => {
@@ -136,6 +140,8 @@ function thing(h: BotHappening, tr: Tr): string {
     case "added": case "changed": case "removed": return shortName(h);
     case "push": return fill(tr("Push na gałąź {branch}"), { branch: h.name });
     case "pull": return `PR #${h.name}`;
+    case "issue": return `${tr("Zgłoszenie")} #${h.name}`;
+    case "testResult": return h.github?.kind === "testResult" ? [h.github.name, h.github.branch, h.github.conclusion].filter(Boolean).join(" · ") : `CI #${h.name}`;
     case "call": return `Webhook ${h.name}`;
   }
 }
@@ -165,7 +171,9 @@ export function wokeBy(run: BotRun, tr: Tr): string | null {
       case "changed": return fill(tr("Obudziła go zmiana pliku {name}"), { name: shortName(h) }) + at;
       case "removed": return fill(tr("Obudziło go usunięcie pliku {name}"), { name: shortName(h) }) + at;
       case "push": return fill(tr("Obudził go push na gałąź {branch}"), { branch: h.name });
-      case "pull": return fill(tr("Obudził go nowy PR #{number}"), { number: h.name });
+      case "pull": return fill(tr(h.github ? "Obudził go PR #{number}" : "Obudził go nowy PR #{number}"), { number: h.name });
+      case "issue": return fill(tr("Obudziło go zgłoszenie #{number}"), { number: h.name });
+      case "testResult": return fill(tr("Obudził go wynik testów {result}"), { result: thing(h, tr) });
       case "call": return tr("Obudził go webhook");
     }
   }

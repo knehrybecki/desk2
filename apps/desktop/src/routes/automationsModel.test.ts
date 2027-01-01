@@ -50,7 +50,7 @@ describe("automations model", () => {
     expect(isJob(bot({ triggers: [{ kind: "gitPr" }] }))).toBe(false);
     expect(scheduleLabel(bot())).toBe("Codziennie o 8:30");
     expect(scheduleLabel(bot({ triggers: [{ kind: "schedule", cron: "5 4 * * 2" }] }))).toBe("Cron 5 4 * * 2");
-    expect(scheduleLabel(bot({ triggers: [{ kind: "gitPr" }] }))).toBe("PR otwarty");
+    expect(scheduleLabel(bot({ triggers: [{ kind: "gitPr" }] }))).toBe("Nowy lub zmieniony PR");
   });
 
   it("formats durations and run times", () => {
@@ -92,8 +92,10 @@ describe("automations model", () => {
     for (const triggers of [
       [{ kind: "webhook", path: "repair" }, { kind: "manual" }],
       [{ kind: "gitPr" }], [{ kind: "schedule", cron: "30 8 * * 1-5" }],
+      [{ kind: "testResult", failuresOnly: false }, { kind: "testResult", branch: "dev", failuresOnly: true }],
+      [{ kind: "gitIssue", label: "błąd" }, { kind: "gitIssue", label: "docs" }, { kind: "gitPr" }],
       [{ kind: "gitPush", branch: "feature/foo" }], [{ kind: "fileChange", glob: "src/**/*.ts" }],
-    ] as typeof base.triggers[]) {
+    ] satisfies (typeof base.triggers)[]) {
       const spec = { ...base, avatar: "bot-pr", permissions: { ...base.permissions, mode: "read" as const }, triggers };
       expect(specFromDraft(draftFromSpec("project", spec))).toEqual(spec);
     }

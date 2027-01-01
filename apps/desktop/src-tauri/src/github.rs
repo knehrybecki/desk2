@@ -45,7 +45,7 @@ fn parse(lines: &str) -> Vec<Repo> {
 }
 
 /// `owner/name` from GitHub: never an option for gh or git.
-fn valid_repo(full_name: &str) -> bool {
+pub(crate) fn valid_repo(full_name: &str) -> bool {
     let mut parts = full_name.split('/');
     let ok = |s: Option<&str>| {
         s.is_some_and(|s| {

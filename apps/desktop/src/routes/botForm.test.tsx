@@ -79,11 +79,15 @@ afterEach(async () => {
 });
 
 it("saves the silence of a bot that has nothing new", async () => {
+  const triggers: Bot["triggers"] = [
+    { kind: "schedule", cron: "0 9 * * *" }, { kind: "testResult", branch: "main", failuresOnly: false }, { kind: "gitIssue", label: "bug" },
+  ];
+  vi.mocked(api.automationsList).mockResolvedValue([{ ...news, projectPath: "/app", triggers }]);
   await openForm("Edytuj bota");
   expect(box("Cisza, gdy nie ma nic nowego").checked).toBe(false);
   await click(box("Cisza, gdy nie ma nic nowego"));
   await save();
-  expect(update).toHaveBeenCalledWith("bot-1", expect.objectContaining({ quietWhenNoAction: true }));
+  expect(update).toHaveBeenCalledWith("bot-1", expect.objectContaining({ quietWhenNoAction: true, triggers }));
 });
 
 it("has the silence in English", async () => {

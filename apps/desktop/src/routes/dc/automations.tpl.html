@@ -369,12 +369,19 @@
 
             <sc-if value="{{eventBased}}" hint-placeholder-val="{{false}}">
               <div class="row wrap" style="gap:4px;margin-top:4px" role="group" aria-label="Zdarzenie">
-                <sc-for list="{{events}}" as="event" hint-placeholder-count="4">
+                <sc-for list="{{events}}" as="event" hint-placeholder-count="6">
                   <button type="button" class="chip" aria-pressed="{{event.selected}}" onClick="{{event.pick}}">{{event.name}}</button>
                 </sc-for>
               </div>
-              <sc-if value="{{gitPr}}"><span class="caption muted">Sprawdza otwarte PR co 2 minuty (wymaga gh).</span></sc-if>
-              <sc-if value="{{gitPush}}"><input class="field mono" style="margin-top:4px" autoCorrect="off" autoCapitalize="none" autoComplete="off" spellCheck="{{false}}" value="{{draft.branch}}" onChange="{{typeBranch}}" placeholder="Gałąź (puste = wszystkie)" aria-label="Gałąź"></sc-if>
+              <sc-if value="{{hasBranch}}"><input class="field mono" style="margin-top:4px" autoCorrect="off" autoCapitalize="none" autoComplete="off" spellCheck="{{false}}" value="{{draft.branch}}" onChange="{{typeBranch}}" placeholder="Gałąź (puste = wszystkie)" aria-label="Gałąź"></sc-if>
+              <sc-if value="{{testResult}}">
+                <select class="field" value="{{resultMode}}" onChange="{{pickResult}}" aria-label="Obudź, gdy">
+                  <option value="failed">testy się nie udadzą</option>
+                  <option value="all">testy się skończą</option>
+                </select>
+              </sc-if>
+              <sc-if value="{{gitIssue}}"><input class="field" value="{{draft.issueLabel}}" onChange="{{typeIssueLabel}}" placeholder="Dowolne zgłoszenie" aria-label="Etykieta"></sc-if>
+              <sc-if value="{{github}}"><span class="caption muted">{{readerHint}}</span></sc-if>
               <sc-if value="{{webhook}}"><input class="field mono" style="margin-top:4px" autoCorrect="off" autoCapitalize="none" autoComplete="off" spellCheck="{{false}}" value="{{draft.path}}" onChange="{{typePath}}" placeholder="/webhook" aria-label="Ścieżka webhooka"></sc-if>
               <sc-if value="{{fileChange}}"><input class="field mono" style="margin-top:4px" autoCorrect="off" autoCapitalize="none" autoComplete="off" spellCheck="{{false}}" value="{{draft.glob}}" onChange="{{typeGlob}}" placeholder="src/**/*.ts" aria-label="Wzorzec plików"></sc-if>
             </sc-if>

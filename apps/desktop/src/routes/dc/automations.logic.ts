@@ -2,6 +2,7 @@ import { type AvatarState, type BotPermissionMode, type BotReply, type BotSpec, 
 import { DCLogic } from "@/dc/logic";
 import {
   AGENTS, EVENTS, FULL_ACCESS, REPLIES, SCHEDULES, draftFromSpec, isJob, specFromDraft, triggerLabel, trimMemory, validLimit,
+  canReadGitHub, isGitHub, READER_HINT, READER_REQUIRED,
   type BotView, type JobDraft, type JobView,
 } from "../automationsModel";
 import { mcpLogRows } from "../mcpModel";
@@ -261,6 +262,7 @@ export class Component extends DCLogic<Props, State> {
     };
     const preset = SCHEDULES[draft.preset];
     const timed = draft.kind === "schedule";
+    const github = draft.kind === "gitPr" || draft.kind === "gitIssue" || draft.kind === "testResult";
     const custom = timed && !preset.cron;
     const channels = (Object.keys(REPLIES) as BotReply[]).map((id) => {
       const disabled = id === "phonePush" && !paired;
@@ -271,7 +273,7 @@ export class Component extends DCLogic<Props, State> {
       };
     });
     const additionalTriggers = draft.additional
-      .filter((t) => t.kind !== draft.kind)
+      .filter((t) => t.kind !== draft.kind || t.kind === "testResult" || t.kind === "gitIssue")
       .map((t) => ({
         label: triggerLabel(t, (s) => this.tr(s)),
         remove: () => change({ additional: draft.additional.filter((x) => x !== t) }),
@@ -387,6 +389,11 @@ export class Component extends DCLogic<Props, State> {
       typeGlob: (e: Input) => change({ glob: e.target.value }),
       typePath: (e: Input) => change({ path: e.target.value }),
       typeBranch: (e: Input) => change({ branch: e.target.value }),
+      typeIssueLabel: (e: Input) => change({ issueLabel: e.target.value }),
+      pickResult: (e: Input) => change({ failuresOnly: e.target.value !== "all" }),
+      testResult: draft.kind === "testResult", resultMode: draft.failuresOnly ? "failed" : "all",
+      hasBranch: draft.kind === "gitPush" || draft.kind === "testResult",
+      gitIssue: draft.kind === "gitIssue", github, readerHint: this.tr(canReadGitHub(draft.agent) ? READER_HINT : READER_REQUIRED),
       timed, manual: draft.kind === "manual", eventBased: draft.kind in EVENTS,
       fileChange: draft.kind === "fileChange", webhook: draft.kind === "webhook",
       gitPush: draft.kind === "gitPush", gitPr: draft.kind === "gitPr",
@@ -406,6 +413,7 @@ export class Component extends DCLogic<Props, State> {
         const fail = (message: string) => this.setState({ error: this.tr(message) });
         if (!draft.name.trim() || !draft.prompt.trim()) return fail("Wpisz nazwę i polecenie dla agenta.");
         if (!draft.project) return fail("Wybierz folder projektu.");
+        if ((github || draft.additional.some(isGitHub)) && !canReadGitHub(draft.agent)) return fail(READER_REQUIRED);
         if (custom && !validCron(draft.cron.trim())) return fail("Sprawdź pięć pól cron, np. 0 9 * * 1-5.");
         if (!validLimit(draft.dailyLimit)) return fail("Wpisz dodatnią liczbę całkowitą lub zostaw puste pole.");
         if (draft.kind === "fileChange" && !draft.glob.trim()) return fail("Podaj wzorzec względem folderu projektu.");

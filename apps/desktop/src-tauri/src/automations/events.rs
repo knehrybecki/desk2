@@ -12,7 +12,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 const PUSH_INTERVAL: Duration = Duration::from_secs(5);
-const PR_INTERVAL: Duration = Duration::from_secs(120);
+mod github;
+use github::{pulls, rollback_github};
+#[cfg(test)]
+use github::new_pulls;
+const GH_INTERVAL: Duration = Duration::from_secs(120);
 pub(super) type Report = Arc<dyn Fn(String) + Send + Sync>;
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
@@ -21,6 +25,8 @@ enum Source {
     Files { bot: String, folder: Folder },
     Pushes(String),
     Pulls(String),
+    Issues(String),
+    Checks(String),
     Webhooks,
 }
 
@@ -31,6 +37,8 @@ impl Source {
             Self::Files { bot, folder } => format!("files\n{bot}\n{}\n{}\n{}", folder.folder.display(), folder.glob, folder.added),
             Self::Pushes(project) => format!("pushes\n{project}"),
             Self::Pulls(project) => format!("pulls\n{project}"),
+            Self::Issues(project) => format!("issues\n{project}"),
+            Self::Checks(project) => format!("checks\n{project}"),
             Self::Webhooks => return None,
         };
         let hash: String = Sha256::digest(name).iter().take(16).map(|b| format!("{b:02x}")).collect();
@@ -47,6 +55,8 @@ fn sources_of(bot: &Bot) -> impl Iterator<Item = Source> + '_ {
         Trigger::FileChange { .. } => folder::of(trigger, &s.project_path).map(|folder| Source::Files { bot: bot.id.clone(), folder }),
         Trigger::GitPush { .. } => project.cloned().map(Source::Pushes),
         Trigger::GitPr => project.cloned().map(Source::Pulls),
+        Trigger::GitIssue { .. } => project.cloned().map(Source::Issues),
+        Trigger::TestResult { .. } => project.cloned().map(Source::Checks),
         Trigger::Schedule { .. } | Trigger::Manual => None,
     })
 }
@@ -57,6 +67,8 @@ pub(super) fn places(bot: &Bot) -> BTreeSet<String> {
         Source::Files { folder, .. } => folder::place(&folder.folder),
         Source::Pushes(_) => "git".into(),
         Source::Pulls(_) => "github".into(),
+        Source::Issues(_) => "issues".into(),
+        Source::Checks(_) => "ci".into(),
         Source::Webhooks => "webhook".into(),
     }).collect()
 }
@@ -119,7 +131,9 @@ async fn follow(engine: Arc<Automations>, source: Source, report: Report) {
     match source {
         Source::Files { bot, folder } => folder::watch(engine, bot, folder, seen_at, report).await,
         Source::Pushes(project) => poll(engine, project, PUSH_INTERVAL, "git", pushes, rollback_pushes, seen_at, report).await,
-        Source::Pulls(project) => poll(engine, project, PR_INTERVAL, "github", pulls, rollback_pulls, seen_at, report).await,
+        Source::Pulls(project) => poll(engine, project, GH_INTERVAL, "github", pulls, rollback_github, seen_at, report).await,
+        Source::Issues(project) => poll(engine, project, GH_INTERVAL, "issues", github::issues, rollback_github, seen_at, report).await,
+        Source::Checks(project) => poll(engine, project, GH_INTERVAL, "ci", github::checks, rollback_github, seen_at, report).await,
         Source::Webhooks => loop {
             if let Err(e) = webhook::serve(&engine, &report).await {
                 report(e);
@@ -137,13 +151,12 @@ pub(super) fn pause_after(failed: u32) -> Duration {
 pub(super) enum Event {
     /// Branches, each with the commit it was pushed to.
     Pushes { project: String, branches: Vec<(String, String)> },
-    Pulls { project: String, numbers: Vec<u64> },
+    GitHub { project: String, changes: Vec<Happening> },
     Webhook { id: String, path: String, call: String },
 }
 
 impl Event {
-    /// What of it is for this bot. Only names and numbers: never forward a request body, credentials, PR titles or other
-    /// externally supplied text.
+    /// GitHub payloads are reserved for the isolated reader.
     fn of(&self, bot: &Bot) -> Vec<Happening> {
         let s = &bot.spec;
         if s.paused || (!s.host.is_empty() && s.host != "local") {
@@ -155,9 +168,8 @@ impl Event {
                 .filter(|(name, _)| s.triggers.iter().any(|t| matches!(t, Trigger::GitPush { branch } if branch.as_ref().is_none_or(|b| b == name))))
                 .map(|(name, oid)| Happening::new(format!("push|{name}|{oid}"), What::Push, name.clone()))
                 .collect(),
-            Self::Pulls { project, numbers } if project == &s.project_path && s.triggers.contains(&Trigger::GitPr) => {
-                numbers.iter().map(|n| Happening::new(format!("pull|{project}|{n}"), What::Pull, n.to_string())).collect()
-            }
+            Self::GitHub { project, changes } if project == &s.project_path => changes.iter()
+                .filter(|h| !super::wakes::matching_rules(bot, h).is_empty()).cloned().collect(),
             Self::Webhook { id, path, call } if id == &bot.id => s
                 .triggers
                 .iter()
@@ -274,7 +286,9 @@ async fn poll<T: Clone + PartialEq + serde::Serialize + serde::de::DeserializeOw
         let looked = tokio::task::spawn_blocking(move || poll_once(&at, &dir, &before, check, rollback, &file))
             .await;
         let bots: Vec<String> = engine.list().iter()
-            .filter(|b| !b.spec.paused && sources_of(b).any(|s| matches!((&s, kind), (Source::Pushes(p), "git") | (Source::Pulls(p), "github") if *p == project)))
+            .filter(|b| !b.spec.paused && sources_of(b).any(|s| matches!((&s, kind),
+                (Source::Pushes(p), "git") | (Source::Pulls(p), "github") | (Source::Issues(p), "issues")
+                | (Source::Checks(p), "ci") if *p == project)))
             .map(|b| b.id.clone())
             .collect();
         let wait = match looked {
@@ -418,55 +432,6 @@ fn rollback_pushes(
     }
 }
 
-fn pulls(project: &str, previous: &mut Option<BTreeSet<u64>>) -> PollResult {
-    let json = output(
-        project,
-        "gh",
-        &[
-            "pr", "list", "--state", "open", "--limit", "100", "--json", "number",
-        ],
-    )?;
-    new_pulls(project, previous, &json)
-}
-
-fn new_pulls(project: &str, previous: &mut Option<BTreeSet<u64>>, json: &str) -> PollResult {
-    #[derive(serde::Deserialize)]
-    struct Pr {
-        number: u64,
-    }
-    let prs: Vec<Pr> = serde_json::from_str(json).map_err(|e| format!("gh pr list: {e}"))?;
-    let next: BTreeSet<_> = prs.into_iter().map(|pr| pr.number).collect();
-    let Some(old) = previous.replace(next.clone()) else {
-        return Ok(None);
-    };
-    // Closing a PR can bring an older one into a full page.
-    let numbers: Vec<_> = next
-        .difference(&old)
-        .copied()
-        .filter(|n| old.len() < 100 || old.first().is_none_or(|first| n > first))
-        .collect();
-    Ok((!numbers.is_empty()).then(|| Event::Pulls {
-        project: project.into(),
-        numbers,
-    }))
-}
-
-fn rollback_pulls(
-    before: &Option<BTreeSet<u64>>,
-    next: &mut Option<BTreeSet<u64>>,
-    event: &Event,
-    refused: &BTreeSet<String>,
-) {
-    let Event::Pulls { project, numbers } = event else { return };
-    let Some(next_prs) = next.as_mut() else { return };
-    for n in numbers {
-        if refused.contains(&format!("pull|{project}|{n}"))
-            && !before.as_ref().is_some_and(|old| old.contains(n))
-        {
-            next_prs.remove(n);
-        }
-    }
-}
 
 #[cfg(test)]
 mod tests {
@@ -709,12 +674,12 @@ mod tests {
             .unwrap();
         let mut prs = None;
         assert!(
-            new_pulls(project, &mut prs, r#"[{"number":31}]"#)
+            new_pulls(project, &mut prs, r#"[{"updatedAt":"t","number":31}]"#)
                 .unwrap()
                 .is_none()
         );
         assert!(new_pulls(project, &mut prs, "unavailable").is_err());
-        let next = r#"[{"number":32},{"number":31}]"#;
+        let next = r#"[{"updatedAt":"t","number":32},{"updatedAt":"t","number":31}]"#;
         assert!(engine.fire_event(&new_pulls(project, &mut prs, next).unwrap().unwrap()).unwrap().matched);
         let run = result(&mut rx).await;
         assert_eq!(run.bot_id, target.id);
@@ -1075,9 +1040,10 @@ mod tests {
         let _ = result(&mut rx).await;
 
         let seen_at = tmp.path().join("pulls.json");
-        let mut prev: Option<BTreeSet<u64>> = None;
-        prev = poll_once(&e, project, &prev, |p, s| new_pulls(p, s, r#"[{"number":31}]"#), rollback_pulls, &seen_at).unwrap();
-        assert_eq!(prev, Some(BTreeSet::from([31])));
+        let keys = |numbers: &[u64]| numbers.iter().map(|n| format!("pull|{project}|{n}:t:")).collect::<BTreeSet<_>>();
+        let mut prev: Option<BTreeSet<String>> = None;
+        prev = poll_once(&e, project, &prev, |p, s| new_pulls(p, s, r#"[{"updatedAt":"t","number":31}]"#), rollback_github, &seen_at).unwrap();
+        assert_eq!(prev, Some(keys(&[31])));
 
         // Leave room for exactly 1 PR.
         let fill: Vec<_> = (1_000..2_999)
@@ -1086,11 +1052,11 @@ mod tests {
         assert!(e.happened(&target.id, fill, now_ms()).unwrap().is_empty());
         let _ = timeout(Duration::from_millis(200), rx.recv()).await;
 
-        let next_json = r#"[{"number":31},{"number":32},{"number":33}]"#;
-        prev = poll_once(&e, project, &prev, |p, s| new_pulls(p, s, next_json), rollback_pulls, &seen_at).unwrap();
-        assert_eq!(prev, Some(BTreeSet::from([31, 32])), "PR 32 accepted, PR 33 rolled back");
-        let saved: BTreeSet<u64> = serde_json::from_str(&fs::read_to_string(&seen_at).unwrap()).unwrap();
-        assert_eq!(saved, BTreeSet::from([31, 32]));
+        let next_json = r#"[{"updatedAt":"t","number":31},{"updatedAt":"t","number":32},{"updatedAt":"t","number":33}]"#;
+        prev = poll_once(&e, project, &prev, |p, s| new_pulls(p, s, next_json), rollback_github, &seen_at).unwrap();
+        assert_eq!(prev, Some(keys(&[31, 32])), "PR 32 accepted, PR 33 rolled back");
+        let saved: BTreeSet<String> = serde_json::from_str(&fs::read_to_string(&seen_at).unwrap()).unwrap();
+        assert_eq!(saved, keys(&[31, 32]));
         // The notice of the used up daily limit comes on its own time, before this one or after it.
         let mut notice = result(&mut rx).await;
         if notice.id.starts_with("wake-limit-") {
@@ -1099,8 +1065,8 @@ mod tests {
         assert!(notice.id.starts_with("wake-full-"), "expected one wake-full notice, got: {notice:?}");
 
         // Polling again while full keeps PR 33 rolled back and does not repeat the notice.
-        prev = poll_once(&e, project, &prev, |p, s| new_pulls(p, s, next_json), rollback_pulls, &seen_at).unwrap();
-        assert_eq!(prev, Some(BTreeSet::from([31, 32])));
+        prev = poll_once(&e, project, &prev, |p, s| new_pulls(p, s, next_json), rollback_github, &seen_at).unwrap();
+        assert_eq!(prev, Some(keys(&[31, 32])));
         while let Ok(Some(more)) = timeout(Duration::from_millis(150), rx.recv()).await {
             assert!(!more.id.starts_with("wake-full-"), "must not repeat the notice: {more:?}");
         }
@@ -1109,8 +1075,8 @@ mod tests {
         e.wake_now(&target.id, None).unwrap();
         let _ = result(&mut rx).await;
         let waiting_before = e.wake_view(&target).unwrap().waiting;
-        prev = poll_once(&e, project, &prev, |p, s| new_pulls(p, s, next_json), rollback_pulls, &seen_at).unwrap();
-        assert_eq!(prev, Some(BTreeSet::from([31, 32, 33])));
+        prev = poll_once(&e, project, &prev, |p, s| new_pulls(p, s, next_json), rollback_github, &seen_at).unwrap();
+        assert_eq!(prev, Some(keys(&[31, 32, 33])));
         assert_eq!(e.wake_view(&target).unwrap().waiting, waiting_before + 1);
     }
 }

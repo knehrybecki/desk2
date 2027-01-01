@@ -41,7 +41,7 @@ import { BotInspector, type InspectorTab } from "@/components/bots/BotInspector"
 import { RunCard } from "@/components/bots/RunCard";
 import type { AskRoutine } from "@/components/bots/Routines";
 import { WakeCard } from "@/components/bots/WakeCard";
-import { firstEvent } from "@/components/bots/RoutineForm";
+import { firstEvent, GitHubFields } from "@/components/bots/RoutineForm";
 import { isEvent, listLine, stateOf } from "@/components/bots/wakeWords";
 import { TeamChannelPane } from "@/components/bots/TeamChannelPane";
 import { effortLabel } from "@/lib/chatChoices";
@@ -68,6 +68,12 @@ import { useNotices } from "@/state/notices";
 import { SessionBrowser } from "@/components/links/SessionBrowser";
 import {
   AGENTS,
+  canReadGitHub,
+  cleanGitHub,
+  EVENTS,
+  isGitHub,
+  READER_REQUIRED,
+  type GitHubTrigger,
   baseName,
   botModelsForAgent,
   chatRuns,
@@ -645,6 +651,7 @@ export function BotsView() {
   const [fallbackAgent, setFallbackAgent] = useState("");
   const [quietWhenNoAction, setQuietWhenNoAction] = useState(false);
   const [pendingCron, setPendingCron] = useState("");
+  const [github, setGithub] = useState<GitHubTrigger>();
   const [projectPath, setProjectPath] = useState("");
   const [showAvatars, setShowAvatars] = useState(false);
   const [showProject, setShowProject] = useState(false);
@@ -964,6 +971,7 @@ export function BotsView() {
     setFallbackAgent("");
     setQuietWhenNoAction(Boolean(preset?.quiet));
     setPendingCron(preset?.cron ?? "");
+    setGithub(undefined);
     setProjectPath("");
     setShowAvatars(false);
     setShowProject(false);
@@ -991,6 +999,7 @@ export function BotsView() {
     setFallbackAgent(bot.fallbackAgent || "");
     setQuietWhenNoAction(Boolean(bot.quietWhenNoAction));
     setPendingCron("");
+    setGithub(bot.triggers.find(isGitHub));
     setProjectPath(bot.projectPath || "");
     setShowAvatars(false);
     setShowProject(Boolean(bot.projectPath));
@@ -1016,6 +1025,12 @@ export function BotsView() {
     }
     // Never silently attach a bot to a random workspace project — only link when user explicitly chose one.
     const targetProject = showProject ? projectPath : "";
+    const original = editing?.triggers.find(isGitHub);
+    const hasGitHub = github || editing?.triggers.some((t) => t !== original && isGitHub(t));
+    if (hasGitHub && (!targetProject || !canReadGitHub(agent))) {
+      setError(tr(!targetProject ? "Wybierz folder projektu." : READER_REQUIRED));
+      return;
+    }
     const chosenOption = findBotModelOption(modalAgentModels, model);
     const cleanEffort = agent === "auto" || !modalEfforts.length ? "" : effort.trim();
     const cleanModel =
@@ -1065,6 +1080,11 @@ export function BotsView() {
           }),
           avatar,
         };
+    if (original || github) {
+      const rest = baseSpec.triggers.filter((t) => t !== original && (editing || t.kind !== "manual"));
+      if (github) rest.splice(original ? baseSpec.triggers.indexOf(original) : rest.length, 0, cleanGitHub(github));
+      baseSpec.triggers = rest.length ? rest : [{ kind: "manual" }];
+    }
     setSaving(true);
     setError("");
     try {
@@ -1123,6 +1143,7 @@ export function BotsView() {
       setAvatar(quick.avatar);
       setQuietWhenNoAction(Boolean(quick.quiet));
       setPendingCron(quick.cron ?? "");
+      if (!editing) setGithub(undefined);
       setShowTemplates(false);
       return;
     }
@@ -1134,6 +1155,11 @@ export function BotsView() {
     setQuietWhenNoAction(Boolean(tpl.spec.quietWhenNoAction));
     const sched = tpl.spec.triggers.find((t): t is Extract<BotTrigger, { kind: "schedule" }> => t.kind === "schedule");
     setPendingCron(sched?.cron ?? "");
+    if (!editing) {
+      const trigger = tpl.spec.triggers.find(isGitHub);
+      setGithub(trigger);
+      if (trigger) setShowProject(true);
+    }
     if (tpl.spec.agent && installedAgents.includes(tpl.spec.agent)) {
       setAgent(tpl.spec.agent);
       setModel(tpl.spec.model || "");
@@ -1780,6 +1806,19 @@ export function BotsView() {
               )}
             </div>
 
+            {host === "local" && (showProject || github) && <div className="bz-form">
+              <label className="bz-pole">
+                <span>{tr("Zdarzenie na GitHubie")}</span>
+                <select className="nb-select" value={github?.kind ?? ""} onChange={(e) => {
+                  const kind = e.target.value;
+                  setGithub(kind === "gitPr" || kind === "testResult" || kind === "gitIssue" ? { kind } : undefined);
+                }}>
+                  <option value="">{tr("Brak")}</option>
+                  {(["testResult", "gitIssue", "gitPr"] as const).map((kind) => <option key={kind} value={kind}>{tr(EVENTS[kind])}</option>)}
+                </select>
+              </label>
+              {github && <GitHubFields value={github} change={setGithub} agent={agent} tr={tr} />}
+            </div>}
             </div>
 
             {showTemplates && (

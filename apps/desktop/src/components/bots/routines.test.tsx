@@ -124,7 +124,7 @@ it("offers a push and a PR only to a bot with a project, and the arrows go throu
   await show(bot({ triggers: [], projectPath: "/home/me/sklep" }));
   await click("Gdy coś się stanie");
   const radios = [...host.querySelectorAll<HTMLElement>("[role=radio]")];
-  expect(radios.map((r) => r.textContent)).toEqual(["Plik w folderze", "Push na gałąź", "Nowy PR", "Webhook"]);
+  expect(radios.map((r) => r.textContent)).toEqual(["Plik w folderze", "Push na gałąź", "Wynik testów", "Zgłoszenie", "PR na GitHubie", "Webhook"]);
   const press = (key: string) => act(async () => void host.querySelector('[role=radio][tabindex="0"]')!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })));
   await press("ArrowRight");
   expect(document.activeElement).toBe(radios[1]);
@@ -132,8 +132,30 @@ it("offers a push and a PR only to a bot with a project, and the arrows go throu
   expect(sentence()).toBe("Obudzi się, gdy wypchniesz zmiany z sklep na gałąź main.");
   await press("ArrowLeft");
   await press("ArrowLeft");
-  expect(radios[3].getAttribute("aria-checked")).toBe("true");
+  expect(radios.at(-1)?.getAttribute("aria-checked")).toBe("true");
   expect(sentence()).toBe("Obudzi się, gdy inny program wywoła adres dyzurny.");
+  await click("Wynik testów");
+  expect(field("Gałąź").value).toBe("");
+  expect(field("Obudź, gdy").value).toBe("failed");
+  await set("Gałąź", " release ");
+  await set("Obudź, gdy", "all");
+  await click("Zapisz");
+  expect(saved().triggers).toEqual([{ kind: "testResult", branch: "release", failuresOnly: false }]);
+});
+
+it("preserves other sources and blocks saving an issue reader with a shell", async () => {
+  const projectPath = "/home/me/sklep";
+  const issue = { kind: "gitIssue", label: "bug" } as const;
+  await show(bot({ triggers: [pdf, issue], projectPath, agent: "codex" }));
+  await click("Zmień: Zgłoszenie · bug, sklep");
+  expect(button("Zapisz").disabled).toBe(true);
+  expect(host.textContent).toContain("Claude, Auto");
+  await act(async () => root.render(null));
+  await show(bot({ triggers: [pdf, issue], projectPath }));
+  await click("Zmień: Zgłoszenie · bug, sklep");
+  await set("Etykieta", " błąd ");
+  await click("Zapisz");
+  expect(saved().triggers).toEqual([pdf, { kind: "gitIssue", label: "błąd" }]);
 });
 
 it("shows the day, the last wakings and the way to all of them", async () => {
