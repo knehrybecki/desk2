@@ -107,6 +107,7 @@ vi.mock('./desk/pickFile', () => ({
 }));
 vi.mock('./desk/sharePicture', () => ({ sharePicture: async () => {} }));
 vi.mock('./desk/CallScreen',() => names('CallScreen'));
+vi.mock('./desk/BackgroundScreen', () => names('BackgroundScreen'));
 vi.mock('./desk/ComputerScreens', () => ({ ...names('ComputerScreen', 'AsleepScreen', 'RemoteScreen'), computerState: () => 'state' }));
 vi.mock('./desk/Evening', () => names('EveningCard', 'EveningRow', 'EveningSheet'));
 vi.mock('./desk/FileScreens', () => names('FilesScreen', 'ChangesScreen', 'ReviewScreen'));
@@ -1740,6 +1741,21 @@ describe('computer', () => {
     return { ...s, there, choose, wish, refuse: (code: string) => { answer = () => refuse(code); }, settled: () => { asks = false; } };
   }
   const makeFirst = async () => ({ transport: { host: { node: 'fixture' } } });
+
+  it('distinguishes identically named computers when selecting a background task to stop', async () => {
+    const s = await two({ computer: { name: 'PC', os: 'macos', network: [], rights } });
+    await s.pass(0);
+    await s.more('background');
+    const screen = s.get('BackgroundScreen');
+    expect(screen.transport.host.node).toBe(screen.node);
+    expect(screen.computer).toBe('1 · PC');
+    screen.banner.props.onPress();
+    const picker = s.get('ComputersSheet');
+    expect(picker.list.map((pc: any) => pc.name)).toEqual([screen.computer, '2 · PC']);
+    picker.onPick('pc');
+    expect(s.choose).toHaveBeenCalledWith('pc');
+    expect(s.wish.current).toEqual({ node: 'pc', open: 'background' });
+  });
 
   it('puts what waits on every computer in one list, and an answer goes only to the one that asked', async () => {
     const ask1 = { id: 'here-1', title: 'Run?', text: 'npm run deploy', cut: false, always: null, questions: [] };

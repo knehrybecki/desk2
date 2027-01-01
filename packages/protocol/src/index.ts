@@ -1821,11 +1821,31 @@ export type PhoneInput =
  */
 export type ChangeApplies = "turn" | "step" | "message" | "stepAndMessage" | null;
 
+/** Only open background work. No commands, arguments, output, paths or failure details. */
+export interface PhoneBackground {
+  /** False when Desk cannot see all the agents. An empty list then means unknown. */
+  complete: boolean;
+  tasks: PhoneBackgroundTask[];
+}
+
+export interface PhoneBackgroundTask {
+  /** Opaque handle for one task on the computer that answered. Never a PID. */
+  token: string;
+  program: string | null;
+  session: string | null;
+  kind: "command" | "watch" | "helper" | "other";
+  since: number;
+  stage: "running" | "stopping" | "refused";
+  canStop: boolean;
+}
+
 /** Everything a phone can ask for beyond the terminals and approvals. */
 export type PhoneAction =
   | PhoneSwarmAction
   | { kind: "computer" }
   | { kind: "overview" }
+  | { kind: "background" }
+  | { kind: "stopBackground"; token: string }
   /** `slug` with a ":" is a conversation without a terminal: `talk:`, `bot:`, `dot:` with an id, or `team:`. */
   /** `have`: the turns that the phone already keeps, by `PhoneChat.revs`. They are left out of the answer. */
   | { kind: "chat"; slug: string; after?: string | null; have?: string[]; cards?: boolean }

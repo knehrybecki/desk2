@@ -208,6 +208,12 @@ const pl = {
   stepCount: (n: number) => (n === 1 ? '1 krok' : `${n} ${few(n) ? 'kroki' : 'kroków'}`), commandStates: { running: 'trwa', done: 'gotowe', failed: 'błąd' } as Record<'running' | 'done' | 'failed', string>,
   sameTerminal: 'Ten sam widok co „Terminal” na komputerze', upTo40: 'Do 40 MB', copyToPhoneNote: 'To, co skopiowano na komputerze', keyboard: 'Klawiatura', fromScratch: 'Od zera', persona: 'Instrukcje (Persona)', allModels: 'Wszystkie modele',
 
+  background: {
+    title: 'Co działa w tle', count: 'W tle', empty: 'Nic nie działa w tle.', partial: 'Desk nie widzi wszystkich zadań agentów.',
+    command: 'Polecenie', watch: 'Obserwacja', helper: 'Podagent', other: 'Zadanie',
+    unsure: 'Desk nie ma pewności, czy to proces agenta.', stopping: 'Zatrzymuję…', refused: 'Nie udało się zatrzymać.',
+    ask: 'Zatrzymać zadanie?', refresh: 'Odśwież listę',
+  },
   /** The screen of a conversation. */
   conv: {
     writeTo: (who: string) => `Napisz do ${who}`, write: 'Napisz', ownAnswer: 'Albo napisz własną', stop: 'Zatrzymaj', toEnd: 'Na dół', switchTo: 'Przełącz sesję',
@@ -478,6 +484,12 @@ const en: Words = {
   stepCount: (n) => (n === 1 ? '1 step' : `${n} steps`), commandStates: { running: 'running', done: 'done', failed: 'failed' },
   sameTerminal: 'The same view as “Terminal” on the computer', upTo40: 'Up to 40 MB', copyToPhoneNote: 'What was copied on the computer', keyboard: 'Keyboard', fromScratch: 'From scratch', persona: 'Instructions (Persona)', allModels: 'All models',
 
+  background: {
+    title: 'What’s running in the background', count: 'In the background', empty: 'Nothing is running in the background.', partial: 'Desk can’t see all agent tasks.',
+    command: 'Command', watch: 'Watch', helper: 'Sub-agent', other: 'Task',
+    unsure: 'Desk can’t verify that this process belongs to an agent.', stopping: 'Stopping…', refused: 'Couldn’t stop the task.',
+    ask: 'Stop this task?', refresh: 'Refresh list',
+  },
   conv: {
     writeTo: (who) => `Message ${who}`, write: 'Message', ownAnswer: 'Or write your own', stop: 'Stop', toEnd: 'To the bottom', switchTo: 'Switch session',
     quote: 'Quote', dropQuote: 'Remove the quote', copyLabel: (what) => `Copy: ${what}`, code: 'Code',

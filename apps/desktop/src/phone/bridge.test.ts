@@ -27,6 +27,7 @@ import { setAcpAgents, tileChatId } from "@/lib/tileChat";
 import { switchClaudeAccount } from "@/state/accountSwitch";
 import { buildSesModel } from "@/routes/sessionsModel";
 import { PhoneBridge, type PhoneDesk } from "./bridge";
+import type { PhoneBackground } from "@desk2/protocol";
 
 type Full = Extract<PhoneChat, { turns: unknown }>;
 
@@ -78,6 +79,41 @@ beforeEach(() => {
 });
 
 describe("sessions", () => {
+  it("keeps arguments local and rejects guessed, foreign and reused background rows", async () => {
+    const { bridge, now } = setup();
+    now.sessions = [session("a", "/b")];
+    const row = { id: "p:1", kind: "command", stage: "running", process: true, unsure: false, answer: false,
+      command: "cd /private && /bin/curl -H secret", name: "curl -H secret", reason: "/secret", since: 10 };
+    const guessed = { ...row, id: "p:2", unsure: true, command: "TOKEN=secret pnpm dev" };
+    const views = [
+      { chatId: "?", seen: true, tasks: [guessed], lost: [] },
+      { chatId: "a", seen: true, tasks: [row, { ...row, answer: true }, { ...row, stage: "ended" }], lost: ["secret"] },
+    ];
+    vi.mocked(invoke).mockImplementation(async (cmd) => cmd === "background_view" ? views : []);
+    const list = async () => await bridge.answer({ kind: "background" }) as PhoneBackground;
+    const first = await list();
+    expect(first.complete).toBe(false);
+    expect(JSON.stringify(first)).not.toMatch(/secret|private|p:1/);
+    expect(first.tasks).toMatchObject([{ program: null, canStop: false }, { program: "curl", canStop: true, session: "a" }]);
+    const [unknown, known] = first.tasks;
+    const stop = { kind: "stopBackground", token: known.token } as const;
+    const other = setup().bridge;
+    await other.answer({ kind: "background" });
+    await expect(other.answer(stop)).rejects.toThrow("stale");
+    await expect(bridge.answer({ ...stop, token: unknown.token })).rejects.toThrow("stale");
+    row.since++;
+    await expect(bridge.answer(stop)).rejects.toThrow("stale");
+    expect(invoke).not.toHaveBeenCalledWith("background_stop", expect.anything());
+    const current = await list();
+    await bridge.answer({ ...stop, token: current.tasks[1].token });
+    expect(invoke).toHaveBeenLastCalledWith("background_stop", { chatId: "a", ids: ["p:1"] });
+    views[1].lost = [];
+    for (const v of views) v.tasks.length = 0;
+    expect(await list()).toEqual({ complete: true, tasks: [] });
+    views.shift();
+    expect(await list()).toEqual({ complete: false, tasks: [] });
+  });
+
   it("counts the ones that work", () => {
     const { bridge, now } = setup();
     expect(bridge.working()).toBe(0);

@@ -14,7 +14,7 @@ const Next = ({ n, waiting }: { n: number; waiting?: boolean }) => (
   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>{n ? <Count n={n} waiting={waiting} /> : null}<Icon d={ICON.right} size={16} color={C.subtle} /></View>
 );
 
-export type MorePlace = 'computer' | 'files' | 'review' | 'bots' | 'swarms' | 'voice' | 'notifications' | 'usage' | 'access' | 'theme' | 'settings' | 'remote' | 'search';
+export type MorePlace = 'computer' | 'background' | 'files' | 'review' | 'bots' | 'swarms' | 'voice' | 'notifications' | 'usage' | 'access' | 'theme' | 'settings' | 'remote' | 'search';
 
 /** Everything that has no place of its own in the bar. */
 export function MoreScreen({ banner, w, computer, state, bots, swarms, unread, look, awake, onAwake, onOpen }: {
@@ -30,7 +30,10 @@ export function MoreScreen({ banner, w, computer, state, bots, swarms, unread, l
       <Scroll>
         {banner}
         <Top title={w.tabMore}><IconButton d={ICON.search} label={w.search} onPress={() => onOpen('search')} /></Top>
-        <Group><Row d={ICON.laptop} title={computer} note={state} onPress={() => onOpen('computer')} /></Group>
+        <Group>
+          <Row d={ICON.laptop} title={computer} note={state} onPress={() => onOpen('computer')} />
+          <Row d={ICON.terminal} title={w.background.title} onPress={() => onOpen('background')} />
+        </Group>
         <Group>
           <Row d={ICON.folder} title={w.filesLong} onPress={() => onOpen('files')} />
           <Row d={ICON.git} title={w.reviewLong} onPress={() => onOpen('review')} />

@@ -30,6 +30,7 @@ import { branchRows, type SesModel } from "@/routes/sessionsModel";
 import { formOf, phoneAgents, phoneBot, phoneBotRun, phoneTemplates, specFromForm } from "./bots";
 import { PeerHost, type PeerHostAsk } from "./peerHost";
 import { swarmAnswer } from "./swarms";
+import { BackgroundForPhone } from "./background";
 import { chatState, dotChat, lastSaid, oneLine, pastVoiceChat, phoneAsk, stepOutput, teamChat, threadAgent, threadChat } from "./phoneChat";
 
 /** What Desk's window knows now. Read again for each request. */
@@ -149,6 +150,7 @@ function unreadOf(given: string[], turns: Thread["chat"]["turns"]): number {
 
 /** Answers what a paired phone asks this window for (`phone_window.rs`). `null`: the window has nothing to do with it. */
 export class PhoneBridge {
+  private background = new BackgroundForPhone();
   private opening = new Map<string, Promise<string>>();
   /** Conversations known only from a transcript, by its session id: which chat goes on with it. */
   private resumed = new Map<string, string>();
@@ -172,6 +174,8 @@ export class PhoneBridge {
     this.p.store.flush();
     switch (ask.kind) {
       case "overview": return this.overview();
+      case "background": return this.background.list(this.p);
+      case "stopBackground": return this.background.stop(ask.token);
       case "chat": return this.chat(ask.slug, ask.after);
       case "step": {
         const past = await this.pastVoice(ask.slug);

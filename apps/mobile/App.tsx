@@ -13,6 +13,7 @@ import { AsleepScreen, ComputerScreen, computerState, RemoteScreen, type Act } f
 import { ChangesScreen, FilesScreen, ReviewScreen } from './src/desk/FileScreens';
 import { BotFormSheet, NEW_BOT } from './src/desk/BotForm';
 import type { Ask } from './src/desk/AskCard';
+import { BackgroundScreen } from './src/desk/BackgroundScreen';
 import { joined, limitOf, quoteOf, withQuote, type Trace } from './src/desk/chatLogic';
 import { ChatScreen } from './src/desk/ChatScreen';
 import { OptionsSheet, WhenSheet } from './src/desk/ChatSheets';
@@ -92,7 +93,7 @@ type Screen =
   | { k: 'front'; path: string; name: string }
   | { k: 'swarm'; run: string; name: string }
   | { k: 'swarmPlan'; plan: PhoneSwarmPlan }
-  | { k: 'computer'| 'bots' | 'swarms' | 'usage' | 'search' | 'review' | 'remote' | 'files' | 'notifications' | 'settings' | 'access' | 'pair' | 'call' };
+  | { k: 'computer' | 'background' | 'bots' | 'swarms' | 'usage' | 'search' | 'review' | 'remote' | 'files' | 'notifications' | 'settings' | 'access' | 'pair' | 'call' };
 type Sheet =
   | { k: 'new'; preset?: string; place?: string }
   | { k: 'bot'; bot: PhoneBot }
@@ -108,7 +109,7 @@ type Sheet =
   | { k: 'otherAsk'; wait: Wait };
 let startLinkRead = false;
 /** What was chosen on one computer and is done once it is on the screen. */
-export interface Wish { node: string; open: { session: string; agent?: string } | { ring: CallActionEvent } | 'access' | 'start' | 'notifications' }
+export interface Wish { node: string; open: { session: string; agent?: string } | { ring: CallActionEvent } | 'access' | 'start' | 'notifications' | 'background' }
 interface Attached { id: string; name: string; path: string | null; image?: string }
 interface Written { text: string; seen: number; at: number }
 
@@ -1169,7 +1170,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     const want = wish?.current;
     if (!want || want.node !== node) return;
     wish.current = null;
-    if (want.open === 'access' || want.open === 'notifications') open({ k: want.open });
+    if (want.open === 'access' || want.open === 'notifications' || want.open === 'background') open({ k: want.open });
     else if (want.open === 'start') return;
     else if ('ring' in want.open) actOnRing.current(want.open.ring);
     else openSession(want.open.session, want.open.agent);
@@ -1257,7 +1258,13 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   const agentOf = (id: string) => sessions?.find((s) => s.slug === id)?.agent;
   const canWake = !!last?.network.length;
   const wakeText = waking ? w.wakingText : wakeFailed ? w.wakeFailed : null;
-  const switcher = many ? <Switcher w={w} now={pcs.find((pc) => pc.node === node) ?? pcs[0]} others={pcs.filter((pc) => pc.node !== node)} onPress={() => { setTree(false); setSheet({ k: 'computers' }); }} /> : undefined;
+  // Two computers can have the same name. Use the same distinguishing number
+  // in the picker, above the list and in the destructive confirmation.
+  const choices = at === 'background' && many ? pcs.map((pc, index) =>
+    pcs.some((other) => other.node !== pc.node && other.name === pc.name)
+      ? { ...pc, name: `${index + 1} · ${pc.name}` } : pc) : pcs;
+  const selectedPc = choices.find((pc) => pc.node === node);
+  const switcher = many && selectedPc ? <Switcher w={w} now={selectedPc} others={choices.filter((pc) => pc.node !== node)} onPress={() => { setTree(false); setSheet({ k: 'computers' }); }} /> : undefined;
   const offline = online === false ? <Offline w={w} name={name} note={wakeText ?? (last?.seen ? w.seen(when(last.seen)) : w.silentText)} waking={waking > 0} canWake={canWake} onWake={wake} /> : null;
   const trouble = noneOn ? <NoneOn w={w} /> : offline && many ? <View style={{ marginHorizontal: 4 }}>{offline}</View> : offline;
   const banner = many && !top ? <>{switcher}{trouble}</> : trouble;
@@ -1550,6 +1557,11 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
           />
         );
       }
+      case 'background': return node && (
+        <BackgroundScreen key={node} w={w} locale={locale} node={node} computer={selectedPc?.name ?? name} transport={transport} active={active}
+          banner={switcher} message={silent ?? (myRights?.sessions === false ? w.noRight : inbox?.locked ? w.deskLocked : null)}
+          explain={explain} onBack={back} />
+      );
       case 'swarms': return (
         <SwarmsScreen w={w} locale={locale} now={now} data={swarms} usage={usage ?? NONE} old={noSwarms} message={swarmError ?? silent} banner={banner} onOpen={openSwarm} onPlan={(plan) => open({ k: 'swarmPlan', plan })} onBack={back} />
       );
@@ -1845,7 +1857,10 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
           }}
         />
       );
-      case 'computers': return <ComputersSheet w={w} list={pcs} at={node ?? ''} onPick={(to) => { close(); void choose?.(to); }} onMore={(of) => setSheet({ k: 'pc', node: of })} onAdd={() => open({ k: 'pair' })} onClose={close} />;
+      case 'computers': return <ComputersSheet w={w} list={choices} at={node ?? ''} onPick={(to) => {
+        if (at === 'background' && to !== node) goTo(to, 'background');
+        else { close(); void choose?.(to); }
+      }} onMore={(of) => setSheet({ k: 'pc', node: of })} onAdd={() => open({ k: 'pair' })} onClose={close} />;
       case 'pc': case 'pcName': case 'pcLeave': {
         const pc = pcs.find((x) => x.node === sheet.node);
         const one = computers.find((c) => c.host.node === sheet.node);

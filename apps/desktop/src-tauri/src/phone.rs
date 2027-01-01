@@ -137,6 +137,9 @@ pub enum Action {
     Computer,
     /// Sessions with the title and the last words of each.
     Overview,
+    /// Only the window knows which agent sessions it cannot see and which row it showed.
+    Background,
+    StopBackground { token: String },
     /// The conversation of a session. `after`: the revision the phone already shows.
     /// `slug` with a ":" is a conversation without a terminal: `talk:`, `bot:`, `team:`, `dot:` (see `in_window`).
     /// `have`: the turns that the phone keeps (`only_new`); none from an older phone, which gets them all.
@@ -294,6 +297,7 @@ impl Action {
     pub fn in_window(&self) -> bool {
         match self {
             Self::Chat { slug, .. } | Self::Step { slug, .. } | Self::Say { slug, .. } | Self::Interrupt { slug } => slug.contains(':'),
+            Self::Background | Self::StopBackground { .. } => true,
             Self::Answer { .. } | Self::SetPermission { .. } | Self::Queue { .. } | Self::Models { .. } | Self::SetModel { .. } | Self::SetManager { .. } | Self::Talks { .. } | Self::NewTalk { .. } | Self::RenameTalk { .. }
             | Self::MoveTalk { .. } | Self::DeleteTalk { .. } | Self::Bots | Self::BotChoices | Self::SaveBot { .. } | Self::DeleteBot { .. }
             | Self::PauseBot { .. } | Self::BotRun { .. } | Self::BotMemory { .. } | Self::SaveBotMemory { .. } | Self::ChatAccount { .. } | Self::SetChatAccount { .. }
@@ -322,6 +326,7 @@ impl Action {
     pub fn right(&self) -> Right {
         match self {
             Self::Computer => Right::Paired,
+            Self::Background | Self::StopBackground { .. } => Right::Sessions,
             // An agent that never asks has every approval given in advance.
             Self::NewTalk { permission: Some(Permission::Yolo), .. } => Right::Approvals,
             Self::SaveBot { bot, .. } if !matches!(bot["permission"].as_str(), Some("read" | "ask")) => Right::Approvals,
@@ -374,6 +379,7 @@ impl Action {
                 }),
             Self::Chat { have: Some(have), .. } => have.len() > MAX_TURNS || have.iter().any(|rev| rev.len() > 16),
             Self::Step { id, .. } => id.is_empty() || id.len() > 200,
+            Self::StopBackground { token } => token.len() != 32 || !token.bytes().all(|b| b.is_ascii_hexdigit()),
             Self::Picture { path, width, .. } => path.is_empty() || path.len() > 4096 || !picture::WIDTHS.contains(width),
             Self::SavePicture { id, .. } => id.is_empty() || id.len() > 80,
             Self::NewSession { task, .. } => task.as_ref().is_some_and(|t| t.len() > MAX_TEXT),
@@ -977,6 +983,12 @@ mod tests {
         assert_eq!(read(json!({ "kind": "evening", "act": { "act": "start", "hour": 8, "lid": false } })), Action::Evening { act: Act::Start { hour: 8, lid: Some(false) } });
         assert_eq!(read(json!({ "kind": "evening", "act": { "act": "end" } })), Action::Evening { act: Act::End });
         assert!(serde_json::from_value::<Action>(json!({ "kind": "shell", "command": "ls" })).is_err());
+        for ask in [json!({ "kind": "background" }), json!({ "kind": "stopBackground", "token": "a".repeat(32) })] {
+            let action = read(ask.clone());
+            assert!(action.in_window() && action.right() == Right::Sessions && !action.while_locked() && action.check().is_ok());
+            assert_eq!(json!(action), ask);
+        }
+        assert!(read(json!({ "kind": "stopBackground", "token": "p:1" })).check().is_err());
         // The window learns that the words of a message are a bot's report, not an order of the owner.
         let quoted = read(json!({ "kind": "say", "slug": "bot:b1", "text": "x", "quote": true }));
         assert_eq!(serde_json::to_value(quoted).unwrap()["quote"], json!(true));
