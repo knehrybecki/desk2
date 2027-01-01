@@ -1,0 +1,86 @@
+/* Rysowanie po ekranie. Kolory tylko z ról, światło policzone jak w `composer.css` (Zorza), ruch z `motion.css`.
+   Leży nad cudzym programem, więc jest ciemne na każdym pulpicie (data-theme="obsidian" na `.over` i `.ds`). */
+:is(.over, .ds) {
+  --glow: var(--accent); --h2: 58; --h3: 52;
+  --c1: oklch(from var(--glow) .76 min(calc(c * 2.5), .17) h);
+  --c2: oklch(from var(--glow) .76 min(calc(c * 2.5), .17) calc(h + var(--h2)));
+  --c3: oklch(from var(--glow) .82 min(calc(c * 2.2), .14) calc(h - var(--h3)));
+  --ink: #0A0A0B;
+  color: var(--fg); font-size: 13px; line-height: 20px;
+}
+.over { position: absolute; inset: 0; z-index: 5; pointer-events: none; }
+
+/* Kolor stoi między dwiema ciemnymi liniami, dlatego widać go na białym, na czarnym i na zdjęciu. */
+.dr-box { position: absolute; border-radius: 12px; border: 3px solid var(--c1); box-shadow: 0 0 0 2px var(--ink), inset 0 0 0 1px var(--ink); }
+.dr[data-tone="ask"] { --c1: var(--amber); }
+.dr-arrow { position: absolute; inset: 0; overflow: visible; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.dr-under { stroke: var(--ink); stroke-width: 8; } .dr-over { stroke: var(--c1); stroke-width: 3.5; }
+.dr-cap { position: absolute; display: flex; align-items: flex-start; gap: 8px; width: max-content; max-width: 300px; min-height: 44px; padding: 12px; border-radius: 12px; background: #000; box-shadow: inset 0 0 0 1px var(--hairline-strong), 0 0 0 1px var(--ink), 0 16px 32px -12px rgba(0, 0, 0, .6); }
+.dr-cap b { display: block; font-size: 14px; line-height: 20px; font-weight: 600; text-wrap: pretty; }
+.dr-cap p { margin: 0; font-size: 12px; line-height: 16px; color: var(--fg-muted); }
+.dr-n { flex: none; width: 20px; height: 20px; display: grid; place-items: center; border-radius: 9999px; background: var(--c1); color: var(--ink); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.dr-own { margin-top: 12px; pointer-events: auto; } .dr-acts { display: flex; gap: 8px; } .dr-own .ds-steps { display: flex; margin-bottom: 12px; } .dr-cap:has(.dr-own) { max-width: 360px; }
+
+/* Sterowanie. */
+.ds { position: absolute; z-index: 6; isolation: isolate; left: 0; right: 0; margin: 0 auto; width: 540px; display: flex; flex-direction: column; gap: 4px; padding: 0 16px 12px; overflow: clip; background: #000; }
+.ds b { font-size: 14px; line-height: 20px; font-weight: 600; }
+.ds[data-host="bar"] { top: 0; border-radius: 0 0 16px 16px; }
+.ds[data-host="bar"][data-low], .ds[data-host="near"] { top: auto; bottom: 56px; padding-top: 4px; border-radius: 16px; box-shadow: inset 0 0 0 1px var(--hairline-strong), 0 16px 32px -12px rgba(0, 0, 0, .6); }
+.ds[data-msg] { width: 460px; gap: 12px; }
+.ds-top { display: flex; align-items: center; justify-content: space-between; min-height: 32px; font-size: 12px; line-height: 16px; color: var(--fg-muted); font-variant-numeric: tabular-nums; }
+.ds-who { display: inline-flex; align-items: center; gap: 8px; }
+.ds-sign { width: 8px; height: 8px; margin: 2px; border-radius: 9999px; background: var(--c1); }
+.ds-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 28px; }
+.ds-row b { min-width: 0; }
+.ds-acts { display: flex; flex: none; gap: 8px; }
+.ds-msg { display: flex; align-items: flex-start; gap: 12px; padding-top: 12px; }
+html[data-os="mac"] .ds[data-host="bar"]:not([data-low]) .ds-msg { padding-top: 40px; }
+.ds-msg p { margin: 0; font-size: 12px; line-height: 16px; color: color-mix(in oklab, var(--fg) 45%, var(--fg-muted)); }
+.ds-ico { flex: none; display: grid; place-items: center; height: 20px; color: var(--c1); }
+.ds[data-msg] .ds-acts { padding-left: 28px; }
+.ds[data-msg][data-tone="show"] .ds-ico { color: var(--fg-muted); }
+.ds-b { min-height: 28px; padding: 4px 12px; border: 0; border-radius: 8px; font: 500 12px/16px var(--font-sans); color: var(--fg); background: color-mix(in oklab, var(--fg) 12%, transparent); white-space: nowrap; cursor: pointer; transition: scale var(--m-fast) var(--m-ease-out), background-color var(--m-fast) ease; }
+.ds-b:hover { background: color-mix(in oklab, var(--fg) 19%, transparent); } .ds-b:active { scale: .97; }
+.ds-b.is-main { background: var(--cta-bg); color: var(--cta-fg); }
+.ds-b:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+:is(.ds, .dr) kbd { display: inline-block; margin-left: 4px; padding: 0 4px; border-radius: 4px; font: 500 11px/16px var(--font-sans); color: var(--fg); background: color-mix(in oklab, var(--fg) 12%, transparent); box-shadow: inset 0 0 0 1px var(--hairline-strong); }
+.ds-steps { display: inline-flex; gap: 4px; }
+.ds-steps i { width: 20px; height: 4px; border-radius: 9999px; background: color-mix(in oklab, var(--fg) 22%, transparent); }
+.ds-steps i[data-is="was"] { background: var(--fg-muted); } .ds-steps i[data-is="now"] { background: var(--c1); }
+
+/* Ton: bursztyn czeka na człowieka, zieleń gotowe, róż zgubiony cel. Szukanie kręci się, reszta stoi. */
+.ds[data-tone="ask"] { --glow: var(--amber); --h2: -14; --h3: 10; }
+.ds[data-tone="done"] { --glow: var(--emerald); --h2: 20; --h3: 12; }
+.ds[data-tone="bad"] { --glow: var(--rose); --h2: 0; --h3: 14; }
+.ds[data-tone="seek"] .ds-sign { width: 12px; height: 12px; margin: 0; background: none; border: 2.5px solid var(--c1); border-right-color: transparent; animation: dsSpin var(--m-state-work) linear infinite; }
+.ds-light { position: absolute; inset: 0; z-index: -1; overflow: hidden; border-radius: inherit; pointer-events: none; opacity: .24; -webkit-mask: linear-gradient(0deg, black, transparent 80%); mask: linear-gradient(0deg, black, transparent 80%); }
+.ds-light i { position: absolute; bottom: -120px; width: 56%; height: 190px; border-radius: 9999px; }
+.ds-light i:nth-child(1) { left: -12%; background: radial-gradient(closest-side, var(--c1), transparent); }
+.ds-light i:nth-child(2) { left: 24%; background: radial-gradient(closest-side, var(--c2), transparent); }
+.ds-light i:nth-child(3) { right: -12%; background: radial-gradient(closest-side, var(--c3), transparent); }
+.ds[data-tone="done"] .ds-light { animation: dsFlash 1.6s ease-out; }
+
+/* Wayland: zwykłe okno Deska w kolorach motywu. */
+.dw { position: absolute; z-index: 6; right: 24px; bottom: 24px; width: 360px; border-radius: 16px; overflow: hidden; background: var(--elevated); color: var(--fg); box-shadow: inset 0 0 0 1px var(--hairline-strong), var(--shadow-dialog); font-size: 13px; line-height: 20px; }
+.dw header { display: flex; justify-content: space-between; padding: 8px 16px; border-bottom: 1px solid var(--hairline); font-size: 12px; line-height: 16px; color: var(--fg-muted); }
+.dw-in { padding: 16px; } .dw b { font-size: 14px; font-weight: 600; } .dw p { margin: 4px 0 0; color: var(--fg-muted); }
+.dw-acts { display: flex; gap: 8px; margin-top: 16px; }
+
+/* Wchodzi raz i stoi. */
+.comes .dr-box { animation: drBox var(--m-enter) var(--m-ease-out); }
+.comes .dr-arrow { animation: drArrow var(--m-enter) var(--m-ease-out); }
+.comes .dr-cap { animation: drIn var(--m-base) ease-out; }
+.comes .ds { animation: dsIn var(--m-base) var(--m-ease-out); }
+.comes :is(.ds[data-low], .ds[data-host="near"]) { --from: 6px; }
+.goes :is(.dr, .ds, .dw) { opacity: 0; transition: opacity var(--m-fast) ease; }
+@keyframes drBox { from { opacity: 0; transform: scale(1.12); } }
+@keyframes drArrow { from { opacity: 0; transform: scale(.7); } }
+@keyframes drIn { from { opacity: 0; } }
+@keyframes dsIn { from { opacity: 0; transform: translateY(var(--from, -6px)); } }
+@keyframes dsSpin { to { rotate: 360deg; } }
+@keyframes dsFlash { from { opacity: .7; } }
+.page-hidden :is(.ds, .dr) * { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) {
+  .comes :is(.dr-box, .dr-arrow, .dr-cap, .ds) { animation: drIn 140ms ease-out; }
+  .ds-sign, .ds-light { animation: none !important; }
+}
