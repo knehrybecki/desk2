@@ -129,12 +129,12 @@ fn glide(hand: &dyn Hand, to: Point, check: Check) -> Result<Option<Halt>, Strin
 }
 
 /// Draws one stroke, from the share of it that is there already. `in_place`: the window that the person has agreed to is
-/// still where it was, and the stroke begins and ends in it.
+/// still where it was, and gets a press at this point, which is not the first one when the stroke goes on.
 pub(super) fn draw(
     hand: &dyn Hand,
     points: &[Point],
     from: f64,
-    in_place: &dyn Fn() -> Result<bool, String>,
+    in_place: &dyn Fn(Point) -> Result<bool, String>,
     check: Check,
 ) -> Result<Drawn, String> {
     let way = Way::new(points).ok_or("A stroke needs points")?;
@@ -142,15 +142,15 @@ pub(super) fn draw(
     let begin = length * from.clamp(0., 1.);
     let share = |far: f64| if length > 0. { far / length } else { 1. };
     let not_begun = |halt| Ok(Drawn { done: from.clamp(0., 1.), halt: Some(halt) });
-    if !in_place()? {
+    let start = way.at(begin);
+    if !in_place(start)? {
         return not_begun(Halt::Moved);
     }
-    let start = way.at(begin);
     if let Some(halt) = glide(hand, start, check)? {
         return not_begun(halt);
     }
     // The way there took a moment.
-    if !in_place()? {
+    if !in_place(start)? {
         return not_begun(Halt::Moved);
     }
     if check().is_err() {
@@ -319,7 +319,7 @@ mod tests {
 
     const CORNER: [Point; 3] = [(100., 100.), (200., 100.), (200., 200.)];
     const GO: Check = &|| Ok(());
-    const HERE: &dyn Fn() -> Result<bool, String> = &|| Ok(true);
+    const HERE: &dyn Fn(Point) -> Result<bool, String> = &|_| Ok(true);
 
     #[test]
     fn a_stroke_goes_through_its_corners_with_the_button_down_once() {
@@ -357,7 +357,8 @@ mod tests {
         let hand = Fake::default();
         // It goes away while the pointer is on its way.
         let looks = Cell::new(0);
-        let in_place = || {
+        let in_place = |at| {
+            assert_eq!(at, (200., 100.), "asked about the point that gets the press");
             looks.set(looks.get() + 1);
             Ok(looks.get() < 2)
         };
@@ -387,7 +388,7 @@ mod tests {
     #[test]
     fn scrolling_comes_in_parts_that_get_smaller_and_make_whole_notches() {
         let hand = Fake::default();
-        assert_eq!(scroll(&hand, (500., 500.), (0., 640.), HERE, GO), Ok(None));
+        assert_eq!(scroll(&hand, (500., 500.), (0., 640.), &|| Ok(true), GO), Ok(None));
         let parts = hand.scrolled.lock().unwrap().clone();
         assert!(parts.len() > 5, "{parts:?}");
         assert!(parts.iter().all(|part| *part < 0.), "down shows what is below: {parts:?}");

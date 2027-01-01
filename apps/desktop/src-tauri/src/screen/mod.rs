@@ -426,12 +426,12 @@ pub(crate) async fn screen_draw(
         let ends = [points.first(), points.last()].into_iter().flatten().copied().collect::<Vec<_>>();
         #[cfg(target_os = "macos")]
         let _aside = crate::freefall::step_aside_for(app, points.clone())?;
-        let in_place = || -> Result<bool, String> {
+        let in_place = |start: (f64, f64)| -> Result<bool, String> {
             let backend = platform::backend();
             if backend.window_box(window)? != Some(place) {
                 return Ok(false);
             }
-            for &(x, y) in &ends {
+            for (x, y) in ends.iter().copied().chain([start]) {
                 let under = backend.window_at(app, x, y)?;
                 programs::may_draw(&under.app)?;
                 if under.id != Some(window) {

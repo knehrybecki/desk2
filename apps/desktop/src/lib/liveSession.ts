@@ -3,7 +3,7 @@
 // only when a step did not work, something unexpected came up, or nobody could check the end.
 // Everything outside (screen commands, the chat with the agent, timers) is injected, so the loop is testable.
 import type { ScreenActivity, ScreenCapture } from "@desk2/protocol";
-import { type Box, middleOfBox, pickFor, picksOf, type Spot } from "./liveDraw";
+import { type Box, type DrawStroke, middleOfBox, pickFor, picksOf, pressedAt, type Spot } from "./liveDraw";
 import { isBusy, isCalled, isSilent, locate, lost, nameOf, print, surprise, worked } from "./livePlan";
 import { LONGEST, parseQuick, webAddress, type QuickIntent } from "./quickCommands";
 import { spokenKind } from "./liveWords";
@@ -13,6 +13,7 @@ import {
   buildStepPrompt,
   consentText,
   isInDisplay,
+  isTextual,
   type LiveAction,
   type LiveHistoryEntry,
   LiveReply,
@@ -453,7 +454,13 @@ interface Job {
   next: number;
   /** Of the next stroke, when it was cut short. */
   part: number;
+  /** What each brush and colour was when the person said yes (`pickMark`). */
+  picks: Map<string, string>;
 }
+
+const pickKey = (p: Spot) => `${p.x},${p.y}`;
+/** What a press there is, as far as a yes to a drawing goes. */
+const pickMark = (risk: LiveRisk | null) => (risk ? JSON.stringify([risk.kind, risk.label]) : "ordinary");
 
 type Opened = { apps: string[] } | { url: string; target: LiveTarget };
 type LiveTask = {
@@ -494,6 +501,8 @@ export class LiveSession {
   private returning = false;
   /** What is not finished goes on after a pause, without another question. */
   private job: Job | null = null;
+  /** Of the drawing that is asked about now. */
+  private agreedPicks = new Map<string, string>();
   private refusals = 0;
   private guarded: LiveGuard = "off";
   private stopPoll: (() => void) | null = null;
@@ -891,15 +900,39 @@ export class LiveSession {
     return at.type === "click" && this.deps.under ? this.deps.under(at, shot).catch(() => null) : front;
   }
 
-  /** What is risky in the brushes and colours that a drawing would press; a nameless one only when there is nothing worse. */
-  private async riskOfPicks(action: DrawAction, shot: ScreenCapture): Promise<LiveRisk | null> {
-    let nameless: LiveRisk | null = null;
-    for (const { x, y, why } of picksOf(action)) {
-      const risk = riskIn(await this.riskOf({ type: "click", x, y, button: "left", double: false, why }, shot));
-      if (risk && risk.kind !== "unnamed") return risk;
-      nameless ??= risk;
+  /** The brushes and colours that a drawing would press, or why it may not begin. One without a name is for the person to judge. */
+  private async checkPicks(action: DrawAction, shot: ScreenCapture): Promise<Map<string, string> | string> {
+    const marks = new Map<string, string>();
+    for (const pick of picksOf(action)) {
+      const risk = riskIn(await this.riskOf({ type: "click", x: pick.x, y: pick.y, button: "left", double: false, why: pick.why }, shot));
+      if (risk && risk.kind !== "unnamed") return `„${oneLine(risk.label, MAX_NAME_CHARS)}” to nie wybór koloru ani pędzla. Takie kliknięcie podaj osobno.`;
+      marks.set(pickKey(pick), pickMark(risk));
     }
-    return nameless;
+    return marks;
+  }
+
+  /**
+   * Null when none of these strokes begins or ends on a control. A dot is a click, and so is a line that comes back to
+   * where it began: without this a drawing could press what Desk asks about. A window that cannot be read gets no stroke.
+   */
+  private async onControl(strokes: DrawStroke[], from: number, shot: ScreenCapture, target: LiveTarget | null): Promise<string | null> {
+    let glance = await this.glance(shot);
+    if (!glance?.whole) {
+      await this.deps.sleep(LOOK_AGAIN_MS);
+      glance = await this.glance(shot);
+    }
+    if (!glance?.whole) return "Desk nie może odczytać tego okna, więc nie wie, czy pod kreską nie ma przycisku";
+    if (!sameTarget(glance.target, target)) return "z przodu jest inne okno";
+    const controls = glance.look.items.filter((i) => !isTextual(i));
+    for (const { points } of strokes) {
+      for (const spot of pressedAt(points, from)) {
+        const x = (shot.screenX ?? 0) + (spot.x * shot.screenWidth) / shot.width;
+        const y = (shot.screenY ?? 0) + (spot.y * shot.screenHeight) / shot.height;
+        const hit = controls.find((i) => x >= i.x && y >= i.y && x <= i.x + i.w && y <= i.y + i.h);
+        if (hit) return `kreska zaczyna się albo kończy na elemencie „${oneLine(hit.name, MAX_NAME_CHARS)}” (${hit.role})`;
+      }
+    }
+    return null;
   }
 
   private riskOf(action: LiveAction, shot: ScreenCapture): Promise<LiveAssessment | null> {
@@ -1546,15 +1579,14 @@ export class LiveSession {
       const judged = touches && action.type !== "open";
       // What may send, publish, buy or delete is asked about in every mode.
       const assess = () => judged && !drawn && !this.opts.preview ? this.riskOf(action, view.shot) : Promise.resolve(null);
-      /** A colour often has no name. Then the drawing is asked about in every mode. */
-      let nameless = false;
       if (drawn && !this.opts.preview) {
-        const picked = await this.riskOfPicks(drawn, view.shot);
+        const picks = await this.checkPicks(drawn, view.shot);
         if (!here()) return end("cut");
-        if (picked && picked.kind !== "unnamed") {
-          return end("view", `nie narysowano: „${oneLine(picked.label, MAX_NAME_CHARS)}” to nie wybór koloru ani pędzla. Takie kliknięcie podaj osobno.`);
-        }
-        nameless = picked !== null;
+        if (typeof picks === "string") return end("view", `nie narysowano: ${picks}`);
+        const pressed = await this.onControl(drawn.strokes, 0, view.shot, view.target);
+        if (!here()) return end("cut");
+        if (pressed) return end("view", `nie narysowano: ${pressed}`);
+        this.agreedPicks = picks;
       }
       let assessment: LiveAssessment | null = null;
       let risk: LiveRisk | null = null;
@@ -1573,7 +1605,7 @@ export class LiveSession {
         const decide = () => {
           const found = riskIn(assessment);
           const plain = !found && !!assessment && "local" in assessment && assessment.plain === true;
-          return { found, asks: found !== null || nameless || (touches && !plain && this.asks(action.type)) };
+          return { found, asks: found !== null || (drawn !== null && !this.opts.preview) || (touches && !plain && this.asks(action.type)) };
         };
         assessment = await assess();
         if (!here()) return end("cut");
@@ -1722,7 +1754,7 @@ export class LiveSession {
         notes.push(`nie wykonano: ${consentText(action)} (Desk nie wie, w którym oknie to jest)`);
         return "refused";
       }
-      this.job = { action, shot, target: { ...target, id: target.id }, place, next: 0, part: 0 };
+      this.job = { action, shot, target: { ...target, id: target.id }, place, next: 0, part: 0, picks: this.agreedPicks };
       return this.drawOn(id, epoch, notes);
     }
     let stillCurrent = true;
@@ -1834,12 +1866,19 @@ export class LiveSession {
         if (pick) {
           const press: LiveAction = { type: "click", x: pick.x, y: pick.y, button: "left", double: false, why: pick.why };
           const risk = riskIn(await this.riskOf(press, job.shot));
-          if (risk && risk.kind !== "unnamed") return give("w miejscu koloru jest teraz inny przycisk");
+          if (!this.alive(id)) throw new Stopped();
           if (!here()) return "interrupted";
+          // Also a button that has lost its name: the person has agreed to another one.
+          if (job.picks.get(pickKey(pick)) !== pickMark(risk)) return give("w miejscu koloru jest teraz inny przycisk");
           await this.deps.exec(press, job.shot, here, target);
           if (!this.alive(id)) throw new Stopped();
           if (!here()) return "interrupted";
         }
+        // Right before each one: a stroke may have brought up a window inside the program.
+        const pressed = await this.onControl([action.strokes[job.next]], job.part, job.shot, target);
+        if (!this.alive(id)) throw new Stopped();
+        if (!here()) return "interrupted";
+        if (pressed) return give(pressed);
         const { done, halt } = await hand.stroke(action.strokes[job.next].points, job.shot, job.part, target.id, job.place);
         if (!this.alive(id)) throw new Stopped();
         job.part = done;

@@ -126,6 +126,21 @@ export function picksOf({ strokes }: Drawing): NonNullable<DrawStroke["pick"]>[]
   return [...seen.values()];
 }
 
+/** Where the button goes down when a stroke goes on from this share of it, and where it goes up: what lies there gets a click. */
+export function pressedAt(points: Spot[], from: number): [Spot, Spot] {
+  const last = points.at(-1)!;
+  const far = points.map((p, i) => (i ? Math.hypot(p.x - points[i - 1].x, p.y - points[i - 1].y) : 0));
+  let left = from * far.reduce((sum, one) => sum + one, 0);
+  for (let i = 1; i < points.length; i++) {
+    if (left <= far[i]) {
+      const [a, b, t] = [points[i - 1], points[i], far[i] ? left / far[i] : 0];
+      return [{ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }, last];
+    }
+    left -= far[i];
+  }
+  return [last, last];
+}
+
 export const middleOfBox = (b: Box): Spot => ({ x: Math.round(b.x + b.w / 2), y: Math.round(b.y + b.h / 2) });
 
 /** "1 kreska", "3 kreski", "15 kresek". */

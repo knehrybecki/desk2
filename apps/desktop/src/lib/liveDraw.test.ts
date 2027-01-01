@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { curve, MAX_STROKES, pickFor, picksOf, readDrawing, type Drawing } from "./liveDraw";
+import { curve, MAX_STROKES, pickFor, picksOf, pressedAt, readDrawing, type Drawing } from "./liveDraw";
 
 const picture = { width: 1000, height: 500 };
 const name = (v: unknown) => (typeof v === "string" && v ? v : { error: "why is empty" });
@@ -25,6 +25,13 @@ describe("what the agent may draw", () => {
     expect(read(Array.from({ length: MAX_STROKES + 1 }, () => ({ points: [[110, 110]] })))).toMatch(/only 60 strokes/);
     expect(read([{ points: [[110, 110]], pick: { x: 5000, y: 1, why: "czerwony" } }])).toMatch(/pick is outside/);
     expect(read([{ points: [[110, 110]], pick: { x: 5, y: 1 } }])).toMatch(/why is empty/);
+  });
+
+  it("knows where the button goes down when a stroke goes on", () => {
+    const corner = [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }];
+    expect(pressedAt(corner, 0)).toEqual([corner[0], corner[2]]);
+    expect(pressedAt(corner, 0.75)).toEqual([{ x: 100, y: 50 }, corner[2]]);
+    expect(pressedAt([corner[1]], 0)).toEqual([corner[1], corner[1]]);
   });
 
   it("keeps a colour for the strokes after it", () => {
