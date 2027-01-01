@@ -74,7 +74,8 @@ export function PeerSessions({ computer, link }: { computer: PeerComputer; link:
   useEffect(() => {
     const open = () => setFresh({ project: "" });
     const press = (e: Event) => { if (shortcuts.current?.((e as CustomEvent<string>).detail)) e.preventDefault(); };
-    const file = () => toast(only);
+    // Taken here, so a path of the other computer is never opened on this one.
+    const file = (e: Event) => { e.preventDefault(); toast(only); };
     window.addEventListener(NEW, open);
     window.addEventListener("desk-shortcut", press);
     window.addEventListener("desk-open-project-file", file);

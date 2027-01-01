@@ -28,6 +28,11 @@ describe("rich agent replies", () => {
     expect(safeImage("javascript:alert(1)")).toBeNull();
     expect(safeImage("data:image/svg+xml;base64,YQ==")).toBeNull();
   });
+  it("keeps a link to a file on the disk clickable", () => {
+    const html = renderToStaticMarkup(<RichMarkdown text={"[a.png](file:///Users/jan/moje%20pliki/zdj%C4%99cie.png) [x](javascript:alert(1))"} />);
+    expect(html).toContain('title="/Users/jan/moje pliki/zdjęcie.png"');
+    expect(html).not.toContain("javascript:");
+  });
   it("renders only React elements in component slots, never an HTML string", () => {
     const tree = compile('<sc-slot value="{{body}}"></sc-slot>');
     expect(renderToStaticMarkup(renderTemplate(tree, {body:createElement("strong", null, "Rich")}))).toBe("<strong>Rich</strong>");

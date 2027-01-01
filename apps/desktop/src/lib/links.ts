@@ -46,6 +46,33 @@ export function webUrl(raw: string): string | null {
   }
 }
 
+/** The path on this disk a link points to (`file://` address or absolute path), or null for anything else. */
+export function localFile(href: string): string | null {
+  let path = href.trim();
+  if (/^file:/i.test(path)) {
+    const url = /^file:\/\/(?:localhost)?(\/(?!\/)[^?#]*)/i.exec(path);
+    if (!url) return null;
+    path = url[1]!.replace(/^\/([a-z]:)/i, "$1");
+  } else if (!/^(\/(?!\/)|[a-z]:[\\/]|[a-z]:%5c)/i.test(path)) return null;
+  else path = path.replace(/[?#].*$/, "");
+  try {
+    path = decodeURIComponent(path);
+  } catch {
+    // A bare "%" in a file name: the path is taken as written.
+  }
+  // Checked again after decoding: `%2F%2Fserver` or `%5C%5Cserver` would name another computer.
+  if (/^[\\/]{2}|\0/.test(path)) return null;
+  return path.replace(/:\d+(?::\d+)?$/, "");
+}
+
+/** Types whose default app only shows them. The text is an agent's, so a page or a script is just shown in its folder. */
+const SHOWN = /\.(png|jpe?g|gif|webp|pdf|mp4|webm|txt|log|md|csv|tsv|json)$/i;
+
+export function openLocalFile(path: string) {
+  if (SHOWN.test(path)) openInSystemBrowser(path);
+  else void api.revealPath(path).catch((e) => onError(String(e)));
+}
+
 /** Click = menu, ⌘ click = system browser, ⇧⌘ click = beside the session (Ctrl outside macOS). */
 export function linkIntent(event: Pick<MouseEvent, "metaKey" | "ctrlKey" | "shiftKey">, mac = isMac()): LinkIntent {
   if (!(mac ? event.metaKey : event.ctrlKey)) return "menu";

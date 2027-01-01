@@ -1,6 +1,6 @@
 import { memo, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { CHAT_CARD_FENCE, hasUnclosedCardFence } from "@desk2/protocol";
-import ReactMarkdown, { type Components } from "react-markdown";
+import ReactMarkdown, { defaultUrlTransform, type Components, type UrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
@@ -9,7 +9,8 @@ import DOMPurify from "dompurify";
 import { useTr } from "@/dc/useTr";
 import { copyText } from "@/lib/clipboard";
 import { MOTION_MS } from "@/lib/chatMotion";
-import { openLink } from "@/lib/links";
+import { localFile, openLink, openLocalFile } from "@/lib/links";
+import { filePath, OPEN_FILE_EVENT } from "@/components/file-panel/model";
 import { mayHaveSlug, rehypeSessionSlugs, SLUG_TAG } from "@/lib/sessionLinks";
 import { SessionLink } from "./SessionLink";
 import { ChatCard } from "./cards/ChatCard";
@@ -353,7 +354,7 @@ const MarkdownBlock = memo(function MarkdownBlock({
   }, [baseWithSlugs, active]);
 
   return (
-    <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components}>
+    <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components} urlTransform={keepLocalLinks}>
       {block}
     </ReactMarkdown>
   );
@@ -367,6 +368,17 @@ function shortAddress(href: string): string {
   } catch {
     return href;
   }
+}
+/** The default transform empties `file:` addresses, which left such a link dead. Pictures keep the default. */
+const keepLocalLinks: UrlTransform = (url, key) => (key === "href" && localFile(url) !== null ? url : defaultUrlTransform(url));
+/**
+ * A file of the project opens in the file panel; any other one, or with no panel to take it, outside Desk.
+ * The event goes out for every file: a screen of another computer takes it, so that its path is not opened here.
+ */
+function openFileLink(root: string, file: string) {
+  const base = root.replace(/\\/g, "/").replace(/\/+$/, "");
+  const path = base && file.replace(/\\/g, "/").startsWith(base + "/") ? filePath(root, file) : null;
+  if (window.dispatchEvent(new CustomEvent(OPEN_FILE_EVENT, { detail: { root, path: path ?? file }, cancelable: true }))) openLocalFile(file);
 }
 export const RichMarkdown = memo(function RichMarkdown({
   text,
@@ -432,6 +444,8 @@ export const RichMarkdown = memo(function RichMarkdown({
     // An element of its own, made by `rehypeSessionSlugs`.
     ...({ [SLUG_TAG]: ({ children }: { children?: ReactNode }) => <SessionLink slug={plain(children)} /> } as Components),
     a: ({href = "", children}) => {
+      const file = localFile(href);
+      if (file !== null) return <button type="button" className="chat-file-link" data-local-file title={file} onClick={() => openFileLink(root, file)}>{children}</button>;
       if (href && !/^[a-z][a-z\d+.-]*:|^\/\/|^#/i.test(href)) return <button className="chat-file-link" data-file-path={href} onClick={() => window.dispatchEvent(new CustomEvent("desk-open-project-file", {detail:{root, path:href}}))}>{children}</button>;
       // The app window opens no new windows by itself, so target="_blank" alone does nothing there.
       const bare = short && /^https?:/.test(href) && plain(children) === href;

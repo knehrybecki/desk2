@@ -174,8 +174,12 @@ export function FilePanelLayout({
     const onOpen = (e: Event) => {
       const detail = (e as CustomEvent<{ root?: string; path?: string }>).detail;
       if (blocked || !detail || detail.root !== root || typeof detail.path !== "string") return;
-      const path = filePath(root, detail.path);
-      if (path) openInTab(path, "preview");
+      // With no project folder an absolute path would read as a relative one.
+      const path = root || !detail.path.startsWith("/") ? filePath(root, detail.path) : null;
+      if (!path) return;
+      // Tells the sender that a panel took the file (see `openFileLink` in RichMarkdown).
+      e.preventDefault();
+      openInTab(path, "preview");
     };
     window.addEventListener(OPEN_FILE_EVENT, onOpen);
     return () => window.removeEventListener(OPEN_FILE_EVENT, onOpen);
@@ -189,7 +193,8 @@ export function FilePanelLayout({
       onClickCapture={(event) => {
         const element = event.target as HTMLElement;
         const target = element.closest<HTMLElement>("[data-file-path], a[href], code");
-        if (!target) return;
+        // A link to a file on the disk opens itself, also when its label is `code`.
+        if (!target || element.closest("[data-local-file]")) return;
         const value = target.dataset.filePath ?? target.getAttribute("href") ?? target.textContent ?? "";
         if (!/[./]/.test(value) || (/\s/.test(value) && !target.dataset.filePath && target.tagName !== "A")) return;
         const path = filePath(root, value);
