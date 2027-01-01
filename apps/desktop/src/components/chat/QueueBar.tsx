@@ -19,11 +19,12 @@ interface LeavingEntry {
 }
 
 /** Messages written while the agent works, above the composer: the owner picks what happens with each one. */
-export function QueueBar({ queue, threadId, root, busy, onEdit }: {
+export function QueueBar({ queue, threadId, root, busy, canSteer = true, onEdit }: {
   queue: MessageQueue;
   threadId: string;
   root: string;
   busy: boolean;
+  canSteer?: boolean;
   onEdit: (m: QueuedMessage) => void;
 }) {
   const t = useT();
@@ -123,6 +124,8 @@ export function QueueBar({ queue, threadId, root, busy, onEdit }: {
       key={m.id}
       m={m}
       root={root}
+      busy={busy}
+      canSteer={canSteer}
       enter={seenRef.current!.entered.has(m.id)}
       onMode={(mode) => void queue.setMode(threadId, m.id, mode)}
       onSend={() => queue.sendNow(threadId, m.id)}
@@ -180,9 +183,11 @@ export function QueueBar({ queue, threadId, root, busy, onEdit }: {
   );
 }
 
-function QueueItem({ m, root, enter, onMode, onSend, onEdit, onRemove }: {
+function QueueItem({ m, root, busy, canSteer, enter, onMode, onSend, onEdit, onRemove }: {
   m: QueuedMessage;
   root: string;
+  busy: boolean;
+  canSteer: boolean;
   enter: boolean;
   onMode: (mode: QueueMode) => void;
   onSend: () => void;
@@ -192,6 +197,8 @@ function QueueItem({ m, root, enter, onMode, onSend, onEdit, onRemove }: {
   const t = useT();
   const answering = m.state === "running";
   const answered = m.state === "done";
+  const modes = canSteer || m.mode === "during" ? MODES : MODES.filter((x) => x.mode !== "during");
+  const sendNowHint = busy && !canSteer ? t("queue.sendNowInterruptHint") : undefined;
   return (
     <li className={enter ? "queue-item is-enter" : "queue-item"} data-qid={m.id} data-mode={m.mode} data-state={m.state}>
       <div className="queue-head">
@@ -209,7 +216,7 @@ function QueueItem({ m, root, enter, onMode, onSend, onEdit, onRemove }: {
       {!answered && (
         <div className="queue-row">
           <div className="queue-modes" role="group" aria-label={t("queue.choose")}>
-            {MODES.map(({ mode, label, icon: Icon }) => (
+            {modes.map(({ mode, label, icon: Icon }) => (
               <button key={mode} type="button" aria-pressed={m.mode === mode && m.state !== "failed"} title={t(`${label}Hint`)} onClick={() => onMode(mode)}>
                 <Icon size={13} aria-hidden="true" /> {t(label)}
               </button>
@@ -220,7 +227,7 @@ function QueueItem({ m, root, enter, onMode, onSend, onEdit, onRemove }: {
           ) : !answering && m.state !== "failed" ? (
             <span className="muted" role="status">{t(m.held ? "queue.held" : m.mode === "later" ? "queue.waitingLater" : "queue.waiting")}</span>
           ) : null}
-          {!answering && m.state !== "sent" && <button type="button" className="queue-send" onClick={onSend}><SendHorizontal size={13} aria-hidden="true" /> {t("queue.sendNow")}</button>}
+          {!answering && m.state !== "sent" && <button type="button" className="queue-send" title={sendNowHint} onClick={onSend}><SendHorizontal size={13} aria-hidden="true" /> {t("queue.sendNow")}</button>}
         </div>
       )}
     </li>

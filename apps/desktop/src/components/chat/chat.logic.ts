@@ -962,6 +962,12 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     if (meta.mirror) return meta.tileAgent ?? threadModel(meta).agent;
     return meta.autoModel && !meta.autoDecision ? null : threadModel(meta).agent;
   }
+  /** Whether this thread's agent accepts mid-turn messages without interrupting (Claude headless). */
+  private get canLiveSteer(): boolean {
+    const { meta } = this.props.thread;
+    return !meta.mirror && !meta.apiFallback && this.agent === "claude";
+  }
+
   /** Claude has its commands everywhere but in "Tylko odczyt", where it runs without them. */
   private get hasCommands() {
     const { meta } = this.props.thread;
@@ -1591,6 +1597,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     const skillList = (mention[0] === "/" ? skills.filter((f) => f.toLowerCase().includes(q)) : skills).slice(0, 6);
     const atts = this.atts();
     const queueing = chat.busy && !!actions.queue && (!!displayDraft.trim() || atts.length > 0);
+    const liveSteer = this.canLiveSteer;
     const improving = s.improving !== null && s.improving === this.draft;
     const light = lightState({
       live: actions.liveActive ? actions.liveState : null, dictating: s.listening, improving, busy: chat.busy, waits: !!chat.pending,
@@ -1676,6 +1683,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     const shellCommand = shellMode ? shellParsed.command : "";
     const canCondense = this.ownCommands().some((c) => c.name === "compact");
     const swarming = this.swarming;
+    const sendQueues = queueing && !liveSteer && !s.listening && !shellMode && !submittingMcp;
 
     const originText = meta.projectName
       ? (branch ? this.tr("Start w {proj} · {branch}", { proj: meta.projectName, branch }) : this.tr("Start w {proj}", { proj: meta.projectName }))
@@ -1753,7 +1761,9 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       promptHint: s.listening
         ? this.tr("Mów teraz — słowa pojawią się tutaj…")
         : chat.busy && actions.queue
-          ? this.tr("Napisz polecenie — Enter wyśle od razu")
+          ? liveSteer
+            ? this.tr("Napisz polecenie — Enter wyśle od razu")
+            : this.tr("Dopisz coś — Enter doda do kolejki")
         : actions.runShell
           ? this.tr("Zapytaj o cokolwiek, @ plik, / polecenie albo ! w powłoce")
           : this.tr("Zapytaj o cokolwiek, @ plik albo / polecenie"),
@@ -2082,18 +2092,24 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       stop: () => actions.interrupt(),
       stopLabel: this.tr("Zatrzymaj odpowiedź"),
       stopClass: queueing ? "ctool" : "btn-round send",
-      showSendAfter: queueing && !s.listening && !shellMode && !submittingMcp && !this.props.peer,
+      showSendAfter: queueing && liveSteer && !s.listening && !shellMode && !submittingMcp && !this.props.peer,
       sendAfter: () => this.submit(false, false, "after"),
       sendAfterText: this.tr("Po skończeniu"),
       sendAfterLabel: this.tr("Wyślij po skończeniu obecnej pracy"),
       showSend: submittingMcp || shellMode || !chat.busy || queueing || (s.listening && !!actions.queue),
+      sendQueues,
+      sendRegular: !sendQueues,
+      sendClass: sendQueues ? "btn-round send has-text" : "btn-round send",
+      sendQueueText: this.tr("Do kolejki"),
       disabled: shellMode ? !shellCommand : !submittingMcp && (!!meta.mcpChanging || (!displayDraft.trim() && !atts.length && !s.listening)),
       sendLabel: shellMode
         ? this.tr("Uruchom polecenie (Enter)")
         : submittingMcp
           ? this.tr("Pokaż serwery MCP")
           : chat.busy
-            ? this.tr("Wyślij od razu (Enter)")
+            ? liveSteer
+              ? this.tr("Wyślij od razu (Enter)")
+              : this.tr("Dodaj do kolejki (Enter)")
             : this.tr("Wyślij (Enter)"),
       consentBar: this.consentCard(displayName, lastAgent?.id),
       questionBar: actions.answerQuestion
@@ -2105,6 +2121,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       queueBar: actions.queue
         ? createElement(QueueBar, {
             queue: actions.queue, threadId: meta.id, root: meta.cwd, busy: chat.busy,
+            canSteer: liveSteer,
             onEdit: (m) => this.editQueued(m),
           })
         : null,

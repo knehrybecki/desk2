@@ -515,6 +515,16 @@ describe("old conversations, reduced motion, and hidden tiles", () => {
     const entered = [...host.querySelectorAll(".queue-item.is-enter")];
     expect(entered).toHaveLength(1);
     expect(entered[0]?.textContent).toContain("Świeżo dopisana");
+
+    // On non-steer agents (e.g. Antigravity), "W trakcie" is hidden for queued `after` items and "Wyślij teraz" warns it stops the turn.
+    list = [{ id: "q3", text: "Czeka po turze", attachments: [], mode: "after" }];
+    await act(async () =>
+      root.render(<QueueBar queue={fakeQueue} threadId="q-agy" root="/p" busy canSteer={false} onEdit={vi.fn()} />),
+    );
+    const agyItem = host.querySelector(".queue-item")!;
+    expect(agyItem.textContent).not.toContain("W trakcie");
+    expect(agyItem.textContent).toContain("Po skończeniu");
+    expect(agyItem.querySelector<HTMLButtonElement>(".queue-send")?.title).toContain("Przerwie bieżącą turę");
   });
 
   it("takes a sent message off the screen also when the queue changes again before it is gone", async () => {
