@@ -137,7 +137,8 @@ mod os {
     }
     impl Owned {
         fn new(x: CFRef) -> Option<Self> {
-            (!x.is_null()).then_some(Self(x))
+            // then_some would drop Owned(null) and call CFRelease on a missing property.
+            (!x.is_null()).then(|| Self(x))
         }
     }
 
@@ -151,7 +152,8 @@ mod os {
     }
     impl Io {
         fn new(object: u32) -> Option<Self> {
-            (object != 0).then_some(Self(object))
+            // IOIteratorNext returns 0 at the end. Never give that sentinel to Drop.
+            (object != 0).then(|| Self(object))
         }
 
         fn next(&self) -> Option<Self> {
@@ -171,6 +173,12 @@ mod os {
             // SAFETY: a live entry and a live key; the answer is ours.
             Owned::new(unsafe { IORegistryEntryCreateCFProperty(self.0, key.0, std::ptr::null(), 0) })
         }
+    }
+
+    #[test]
+    fn missing_properties_and_exhausted_iterators_have_nothing_to_release() {
+        assert!(Owned::new(std::ptr::null()).is_none());
+        assert!(Io::new(0).is_none());
     }
 
     fn key(name: &CStr) -> Option<Owned> {
