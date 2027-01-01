@@ -726,7 +726,16 @@ fn is_api_path(raw_url: &str) -> bool {
     url::Url::parse(raw_url)
         .map(|u| {
             let p = u.path();
-            p.starts_with("/api/") || p == "/api" || p.ends_with(".json")
+            let is_json = p.ends_with(".json");
+            let is_vite_json_module = is_json
+                && u.query_pairs().any(|(key, _)| {
+                    matches!(
+                        key.as_ref(),
+                        "import" | "raw" | "url" | "inline" | "worker" | "sharedworker"
+                    )
+                });
+            !is_vite_json_module
+                && (p.starts_with("/api/") || p == "/api" || is_json)
         })
         .unwrap_or(false)
 }
@@ -1042,6 +1051,39 @@ mod tests {
             4123
         ));
         assert!(is_local_project_url("data:image/png;base64,AAA", 4123));
+    }
+
+    #[test]
+    fn distinguishes_vite_json_modules_from_api_requests() {
+        let base = "http://127.0.0.1:58412";
+        for query in [
+            "import",
+            "import&v=1",
+            "raw",
+            "url",
+            "inline",
+            "worker",
+            "sharedworker",
+        ] {
+            let url = format!("{base}/src/whats-new/2.0.16.json?{query}");
+            assert!(!is_api_path(&url), "Vite module was treated as API: {url}");
+        }
+
+        for url in [
+            format!("{base}/src/whats-new/2.0.16.json"),
+            format!("{base}/src/whats-new/2.0.16.json?page=2"),
+            format!("{base}/api/items"),
+            format!("{base}/api/items.json"),
+        ] {
+            assert!(is_api_path(&url), "API request was not recognized: {url}");
+        }
+
+        assert!(!is_api_path(&format!(
+            "{base}/api/items.json?import"
+        )));
+        assert!(is_api_path(&format!(
+            "{base}/src/data.json?importance=high"
+        )));
     }
 
     #[test]
