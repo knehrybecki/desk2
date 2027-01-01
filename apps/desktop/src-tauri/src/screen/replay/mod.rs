@@ -96,7 +96,8 @@ impl Recording {
                 Act::Press { target, .. } | Act::Type { target, .. } | Act::Keys { target, .. } if target.secret => return bad("password"),
                 Act::Yourself { target } if !target.secret => return bad("password"),
                 // Which page it was nobody would know.
-                Act::Press { target, .. } | Act::Type { target, .. } | Act::Keys { target, .. } | Act::Yourself { target } if target.web && target.site.is_empty() => return bad("page"),
+                Act::Press { target, .. } | Act::Type { target, .. } | Act::Yourself { target } if target.on_site() && !target.site.known() => return bad("page"),
+                Act::Keys { target, .. } if !target.site.known() => return bad("page"),
                 Act::Keys { combo, .. } => {
                     super::keys::parse_combo(combo)?;
                 }

@@ -3,22 +3,45 @@
 use crate::screen::quick::judge::{self, Thing, View, norm};
 use serde::{Deserialize, Serialize};
 
+/// The page in the front window: its scheme and host, as the browser itself tells them and never as the page does.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Site {
+    /// There is a page, or may be one, and nobody knows which. It is never the same as anything, not even as itself.
+    #[default]
+    Unknown,
+    /// Certainly no page: the program is no browser and shows none.
+    Nowhere,
+    At(String),
+}
+
+impl Site {
+    pub fn known(&self) -> bool {
+        match self {
+            Self::Unknown => false,
+            Self::Nowhere => true,
+            Self::At(site) => !site.trim().is_empty(),
+        }
+    }
+    fn same(&self, other: &Self) -> bool {
+        self.known() && self == other
+    }
+}
+
 /// The application in front and what it shows.
 #[derive(Clone)]
 pub(crate) struct Looked {
     pub app: String,
-    /// Of a browser: the scheme and the host of the page in its front window, as the browser itself tells them and never as
-    /// the page does. None: no page, or the browser does not tell.
-    pub site: Option<String>,
+    pub site: Site,
     pub view: View,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub(crate) struct Target {
     pub app: String,
-    /// `Looked::site`, for what lies in a page and for keys pressed over one. Another page may call its buttons the same.
+    /// `Looked::site` when it was recorded. It has to be the same for keys and for what `on_site` tells.
     #[serde(default)]
-    pub site: String,
+    pub site: Site,
     /// The title of its window.
     pub window: String,
     /// The window waits for an answer: a dialog, a sheet.
@@ -103,7 +126,7 @@ impl Target {
         let window = &view.windows[thing.window];
         let target = Self {
             app: looked.app.clone(),
-            site: if thing.web { looked.site.clone()? } else { String::new() },
+            site: looked.site.clone(),
             window: window.title.clone(),
             modal: window.modal,
             role: thing.role.clone(),
@@ -120,19 +143,32 @@ impl Target {
     /// Where keys go now: the control with the keyboard, or only the window when none has it.
     pub fn of_keys(looked: &Looked) -> Option<Self> {
         let view = &looked.view;
+        if !looked.site.known() {
+            return None;
+        }
         if let Some(i) = view.focused {
             return Self::of(looked, i);
         }
         let window = view.windows.get(judge::front_window(view))?;
-        let site = looked.site.clone().unwrap_or_default();
-        let target = Self { app: looked.app.clone(), site, window: window.title.clone(), modal: window.modal, ..Self::default() };
+        let target = Self { app: looked.app.clone(), site: looked.site.clone(), window: window.title.clone(), modal: window.modal, ..Self::default() };
         takes_keys(looked, &target).is_ok().then_some(target)
+    }
+}
+
+impl Target {
+    /// Another page may call its buttons the same, and a browser shows the questions of a page in windows of its own.
+    pub fn on_site(&self) -> bool {
+        self.web || self.modal
     }
 }
 
 /// Whether keys would go now where they went then; the control that has them, if one had.
 pub(crate) fn takes_keys(looked: &Looked, target: &Target) -> Result<Option<usize>, Miss> {
     let view = &looked.view;
+    // Keys reach the page also from the bars of the browser, so it matters whatever has the keyboard.
+    if !looked.site.same(&target.site) {
+        return Err(Miss::Site);
+    }
     if !target.role.is_empty() {
         let i = find(looked, target)?;
         return if view.focused == Some(i) { Ok(Some(i)) } else { Err(Miss::Nothing) };
@@ -140,14 +176,12 @@ pub(crate) fn takes_keys(looked: &Looked, target: &Target) -> Result<Option<usiz
     if !view.complete {
         return Err(Miss::Unread);
     }
-    same_site(looked, target)?;
-    let (window, _) = window(view, target)?;
-    if view.focused.is_some() || judge::front_window(view) != window { Err(Miss::Nothing) } else { Ok(None) }
-}
-
-fn same_site(looked: &Looked, target: &Target) -> Result<(), Miss> {
-    let same = target.site.is_empty() && !target.web || !target.site.is_empty() && looked.site.as_deref() == Some(target.site.as_str());
-    same.then_some(()).ok_or(Miss::Site)
+    let (window, titled) = window(view, target)?;
+    // The title is all there is to know it by here.
+    if norm(&target.window).is_empty() {
+        return Err(if target.modal { Miss::Window(judge::words_of(view, window)) } else { Miss::Nothing });
+    }
+    if !titled || view.focused.is_some() || judge::front_window(view) != window { Err(Miss::Nothing) } else { Ok(None) }
 }
 
 /// The window the target is in, and whether it is called as it was. One that waits for an answer comes before all the others.
@@ -175,7 +209,9 @@ pub(crate) fn find(looked: &Looked, target: &Target) -> Result<usize, Miss> {
     if !view.complete {
         return Err(Miss::Unread);
     }
-    same_site(looked, target)?;
+    if target.on_site() && !looked.site.same(&target.site) {
+        return Err(Miss::Site);
+    }
     let (window, titled) = window(view, target)?;
     let untitled = target.modal && norm(&target.window).is_empty();
     // A dialog without a title looks like any other one until what was pressed is not in it.
@@ -270,7 +306,7 @@ pub(super) mod tests {
         View { windows: vec![Window { key: 1, title: title.into(), modal: false }], things, focused: None, complete: true }
     }
     pub fn on(view: &View) -> Looked {
-        Looked { app: "app".into(), site: None, view: view.clone() }
+        Looked { app: "app".into(), site: Site::Nowhere, view: view.clone() }
     }
     pub fn with_dialog(mut view: View, title: &str, things: Vec<Thing>) -> View {
         view.windows.push(Window { key: 2, title: title.into(), modal: true });
@@ -332,14 +368,32 @@ pub(super) mod tests {
             view.things.iter_mut().for_each(|t| t.web = true);
             view
         };
-        let at = |site: Option<&str>, view: View| Looked { site: site.map(Into::into), ..on(&view) };
-        let bank = Some("https://bank.example");
+        let at = |site: &Site, view: View| Looked { site: site.clone(), ..on(&view) };
+        let (bank, other) = (&Site::At("https://bank.example".into()), &Site::At("https://inny.example".into()));
         let target = Target::of(&at(bank, page("Przelew", "Kwota")), 0).unwrap();
         assert_eq!(find(&at(bank, page("Przelew", "Kwota")), &target), Ok(0));
-        assert_eq!(find(&at(Some("https://inny.example"), page("Przelew", "Kwota")), &target), Err(Miss::Site));
-        assert_eq!(find(&at(None, page("Przelew", "Kwota")), &target), Err(Miss::Site));
+        assert_eq!(find(&at(other, page("Przelew", "Kwota")), &target), Err(Miss::Site));
+        assert_eq!(find(&at(&Site::Unknown, page("Przelew", "Kwota")), &target), Err(Miss::Site));
         assert_eq!(find(&at(bank, page("Ustawienia", "Nazwa")), &target), Err(Miss::Nothing));
-        assert_eq!(Target::of(&at(None, page("Przelew", "Kwota")), 0), None, "nobody would know which page it was");
+        assert_eq!(Target::of(&at(&Site::Unknown, page("Przelew", "Kwota")), 0), None, "nobody would know which page it was");
+
+        // The address bar has the keyboard, and then nothing has it: the keys may reach the page all the same.
+        let mut browser = view("Bank", vec![thing("AXTextField", "Adres", 0., 0.)]);
+        for focused in [Some(0), None] {
+            browser.focused = focused;
+            let keys = Target::of_keys(&at(bank, browser.clone())).unwrap();
+            assert!(takes_keys(&at(bank, browser.clone()), &keys).is_ok());
+            for now in [other, &Site::Unknown, &Site::Nowhere] {
+                assert_eq!(takes_keys(&at(now, browser.clone()), &keys), Err(Miss::Site));
+            }
+            assert_eq!(Target::of_keys(&at(&Site::Unknown, browser.clone())), None);
+            let nowhere = Target::of_keys(&at(&Site::Nowhere, browser.clone())).unwrap();
+            assert_eq!(takes_keys(&at(bank, browser.clone()), &nowhere), Err(Miss::Site), "a page has come up since");
+        }
+        // A question of a page in a window of the browser.
+        let asks = with_dialog(browser, "Potwierdź", vec![thing("AXButton", "Zapisz", 0., 90.)]);
+        let answer = Target::of(&at(bank, asks.clone()), 1).unwrap();
+        assert_eq!(find(&at(other, asks), &answer), Err(Miss::Site));
     }
 
     #[test]
@@ -350,6 +404,11 @@ pub(super) mod tests {
         let amount = Target::of_keys(&on(&form)).unwrap();
         assert_eq!(takes_keys(&on(&form), &amount), Ok(Some(0)));
         assert_eq!(takes_keys(&on(&form), &plain), Err(Miss::Nothing), "nothing had the keyboard then");
+        let other = view("Ustawienia", vec![thing("AXButton", "Zapisz", 0., 0.)]);
+        assert_eq!(takes_keys(&on(&other), &plain), Err(Miss::Nothing), "the only window, and not that one");
+        for untitled in [view("", vec![]), with_dialog(other, "", vec![thing("AXStaticText", "Usunąć?", 0., 90.)])] {
+            assert_eq!(Target::of_keys(&on(&untitled)), None, "nothing to know it by");
+        }
         form.focused = Some(1);
         assert_eq!(takes_keys(&on(&form), &amount), Err(Miss::Nothing));
         form.focused = Some(0);
