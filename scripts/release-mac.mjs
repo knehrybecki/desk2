@@ -55,7 +55,8 @@ const steps = {
     run(process.execPath, ["apps/desktop/scripts/serve-helper.mjs"]);
     const identity = developerId(read("security", ["find-identity", "-v", "-p", "codesigning"]));
     const config = { bundle: { createUpdaterArtifacts: false, macOS: { signingIdentity: identity } } };
-    run(process.execPath, ["scripts/tauri.mjs", "build", "--target", target, "--bundles", "app,dmg", "--config", "src-tauri/tauri.macos.stt.conf.json", "--config", JSON.stringify(config)], {
+    // Run via `pnpm exec tauri build` so Desk's Smooth Work queue admits the outer build once instead of deadlocking its nested `pnpm build` / `cargo build` behind `tauri.js build`.
+    run("pnpm", ["exec", "tauri", "build", "--target", target, "--bundles", "app,dmg", "--config", "src-tauri/tauri.macos.stt.conf.json", "--config", JSON.stringify(config)], {
       cwd: desktop,
       // CI: a DMG without opening a Finder window. DESK_RUSTC_BYPASS: release never waits behind queued agent compilers.
       env: { ...process.env, CI: "true", DESK_UPDATER_SIGNING_MISSING: "0", DESK_RUSTC_BYPASS: "1", CARGO_INCREMENTAL: "0" },
