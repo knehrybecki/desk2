@@ -17,9 +17,6 @@ const commit = (name: string, parent?: string): GraphCommit => ({
   commit: { hash: name.repeat(40), shortHash: name.repeat(8), authorName: "Ola", authorEmail: "ola@example.com", date: "2026-12-31T10:00:00+01:00", subject: `commit ${name}`, body: "" },
   parents: parent ? [parent.repeat(40)] : [], refs: "",
 });
-const settle = () => act(async () => { for (let i = 0; i < 8; i++) await new Promise((r) => setTimeout(r, 0)); });
-/** The list, then the files of its first commit: git is asked for them a moment later. */
-const loaded = async () => { for (let i = 0; i < 100 && !button("a.ts"); i++) await act(async () => { await new Promise((r) => setTimeout(r, 10)); }); };
 const button = (text: string) => [...host.querySelectorAll("button")].find((b) => b.textContent?.includes(text));
 const title = () => host.querySelector(".rv-hist-title")?.textContent;
 
@@ -30,7 +27,7 @@ beforeEach(async () => {
   root = createRoot(host);
   client = new QueryClient();
   await act(async () => root.render(<QueryClientProvider client={client}><ReviewHistory projectPath="/p" branch="main" onFileMenu={() => {}} /></QueryClientProvider>));
-  await loaded();
+  await vi.waitFor(() => { expect(button("a.ts")).toBeTruthy(); });
 });
 afterEach(async () => {
   await act(async () => root.unmount());
@@ -42,19 +39,22 @@ afterEach(async () => {
 // `click()` gives the button no focus, as a click in WebKit.
 it("Escape goes back from a file that was opened with the mouse", async () => {
   await act(async () => button("a.ts")!.click());
-  await settle();
-  expect(host.querySelector(".rv-commits")).toBeNull();
-  expect(document.activeElement).toBe(button("← Histor"));
+  await vi.waitFor(() => {
+    expect(host.querySelector(".rv-commits")).toBeNull();
+    expect(document.activeElement).toBe(button("← Histor"));
+  });
   await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
-  await settle();
-  expect(host.querySelector(".rv-commits")).not.toBeNull();
-  expect((document.activeElement as HTMLElement).dataset.hash).toBe("b".repeat(40));
+  await vi.waitFor(() => {
+    expect(host.querySelector(".rv-commits")).not.toBeNull();
+    expect((document.activeElement as HTMLElement).dataset.hash).toBe("b".repeat(40));
+  });
 });
 
 it("an open file stays with its commit when a new commit comes", async () => {
   await act(async () => button("a.ts")!.click());
+  await vi.waitFor(() => { expect(title()).toBe("commit b"); });
   vi.mocked(api.reviewGraph).mockResolvedValue([commit("c", "b"), commit("b", "a"), commit("a")]);
   await act(async () => { await client.invalidateQueries({ queryKey: ["review-commits"] }); });
-  await settle();
+  await vi.waitFor(() => { expect(api.reviewGraph).toHaveBeenCalledTimes(2); });
   expect(title()).toBe("commit b");
 });
