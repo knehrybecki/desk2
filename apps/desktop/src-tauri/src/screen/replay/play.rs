@@ -2,7 +2,7 @@
 //! was pressed counts as done before anybody knows whether it worked.
 use super::{
     Act, Recording,
-    target::{self, Miss, Target},
+    target::{self, Looked, Miss, Target},
 };
 use crate::screen::quick::judge::{self, Asked, Kind, Still, Value, View};
 use serde::Serialize;
@@ -10,13 +10,6 @@ use std::{
     collections::{HashMap, HashSet},
     time::Duration,
 };
-
-/// The application in front and what it shows.
-#[derive(Clone)]
-pub(crate) struct Looked {
-    pub app: String,
-    pub view: View,
-}
 
 /// The screen and the clock. An error of `press`, `write` or `keys` means that nothing was done.
 pub(crate) trait Hands {
@@ -44,6 +37,8 @@ pub(crate) enum Why {
     Several,
     Disabled,
     Unread,
+    /// Another page is open in the browser.
+    Site,
     /// A window that was not there when it was recorded; what it says.
     Window { text: String },
     /// Something else stands in the field already.
@@ -65,8 +60,18 @@ pub(crate) enum Turn {
     Stop(Why),
 }
 
-struct Question {
+/// What a yes is for. Anything else in it means that nobody was asked about that.
+#[derive(PartialEq)]
+struct Deed {
     step: usize,
+    kind: Kind,
+    label: String,
+    /// The control that gets the press or the keys.
+    control: Option<u64>,
+}
+
+struct Question {
+    deed: Deed,
     about: Asked,
     since: Duration,
     yes: bool,
@@ -128,8 +133,8 @@ impl Play {
             Act::Open { app } => self.open(hands, check, &app),
             Act::Press { target, to, quiet } => self.press(hands, check, &target, to, quiet),
             Act::Type { target, text, replace, .. } => self.write(hands, check, &target, &text, replace),
-            Act::Keys { app, combo, quiet } => self.keys(hands, check, &app, &combo, quiet),
-            Act::Yourself { target } => Ok(match look_for(hands, check, &target)? {
+            Act::Keys { target, combo, quiet } => self.keys(hands, check, &target, &combo, quiet),
+            Act::Yourself { target } => Ok(match look_for(hands, check, &target, target::find)? {
                 Ok(_) => Turn::Yourself,
                 Err(why) => Turn::Stop(why),
             }),
@@ -155,23 +160,24 @@ impl Play {
     }
 
     /// None: it may go on. The yes is used up by it, whatever comes of the step.
-    fn brake(&mut self, hands: &dyn Hands, view: &View, window: usize, kind: Kind, label: String) -> Option<Turn> {
+    fn brake(&mut self, hands: &dyn Hands, view: &View, window: usize, control: Option<u64>, (kind, label): (Kind, String)) -> Option<Turn> {
+        let deed = Deed { step: self.at, kind, label: label.clone(), control };
         // Nobody can agree to what was not all read.
         let Some(about) = judge::asked(view, window) else {
             self.question = None;
             return Some(Turn::Stop(Why::Unread));
         };
-        if let Some(said) = self.question.take().filter(|said| said.yes && said.step == self.at)
+        if let Some(said) = self.question.take().filter(|said| said.yes && said.deed == deed)
             && judge::still(Some(&said.about), Some(&about), hands.now().saturating_sub(said.since)) == Still::Yes
         {
             return None;
         }
-        self.question = Some(Question { step: self.at, about, since: hands.now(), yes: false });
+        self.question = Some(Question { deed, about, since: hands.now(), yes: false });
         Some(Turn::Ask { kind, label, window: view.windows[window].title.clone() })
     }
 
     fn press(&mut self, hands: &mut dyn Hands, check: Check, target: &Target, to: Option<i64>, quiet: bool) -> Result<Turn, String> {
-        let (before, i) = match look_for(hands, check, target)? {
+        let (before, i) = match look_for(hands, check, target, target::find)? {
             Ok(found) => found,
             Err(why) => return Ok(Turn::Stop(why)),
         };
@@ -182,7 +188,7 @@ impl Play {
         }
         if let Some(kind) = judge::risky(&before.view, i) {
             let label = thing.names.first().cloned().unwrap_or_default();
-            if let Some(turn) = self.brake(hands, &before.view, thing.window, kind, label) {
+            if let Some(turn) = self.brake(hands, &before.view, thing.window, Some(thing.key), (kind, label)) {
                 return Ok(turn);
             }
         }
@@ -193,7 +199,7 @@ impl Play {
     }
 
     fn write(&mut self, hands: &mut dyn Hands, check: Check, target: &Target, text: &str, replace: bool) -> Result<Turn, String> {
-        let (before, i) = match look_for(hands, check, target)? {
+        let (before, i) = match look_for(hands, check, target, target::find)? {
             Ok(found) => found,
             Err(why) => return Ok(Turn::Stop(why)),
         };
@@ -210,7 +216,7 @@ impl Play {
                 hands.wait(TICK);
                 check()?;
                 if let Some(now) = hands.read()?
-                    && let Ok(i) = target::find(&now.view, target)
+                    && let Ok(i) = target::find(&now, target)
                     && hands.holds(&now, i, text)
                 {
                     return Ok(Turn::Next);
@@ -224,13 +230,14 @@ impl Play {
         Ok(Turn::Next)
     }
 
-    fn keys(&mut self, hands: &mut dyn Hands, check: Check, app: &str, combo: &str, quiet: bool) -> Result<Turn, String> {
-        let Some(before) = hands.read()?.filter(|looked| looked.app == app && !looked.view.windows.is_empty()) else {
-            return Ok(Turn::Stop(Why::App));
+    fn keys(&mut self, hands: &mut dyn Hands, check: Check, target: &Target, combo: &str, quiet: bool) -> Result<Turn, String> {
+        let (before, _) = match look_for(hands, check, target, target::takes_keys)? {
+            Ok(found) => found,
+            Err(why) => return Ok(Turn::Stop(why)),
         };
-        if let Some((kind, label)) = hands.key_risk(combo)? {
+        if let Some(risk) = hands.key_risk(combo)? {
             let window = judge::front_window(&before.view);
-            if let Some(turn) = self.brake(hands, &before.view, window, kind, label) {
+            if let Some(turn) = self.brake(hands, &before.view, window, judge::focus(&before.view), risk) {
                 return Ok(turn);
             }
         }
@@ -271,19 +278,20 @@ impl Play {
     }
 }
 
-/// Waits until the control is there, and is the only one. The inner error says why it is not.
-fn look_for(hands: &mut dyn Hands, check: Check, target: &Target) -> Result<Result<(Looked, usize), Why>, String> {
+/// Waits until the step can be done as it was shown: `find` says where. The inner error says why it cannot.
+fn look_for<T>(hands: &mut dyn Hands, check: Check, target: &Target, find: impl Fn(&Looked, &Target) -> Result<T, Miss>) -> Result<Result<(Looked, T), Why>, String> {
     let began = hands.now();
     loop {
         let (why, most) = match hands.read()?.filter(|looked| looked.app == target.app) {
             None => (Why::App, LINGERS),
-            Some(looked) => match target::find(&looked.view, target) {
+            Some(looked) => match find(&looked, target) {
                 Ok(i) => return Ok(Ok((looked, i))),
                 Err(Miss::Window(text)) => (Why::Window { text }, LINGERS),
                 Err(Miss::Nothing) => (Why::Missing, COMES),
                 Err(Miss::Several) => (Why::Several, COMES),
                 Err(Miss::Disabled) => (Why::Disabled, COMES),
                 Err(Miss::Unread) => (Why::Unread, COMES),
+                Err(Miss::Site) => (Why::Site, COMES),
             },
         };
         if hands.now().saturating_sub(began) > most {
@@ -297,7 +305,7 @@ fn look_for(hands: &mut dyn Hands, check: Check, target: &Target) -> Result<Resu
 #[cfg(test)]
 mod tests {
     use super::{
-        super::{Step, VERSION, target::tests::{thing, view, with_dialog}},
+        super::{Step, VERSION, target::tests::{on, thing, view, with_dialog}},
         *,
     };
 
@@ -306,6 +314,7 @@ mod tests {
         clock: Duration,
         view: View,
         pressed: Vec<String>,
+        key: Option<(Kind, String)>,
         does: fn(&str, &View) -> Option<View>,
     }
     impl Hands for Screen {
@@ -316,7 +325,7 @@ mod tests {
             self.clock += time;
         }
         fn read(&mut self) -> Result<Option<Looked>, String> {
-            Ok(Some(Looked { app: "app".into(), view: self.view.clone() }))
+            Ok(Some(on(&self.view)))
         }
         fn open(&mut self, _: &str) -> Result<(), String> {
             Ok(())
@@ -337,11 +346,12 @@ mod tests {
             self.pressed.push(format!("={text}"));
             Ok(())
         }
-        fn keys(&mut self, _: &str) -> Result<(), String> {
+        fn keys(&mut self, combo: &str) -> Result<(), String> {
+            self.pressed.push(combo.into());
             Ok(())
         }
         fn key_risk(&mut self, _: &str) -> Result<Option<(Kind, String)>, String> {
-            Ok(None)
+            Ok(self.key.clone())
         }
     }
     fn text_of(text: &str) -> Value {
@@ -350,14 +360,14 @@ mod tests {
     const NO: fn(&str, &View) -> Option<View> = |_, _| None;
 
     fn screen(view: View, does: fn(&str, &View) -> Option<View>) -> Screen {
-        Screen { clock: Duration::ZERO, view, pressed: vec![], does }
+        Screen { clock: Duration::ZERO, view, pressed: vec![], key: None, does }
     }
     fn play(acts: Vec<Act>) -> Play {
         let steps = acts.into_iter().map(|act| Step { label: None, act }).collect();
         Play::new(Recording { version: VERSION, id: "a".into(), name: "a".into(), keys: None, voice: None, steps }, &HashMap::new()).unwrap()
     }
     fn press(view: &View, i: usize) -> Act {
-        Act::Press { target: Target::of("app", view, i).unwrap(), to: None, quiet: false }
+        Act::Press { target: Target::of(&on(view), i).unwrap(), to: None, quiet: false }
     }
     const GO: Check = &|| Ok(());
 
@@ -425,7 +435,7 @@ mod tests {
         let mut window = view("Opcje", vec![thing("AXCheckBox", "Kopia", 0., 0.), thing("AXTextField", "Miesiąc", 0., 50.)]);
         window.things[0].value = Value::State(1);
         window.things[1].value = text_of("moje");
-        let target = |i| Target::of("app", &window, i).unwrap();
+        let target = |i| Target::of(&on(&window), i).unwrap();
         let typing = |replace| Act::Type { target: target(1), text: "maj".into(), ask: false, replace };
         let mut hands = screen(window.clone(), NO);
         let mut play = play(vec![Act::Press { target: target(0), to: Some(1), quiet: false }, typing(false)]);
@@ -435,5 +445,23 @@ mod tests {
         play.recording.steps[1].act = typing(true);
         assert_eq!((play.step(&mut hands, GO), play.step(&mut hands, GO)), (Ok(Turn::Next), Ok(Turn::Done)));
         assert_eq!(hands.pressed, ["=maj"]);
+    }
+
+    #[test]
+    fn a_yes_to_one_key_is_no_yes_to_what_it_would_press_now() {
+        let window = view("Wiadomość", vec![thing("AXStaticText", "Do: Anna", 0., 0.)]);
+        let target = Target::of_keys(&on(&window)).unwrap();
+        let mut play = play(vec![Act::Keys { target, combo: "return".into(), quiet: true }]);
+        let mut hands = screen(window, NO);
+        hands.key = Some((Kind::Send, "Wyślij".into()));
+        assert!(matches!(play.step(&mut hands, GO), Ok(Turn::Ask { kind: Kind::Send, .. })));
+        play.agree();
+        // No text of the window has changed, only the button that Return presses.
+        hands.key = Some((Kind::Delete, "Usuń".into()));
+        assert!(matches!(play.step(&mut hands, GO), Ok(Turn::Ask { kind: Kind::Delete, .. })));
+        assert!(hands.pressed.is_empty());
+        play.agree();
+        assert_eq!(play.step(&mut hands, GO), Ok(Turn::Next));
+        assert_eq!(hands.pressed, ["return"]);
     }
 }

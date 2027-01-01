@@ -19,6 +19,8 @@ Na tej gałęzi, niewydane i jeszcze do niczego niepodłączone:
 
 Nie ma jeszcze: nagrywania, prawdziwych `Hands`, poleceń dla okna ani ekranu. **Reguł hamulca nie zmieniono** („Zamówienia” nadal liczy się jak zakup): to rozluźnia ochronę także dla agentów, więc czeka na osobny przegląd. Inaczej niż w planie niżej: zamiast `expect` krok ma `quiet` (po naciśnięciu nic nie było widać) i `to` (stan pola wyboru po kliknięciu, żeby drugie kliknięcie go nie odznaczyło), a pole z tekstem człowieka jest nadpisywane tylko wtedy, gdy coś w nim stało także przy nagraniu (`replace`).
 
+Po przeglądzie bezpieczeństwa: zgoda obejmuje jeden rodzaj ryzyka i jeden element, a nie tylko teksty okna. Skrót klawiszowy idzie tylko do tego samego okna i pola co przy nagraniu. Element ze strony WWW pamięta jej adres (`site`), a gdy przeglądarka go nie podaje, kroku nie da się nagrać. **Prawdziwe `Hands` muszą brać ten adres od przeglądarki** (`AXURL` albo `AXDocument`, `ValuePattern` dokumentu, atrybuty dokumentu AT-SPI), nigdy z treści strony.
+
 ## Wnioski
 
 1. **Powtarzanie jest w dużej części gotowe.** Krótkie polecenia (`quick/`) już znajdują element po nazwie, naciskają go przez dostępność, sprawdzają skutek i pytają o ryzykowne rzeczy. Brakuje trwałego zapisu celu, kolejki kroków i nagrywania.

@@ -63,7 +63,8 @@ pub(crate) enum Act {
     },
     /// A combination such as `cmd+c`. What is in the clipboard is never kept.
     Keys {
-        app: String,
+        /// The window and what had the keyboard in it: the same keys mean something else elsewhere.
+        target: Target,
         combo: String,
         #[serde(default)]
         quiet: bool,
@@ -92,8 +93,10 @@ impl Recording {
                 Act::Open { app } if app.trim().is_empty() => return bad("application"),
                 // A new line would press Return, a tab would go to another field: nobody would be asked about those.
                 Act::Type { text, .. } if !typable(text) => return bad("text"),
-                Act::Press { target, .. } | Act::Type { target, .. } if target.secret => return bad("password"),
+                Act::Press { target, .. } | Act::Type { target, .. } | Act::Keys { target, .. } if target.secret => return bad("password"),
                 Act::Yourself { target } if !target.secret => return bad("password"),
+                // Which page it was nobody would know.
+                Act::Press { target, .. } | Act::Type { target, .. } | Act::Keys { target, .. } | Act::Yourself { target } if target.web && target.site.is_empty() => return bad("page"),
                 Act::Keys { combo, .. } => {
                     super::keys::parse_combo(combo)?;
                 }
