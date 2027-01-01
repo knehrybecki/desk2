@@ -542,6 +542,44 @@ export interface RejectedIdea {
   createdAtMs: number;
 }
 
+/** The shared memory of a project has changed (project_memory.rs). */
+export const PROJECT_MEMORY_EVENT = "memory://changed";
+
+export type MemoryCategory = "rule" | "decision" | "pitfall" | "convention" | "exclusion";
+
+export interface MemoryFact {
+  id: string;
+  category: MemoryCategory;
+  text: string;
+  pinned: boolean;
+  /** An agent, or "owner", "talk" (cut out of a conversation), "old" (the memory Desk had before). */
+  by: string;
+  /** The conversation it comes from; empty when unknown. */
+  source: string;
+  createdAtMs: number;
+}
+
+/** Why a fact cannot be saved. */
+export type MemoryProblem = { kind: "empty" | "long" | "marks" | "risky" | "duplicate" } | { kind: "full"; excess: number };
+
+export interface ProjectMemory {
+  project: string;
+  enabled: boolean;
+  facts: MemoryFact[];
+  /** Proposals that wait for the owner. No agent gets them. */
+  pending: (MemoryFact & { problem: MemoryProblem | null })[];
+  /** Exactly what the agents get while it is on; empty without facts. */
+  text: string;
+  bytes: number;
+  maxBytes: number;
+  maxChars: number;
+}
+
+/** `id`: of a fact or a proposal; none for a new fact. */
+export interface MemoryDraft { id: string | null; category: MemoryCategory; text: string; pinned: boolean }
+
+export interface MemoryCheck { chars: number; bytes: number; problem: MemoryProblem | null }
+
 export interface UsageWindow {
   label: string;
   usedPercent: number;

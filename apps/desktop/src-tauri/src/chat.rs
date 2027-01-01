@@ -1180,6 +1180,8 @@ struct Chat {
     /// last field: the owner wrote it.
     given: HashMap<String, (String, Vec<PathBuf>, bool)>,
     background: background::Own,
+    /// The shared memory of the project, where the conversation has one.
+    memory: Option<crate::project_memory::Reminder>,
     /// What the person has already allowed; gone with the process of the agent.
     consents: Consents,
     /// Dropped with the chat, after its process.
@@ -1499,6 +1501,11 @@ impl Chat {
             }
         };
         events.splice(0..0, taken);
+        if events.iter().any(|event| matches!(event, ChatEvent::Compaction { state: CompactionState::Done, .. }))
+            && let Some(memory) = &mut self.memory
+        {
+            memory.forget();
+        }
         if turn.session_id != self.session_id {
             self.session_id = turn.session_id.clone();
             if self.named.is_some()
@@ -1648,7 +1655,7 @@ impl Chat {
         #[cfg(test)]
         let register_hook;
         let tools_came_back = Self::tools_came_back(shared);
-        let (prompt, images, serial, need_mcp, stopped, dead_process) = {
+        let (prompt, images, serial, need_mcp, stopped, given, dead_process) = {
             let mut chat = shared.lock().unwrap();
             if chat.closed {
                 return Err("Chat closed".into());
@@ -1662,16 +1669,28 @@ impl Chat {
                 return Err("Turn expired before sending".into());
             }
             chat.config.check_call_recipient(call_consent)?;
+            let dead = chat
+                .process
+                .as_mut()
+                .is_some_and(|p| tools_came_back || p.input.is_none() || !matches!(p.child.try_wait(), Ok(None)));
+            // The old Codex starts a program for every message and still knows the conversation.
+            let fresh = (dead || chat.process.is_none()) && !chat.legacy_exec;
+            // The memory of the project goes here, the one way to every agent, and not into their settings.
+            let (text, given) = match &mut chat.memory {
+                Some(memory) if !background::is_command(&text) => {
+                    if fresh {
+                        memory.forget();
+                    }
+                    memory.note(text)
+                }
+                _ => (text, None),
+            };
             let (text, stopped) = chat.background.note(text);
             let (prompt, images) = chat.config.prompt(text, attachments)?;
             chat.turn_serial += 1;
             let serial = chat.turn_serial;
             chat.interrupting = false;
-            let dead_process = if chat
-                .process
-                .as_mut()
-                .is_some_and(|p| tools_came_back || p.input.is_none() || !matches!(p.child.try_wait(), Ok(None)))
-            {
+            let dead_process = if dead {
                 chat.process.take()
             } else {
                 None
@@ -1690,7 +1709,7 @@ impl Chat {
             {
                 register_hook = chat.on_register_window.clone();
             }
-            (prompt, images, serial, need_mcp, stopped, dead_process)
+            (prompt, images, serial, need_mcp, stopped, given, dead_process)
         };
         drop(dead_process);
         Self::flush(shared);
@@ -1769,7 +1788,14 @@ impl Chat {
             }
         };
         Self::flush(shared);
-        write_line(shared, input, generation, prompt, close_after).map(|()| told())
+        write_line(shared, input, generation, prompt, close_after)?;
+        told();
+        if let Some(given) = given
+            && let Some(memory) = &mut shared.lock().unwrap().memory
+        {
+            memory.told(given);
+        }
+        Ok(())
     }
 
     fn interrupt(shared: &Shared) -> Result<(), String> {
@@ -2233,6 +2259,7 @@ impl Chats {
                 asked: HashMap::new(),
                 given: HashMap::new(),
                 background,
+                memory: None,
                 consents: Consents::default(),
                 _isolated_dir: isolated_dir,
                 #[cfg(test)]
@@ -2245,6 +2272,12 @@ impl Chats {
     /// Marks the chat of Ekran na żywo, before its agent starts.
     fn screen(&self, id: &str) -> Result<(), String> {
         self.get(id)?.lock().unwrap().screen = true;
+        Ok(())
+    }
+
+    /// The chat gives its agent the shared memory of the project.
+    pub(crate) fn remember(&self, id: &str, memory: Option<crate::project_memory::Reminder>) -> Result<(), String> {
+        self.get(id)?.lock().unwrap().memory = memory;
         Ok(())
     }
 
@@ -2822,9 +2855,13 @@ pub fn chat_start(
             config.mcp.cards_prompt = Some(chat_cards_prompt(&layout.language));
         }
     }
+    let folder = config.cwd.clone();
     let opened = open_chat(&handle, chat_id.clone(), config, resume, desk_mcp, support, limits);
     if opened.is_ok() && screen == Some(true) {
         handle.state::<Chats>().screen(&chat_id)?;
+    } else if opened.is_ok() && !chat_id.starts_with("freefall-") {
+        let memory = handle.state::<crate::project_memory::AppMemory>().0.clone();
+        handle.state::<Chats>().remember(&chat_id, crate::project_memory::Reminder::new(memory, &folder))?;
     }
     opened.map(|_| file_base)
 }

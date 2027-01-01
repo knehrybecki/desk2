@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-project-memory-suggest"
+description = "Enables the project_memory_suggest command without any pre-configured scope."
+commands.allow = ["project_memory_suggest"]
+
+[[permission]]
+identifier = "deny-project-memory-suggest"
+description = "Denies the project_memory_suggest command without any pre-configured scope."
+commands.deny = ["project_memory_suggest"]

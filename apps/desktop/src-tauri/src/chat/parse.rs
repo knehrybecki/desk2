@@ -158,13 +158,15 @@ fn is_question_tool(tool: &str) -> bool {
 
 /// Desk MCP tools that enforce their own owner approval inside Desk's local MCP server
 /// (`handoff_conversation` and `check_changed`), plus the read-only workflow guide and draft card
-/// (which start nothing — the owner clicks on the card). For an active swarm member (`in_swarm`),
+/// (which start nothing — the owner clicks on the card), and a proposal for the memory of the project (nobody gets it
+/// before the owner saves it). For an active swarm member (`in_swarm`),
 /// `workflow_report` is included so it can hand work in without a CLI prompt.
 /// `workflow_start` is deliberately excluded so starting a swarm stays with the owner.
 pub(super) fn is_desk_gated_tool(tool: &str, in_swarm: bool) -> bool {
     matches!(
         tool,
         "mcp__desk__handoff_conversation"
+            | "mcp__desk__propose_memory"
             | "mcp__desk__check_changed"
             | "mcp__desk__workflow_guide"
             | "mcp__desk__workflow_draft"

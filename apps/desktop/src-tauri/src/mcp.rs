@@ -1301,6 +1301,7 @@ pub fn is_own_tool(tool: &str) -> bool {
         || tool == SPOKEN_TOOL
         || tool == crate::pictures::TOOL
         || tool == crate::check_changed::TOOL
+        || tool == crate::project_memory::TOOL
         || [READ_TOOLS, WRITE_TOOLS, CHAT_TOOLS, FLOW_TOOLS, crate::artifacts::tools::ALL].iter().any(|known| known.contains(&tool))
 }
 
@@ -1985,6 +1986,7 @@ fn session_tools(session: &ActiveSession) -> Value {
         let mut tools = crate::artifacts::tools::definitions();
         tools.push(crate::pictures::definition());
         tools.push(crate::check_changed::definition());
+        tools.push(crate::project_memory::definition());
         if bot_may_ring(session) {
             tools.extend(tool_definitions(false).as_array().into_iter().flatten().filter(|t| t["name"] == CALL_OWNER).cloned());
         }
@@ -2003,6 +2005,7 @@ fn session_tools(session: &ActiveSession) -> Value {
                 list.extend(crate::artifacts::tools::definitions());
                 list.push(crate::pictures::definition());
                 list.push(crate::check_changed::definition());
+                list.push(crate::project_memory::definition());
             }
             if in_terminal(session) {
                 list.extend(tool_definitions(true).as_array().into_iter().flatten().filter(|t| t["name"] == LOCAL_WORKER).cloned());
@@ -3180,7 +3183,7 @@ impl McpEngine {
         if session.computer_only && !session_tools(session).as_array().is_some_and(|tools| tools.iter().any(|t| t["name"] == tool)) {
             return Err("This session only provides computer control".into());
         }
-        if tool == crate::pictures::TOOL || crate::artifacts::tools::ALL.contains(&tool) {
+        if tool == crate::pictures::TOOL || tool == crate::project_memory::TOOL || crate::artifacts::tools::ALL.contains(&tool) {
             return self.call_artifact_tool(session, tool, args);
         }
         if tool == crate::check_changed::TOOL {
@@ -3534,7 +3537,10 @@ impl McpEngine {
             if tool == crate::pictures::TOOL { self.host.make_picture(who, args, &caller_left) } else { self.host.artifact_tool(who, tool, args) }
         };
         let summary = result.as_ref().err().map_or("Artifact tool completed", String::as_str);
-        self.log_action(session, tool, args, ActionDecision::Automatic, None, result.is_ok(), summary);
+        // A refused proposal may have held a secret: the log does not keep it either.
+        let hidden = json!({});
+        let args = if tool == crate::project_memory::TOOL && result.is_err() { &hidden } else { args };
+        self.log_action(session, tool, args,ActionDecision::Automatic, None, result.is_ok(), summary);
         result
     }
 
@@ -6971,7 +6977,7 @@ mod tests {
     fn with_pictures(tools: &[&str]) -> Vec<String> {
         tools
             .iter()
-            .chain([&crate::pictures::TOOL, &crate::check_changed::TOOL])
+            .chain([&crate::pictures::TOOL, &crate::check_changed::TOOL, &crate::project_memory::TOOL])
             .map(|t| t.to_string())
             .collect()
     }

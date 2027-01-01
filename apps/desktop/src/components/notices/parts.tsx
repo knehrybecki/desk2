@@ -71,7 +71,7 @@ export function KindLine({ n }: { n: Notice }) {
 const SETTLE_MS = 700;
 
 /** Whether these requests, in this order, have stood still long enough to be answered. */
-export function useSettled(list: readonly Notice[], shown = true): boolean {
+export function useSettled(list: readonly { id: string }[], shown = true): boolean {
   const now = shown ? list.map((n) => n.id).join("\n") : "";
   const [state, setState] = useState(() => ({ key: now, token: 0, settled: -1 }));
   let { token } = state;

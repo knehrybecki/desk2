@@ -249,6 +249,64 @@ fn codex_condenses_a_conversation_with_its_own_request() {
     chats.shutdown();
 }
 
+/// Claude, Codex, Antigravity and Vibe: each gets what the preview shows, once, and again when it may have lost it.
+#[test]
+fn the_memory_of_the_project_reaches_all_four_agents_the_same() {
+    use crate::project_memory::{Category, Draft, Reminder, Store};
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::new(dir.path().join("memory.json")));
+    store.save("/p", &Draft { id: None, category: Category::Rule, text: "Każda sesja ma własne worktree.".into(), pinned: true }).unwrap();
+    let note = store.view("/p").unwrap().text;
+    let say = |chats: &Chats, rx: &Receiver<ChatEvent>, id: &str, words: &str, allow: bool| {
+        chats.send_text(id, words.into()).unwrap();
+        let mut heard = String::new();
+        loop {
+            match next(rx) {
+                TextDelta { text } => heard += &text,
+                PermissionRequest { id: request, .. } => chats.answer(id, &request, allow).unwrap(),
+                Error { message } => panic!("{message}"),
+                TurnEnd { .. } => return heard,
+                _ => {}
+            }
+        }
+    };
+
+    for mode in ["claude", "codex"] {
+        let dir = tempfile::tempdir().unwrap();
+        let chats = Chats::default();
+        let rx = start(&chats, dir.path(), mode, false);
+        chats.remember("tile:x", Some(Reminder::of_project(store.clone(), "/p"))).unwrap();
+        assert_eq!(say(&chats, &rx, "tile:x", "allow", true), format!("{note}\n\nallow"), "{mode}");
+        if mode == "codex" {
+            // The fake one takes only the bare command.
+            say(&chats, &rx, "tile:x", "/compact", true);
+            assert_eq!(say(&chats, &rx, "tile:x", "allow", true), format!("{note}\n\nallow"), "a summary may have lost it");
+        }
+        assert_eq!(say(&chats, &rx, "tile:x", "allow", true), "allow", "{mode}");
+        chats.shutdown();
+    }
+
+    for vibe in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let chats = Chats::default();
+        let (id, rx) = if vibe {
+            ("acp-test", start_acp(&chats, dir.path(), "mistral-vibe", Permission::Ask, &[("TEST_POLICY", "ask"), ("TEST_ANSWER", "no")]).unwrap())
+        } else {
+            ("agy-test", start_agy(&chats, dir.path(), "normal", Some("gemini-4-neon-high")))
+        };
+        chats.remember(id, Some(Reminder::of_project(store.clone(), "/p"))).unwrap();
+        say(&chats, &rx, id, "one", false);
+        say(&chats, &rx, id, "two", false);
+        chats.shutdown();
+        let prompts: Vec<String> = fs::read_to_string(dir.path().join("frames")).unwrap().lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .filter(|frame| frame["method"] == "session/prompt")
+            .map(|frame| frame["params"]["prompt"][0]["text"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(prompts, [format!("{note}\n\none"), "two".into()], "{id}");
+    }
+}
+
 #[test]
 fn desk_mcp_registration_lives_only_as_long_as_the_chat_process() {
     let dir = tempfile::tempdir().unwrap();

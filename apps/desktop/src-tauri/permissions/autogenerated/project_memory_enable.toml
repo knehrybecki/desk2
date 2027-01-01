@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-project-memory-enable"
+description = "Enables the project_memory_enable command without any pre-configured scope."
+commands.allow = ["project_memory_enable"]
+
+[[permission]]
+identifier = "deny-project-memory-enable"
+description = "Denies the project_memory_enable command without any pre-configured scope."
+commands.deny = ["project_memory_enable"]

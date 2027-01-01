@@ -290,6 +290,15 @@ Jedenasty element „Własny UI”: makieta „Własny UI 11: rysowanie i płynn
 - **Po przejęciu myszy Desk nie wraca sam**, inaczej niż przy klikaniu: człowiek mógł coś dorysować. Czeka na „Dokończ” i kończy kreskę od miejsca, w którym stanęła.
 - **Przewijanie nie pyta o zgodę** i w pasku ma jedną linię („Przewijam w dół”).
 
+## Wspólna pamięć projektu
+
+Makieta „Wspólna pamięć projektu”, przyjęta 1.01.2027 (`docs/mockups/wspolna-pamiec-projektu`). Kod: `MemoryPanel`, `MemoryDialog` i `MemoryPreview` w `components/file-panel`, style w `memory.css`.
+
+- **Propozycja agenta stoi w bursztynowym świetle nad zapisanymi faktami**, po jednej naraz, jako zwykły tekst bez działających linków. Przyciski budzą się po 700 ms (`useSettled`), żeby drugie kliknięcie nie zatwierdziło następnej.
+- **Podejrzanej propozycji nie da się zapisać**: „Zapisz” jest wyłączone, a powód stoi słowami. Reguły zna rdzeń, okno tylko je pokazuje.
+- **Pasek kontekstu** mówi, ile z 1200 B zajmuje pamięć, i od 90% jest bursztynowy. Desk niczego sam nie usuwa.
+- **„Podgląd” pokazuje dokładnie ten tekst, który dostają agenci**, w karcie obok rozmowy. Każdą zmianę można cofnąć z komunikatu.
+
 ## Lewy pasek, widok i Ustawienia
 
 Makiety „Własny UI: jedno wejście do ustawień, od Claude” i „Własny UI: ikony, które się rozumie, od Claude”, przyjęte 29.12.2026 (`docs/mockups/wlasny-ui/ustawienia-wejscie`, `docs/mockups/wlasny-ui/ikony`).

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-project-memory-check"
+description = "Enables the project_memory_check command without any pre-configured scope."
+commands.allow = ["project_memory_check"]
+
+[[permission]]
+identifier = "deny-project-memory-check"
+description = "Denies the project_memory_check command without any pre-configured scope."
+commands.deny = ["project_memory_check"]

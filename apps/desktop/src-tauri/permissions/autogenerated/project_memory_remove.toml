@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-project-memory-remove"
+description = "Enables the project_memory_remove command without any pre-configured scope."
+commands.allow = ["project_memory_remove"]
+
+[[permission]]
+identifier = "deny-project-memory-remove"
+description = "Denies the project_memory_remove command without any pre-configured scope."
+commands.deny = ["project_memory_remove"]

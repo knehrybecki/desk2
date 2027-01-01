@@ -45,28 +45,11 @@ div.main .file-panel-layout{display:flex;flex-direction:row;flex:1;min-width:0;m
 .fp-tabs--inline{padding:0;margin-right:4px}
 .fp-tab-content{flex:1;min-height:0;overflow:auto;padding:4px 8px}
 
-/* Right rail mode switcher & Project Memory panel */
+/* Right rail mode switcher. The tab with the memory of the project is in memory.css. */
 .fp-mode-seg{display:inline-flex;gap:2px;padding:2px;border-radius:8px;background:var(--elevated);border:1px solid var(--hairline)}
 .fp-mode-seg button{display:inline-flex;align-items:center;gap:var(--space-1);padding:var(--space-1) var(--space-2);border-radius:8px;border:0;background:transparent;color:var(--fg-muted);font-size:var(--text-caption);font-weight:500;cursor:pointer}
 .fp-mode-seg button.active{background:var(--elevated-2);color:var(--fg)}
-.fp-mem-count{font-size:11px;padding:0 4px;border-radius:9999px;background:color-mix(in oklab,var(--accent) 18%,transparent);color:var(--accent)}
-.fp-mem-rail-btn[data-has-items="true"]{color:var(--accent)}
-.fp-memory{display:flex;flex-direction:column;gap:12px;padding:12px;flex:1;min-height:0;overflow-y:auto}
-.fp-mem-toggle-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border-radius:8px;border:1px solid var(--hairline);background:var(--elevated)}
-.fp-mem-add{display:flex;align-items:center;gap:6px}
-.fp-mem-input{flex:1;min-width:0;height:32px;padding:0 10px;border-radius:8px;border:1px solid var(--hairline-strong);background:var(--elevated);color:var(--fg);font:inherit;font-size:12px;outline:none}
-.fp-mem-input:focus{border-color:var(--accent)}
-.fp-mem-add-btn{width:32px;height:32px;border-radius:8px;border:1px solid var(--hairline-strong);background:var(--elevated)}
-.fp-mem-capture{display:inline-flex;align-items:center;gap:var(--space-1)}
-.fp-mem-clear{display:inline-flex;align-items:center;gap:4px;border:0;background:transparent;color:var(--fg-subtle);font-size:11px;cursor:pointer}
-.fp-mem-clear:hover{color:var(--rose)}
-.fp-mem-list{display:flex;flex-direction:column;gap:var(--space-2);flex:1;min-height:0;overflow-y:auto}
-.fp-mem-card{padding:var(--space-2) var(--space-3);border-radius:8px;border:1px solid var(--hairline);background:var(--elevated);display:flex;flex-direction:column;gap:var(--space-1)}
 .fp-mem-text{margin:0;font-size:12px;line-height:1.45;color:var(--fg);overflow-wrap:anywhere}
-.fp-mem-card-foot{font-size:var(--text-micro);color:var(--fg-subtle)}
-.fp-mem-tag{padding:1px 6px;border-radius:4px;background:var(--canvas);border:1px solid var(--hairline)}
-.fp-mem-del{border:0;background:transparent;color:var(--fg-subtle);cursor:pointer;padding:2px;border-radius:4px}
-.fp-mem-del:hover{color:var(--rose);background:var(--elevated-2)}
 .fp-rej-sec{display:flex;flex-direction:column;gap:8px;padding-bottom:12px;border-bottom:1px solid var(--hairline)}
 .fp-rej-head{display:flex;align-items:center;gap:8px}
 .fp-rej-title{font-size:13px;line-height:18px;font-weight:600;color:var(--fg)}
@@ -117,7 +100,7 @@ div.main .file-panel-layout{display:flex;flex-direction:row;flex:1;min-width:0;m
 .fp-outline summary{cursor:pointer}
 .fp-outline-count,.fp-outline em{color:var(--fg-muted)}
 /* A narrow panel shows the modes as icons only. */
-.file-panel-open[data-narrow="true"] .fp-mode-seg button>span:not(.fp-mem-count){display:none}
+.file-panel-open[data-narrow="true"] .fp-mode-seg button>span{display:none}
 .fp-git{display:flex;flex-direction:column;flex:1;min-height:0}
 .fp-git-head{display:flex;align-items:center;gap:var(--space-2);padding:var(--space-1\.5) var(--space-3);border-bottom:1px solid var(--hairline);flex:none}
 .fp-git-head .btn-ghost{display:inline-flex;align-items:center;gap:var(--space-1);flex:none}
