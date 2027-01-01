@@ -1,0 +1,59 @@
+{
+  "top": [
+    {
+      "show": "glos",
+      "pl": {
+        "title": "Nowa nakładka dyktowania, Enter i schowek",
+        "text": "Jedna nakładka u góry pokazuje falę głosu, czas, okno docelowe i wynik wklejenia, a „Słucham” pojawia się dopiero z pierwszym dźwiękiem. W Ustawieniach doszły przełączniki „Enter po wpisaniu” i „Zostaw kopię w schowku” (hasła są chronione)."
+      },
+      "en": {
+        "title": "New dictation bar, Enter and clipboard",
+        "text": "One top bar shows the voice wave, elapsed time, target window and outcome, and says “Listening” only once sound arrives. Settings now include “Enter after typing” and “Keep a copy in the clipboard” (passwords stay protected)."
+      }
+    },
+    {
+      "show": "sesje",
+      "pl": {
+        "title": "Tytuły sesji same podążają za tematem",
+        "text": "Tytuł sesji i Rozmowy aktualizuje się sam, gdy zmieniasz temat — bez dodatkowych kosztów modelu i bez nadpisywania ręcznie wpisanych nazw. Znikają też techniczne dopiski typu „[Obraz #1]”."
+      },
+      "en": {
+        "title": "Session titles follow the current topic",
+        "text": "Session and Conversation titles update automatically as your topic shifts, locally with no extra model calls, without touching manually renamed titles and without wrapper noise."
+      }
+    },
+    {
+      "show": "rozmowa",
+      "pl": {
+        "title": "Antigravity kolejkuje wiadomości zamiast przerywać",
+        "text": "Gdy piszesz do pracującego Antigravity, Enter dodaje wiadomość do kolejki zamiast przerywać bieżącą turę i narzędzia. Na Ekranie na żywo doszło też rysowanie myszą po jednej zgodzie i płynne przewijanie."
+      },
+      "en": {
+        "title": "Antigravity queues messages instead of interrupting",
+        "text": "Pressing Enter while Antigravity is busy now adds your message to the queue instead of cancelling the active turn and tools. Live Screen also gains mouse drawing after one consent and smooth scrolling."
+      }
+    }
+  ],
+  "fixes": [
+    {
+      "pl": "Lokalne linki do obrazków (PNG), PDF-ów i plików tekstowych w odpowiedziach agenta otwierają się teraz po kliknięciu.",
+      "en": "Local links to images (PNG), PDFs and text files in agent replies now open on click."
+    },
+    {
+      "pl": "Dyktowanie: pauza przy trzymanym klawiszu nie zamyka nakładki ani nie skleja zdań, krótkie „tak” nie ginie, a Windows i Linux pokazują „Prawy Ctrl”.",
+      "en": "Dictation: pausing while holding the key keeps the overlay and spaces between sentences, short words like “tak” are kept, and Windows/Linux show “Right Ctrl”."
+    },
+    {
+      "pl": "Linux: kliknięcie myszą w oknie Deska liczy się znów jako zgoda człowieka (bez podwójnego pytania).",
+      "en": "Linux: clicking with the mouse in Desk's window registers as human consent again (no second prompt)."
+    },
+    {
+      "pl": "macOS: naprawiono wyłączanie testów i monitora GPU (SIGTRAP), gdy system nie zwracał części właściwości karty.",
+      "en": "macOS: fixed a SIGTRAP crash in the GPU monitor when macOS omitted GPU properties."
+    },
+    {
+      "pl": "Sprawdzanie ekranów (front-check) nie zgłasza już fałszywych alarmów dla plików `.json?import` z Vite.",
+      "en": "Screen checker (front-check) no longer reports false alarms for Vite `.json?import` module files."
+    }
+  ]
+}

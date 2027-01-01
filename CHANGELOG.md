@@ -14,6 +14,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 - Phone, Android: one service watches all computers over one connection of the phone and with one alarm, and a computer that has been off for a day is looked for every three hours in the background. Opening the app looks at once.
+- Phone, iOS & Watch: reply by voice directly from an Apple Watch notification (routed to the exact computer and conversation via a single-use opaque reference, never for approvals or terminals), and open dictation straight from the iPhone Action Button ("Dyktuj do agenta").
+- Phone & Garmin: standalone Connect IQ 9.3+ watch app (`apps/garmin`) and optional phone bridge (`apps/mobile/modules/desk-garmin`) ready for watch trials once Connect IQ SDK 9.3+ is attached.
+
+## [2.0.28] - 2027-01-01
+
+### Added
+- Dictation: one unified overlay bar at the top shows the live voice wave, elapsed time, target window and paste outcome, and waits for the first sound before saying "Listening". Two new opt-in switches in Settings → Dictation: "Enter after typing" (sent once at the end, only to the window that received the text) and "Keep a copy in the clipboard". Passwords are never typed or copied.
+- Sessions and Conversations: titles update automatically as the topic changes (compared locally after each turn with no extra model call), skipping short confirmations ("ok", "go on"), stripping Desk wrapper prefixes such as `[Obraz #1]` or `<desk-note>`, and never overwriting manually renamed titles.
+- Live Screen: smooth mouse drawing stroke-by-stroke (e.g. in Paint or Freeform) after a single consent, with progress, Pause/Stop, human mouse takeover with "Continue", and strict checks against drawing on buttons, links or unreadable windows; plus smooth scrolling without asking (including "until text appears" and quick scroll on macOS).
+
+### Fixed
+- Antigravity: pressing Enter while Antigravity is working now adds the message to the FIFO queue ("Add to queue") instead of cancelling the active turn and its running tools. Claude keeps live mid-turn steer as before.
+- Local links to images, PDFs, videos and text files in agent replies now open on click (in the file panel for project files or the default viewer outside the project; scripts and HTML are only revealed in their folder, and remote computer paths are never opened locally).
+- Dictation: pausing while holding the key no longer closes the overlay or glues sentences without a space, short words like "tak" are no longer dropped, "in clipboard" is shown only when the write succeeded, and Windows/Linux show "Right Ctrl" instead of "Fn".
+- Linux: clicking with the mouse in Desk's window now registers as human consent before WebKitGTK consumes the event, stopping duplicate consent prompts while preserving XTEST and synthetic-event checks.
+- macOS: fixed a `SIGTRAP` crash (`CFRelease(NULL)` / `IOObjectRelease(0)`) in the GPU monitor when IOKit omits a GPU property.
+- Screen checker (`front-check`): Vite JSON module requests (`?import`, `?raw`, `?url`, `?inline`, `?worker`, `?sharedworker`) are no longer flagged as unanswered JSON API requests.
+- Windows and Linux: on-screen overlays now align properly across DPI scales, and Windows excludes them from agent screenshots.
 
 ## [2.0.27] - 2026-12-31
 
