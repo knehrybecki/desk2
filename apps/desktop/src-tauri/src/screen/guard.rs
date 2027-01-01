@@ -377,6 +377,7 @@ fn apply_guard(app: &AppHandle) -> Result<(), String> {
 
 #[cfg(target_os = "linux")]
 mod linux_monitor {
+    use gtk::{gdk, prelude::*};
     use std::{
         sync::{
             Arc, Mutex, OnceLock,
@@ -384,7 +385,7 @@ mod linux_monitor {
         },
         time::{Duration, Instant},
     };
-    use tauri::AppHandle;
+    use tauri::{AppHandle, Manager};
     use x11rb::{connection::Connection as _, protocol::xproto::ConnectionExt as _};
 
     const XK_ESCAPE: u32 = 0xFF1B;
@@ -477,65 +478,72 @@ mod linux_monitor {
             .is_ok()
     }
 
-    /// Hooks GTK3 main window button/key signals once so physical clicks and Enter/Space
-    /// inside Desk's own window witness `computer_answer` / `computer_resume` consent.
+    fn is_plain(state: gdk::ModifierType) -> bool {
+        !state.intersects(
+            gdk::ModifierType::CONTROL_MASK
+                | gdk::ModifierType::MOD1_MASK
+                | gdk::ModifierType::SUPER_MASK
+                | gdk::ModifierType::META_MASK,
+        )
+    }
+
+    fn from_hardware(ev: &gdk::Event) -> bool {
+        // XTest keeps its source device even when GTK delivers the event after the phone echo timeout.
+        !ev.is_send_event()
+            && ev.source_device().is_some_and(|device| device.name().is_some_and(|name| !name.contains("XTEST")))
+            && !super::super::linux::may_be_desk()
+    }
+
+    // GTK sends keys to the window first, but WebKit handles button events before they
+    // bubble to the window. Observe ::event on Desk's own view before WebKit handles them.
+    fn watch_buttons(view: &gtk::Widget, record: impl Fn(Option<crate::computer::GesturePhase>) + 'static) {
+        use crate::{brake::consent, computer::GesturePhase};
+        view.connect_event(move |view, event| {
+            if let Some(ev) = event.downcast_ref::<gdk::EventButton>() {
+                let active = view.toplevel()
+                    .and_then(|w| w.downcast::<gtk::Window>().ok())
+                    .is_some_and(|w| w.is_active());
+                if active && ev.button() == 1 && is_plain(ev.state()) && from_hardware(ev) {
+                    if ev.event_type() == gdk::EventType::ButtonRelease {
+                        consent::released(Instant::now());
+                        record(Some(GesturePhase::Release));
+                    } else {
+                        consent::pressed(Instant::now());
+                        record(Some(GesturePhase::Press));
+                    }
+                } else {
+                    consent::no_press();
+                    record(None);
+                }
+            }
+            gtk::glib::Propagation::Proceed
+        });
+    }
+
     pub fn watch_own_windows(app: &AppHandle) -> bool {
-        use gtk::prelude::*;
         if OWN_HOOKED.load(Ordering::SeqCst) {
             return true;
         }
-        let Some(main_win) = crate::main_window(app) else {
+        let Some(view) = app.get_webview("main").filter(|v| v.window().label() == "main") else {
             return false;
         };
-        let Ok(gtk_win) = main_win.gtk_window() else {
+        let Ok(gtk_win) = view.window().gtk_window() else {
             return false;
         };
         if OWN_HOOKED.swap(true, Ordering::SeqCst) {
             return true;
         }
-        let is_plain = |state: gtk::gdk::ModifierType| {
-            !state.intersects(
-                gtk::gdk::ModifierType::CONTROL_MASK
-                    | gtk::gdk::ModifierType::MOD1_MASK
-                    | gtk::gdk::ModifierType::SUPER_MASK
-                    | gtk::gdk::ModifierType::META_MASK,
-            )
-        };
-        // Input that a program made (`XTest`: an agent, a phone) comes from a device that says so. Unlike the clock
-        // of `may_be_desk`, this holds however late GTK gets to the event.
-        let from_hardware = |ev: &gtk::gdk::Event| {
-            ev.source_device().is_some_and(|device| device.name().is_some_and(|name| !name.contains("XTEST")))
-        };
-        let app_down = app.clone();
-        gtk_win.connect_button_press_event(move |w, ev| {
-            use crate::computer::{GestureKind, GesturePhase, record_local_gesture};
-            let physical = ev.as_ref().send_event == 0
-                && from_hardware(ev)
-                && !super::super::linux::may_be_desk();
-            if physical && w.is_active() && ev.button() == 1 && is_plain(ev.state()) {
-                crate::brake::consent::pressed(Instant::now());
-                record_local_gesture(&app_down, GestureKind::Pointer, GesturePhase::Press);
-            } else {
-                crate::computer::clear_local_gesture(&app_down);
-                crate::brake::consent::no_press();
-            }
-            gtk::glib::Propagation::Proceed
-        });
-        let app_up = app.clone();
-        gtk_win.connect_button_release_event(move |w, ev| {
-            use crate::computer::{GestureKind, GesturePhase, record_local_gesture};
-            let physical = ev.as_ref().send_event == 0
-                && from_hardware(ev)
-                && !super::super::linux::may_be_desk();
-            if physical && w.is_active() && ev.button() == 1 && is_plain(ev.state()) {
-                crate::brake::consent::released(Instant::now());
-                record_local_gesture(&app_up, GestureKind::Pointer, GesturePhase::Release);
-            } else {
-                crate::computer::clear_local_gesture(&app_up);
-                crate::brake::consent::no_press();
-            }
-            gtk::glib::Propagation::Proceed
-        });
+        let pointer = app.clone();
+        if view.with_webview(move |platform| {
+            use crate::computer::{GestureKind, clear_local_gesture, record_local_gesture};
+            watch_buttons(platform.inner().upcast_ref(), move |phase| match phase {
+                Some(phase) => record_local_gesture(&pointer, GestureKind::Pointer, phase),
+                None => clear_local_gesture(&pointer),
+            });
+        }).is_err() {
+            OWN_HOOKED.store(false, Ordering::SeqCst);
+            return false;
+        }
         let app_kd = app.clone();
         gtk_win.connect_key_press_event(move |w, ev| {
             use crate::computer::{GestureKind, GesturePhase, record_local_gesture};
@@ -544,10 +552,7 @@ mod linux_monitor {
             if kv == k::Escape && (super::live() != super::Live::Off || super::NATIVE.load(Ordering::SeqCst)) {
                 super::pressed(&app_kd);
             }
-            let physical = ev.as_ref().send_event == 0
-                && from_hardware(ev)
-                && !super::super::linux::may_be_desk();
-            if !physical || !w.is_active() || !is_plain(ev.state()) {
+            if !from_hardware(ev) || !w.is_active() || !is_plain(ev.state()) {
                 crate::computer::clear_local_gesture(&app_kd);
                 crate::brake::consent::no_press();
                 return gtk::glib::Propagation::Proceed;
@@ -569,10 +574,7 @@ mod linux_monitor {
         gtk_win.connect_key_release_event(move |w, ev| {
             use crate::computer::{GestureKind, GesturePhase, record_local_gesture};
             use gtk::gdk::keys::constants as k;
-            let physical = ev.as_ref().send_event == 0
-                && from_hardware(ev)
-                && !super::super::linux::may_be_desk();
-            if !physical || !w.is_active() || !is_plain(ev.state()) {
+            if !from_hardware(ev) || !w.is_active() || !is_plain(ev.state()) {
                 return gtk::glib::Propagation::Proceed;
             }
             let kv = ev.keyval();
@@ -585,6 +587,59 @@ mod linux_monitor {
             gtk::glib::Propagation::Proceed
         });
         true
+    }
+
+    #[test]
+    #[ignore = "run separately under xvfb-run with the Xvfb mouse and XTEST devices"]
+    fn consent_sees_a_click_consumed_by_the_view_but_rejects_injected_input() {
+        use crate::{brake::consent, computer::GesturePhase};
+        use gdk::EventType::{ButtonPress, ButtonRelease};
+        use gtk::glib::{Propagation, translate::ToGlibPtr};
+        use std::{cell::RefCell, rc::Rc};
+
+        gtk::init().unwrap();
+        let window = gtk::Window::new(gtk::WindowType::Toplevel);
+        let view = gtk::DrawingArea::new();
+        window.add(&view);
+        // Like WebKit, consume both events before the parent window can see them.
+        view.connect_button_press_event(|_, _| Propagation::Stop);
+        view.connect_button_release_event(|_, _| Propagation::Stop);
+        let phases = Rc::new(RefCell::new(Vec::new()));
+        let seen = phases.clone();
+        watch_buttons(view.upcast_ref(), move |phase| seen.borrow_mut().push(phase));
+        window.show_all();
+        window.window().unwrap().focus(0);
+        let until = Instant::now() + Duration::from_secs(3);
+        while !window.is_active() {
+            assert!(Instant::now() < until, "window did not get focus");
+            gtk::main_iteration_do(false);
+        }
+
+        let seat = view.display().default_seat().unwrap();
+        let devices = seat.slaves(gdk::SeatCapabilities::POINTER);
+        let device = |xtest| devices.iter().find(|d| d.name().unwrap().contains("XTEST") == xtest).unwrap();
+        let click = |source: &gdk::Device, sent: bool| {
+            for kind in [ButtonPress, ButtonRelease] {
+                let mut event = gdk::Event::new(kind);
+                event.set_device(seat.pointer().as_ref());
+                event.set_source_device(Some(source));
+                let button = event.downcast_mut::<gdk::EventButton>().unwrap().as_mut();
+                button.window = view.window().unwrap().to_glib_full();
+                button.button = 1;
+                button.send_event = i8::from(sent);
+                gtk::propagate_event(&view, &mut event);
+            }
+        };
+        click(device(false), false);
+        assert!(matches!(phases.take().as_slice(), [Some(GesturePhase::Press), Some(GesturePhase::Release)]));
+        assert!(consent::take_click(Instant::now()));
+        assert!(!consent::take_click(Instant::now()));
+        for (source, sent) in [(device(true), false), (device(false), true)] {
+            click(source, sent);
+            assert!(matches!(phases.take().as_slice(), [None, None]));
+            assert!(!consent::take_click(Instant::now()));
+        }
+        window.close();
     }
 }
 
