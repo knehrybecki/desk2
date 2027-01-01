@@ -1,210 +1,146 @@
-# Rysowanie po ekranie: jak to zrobić
+# Rysowanie myszą i płynne przewijanie
 
-Data: 1.01.2027. Gałąź `wf/wyglad/rysowanie-ekran-makieta`. Makieta: „Własny UI 11: rysowanie po ekranie” (`docs/mockups/wlasny-ui/rysowanie`), czeka na ocenę właściciela.
+Data: 1.01.2027. Gałąź `wf/wyglad/rysowanie-ekran-makieta`. Makieta: „Własny UI 11: rysowanie i płynne przewijanie” (`docs/mockups/wlasny-ui/rysowanie`), wersja 2, czeka na ocenę właściciela.
 
-Podstawa: kod Deska, kod BlueSki i dokumentacja systemów. **Nic tu nie było próbowane na żywo.** Miejsca, które trzeba sprawdzić próbą, są zebrane na końcu.
+**O co chodzi.** Właściciel, 1.01.2027, po wersji 1: „z rysowaniem to chodziło o rysowanie np. w Paincie albo płynne przesuwanie scroll”. Czyli Desk sam prowadzi mysz: rysuje w cudzym programie i płynnie przewija. Wersja 1 (strzałki i podpisy nad pulpitem) była złym zrozumieniem pomysłu. Jej analiza jest w commicie `b406092f`; nie wracać bez prośby.
+
+Podstawa: kod Deska, kod BlueSki i dokumentacja Microsoftu. **Nic tu nie było próbowane na żywo.** Rzeczy do próby są na końcu.
 
 ## Wnioski
 
-1. **Nie budować nowej nakładki.** Desk już rysuje po ekranie: `freefall/marks.rs`, `overlay.rs` (Mac), `window.rs` (Windows, Linux) i `routes/marks.tsx`. Brakuje ramki ze strzałką, kroków, śledzenia celu, limitu czasu i wejścia dla agentów poza „Ekranem na żywo”.
-2. **Rysunek i sterowanie to dwa osobne okna.** Rysunek przepuszcza całą mysz, więc nie może mieć przycisków. „Ukryj”, „Dalej” i „Zrób to za mnie” stoją w pasku Deska, który już przyjmuje kliknięcia bez zabierania klawiatury innemu programowi.
-3. **Na Windowsie i Linuksie najpierw trzeba naprawić obecne rysowanie** (niżej, „Usterki”). Ramka w złym miejscu jest gorsza niż jej brak.
-4. **Wayland: bez rysowania.** Ten sam krok stoi słowami w oknie Deska.
-5. **Gdy Desk nie wie, gdzie jest przycisk, nie rysuje.** Mówi to wprost i proponuje ponowne szukanie.
+1. **Agent nie umie dziś ani rysować, ani przeciągać.** Ma kliknięcie, ruch, pisanie i klawisze (`LiveAction` w `lib/screenLive.ts`, `Action` w `computer/mod.rs`).
+2. **Przewija skokami.** „Ekran na żywo” naciska Page Down, `computer_control` przewija stronę albo trzy ząbki kółka naraz, a krótkie polecenie „przewiń w dół” ustawia suwak od razu w nowym miejscu (`Scrolled::go` w `quick/tree.rs`).
+3. **Najtrudniejsze części już są.** Ręka telefonu (`screen/remote_hand.rs`) na Macu, Windowsie i X11 umie wcisnąć przycisk, ruszać myszą z wciśniętym i przewijać drobno. Brakuje drogi od agenta, planu kresek i zabezpieczeń.
+4. **Jedna zgoda na cały rysunek**, ograniczona do płótna. Pytanie przy każdej kresce byłoby nie do zniesienia, a zgoda bez granic zbyt szeroka.
+5. **Najważniejsza zasada: przycisk myszy nigdy nie zostaje wciśnięty**, cokolwiek się stanie.
 
-## Co Desk ma dziś
+## Rysowanie
 
-| Część | Plik | Co robi |
-| --- | --- | --- |
-| Okno na Macu | `freefall/overlay.rs` | przezroczysty `NSPanel`, `setIgnoresMouseEvents(true)`, `NonactivatingPanel`, na wszystkich biurkach i nad pełnym ekranem, tuż pod paskiem |
-| Okno na Windowsie i Linuksie | `freefall/window.rs` | okno Tauri bez ramki, zawsze na wierzchu, `set_ignore_cursor_events(true)`, `set_focusable(false)` |
-| Co narysować | `freefall/marks.rs`, `barMarks` w `lib/bar.ts` | podpisy, numery krótkich poleceń, miejsce kliknięcia, o które Desk pyta |
-| Rysunek | `routes/marks.tsx`, `styles/marks.css` | biały kursor z podpisem, bursztynowy pierścień przy zgodzie |
-| Wejście | akcja `label` w `lib/screenLive.ts` | tylko „Ekran na żywo”, najwyżej 80 znaków |
-| Wyłącznik | „Rysuj podpisy na ekranie” w `routes/bar.tsx` | działa tylko w pasku |
-| Wskazanie przed kliknięciem | `public/guide.html`, `guide` w `computer/tauri_bridge.rs` | osobne, trzecie okno z bursztynową ramką dla `computer_control` |
+### Co podaje agent
 
-Strona rysunku ma uprawnienie do jednego polecenia (`capabilities/freefall-marks.json`). Tak ma zostać.
-
-### Usterki widoczne w kodzie
-
-Wszystkie dotyczą `freefall/window.rs`, czyli Windowsa i Linuksa. Na Macu ich nie ma.
-
-| Usterka | Skutek |
-| --- | --- |
-| `draw` kładzie okno na całym ekranie, na którym stoi okno Deska, a współrzędne podpisów liczą się od rogu `marks.area` | podpis jest przesunięty zawsze, gdy zrzut nie obejmuje całego ekranu, a na drugim monitorze trafia na zły ekran |
-| `marks.area` na Windowsie jest w pikselach fizycznych (`screen/win.rs`), a strona rysuje w pikselach CSS | przy skali 150% albo 200% podpis jest coraz dalej od celu |
-| Okno nie jest wyłączone ze zrzutów: `own_windows` istnieje tylko na Macu, a `BitBlt` bierze cały ekran | agent widzi własny rysunek i może uznać go za część programu |
-| Nikt nie słucha myszy ani zmiany programu (na Macu robi to `watch_the_mouse`) | podpis wisi, choć człowiek jest już gdzie indziej |
-| Na Linuksie „przepuszczanie” w `tao` zostawia okno o polu 1 × 1 px w rogu (`input_shape_combine_region` z prostokątem 1 × 1) | jeden piksel w rogu okna łapie mysz |
-
-## Okno na każdym systemie
-
-Jedna zmiana wspólna dla wszystkich: **okno ma mieć rozmiar rysunku, nie ekranu**. `Marks::window` już to umie, wystarczy podać mniejsze `area` (ramka, strzałka, podpis i 24 px zapasu). Pełny ekran 4K to około 33 MB na jedną klatkę obrazu, a wycinek 600 × 300 punktów przy skali 200% około 3 MB. Na Linuksie, gdzie okno rysuje procesor (`pomiar-2.0.20-linux-windows.md`), różnica będzie największa.
-
-| | macOS | Windows | Linux X11 | Linux Wayland |
-| --- | --- | --- | --- | --- |
-| Mysz na wylot | `ignoresMouseEvents`, jest | `WS_EX_TRANSPARENT` razem z `WS_EX_LAYERED`, `tao` ustawia oba | pusty kształt wejścia (XShape), poprawić 1 × 1 px | `wl_surface.set_input_region` |
-| Bez zabierania fokusu | `NonactivatingPanel` i `orderFrontRegardless`, jest | `WS_EX_NOACTIVATE` przez `focusable(false)`, podać już przy tworzeniu okna | `accept_focus(false)`, podać już przy tworzeniu okna | `layer-shell` bez klawiatury |
-| Nad innymi | poziom paska minus 1, jest | `always_on_top` | `set_keep_above` | tylko `layer-shell` |
-| Miejsce na ekranie | punkty, jest | ustawiać w pikselach fizycznych, tak jak `physical_guide_rect` | piksele X11 | program go nie zna i nie ustala |
-| Poza zrzutami agenta | `own_windows`, jest | `WDA_EXCLUDEFROMCAPTURE` (`set_content_protected`), od Windows 10 2004 | brak odpowiednika: schować okno na czas zrzutu | nie dotyczy, zrzutów nie ma |
-| Kliknięcie celu | `addGlobalMonitorForEvents`, jest, tylko podgląd | hak myszy w `screen/guard.rs`, jest | odczyt wskaźnika (`query_pointer`), jest | brak |
-
-Uwagi:
-
-- **Windows 10 starszy niż 2004**: `WDA_EXCLUDEFROMCAPTURE` działa tam jak `WDA_MONITOR`, czyli na zrzucie zostaje czarna plama. Wtedy też chować okno na czas zrzutu.
-- **Windows, program uruchomiony jako administrator**: rysować nad nim wolno, ale system może nie oddać Deskowi kliknięć. Taki krok kończy „Dalej”.
-- **X11 bez kompozytora** (goły Openbox, część zdalnych pulpitów): przezroczyste okno jest czarne. Przed rysowaniem sprawdzić `gdk::Screen::is_composited()`; gdy nie ma kompozytora, pokazać krok słowami, jak na Waylandzie.
-- **Mac, wyłączenie ze zrzutów**: `NSWindow.SharingType.none` jest dziś martwą stałą, a Apple odradza jej używanie. Desk słusznie pomija okno po numerze przy robieniu zrzutu. Skutek: podczas udostępniania ekranu w rozmowie wideo inni zobaczą rysunek. To dobrze, bo bywa pomocne, ale podpis nie może zawierać niczego prywatnego.
-
-### Wayland
-
-Zwykły program nie ustala miejsca swojego okna ani nie zna miejsca cudzego. `layer-shell` obejmuje Sway i KDE, ale GNOME go nie obsługuje (README `gtk-layer-shell`), a GNOME jest domyślny w Ubuntu. Nawet tam, gdzie `layer-shell` działa, AT-SPI nie zawsze podaje miejsce przycisku na ekranie (`klikanie-model.md`), więc ramka trafiałaby obok.
-
-Decyzja: ten sam krok słowami w zwykłym oknie Deska („Prawy dolny róg okienka”), z „Dalej” i „Zakończ”. Nie ma wykrywania kliknięcia, `Esc` nad innym oknem też nie działa.
-
-## Skąd Desk wie, gdzie rysować
-
-Kolejność, od najpewniejszej:
-
-1. **Element z drzewa dostępności** (AX, UI Automation, AT-SPI): prostokąt i nazwa. Tak działa już `observe` w `computer_control`.
-2. **Punkt ze zrzutu, dopasowany do przycisku** przez `screen::control_at`. Tak „Ekran na żywo” znajduje pierścień przy zgodzie.
-3. **Sam punkt ze zrzutu**, gdy program nie udostępnia drzewa (gry, zdalny pulpit). Wtedy okrąg 44 px zamiast ramki i podpis „gdzieś tutaj”, nie dokładna ramka.
-
-Cel się rusza, więc miejsce trzeba pilnować, dopóki rysunek widać:
-
-- odczyt prostokąta tego samego elementu co 250 ms, poza głównym wątkiem,
-- przewijanie, przesuwanie okna albo zmiana rozmiaru: rysunek gaśnie i wraca po 300 ms spokoju w nowym miejscu,
-- inny program na wierzchu albo inne biurko: gaśnie, a przewodnik czeka,
-- elementu nie ma dłużej niż 2 s: „Nie widzę już «Zapisz PDF»” z „Szukaj ponownie”.
-
-**Podpis nie może zasłonić celu ani wyjść poza ekran.** Strony do wyboru: pod, nad, z prawej, z lewej; wygrywa pierwsza, na której mieści się cały. Makieta pokazała, że to potrzebne: przy większym podpisie trzeci krok wychodził poza dół ekranu. Gdy cel jest pod paskiem Deska, pasek schodzi na dół ekranu.
-
-## Jak agent to wywołuje
-
-Nowe narzędzie MCP `show_on_screen`, osobne od `computer_control`. Pokazywanie niczego nie zmienia, więc ma działać także wtedy, gdy sterowanie jest wyłączone, i nie wymaga zgody na kliknięcie. Sam odczyt okna nadal przechodzi przez zgodę na aplikację.
+Kreski, nie ruchy myszy. Desk sam dba o tempo, gładkość i puszczenie przycisku.
 
 ```json
-{ "action": "show", "observation": "…", "element": "e14", "text": "Tu jest „Udostępnij”", "sub": "Wyślesz stąd link" }
-{ "action": "guide", "app": "com.example.arkusz", "steps": [
-  { "on": "Plik", "text": "Kliknij „Plik”" },
-  { "on": "Eksportuj do PDF", "text": "Wybierz „Eksportuj do PDF”" },
-  { "on": "Zapisz PDF", "text": "Kliknij „Zapisz PDF”" } ] }
-{ "action": "clear" }
+{ "type": "draw", "why": "domek z drzewem", "strokes": [
+  { "points": [[300,292],[300,172],[470,170],[470,294]] },
+  { "points": [[640,290],[645,256],[642,212]], "curve": true },
+  { "shape": "ellipse", "box": [766,48,68,68] } ] }
 ```
 
-- **Kroki po nazwie, nie po numerze**: przycisku z drugiego kroku jeszcze nie ma na ekranie, gdy agent pisze plan. „Ekran na żywo” robi to samo przez `"on"`.
-- **Bez współrzędnych od agenta**, poza „Ekranem na żywo”, który ma własny zrzut. Tam `label` dostaje ten sam wygląd.
-- **Odpowiedź**: `shown`, `clicked`, `next`, `hidden`, `expired`, `lost` albo `refused` z powodem. Agent czeka najwyżej 45 s na wywołanie, potem pyta o stan. Gdy człowiek ukryje rysunek, agent ma nie rysować ponownie bez nowej prośby.
-- **Granice**: jeden cel naraz, najwyżej 7 kroków, podpis 80 znaków (`MAX_LABEL_CHARS`) i jedna linia dopisku. Tekst jest zwykły: bez linków, bez HTML.
+- **Współrzędne liczą się od płótna**, nie od ekranu: w „Ekranie na żywo” piksele zrzutu, w `computer_control` 0–1000 w ramce elementu z `observe`. Kreska poza płótnem jest odrzucana przed wciśnięciem przycisku, razem z powodem dla agenta.
+- **`curve`** prowadzi gładką linię przez podane punkty (Catmull-Rom). Agent podaje kilka punktów zamiast kilkudziesięciu, więc odpowiedź jest krótsza i szybciej zaczyna się rysowanie.
+- **`shape`**: odcinek, prostokąt, elipsa. Modele słabo liczą punkty okręgu.
+- **Granice**: 60 kresek, 40 punktów na kreskę, 90 sekund na rysunek. Więcej trzeba podzielić na części.
+- **Wybór pędzla i koloru** to zwykłe kliknięcia między kreskami. Zgoda na rysunek obejmuje je tylko w pasku narzędzi tego samego okna.
+- Po rysunku agent dostaje nowy zrzut i może coś poprawić. Poprawka w tym samym płótnie nie pyta drugi raz, dopóki trwa to samo zadanie.
 
-### Trzy drogi do rysunku
+### Jak Desk prowadzi mysz
 
-| Skąd | Co się dzieje |
-| --- | --- |
-| Pytanie „gdzie to jest?” w czacie, głosem albo w „Ekranie na żywo” | rysuje od razu, bez karty |
-| „Pokaż mi zamiast klikać” w karcie zgody | zgoda na kliknięcie jest **odrzucona**, a zamiast niej rusza przewodnik |
-| Ustawienie „Najpierw pokazuj, nie klikaj” | karta zgody na kliknięcie nie przychodzi, od razu jest rysunek |
+1. Dojazd do początku kreski bez wciśniętego przycisku, jak dziś (`frame::path`).
+2. Sprawdzenie okna i płótna (niżej), wciśnięcie, 20 ms przerwy. Bez niej programy w przeglądarce gubią początek.
+3. Ruch co około 8 ms ze stałą prędkością około 900 px/s, wolniej na ostrych zakrętach. Krótkie kreski trwają najmniej 160 ms.
+4. 18 ms przerwy w ostatnim punkcie i puszczenie.
 
-„Pokaż mi” nie może przejść przez `onAllow`. To trzecia odpowiedź w `ConsentCard`, po stronie `.kw-aside`, osobno od „Zezwól, Zawsze, Odrzuć”. W drugą stronę: „Zrób to za mnie” w przewodniku otwiera zwykłą zgodę na to jedno kliknięcie, z tym samym sprawdzeniem gestu człowieka co dziś.
+Czasy z kroków 2 i 4 pochodzą z BlueSki (`Events.dispatchDrag`), prędkość z makiety. Oba do sprawdzenia w prawdziwym Paincie.
 
-### Kiedy krok jest zrobiony
-
-1. Wciśnięcie i puszczenie myszy w ramce, a potem zmiana na ekranie (jest następny przycisk) w ciągu 3 s.
-2. To samo bez myszy: człowiek użył klawiatury, a następny przycisk już jest.
-3. „Dalej”, gdy zmiany nie da się wykryć.
-
-Kliknięcie obok niczego nie kończy.
-
-### Kiedy rysunek znika
-
-| Powód | Jeden cel | Przewodnik |
+| | Jak | Uwagi |
 | --- | --- | --- |
-| Kliknięcie celu | znika | następny krok, po ostatnim „Gotowe” na 1,6 s |
-| `Esc` albo „Ukryj” | znika, przez 6 s można cofnąć albo wyłączyć rysowanie | tak samo, krok zostaje w czacie |
-| Nic się nie dzieje | po 30 s | po 2 min znika i czeka, po 10 min kończy się |
-| Blokada ekranu, blokada Deska, zamknięcie Deska | znika od razu | kończy się |
+| macOS | `LeftMouseDown`, `LeftMouseDragged`, `LeftMouseUp` przez `HID` | tak robi już ręka telefonu. Zdarzenie musi mieć `LIVE_EVENT_TAG`, żeby Desk nie wziął go za zgodę człowieka |
+| Windows | `SendInput` z `MOUSEEVENTF_MOVE`, `ABSOLUTE`, `VIRTUALDESK` | dodać `MOUSEEVENTF_MOVE_NOCOALESCE`, bo Windows domyślnie łączy ruchy myszy i krzywe robią się kanciaste. Zwykły `sleep` zależy od zegara systemu, więc odcinek liczyć z upływu czasu, nie z liczby kroków |
+| Linux X11 | XTest: przycisk 1 i ruch | jak ręka telefonu |
+| Linux Wayland | nie | Desk tam niczym nie rusza (`escape_is_heard`) |
 
-Zegar ma stać w Ruście, przy oknie. Zawieszona strona Deska nie może zostawić rysunku na ekranie.
+### Zabezpieczenia
 
-### `Esc`
+Przeciąganie jest groźniejsze od kliknięcia: to samo pociągnięcie, które rysuje w Paincie, w Finderze przeniesie plik.
 
-Dziś `Esc Esc` zatrzymuje pracę agenta, a właścicielem klawisza jest `screen/guard.rs`. Drugi skrót na `Esc` w innym miejscu się nie zarejestruje („Esc jest już używany w Desk”), więc ukrywanie musi iść przez ten sam plik.
+- **Puszczenie przycisku jest w `Drop`**, nie na końcu funkcji. Zadziała też po błędzie i panice. Drugi strażnik już jest: `watch` w `remote_hand.rs` puszcza przycisk po 20 s ciszy; dla agenta skrócić do 2 s.
+- **Przed każdą kreską**: to samo okno (`still_there`), płótno w tym samym miejscu i nic go nie zasłania na początku i na końcu kreski.
+- **W trakcie kreski** co krok: czy człowiek nie ruszył myszą (`moved_away`) i czy nie było `Esc Esc`. Jeśli tak, przycisk idzie w górę w tym samym kroku.
+- **Cała droga w jednym oknie.** Tylko programy z płótnem. Finder, Eksplorator, pulpit, terminal, menedżery haseł i sam Desk są wyłączone. Przeciąganie plików to inna funkcja i inna zgoda.
+- **Ryzykowne miejsca**: kreska, która zaczyna się na przycisku albo polu z drzewa dostępności, jest odrzucana.
 
-Propozycja: dopóki coś jest narysowane, **pierwszy `Esc` chowa rysunek i nie trafia do programu pod spodem**. Inaczej zamknąłby też okienko, które Desk właśnie tłumaczy. Ten sam klawisz liczy się do `Esc Esc`, więc zatrzymanie działa jak dotąd. Na Macu i w X11 wystarczy tymczasowy globalny skrót, który nie wymaga „Monitorowania wprowadzania”. Na Windowsie zrobi to istniejący hak klawiatury, który musi wtedy połknąć klawisz. Gdy nic nie jest narysowane, Desk `Esc` nie dotyka.
+### Gdy człowiek przejmie mysz
 
-To odstępstwo od „nie zabiera klawiatury” dotyczy jednego klawisza, przez najwyżej 2 minuty, i pasek mówi o nim napisem „Ukryj Esc”.
+Dziś po przejęciu Desk wraca do pracy sam, gdy ręce odpoczną 2 s (`REST_MS`). Przy rysowaniu **nie wraca sam**, bo człowiek mógł właśnie coś dorysować. Pasek mówi „Pauza, mysz jest Twoja” i czeka na „Dokończ”. Przerwana kreska jest kończona od miejsca, w którym stanęła, o ile płótno się nie ruszyło.
 
-## Bezpieczeństwo i prywatność
+### „Cofnij rysunek”
 
-**Gdzie Desk nie rysuje nigdy:**
+Jedna kreska to zwykle jedno cofnięcie w programie, więc „Cofnij rysunek” wysyła `⌘Z` albo `Ctrl+Z` tyle razy, ile było kresek i zmian. Dwa warunki: od końca rysunku nikt nic nie robił w tym oknie, a po cofnięciu obraz płótna jest taki jak przed rysowaniem. Gdy warunek nie jest spełniony, przycisku nie ma. Programy mają różne limity cofania, więc przed budową trzeba to sprawdzić.
 
-- pole hasła: `IsSecureEventInputEnabled` i rola pola na Macu, `IsPassword` na Windowsie, `PasswordText` na Linuksie. Gdy w oknie jest takie pole i ma fokus, rysunek znika, a pasek mówi „Teraz Twoja kolej: hasło”,
-- okna zgód systemu, menedżery haseł, UAC i ekran blokady: te same listy co przy klikaniu (`screen/programs.rs`, `protected_app`, `protected_win_app`). UAC i ekran blokady stoją na osobnym pulpicie Windowsa, więc system i tak by nie pozwolił,
-- własne okno Deska, zwłaszcza karta zgody. Agent nie może namalować strzałki na „Zezwól”.
+## Płynne przewijanie
 
-**Podpis może kłamać.** Jego treść pisze model, a na model może wpłynąć strona, którą czyta. Dlatego:
+### Co podaje agent
 
-- Desk sam dopisuje do podpisu prawdziwą nazwę przycisku z drzewa, gdy agent nazwał go inaczej,
-- przy wysłaniu, zakupie i usunięciu (reguły ryzyka z krótkich poleceń) Desk dodaje własny dopisek, np. „To usunie plik”, którego agent nie zmieni,
-- rysunek zawsze ma ten sam wygląd i nigdy nie ma w sobie przycisków ani pól, więc nie udaje okna systemu.
+```json
+{ "type": "scroll", "way": "down", "by": "page" }
+{ "type": "scroll", "way": "down", "until": "Maj" }
+{ "type": "scroll", "way": "down", "by": 300, "on": "Lista zamówień" }
+```
 
-**Prywatność:** w dzienniku zostaje program, liczba kroków i wynik, bez treści okna. Podpisów nie wysyłamy nigdzie poza rozmowę, w której powstały. Rysowanie nie robi zrzutów.
+- `by`: strona (85% widocznej części, jak dziś w krótkich poleceniach), liczba punktów albo `end`.
+- `until`: Desk przewija stronami i po każdej szuka napisu w drzewie dostępności. Kończy po znalezieniu, na końcu strony albo po 20 stronach. Agent nie robi wtedy zrzutu po każdym kroku, więc idzie to dużo szybciej.
+- **Bez zgody**, bo przewijanie niczego nie zmienia. Dziś pytanie bywa, bo Page Down to klawisz (`needsConsent`).
 
-**Wyłączanie:** `Esc` lub „Ukryj” chowa jeden rysunek, a zaraz obok jest „Wyłącz rysowanie”. Na stałe: Ustawienia, „Przeglądarka i komputer”, „Rysuj po ekranie”. Dzisiejszy przełącznik „Rysuj podpisy na ekranie” w pasku staje się tym samym ustawieniem.
+### Ruch
 
-## Wygląd
+Cała droga w porcjach co klatkę: rusza od razu i łagodnie staje. Czas rośnie z odległością, od 320 do 900 ms. Kółko, kliknięcie albo `Esc` przerywa od razu. Przy „Ogranicz animacje” Desk przewija jednym skokiem.
 
-Makieta bierze kolory, ruch, przyciski i kartę zgody prosto z `@desk2/ui`.
+| | Jak | Płynność |
+| --- | --- | --- |
+| macOS | zdarzenie kółka w pikselach (`ScrollEventUnit::PIXEL`), jak ręka telefonu | pełna |
+| Windows | `MOUSEEVENTF_WHEEL` z porcjami mniejszymi niż 120 | pełna w programach, które to obsługują. Starsze czekają, aż uzbiera się 120, więc suma porcji musi być wielokrotnością 120, inaczej reszta „wisi” |
+| Linux X11 | pojedyncze ząbki kółka co 16–30 ms (`x11_wheel`) | drobne skoki, jak przy zwykłej myszy |
+| Linux Wayland | nie | |
 
-- **Niebieski znaczy „kliknij Ty”, bursztynowy „Desk kliknie, jeśli pozwolisz”.** Bursztyn zostaje dla zgody, tak jak w `docs/UI.md`.
-- **Kolor stoi między dwiema ciemnymi liniami**, więc ramkę widać na białym, czarnym i na zdjęciu. Rysunek jest ciemny w każdym motywie, bo leży nad cudzym programem.
-- **Strzałka zamiast białego kursora.** Dzisiejszy kursor wygląda jak druga mysz i zasłania napis na przycisku.
-- Wszystko wchodzi raz, do 240 ms, i stoi. Kręci się tylko znak przy szukaniu.
+Kółko trafia w okno pod kursorem, więc Desk najpierw dojeżdża nad przewijaną część, a potem zostawia kursor, gdzie jest. BlueSki odstawia go z powrotem, ale wtedy Desk mógłby uznać ten ruch za przejęcie myszy.
 
-Wytyczne: `docs/UI.md`, `docs/LAYOUT.md` i [Apple, Layout](https://developer.apple.com/design/human-interface-guidelines/layout). Układ paska jest taki jak w przyjętej makiecie „Własny UI 10: nakładka dyktowania”.
+Krótkie polecenie „przewiń w dół” ustawia suwak przez dostępność i nie rusza myszy. To zaleta. Zostawić tę drogę, ale iść do celu w 12–20 krokach zamiast jednym, i sprawdzić, czy programy nadążają.
+
+### „Przewijaj powoli”
+
+Dla czytania: stałe, wolne tempo (około 45 punktów na sekundę), dopóki ktoś nie powie „stop”, nie ruszy kółka albo strona się nie skończy. Przydatne głosem, gdy ręce są zajęte. W makiecie jest do wypróbowania, w budowie na końcu.
+
+## Co widać
+
+- **Pasek u góry**, ten sam co przy dyktowaniu (makieta 10). Mówi, co powstaje, która to kreska i jak przerwać. Przy przewijaniu wystarcza dzisiejsza mała postać paska.
+- **Zgoda**: „Narysować w aplikacji Paint?”, a niżej co, ile kresek i ile kolorów. Bursztynowy pierścień, który dziś otacza przycisk, otacza płótno. Na ekranie widać dokładnie to, na co człowiek się zgadza.
+- **Kolory według `docs/UI.md`**: bursztyn czeka na zgodę, zieleń gotowe, róż coś przeszkodziło. W pętli kręci się tylko znak pracy.
+
+Przy pierścieniu trzeba pamiętać o Windowsie i Linuksie: `freefall/window.rs` rysuje go dziś prawdopodobnie w złym miejscu. Kładzie okno na całym ekranie Deska, a współrzędne liczą się od rogu `marks.area`, do tego na Windowsie w pikselach fizycznych zamiast CSS. Okno nie jest też wyłączone ze zrzutów agenta. Dotyczy to już dzisiejszych zgód, więc naprawić osobno i najpierw.
 
 ## BlueSki: co bierzemy
 
-[gvbytes/BlueSki](https://github.com/gvbytes/BlueSki), MIT, „Copyright (c) 2026 Blueski contributors”. Przeczytane pliki: `Desktop.swift`, `MetalInkOverlay.swift`, `Agent.swift`, `CompanionAndConfirm.swift`.
+[gvbytes/BlueSki](https://github.com/gvbytes/BlueSki), MIT, „Copyright (c) 2026 Blueski contributors”. Przeczytane: `Input.swift`, `FastActionDSL.swift`, `windows/src/win/input.rs`.
 
 | U nich | U nas |
 | --- | --- |
-| Tryb „Guide”: model tylko odpowiada i rysuje, klikać mu nie wolno | bierzemy pomysł, ale zakaz klikania pilnuje Rust, nie sama instrukcja dla modelu |
-| Ramka, okrąg, strzałka i podpis jako osobne polecenia | jedno polecenie „pokaż ten element”, o kształcie decyduje Desk |
-| Współrzędne 0–1000 podaje model | prostokąt z drzewa dostępności |
-| Osobne okno na każdy kształt | jedno okno na cały rysunek |
-| Znikanie po czasie jest opcjonalne | limit czasu jest zawsze |
-| Poświata liczona w Metalu | niepotrzebna, wystarczy CSS |
-| W kodzie rysowania nie ma sprawdzenia pola hasła | nasze reguły wyżej |
+| `path X1,Y1->X2,Y2->…`: wiele punktów bez puszczania przycisku | bierzemy, w naszym JSON-ie i z krzywą |
+| 20 ms po wciśnięciu, 18 ms przed puszczeniem | bierzemy jako punkt wyjścia |
+| Puszczenie przycisku w `defer`, w ostatnim wysłanym punkcie | bierzemy, w Ruście przez `Drop` |
+| Sprawdzenie, czy punkty są w oknie i nie na polu hasła | mocniej: w płótnie i przed każdą kreską |
+| Przewijanie najwyżej w 14 porcjach co 10 ms, coraz mniejszych | pomysł bierzemy, ale ruch trwa dłużej, bo 60–140 ms to nadal prawie skok |
+| Ruch po drodze o stałej liczbie kroków | liczba kroków zależy od długości, inaczej długie kreski są kanciaste |
 
-**Licencja:** makieta i ten projekt nie zawierają kodu BlueSki. Skoro jednak właściciel wskazał go jako wzór, przy wdrożeniu dodać `licenses/BlueSki-MIT.txt` z pełnym tekstem i wpis w `THIRD_PARTY_NOTICES.md`. Gdyby weszło cokolwiek przepisanego (np. geometria grotu strzałki), jest to obowiązek, a plik dostaje nagłówek ze źródłem i opisem zmian.
+**Licencja:** makieta nie zawiera kodu BlueSki. Właściciel wskazał go jako wzór, a czasy i budowa pociągnięcia pochodzą stamtąd, więc przy wdrożeniu dodać `licenses/BlueSki-MIT.txt` z pełnym tekstem i wpis w `THIRD_PARTY_NOTICES.md`. Gdy jakiś fragment zostanie przepisany, plik dostaje też nagłówek ze źródłem i opisem zmian.
 
 ## Kolejność budowy po akceptacji
 
-1. **Naprawa `freefall/window.rs`**: miejsce, skala, właściwy monitor, zrzuty, 1 × 1 px na Linuksie. Ma sens także bez reszty.
-2. **Jeden cel**: nowy wygląd, okno wielkości rysunku, śledzenie, limit czasu, `Esc`, reguły haseł. Podłączone do `label`.
-3. **Przewodnik** i sterowanie w pasku, `show_on_screen`, karta z krokami w czacie.
-4. **„Pokaż mi zamiast klikać”** w karcie zgody i ustawienie „Najpierw pokazuj, nie klikaj”.
-5. Przenieść `guide.html` na to samo okno, żeby zostało jedno zamiast trzech.
+1. **Płynne przewijanie** na Macu i Windowsie, `scroll` w „Ekranie na żywo” i w krótkich poleceniach. Małe ryzyko, widać od razu i codziennie.
+2. **Pociągnięcie** w Ruście: wspólne dla trzech systemów, na podstawie `Hand`, z puszczaniem w `Drop`. Testy bez ekranu na atrapie `Hand`, która już istnieje.
+3. **`draw`** w „Ekranie na żywo”: zgoda, pierścień na płótnie, pasek z licznikiem, przejęcie myszy.
+4. `scroll` z `until` oraz `draw` w `computer_control`.
+5. „Cofnij rysunek” i „Przewijaj powoli”.
 
 ## Do sprawdzenia próbą
 
-- Mac: czy tymczasowy skrót `Esc` działa przy włączonym bezpiecznym wprowadzaniu i nad programem na pełnym ekranie.
-- Windows: dwa monitory z różną skalą, program na pełnym ekranie, `WebView2` w oknie z `WDA_EXCLUDEFROMCAPTURE`.
-- Linux X11: prawdziwe GNOME i KDE oraz pulpit bez kompozytora.
-- Wszędzie: ile procesora bierze odczyt prostokąta co 250 ms w dużym oknie (przeglądarka, arkusz).
-
-## Do decyzji właściciela
-
-1. Sterowanie w pasku u góry (polecane) czy przy podpisie.
-2. Czy „Pokaż mi zamiast klikać” ma stać w każdej karcie zgody na kliknięcie.
-3. Czy pierwszy `Esc` ma chować tylko rysunek i nie trafiać do programu pod spodem (polecane).
+- Paint na Windows 11, a na Macu program z płótnem (Freeform albo rysowanie w Podglądzie) i jeden w przeglądarce (Excalidraw): czy kreska jest gładka, czy początek i koniec trafiają w punkt.
+- Ile kresek można cofnąć w każdym z nich.
+- Przewijanie porcjami poniżej 120 na Windowsie: przeglądarka, Eksplorator, Excel, starszy program.
+- Ekran o skali 150% i 200% oraz drugi monitor.
+- Czy modele trafiają w płótno: ten sam rysunek od Claude i Codexa na zrzucie 1568 px.
 
 ## Źródła
 
-- Microsoft: [SetWindowDisplayAffinity](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowdisplayaffinity), [Extended Window Styles](https://learn.microsoft.com/en-us/windows/win32/winmsg/extended-window-styles), [Window Features, okna warstwowe](https://learn.microsoft.com/en-us/windows/win32/winmsg/window-features), [UAC, bezpieczny pulpit](https://learn.microsoft.com/en-us/windows/security/application-security/application-control/user-account-control/how-it-works)
-- Apple: [ignoresMouseEvents](https://developer.apple.com/documentation/appkit/nswindow/ignoresmouseevents), [addGlobalMonitorForEvents](https://developer.apple.com/documentation/appkit/nsevent/addglobalmonitorforevents(matching:handler:)), [SharingType.none](https://developer.apple.com/documentation/appkit/nswindow/sharingtype-swift.enum/none)
-- Linux: [gtk-layer-shell, obsługiwane pulpity](https://github.com/wmww/gtk-layer-shell)
-- Kod biblioteki okien: `tao` 0.37.2 (`platform_impl/windows/window_state.rs`, `platform_impl/linux/event_loop.rs`)
+- Microsoft: [WM_MOUSEWHEEL](https://learn.microsoft.com/en-us/windows/win32/inputdev/wm-mousewheel) (porcje mniejsze niż 120), [MOUSEINPUT](https://learn.microsoft.com/en-us/windows/win32/api/winuser/ns-winuser-mouseinput) (`MOVE_NOCOALESCE`), [Sleep](https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-sleep) (dokładność zegara)
+- Desk: `screen/remote_hand.rs`, `screen/input.rs`, `screen/win_hand.rs`, `screen/linux_logic.rs`, `screen/quick/run.rs`, `lib/screenLive.ts`, `docs/COMPUTER_USE.md`
