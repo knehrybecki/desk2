@@ -265,6 +265,8 @@ pub struct Alert {
     pub english: bool,
     /// The right to send through that server.
     pub key: Option<String>,
+    /// Opaque inbox reference, usable only with a paired computer's tag through the relay.
+    pub reply: Option<String>,
     /// A newer notification with the same id replaces the one on the screen.
     pub group: &'static str,
     pub expires_at: u64,
@@ -512,7 +514,7 @@ mod tests {
         let support = tempfile::tempdir().unwrap();
         fs::write(key_path(support.path()), key_file()).unwrap();
         fs::write(config_path(support.path()), r#"{"teamId":"TESTTEAM01","keyId":"TESTKEY001"}"#).unwrap();
-        let alert = Alert { token: "a".repeat(64), sandbox: false, text: "x".into(), kind: "test", english: false, key: None, group: "desk-test", expires_at: 0 };
+        let alert = Alert { token: "a".repeat(64), sandbox: false, text: "x".into(), kind: "test", english: false, key: None, reply: None, group: "desk-test", expires_at: 0 };
         // Also from a runtime thread, as the command does.
         let sent = tauri::async_runtime::block_on(async { send_alert(support.path(), &alert) });
         assert_eq!(sent, Err(AlertError::Failed("APPLE_InvalidProviderToken".into())));
@@ -521,7 +523,7 @@ mod tests {
     #[test]
     fn sends_nothing_without_a_key() {
         let support = tempfile::tempdir().unwrap();
-        let alert = Alert { token: "a".repeat(64), sandbox: false, text: "x".into(), kind: "test", english: false, key: None, group: "desk-test", expires_at: 0 };
+        let alert = Alert { token: "a".repeat(64), sandbox: false, text: "x".into(), kind: "test", english: false, key: None, reply: None, group: "desk-test", expires_at: 0 };
         assert_eq!(send_alert(support.path(), &alert), Err(AlertError::NoKey));
     }
 }

@@ -26,7 +26,7 @@ function address(env, sandbox) {
  * Tries Apple's server where the token worked last, then the other one.
  * Answers `{ sandbox }` (the server that took it), `{ gone: true }` or `{ failed: reason }`.
  */
-export async function deliver(env, jwt, { token, kind, language, tag, sandbox }, now) {
+export async function deliver(env, jwt, { token, kind, language, tag, reply, sandbox }, now) {
   const notice = NOTICES[kind];
   const headers = [
     ["authorization", `bearer ${jwt}`],
@@ -40,9 +40,9 @@ export async function deliver(env, jwt, { token, kind, language, tag, sandbox },
   ];
   const body = JSON.stringify({
     // With a tag the phone itself writes the name of the computer over "Desk" (`native/notices` in the app).
-    aps: { alert: { title: "Desk", body: notice[language] }, sound: "default", "interruption-level": "time-sensitive", ...(tag && { "mutable-content": 1 }) },
+    aps: { alert: { title: "Desk", body: notice[language] }, sound: "default", "interruption-level": "time-sensitive", ...(tag && { "mutable-content": 1 }), ...(reply && { category: "desk_message" }) },
     // expo-notifications hands the app only this part.
-    body: { kind: "desk_push", ...(tag && { from: tag, what: kind }) },
+    body: { kind: "desk_push", ...(tag && { from: tag, what: kind }), reply },
   });
   let wrongKey = false;
   for (const server of [sandbox, !sandbox]) {

@@ -294,10 +294,13 @@ fn spread<R: Runtime>(app: &AppHandle<R>, mut entry: Entry, to: Everywhere) -> b
         entry.text = what.on_mac().into();
     }
     // The notification of macOS says and allows the same as the list.
-    let entry = entry.made_plain();
+    let mut entry = entry.made_plain();
     let mac = to.first && to.mac && !to.here && layout.tells(Place::Mac, what, &chat, &project);
     let phone = to.first && to.phone && layout.tells(Place::Phone, what, &chat, &project) && phone_rings(to.here, to.looks, layout.notices.phone_while_here);
     let (id, at) = (entry.id.clone(), entry.at);
+    if phone && entry.can_message() {
+        entry.reply = Some(format!("{:032x}", rand::random::<u128>()));
+    }
     // Before the phones: they say how many things wait.
     inbox::add(app, entry.clone(), to.looks);
     // After "Done for today" no pile of cards waits either: the list on Start has it all.
@@ -305,7 +308,7 @@ fn spread<R: Runtime>(app: &AppHandle<R>, mut entry: Entry, to: Everywhere) -> b
         inbox::card_down(app, &id);
     }
     if phone && let Some(r) = app.try_state::<remote::RemoteState>() {
-        let _ = r.push().ring(&id, what, &chat, at);
+        let _ = r.push().ring(&id, what, &chat, at, entry.reply.clone());
     }
     if mac {
         let title = if !entry.name.is_empty() { entry.name.clone() } else if !entry.agent.is_empty() { place(&entry.agent, &project) } else { tr!("Rozmowa", "Conversation").into() };

@@ -24,10 +24,13 @@ pub fn send(address: &str, alert: &Alert) -> Result<bool, AlertError> {
     }
     // An app from before the server gives no key.
     let key = alert.key.as_deref().ok_or(AlertError::Refused("RELAY_OLD_APP"))?;
-    let body = serde_json::json!({
+    let mut body = serde_json::json!({
         "token": alert.token, "key": key, "kind": alert.kind,
         "language": if alert.english { "en" } else { "pl" }, "sandbox": alert.sandbox,
     });
+    if let Some(reply) = &alert.reply {
+        body["reply"] = serde_json::json!(reply);
+    }
     let agent = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(5)).timeout(TIMEOUT).redirects(0).build();
     let answer = agent.post(&format!("{address}/v1/send")).set("Content-Type", "application/json").send_string(&body.to_string());
     let (status, answer) = match answer {
@@ -54,7 +57,7 @@ mod tests {
     fn alert(key: Option<String>) -> Alert {
         Alert {
             token: "ab".repeat(32), sandbox: false, text: "nie wychodzi".into(), kind: "approval", english: true,
-            key, group: "desk-approval", expires_at: 1,
+            key, reply: None, group: "desk-approval", expires_at: 1,
         }
     }
     /// Answers one request and gives back what came.
