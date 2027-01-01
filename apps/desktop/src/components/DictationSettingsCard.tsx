@@ -35,6 +35,20 @@ function ProviderIcon({ agentId }: { agentId: string }) {
   return <AgentAvatar id={agentId} size={16} />;
 }
 
+/** What comes after the words. */
+const AFTER = [
+  {
+    key: "enter",
+    title: "Enter po wpisaniu",
+    text: "Od razu wysyła wiadomość w komunikatorze, a w terminalu uruchamia polecenie. Przy dłuższym dyktowaniu Enter jest jeden, na końcu.",
+  },
+  {
+    key: "copy",
+    title: "Zostaw kopię w schowku",
+    text: "Podyktowany tekst możesz wkleić drugi raz. Zastępuje to, co było w schowku. Hasła nigdy tam nie trafiają.",
+  },
+] as const;
+
 export function DictationSettingsCard({ voiceModels }: { voiceModels?: VoiceModelStatus } = {}) {
   const tr = useTr();
   const mac = isMac();
@@ -42,6 +56,8 @@ export function DictationSettingsCard({ voiceModels }: { voiceModels?: VoiceMode
   const {
     globalDictation,
     setGlobalDictation,
+    afterDictation,
+    setAfterDictation,
     dictationProvider,
     setDictationProvider,
   } = useVoiceDefaults();
@@ -138,6 +154,16 @@ export function DictationSettingsCard({ voiceModels }: { voiceModels?: VoiceMode
             label={tr("Globalne dyktowanie wszędzie")}
           />
         </div>
+
+        {AFTER.map(({ key, title, text }) => (
+          <div key={key} style={{ ...rowStyle, borderTop: "1px solid var(--hairline)" }}>
+            <div>
+              <div style={{ fontWeight: 500, fontSize: 13 }}>{tr(title)}</div>
+              <div className="opt-hint">{tr(text)}</div>
+            </div>
+            <Switch checked={afterDictation[key]} onChange={(on) => setAfterDictation({ [key]: on })} label={tr(title)} />
+          </div>
+        ))}
 
         <div style={{ ...rowStyle, borderTop: "1px solid var(--hairline)" }}>
           <div>

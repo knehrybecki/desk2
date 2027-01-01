@@ -17,6 +17,7 @@ import { displayCombo } from "@/lib/keys";
 import { nextCaption } from "@/lib/liveStage";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import { onboardingApi } from "@/lib/onboardingApi";
+import { setHoldInBar } from "@/lib/holdPlace";
 import { isMac } from "@/lib/platform";
 import { getDefaultVoiceAgent, rememberAsking, resolveTtsEngineForAgent, setClickSpeechMode, useVoiceDefaults } from "@/lib/voiceDefaults";
 import { useDesk } from "./deskContext";
@@ -109,7 +110,9 @@ export function SystemBar() {
         drawing = drawing.then(() => api.freefallDraw(marks)).catch(ignore);
       },
       close: () => void api.freefallClose().catch(ignore),
-      appear: () => void api.freefallAppear().catch(ignore),
+      // Where the bar does not come, the overlay stays in Desk's window.
+      appear: () => void api.freefallAppear().catch(() => setHoldInBar(false)),
+      dictation: { shown: setHoldInBar, act: (act) => latest.current.live.dictationAct(act) },
       evening,
       quick: {
         plan: api.screenQuickPlan,
@@ -170,6 +173,7 @@ export function SystemBar() {
     read();
     return () => {
       host.current = null;
+      setHoldInBar(false);
       heard.drop();
       bar.dispose();
       offs.forEach((off) => void off.then((stop) => stop()).catch(ignore));

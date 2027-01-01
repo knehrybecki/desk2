@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, Dimensions, Linking, PixelRatio, Platform, View } from 'react-native';
 import { SafeAreaProvider, initialWindowMetrics } from 'react-native-safe-area-context';
 import { authenticateForApprovalAction, configureApprovalNotificationHandler } from './src/approvalNotificationService';
+import { loadDeskIroh } from './modules/desk-iroh/src';
 import { loadCallAlerts, type CallActionEvent } from './src/callAlerts';
 import { Toast } from './src/components/Toast';
 import { AsleepScreen, ComputerScreen, computerState, RemoteScreen, type Act } from './src/desk/ComputerScreens';
@@ -849,7 +850,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     }
   };
 
-  const dictation = useDictation(active && (inChat || remote), (text) => {
+  const dictation = useDictation(active && ((inChat && online !== false && held !== 'screen') || remote), (text) => {
     if (remote) setDictated((d) => ({ text, id: (d?.id ?? 0) + 1 }));
     else if (slug) setDraft(slug, (old) => `${old.trimEnd()} ${text}`.trimStart());
   }, remote ? 'remote' : slug, { transport, online: online === true });
@@ -1028,6 +1029,36 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     if (nothingLeft) notify(t.callEndedRealToast);
   }, [back, calling, nothingLeft, notify, phase, t.callEndedRealToast]);
   const onStack = stack.some((x) => x.k === 'call');
+  // Only an authenticated AppIntent can supply this link. Public Linking URLs never start the microphone.
+  const [dictateIn, setDictateIn] = useState<string | null>(null);
+  const shortcut = useRef(() => {});
+  shortcut.current = () => {
+    if (!active || link || calling || callNeedsScreen || dictation.recording || at === 'pair') return;
+    if (online === false) { notify(w.noConnection); return; }
+    if (computer?.rights?.sessions === false) { notify(w.noRight); return; }
+    if (inbox?.locked) { notify(w.deskLocked); return; }
+    const target = inChat && slug && held !== 'screen' && !pending && !request && state !== 'waiting'
+      && !isShell(current?.agent ?? chat?.agent ?? '') ? slug : NEW_TALK;
+    if (target === NEW_TALK && slug !== NEW_TALK) { setTalkPermission(null); setTalkAccount(null); }
+    openSession(target);
+    setDictateIn(target);
+  };
+  useEffect(() => {
+    if (Platform.OS !== 'ios' || starting || !approvals.active) return;
+    const native = loadDeskIroh();
+    if (!native?.takeDictationLink) return;
+    const receive = () => { if (native.takeDictationLink?.() === 'desk://dictate') shortcut.current(); };
+    const sub = native.addListener?.('onDictationLink', receive);
+    receive();
+    return () => sub?.remove();
+  }, [starting, approvals.active]);
+  // Wait for the composer and its dictation scope to change before recording.
+  useEffect(() => {
+    if (!dictateIn) return;
+    setDictateIn(null);
+    if (active && !link && !callNeedsScreen && inChat && slug === dictateIn && !sheet && !tree &&
+        !dictation.recording && held !== 'screen' && !pending && !request && online !== false) void dictation.toggle();
+  }, [dictateIn, active, link, callNeedsScreen, inChat, slug, sheet, tree, dictation.recording, dictation.toggle, held, pending, request, online]);
   const closeCall = live.close;
   useEffect(() => { if (phase === 'ended' && !onStack) closeCall(); }, [closeCall, onStack, phase]);
 

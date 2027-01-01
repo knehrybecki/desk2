@@ -278,13 +278,40 @@ fn capture_error(app: &AppHandle, session: &Session, message: String) {
     capture_error_retryable(app, session, message, false);
 }
 
+/// What the person can put right about the microphone, and the overlay of the dictation offers a way to. Windows tells
+/// a refusal only as the number of its error.
+fn trouble(message: &str, denied: bool) -> Option<&'static str> {
+    if denied || message.contains("0x80070005") {
+        return Some("denied");
+    }
+    (message == mic::NO_MICROPHONE).then_some("nodevice")
+}
+
+/// The held key could not start the microphone: told where the person looks, and not as an error of anybody.
+fn hold_error(app: &AppHandle, message: String) {
+    let _ = app.emit_to("main", "voice://error", serde_json::json!({
+        "kind": trouble(&message, mic::is_denied()),
+        "message": message,
+        "owner": MicOwner::Hold,
+    }));
+}
+
 fn capture_error_retryable(app: &AppHandle, session: &Session, message: String, retryable: bool) {
     let _ = app.emit_to("main", "voice://error", serde_json::json!({
+        "kind": trouble(&message, mic::is_denied()),
         "message": message,
         "owner": session.owner,
         "captureId": session.id,
         "retryable": retryable,
     }));
+}
+
+/// The key is down and the microphone is being switched on, which takes up to a few seconds: nobody is heard yet.
+fn starting(app: &AppHandle, held: bool, capture_id: u64, owner: Option<MicOwner>, hold_id: Option<u64>) {
+    if owner == Some(MicOwner::Hold) {
+        let payload = serde_json::json!({ "held": held, "captureId": capture_id, "holdId": hold_id });
+        crate::freefall::emit_ui(app, "voice://starting", payload);
+    }
 }
 
 /// `held`: the session is a hold-to-talk one (Fn or the shortcut kept down).
@@ -407,6 +434,7 @@ fn start_with_wake_and_provider(
             };
             (controls.next_id, hid)
         };
+        starting(app, held, capture_id, owner, hold_id);
         return native_dictate::start(app, np, capture_id, owner, held, hold_id).map(|()| capture_id);
     }
     native_dictate::cancel(app);
@@ -429,6 +457,7 @@ fn start_with_wake_and_provider(
         return Err("Mikrofon jest teraz używany przez rozmowę lub dyktowanie.".into());
     }
     let (prev, worker) = controls.begin_with_wake(held, owner, wake_word);
+    starting(app, held, worker.id, worker.owner, worker.hold_id);
     let handle = app.clone();
     let thread_worker = worker.clone();
     let result = thread::Builder::new()
@@ -567,6 +596,38 @@ pub fn voice_start(
 #[tauri::command]
 pub fn voice_stop(app: AppHandle, owner: Option<MicOwner>, capture_id: Option<u64>) {
     stop_one(&app, Which { held_only: false, owner, capture_id });
+}
+
+/// The place in the system where the person lets Desk hear them, or chooses the microphone.
+#[tauri::command]
+pub fn voice_open_mic_settings(sound: bool) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    let opened = crate::background::command("/usr/bin/open")
+        .arg(if sound {
+            "x-apple.systempreferences:com.apple.Sound-Settings.extension"
+        } else {
+            "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
+        })
+        .spawn();
+    #[cfg(target_os = "windows")]
+    let opened = crate::background::command("explorer.exe")
+        .arg(if sound { "ms-settings:sound" } else { "ms-settings:privacy-microphone" })
+        .spawn();
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    return opened.map(|_| ()).map_err(|e| e.to_string());
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let _ = sound;
+        Err(tr!("Otwórz ustawienia dźwięku w systemie.", "Open the sound settings of the system.").into())
+    }
+}
+
+#[test]
+fn a_microphone_that_is_refused_or_missing_is_told_apart_from_other_trouble() {
+    assert_eq!(trouble("cokolwiek", true), Some("denied"));
+    assert_eq!(trouble("Nie można otworzyć mikrofonu: 0x80070005", false), Some("denied"));
+    assert_eq!(trouble(mic::NO_MICROPHONE, false), Some("nodevice"));
+    assert_eq!(trouble("Mikrofon rozłączony", false), None);
 }
 
 #[test]

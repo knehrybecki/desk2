@@ -26,6 +26,8 @@ interface One { key: string; tag: string }
 const SAVED = 'desk2.push';
 const OPTIONS: SecureStore.SecureStoreOptions = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
 const TIMEOUT_MS = 8000;
+// In memory only, without keys. A mirrored action may arrive while iOS has locked the Keychain.
+let pairedTags: { host: string; tag: string }[] = [];
 
 const random = (bytes: number) => Array.from(Crypto.getRandomValues(new Uint8Array(bytes)), (b) => b.toString(16).padStart(2, '0')).join('');
 const secret = () => random(32);
@@ -131,6 +133,7 @@ export async function allowSending(appleToken: string, shown: string, hosts: str
     };
     if (JSON.stringify(next) !== JSON.stringify(old)) await save(next);
     for (const gone of had.filter((host) => !hosts.includes(host))) await forgetOne(gone);
+    pairedTags = all.map(({ host, tag }) => ({ host, tag }));
     return { before: old, now: { right: next, all } };
   });
   const keyOf = (several: boolean | undefined, sure: boolean): Sending['keyOf'] => (host) => {
@@ -152,6 +155,7 @@ export async function allowSending(appleToken: string, shown: string, hosts: str
 /** Nobody may send to this phone any more. False when the server could not be told: `finishStopping` goes on. */
 export function stopSending(): Promise<boolean> {
   return serial(async () => {
+    pairedTags = [];
     const right = await load();
     if (!right) return true;
     // The next computer, also the same one, gets a new key.
@@ -165,6 +169,7 @@ export function stopSending(): Promise<boolean> {
 /** This one computer may not send any more, the others may. It gets a new key if it is ever paired again. */
 export function dropSending(host: string): Promise<boolean> {
   return serial(async () => {
+    pairedTags = pairedTags.filter((one) => one.host !== host);
     const right = await load();
     if (!right || (right.host !== host && !right.hosts?.includes(host))) return true;
     await save({ ...right, hosts: (right.hosts ?? []).filter((one) => one !== host), ...(right.host === host && { key: '' }) });
@@ -190,11 +195,20 @@ const finish = async (right: Right) => {
 
 /** Which computer a notification comes from. Null: one that has left, or a tag that is not ours. */
 export async function hostOfTag(tag: string): Promise<string | null> {
-  const right = await serial(load);
-  return (right && (await named(right)).find((one) => one.tag === tag)?.host) ?? null;
+  return serial(async () => {
+    const tags = pairedTags.length ? pairedTags : await tagsFromStore();
+    const matches = tags.filter((one) => one.tag === tag);
+    return matches.length === 1 ? matches[0].host : null;
+  });
+}
+async function tagsFromStore() {
+  const right = await load();
+  return right ? (await named(right)).map(({ host, tag }) => ({ host, tag })) : [];
 }
 /** For the names over the notifications (`names` in `native/notices`). */
 export async function tagsOf(): Promise<{ host: string; tag: string }[]> {
-  const right = await serial(load);
-  return right ? (await named(right)).map(({ host, tag }) => ({ host, tag })) : [];
+  return serial(async () => {
+    pairedTags = await tagsFromStore();
+    return pairedTags;
+  });
 }

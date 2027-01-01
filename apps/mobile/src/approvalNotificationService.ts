@@ -12,6 +12,8 @@ import {
   generateApprovalNonce,
   getApprovalActionOptions,
   getApprovalNotificationId,
+  isNotificationResponseExpired,
+  APPROVAL_RESPONSE_TTL_SEC,
   resolveApprovalNotificationAction,
   type ApprovalNotificationDecision,
   type ApprovalNotificationPayload,
@@ -20,6 +22,17 @@ import {
 export interface ApprovalNotificationCategoryLabels {
   reject: string;
   channelName: string;
+  reply: string;
+  send: string;
+  message: string;
+}
+
+const MESSAGE_CATEGORY = 'desk_message';
+const MESSAGE_REPLY = 'desk_reply';
+export interface NoticeReply { from: string; reply: string; text: string; date: number }
+
+export async function noticeReplyFailed(body: string) {
+  await Notifications.scheduleNotificationAsync({ content: { title: 'Desk', body }, trigger: null });
 }
 
 export interface ApprovalAuthPrompts {
@@ -50,7 +63,7 @@ export interface SubscribeApprovalNotificationResponsesOptions {
 
 /**
  * While the app is in front, the notifications it makes itself stay hidden: the same is on its screen.
- * What Desk sends through Apple is shown. It may be about any conversation, and it does not say which one.
+ * What Desk sends through Apple is shown. No conversation name is sent through Apple.
  */
 export function configureApprovalNotificationHandler(): void {
   if (Platform.OS === 'web') return;
@@ -65,7 +78,7 @@ export function configureApprovalNotificationHandler(): void {
 /**
  * Registers the local notification category (and Android channel with PRIVATE
  * lock-screen visibility).
- * Only Reject is a notification action; approving happens in the app, on the full input.
+ * Only Reject is an approval action. Messages have a separate iOS category.
  * On Android Reject opens the app and authenticates with expo-local-authentication; on iOS
  * it sets isAuthenticationRequired: true.
  */
@@ -88,6 +101,15 @@ export async function registerApprovalNotificationCategory(
         options: getApprovalActionOptions(APPROVAL_ACTION_REJECT, Platform.OS),
       },
     ]);
+    if (Platform.OS === 'ios') {
+      // Expo creates a UNTextInputNotificationAction, also mirrored on Apple Watch.
+      await Notifications.setNotificationCategoryAsync(MESSAGE_CATEGORY, [{
+        identifier: MESSAGE_REPLY,
+        buttonTitle: labels.reply,
+        textInput: { submitButtonTitle: labels.send, placeholder: labels.message },
+        options: { isAuthenticationRequired: true, opensAppToForeground: false },
+      }]);
+    }
   } catch {
     // Ignore when native notification categories/channels are unavailable.
   }
@@ -247,6 +269,43 @@ function getResponseKey(response: Notifications.NotificationResponse): string {
   return `${response.notification.date}:${response.notification.request.identifier}:${response.actionIdentifier}`;
 }
 
+export function subscribeToNoticeReplies(receive: (message: NoticeReply) => void): () => void {
+  if (Platform.OS !== 'ios') return () => {};
+  const handled = new Map<string, number>();
+  const handle = (response: Notifications.NotificationResponse) => {
+    if (response.actionIdentifier !== MESSAGE_REPLY) return;
+    const { date, request: { content } } = response.notification;
+    const { data } = content;
+    const text = typeof response.userText === 'string' ? response.userText.trim() : '';
+    const now = Date.now();
+    if (content.categoryIdentifier !== MESSAGE_CATEGORY || data?.kind !== DESK_PUSH_KIND ||
+        (data.what !== 'finished' && data.what !== 'botReply') ||
+        typeof data.from !== 'string' || !/^[0-9a-f]{16}$/.test(data.from) ||
+        typeof data.reply !== 'string' || !/^[0-9a-f]{32}$/.test(data.reply) ||
+        !text || text.startsWith('/') || date > now ||
+        isNotificationResponseExpired(date, now / 1000, APPROVAL_RESPONSE_TTL_SEC)) return;
+    for (const [key, until] of handled) if (until <= now) handled.delete(key);
+    const key = data.from + data.reply;
+    if (handled.has(key)) return;
+    handled.set(key, date + APPROVAL_RESPONSE_TTL_SEC * 1000);
+    receive({ from: data.from, reply: data.reply, text, date });
+  };
+  // Subscribe first so an action arriving during startup cannot slip between the two reads.
+  const sub = Notifications.addNotificationResponseReceivedListener((response) => {
+    if (response.actionIdentifier !== MESSAGE_REPLY) return;
+    handle(response);
+    // Drop the dictated text from Expo's in-memory cache without consuming another action.
+    const last = Notifications.getLastNotificationResponse();
+    if (last && getResponseKey(last) === getResponseKey(response)) Notifications.clearLastNotificationResponse();
+  });
+  const last = Notifications.getLastNotificationResponse();
+  if (last?.actionIdentifier === MESSAGE_REPLY) {
+    handle(last);
+    Notifications.clearLastNotificationResponse();
+  }
+  return () => sub.remove();
+}
+
 export function subscribeToApprovalNotificationResponses(
   options: SubscribeApprovalNotificationResponsesOptions
 ): () => void {
@@ -263,6 +322,7 @@ export function subscribeToApprovalNotificationResponses(
   } = options;
 
   const handleResponse = (response: Notifications.NotificationResponse) => {
+    if (response.actionIdentifier === MESSAGE_REPLY) return false;
     const key = getResponseKey(response);
     if (handledKeys.has(key)) return;
     handledKeys.add(key);

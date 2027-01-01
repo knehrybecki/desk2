@@ -213,6 +213,8 @@ struct Pending {
     /// What a phone knows this notice by. `id` names the session, so it stays here.
     #[serde(default = "new_notice")]
     notice: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reply: Option<String>,
     kind: EventKind,
     /// More exact than `kind`. An older or a newer Desk that does not know it goes by `kind` alone.
     #[serde(default, deserialize_with = "known_what")]
@@ -568,6 +570,7 @@ fn to_phone(device: &mut Device, server: &str, token: &str, event: Option<&Pendi
             kind: event.map_or("test", |e| e.kind.name()),
             english: apple.english,
             key: apple.key.clone(),
+            reply: event.and_then(|e| e.reply.clone()),
             group: event.map_or("desk-test", Pending::group),
             expires_at: now + kind.lives(),
         };
@@ -1038,7 +1041,7 @@ impl PushStore {
         if !self.told(id)? {
             return Ok(false);
         }
-        self.ring(id, what, chat, now)?;
+        self.ring(id, what, chat, now, None)?;
         Ok(true)
     }
     pub fn counts(&self) -> Open {
@@ -1088,7 +1091,7 @@ impl PushStore {
                 None => return Ok(()),
             }
         };
-        self.add(id, what, Some(note), "", but, now)
+        self.add(id, what, Some(note), "", but, now, None)
     }
     /// The words of "Done for today" that still wait for a phone.
     #[cfg(test)]
@@ -1096,8 +1099,8 @@ impl PushStore {
         self.data.lock().unwrap().pending.iter().filter_map(|p| p.note).collect()
     }
     /// Queues an event that `told` has written down. During "Done for today" it only stays in the list of the owner.
-    pub fn ring(&self, id: &str, what: What, chat: &str, now: u64) -> Result<(), String> {
-        self.add(id, what, None, chat, None, now)
+    pub fn ring(&self, id: &str, what: What, chat: &str, now: u64, reply: Option<String>) -> Result<(), String> {
+        self.add(id, what, None, chat, None, now, reply)
     }
     /// Queues a persistent (24 h) missed-call notification (who + general reason, no result text).
     pub fn missed_call(&self, id: &str, kind: EventKind, chat: &str, info: MissedCall, now: u64) -> Result<bool, String> {
@@ -1123,6 +1126,7 @@ impl PushStore {
                 d.pending.push(Pending {
                     id: id.into(),
                     notice: new_notice(),
+                    reply: None,
                     kind,
                     what: Some(what),
                     note: None,
@@ -1139,7 +1143,7 @@ impl PushStore {
         self.bell.notify_all();
         Ok(true)
     }
-    fn add(&self, id: &str, what: What, note: Option<Note>, chat: &str, but: Option<&str>, now: u64) -> Result<(), String> {
+    fn add(&self, id: &str, what: What, note: Option<Note>, chat: &str, but: Option<&str>, now: u64, reply: Option<String>) -> Result<(), String> {
         let kind = what.category();
         self.edit(|d| {
             let alarm = note.is_some_and(Note::is_alarm);
@@ -1167,6 +1171,7 @@ impl PushStore {
                 d.pending.push(Pending {
                     id: id.into(),
                     notice: new_notice(),
+                    reply,
                     kind,
                     what: Some(what),
                     note,
@@ -1460,7 +1465,7 @@ mod tests {
         let alert = sender.alerts.borrow()[0].clone();
         assert_eq!(alert, Alert {
             token: "ab".repeat(32), sandbox: false, group: "desk-approval", expires_at: 11 + 86400,
-            kind: "approval", english: true, key: None,
+            kind: "approval", english: true, key: None, reply: None,
             text: "An agent waits for approval. Open Desk and check the request.".into(),
         });
         // The server that took it is remembered, also when the phone gives the same token again.
@@ -1739,7 +1744,7 @@ mod tests {
     fn done_for_today_no_phone_hears_of_anything_and_the_morning_brings_one_notice() {
         let silence = Silence::default();
         let (s, paired) = three_phones(&silence);
-        s.ring("before", What::Finished, "x", 5).unwrap();
+        s.ring("before", What::Finished, "x", 5, None).unwrap();
         silence.until(100);
         s.quiet_begins();
         for what in EVERY {

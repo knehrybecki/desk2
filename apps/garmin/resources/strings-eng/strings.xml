@@ -1,0 +1,33 @@
+<strings>
+    <string id="AppName">Speak to Desk</string>
+    <string id="ReadyTitle">Speak to Desk</string>
+    <string id="ReadyHint">Tap or press START</string>
+    <string id="BtnSpeak">Speak</string>
+    <string id="BtnSend">Send</string>
+    <string id="BtnCancel">Cancel</string>
+    <string id="BtnDone">Done</string>
+    <string id="BtnAgain">Speak again</string>
+    <string id="BtnRetry">Retry</string>
+    <string id="BtnComputers">Computers</string>
+    <string id="ListeningBadge">Listening</string>
+    <string id="PickerTitle">Choose computer</string>
+    <string id="VoiceTalksLabel">Voice talks</string>
+    <string id="SendPhaseBle">Sending to phone…</string>
+    <string id="SendPhaseStt">Transcribing speech…</string>
+    <string id="SendPhaseAgent">Agent replying…</string>
+    <string id="StepBleLabel">Phone transfer</string>
+    <string id="StepSttLabel">Speech recognition</string>
+    <string id="StepAgentLabel">Agent reply</string>
+    <string id="ApprovalNote">Open on phone — no approval on watch</string>
+    <string id="TruncatedNote">Full reply on phone</string>
+    <string id="ErrNoPhoneTitle">Phone not connected</string>
+    <string id="ErrNoPhoneDesc">Move phone closer and check Bluetooth and Garmin Connect.</string>
+    <string id="ErrIosTitle">Open Desk on phone</string>
+    <string id="ErrIosDesc">Phone suspended Desk in background. Open it once and retry.</string>
+    <string id="ErrPcOffTitle">Computer unreachable</string>
+    <string id="ErrPcOffDesc">Selected computer is asleep or Desk is not running.</string>
+    <string id="ErrMicBgTitle">Recording interrupted</string>
+    <string id="ErrMicBgDesc">Microphone works only while app stays in foreground.</string>
+    <string id="ErrMicFmtTitle">Audio unsupported</string>
+    <string id="ErrMicFmtDesc">Watch firmware does not support required audio format.</string>
+</strings>

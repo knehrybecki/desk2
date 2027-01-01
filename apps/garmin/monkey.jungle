@@ -1,0 +1,7 @@
+project.manifest = manifest.xml
+
+base.sourcePath = source
+base.resourcePath = resources
+
+# Domyślny język to polski (resources/strings); angielski w resources/strings-eng
+base.lang.eng = resources/strings-eng

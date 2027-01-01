@@ -492,28 +492,55 @@ pub async fn screen_type(app: AppHandle, text: String) -> Result<(), String> {
 }
 
 /// Global dictation ("Quick Write / Dictate Anywhere"):
-/// - If Desk itself is frontmost, returns `Ok(false)` so the Desk webview inserts into the focused input.
+/// - If Desk itself is frontmost, returns `Desk` so the Desk webview inserts into the focused input.
 /// - If any other app is frontmost (Safari, Chrome, Slack, Mail, VS Code, Terminal, Notes...),
-///   types the cleaned Unicode Polish text directly at the cursor and returns `Ok(true)`.
+///   types the cleaned Unicode Polish text directly at the cursor.
+///
+/// `enter` ends the dictation with Enter, only in the window that got the text. Without `text` the words have been
+/// typed before, and only Enter is missing.
 // Outside macOS the question what has the keyboard goes to another program, which may take its time.
 #[cfg_attr(target_os = "macos", tauri::command)]
 #[cfg_attr(not(target_os = "macos"), tauri::command(async))]
-pub fn screen_dictate_insert(app: AppHandle, text: String) -> Result<bool, String> {
+pub fn screen_dictate_insert(app: AppHandle, text: String, enter: Option<bool>) -> Result<Dictated, String> {
+    /// The window that got the last dictated words.
+    static WRITTEN: std::sync::Mutex<Option<(String, Option<i64>)>> = std::sync::Mutex::new(None);
     unlocked(&app)?;
-    if text.trim().is_empty() {
-        return Ok(false);
-    }
+    let enter = enter.unwrap_or(false);
+    let words = !text.trim().is_empty();
     let backend = platform::backend();
-    if !backend.supported() || backend.desk_is_frontmost() {
-        return Ok(false);
+    let mut written = WRITTEN.lock().unwrap_or_else(|e| e.into_inner());
+    let before = written.take();
+    if !(words || enter) || !backend.supported() || backend.desk_is_frontmost() {
+        return Ok(Dictated::Desk);
     }
     // Nothing is typed there, so the words stay in Desk.
     #[cfg(target_os = "linux")]
     if linux::on_wayland() {
-        return Ok(false);
+        return Ok(Dictated::Desk);
     }
-    backend.type_text(&text, &|| unlocked(&app))?;
-    Ok(true)
+    let here = || backend.front().ok().map(|front| (front.app, front.id));
+    let target = if words { here() } else { before };
+    if words {
+        backend.type_text(&text, &|| unlocked(&app))?;
+    }
+    // The text is there whatever comes of Enter, so from here on nothing is an error.
+    let same = target.is_some() && here() == target;
+    if enter && same && backend.press_key("return", &|| unlocked(&app)).is_ok() {
+        return Ok(Dictated::Entered);
+    }
+    *written = target.filter(|_| same);
+    Ok(Dictated::Typed)
+}
+
+/// What became of dictated words.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Dictated {
+    /// Nothing was typed: Desk's window puts them in its own field, or keeps them.
+    Desk,
+    Typed,
+    /// Typed, and Enter after them.
+    Entered,
 }
 
 #[tauri::command]

@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PhoneRights } from '@desk2/protocol';
-import { Linking, Platform, Settings } from 'react-native';
+import { AppState, Linking, Platform, Settings } from 'react-native';
 import { NATIVE_UNAVAILABLE_MESSAGE, loadDeskIroh } from '../modules/desk-iroh/src';
 import { ALL_RIGHTS } from './desk/logic';
 import { loadComputer, saveComputer } from './desk/memory';
 import { DeskRemoteError, IrohTransport } from './irohTransport';
 import { isPairingCode, PairingCodeError, parsePairingCode } from './pairingPayload';
-import { dropSending } from './pushServer';
+import { dropSending, hostOfTag } from './pushServer';
+import { noticeReplyFailed, subscribeToNoticeReplies } from './approvalNotificationService';
+import { APPROVAL_RESPONSE_TTL_SEC } from './approvalNotifications';
 import { dropHost, getOrCreateSecretKey, loadHosts, MAX_HOSTS, saveHosts, type SavedHost, type SavedHosts } from './pairingStore';
 
 export interface DeskTransportState {
@@ -33,6 +35,7 @@ export interface DeskTransportState {
 }
 
 const pl = {
+  replyFailed: 'Nie udało się potwierdzić wysłania odpowiedzi. Sprawdź rozmowę w Desku.',
   tooMany: 'Ten telefon ma już 10 komputerów. Rozłącz któryś, żeby dodać nowy.',
   token: 'Kod parowania jest zły, zużyty albo wygasł. Pokaż nowy na komputerze.',
   unreachable: 'Nie można połączyć się z komputerem. Sprawdź, czy Desk działa i zdalny dostęp jest włączony.',
@@ -40,6 +43,7 @@ const pl = {
   native: NATIVE_UNAVAILABLE_MESSAGE,
 };
 const en: typeof pl = {
+  replyFailed: 'Could not confirm delivery. Check the conversation in Desk.',
   tooMany: 'This phone already has 10 computers. Disconnect one to add another.',
   token: 'The pairing code is wrong, used or out of date. Show a new one on the computer.',
   unreachable: 'Cannot reach the computer. Check that Desk is running and remote access is on.',
@@ -159,16 +163,51 @@ export function useDeskTransport(locale = 'pl'): DeskTransportState {
   useEffect(() => {
     if (!native) return;
     let cancelled = false;
-    serial(async () => {
+    let cancelWait: (() => void) | undefined;
+    const resume = async () => {
       const { hosts, at } = await loadHosts();
       if (!hosts.length || cancelled) return;
       const key = await getOrCreateSecretKey(native);
       if (!cancelled) adopt({ all: hosts.map((host) => ({ host, transport: new IrohTransport(native, key, host) })), at });
+    };
+    serial(async () => {
+      try { await resume(); } catch (e) {
+        // A Watch reply can launch the app while its WHEN_UNLOCKED keys are unavailable.
+        if (cancelled || Platform.OS !== 'ios' || AppState.currentState === 'active') throw e;
+        await new Promise<void>((done) => {
+          const sub = AppState.addEventListener('change', (state) => { if (state === 'active') cancelWait?.(); });
+          cancelWait = () => { sub.remove(); done(); };
+        });
+        if (!cancelled) await resume();
+      }
     }).catch((e) => say(describeError(e, text.current))).finally(() => { if (!cancelled) setStarting(false); });
     return () => {
       cancelled = true;
+      cancelWait?.();
     };
   }, [adopt, native, say, serial]);
+
+  // Above the per-computer shell so that switching computers cannot replay a reply or redirect it.
+  useEffect(() => {
+    if (!native || Platform.OS !== 'ios') return;
+    return subscribeToNoticeReplies((message) => {
+      const task = native.beginNoticeReply?.().catch(() => undefined);
+      // Resolve after resume and any pending unpair. Do not hold up pairing while dialing.
+      void serial(async () => {
+        const node = await hostOfTag(message.from);
+        const target = knownRef.current.all.find((c) => c.host.node === node)?.transport;
+        if (!node || target?.host?.node !== node || Date.now() - message.date >= APPROVAL_RESPONSE_TTL_SEC * 1000) throw new Error('stale');
+        return target;
+      }).then((target) => target.act({ kind: 'replyToNotice', reply: message.reply, text: message.text }))
+        .catch(async () => {
+          if (AppState.currentState === 'active') say(text.current.replyFailed);
+          else await noticeReplyFailed(text.current.replyFailed).catch(() => {});
+        }).finally(async () => {
+          const id = await task;
+          if (id !== undefined) await native.endNoticeReply?.(id).catch(() => {});
+        });
+    });
+  }, [native, say, serial]);
 
   const askFor = useCallback((url: string) => {
     if (!isPairingCode(url)) {

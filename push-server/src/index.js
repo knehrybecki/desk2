@@ -235,7 +235,10 @@ async function send(env, body) {
     console.error(JSON.stringify({ event: "sign_failed", error: e.name }));
     return answer(503, "SERVER_KEY");
   }
-  const sent = await deliver(env, signature.jwt, { token, kind, language, tag, sandbox: sandbox === true }, seconds());
+  // Only a random reference, never a chat id. The tag always comes from the registered sending key.
+  const reply = tag && (kind === "finished" || kind === "botReply") && typeof body.reply === "string" && /^[0-9a-f]{32}$/.test(body.reply)
+    ? body.reply : undefined;
+  const sent = await deliver(env, signature.jwt, { token, kind, language, tag, reply, sandbox: sandbox === true }, seconds());
   if (sent.gone) {
     await phone.forget();
     return answer(410, "GONE");

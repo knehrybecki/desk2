@@ -733,6 +733,14 @@ pub fn start(
                             json!({ "text": "", "language": "pl", "durationMs": 0, "captureId": capture_id, "owner": owner }),
                         );
                     }
+                    // Whoever held the key has all the words now, or learns that there are none.
+                    if owner == Some(MicOwner::Hold) && !thread_cancelled.load(Ordering::Acquire) {
+                        crate::freefall::emit_ui(
+                            &handle,
+                            "voice://final",
+                            json!({ "text": "", "language": "pl", "durationMs": 0, "captureId": capture_id, "owner": owner, "holdId": hold_id, "last": true }),
+                        );
+                    }
                 }
                 CaptureOutcome::FallbackToLocal(reason) => {
                     // Never secretly switch to local Whisper when the user selected a native
@@ -787,6 +795,7 @@ fn emit_dictate_error(app: &AppHandle, message: &str, owner: Option<MicOwner>, c
         app,
         "voice://error",
         json!({
+            "kind": super::trouble(message, super::mic::is_denied()),
             "message": message,
             "owner": owner,
             "captureId": capture_id,
@@ -2817,11 +2826,19 @@ fn run_codex_dictation(
         return CaptureOutcome::Failed(format!("Nie udało się uruchomić mikrofonu: {err}"));
     }
 
-    super::listening(app, true, held, Some(capture_id), owner, hold_id);
+    // Whoever holds the key starts to speak when Desk says that it listens: with the first sound.
+    let mut told = owner != Some(MicOwner::Hold);
+    if told {
+        super::listening(app, true, held, Some(capture_id), owner, hold_id);
+    }
 
     let mut next_level = Instant::now();
     let sentence = owner.is_some_and(MicOwner::ends_by_silence).then(|| sentence_end(rate));
     let heard = record(&audio_rx, &stop_rx, &cancelled, rate, sentence, |rms| {
+        if !told {
+            told = true;
+            super::listening(app, true, held, Some(capture_id), owner, hold_id);
+        }
         let now = Instant::now();
         if now >= next_level {
             let level = (rms / 0.08).clamp(0.0, 1.0);
@@ -2928,8 +2945,12 @@ fn run_native_dictation(
 
     let started_at = Instant::now();
 
-    // Notify frontend immediately so the composer waveform appears right away.
-    super::listening(app, true, held, Some(capture_id), owner, hold_id);
+    // Notify frontend immediately so the composer waveform appears right away. Whoever holds the key starts to speak
+    // when Desk says that it listens, so there it waits until the program really records.
+    let mut told = owner != Some(MicOwner::Hold);
+    if told {
+        super::listening(app, true, held, Some(capture_id), owner, hold_id);
+    }
 
     let hub = app.state::<NativeDictateHub>();
     let claude_env = match provider {
@@ -3166,6 +3187,14 @@ fn run_native_dictation(
             } else {
                 CaptureOutcome::Failed(err)
             };
+        }
+
+        // A version of the program that shows its recording in another way must not leave the person waiting.
+        if !told
+            && (pty.recording_active.load(Ordering::Acquire) || dictate_started_at.elapsed() > Duration::from_millis(2500))
+        {
+            told = true;
+            super::listening(app, true, held, Some(capture_id), owner, hold_id);
         }
 
         if let Some(partial) = extract_prompt_text(provider, &screen_text)

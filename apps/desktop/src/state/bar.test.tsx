@@ -35,6 +35,7 @@ const api = vi.hoisted(() => {
     onLiveStop: listen("stop"),
     onGlobalDictateToggle: listen("dictate"),
     onVoiceState: listen("state"),
+    onVoiceStarting: listen("starting"),
     onVoicePartial: listen("partial"),
     onVoiceFinal: listen("final"),
     onVoiceLevel: listen("level"),
@@ -66,7 +67,7 @@ const api = vi.hoisted(() => {
     screenQuickLook: vi.fn(async (): Promise<unknown> => null),
     screenRisk: vi.fn(async (): Promise<unknown> => null),
     screenClick: vi.fn(async (..._args: unknown[]) => {}),
-    screenDictateInsert: vi.fn(async (_text: string) => true),
+    screenDictateInsert: vi.fn(async (_text: string, _enter: boolean) => "typed"),
     freefallOrders: vi.fn(async () => world.orders.splice(0)),
     freefallShow: async (view: string) => void world.views.push(JSON.parse(view)),
     freefallDraw: vi.fn(async (_marks: unknown) => {}),
@@ -537,8 +538,8 @@ describe("the bar over the system", () => {
     expect(api.freefallOrders).not.toHaveBeenCalled();
   });
 
-  describe("holding Fn shows both the system bar and the in-window indicator without stealing focus", () => {
-    it("shows live listening, partial words, voice level and recognizing on Fn hold, then hides cleanly on final", async () => {
+  describe("holding Fn shows one overlay, in the bar over the system, without stealing focus", () => {
+    it("shows live listening, partial words, recognizing and what was typed on Fn hold", async () => {
       // Works even when computer control is switched off in Options.
       world.layout = { computerUse: false };
       setGlobalDictationEnabled(true);
@@ -549,30 +550,27 @@ describe("the bar over the system", () => {
         await render();
         expect(page.querySelector("[data-fn-hold]")).toBeNull();
 
+        await emit("starting", { held: true, captureId: 11, holdId: 1 });
         await emit("state", { listening: true, held: true, owner: "hold", captureId: 11, holdId: 1 });
         expect(api.freefallAppear).toHaveBeenCalledOnce();
-        expect(view()).toMatchObject({ mode: "quick", listening: true, corner: "Dyktowanie", text: "Słucham", detail: "Puść Fn, żeby wpisać" });
-        const pill = () => page.querySelector<HTMLElement>("[data-fn-hold]");
-        expect(pill()?.dataset.phase).toBe("listening");
-        expect(pill()?.textContent).toContain("Słucham");
+        expect(view()).toMatchObject({ mode: "dictate", dictate: { state: "listen", title: "Słucham", hint: "Puść {x}, żeby wpisać" } });
+        // One overlay: the bar has it, so Desk's window does not.
+        expect(page.querySelector("[data-fn-hold]")).toBeNull();
         expect(document.activeElement).toBe(input);
 
-        await emit("level", { level: 0.65, rms: 0.05, muted: false });
-        expect(pill()?.style.getPropertyValue("--fn-level")).toBe("0.650");
-
         await emit("partial", { text: "sprawdź ten błąd", owner: "hold", captureId: 11, holdId: 1 });
-        expect(view()).toMatchObject({ mode: "quick", text: "sprawdź ten błąd" });
-        expect(pill()?.textContent).toContain("sprawdź ten błąd");
+        expect(view()).toMatchObject({ dictate: { heard: "sprawdź ten błąd" } });
 
         await emit("state", { listening: false, held: true, owner: "hold", captureId: 11, holdId: 1 });
-        expect(view()).toMatchObject({ mode: "quick", text: "sprawdź ten błąd", detail: "Rozpoznaję mowę" });
-        expect(pill()?.dataset.phase).toBe("recognizing");
-        expect(api.freefallClose).not.toHaveBeenCalled();
+        expect(view()).toMatchObject({ dictate: { state: "work", heard: "sprawdź ten błąd" } });
 
-        await emit("final", { text: "sprawdź ten błąd", durationMs: 600, owner: "hold", captureId: 11, holdId: 1 });
-        expect(api.screenDictateInsert).toHaveBeenCalledWith("sprawdź ten błąd");
+        await emit("final", { text: "sprawdź ten błąd", durationMs: 600, owner: "hold", captureId: 11, holdId: 1, last: true });
+        expect(api.screenDictateInsert).toHaveBeenCalledWith("sprawdź ten błąd", false);
+        // The person works elsewhere, so the overlay says that the words are there, and goes by itself.
+        expect(view()).toMatchObject({ dictate: { state: "done", title: "Wpisano" } });
+        expect(api.freefallClose).not.toHaveBeenCalled();
+        await wait(1700);
         expect(api.freefallClose).toHaveBeenCalledOnce();
-        expect(pill()).toBeNull();
         expect(document.activeElement).toBe(input);
       } finally {
         input.remove();
@@ -586,7 +584,7 @@ describe("the bar over the system", () => {
       await emit("state", { listening: true, held: true, owner: "hold", captureId: 12, holdId: 2 });
       expect(api.freefallAppear).toHaveBeenCalledOnce();
       await emit("state", { listening: false, held: true, owner: "hold", captureId: 12, holdId: 2 });
-      await emit("final", { text: "", durationMs: 0, owner: "hold", captureId: 12, holdId: 2 });
+      await emit("final", { text: "", durationMs: 0, owner: "hold", captureId: 12, holdId: 2, last: true });
       expect(api.screenDictateInsert).not.toHaveBeenCalled();
       expect(api.freefallClose).toHaveBeenCalledOnce();
       expect(page.querySelector("[data-fn-hold]")).toBeNull();
@@ -600,10 +598,10 @@ describe("the bar over the system", () => {
         await wait(20);
         await emit("state", { listening: true, held: true, owner: "hold", captureId: 13, holdId: 3 });
         expect(api.freefallAppear).toHaveBeenCalledOnce();
-        expect(view()).toMatchObject({ mode: "quick", corner: "Zapytaj Desk", text: "Słucham i widzę ekran", detail: "Puść Fn, żeby wysłać" });
+        expect(view()).toMatchObject({ mode: "dictate", dictate: { state: "listen", title: "Słucham i widzę ekran", chord: "Fn" } });
         await emit("state", { listening: false, held: true, owner: "hold", captureId: 13, holdId: 3 });
         await emit("final", { text: "co widać na ekranie?", durationMs: 700, owner: "hold", captureId: 13, holdId: 3 });
-        expect(view()).toMatchObject({ mode: "quick", corner: "Zapytaj Desk", text: "co widać na ekranie?", detail: "Wysyłam pytanie" });
+        expect(view()).toMatchObject({ mode: "dictate", dictate: { state: "work", title: "Wysyłam pytanie", heard: "co widać na ekranie?" } });
         await wait(FN_GRACE_MS + 50);
         expect(chats.create).toHaveBeenCalledOnce();
         expect(api.freefallClose).toHaveBeenCalledOnce();

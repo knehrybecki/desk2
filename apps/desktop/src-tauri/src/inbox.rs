@@ -52,6 +52,9 @@ pub enum Via {
 pub struct Entry {
     /// Names this one event.
     pub id: String,
+    /// One-use reference for an iPhone notification. Neither the chat nor the entry id leaves Desk via Apple.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply: Option<String>,
     /// The conversation, as in `owner_events::News`.
     pub chat: String,
     pub kind: What,
@@ -101,7 +104,7 @@ pub struct Entry {
 impl Entry {
     pub fn new(id: String, chat: String, kind: What, at: u64) -> Self {
         Self {
-            id, chat, kind, at,
+            id, chat, kind, at, reply: None,
             name: String::new(), project: String::new(), agent: String::new(), child: false, text: String::new(), command: String::new(),
             answers: vec![], request: String::new(), via: Via::Terminal, cut: false, up: false, fresh: false, done: None, note: false, stands: false,
         }
@@ -112,6 +115,16 @@ impl Entry {
     }
     pub fn finished(&self) -> bool {
         !self.kind.waits() && self.fresh
+    }
+    pub fn can_message(&self) -> bool {
+        !self.chat.is_empty() && self.request.is_empty() && self.done.is_none() && !self.note
+            && matches!(self.kind, What::Finished | What::Short | What::BotReply)
+            && match self.chat.split_once(':') {
+                Some(("bot", id)) => !id.is_empty(),
+                Some(("talk", id)) => self.via == Via::Chat && !id.is_empty(),
+                None => self.via == Via::Chat,
+                _ => false,
+            }
     }
     fn old(&self) -> bool {
         !self.waits() && !self.finished()
@@ -181,6 +194,14 @@ struct Data {
 }
 
 impl Data {
+    fn take_reply(&mut self, reply: &str, now: u64) -> Option<String> {
+        let entry = self.entries.iter_mut().find(|e| e.reply.as_deref() == Some(reply))?;
+        if !entry.can_message() || now.checked_sub(entry.at)? >= 1800 {
+            return None;
+        }
+        entry.reply = None;
+        Some(entry.chat.clone())
+    }
     /// False when this very event is there already.
     fn add(&mut self, mut new: Entry, on_screen: bool) -> bool {
         if let Some(old) = self.entries.iter_mut().find(|e| e.id == new.id) {
@@ -569,7 +590,13 @@ pub fn forget<R: Runtime>(app: &AppHandle<R>, gone: impl Fn(&str) -> bool) {
 
 /// The program was closed: nobody waits for the answer, and a failure stays one.
 pub fn closed<R: Runtime>(app: &AppHandle<R>, chat: &str) {
-    edit(app, |d| d.settle("", |e| e.chat == chat && e.via != Via::Tool && e.kind != What::Failed && !e.left_undone()));
+    edit(app, |d| {
+        // A later session can reuse this slug.
+        for e in d.entries.iter_mut().filter(|e| e.chat == chat) {
+            e.reply = None;
+        }
+        d.settle("", |e| e.chat == chat && e.via != Via::Tool && e.kind != What::Failed && !e.left_undone());
+    });
 }
 
 /// `pending`: the requests that Desk's tools still wait with.
@@ -602,6 +629,13 @@ pub fn stuck_since<R: Runtime>(app: &AppHandle<R>, from: u64) -> Option<u64> {
 /// What has finished since `from`, for the page of the morning.
 pub fn results<R: Runtime>(app: &AppHandle<R>, from: u64) -> Vec<Entry> {
     inbox(app).map_or_else(Vec::new, |i| i.read(|d| d.results(from)))
+}
+
+/// Claim under the inbox lock, before delivery. A repeated action cannot also send a message.
+pub fn take_reply(app: &AppHandle, reply: &str) -> Option<String> {
+    let mut chat = None;
+    inbox(app)?.edit(|data| chat = data.take_reply(reply, crate::remote::now()));
+    chat
 }
 
 /// Does something of this conversation wait for the owner already?
@@ -853,6 +887,22 @@ mod tests {
     }
     fn part<'a>(v: &'a View, part: &str) -> Vec<&'a str> {
         v.rows.iter().filter(|r| r.part == part).map(|r| r.entry.id.as_str()).collect()
+    }
+
+    #[test]
+    fn a_phone_reply_names_one_chat_once_and_never_a_permission_or_terminal() {
+        let mut d = Data::default();
+        for (chat, kind, via) in [("a", What::Finished, Via::Chat), ("b", What::Approval, Via::Chat),
+            ("c", What::Short, Via::Terminal), ("bot:1", What::BotReply, Via::Terminal), ("talk:2", What::Finished, Via::Chat)] {
+            d.add(Entry { via, reply: Some(format!("ref-{chat}")), ..Entry::new(chat.into(), chat.into(), kind, 100) }, false);
+        }
+        assert_eq!(d.take_reply("ref-a", 101).as_deref(), Some("a"));
+        assert_eq!(d.take_reply("ref-a", 102), None);
+        assert_eq!(d.take_reply("ref-b", 102), None);
+        assert_eq!(d.take_reply("ref-c", 102), None);
+        d.add(entry("new", "talk:2", What::Question), false);
+        assert_eq!(d.take_reply("ref-talk:2", 102), None);
+        assert_eq!(d.take_reply("ref-bot:1", 1900), None);
     }
 
     #[test]

@@ -157,6 +157,8 @@ pub enum Action {
     /// A message to the agent, pasted as one piece also when it has many lines.
     /// `files`: what `Upload` put on the computer. `quote`: the text is a bot's own report, not an order.
     Say { slug: String, text: String, #[serde(default)] files: Vec<String>, #[serde(default)] quote: bool },
+    /// A message to the conversation behind this one iPhone notification.
+    ReplyToNotice { reply: String, text: String },
     Interrupt { slug: String },
     /// A key of the terminal: `Escape`, `Tab`, `Up`, `C-c`, ...
     Key { slug: String, key: String },
@@ -323,7 +325,7 @@ impl Action {
             // An agent that never asks has every approval given in advance.
             Self::NewTalk { permission: Some(Permission::Yolo), .. } => Right::Approvals,
             Self::SaveBot { bot, .. } if !matches!(bot["permission"].as_str(), Some("read" | "ask")) => Right::Approvals,
-            Self::Overview | Self::Chat { .. } | Self::Step { .. } | Self::Say { .. } | Self::Interrupt { .. } | Self::Key { .. } | Self::CloseSession { .. }
+            Self::Overview | Self::Chat { .. } | Self::Step { .. } | Self::Say { .. } | Self::ReplyToNotice { .. } | Self::Interrupt { .. } | Self::Key { .. } | Self::CloseSession { .. }
             | Self::Choices | Self::NewSession { .. } | Self::Bots | Self::RunBot { .. } | Self::Usage | Self::Models { .. } | Self::SetModel { .. }
             | Self::SetManager { .. } | Self::Talks { .. } | Self::NewTalk { .. } | Self::RenameTalk { .. } | Self::MoveTalk { .. } | Self::DeleteTalk { .. }
             | Self::BotChoices | Self::SaveBot { .. } | Self::DeleteBot { .. } | Self::PauseBot { .. } | Self::BotRun { .. } | Self::BotMemory { .. }
@@ -375,6 +377,8 @@ impl Action {
             Self::Picture { path, width, .. } => path.is_empty() || path.len() > 4096 || !picture::WIDTHS.contains(width),
             Self::SavePicture { id, .. } => id.is_empty() || id.len() > 80,
             Self::NewSession { task, .. } => task.as_ref().is_some_and(|t| t.len() > MAX_TEXT),
+            Self::ReplyToNotice { reply, text } => reply.len() != 32 || !reply.bytes().all(|b| b.is_ascii_hexdigit())
+                || text.trim().is_empty() || text.trim_start().starts_with('/') || text.len() > MAX_TEXT,
             Self::Say { text, files, .. } | Self::NewTalk { text, files, .. } => {
                 (text.trim().is_empty() && files.is_empty()) || text.len() > MAX_TEXT || files.len() > MAX_FILES
             }

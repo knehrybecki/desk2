@@ -27,6 +27,8 @@ export const TTS_MODE_STORAGE_KEY = "desk2.voice.ttsMode";
 export const ZONOS3_VOICE_STORAGE_KEY = "desk2.voice.zonos3Voice";
 export const REVERB_NON_COMMERCIAL_NOTICE_KEY = "desk2.voice.reverbNonCommercialNoticeSeen";
 export const GLOBAL_DICTATION_STORAGE_KEY = "desk2.voice.globalDictation";
+export const DICTATION_ENTER_STORAGE_KEY = "desk2.voice.dictationEnter";
+export const DICTATION_COPY_STORAGE_KEY = "desk2.voice.dictationCopy";
 export const DICTATION_PROVIDER_STORAGE_KEY = "desk2.voice.dictationProvider";
 const START_SET_STORAGE_KEY = "desk2.voice.startSet";
 const LOCAL_CLICK_READY_STORAGE_KEY = "desk2.voice.localClickReady";
@@ -473,6 +475,24 @@ export function setGlobalDictationEnabled(enabled: boolean): void {
   writeStorage(GLOBAL_DICTATION_STORAGE_KEY, enabled ? "1" : "0");
 }
 
+export interface AfterDictation {
+  /** Enter, once, when the whole dictation is typed. */
+  enter: boolean;
+  /** The words stay in the clipboard too. */
+  copy: boolean;
+}
+
+/** Both are off until the person asks for them: Enter sends, and the copy takes the place of what was copied before. */
+export const getAfterDictation = (): AfterDictation => ({
+  enter: readStorage(DICTATION_ENTER_STORAGE_KEY) === "1",
+  copy: readStorage(DICTATION_COPY_STORAGE_KEY) === "1",
+});
+
+export function setAfterDictation({ enter, copy }: Partial<AfterDictation>): void {
+  if (enter !== undefined) writeStorage(DICTATION_ENTER_STORAGE_KEY, enter ? "1" : "0");
+  if (copy !== undefined) writeStorage(DICTATION_COPY_STORAGE_KEY, copy ? "1" : "0");
+}
+
 const isDictationProvider = (raw: unknown): raw is DictationProvider =>
   DICTATION_PROVIDER_OPTIONS.some((o) => o.id === raw);
 
@@ -560,6 +580,7 @@ export function useVoiceDefaults() {
   const [config, setConfig] = useState<VoicePipelineConfig>(getVoicePipelineConfig);
   const [zonos3Voice, setZonos3VoiceState] = useState<Zonos3VoiceId>(getZonos3Voice);
   const [globalDictation, setGlobalDictationState] = useState<boolean>(getGlobalDictationEnabled);
+  const [afterDictation, setAfterDictationState] = useState<AfterDictation>(getAfterDictation);
   const [dictationProvider, setDictationProviderState] = useState<DictationProvider>(getDictationProvider);
   const [clickSpeech, setClickSpeechState] = useState<ClickSpeechMode>(getClickSpeechMode);
 
@@ -568,6 +589,7 @@ export function useVoiceDefaults() {
       setConfig(getVoicePipelineConfig());
       setZonos3VoiceState(getZonos3Voice());
       setGlobalDictationState(getGlobalDictationEnabled());
+      setAfterDictationState(getAfterDictation());
       setDictationProviderState(getDictationProvider());
       setClickSpeechState(getClickSpeechMode());
     };
@@ -583,6 +605,7 @@ export function useVoiceDefaults() {
     ...config,
     zonos3Voice,
     globalDictation,
+    afterDictation,
     dictationProvider,
     clickSpeech,
     preset: detectVoicePreset(config),
@@ -621,6 +644,10 @@ export function useVoiceDefaults() {
     setGlobalDictation: (next: boolean) => {
       setGlobalDictationEnabled(next);
       setGlobalDictationState(next);
+    },
+    setAfterDictation: (next: Partial<AfterDictation>) => {
+      setAfterDictation(next);
+      setAfterDictationState(getAfterDictation());
     },
     setDictationProvider: (next: DictationProvider) => {
       setDictationProvider(next);

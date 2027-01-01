@@ -5698,6 +5698,7 @@ pub fn run() {
             voice::model::voice_remove_legacy_models,
             #[cfg(feature = "voice")]
             voice::stt::voice_retry_last,
+            voice::voice_open_mic_settings,
             #[cfg(feature = "voice")]
             voice::voice_start,
             #[cfg(feature = "voice")]
@@ -6804,6 +6805,7 @@ mod acl_tests {
             "voice_model_cancel",
             "voice_remove_legacy_models",
             "voice_retry_last",
+            "voice_open_mic_settings",
             "voice_start",
             "voice_stop",
             "voice_speak",

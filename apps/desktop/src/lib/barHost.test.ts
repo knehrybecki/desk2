@@ -1,3 +1,4 @@
+import { holdState } from "./dictation";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EveningView, ScreenCapture } from "@desk2/protocol";
 import type { BarMarks, BarOrder, BarPermissionId, BarView } from "./bar";
@@ -1552,21 +1553,21 @@ describe("held Fn / global dictation in the system bar", () => {
   it("appears without stealing focus even when computer control is off, updates live text, and closes cleanly", async () => {
     const t = desk();
     t.mac.enabled = false;
-    t.host.setHold({ phase: "listening", kind: "dictate", toggle: false, heard: "" });
+    t.host.setHold(holdState("dictate", "Fn", { phase: "listening" }));
     await t.pass();
     expect(t.appeared()).toBe(1);
     expect(t.bar()).toMatchObject({
-      mode: "quick", listening: true, app: "Finder", corner: "Dyktowanie", text: "Słucham", detail: "Puść Fn, żeby wpisać",
+      mode: "dictate", app: "Finder", dictate: { state: "listen", title: "Słucham", target: "do: Finder" },
     });
 
-    t.host.setHold({ phase: "listening", kind: "dictate", toggle: false, heard: "hej wszystkim" });
+    t.host.setHold(holdState("dictate", "Fn", { phase: "listening", heard: "hej wszystkim" }));
     await t.pass();
     expect(t.appeared()).toBe(1);
-    expect(t.bar()).toMatchObject({ mode: "quick", text: "hej wszystkim" });
+    expect(t.bar()).toMatchObject({ mode: "dictate", dictate: { heard: "hej wszystkim" } });
 
-    t.host.setHold({ phase: "recognizing", kind: "dictate", toggle: false, heard: "hej wszystkim" });
+    t.host.setHold(holdState("dictate", "Fn", { phase: "recognizing", heard: "hej wszystkim" }));
     await t.pass();
-    expect(t.bar()).toMatchObject({ mode: "quick", text: "hej wszystkim", detail: "Rozpoznaję mowę" });
+    expect(t.bar()).toMatchObject({ mode: "dictate", dictate: { state: "work", heard: "hej wszystkim" } });
 
     // Stays open while recognizing (no idle timer closes it prematurely).
     await t.pass(10_000);
@@ -1580,7 +1581,7 @@ describe("held Fn / global dictation in the system bar", () => {
   it("does not hijack or close a bar the person already opened", async () => {
     const t = await opened();
     expect(t.bar().mode).toBe("idle");
-    t.host.setHold({ phase: "listening", kind: "dictate", toggle: false, heard: "w polu paska" });
+    t.host.setHold(holdState("dictate", "Fn", { phase: "listening", heard: "w polu paska" }));
     await t.pass();
     expect(t.appeared()).toBe(0);
     expect(t.bar().mode).toBe("idle");

@@ -108,6 +108,11 @@ impl Vad {
         }
     }
 
+    /// A key is held, so somebody does want to speak: also a short "tak" is a sentence.
+    pub fn for_dictation(rate: u32) -> Self {
+        Self::with_limit(rate, DEFAULT_SILENCE_MS, MAX_SECS, 180)
+    }
+
     /// Short spoken commands ("ekran na żywo" and "Hej Desk"): catches quiet onset syllables
     /// and brief 1-word commands ("stop", "wstecz", "ciszej") without clipping their start,
     /// while keeping the adaptive noise floor and rejecting single-block clicks.

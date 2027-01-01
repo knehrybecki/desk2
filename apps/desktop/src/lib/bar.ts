@@ -1,7 +1,9 @@
 // The bar over the whole system. Its page only shows a BarView and sends back BarOrders; the session, the
 // microphone and the screen belong to Desk's window (state/bar.tsx). Pure rules, no DOM, no Tauri.
+import type { DictationAct, DictationLook } from "@desk2/ui";
 import type { Lang } from "@/i18n";
 import type { BarTalkState } from "./barTalk";
+import { dictationLook, isDictationAct, type HoldState } from "./dictation";
 import type { LiveOutcome, LiveRisk, LiveState, LiveWaiting } from "./liveSession";
 import type { QuickState } from "./quickBar";
 import type { LiveAction } from "./screenLive";
@@ -14,7 +16,9 @@ export type BarMode =
   /** A short command is being said with right ⌘ held. */
   | "quick"
   /** What became of a command, when there is something to read or to choose. */
-  | "notice";
+  | "notice"
+  /** A held Fn or the dictation into any application: its own overlay. */
+  | "dictate";
 
 export type BarPermissionId = "screen" | "accessibility";
 export interface BarPermission { id: BarPermissionId; name: string; why: string; ok: boolean }
@@ -55,6 +59,8 @@ export interface BarView {
   corner?: string;
   /** One line of what was heard and waits for its turn, which the person may take back; "" when nothing waits. */
   queued?: string;
+  /** Only with the mode "dictate". */
+  dictate?: DictationLook;
 }
 
 /** What comes of it, under a question about something risky. */
@@ -130,22 +136,14 @@ export type BarOrder =
   | { type: "answer"; allow: boolean; always: boolean; frame: string }
   /** A button under a command that was not understood. */
   | { type: "quick"; pick: "suggest" | "claude" }
+  /** A button of the overlay of the dictation. */
+  | { type: "dictate"; act: DictationAct }
   | ({ type: "options" } & Partial<Omit<BarOptions, "shortcut" | "speech">>)
   /** When Desk speaks aloud during screen control. */
   | { type: "speech"; mode: ClickSpeechMode }
   | { type: "permission"; id: BarPermissionId }
   /** Desk's Options: the switch for control of the computer, or the keys that open the bar. */
   | { type: "settings"; tab: "browser" | "shortcuts" };
-
-/** Held Fn or global dictation state shown in the bar without taking keyboard focus. */
-export interface BarHoldState {
-  phase: "listening" | "recognizing";
-  kind: "dictate" | "question";
-  toggle: boolean;
-  /** Shortcut label when `toggle` is true (e.g. "⌥⇧D" or "Alt+Shift+D"). */
-  toggleKey?: string;
-  heard: string;
-}
 
 export interface BarState {
   live: LiveState;
@@ -176,7 +174,9 @@ export interface BarState {
   /** What Desk itself has answered ("Done for today"). It needs no control of the computer. */
   told?: string;
   /** Held Fn or global dictation session (state/live.tsx). Needs no control of the computer. */
-  hold?: BarHoldState | null;
+  hold?: HoldState | null;
+  /** Whose keys and settings the overlay of the dictation names. */
+  mac?: boolean;
 }
 
 type Tr = (text: string, vars?: Record<string, string | number>) => string;
@@ -312,31 +312,6 @@ function quickView(q: QuickState, tr: Tr): [BarMode, Partial<BarView>] {
   }
 }
 
-/** Held Fn or global dictation on the bar: non-focus, works even when computer control is off. */
-function holdView(h: BarHoldState, tr: Tr): [BarMode, Partial<BarView>] {
-  const corner = h.kind === "question" ? tr("Zapytaj Desk") : tr("Dyktowanie");
-  if (h.phase === "recognizing") {
-    const busy = h.kind === "question" ? tr("Wysyłam pytanie") : tr("Rozpoznaję mowę");
-    return ["quick", {
-      listening: true,
-      corner,
-      text: h.heard || busy,
-      detail: h.heard ? busy : "",
-    }];
-  }
-  const detail = h.toggle
-    ? tr("Naciśnij {x}, żeby zakończyć", { x: h.toggleKey || "⌥⇧D" })
-    : h.kind === "question"
-      ? tr("Puść Fn, żeby wysłać")
-      : tr("Puść Fn, żeby wpisać");
-  return ["quick", {
-    listening: true,
-    corner,
-    text: h.heard || (h.kind === "question" ? tr("Słucham i widzę ekran") : tr("Słucham")),
-    detail,
-  }];
-}
-
 export function barView(s: BarState, tr: Tr): BarView {
   const { live } = s;
   const { ask, free, takeover, draw } = live.options;
@@ -347,7 +322,7 @@ export function barView(s: BarState, tr: Tr): BarView {
     queued: waitingLine(live.waiting ?? [], tr),
     ...more,
   });
-  if (s.hold) return show(...holdView(s.hold, tr));
+  if (s.hold) return show("dictate", { listening: false, app: s.app, dictate: dictationLook(s.hold, s.app, s.mac !== false, tr) });
   if (s.told && !live.consent) return show(s.told.length <= ONE_LINE ? "done" : "answer", { corner: "Desk", text: s.told, ok: true, app: s.app });
   if (s.off) {
     return show("off", { text: tr("Sterowanie komputerem jest wyłączone"), detail: tr("Desk nie patrzy teraz na ekran i niczego nie klika.") });
@@ -469,6 +444,8 @@ export function parseOrder(text: string): BarOrder | null {
         : null;
     case "quick":
       return o.pick === "suggest" || o.pick === "claude" ? { type: "quick", pick: o.pick } : null;
+    case "dictate":
+      return isDictationAct(o.act) ? { type: "dictate", act: o.act } : null;
     case "permission":
       return o.id === "screen" || o.id === "accessibility" ? { type: "permission", id: o.id } : null;
     case "settings":

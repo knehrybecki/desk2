@@ -1291,7 +1291,9 @@ impl DictJob {
             return;
         }
         let ms = self.samples.len() as u64 * 1000 / RATE as u64;
-        publish_session(&self.app, &self.session, &text, self.partial, ms);
+        // `spoken` comes with a sentence that is not partial only when the recording is over.
+        let last = !self.partial && (self.samples.is_empty() || self.spoken.is_some());
+        publish_session(&self.app, &self.session, &text, self.partial, ms, last);
         if !self.partial && !matches!(self.session.owner, Some(MicOwner::Chat | MicOwner::Hold)) {
             for command in text.split_sentence_bounds().filter_map(agent_text) {
                 super::transcription::on_agent_command(&self.app, command);
@@ -1410,6 +1412,7 @@ impl Stt {
                                         Some(recording.session.id),
                                         recording.session.owner,
                                         recording.session.hold_id,
+                                        true,
                                     );
                                 }
                                 Ok(_) => {
@@ -1867,6 +1870,9 @@ struct Final<'a> {
     owner: Option<MicOwner>,
     #[serde(skip_serializing_if = "Option::is_none")]
     hold_id: Option<u64>,
+    /// Nothing more comes of this recording.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    last: bool,
 }
 
 /// `voice://agent` payload, see `VoiceEvents` in the protocol.
@@ -1883,7 +1889,7 @@ struct AgentCommand<'a> {
     capture_id: Option<u64>,
 }
 
-fn publish_session<R: tauri::Runtime>(app: &AppHandle<R>, session: &Session, text: &str, partial: bool, ms: u64) {
+fn publish_session<R: tauri::Runtime>(app: &AppHandle<R>, session: &Session, text: &str, partial: bool, ms: u64, last: bool) {
     if session.stale(partial) { return; }
     if let Some(wake) = &session.wake {
         if !partial {
@@ -1907,9 +1913,10 @@ fn publish_session<R: tauri::Runtime>(app: &AppHandle<R>, session: &Session, tex
         // Ambient transcripts never enter the webview or a remote agent conversation.
         return;
     }
-    publish(app, text, partial, ms, Some(session.id), session.owner, session.hold_id);
+    publish(app, text, partial, ms, Some(session.id), session.owner, session.hold_id, last);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn publish<R: tauri::Runtime>(
     app: &AppHandle<R>,
     text: &str,
@@ -1918,6 +1925,7 @@ fn publish<R: tauri::Runtime>(
     capture_id: Option<u64>,
     owner: Option<MicOwner>,
     hold_id: Option<u64>,
+    last: bool,
 ) {
     let language = None;
     if partial {
@@ -1944,6 +1952,7 @@ fn publish<R: tauri::Runtime>(
             capture_id,
             owner,
             hold_id,
+            last,
         },
     );
     // The main webview owns agent selection and permissions. Only this
@@ -2021,11 +2030,11 @@ mod tests {
         }
         let mut controls = super::super::Controls::default();
         let (_, session) = controls.begin_with_wake(false, Some(MicOwner::Wake), Some("hej desk".into()));
-        publish_session(app.handle(), &session, "Prywatna rozmowa", false, 1500);
-        publish_session(app.handle(), &session, "Hej desk, otwórz konta", true, 1500);
-        publish_session(app.handle(), &session, "Hej desk, otwórz konta", false, 1500);
+        publish_session(app.handle(), &session, "Prywatna rozmowa", false, 1500, false);
+        publish_session(app.handle(), &session, "Hej desk, otwórz konta", true, 1500, false);
+        publish_session(app.handle(), &session, "Hej desk, otwórz konta", false, 1500, false);
         controls.stop_session(false);
-        publish_session(app.handle(), &session, "Hej desk, zablokuj", false, 1500);
+        publish_session(app.handle(), &session, "Hej desk, zablokuj", false, 1500, false);
         assert_eq!(rx.try_iter().collect::<Vec<_>>(), vec![("main", "voice://agent", serde_json::json!({
             "text": "otwórz konta", "owner": "wake", "captureId": session.id,
         }))]);
@@ -2050,9 +2059,9 @@ mod tests {
             }
         }
         let raw = "Dzień dobry. Desk, otwórz Łódź! To jest prywatne.";
-        publish(app.handle(), "Desk, otwórz", true, 0, None, None, None);
-        publish(app.handle(), "Zamknij okno.", false, 0, None, None, None);
-        publish(app.handle(), raw, false, 0, None, None, None);
+        publish(app.handle(), "Desk, otwórz", true, 0, None, None, None, false);
+        publish(app.handle(), "Zamknij okno.", false, 0, None, None, None, false);
+        publish(app.handle(), raw, false, 0, None, None, None, false);
         assert_eq!(
             rx.try_iter().collect::<Vec<_>>(),
             [
@@ -2127,6 +2136,7 @@ mod tests {
             capture_id: None,
             owner: None,
             hold_id: None,
+            last: false,
         })
         .unwrap();
         assert_eq!(
@@ -2156,6 +2166,7 @@ mod tests {
             capture_id: Some(9),
             owner: Some(MicOwner::Hold),
             hold_id: Some(3),
+            last: true,
         })
         .unwrap();
         assert_eq!(
@@ -2167,6 +2178,7 @@ mod tests {
                 "captureId": 9,
                 "owner": "hold",
                 "holdId": 3,
+                "last": true,
             })
         );
     }
@@ -2196,7 +2208,7 @@ mod tests {
         });
         let mut controls = super::super::Controls::default();
         let (_, session) = controls.begin_with_wake(false, Some(MicOwner::Live), None);
-        publish_session(app.handle(), &session, "", false, 0);
+        publish_session(app.handle(), &session, "", false, 0, true);
         let heard = rx.try_iter().collect::<Vec<_>>();
         assert_eq!(heard.len(), 1);
         assert_eq!((&heard[0]["text"], &heard[0]["owner"]), (&"".into(), &"live".into()));

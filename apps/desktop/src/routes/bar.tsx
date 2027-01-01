@@ -5,6 +5,8 @@ import {
   useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type MouseEvent,
 } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { DictationOverlay, isTalking } from "@desk2/ui";
 import { makeTr } from "@/i18n/tpl";
 import type { BarMode, BarOrder, BarView } from "@/lib/bar";
 import { useCore } from "@/lib/useCore";
@@ -29,7 +31,7 @@ const isSmall = (mode: Mode) => mode === "working" || mode === "done" || mode ==
 const takesTask = (mode: Mode) => mode === "idle" || mode === "listening" || mode === "answer";
 /** Desk or the person works in the application in front, so the keyboard belongs there. */
 const worksElsewhere = (mode: Mode) =>
-  isSmall(mode) || mode === "consent" || mode === "paused" || mode === "quick" || mode === "notice";
+  isSmall(mode) || mode === "dictate" || mode === "consent" || mode === "paused" || mode === "quick" || mode === "notice";
 type Mode = BarMode | "hidden";
 
 const ignore = () => {};
@@ -44,6 +46,17 @@ const send = (order: BarOrder) => invoke("freefall_order", { order: JSON.stringi
 );
 const pass = (order: BarOrder) => void send(order).catch(ignore);
 const leave = () => pass({ type: "leave" });
+
+/** How loud the person is, straight from the core (freefall.rs). */
+function levels(hear: (level: number) => void): () => void {
+  const off = listen<{ level: number; muted: boolean }>("voice://level", ({ payload }) => hear(payload.muted ? 0 : payload.level));
+  return () => void off.then((stop) => stop()).catch(ignore);
+}
+
+/** The overlay of the dictation is as wide as what it says (dictation.css). */
+function dictateWidth({ state }: NonNullable<BarView["dictate"]>): number {
+  return isTalking(state) ? 460 : state === "done" || state === "copied" || state === "pass" ? 360 : 400;
+}
 
 interface Page { open: boolean; notch: Size | null; view: string }
 
@@ -79,7 +92,8 @@ function Bar({ view, notch }: { view: BarView | null; notch: Size | null }) {
   const mode: Mode = !view ? "hidden" : view.mode === "listening" && draft ? "idle" : view.mode;
   const before = useRef(mode);
   const empty = mode === "idle" && !draft && !menu;
-  const width = isSmall(mode) ? SMALL : LARGE;
+  const dictate = mode === "dictate" ? view?.dictate : undefined;
+  const width = dictate ? dictateWidth(dictate) : isSmall(mode) ? SMALL : LARGE;
   const keyboard = !worksElsewhere(mode);
 
   useEffect(() => void (document.documentElement.lang = lang), [lang]);
@@ -188,7 +202,11 @@ function Bar({ view, notch }: { view: BarView | null; notch: Size | null }) {
         {view && (
           <div className="pk-view">
             <div className="pk-fit" ref={measure} style={{ width }}>
-              {isSmall(mode) ? (
+              {dictate ? (
+                <div className="pk-dict" data-notch={!!notch}>
+                  <DictationOverlay host="bar" look={dictate} levels={levels} onAct={(act) => pass({ type: "dictate", act })} />
+                </div>
+              ) : isSmall(mode) ? (
                 <div className="pk-mini" key="small" data-queued={!!view.queued}>
                   {view.ok ? <span className="pk-check"><Icon size={20} width={2.6} path="m4.5 12.8 4.7 4.7L19.5 7" /></span> : <Wave />}
                   <span className="pk-status" role={trouble ? "alert" : "status"} data-trouble={!!trouble} title={trouble || undefined}>{trouble || view.text}</span>

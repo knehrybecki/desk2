@@ -1,3 +1,4 @@
+import { holdState, type HoldState } from "./dictation";
 import { describe, expect, it } from "vitest";
 import type { ScreenCapture } from "@desk2/protocol";
 import { makeTr } from "@/i18n/tpl";
@@ -14,7 +15,7 @@ const known = new Set(Object.values(tplPl));
 /** Fails on a text that has no English version. */
 const tr = (text: string, vars: Record<string, string | number> = {}) => {
   expect([...known], `missing from tpl.pl.ts: ${text}`).toContain(text);
-  return text.replace(/\{(\w+)\}/g, (_, k: string) => String(vars[k]));
+  return text.replace(/\{(\w+)\}/g, (slot, k: string) => String(vars[k] ?? slot));
 };
 const state = (live: Partial<LiveState> = {}, rest: Partial<BarState> = {}): BarState => ({
   live: { ...IDLE_STATE, ...live },
@@ -202,27 +203,17 @@ describe("what the bar shows", () => {
   });
 
   it("shows held Fn dictation and screenshot question even when computer control is off", () => {
-    expect(view({}, { off: true, hold: { phase: "listening", kind: "dictate", toggle: false, heard: "" } })).toMatchObject({
-      mode: "quick", listening: true, corner: "Dyktowanie", text: "Słucham", detail: "Puść Fn, żeby wpisać",
+    const shown = (hold: HoldState, mac = true) => view({}, { off: true, app: "Poczta", mac, hold });
+    expect(shown(holdState("dictate", "Fn", { phase: "listening" }))).toMatchObject({
+      mode: "dictate", dictate: { state: "listen", title: "Słucham", hint: "Puść {x}, żeby wpisać", chord: "Fn", target: "do: Poczta" },
     });
-    expect(view({}, { off: true, hold: { phase: "listening", kind: "dictate", toggle: false, heard: "cześć" } })).toMatchObject({
-      mode: "quick", listening: true, corner: "Dyktowanie", text: "cześć", detail: "Puść Fn, żeby wpisać",
-    });
-    expect(view({}, { off: true, hold: { phase: "recognizing", kind: "dictate", toggle: false, heard: "cześć" } })).toMatchObject({
-      mode: "quick", listening: true, corner: "Dyktowanie", text: "cześć", detail: "Rozpoznaję mowę",
-    });
-    expect(view({}, { off: true, hold: { phase: "recognizing", kind: "dictate", toggle: false, heard: "" } })).toMatchObject({
-      mode: "quick", listening: true, corner: "Dyktowanie", text: "Rozpoznaję mowę", detail: "",
-    });
-    expect(view({}, { off: true, hold: { phase: "listening", kind: "dictate", toggle: true, toggleKey: "⌥⇧D", heard: "" } })).toMatchObject({
-      mode: "quick", listening: true, corner: "Dyktowanie", text: "Słucham", detail: "Naciśnij ⌥⇧D, żeby zakończyć",
-    });
-    expect(view({}, { off: true, hold: { phase: "listening", kind: "question", toggle: false, heard: "" } })).toMatchObject({
-      mode: "quick", listening: true, corner: "Zapytaj Desk", text: "Słucham i widzę ekran", detail: "Puść Fn, żeby wysłać",
-    });
-    expect(view({}, { off: true, hold: { phase: "recognizing", kind: "question", toggle: false, heard: "co to?" } })).toMatchObject({
-      mode: "quick", listening: true, corner: "Zapytaj Desk", text: "co to?", detail: "Wysyłam pytanie",
-    });
+    // The key has the name of the system it is on.
+    expect(shown(holdState("dictate", "RightCtrl", { phase: "listening" }), false).dictate?.chord).toBe("Prawy Ctrl");
+    expect(shown(holdState("dictate", "⌥⇧D", { phase: "listening", toggle: true })).dictate).toMatchObject({ hint: "Naciśnij {x}, żeby zakończyć", chord: "⌥⇧D" });
+    expect(shown(holdState("dictate", "Fn", { phase: "listening", typed: "Cześć." })).dictate).toMatchObject({ state: "pause", title: "Słucham dalej" });
+    expect(shown(holdState("question", "Fn", { phase: "listening" })).dictate).toMatchObject({ title: "Słucham i widzę ekran", hint: "Puść {x}, żeby wysłać", target: "" });
+    expect(shown(holdState("question", "Fn", { phase: "recognizing", heard: "co to?" })).dictate).toMatchObject({ state: "work", title: "Wysyłam pytanie" });
+    expect(shown(holdState("dictate", "Fn", { phase: "copied" }), false).dictate?.chord).toBe("Ctrl+V");
   });
 });
 
@@ -279,7 +270,7 @@ describe("orders from the bar", () => {
   it("formats the one waiting line in Polish and English", () => {
     const enBase = makeTr("en");
     const trEn = (text: string, vars: Record<string, string | number> = {}) =>
-      enBase(text).replace(/\{(\w+)\}/g, (_, k: string) => String(vars[k]));
+      enBase(text).replace(/\{(\w+)\}/g, (slot, k: string) => String(vars[k] ?? slot));
     expect(waitingLine([], tr)).toBe("");
     expect(waitingLine([{ id: 1, text: "otwórz Safari", kind: "task" }], tr)).toBe("Czeka: „otwórz Safari”");
     expect(waitingLine([{ id: 1, text: "otwórz Safari", kind: "task" }], trEn)).toBe("Waiting: “otwórz Safari”");

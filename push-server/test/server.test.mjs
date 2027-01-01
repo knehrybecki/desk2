@@ -113,6 +113,16 @@ test("several computers send to one phone, each under its own tag, and leaving o
     aps: { alert: { title: "Desk", body: NOTICES.approval.pl }, sound: "default", "interruption-level": "time-sensitive", "mutable-content": 1 },
     body: { kind: "desk_push", from: pc.tag, what: "approval" },
   });
+  const ref = hex().slice(0, 32);
+  for (const kind of ["finished", "botReply", "approval"]) {
+    await send({ ...p, key: pc.key }, { kind, reply: ref, tag: mac.tag });
+    const { aps, body } = seen.at(-1).body;
+    assert.equal(aps.category, kind === "approval" ? undefined : "desk_message");
+    assert.equal(body.reply, kind === "approval" ? undefined : ref);
+    assert.equal(body.from, pc.tag);
+  }
+  await send(p, { reply: "talk:private" });
+  assert.equal(seen.at(-1).body.body.reply, undefined);
   await post("/v1/phone", { ...p, keys: [mac] });
   assert.equal((await send({ ...p, key: pc.key })).code, "NOT_PAIRED");
   assert.equal((await send(p)).status, 200);
