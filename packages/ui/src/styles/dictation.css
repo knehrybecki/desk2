@@ -1,0 +1,87 @@
+/* The overlay of the dictation (owner accepted the mockup "Własny UI 10: nakładka dyktowania", 2027-01-01). The colours
+   are roles, the light is counted like the one of the message field (composer.css), and it moves only while somebody
+   speaks or Desk writes the words down. */
+.dov {
+  --glow: var(--accent); --glow-max: .17; --lum: .7; --h2: 58; --h3: 52; --aura: .5; --lvl: 0;
+  --c1: oklch(from var(--glow) var(--lum) min(calc(c * 2.5), var(--glow-max)) h);
+  --c2: oklch(from var(--glow) var(--lum) min(calc(c * 2.5), var(--glow-max)) calc(h + var(--h2)));
+  --c3: oklch(from var(--glow) calc(var(--lum) + .06) min(calc(c * 2.2), calc(var(--glow-max) * .82)) calc(h - var(--h3)));
+  --dov-soft: color-mix(in oklab, var(--fg) 45%, var(--fg-muted));
+  position: relative; isolation: isolate; overflow: clip; box-sizing: border-box; width: 460px; max-width: 100%;
+  display: flex; flex-direction: column; gap: 8px; padding: 12px 16px;
+  color: var(--fg); font-family: var(--font-sans); font-size: 13px; line-height: 20px; text-align: left;
+}
+:is([data-theme="light"], [data-theme="mgla"], [data-theme="sakura"]) .dov { --lum: .76; }
+.dov[data-state="work"] { --glow: var(--violet); }
+.dov[data-state="done"] { --glow: var(--emerald); --h2: 20; --h3: 12; }
+.dov:is([data-state="unheard"], [data-state="nomic"], [data-state="nodev"], [data-state="failed"]) { --glow: var(--rose); --h2: 0; --h3: 14; }
+.dov:is([data-state="copied"], [data-state="pass"]) { --aura: .16; }
+
+/* The bar gives its own black ground. */
+.dov[data-host="bar"] { padding-top: 0; }
+.dov[data-host="pill"] { width: 420px; border-radius: 16px; background: linear-gradient(180deg, color-mix(in oklab, var(--fg) 4%, var(--elevated)), var(--elevated) 62%); box-shadow: inset 0 0 0 1px var(--hairline-strong), var(--shadow-dialog); animation: dovIn var(--m-base) var(--m-ease-out); }
+.dov:is([data-state="done"], [data-state="pass"], [data-state="copied"]) { width: 360px; }
+.dov:is([data-state="unheard"], [data-state="nomic"], [data-state="nodev"], [data-state="failed"]) { width: 400px; }
+
+.dov-top { display: flex; align-items: center; justify-content: space-between; min-height: 20px; }
+.dov[data-host="bar"] .dov-top { min-height: 32px; }
+.dov-who { display: inline-flex; align-items: center; gap: 8px; }
+.dov b { font-size: 13px; font-weight: 600; }
+.dov[data-host="bar"] .dov-who b { font-size: 12px; line-height: 16px; }
+.dov-clock { font-size: 12px; line-height: 16px; color: var(--fg-muted); font-variant-numeric: tabular-nums; }
+
+/* The shape says the state without colour: an open circle starts or writes down, a full dot listens. */
+.dov-sign { flex: none; width: 8px; height: 8px; margin: 2px; border-radius: 9999px; background: var(--c1); }
+.dov:is([data-state="start"], [data-state="work"]) .dov-sign { width: 12px; height: 12px; margin: 0; box-sizing: border-box; background: none; border: 2.5px solid var(--c1); border-right-color: transparent; animation: dovSpin var(--m-state-work) linear infinite; }
+.dov[data-state="start"] .dov-sign { border-color: var(--fg-muted); border-right-color: transparent; }
+
+.dov-wave { display: flex; align-items: center; justify-content: space-between; height: 28px; -webkit-mask: linear-gradient(90deg, transparent, black 18%); mask: linear-gradient(90deg, transparent, black 18%); }
+.dov-wave i { width: 3px; height: 28px; border-radius: 9999px; background: linear-gradient(180deg, var(--c3), var(--c1) 50%, var(--c2)); transition: opacity var(--m-base) ease; }
+.dov[data-state="start"] .dov-wave i { background: var(--fg-subtle); opacity: .5; }
+.dov[data-state="pause"] .dov-wave i { opacity: .7; }
+.dov[data-state="work"] .dov-wave { animation: dovBreathe 1.2s var(--m-ease-sway) infinite alternate; }
+
+/* The last two lines. The room is always there, so the first word moves nothing. */
+.dov-words { height: 40px; overflow: hidden; display: flex; flex-direction: column-reverse; font-size: 14px; line-height: 20px; }
+.dov-words p { margin: 0; overflow-wrap: anywhere; text-wrap: pretty; }
+.dov-words:has(.dov-ghost) { justify-content: flex-end; }
+.dov :is(.dov-ghost, .dov-was) { color: var(--fg-muted); }
+.dov-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 20px; font-size: 12px; line-height: 16px; color: var(--dov-soft); }
+.dov-foot > span:first-child { flex: none; white-space: nowrap; }
+.dov-to { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.dov-app { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dov-copy { flex: none; display: inline-flex; align-items: center; gap: 4px; }
+.dov kbd { display: inline-block; flex: none; padding: 0 4px; border-radius: 4px; font: 500 11px/16px var(--font-sans); color: var(--fg); background: color-mix(in oklab, var(--fg) 12%, transparent); box-shadow: inset 0 0 0 1px var(--hairline-strong); }
+
+.dov-msg { display: flex; align-items: flex-start; gap: 12px; padding-top: var(--dov-top, 0); }
+.dov-msg > div { min-width: 0; }
+.dov-msg p { margin: 0; font-size: 12px; line-height: 16px; color: var(--dov-soft); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+.dov-ico { flex: none; display: grid; place-items: center; height: 20px; color: var(--fg-muted); }
+.dov[data-state="done"] .dov-ico { color: var(--emerald); }
+.dov:is([data-state="unheard"], [data-state="nomic"], [data-state="nodev"], [data-state="failed"]) .dov-ico { color: var(--rose); }
+.dov-acts { display: flex; flex-wrap: wrap; gap: 8px; padding-left: 28px; }
+.dov-b { min-height: 28px; padding: 4px 12px; border: 0; border-radius: 8px; font: 500 12px/16px var(--font-sans); color: var(--fg); background: color-mix(in oklab, var(--fg) 12%, transparent); transition: scale var(--m-fast) var(--m-ease-out), background-color var(--m-fast) ease; }
+.dov-b:hover { background: color-mix(in oklab, var(--fg) 19%, transparent); }
+.dov-b:active { scale: .97; }
+.dov-b.is-main { background: var(--cta-bg); color: var(--cta-fg); }
+.dov-b:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+
+/* It rises with the voice (`--lvl`), and flashes once when the words are in their place. */
+.dov-light { position: absolute; inset: 0; z-index: -1; overflow: hidden; border-radius: inherit; pointer-events: none; opacity: calc(var(--aura) * (.55 + var(--lvl) * .7)); -webkit-mask: linear-gradient(0deg, black, transparent 80%); mask: linear-gradient(0deg, black, transparent 80%); }
+.dov-light i { position: absolute; bottom: -120px; width: 56%; height: 190px; border-radius: 9999px; }
+.dov-light i:nth-child(1) { left: -12%; background: radial-gradient(closest-side, var(--c1), transparent); }
+.dov-light i:nth-child(2) { left: 24%; background: radial-gradient(closest-side, var(--c2), transparent); }
+.dov-light i:nth-child(3) { right: -12%; background: radial-gradient(closest-side, var(--c3), transparent); }
+.dov[data-state="start"] .dov-light { opacity: .08; }
+.dov[data-state="done"] .dov-light { opacity: .14; animation: dovFlash 1.6s ease-out; }
+.dov:is([data-state="listen"], [data-state="work"]) .dov-light i { animation: dovDrift 4.4s var(--m-ease-sway) infinite alternate; }
+.dov[data-state="work"] .dov-light i { animation-duration: 1.9s; }
+@keyframes dovSpin { to { rotate: 360deg; } }
+@keyframes dovBreathe { from { opacity: .45; } }
+@keyframes dovDrift { from { transform: translateX(-14%); } to { transform: translateX(18%) scale(1.1, 1.15); } }
+@keyframes dovFlash { from { opacity: .6; } }
+@keyframes dovIn { from { opacity: 0; transform: translateY(-6px); } }
+[data-page-hidden] .dov * { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) {
+  .dov, .dov * { animation: none !important; }
+}

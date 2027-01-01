@@ -41,3 +41,4 @@ export * from "./WaitingCard";
 export * from "./NoticeCard";
 export * from "./Thread";
 export * from "./DayThread";
+export * from "./DictationOverlay";

@@ -274,5 +274,5 @@ export function voiceFixtureHold(down: boolean): void {
   stateListeners.forEach((l) => l({ listening: down, held: true, holdId, owner: "hold" }));
   if (down) return;
   const text = "Dlaczego ten test nie przechodzi?";
-  window.setTimeout(() => finalListeners.forEach((l) => l({ text, language: "pl", durationMs: 1800, holdId, owner: "hold" })), 400);
+  window.setTimeout(() => finalListeners.forEach((l) => l({ text, language: "pl", durationMs: 1800, holdId, owner: "hold", last: true })), 400);
 }

@@ -1512,7 +1512,12 @@ export interface VoiceEvents {
     /** It has ended by itself after a sentence, and the sentence is still on its way. */
     bySilence?: boolean;
   };
-  "voice://error": { message: string; owner?: MicOwner | null; captureId?: number; retryable?: boolean };
+  /** The key of the dictation is down and the microphone is being switched on: nobody is heard yet. */
+  "voice://starting": { held: boolean; captureId: number; holdId?: number | null };
+  /** `kind`: what the person can put right about the microphone. `retryable`: the recording is still there. */
+  "voice://error": {
+    message: string; owner?: MicOwner | null; captureId?: number; retryable?: boolean; kind?: "denied" | "nodevice" | null;
+  };
   "voice://live": VoiceLiveEvent;
   "call://incoming": IncomingCallEvent;
   /** Payload: the call id. A paired phone answered or declined the ring. */
@@ -1604,6 +1609,8 @@ export interface VoiceScreenCommands {
   voice_model_cancel(): void;
   voice_remove_legacy_models(): number;
   voice_retry_last(): void;
+  /** `sound`: where the microphone is chosen; otherwise where Desk is allowed to hear. */
+  voice_open_mic_settings(args: { sound: boolean }): void;
   /** The number of the recording: `captureId` in the events about it. */
   voice_start(args?: { language?: string | null; modelId?: string | null; wakeWord?: string | null }): number;
   voice_stop(): void;
@@ -2839,6 +2846,8 @@ export interface VoiceFinalEvent {
   captureId?: number;
   owner?: MicOwner | null;
   holdId?: number | null;
+  /** Nothing more comes of this recording. */
+  last?: boolean;
 }
 
 export interface VoiceDownloadEvent {

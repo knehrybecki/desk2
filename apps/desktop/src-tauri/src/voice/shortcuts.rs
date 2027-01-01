@@ -142,7 +142,7 @@ fn held(app: &AppHandle, down: bool) {
             return;
         }
         if let Err(e) = super::start(app, true, Some(super::MicOwner::Hold)) {
-            super::error(app, e);
+            super::hold_error(app, e);
         }
     } else {
         super::stop(app, true);

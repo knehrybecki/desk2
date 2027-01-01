@@ -52,6 +52,8 @@ export const SETTING_ROWS: readonly SettingRow[] = [
   row("chat", "phone-calls", "Rozmowy z telefonu: kto słucha i mówi", "telefon dzwonienie openai codex phone"),
   row("chat", "live-look", "5. Wygląd rozmowy na żywo", "zorza kula fala live"),
   row("chat", "dictation", "Dyktowanie", "mikrofon dyktuj dictation"),
+  row("chat", "dictation-enter", "Enter po wpisaniu", "dyktowanie wyślij dictation send"),
+  row("chat", "dictation-copy", "Zostaw kopię w schowku", "dyktowanie skopiuj clipboard dictation copy"),
   row("browser", "browser-use", "opt.browser.use", "przeglądarka profil chrome brave browseros"),
   row("browser", "computer-use", "opt.computer.use", "komputer sterowanie klikanie ekran na żywo live screen"),
   row("browser", "logins", "opt.browser.profiles", "logowania ciasteczka cookies chrome brave browseros"),

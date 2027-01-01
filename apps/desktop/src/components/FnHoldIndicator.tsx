@@ -1,75 +1,28 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import { DictationOverlay } from "@desk2/ui";
 import { api } from "@/lib/api";
 import { useTr } from "@/dc/useTr";
 import { useDeskLocked } from "@/components/lockContext";
+import { dictationLook } from "@/lib/dictation";
+import { useHoldInBar } from "@/lib/holdPlace";
+import { isMac } from "@/lib/platform";
 import { useScreenLive } from "@/state/live";
 
-/**
- * Non-focus-stealing in-window pill shown across every Desk screen while Fn
- * (or ⌥⇧D global dictation) is active, showing live voice level and transcript.
- */
+function levels(hear: (level: number) => void): () => void {
+  const off = api.onVoiceLevel((ev) => hear(ev.muted ? 0 : ev.level));
+  return () => void off.then((stop) => stop()).catch(() => {});
+}
+
+/** The overlay of a held Fn and of the dictation, in Desk's window only while the bar over the system does not show it. */
 export function FnHoldIndicator() {
-  const { fnState } = useScreenLive();
+  const { fnState, dictationAct } = useScreenLive();
   const locked = useDeskLocked();
+  const inBar = useHoldInBar();
   const tr = useTr();
-  const [level, setLevel] = useState(0);
-  const listening = !locked && fnState?.phase === "listening";
-
-  useEffect(() => {
-    if (!listening) {
-      setLevel(0);
-      return;
-    }
-    let alive = true;
-    let off: (() => void) | undefined;
-    void api
-      .onVoiceLevel((ev) => {
-        if (!alive) return;
-        setLevel(ev.muted ? 0 : Math.max(0, Math.min(1, ev.level)));
-      })
-      .then((fn) => {
-        if (alive) off = fn;
-        else fn();
-      })
-      .catch(() => {});
-    return () => {
-      alive = false;
-      off?.();
-    };
-  }, [listening]);
-
-  if (locked || !fnState) return null;
-
-  const isQuestion = fnState.kind === "question";
-  const isRecognizing = fnState.phase === "recognizing";
-  const modeLabel = tr(isQuestion ? "Zapytaj Desk" : "Dyktowanie");
-  const busyText = tr(isQuestion ? "Wysyłam pytanie" : "Rozpoznaję mowę");
-  const headline = fnState.heard
-    || (isRecognizing ? busyText : tr(isQuestion ? "Słucham i widzę ekran" : "Słucham"));
-  const actionHint = isRecognizing
-    ? (fnState.heard ? busyText : "")
-    : fnState.toggle
-      ? tr("Naciśnij {x}, żeby zakończyć").replace("{x}", fnState.toggleKey || "⌥⇧D")
-      : tr(isQuestion ? "Puść Fn, żeby wysłać" : "Puść Fn, żeby wpisać");
-  const subtitle = actionHint ? `${modeLabel} · ${actionHint}` : modeLabel;
-
+  if (locked || inBar || !fnState) return null;
+  const look = dictationLook(fnState, "", isMac(), (text, vars = {}) => tr(text).replace(/\{(\w+)\}/g, (slot, name) => String(vars[name] ?? slot)));
   return (
-    <div
-      className="fn-hold-pill surface"
-      role="status"
-      aria-live="polite"
-      aria-label={modeLabel}
-      data-fn-hold=""
-      data-phase={fnState.phase}
-      style={{ "--fn-level": level.toFixed(3) } as CSSProperties}
-    >
-      <span className="fn-hold-wave" aria-hidden="true">
-        <i /><i /><i /><i /><i />
-      </span>
-      <span className="fn-hold-body">
-        <span className="fn-hold-text">{headline}</span>
-        <span className="fn-hold-hint">{subtitle}</span>
-      </span>
+    <div className="fn-hold" data-fn-hold="">
+      <DictationOverlay host="pill" look={look} levels={levels} onAct={dictationAct} />
     </div>
   );
 }

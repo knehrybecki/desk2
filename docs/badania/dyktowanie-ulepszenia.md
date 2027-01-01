@@ -1,6 +1,6 @@
 # Globalne dyktowanie: początek zdania, Enter i schowek
 
-Stan z 1.01.2027, kod 2.0.27 (`bd4fa550`). Pomysły pochodzą z OpenBot Wisper (PolyForm Noncommercial): jego kodu nie czytano ani nie kopiowano. Nic w aplikacji nie zostało zmienione. Makieta: „Własny UI 10: nakładka dyktowania”, źródło w `docs/mockups/wlasny-ui/dyktowanie`.
+Stan z 1.01.2027, kod 2.0.27 (`bd4fa550`). Pomysły pochodzą z OpenBot Wisper (PolyForm Noncommercial): jego kodu nie czytano ani nie kopiowano. Punkty 1 i 2 opisują Deska sprzed zmian; co już zbudowano, mówi punkt 3. Makieta: „Własny UI 10: nakładka dyktowania”, źródło w `docs/mockups/wlasny-ui/dyktowanie`.
 
 ## Wnioski
 
@@ -110,11 +110,22 @@ Warunki do budowy:
 
 Na Waylandzie oba przełączniki działają tylko w oknie Deska. Ustawienia mają to powiedzieć.
 
-## 3. Kolejność budowy po akceptacji makiety
+## 3. Stan budowy
 
-1. Nakładka ze stanami z makiety, jedna zamiast dwóch, z prawdziwą nazwą klawisza. Razem z nią pauza, spacja i „Słucham” po pierwszym dźwięku.
-2. Próba na Macu i przygotowanie mikrofonu (A).
-3. Oba przełączniki i naprawa schowka.
-4. Ewentualnie „Jeszcze 20 s” (C).
+Właściciel przyjął makietę 1.01.2027 bez uwag, więc obowiązuje wariant polecany: pasek u góry, oba przełączniki domyślnie wyłączone.
+
+Zbudowane:
+
+- Jedna nakładka ze wszystkimi stanami z makiety i z prawdziwą nazwą klawisza.
+- „Słucham” dopiero po pierwszym dźwięku, także przy `⌥⇧D`, Claude i Antigravity.
+- Pauza przy trzymanym klawiszu nie zamyka nakładki, zdania dzieli spacja, a krótkie „tak” jest rozpoznawane (próg 180 ms zamiast 300 ms).
+- „Enter po wpisaniu” i „Zostaw kopię w schowku”. Enter idzie tylko do okna, które dostało tekst.
+- Schowek zapisuje wtyczka systemowa. Gdy zapis się nie uda, Desk to mówi.
+- Przy trzymanym Prawym Ctrl tekst czeka na puszczenie klawisza, bo z wciśniętym Ctrl litery byłyby skrótami.
+
+Niezbudowane, z makiety i z propozycji A:
+
+1. Przygotowanie mikrofonu przed naciśnięciem klawisza. Wymaga próby z prawdziwym mikrofonem na Macu: czy kropka się nie zapala i ile trwa start. Do tego czasu początek zdania nadal ginie, jeśli ktoś mówi, zanim nakładka pokaże „Słucham”.
+2. Wiersz „Mikrofon po dyktowaniu: jeszcze 20 s”. Dopiero gdy szybszy start nie wystarczy. W ustawieniach go nie ma, żeby nie pokazywać przełącznika bez działania.
 
 Przed wydaniem trzeba to sprawdzić głosem na Macu, Windowsie i Linuksie X11.

@@ -109,13 +109,18 @@ where
         .map_err(|e| format!("Nie można otworzyć mikrofonu: {e}"))
 }
 
+/// The interface recognizes it (`trouble` in mod.rs).
+pub(super) const NO_MICROPHONE: &str = "Nie znaleziono mikrofonu";
+/// A microphone switched off on the headset gives only silence: after this long it counts as started.
+const SILENT_START: Duration = Duration::from_millis(1500);
+
 pub(super) fn open_input_stream(
     tx: mpsc::SyncSender<Result<AudioFrame<Block>, String>>,
     gate: Arc<CaptureGate>,
 ) -> Result<(cpal::Stream, u32), String> {
     let device = cpal::default_host()
         .default_input_device()
-        .ok_or("Nie znaleziono mikrofonu")?;
+        .ok_or(NO_MICROPHONE)?;
     let format = device
         .default_input_config()
         .map_err(|e| format!("Brak konfiguracji mikrofonu: {e}"))?;
@@ -507,8 +512,15 @@ pub(super) fn capture(app: &AppHandle, session: &Session) -> Result<(), String> 
     if !session.running() {
         return nothing();
     }
-    super::listening(app, true, session.held, Some(session.id), session.owner, session.hold_id);
+    let hears = || super::listening(app, true, session.held, Some(session.id), session.owner, session.hold_id);
+    // Whoever holds the key starts to speak when Desk says that it listens, so there it waits for the first sound.
+    let mut told = session.owner != Some(super::MicOwner::Hold);
+    if told {
+        hears();
+    }
+    let opened = Instant::now();
     let new_vad = || match session.owner {
+        Some(super::MicOwner::Hold) => Vad::for_dictation(rate),
         Some(super::MicOwner::Wake) => Vad::for_commands(rate, 480),
         Some(super::MicOwner::Live) => Vad::for_commands(rate, 950),
         _ => Vad::new(rate),
@@ -534,6 +546,10 @@ pub(super) fn capture(app: &AppHandle, session: &Session) -> Result<(), String> 
             break;
         }
         let now = Instant::now();
+        if !told && (block.iter().any(|s| *s != 0.0) || opened.elapsed() > SILENT_START) {
+            told = true;
+            hears();
+        }
         if let Some(outcome) = feedback.take() {
             gate.apply_feedback(outcome);
         }

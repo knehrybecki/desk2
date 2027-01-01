@@ -2678,4 +2678,10 @@ export const screensEn: Record<string, string> = {
   "Pokaż także odrzucone": "Also show rejected",
   "Strona": "Page",
   "Wysuwane okno": "Dropdown window",
+  "Trzymaj {x}": "Hold {x}",
+  "Zaraz wpiszę": "Typing in a moment",
+  "Enter po wpisaniu": "Enter after typing",
+  "Od razu wysyła wiadomość w komunikatorze, a w terminalu uruchamia polecenie. Przy dłuższym dyktowaniu Enter jest jeden, na końcu.": "Sends a message at once in a messenger, and runs the command in a terminal. A longer dictation gets one Enter, at the end.",
+  "Zostaw kopię w schowku": "Keep a copy in the clipboard",
+  "Podyktowany tekst możesz wkleić drugi raz. Zastępuje to, co było w schowku. Hasła nigdy tam nie trafiają.": "You can paste the dictated text again. It replaces what was in the clipboard. Passwords never go there.",
 };
