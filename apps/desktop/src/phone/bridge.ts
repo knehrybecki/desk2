@@ -459,7 +459,8 @@ ${said}` : said;
     const thread = id && store.get(id);
     if (!thread) return null;
     const row = desk().model()?.sessions.find((s) => s.slug === slug);
-    return threadChat(thread, row?.title ?? "", queue.list(thread.meta.id), tr, after, voiceOf(slug, thread));
+    const saved = slug.startsWith("talk:") && thread.chat.sessionId && this.savedNames().get(thread.chat.sessionId);
+    return threadChat(thread, row?.title ?? (saved || ""), queue.list(thread.meta.id), tr, after, voiceOf(slug, thread));
   }
 
   /** The chat of Ekran na żywo has no tools because it sees the screen: nothing from a phone may go into it or change it. */
@@ -1086,11 +1087,15 @@ ${said}` : said;
     return { sessions, transcripts: sessions.filter((s) => s.path === dir && !hidden.has(s.id)), botSessions: new Set(all?.botSessions) };
   }
 
+  private savedNames() {
+    return new Map(Object.values(this.p.desk().layout?.saved ?? {}).flatMap(names => Object.entries(names)));
+  }
+
   /** The conversations held by voice, as Głos lists them. None of them is among `talks`. */
   private async voice(): Promise<PhoneVoiceTalk[]> {
-    const { store, kept, desk } = this.p;
+    const { store, kept } = this.p;
     const { sessions, botSessions } = await this.talkHistory();
-    const saved = new Map(Object.values(desk().layout?.saved ?? {}).flatMap((names) => Object.entries(names)));
+    const saved = this.savedNames();
     return voiceTalks({
       threads: store.getSnapshot().filter(isLoose), records: kept.loose(), sessions, botSessions, hidden: hiddenVoice(this.storage), saved, log: loadHistory(this.storage),
     }).filter((t) => t.sessionId || t.title).map((t) => {
@@ -1141,12 +1146,13 @@ ${said}` : said;
       ...transcripts.map((t) => [TRANSCRIPT_ROW + t.id, t.agent as string] as const),
       ...records.map((r) => [r.id, r.agent] as const),
     ]);
+    const saved = this.savedNames();
     return looseRows(threads, records, transcripts).map((r) => {
       const thread = store.get(r.id);
       const last = transcriptById.get(r.sessionId ?? "")?.last;
       return {
         id: `talk:${r.id}`,
-        title: r.title,
+        title: (r.sessionId && saved.get(r.sessionId)) || r.title,
         agent: thread ? threadAgent(thread) : agents.get(r.id) ?? "claude",
         at: r.at,
         state: thread ? chatState(thread.chat) : "idle",

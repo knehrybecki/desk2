@@ -159,6 +159,14 @@ describe("Rozmowy: cards only for what the owner opened", () => {
     await open("Pierwsza");
     expect(cards()).toEqual(["Pierwsza", "Druga"]);
     expect(shown()).toBe("c1");
+    await act(async () => {
+      await fake.chats.store.send("c1", "[Obraz #1] Włącz logowanie przez Google");
+      emit("c1", "turn_start");
+      emit("c1", "text_delta", { text: "Logowanie działa" });
+      emit("c1", "turn_end", { sessionId: "s-c1", interrupted: false });
+    });
+    expect(cards()).toEqual(["Włącz logowanie przez Google", "Druga"]);
+    expect(listed()).toContain("Włącz logowanie przez Google");
     await card("Druga");
     expect(shown()).toBe("c2");
   });

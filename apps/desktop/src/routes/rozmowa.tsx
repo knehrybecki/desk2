@@ -190,7 +190,12 @@ export function ConversationsView() {
     // `today`: after midnight the same conversations fall into other days.
   }, [threads, records, transcripts, savedNames, queued, notices, today, background, agyInstalled, tr]));
   const { rows } = rz;
-  const shownCards = useUnchanged(useMemo(() => tabs.map(cardOf), [tabs]));
+  const shownCards = useUnchanged(useMemo(() => tabs.map(thread => {
+    const card = cardOf(thread);
+    const saved = card.chat.sessionId && savedNames.get(card.chat.sessionId);
+    if (saved) card.meta.title = saved.name;
+    return card;
+  }), [tabs, savedNames]));
 
   /** The conversation from the list, in its tab. One known only from its transcript goes on in a new chat. */
   const open = (id: string) => {
@@ -253,7 +258,9 @@ export function ConversationsView() {
     openSaved: (id: string) => actions.open(rows.find((r) => r.sessionId === id)?.id ?? TRANSCRIPT_ROW + id),
     renameSaved: (id: string, name: string) => {
       const path = savedNames.get(id)?.path;
-      if (path) writeSaved(path, (names) => { names[id] = name; });
+      const open = threads.find(t => t.chat.sessionId === id);
+      if (open) store.rename(open.meta.id, name);
+      else if (path) writeSaved(path, (names) => { names[id] = name; });
     },
     removeSaved: unsave,
     pinActive: () => (pinned ? unsave(sessionId) : save(active?.meta.temporary ? null : sessionId, active?.meta.title ?? "")),

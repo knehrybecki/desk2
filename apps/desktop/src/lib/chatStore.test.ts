@@ -107,7 +107,7 @@ describe("the title of a conversation", () => {
     const { s, id } = named(title);
     await s.send(id, first);
     expect(title).toHaveBeenCalledExactlyOnceWith("claude", undefined, first);
-    expect(s.get(id)!.meta.title).toBe(first.slice(0, 52));
+    expect(s.get(id)!.meta.title).toBe(first.slice(0, 52).trimEnd());
     answer("Brak sesji mmcad w palecie");
     await vi.waitFor(() => expect(s.get(id)!.meta.title).toBe("Brak sesji mmcad w palecie"));
     s.handleEvent(ev(id, { type: "turn_end", sessionId: "s", interrupted: false }));
@@ -120,10 +120,46 @@ describe("the title of a conversation", () => {
     let answer = (_: string | null) => {};
     const { s, id } = named(() => new Promise((resolve) => { answer = resolve; }));
     await s.send(id, first);
-    s.rename(id, "Moja nazwa");
+    // Saving even the exact draft locks the name. A string comparison alone loses this rename.
+    const name = s.get(id)!.meta.title;
+    s.rename(id, name);
     answer("Brak sesji mmcad");
     await Promise.resolve(); await Promise.resolve();
-    expect(s.get(id)!.meta.title).toBe("Moja nazwa");
+    expect(s.get(id)!.meta.title).toBe(name);
+  });
+
+  it("keeps a new subject when a slow first title arrives, without sending the conversation again", async () => {
+    let answer = (_: string | null) => {};
+    const title = vi.fn(() => new Promise<string | null>(resolve => { answer = resolve; }));
+    const { s, id } = named(title);
+    const turn = async (text: string, reply = "Gotowe") => {
+      await s.send(id, text);
+      s.handleEvent(ev(id, { type: "turn_start" }));
+      s.handleEvent(ev(id, { type: "text_delta", text: reply }));
+      s.handleEvent(ev(id, { type: "turn_end", sessionId: "s", interrupted: false }));
+      s.flush();
+      return s.get(id)!.meta.title;
+    };
+    const original = await turn("Napraw koszyk w sklepie", "Sprawdzam naliczanie rabatu.");
+    expect(await turn("Popraw naliczanie rabatu przy zakupie")).toBe(original);
+    const changed = await turn("[Obraz #1] Zaplanuj urlop nad morzem");
+    expect(changed).toBe("Zaplanuj urlop nad morzem");
+    answer("Naprawa koszyka");
+    for (const ack of ["ok", "tak!", "leć dalej", "super 👍"]) expect(await turn(ack)).toBe(changed);
+    expect(title).toHaveBeenCalledTimes(1);
+  });
+
+  it("loses the marks an older Desk left in it, but not in a name of the owner", async () => {
+    const { s } = mk();
+    const old = "[Obraz #1] Napraw koszyk";
+    for (const titleSource of ["auto", "manual"] as const) {
+      s.create({ id: titleSource, cwd: "/p", projectPath: "/p", projectName: "p", title: old, titleSource });
+      await s.send(titleSource, "ok");
+      s.handleEvent(ev(titleSource, { type: "turn_end", sessionId: titleSource, interrupted: false }));
+    }
+    s.flush();
+    expect(s.get("auto")!.meta.title).toBe("Napraw koszyk");
+    expect(s.get("manual")!.meta.title).toBe(old);
   });
 
   it("is not asked for when the message did not reach its agent", async () => {
@@ -146,7 +182,7 @@ describe("the title of a conversation", () => {
     const { s, id } = named(async () => { throw new Error("limit"); });
     await s.send(id, first);
     await Promise.resolve();
-    expect(s.get(id)!.meta.title).toBe(first.slice(0, 52));
+    expect(s.get(id)!.meta.title).toBe(first.slice(0, 52).trimEnd());
   });
 });
 
@@ -385,9 +421,11 @@ describe("ChatStore", () => {
   });
 
   it("strips Desk's delegated-task rule from the initial thread title", async () => {
-    const { s, id } = mk();
-    await s.send(id, "Zadanie od sesji głównej:\nNapraw formularz\n\nZasada Deska: w trakcie pracy testuj tylko to, co zmieniłeś.");
-    expect(s.get(id)?.meta.title).toBe("Zadanie od sesji głównej:\nNapraw formularz");
+    const { s, id, b } = mk();
+    b.title = vi.fn(async () => null);
+    await s.send(id, "<desk-note>\nprywatny kontekst\n</desk-note>\nZadanie od sesji głównej:\n[Obraz #1] Napraw formularz\n\nZasada Deska: w trakcie pracy testuj tylko to, co zmieniłeś.");
+    expect(s.get(id)?.meta.title).toBe("Napraw formularz");
+    expect(b.title).toHaveBeenCalledExactlyOnceWith("claude", undefined, "Napraw formularz");
   });
 
   it("tells the lead that the tool server is switched off, and where, only while it is (M-35)", async () => {

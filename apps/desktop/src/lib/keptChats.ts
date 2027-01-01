@@ -55,7 +55,7 @@ export interface KeptRecord {
 }
 
 const META_KEYS = [
-  "title", "modelIdx", "effort", "perm", "cwd", "projectPath", "projectName", "createdAt", "acpModel", "selectedModel",
+  "title", "titleSource", "modelIdx", "effort", "perm", "cwd", "projectPath", "projectName", "createdAt", "acpModel", "selectedModel",
   "autoModel", "managerMode", "availableAgents", "fastMode", "ultracode", "account", "disabledMcp", "tile", "tileAgent", "routeReason", "screen", "voice",
 ] as const satisfies readonly (keyof ThreadMeta)[];
 
@@ -179,7 +179,7 @@ const choiceOf = (meta: Partial<Stored["meta"]> | undefined): Choice | undefined
 };
 
 /** A conversation that a tile with this slug held, after its chat was forgotten. `choice`: what it was set to, for going back to it. */
-export interface PastTile { slug: string; conversation: string; title: string; since: number; choice?: Choice }
+export interface PastTile { slug: string; conversation: string; title: string; titleSource?: ThreadMeta["titleSource"]; since: number; choice?: Choice }
 const PAST_KEY = "desk2.past-tiles";
 const MAX_PAST = 300;
 
@@ -223,6 +223,7 @@ export function forgetTileChat(slug: string, name?: string) {
       const times = [meta?.createdAt, firstTurnAt].filter((t): t is number => !!t);
       const since = times.length ? Math.min(...times) : 0;
       const past: PastTile = { slug, conversation: sessionId, title: name || (meta?.title ?? ""), since, choice: choiceOf(meta) };
+      if (name || meta?.titleSource) past.titleSource = name ? "manual" : meta?.titleSource;
       localStorage.setItem(PAST_KEY, JSON.stringify([...pastTiles().filter((p) => p.conversation !== past.conversation), past].slice(-MAX_PAST)));
     }
   } catch { /* no storage, or a full one: nothing is kept */ }
@@ -1094,11 +1095,12 @@ export class KeptChats {
   }
 
   /** The name and the settings a conversation had here, also after its tile was closed. A model of another agent does not count. */
-  before(sessionId: string, agent: string): { title: string; choice?: Choice } | undefined {
+  before(sessionId: string, agent: string): Pick<PastTile, "title" | "titleSource" | "choice"> | undefined {
     const record = this.find(sessionId);
-    const past = record ? { title: record.title, choice: choiceOf(this.read(record.id)?.meta) } : pastTiles().find((p) => p.conversation === sessionId);
+    const meta = record && this.read(record.id)?.meta;
+    const past = record ? { title: record.title, titleSource: meta?.titleSource, choice: choiceOf(meta) } : pastTiles().find((p) => p.conversation === sessionId);
     if (!past) return undefined;
-    return { title: past.title, choice: past.choice && threadModel(past.choice).agent === agent ? past.choice : undefined };
+    return { title: past.title, titleSource: past.titleSource, choice: past.choice && threadModel(past.choice).agent === agent ? past.choice : undefined };
   }
 
   /** Puts a kept conversation back on the screen. False when it is not kept here. */
