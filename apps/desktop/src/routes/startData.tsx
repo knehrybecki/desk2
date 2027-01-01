@@ -15,6 +15,7 @@ import { workSince } from "@/lib/workSince";
 import { useWorktreeDisk } from "@/lib/worktreeDisk";
 import { useTr } from "@/dc/useTr";
 import { useChats } from "@/state/chats";
+import { knownChats } from "@/lib/historyManagers";
 import { useDesk } from "@/state/deskContext";
 import { useGestures } from "@/state/gestures";
 import { useBarButton } from "@/state/bar";
@@ -26,7 +27,7 @@ import { useToast } from "@/components/ui/toast";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import { useFlows } from "./flow/flowData";
 import { flowSessions } from "./flow/flowModel";
-import { buildSesModel } from "./sessionsModel";
+import { buildSesModel, sessionTitle } from "./sessionsModel";
 import type { MorningActs } from "./startMorning";
 import type { StartFeatureToggle } from "./startFunctions";
 import { buildStartSnapshot, workAccounts, workRows } from "./startModel";
@@ -104,7 +105,19 @@ export function NativeStartView() {
 
   const quiet = !parts.waiting.length && !work.length;
   const history = useQuery({ queryKey: ["session-history"], queryFn: () => api.sessionHistoryListing(false), enabled: quiet });
-  const recent = useMemo(() => [...(history.data?.sessions ?? [])].filter(s => !s.lead).sort((a, b) => b.modifiedMs - a.modifiedMs).slice(0, RECENT), [history.data]);
+  const latest = useMemo(() => (history.data?.sessions ?? []).filter(s => !s.lead)
+    .sort((a, b) => b.modifiedMs - a.modifiedMs).slice(0, RECENT), [history.data]);
+  const recent = useMemo(() => {
+    if (!quiet || !latest.length) return [];
+    const names = knownChats(threads, kept.all(), [], layout?.titles);
+    const saved = new Map(Object.values(layout?.saved ?? {}).flatMap(group => Object.entries(group)));
+    const tiles = [...sessions, ...hiddenSessions];
+    return latest.map(s => {
+      const tile = s.tile && tiles.find(t => t.slug === s.tile);
+      const terminal = tile && sessionTitle(tile, layout?.titles ?? {}, undefined, undefined, tr, s.title);
+      return { ...s, title: saved.get(s.id) || names.get(s.id)?.title || terminal || s.title };
+    });
+  }, [quiet, latest, threads, kept, layout?.titles, layout?.saved, sessions, hiddenSessions, tr]);
 
   const queries = [bots, tasks, usage, ...runs];
   const snapshot = buildStartSnapshot({

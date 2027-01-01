@@ -25,7 +25,7 @@ export function knownChats(threads: Thread[], kept: KeptRecord[], closed: Closed
       add(chat?.sessionId, s.title.startsWith(agentName(s.info.agent)) ? "" : s.title, s.manager);
     }
   }
-  for (const r of kept) add(r.sessionId, r.title, !!r.manager);
+  for (const r of kept) add(r.sessionId, (r.tile && names[r.tile]) || r.title, !!r.manager);
   for (const { meta, chat } of threads) if (!meta.mirror) add(chat.sessionId, (meta.tile && names[meta.tile]) || meta.title, !!meta.managerMode);
   return known;
 }

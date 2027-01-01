@@ -125,7 +125,7 @@ export interface SessionThreadOverride {
   effort?: string | null;
   /** Why Desk took this model for work from another session. */
   why?: string;
-  /** Optional first-prompt title when user has not set a custom layout title. */
+  /** Current chat topic when the user has not set a custom layout title. */
   title?: string;
   /** Active account id (for Claude profile display). */
   accountId?: string;
@@ -268,7 +268,8 @@ const givenTitle = (s: SessionInfo, titles: Titles) => titles[s.slug] ?? titles[
 /** What a session is called in the list: the given name, the task of its flow, its chat or terminal, else its agent. */
 export function sessionTitle(s: SessionInfo, titles: Titles, flow: string | undefined, override: SessionThreadOverride | undefined, tr: (key: string) => string, kept?: string): string {
   const name = override?.modelLabel || agentName(s.agent);
-  return givenTitle(s, titles) ?? flow ?? (override?.title?.trim() || s.title?.trim() || kept?.trim() || (s.instance > 0 ? `${name} #${s.instance + 1}` : name));
+  const chat = override?.title?.trim() || (s.view === "chat" && kept?.trim());
+  return givenTitle(s, titles) ?? flow ?? (chat || s.title?.trim() || kept?.trim() || (s.instance > 0 ? `${name} #${s.instance + 1}` : name));
 }
 
 export function buildSesModel(input: SesInput): SesModel {

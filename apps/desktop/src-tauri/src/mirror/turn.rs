@@ -10,6 +10,8 @@ use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+mod topic;
+
 /// A working agent counts seconds on its screen. One that has not moved for this
 /// long, with its input free, was interrupted, or its last hook got lost.
 const STILL_MS: i64 = 30_000;
@@ -162,8 +164,8 @@ struct Log {
     partial: String,
     stamp: Option<(u64, Option<SystemTime>)>,
     running: bool,
-    /// The first message to the agent.
-    first: String,
+    /// Rebuilt from the transcript, including turns before Desk restarted.
+    topic: topic::Topic,
     /// The last message to the agent.
     prompt: String,
     /// What the agent has written since then.
@@ -175,7 +177,7 @@ struct Log {
 impl Log {
     fn new(file: files::Transcript) -> Self {
         let stream = stream::Stream::new(file.id.clone());
-        Self { file, stream, pos: 0, partial: String::new(), stamp: None, running: false, first: String::new(), prompt: String::new(), answer: String::new(), limit: false }
+        Self { file, stream, pos: 0, partial: String::new(), stamp: None, running: false, topic: topic::Topic::default(), prompt: String::new(), answer: String::new(), limit: false }
     }
 
     fn read(&mut self, agent: &str) {
@@ -203,9 +205,8 @@ impl Log {
                 ChatEvent::TurnStart => self.running = true,
                 ChatEvent::TurnEnd { .. } => self.running = false,
                 ChatEvent::UserMessage { text } => {
-                    if self.first.is_empty() {
-                        self.first.clone_from(&text);
-                    }
+                    let (own, _) = crate::conversations::clean_owner_message(&text);
+                    self.topic.update(&own, &self.answer);
                     (self.prompt, self.limit) = (text, false);
                     self.answer.clear();
                 }
@@ -314,9 +315,9 @@ impl Watch {
         self.log.as_ref().map_or(&self.end.tail.answer, |l| &l.answer)
     }
 
-    /// What the conversation began with; empty while its file is not known. Not for Claude, which names its own.
+    /// Current subject, empty while its file is not known. Claude names its own.
     pub fn asked(&self) -> &str {
-        self.log.as_ref().map_or("", |l| &l.first)
+        self.log.as_ref().map_or("", |l| &l.topic.title)
     }
 
     /// What `said` gives, once the turn has ended, and only once.
@@ -814,6 +815,7 @@ mod tests {
         assert_eq!(e.titled(&codex_idle()), TurnState::Idle);
         write(&file, &[json!({"type":"event_msg","payload":{"type":"user_message","message":"Napraw błąd"}})]);
         assert_eq!(e.titled(&codex_idle()), TurnState::Working);
+        assert_eq!(e.w.asked(), "Napraw błąd");
         write(&file, &[json!({"type":"event_msg","payload":{"type":"task_complete","last_agent_message":"Gotowe"}})]);
         assert_eq!(e.titled(&codex_idle()), TurnState::Idle);
         write(&file, &[
@@ -821,6 +823,7 @@ mod tests {
             json!({"type":"event_msg","payload":{"type":"turn_aborted"}}),
         ]);
         assert_eq!(e.titled(&codex_idle()), TurnState::Idle);
+        assert_eq!(e.w.asked(), "Napraw błąd");
     }
 
     #[test]

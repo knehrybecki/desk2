@@ -3,9 +3,7 @@ import { chatReducer, emptyChat, type ChatAction, type ChatState, type ChatUsage
 import { isQuestionTool, letsThrough, parseQuestions } from "./attention";
 import { CHAT_MODELS, DEFAULT_CHAT, effortArg } from "./chatCatalog";
 import { accountNote, isAccountNote } from "./accountNote";
-import { isCiNote } from "./ciNote";
-import { isDiskNote } from "./diskPauses";
-import { isUpdateNote } from "./updateNote";
+import { draftTitle, legacyDraft, nextTopic, titleMessage } from "./chatTopic";
 import { routedModel,type SelectedModel, type RouteDecision,type ChatRouteOptions } from "./chatChoices";
 import { addProjectMemoryItem, formatMemoryPrompt, parseExplicitMemoryNote } from "./projectMemory";
 import { addRejectedIdea, ensureRejectedSync, formatRejectedPrompt, parseExplicitRejection } from "./rejectedIdeas";
@@ -22,6 +20,8 @@ export type ChatAttachment = string | PickedAttachment;
 export interface ThreadMeta {
   id: string;
   title: string;
+  /** Older loose chats stored the owner's name and generated titles in the same field. */
+  titleSource?: "auto" | "manual";
   modelIdx: number;
   effort: number;
   perm: ChatPermission;
@@ -276,6 +276,7 @@ export interface CreateOptions {
   /** Left out: "ask", never more. */
   perm?: ChatPermission;
   title?: string;
+  titleSource?: ThreadMeta["titleSource"];
   tile?: string | null;
   tileAgent?: string;
   /** Agent session to continue with the first message (a recent or saved conversation). */
@@ -299,12 +300,6 @@ export interface CreateOptions {
   mirror?: boolean;
   temporary?: boolean;
 }
-
-const DELEGATED_RULE_TAIL = /\n\n(?:Zasada Deska|Desk rule):[\s\S]*$/;
-
-/** The name of a conversation that starts with this message. "/init" alone, or what Desk says about a disk, an account, an update or failed tests, says nothing about it: the next one names it. */
-const titleOf = (text: string, attachments: string[] = []) =>
-  (parseCommand(text)?.args === "" || isDiskNote(text) || isUpdateNote(text) || isAccountNote(text) || isCiNote(text) ? "" : text.replace(DELEGATED_RULE_TAIL, "").trim() || attachments[0] || "").slice(0, 52);
 
 /** What Desk tells the agent beside the person's own words. The history leaves it out (`without_note` in conversations.rs). */
 const withNotes = (notes: string[], text: string) =>
@@ -422,6 +417,18 @@ export class ChatStore {
 
   setDeskTools(on: boolean) {
     this.deskTools = on;
+  }
+
+  /** Tile renames and named bookmarks live in layout, outside the transcript. */
+  hasLayoutTitle: (thread: Thread) => boolean = () => false;
+  renameBookmark?: (sessionId: string, title: string) => void;
+
+  private canName(t: Thread) {
+    const m = t.meta;
+    if (m.titleSource === "manual" || m.mirror || m.voice || m.screen || m.botContext
+      || /^bot(-team)?:/.test(m.id) || this.hasLayoutTitle(t)) return false;
+    // Older tile renames always live in layout. Loose chat turns can arrive after their metadata.
+    return !!m.titleSource || !!m.tile || !m.title || legacyDraft(m.title, t.chat.turns);
   }
 
   /** True while this thread is automatically switching accounts or models after a limit error. */
@@ -640,7 +647,14 @@ export class ChatStore {
         } else {
           const reduced = chatReducer(t.chat, action);
           const stamped = this.stampLatestAgentTurn(reduced, this.turnStamp({ ...t, chat: reduced }));
-          this.threads.set(id, { ...t, chat: stamped });
+          let meta = t.meta;
+          if (action.type === "event" && action.event.type === "turn_end" && !action.event.interrupted
+            && !stamped.error && !this.lastSent.get(id)?.botCall && this.canName({ meta, chat: stamped })) {
+            // The same topic keeps its name, but loses what older versions of Desk left in it ("[Obraz #1]").
+            const title = nextTopic(meta.title, stamped.turns) ?? titleMessage(meta.title);
+            if (title && title !== meta.title) meta = { ...meta, title, titleSource: "auto" };
+          }
+          this.threads.set(id, { meta, chat: stamped });
           if (stamped.sessionId && stamped.sessionId !== t.chat.sessionId) this.owners.set(id, ownerOf(this.acting({ ...t, chat: stamped })));
           const attempt = this.autoAttempt.get(id);
           if (attempt && this.isCurrent(id, attempt.gen) && action.type === "event") {
@@ -1037,7 +1051,8 @@ export class ChatStore {
   private async sendViaApi(id: string, text: string, attachments: ChatAttachment[], g: number, hint?: string) {
     const t = this.threads.get(id)!;
     const at = this.now();
-    this.threads.set(id, { ...t, meta: { ...t.meta, title: t.meta.title || titleOf(text) }, chat: chatReducer(t.chat, { type: "user_send", id: `u${at}-${++this.n}`, text, attachments: [], at }) });
+    const meta = t.meta.title ? t.meta : { ...t.meta, title: draftTitle(titleMessage(text)), titleSource: "auto" as const };
+    this.threads.set(id, { meta, chat: chatReducer(t.chat, { type: "user_send", id: `u${at}-${++this.n}`, text, attachments: [], at }) });
     this.publish();
     const fail = (message: string) => {
       if (!this.isCurrent(id, g)) return;
@@ -1070,6 +1085,7 @@ export class ChatStore {
     const meta: ThreadMeta = {
       id,
       title: o.title ?? "",
+      titleSource: o.title ? o.titleSource ?? "manual" : "auto",
       modelIdx: o.modelIdx ?? DEFAULT_CHAT.modelIdx,
       effort: o.effort ?? DEFAULT_CHAT.effort,
       perm: o.perm ?? DEFAULT_CHAT.perm,
@@ -1282,7 +1298,9 @@ export class ChatStore {
   }
 
   rename(id: string, title: string) {
-    this.patch(id, { title });
+    const t = this.threads.get(id);
+    if (t?.chat.sessionId && !t.meta.tile && title) this.renameBookmark?.(t.chat.sessionId, title);
+    this.patch(id, { title, titleSource: title ? "manual" : "auto" });
   }
 
   keep(id: string) {
@@ -1309,7 +1327,7 @@ export class ChatStore {
       meta: {
         ...meta, started: false, fileBase: undefined, autoDecision: undefined, apiFallback: null, createdAt: this.now(),
         // A tile's chat is named after its first message; a bot and a temporary chat have a name of their own.
-        title: meta.tile ? "" : meta.title,
+        title: meta.tile && meta.titleSource !== "manual" ? "" : meta.title,
       },
       chat: { ...emptyChat(), models: chat.models, currentModel: chat.currentModel, persistent: chat.persistent },
     });
@@ -1764,10 +1782,12 @@ export class ChatStore {
     if (autoAttempt) this.autoAttempt.set(id, autoAttempt);
     else this.autoAttempt.delete(id);
     this.lastSent.set(id, { gen: g, userTurnId, text, attachments, again: false, botCall, ...(hint ? { hint } : {}), ...(owner ? { owner } : {}) });
-    const draft = t.meta.title ? "" : titleOf(text);
-    if (draft && !botCall) this.unnamed.set(id, { draft, text });
+    const message = t.meta.title ? "" : titleMessage(text);
+    const draft = draftTitle(message);
+    if (draft && !botCall && this.canName(t)) this.unnamed.set(id, { draft, text: message });
     else this.unnamed.delete(id);
-    this.threads.set(id, { ...t, meta: { ...t.meta, title: t.meta.title || titleOf(text, paths) }, chat: chatReducer(t.chat, { type: "user_send", id: userTurnId, text, attachments: paths, at }) });
+    const meta = draft ? { ...t.meta, title: draft, titleSource: "auto" as const } : t.meta;
+    this.threads.set(id, { meta, chat: chatReducer(t.chat, { type: "user_send", id: userTurnId, text, attachments: paths, at }) });
     this.publish();
     await this.dispatchTurn(id, text, attachments, g, requireDelivery, autoAttempt);
   }
@@ -1782,15 +1802,19 @@ export class ChatStore {
   private async nameByAi(id: string, g: number, interrupted: boolean) {
     const first = this.unnamed.get(id);
     this.unnamed.delete(id);
-    const meta = this.threads.get(id)?.meta;
-    if (!first || !meta || !this.backend.title || interrupted || !this.isCurrent(id, g)) return;
+    const thread = this.threads.get(id);
+    if (!first || !thread || !this.backend.title || interrupted || !this.isCurrent(id, g) || !this.canName(thread)) return;
+    const { meta } = thread;
     const { draft, text } = first;
     if (meta.title !== draft || (meta.autoModel && !meta.autoDecision)) return;
     const m = threadModel(meta);
     const agent = meta.selectedModel?.program === "agy" ? "agy" : m.agent;
     const title = await this.backend.title(agent, meta.account ?? meta.autoDecision?.accountId, text).catch(() => null);
-    const now = this.threads.get(id)?.meta;
-    if (title && now?.title === draft && now.createdAt === meta.createdAt) this.rename(id, title);
+    const now = this.threads.get(id);
+    const clean = title && titleMessage(title);
+    if (clean && now?.meta.title === draft && this.isCurrent(id, g) && this.canName(now)) {
+      this.patch(id, { title: clean, titleSource: "auto" });
+    }
   }
 
   private async dispatchTurn(

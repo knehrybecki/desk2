@@ -49,9 +49,10 @@ describe("KeptChats", () => {
     const first = mk();
     first.createTile("p1");
     await first.talk("seschat:p1", "Napraw koszyk", "Dobrze.", "s1", 2000);
+    await first.talk("seschat:p1", "Włącz logowanie przez Google", "Gotowe.", "s1", 3000);
     const again = mk(first.storage);
     expect(again.store.get("seschat:p1")).toBeUndefined();
-    expect([...again.kept.tileNames()]).toEqual([["p1", "Napraw koszyk"]]);
+    expect([...again.kept.tileNames()]).toEqual([["p1", "Włącz logowanie przez Google"]]);
     again.storage.removeItem("desk2.loose.seschat:p1");
     expect(again.kept.tileNames().size).toBe(0);
   });
@@ -60,6 +61,7 @@ describe("KeptChats", () => {
     const first = mk();
     first.create("c1");
     await first.talk("c1", "Plan urlopu", "Najpierw terminy.", "sess-1", 2000);
+    first.store.rename("c1", "Plan urlopu");
 
     const again = mk(first.storage);
     const t = again.store.get("c1")!;
@@ -67,7 +69,8 @@ describe("KeptChats", () => {
     expect(t.chat.turns).toHaveLength(2);
     expect(t.chat).toMatchObject({ busy: false, sessionId: "sess-1" });
 
-    await again.store.send("c1", "A potem?");
+    await again.talk("c1", "Skonfiguruj serwer pocztowy", "Gotowe", "sess-1", 3000);
+    expect(again.store.get("c1")!.meta).toMatchObject({ title: "Plan urlopu", titleSource: "manual" });
     expect(again.b.start).toHaveBeenCalledWith("c1", "claude", "/chat", expect.anything(), expect.anything(), expect.anything(), "sess-1");
   });
 

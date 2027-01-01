@@ -778,7 +778,18 @@ describe("conversations without a project", () => {
     const { id } = await bridge.answer({ kind: "newTalk", text: "Pomysły na kolację" }) as { id: string };
     const { talks } = await bridge.answer({ kind: "talks" }) as { talks: PhoneTalk[] };
     expect(talks.map((t) => [t.id, t.title, t.agent, t.canDelete])).toEqual([[id, "Pomysły na kolację", "claude", true], ["talk:session:s9", "Dawna", "codex", false]]);
+    const chatId = id.slice(5);
+    const finish = () => {
+      store.handleEvent({ chatId, type: "turn_end", sessionId: "meal", interrupted: false });
+      store.flush();
+    };
+    finish();
+    await store.send(chatId, "Przygotuj plan podróży do Berlina");
+    finish();
+    expect(await bridge.answer({ kind: "talks" })).toMatchObject({ talks: [{ id, title: "Przygotuj plan podróży do Berlina" }, {}] });
     await bridge.answer({ kind: "renameTalk", id, title: " Kolacja " });
+    await store.send(chatId, "Zaplanuj dostawę zamówień do domu");
+    finish();
     expect(store.get(id.slice(5))?.meta).toMatchObject({ title: "Kolacja", cwd: "/talks", projectPath: null });
     await expect(bridge.answer({ kind: "moveTalk", id, project: "/obcy" })).rejects.toThrow();
     await bridge.answer({ kind: "deleteTalk", id });

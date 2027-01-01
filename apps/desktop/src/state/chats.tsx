@@ -30,6 +30,7 @@ import type { PhoneBridge } from "@/phone/bridge";
 import { useOwnerEvents } from "@/phone/useOwnerEvents";
 import { usePhone } from "@/phone/usePhone";
 import { useDesk } from "./deskContext";
+import { legacySessionKey, storedSessionKey } from "./sessionParity";
 import { useNight } from "./evening";
 import { seedFixtureThreads } from "@/lib/chatSeed";
 import { apiBotCommand, apiBotsSnapshot } from "@/routes/apiBotsApi";
@@ -131,7 +132,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   const kept = useMemo(() => new KeptChats(store, storage()), [store]);
   const team = useMemo(() => new TeamChannel(store), [store]);
   const pauses = useMemo(() => new DiskPauses(store, queue), [store, queue]);
-  const { sessions, hiddenSessions, states, locked, layout, moveAccount, restored = [], startupRestoring = false } = useDesk();
+  const { sessions, hiddenSessions, states, locked, layout, updateLayout, moveAccount, restored = [], startupRestoring = false } = useDesk();
   const mover = useRef(moveAccount);
   mover.current = moveAccount;
   const nights = useMemo(() => new NightMoves(store, queue, {
@@ -165,6 +166,20 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     store.setDeskTools(layout?.mcpEnabled !== false);
   }, [store, layout?.mcpEnabled]);
+  useEffect(() => {
+    const titles = layout?.titles ?? {};
+    const saved = new Map(Object.entries(layout?.saved ?? {}).flatMap(([path, names]) => Object.keys(names).map(id => [id, path] as const)));
+    const named = new Set([...sessions, ...hiddenSessions]
+      .filter(s => titles[storedSessionKey(s)] || titles[legacySessionKey(s)])
+      .map(s => s.slug));
+    store.hasLayoutTitle = ({ meta, chat }) => meta.tile
+      ? !!titles[meta.tile] || named.has(meta.tile)
+      : !!chat.sessionId && saved.has(chat.sessionId);
+    store.renameBookmark = (id, title) => {
+      const path = saved.get(id);
+      if (path && layout?.saved) void updateLayout({ saved: { ...layout.saved, [path]: { ...layout.saved[path], [id]: title } } });
+    };
+  }, [store, layout?.titles, layout?.saved, sessions, hiddenSessions, updateLayout]);
   useEffect(() => {
     nights.desk({
       sessions: [...sessions, ...hiddenSessions], states, locked, auto: !!layout?.autoSwitchAccounts,
