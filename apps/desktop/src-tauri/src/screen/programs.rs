@@ -54,9 +54,36 @@ pub(crate) fn may_touch(name: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// There a held button carries files, windows or icons about instead of drawing.
+const CARRIES: &[&str] = &["nautilus", "dolphin", "thunar", "pcmanfm", "plasmashell", "gnome-shell", "xfdesktop"];
+const CARRIES_EXACT: &[&str] = &["finder", "dock", "explorer", "nemo", "caja"];
+
+/// Before every stroke, on macOS too: by the name that the system shows.
+pub(crate) fn may_draw(name: &str) -> Result<(), String> {
+    may_touch(name)?;
+    if known(name, CARRIES, CARRIES_EXACT) || known(name, CLOSED, CLOSED_EXACT) {
+        return Err(tr!(
+            "W tym programie Desk nie rysuje, bo mógłby coś przesunąć.",
+            "Desk does not draw in this program, because it could move something."
+        )
+        .into());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stroke_never_begins_where_it_would_move_a_file_or_an_icon() {
+        for name in ["Finder", "explorer", "Dock", "org.gnome.Nautilus", "Terminal", "1Password", "Desk 2", ""] {
+            assert!(may_draw(name).is_err(), "{name}");
+        }
+        for name in ["mspaint", "Freeform", "Google Chrome", "krita"] {
+            assert!(may_draw(name).is_ok(), "{name}");
+        }
+    }
 
     #[test]
     fn passwords_consents_and_desk_itself_are_never_touched() {

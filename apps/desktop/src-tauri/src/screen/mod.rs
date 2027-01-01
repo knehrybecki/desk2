@@ -39,6 +39,8 @@ pub(crate) mod platform;
 pub(crate) mod programs;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 mod remote_hand;
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+mod stroke;
 pub(crate) mod quick;
 #[cfg(any(target_os = "macos", target_os = "linux", test))]
 #[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
@@ -396,6 +398,110 @@ pub async fn screen_click(
         platform::backend().click(app, x, y, button, double, window, check)
     })
     .await
+}
+
+/// Where a window is, to notice that it has moved since the person agreed to something in it.
+#[tauri::command]
+pub(crate) async fn screen_window_box(app: AppHandle, window: i64) -> Result<Option<frame::Rect>, String> {
+    unlocked(&app)?;
+    tauri::async_runtime::spawn_blocking(move || platform::backend().window_box(window))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// One stroke with the button held, from the share of it that is there already. `window`: its number, from
+/// `screen_window_at`, and `place`: where it was when the person agreed to the drawing.
+#[tauri::command]
+pub(crate) async fn screen_draw(
+    app: AppHandle,
+    points: Vec<(f64, f64)>,
+    from: f64,
+    window: i64,
+    place: frame::Rect,
+) -> Result<serde_json::Value, String> {
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    return act(app, move |app, check| {
+        let hand = remote_hand::system();
+        hand.access()?;
+        let ends = [points.first(), points.last()].into_iter().flatten().copied().collect::<Vec<_>>();
+        #[cfg(target_os = "macos")]
+        let _aside = crate::freefall::step_aside_for(app, points.clone())?;
+        let in_place = || -> Result<bool, String> {
+            let backend = platform::backend();
+            if backend.window_box(window)? != Some(place) {
+                return Ok(false);
+            }
+            for &(x, y) in &ends {
+                let under = backend.window_at(app, x, y)?;
+                programs::may_draw(&under.app)?;
+                if under.id != Some(window) {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        };
+        let drawn = stroke::draw(hand, &points, from, &in_place, check)?;
+        serde_json::to_value(drawn).map_err(|e| e.to_string())
+    })
+    .await;
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    {
+        let _ = (app, points, from, window, place);
+        Err(UNSUPPORTED.into())
+    }
+}
+
+/// Of a window, what one page of it takes: the rest is its title, its tools and a line to go on reading from.
+const PAGE: f64 = 0.7;
+
+/// Scrolls what is at this point, or in the middle of the window in front. `right` and `down`: points, or pages when
+/// `pages`. The answer says what cut it short.
+#[tauri::command]
+pub(crate) async fn screen_scroll(
+    app: AppHandle,
+    x: Option<f64>,
+    y: Option<f64>,
+    right: f64,
+    down: f64,
+    pages: bool,
+) -> Result<serde_json::Value, String> {
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    return act(app, move |app, check| {
+        let (hand, backend) = (remote_hand::system(), platform::backend());
+        hand.access()?;
+        let middle = |area: frame::Rect| (area.x + area.w / 2., area.y + area.h / 2.);
+        let front = || -> Result<frame::Rect, String> {
+            let window = backend.front()?.id.ok_or(UNSUPPORTED)?;
+            backend.window_box(window)?.ok_or_else(|| UNSUPPORTED.into())
+        };
+        let at = match (x, y) {
+            (Some(x), Some(y)) => frame::on_desktop(x, y, &hand.displays())?,
+            _ => middle(front()?),
+        };
+        #[cfg(target_os = "macos")]
+        let _aside = crate::freefall::step_aside(app, at.0, at.1)?;
+        // Never Desk itself, a password manager or a question of the system: the same rule as for a click.
+        let meant = backend.window_at(app, at.0, at.1)?.id;
+        let (right, down) = if pages {
+            let area = match meant.map(|window| backend.window_box(window)).transpose()?.flatten() {
+                Some(area) => area,
+                None => front()?,
+            };
+            let scale = hand.scale(at);
+            (right * area.w * PAGE / scale, down * area.h * PAGE / scale)
+        } else {
+            (right, down)
+        };
+        let in_place = || backend.window_at(app, at.0, at.1).map(|under| under.id == meant);
+        let halt = stroke::scroll(hand, at, (right, down), &in_place, check)?;
+        serde_json::to_value(halt).map_err(|e| e.to_string())
+    })
+    .await;
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    {
+        let _ = (app, x, y, right, down, pages);
+        Err(UNSUPPORTED.into())
+    }
 }
 
 /// Cheap enough to ask before every action: is the window from the picture

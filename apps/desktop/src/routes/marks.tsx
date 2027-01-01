@@ -9,7 +9,7 @@ import { useCore } from "@/lib/useCore";
 interface Place { x: number; y: number }
 interface Box extends Place { width: number; height: number }
 /** As Desk's window gave it, with the button that macOS has found at the place of the click. */
-export type Drawn = Omit<BarMarks, "target"> & { target: (Place & { around: Box | null }) | null };
+export type Drawn = Omit<BarMarks, "target"> & { target: (Place & { around: Box | null; ring?: Box | null }) | null };
 
 /** Room for a label beside its pointer: the widest one, and as tall as its text needs (styles/marks.css). */
 const WIDE = 277;
@@ -65,7 +65,9 @@ function Label({ x, y, text, area }: Place & { text: string; area: Box }) {
   );
 }
 
-function Target({ x, y, around }: NonNullable<Drawn["target"]>) {
+function Target({ x, y, around, ring }: NonNullable<Drawn["target"]>) {
+  // A canvas: nothing is pressed in its middle, and its edge is inside the program.
+  if (ring) return <span className="mk-ring" data-canvas="true" style={{ left: ring.x, top: ring.y, width: ring.width, height: ring.height }} />;
   const box = around ?? { x: x - CIRCLE / 2, y: y - CIRCLE / 2, width: CIRCLE, height: CIRCLE };
   return (
     <div className="mk-target">

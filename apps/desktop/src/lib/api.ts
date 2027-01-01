@@ -174,6 +174,9 @@ export interface FrontFixResult {
 import { artifactFixture } from "./artifactFixture";
 import type {
   ScreenActivity,
+  ScreenBox,
+  ScreenDrawn,
+  ScreenHalt,
   ScreenFront,
   ScreenCapture,
   ScreenPermissions,
@@ -2986,6 +2989,21 @@ export const api = {
   screenClick: async (x: number, y: number, button: "left" | "right", double: boolean, window: number | null): Promise<void> => {
     if (isTauriRuntime()) await invoke("screen_click", { x, y, button, double, window });
     else liveFixtureDo(`click ${x},${y}`, { x, y });
+  },
+  /** Where the window with this number is, in points of the desktop; null when it is gone. */
+  screenWindowBox: async (window: number): Promise<ScreenBox | null> =>
+    isTauriRuntime() ? invoke<ScreenBox | null>("screen_window_box", { window }) : { x: 0, y: 0, w: 1568, h: 980 },
+  /** One stroke with the button held, from the share `from` of it, only while the window is at `place`. */
+  screenDraw: async (points: [number, number][], from: number, window: number, place: ScreenBox): Promise<ScreenDrawn> => {
+    if (isTauriRuntime()) return invoke<ScreenDrawn>("screen_draw", { points, from, window, place });
+    liveFixtureDo(`draw ${points.length}`, { x: points.at(-1)![0], y: points.at(-1)![1] });
+    return { done: 1, halt: null };
+  },
+  /** Scrolls by pages what is at this point, or the front window. Tells what cut it short. */
+  screenScroll: async (at: { x: number; y: number } | null, by: { right: number; down: number }): Promise<ScreenHalt | null> => {
+    if (isTauriRuntime()) return invoke<ScreenHalt | null>("screen_scroll", { x: at?.x ?? null, y: at?.y ?? null, ...by, pages: true });
+    liveFixtureDo(`scroll ${by.right},${by.down}`);
+    return null;
   },
   screenMove: async (x: number, y: number): Promise<void> => {
     if (isTauriRuntime()) await invoke("screen_move", { x, y });

@@ -1806,6 +1806,15 @@ impl ScreenPlatform for LinuxPlatform {
         }
     }
 
+    fn window_box(&self, window: i64) -> Result<Option<Rect>, String> {
+        if current_session() != LinuxSession::X11 {
+            return Err(wayland_unsupported_reason("window_at"));
+        }
+        // A window that is gone is an error of the server.
+        let bounds = u32::try_from(window).ok().and_then(|window| x11::window_bounds(window).ok());
+        Ok(bounds.map(|(x, y, w, h)| Rect { x: f64::from(x), y: f64::from(y), w: f64::from(w), h: f64::from(h) }))
+    }
+
     fn window_at(&self, _app: &AppHandle, x: f64, y: f64) -> Result<Front, String> {
         match current_session() {
             LinuxSession::X11 => x11::window_at(x, y),

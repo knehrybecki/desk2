@@ -6,6 +6,7 @@
 //! rules live in the shared callers above this boundary.
 use super::{
     Activity, Button, Front, Permissions, Snapshot,
+    frame::Rect,
     quick::judge::View,
 };
 use std::time::Duration;
@@ -37,6 +38,9 @@ pub(crate) trait ScreenPlatform: Sync {
 
     /// Window that would receive a click at `(x, y)` (for consent prompts).
     fn window_at(&self, app: &AppHandle, x: f64, y: f64) -> Result<Front, String>;
+
+    /// Where the window with this number is; None when it is gone.
+    fn window_box(&self, window: i64) -> Result<Option<Rect>, String>;
 
     /// Reads the frontmost non-Desk application into `judge::View` within
     /// `limit`. Returns `Ok(None)` when there is no readable front application
@@ -208,6 +212,10 @@ mod macos {
             input::window_at(app, x, y)
         }
 
+        fn window_box(&self, window: i64) -> Result<Option<Rect>, String> {
+            Ok(desktop::windows()?.into_iter().find(|one| one.number == window).map(|one| one.bounds))
+        }
+
         fn read_front_window(
             &self,
             limit: Duration,
@@ -299,6 +307,10 @@ mod unsupported {
         }
 
         fn window_at(&self, _app: &AppHandle, _x: f64, _y: f64) -> Result<Front, String> {
+            Err(UNSUPPORTED.into())
+        }
+
+        fn window_box(&self, _window: i64) -> Result<Option<Rect>, String> {
             Err(UNSUPPORTED.into())
         }
 

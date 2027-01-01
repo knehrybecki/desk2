@@ -3,7 +3,7 @@ use super::{
     frame::{self, Rect},
     keys,
     linux::{self, x11},
-    linux_logic::{char_to_keysym, wayland_read_only_reason, x11_keysym, x11_wheel},
+    linux_logic::{NOTCH, char_to_keysym, wayland_read_only_reason, x11_keysym, x11_wheel},
     remote_hand::{Hand, Point, Shot, jpeg, picture_size},
 };
 use std::{sync::Mutex, thread::sleep, time::Duration};
@@ -104,6 +104,10 @@ impl Hand for X11 {
     fn scroll(&self, dx: f64, dy: f64) -> Result<(), String> {
         let presses = x11_wheel(&mut ROLLED.lock().unwrap_or_else(|e| e.into_inner()), (dx, dy));
         send(|conn, root| presses.iter().try_for_each(|&number| press_and_release(conn, root, number, Duration::ZERO)))
+    }
+
+    fn notch(&self) -> f64 {
+        NOTCH
     }
 
     fn type_text(&self, text: &str) -> Result<(), String> {

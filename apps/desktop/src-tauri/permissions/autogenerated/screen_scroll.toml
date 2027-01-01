@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-screen-scroll"
+description = "Enables the screen_scroll command without any pre-configured scope."
+commands.allow = ["screen_scroll"]
+
+[[permission]]
+identifier = "deny-screen-scroll"
+description = "Denies the screen_scroll command without any pre-configured scope."
+commands.deny = ["screen_scroll"]

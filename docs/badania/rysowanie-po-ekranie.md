@@ -1,10 +1,29 @@
 # Rysowanie myszą i płynne przewijanie
 
-Data: 1.01.2027. Gałąź `wf/wyglad/rysowanie-ekran-makieta`. Makieta: „Własny UI 11: rysowanie i płynne przewijanie” (`docs/mockups/wlasny-ui/rysowanie`), wersja 2, czeka na ocenę właściciela.
+Data: 1.01.2027. Gałąź `wf/wyglad/rysowanie-ekran-makieta`. Makieta: „Własny UI 11: rysowanie i płynne przewijanie” (`docs/mockups/wlasny-ui/rysowanie`), wersja 2, przyjęta przez właściciela 1.01.2027.
 
 **O co chodzi.** Właściciel, 1.01.2027, po wersji 1: „z rysowaniem to chodziło o rysowanie np. w Paincie albo płynne przesuwanie scroll”. Czyli Desk sam prowadzi mysz: rysuje w cudzym programie i płynnie przewija. Wersja 1 (strzałki i podpisy nad pulpitem) była złym zrozumieniem pomysłu. Jej analiza jest w commicie `b406092f`; nie wracać bez prośby.
 
 Podstawa: kod Deska, kod BlueSki i dokumentacja Microsoftu. **Nic tu nie było próbowane na żywo.** Rzeczy do próby są na końcu.
+
+## Stan budowy
+
+Zbudowane na tej gałęzi, niewydane:
+
+| Co | Gdzie |
+| --- | --- |
+| Pociągnięcie i przewijanie, przycisk puszczany w `Drop` | `screen/stroke.rs`, na `Hand` z ręki telefonu |
+| Polecenia `screen_draw`, `screen_scroll`, `screen_window_box` | `screen/mod.rs` |
+| Akcje agenta `draw` i `scroll` (także `until`) w „Ekranie na żywo” | `lib/liveDraw.ts`, `lib/screenLive.ts`, `lib/liveSession.ts` |
+| Zgoda, licznik kresek, pauza i dokończenie w pasku | `DrawingOverlay`, `lib/bar.ts`, `routes/bar.tsx` |
+| Pierścień na płótnie; na Windowsie i Linuksie poprawione miejsce, skala i zrzuty | `freefall/marks.rs`, `freefall/window.rs` |
+| Krótkie polecenie „przewiń w dół” przesuwa się płynnie (Mac) | `screen/quick/run.rs` |
+
+Jeszcze nie ma: „Cofnij rysunek”, „Przewijaj powoli”, `draw` i `scroll` z `until` w `computer_control`. Inaczej niż w planie niżej:
+
+- poprawka tego samego rysunku pyta drugi raz,
+- Desk nie sprawdza, czy kreska zaczyna się na przycisku. Chroni płótno podane przez agenta i pokazane w pierścieniu, lista programów, w których się nie rysuje (`programs::may_draw`), oraz odmowa, gdy „kolor” okazuje się przyciskiem typu Usuń albo Wyślij,
+- gdy okno się tylko przesunęło, „Rysuj dalej” przesuwa rysunek razem z nim. Inny rozmiar okna kończy rysunek.
 
 ## Wnioski
 

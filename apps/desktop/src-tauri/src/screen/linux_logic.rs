@@ -648,7 +648,7 @@ pub(crate) fn char_to_keysym(ch: char) -> u32 {
 }
 
 /// X11 knows only whole notches of a wheel, and a finger moves in smaller steps.
-const NOTCH: f64 = 40.;
+pub(crate) const NOTCH: f64 = 40.;
 
 /// The wheel buttons (4 up, 5 down, 6 left, 7 right) for how far the fingers went; the rest stays in `rolled`.
 /// Fingers that go down show what is above, fingers that go right what is on the left.

@@ -2366,3 +2366,121 @@ describe("the mouse is the person's", () => {
 function optNoTakeover(): LiveOptions {
   return { ...opts, takeover: false };
 }
+
+describe("a drawing in another program", () => {
+  const canvas = [100, 100, 400, 300];
+  const red = { x: 20, y: 10, why: "czerwony" };
+  const house = { type: "draw", why: "domek", canvas, strokes: [{ points: [[110, 110], [200, 110]] }, { points: [[110, 200]], pick: red }, { points: [[300, 300]] }] };
+  const paint: LiveTarget = { app: "Paint", window: "Bez nazwy", id: 7 };
+  const box = { x: 0, y: 0, w: 900, h: 600 };
+  type Stroke = { from: number; x: number; shotX: number };
+  function drawing(replies: string[], extra: Partial<LiveDeps> = {}) {
+    const strokes: Stroke[] = [];
+    const ends: { done: number; halt: "taken" | "moved" | "stopped" | null }[] = [];
+    const now = { place: box as typeof box | null };
+    const t = setup(replies, {
+      target: async () => paint,
+      under: async () => paint,
+      hand: {
+        place: async () => now.place,
+        stroke: async (points, at, from) => {
+          strokes.push({ from, x: points[0].x, shotX: at.screenX ?? 0 });
+          return ends.shift() ?? { done: 1, halt: null };
+        },
+      },
+      ...extra,
+    });
+    return { ...t, strokes, ends, now };
+  }
+
+  it("is asked about once, and a refusal draws nothing", async () => {
+    const t = drawing([reply([house]), reply([house])]);
+    await t.session.start(opts);
+    t.session.say("narysuj domek");
+    await until(() => t.session.getState().consent !== null);
+    expect(t.session.getState().consent).toMatchObject({ action: { type: "draw" }, target: { app: "Paint" } });
+    expect(t.session.getState().consent!.text).toContain("3 kreski");
+    t.session.deny();
+    await until(() => t.prompts.length === 2);
+    expect(t.strokes).toEqual([]);
+    await until(() => t.session.getState().consent !== null);
+    t.session.allow();
+    await until(() => t.prompts.length === 3);
+    expect(t.strokes.map((s) => s.x)).toEqual([110, 110, 300]);
+    expect(t.executed).toMatchObject([{ type: "click", why: "czerwony" }]);
+    expect(t.prompts[2]).toContain("narysowano „domek” (3 kreski)");
+    expect(t.session.getState().drawing).toBeNull();
+  });
+
+  it("waits when the person takes the mouse, and goes on from the same place without another question", async () => {
+    const t = drawing([reply([house])]);
+    t.ends.push({ done: 1, halt: null }, { done: 0.4, halt: "taken" });
+    await t.session.start(opts);
+    t.session.say("narysuj domek");
+    await until(() => t.session.getState().consent !== null);
+    t.session.allow();
+    await until(() => t.session.getState().phase === "paused");
+    expect(t.session.getState()).toMatchObject({ yielded: false, drawing: { done: 1, total: 3, halt: "taken" } });
+    // Resting hands are not a yes here: something may have been drawn by them.
+    await t.session.tryReturn();
+    expect(t.session.getState().phase).toBe("paused");
+    // The window has moved meanwhile, and the canvas with it.
+    t.now.place = { ...box, x: 50 };
+    t.session.resume();
+    await until(() => t.prompts.length === 2);
+    expect(t.strokes.slice(2)).toEqual([{ from: 0.4, x: 110, shotX: 50 }, { from: 0, x: 300, shotX: 50 }]);
+    // The person may have chosen another colour during the pause.
+    expect(t.executed.map((a) => a.type === "click" && a.why)).toEqual(["czerwony", "czerwony"]);
+    expect(t.prompts[1]).toContain("narysowano „domek”");
+    expect(t.prompts[1]).not.toContain("Przerwano: użytkownik");
+  });
+
+  it("ends when the window has another size, and the agent hears how much is there", async () => {
+    const t = drawing([reply([house])]);
+    t.ends.push({ done: 0, halt: "moved" });
+    await t.session.start({ ...opts, ask: false });
+    t.session.say("narysuj domek");
+    await until(() => t.session.getState().drawing?.halt === "moved");
+    t.now.place = { ...box, w: 500 };
+    t.session.resume();
+    await until(() => t.prompts.length === 2);
+    expect(t.strokes).toHaveLength(1);
+    expect(t.prompts[1]).toContain("jest 0 z 3 pociągnięć");
+  });
+
+  it("does not hide a risky button among the colours, and asks about a nameless one in every mode", async () => {
+    const risk = (kind: LiveRisk["kind"], label: string) => async (a: LiveAction) => (a.type === "click" ? { kind, label, about: "", seen: "" } : null);
+    const bad = drawing([reply([house])], { risk: risk("delete", "Usuń") });
+    await bad.session.start({ ...opts, ask: false });
+    bad.session.say("narysuj domek");
+    await until(() => bad.prompts.length === 2);
+    expect(bad.prompts[1]).toContain("„Usuń” to nie wybór koloru");
+    expect([bad.strokes, bad.executed]).toEqual([[], []]);
+
+    const nameless = drawing([reply([house])], { risk: risk("unnamed", "") });
+    await nameless.session.start({ ...opts, ask: false });
+    nameless.session.say("narysuj domek");
+    await until(() => nameless.session.getState().consent !== null);
+    nameless.session.allow();
+    await until(() => nameless.strokes.length === 3);
+  });
+});
+
+describe("scrolling", () => {
+  it("needs no yes, and looks for a text page by page without the agent", async () => {
+    let page = 0;
+    const list = () => ({
+      app: "Poczta", window: "Odebrane", complete: true,
+      items: ["Archiwizuj", "Odpowiedz", "Usuń", page >= 2 ? "Maj 2027" : `Strona ${page}`].map((name, i) => ({ role: i < 3 ? "button" : "text", name, state: "", x: 100, y: 100 + i * 50, w: 80, h: 40 })),
+    });
+    const t = setup([reply([{ type: "scroll", way: "down", until: "maj" }], true)], {
+      look: async () => list(),
+      exec: async (a) => void (a.type === "scroll" && page++),
+    });
+    await t.session.start(opts);
+    t.session.say("pokaż maj");
+    await until(() => t.session.getState().outcome !== null || t.prompts.length > 1);
+    expect(page).toBe(2);
+    expect(t.session.getState().consent).toBeNull();
+  });
+});

@@ -838,6 +838,10 @@ impl ScreenPlatform for WindowsPlatform {
         })
     }
 
+    fn window_box(&self, window: i64) -> Result<Option<Rect>, String> {
+        Ok(window_visible_rect(HWND(window as isize as *mut _)))
+    }
+
     fn window_at(&self, _app: &AppHandle, x: f64, y: f64) -> Result<Front, String> {
         let screens = displays();
         let at = frame::on_desktop(x, y, &screens)?;

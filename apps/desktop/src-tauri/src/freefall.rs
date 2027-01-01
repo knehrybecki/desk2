@@ -297,7 +297,7 @@ pub fn forget(app: &AppHandle) {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) use bar::{release_keyboard, step_aside};
+pub(crate) use bar::{release_keyboard, step_aside, step_aside_for};
 
 /// Desk's bar and what it draws: they are never in a picture of the screen.
 #[cfg(target_os = "macos")]
@@ -392,8 +392,9 @@ pub(crate) async fn freefall_draw(app: AppHandle, marks: Option<Marks>) -> Resul
                     })
                     .map_err(|e| e.to_string());
             };
-            let button = marks.place().and_then(|place| crate::screen::control_at(&app, place));
-            if let Some(button) = button {
+            if !marks.ringed()
+                && let Some(button) = marks.place().and_then(|place| crate::screen::control_at(&app, place))
+            {
                 marks.surround(button);
             }
             crate::screen::on_main(&app, move |main| {

@@ -1601,6 +1601,15 @@ export type ScreenClick = (ScreenPoint | { x?: never; y?: never }) & {
   window?: number | null;
 };
 
+/** A part of the desktop, in its points. */
+export interface ScreenBox { x: number; y: number; w: number; h: number }
+
+/** What cut a movement of the mouse short: the person, a window that has moved, or a stop. */
+export type ScreenHalt = "taken" | "moved" | "stopped";
+
+/** `done`: how much of a stroke is there, 0 to 1. */
+export interface ScreenDrawn { done: number; halt: ScreenHalt | null }
+
 /** Argument objects and resolved Tauri command results. */
 export interface VoiceScreenCommands {
   voice_model_status(): VoiceModelStatus;
@@ -1632,6 +1641,11 @@ export interface VoiceScreenCommands {
   screen_move(args: ScreenPoint): void;
   /** Omit the coordinates to click at the current pointer. */
   screen_click(args?: ScreenClick): void;
+  screen_window_box(args: { window: number }): ScreenBox | null;
+  /** One stroke with the left button held; `place`: where the window has to be. */
+  screen_draw(args: { points: [number, number][]; from: number; window: number; place: ScreenBox }): ScreenDrawn;
+  /** Without a point the front window scrolls. `pages`: of the window, otherwise points. */
+  screen_scroll(args: { x: number | null; y: number | null; right: number; down: number; pages: boolean }): ScreenHalt | null;
   screen_capture(): ScreenCapture;
   screen_front(): ScreenFront;
   /** The window that a click at this point goes to, once the bar has stepped aside. */
