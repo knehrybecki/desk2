@@ -1,5 +1,7 @@
+import { useState } from 'react';
 import { Image, Pressable, ScrollView, StyleSheet, TextInput, View, useWindowDimensions } from 'react-native';
-import type { PhoneQueued } from '@desk2/protocol';
+import { detectPastedSecret, type ChatSecretMeta, type DetectedSecret, type PhoneQueued } from '@desk2/protocol';
+import { MobileSecretDetectBar, MobileSecretPill, MobileSecretSheet } from './SecretSheet';
 import { FONTS } from '../theme';
 import { Act, CopyAct, NARROW, Tap, TOUCH, Txt } from './chatKit';
 import { Markdown } from './Markdown';
@@ -16,8 +18,9 @@ export interface Added {
 }
 
 /** What to add, the text, dictation and "send". Everything else is behind the plus. It grows when there is something to send. */
-export function Composer({ w, hint, draft, onDraft, files, onRemoveFile, quote, onDropQuote, onAdd, when, dictating, interim, dictationSource, onDictate, sending, onSend }: {
+export function Composer({ w, hint, draft, onDraft, files, onRemoveFile, secrets = [], onAddSecret, onRemoveSecret, quote, onDropQuote, onAdd, when, dictating, interim, dictationSource, onDictate, sending, onSend }: {
   w: Words; hint: string; draft: string; onDraft: (text: string) => void; files: Added[]; onRemoveFile: (index: number) => void;
+  secrets?: ChatSecretMeta[]; onAddSecret?: (label: string, value: string) => void | Promise<void>; onRemoveSecret?: (id: string) => void;
   /** A piece of an answer that goes with the message. */
   quote?: string; onDropQuote: () => void; onAdd: () => void;
   /** While the agent works: when it gets this message. */
@@ -25,9 +28,17 @@ export function Composer({ w, hint, draft, onDraft, files, onRemoveFile, quote, 
   dictating: boolean; interim: string; dictationSource?: 'desk' | 'phone' | null; onDictate: () => void; sending: boolean; onSend: () => void;
 }) {
   const { width, fontScale } = useWindowDimensions();
+  const [detected, setDetected] = useState<DetectedSecret | null>(null);
+  const [secretSheet, setSecretSheet] = useState<{ open: boolean; name: string; value: string; fromPaste: boolean }>({ open: false, name: '', value: '', fromPaste: false });
   const text = dictating && interim ? `${draft} ${interim}`.trim() : draft;
-  const large = !!text || files.length > 0 || !!quote;
-  const ready = (!!draft.trim() || files.length > 0) && !sending && !dictating;
+  const large = !!text || files.length > 0 || secrets.length > 0 || !!quote;
+  const ready = (!!draft.trim() || files.length > 0 || secrets.length > 0) && !sending && !dictating;
+  const handleDraft = (next: string) => {
+    onDraft(next);
+    const found = detectPastedSecret(next);
+    if (found) setDetected(found);
+    else if (detected) setDetected(null);
+  };
   const plus = <Tap d={ICON.plus} label={w.conv.optionsLabel} onPress={onAdd} />;
   const end = (
     <>
@@ -42,6 +53,32 @@ export function Composer({ w, hint, draft, onDraft, files, onRemoveFile, quote, 
   );
   return (
     <View style={[s.box, large && s.large]}>
+      <MobileSecretDetectBar
+        detected={detected}
+        onDismiss={() => setDetected(null)}
+        onSavePrivately={(d) => setSecretSheet({ open: true, name: d.suggestedName, value: d.raw, fromPaste: true })}
+      />
+      {secrets.length ? (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ flexGrow: 0 }} contentContainerStyle={{ gap: 8, paddingHorizontal: 10, paddingTop: 6 }}>
+          {secrets.map((sec) => (
+            <MobileSecretPill key={sec.id} secret={sec} mode="draft" onRemove={onRemoveSecret} />
+          ))}
+        </ScrollView>
+      ) : null}
+      <MobileSecretSheet
+        open={secretSheet.open}
+        initialName={secretSheet.name}
+        initialValue={secretSheet.value}
+        onClose={() => setSecretSheet({ open: false, name: '', value: '', fromPaste: false })}
+        onSubmit={async (label, value) => {
+          await onAddSecret?.(label, value);
+          if (secretSheet.fromPaste && detected) {
+            onDraft(draft.replace(detected.raw, '').replace(/\s{2,}/g, ' ').trim());
+            setDetected(null);
+          }
+          setSecretSheet({ open: false, name: '', value: '', fromPaste: false });
+        }}
+      />
       {files.length || quote ? (
         <View style={s.extras}>
           {files.length ? (
@@ -74,7 +111,7 @@ export function Composer({ w, hint, draft, onDraft, files, onRemoveFile, quote, 
       <View style={{ flexDirection: 'row', alignItems: 'center' }}>
         {large ? null : plus}
         <TextInput
-          key="field" autoCorrect multiline value={text} editable={!dictating} onChangeText={onDraft} accessibilityLabel={w.message}
+          key="field" autoCorrect multiline value={text} editable={!dictating} onChangeText={handleDraft} accessibilityLabel={w.message}
           placeholder={fontScale > 1.2 && width < NARROW ? w.conv.write : hint} placeholderTextColor={C.muted} style={[s.input, large && s.inputLarge]}
         />
         {large ? null : end}

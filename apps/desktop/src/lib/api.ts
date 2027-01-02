@@ -1982,8 +1982,8 @@ export const api = {
     if (isTauriRuntime()) await invoke("chat_warm", { chatId });
   },
   /** `owner`: the owner wrote this message. A Manager may start a swarm only while it works on one. */
-  chatSend: async (chatId: string, text: string, attachments: ChatAttachment[], botCall?: true, owner?: true): Promise<void> => {
-    if (isTauriRuntime()) await invoke("chat_send", { chatId, text, attachments, ...(botCall && { botCall }), ...(owner && { owner }) });
+  chatSend: async (chatId: string, text: string, attachments: ChatAttachment[], botCall?: true, owner?: true, secretIds?: string[]): Promise<void> => {
+    if (isTauriRuntime()) await invoke("chat_send", { chatId, text, attachments, ...(botCall && { botCall }), ...(owner && { owner }), ...(secretIds?.length && { secretIds }) });
     else fixtureSend(chatId, text, chatFixturePerm.get(chatId) === "ask");
   },
   /** A message for the running turn (Claude only); `message_taken` with its id (a UUID) tells when it was read. Rejects when the agent cannot take it now. */

@@ -235,6 +235,17 @@ pub enum Action {
     ReadFile { path: String },
     /// One piece of a file from the phone, base64.
     Upload { id: String, name: String, offset: u64, data: String },
+    /// Tworzy lokalny sekret na komputerze (wartość nie trafia do historii ani z powrotem na telefon).
+    #[serde(rename = "secret_create")]
+    SecretCreate {
+        label: String,
+        value: String,
+        #[serde(default, rename = "conversationId")]
+        conversation_id: Option<String>,
+    },
+    /// Natychmiast usuwa plik sekretu z dysku komputera.
+    #[serde(rename = "secret_revoke")]
+    SecretRevoke { id: String },
     /// The owner's list (`inbox.rs`), after `act` when there is one.
     Inbox { #[serde(default, skip_serializing_if = "Option::is_none")] act: Option<crate::inbox::Act> },
     /// Frontend screen check state for a known project (no steps, file paths, or server logs),
@@ -340,7 +351,8 @@ impl Action {
             Self::Unlock { .. } => Right::Unlock,
             Self::Screen { .. } | Self::Input { .. } => Right::Screen,
             Self::Clipboard | Self::SetClipboard { .. } | Self::Files { .. } | Self::ReadFile { .. }
-            | Self::Picture { .. } | Self::SavePicture { .. } | Self::Upload { .. } => Right::Files,
+            | Self::Picture { .. } | Self::SavePicture { .. } | Self::Upload { .. }
+            | Self::SecretCreate { .. } | Self::SecretRevoke { .. } => Right::Files,
             Self::Inbox { act: Some(crate::inbox::Act::Answer { .. }) } => Right::Approvals,
             // Its agents work without asking, and what goes into the main branch is the owner's decision.
             Self::StartSwarm { .. } => Right::Approvals,
@@ -394,6 +406,8 @@ impl Action {
             Self::SaveBot { bot, .. } => !bot.is_object() || bot.to_string().len() > MAX_BOT,
             Self::SaveBotMemory { text, .. } => text.len() > MAX_CLIPBOARD,
             Self::Upload { id, .. } => id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()),
+            Self::SecretCreate { label, value, .. } => label.trim().is_empty() || value.trim().is_empty(),
+            Self::SecretRevoke { id } => id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()),
             Self::SetClipboard { text } => text.len() > MAX_CLIPBOARD,
             // Enter in the middle would send half of it.
             Self::Unlock { password: Secret(p) } => p.is_empty() || p.len() > 256 || p.chars().any(char::is_control),
@@ -1345,5 +1359,24 @@ mod tests {
         let ok = |p: &std::path::Path| allowed_path(p.to_str().unwrap(), &roots, &home).is_ok();
         assert!(ok(&project));
         assert!(!ok(&home) && !ok(&home.join("notes.txt")));
+    }
+
+    #[test]
+    fn secret_actions_parse_and_validate() {
+        let create: Action = serde_json::from_str(
+            r#"{"kind":"secret_create","label":"STRIPE_KEY","value":"sk_test_123456","conversationId":"c1"}"#,
+        )
+        .unwrap();
+        assert!(!create.bad());
+
+        let empty_create: Action = serde_json::from_str(
+            r#"{"kind":"secret_create","label":" ","value":"sk_test_123456"}"#,
+        )
+        .unwrap();
+        assert!(empty_create.bad());
+
+        let bad_revoke: Action =
+            serde_json::from_str(r#"{"kind":"secret_revoke","id":"../bad"}"#).unwrap();
+        assert!(bad_revoke.bad());
     }
 }

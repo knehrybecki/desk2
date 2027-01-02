@@ -155,6 +155,20 @@ pub(crate) fn run(app: &AppHandle, node: &str, action: Action) -> Result<Value, 
             let data = base64::engine::general_purpose::STANDARD.decode(data).map_err(|e| e.to_string())?;
             Ok(json!({ "path": phone::upload(&uploads(), &id, &name, offset, &data)? }))
         }
+        Action::SecretCreate { label, value, conversation_id } => {
+            let secrets = app
+                .try_state::<crate::chat_secrets::AppSecrets>()
+                .ok_or("Chat secrets store is unavailable")?;
+            let meta = secrets.0.create(&label, &value, conversation_id)?;
+            serde_json::to_value(meta).map_err(|e| e.to_string())
+        }
+        Action::SecretRevoke { id } => {
+            let secrets = app
+                .try_state::<crate::chat_secrets::AppSecrets>()
+                .ok_or("Chat secrets store is unavailable")?;
+            let meta = secrets.0.revoke(&id)?;
+            serde_json::to_value(meta).map_err(|e| e.to_string())
+        }
         Action::FrontState { path, dir, after_seq, epoch } => {
             let real = phone::allowed_path(&path, &folders(app), &env::home())?;
             let front = app

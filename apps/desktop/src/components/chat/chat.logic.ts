@@ -36,6 +36,9 @@ import { CHAT_VIEWS, nextChatView, setChatView, toggleChanges } from "@/lib/chat
 import { hasDeskModifier } from "@/lib/platform";
 import { chatOwnsSelectAll, formatChatTranscript, isChatSelectAllKey, isTextField, shouldSelectComposerFirst } from "@/lib/chatSelection";
 import { commandRows, deskCommands, findCommand, matching, parseCommand, typedCommand, type CommandRow } from "@/lib/slashCommands";
+import { createChatSecret, revokeChatSecret } from "@/lib/chatSecrets";
+import { detectPastedSecret, type ChatSecretMeta, type DetectedSecret } from "@desk2/protocol";
+import { SecretDetectBar, SecretDialog, SecretPill } from "./SecretDialog";
 import { parseOwnerShell } from "@/lib/ownerShell";
 import type { PickedAttachment, Thread, ThreadMeta } from "@/lib/chatStore";
 import { insertMark, isImage, pastedFiles, previewOf, renumberMarks } from "@/lib/attachments";
@@ -136,7 +139,7 @@ export interface ChatPaneProps {
   swarms?: boolean;
   actions: {
     /** `swarm`: the owner turned the button "Rój" on for this message. */
-    send: (text: string, attachments: PickedAttachment[], swarm?: true) => void;
+    send: (text: string, attachments: PickedAttachment[], swarm?: true, secretIds?: string[]) => void;
     /** Messages written while the agent works; without a queue the composer waits for the end of the turn. */
     queue?: MessageQueue;
     enqueue?: (text: string, attachments: PickedAttachment[], swarm?: true, when?: "now" | "after") => void;
@@ -241,6 +244,15 @@ interface PaneState {
   partialDraft: string;
   /** Files are held over the conversation. */
   dropping: boolean;
+  secretOpen: boolean;
+  secretInitName: string;
+  secretInitValue: string;
+  secretFromPaste: boolean;
+  secretBusy: boolean;
+  secretError: string;
+  detectedSecret: DetectedSecret | null;
+  draftSecrets: ChatSecretMeta[];
+  sentSecrets: Record<number, ChatSecretMeta[]>;
   /** Files being read; each has an empty tile. */
   loading: number;
   /** The text that is being improved. Once the field says something else, its answer is of no use. */
@@ -387,6 +399,15 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       listening: false,
       partialDraft: "",
       dropping: false,
+      secretOpen: false,
+      secretInitName: "",
+      secretInitValue: "",
+      secretFromPaste: false,
+      secretBusy: false,
+      secretError: "",
+      detectedSecret: null,
+      draftSecrets: [],
+      sentSecrets: {},
       loading: 0,
       improving: null,
       commands: null,
@@ -1164,6 +1185,17 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       return true;
     }
     if (own === "model") return done("", "model");
+    if (own === "secret") {
+      this.setDraft("", {
+        menu: "",
+        secretOpen: true,
+        secretInitName: "",
+        secretInitValue: "",
+        secretFromPaste: false,
+        secretError: "",
+      });
+      return true;
+    }
     if (meta.mirror) return false;
     if (own === "clear") return actions.clear?.() ? done(cmd.args) : say("Poczekaj, aż agent skończy odpowiedź");
     if (own === "rename") {
@@ -1201,7 +1233,17 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       const hist = this.field?.closest(".chat-appearance")?.querySelector<HTMLElement>(".history");
       if (hist) hist.scrollTop = 0;
     }
-    actions.send(text, attachments, ...how);
+    const draftSecrets = this.state.draftSecrets;
+    const secretIds = draftSecrets.length ? draftSecrets.map((sec) => sec.id) : undefined;
+    if (draftSecrets.length) {
+      const turnIdx = chat.turns.length;
+      this.setState({
+        draftSecrets: [],
+        detectedSecret: null,
+        sentSecrets: { ...this.state.sentSecrets, [turnIdx]: draftSecrets },
+      });
+    }
+    actions.send(text, attachments, swarm ? true : undefined, secretIds);
   }
 
   /** Dictated text goes where the draft is; a message that waited for it goes out. */
@@ -1528,6 +1570,36 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
                   hasText: !!t.text,
                   files,
                   hasFiles: files.length > 0,
+                  secretPills: (() => {
+                    const list = s.sentSecrets[ti];
+                    if (!list?.length) return null;
+                    return createElement(
+                      "div",
+                      { className: "sent-files" },
+                      list.map((sec) =>
+                        createElement(SecretPill, {
+                          key: sec.id,
+                          secret: sec,
+                          mode: "sent",
+                          state: sec.revoked ? "revoked" : Date.now() >= sec.expiresAtMs ? "expired" : "active",
+                          tr: (txt: string) => this.tr(txt),
+                          onRemove: (id: string) => {
+                            void revokeChatSecret(id)
+                              .then((updated) => {
+                                const cur = this.state.sentSecrets[ti] ?? [];
+                                this.setState({
+                                  sentSecrets: {
+                                    ...this.state.sentSecrets,
+                                    [ti]: cur.map((item) => (item.id === id ? updated : item)),
+                                  },
+                                });
+                              })
+                              .catch((err) => this.props.toast(String(err)));
+                          },
+                        }),
+                      ),
+                    );
+                  })(),
                   images: t.attachments.filter(previewOf).map((p) => ({ name: base(p), src: previewOf(p) })),
                   hasImages: t.attachments.some(previewOf),
                   during: !!t.during,
@@ -1828,10 +1900,93 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       },
       paste: (e: ClipboardEvent) => {
         const files = pastedFiles(e.clipboardData);
-        if (!files.length || !actions.attachFiles) return;
-        e.preventDefault();
-        this.read(files, "paste");
+        if (files.length && actions.attachFiles) {
+          e.preventDefault();
+          this.read(files, "paste");
+          return;
+        }
+        const pasted = e.clipboardData?.getData("text/plain") ?? "";
+        const found = detectPastedSecret(pasted);
+        if (found) {
+          this.setState({ detectedSecret: found });
+        }
       },
+      openSecret: () => {
+        this.setState({
+          menu: "",
+          secretOpen: true,
+          secretInitName: "",
+          secretInitValue: "",
+          secretFromPaste: false,
+          secretError: "",
+        });
+      },
+      secretDetectBar: s.detectedSecret
+        ? createElement(SecretDetectBar, {
+            detected: s.detectedSecret,
+            tr: (txt: string) => this.tr(txt),
+            onDismiss: () => this.setState({ detectedSecret: null }),
+            onSavePrivately: (detected: DetectedSecret) => {
+              this.setState({
+                secretOpen: true,
+                secretInitName: detected.suggestedName,
+                secretInitValue: detected.raw,
+                secretFromPaste: true,
+                secretError: "",
+              });
+            },
+          })
+        : null,
+      draftSecretsBar: s.draftSecrets.length
+        ? createElement(
+            "div",
+            { className: "attached row", style: { flexWrap: "wrap", gap: "6px" } },
+            s.draftSecrets.map((sec) =>
+              createElement(SecretPill, {
+                key: sec.id,
+                secret: sec,
+                mode: "draft",
+                tr: (txt: string) => this.tr(txt),
+                onRemove: (id: string) => {
+                  this.setState({ draftSecrets: this.state.draftSecrets.filter((item) => item.id !== id) });
+                  void revokeChatSecret(id).catch((err) => this.props.toast(String(err)));
+                },
+              }),
+            ),
+          )
+        : null,
+      secretDialog: s.secretOpen
+        ? createElement(SecretDialog, {
+            open: true,
+            initialName: s.secretInitName,
+            initialValue: s.secretInitValue,
+            busy: s.secretBusy,
+            saveError: s.secretError,
+            tr: (txt: string) => this.tr(txt),
+            onClose: () => this.setState({ secretOpen: false, secretError: "", secretBusy: false }),
+            onSubmit: async (label: string, value: string) => {
+              this.setState({ secretBusy: true, secretError: "" });
+              try {
+                const created = await createChatSecret(label, value, this.id);
+                if (this.state.secretFromPaste && this.state.detectedSecret) {
+                  const cleaned = this.draft
+                    .replace(this.state.detectedSecret.raw, "")
+                    .replace(/\s{2,}/g, " ")
+                    .trim();
+                  this.setDraft(cleaned, { detectedSecret: null });
+                }
+                this.setState({
+                  secretOpen: false,
+                  secretBusy: false,
+                  secretError: "",
+                  draftSecrets: [...this.state.draftSecrets, created],
+                });
+              } catch (err) {
+                this.setState({ secretBusy: false, secretError: String(err) });
+              }
+            },
+          })
+        : null,
       dropping: s.dropping,
       dragOver: (e: DragEvent) => {
         if (!hasFileDrag(e.dataTransfer) || !actions.attachFiles) return;
