@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-conflict-ignore-in-turn"
+description = "Enables the conflict_ignore_in_turn command without any pre-configured scope."
+commands.allow = ["conflict_ignore_in_turn"]
+
+[[permission]]
+identifier = "deny-conflict-ignore-in-turn"
+description = "Denies the conflict_ignore_in_turn command without any pre-configured scope."
+commands.deny = ["conflict_ignore_in_turn"]
