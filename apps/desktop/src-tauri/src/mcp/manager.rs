@@ -106,6 +106,7 @@ impl McpEngine {
         let why = match action {
             WriteAction::OpenSession(req) => self.why_ask_to_open(session, &lead, req, args),
             WriteAction::CreateWorktree { project_path, .. } => return self.rule_in_project(session, project_path),
+            WriteAction::CompletePlanItem { project_path: Some(project_path), .. } => return self.rule_in_project(session, project_path),
             WriteAction::SendTask { slug, .. } => self.why_ask_about_child(session, &lead, slug, true),
             WriteAction::StopSessionWork { slug, .. } => self.why_ask_about_child(session, &lead, slug, true),
             WriteAction::CloseSession { slug, .. } => match self.host.child_session(&lead, slug) {
@@ -520,7 +521,7 @@ mod tests {
         // The Manager's own work goes on.
         d.call("open_session", d.open()).unwrap();
         // The list of what goes without a card is closed: a new write tool has to ask.
-        let free = ["open_session", "create_worktree", "send_task", "stop_session_work", "set_session_model", "close_session"];
+        let free = ["open_session", "create_worktree", "send_task", "stop_session_work", "set_session_model", "close_session", "complete_plan_item"];
         // Two are tried above, eight are below, and computer_control has its own gate before this rule.
         assert_eq!(WRITE_TOOLS.iter().filter(|t| !free.contains(t)).count(), 11, "a new write tool: add it to the cases here");
         for action in [
@@ -816,5 +817,41 @@ mod tests {
         let deep = Desk::with("seschat:grandchild", Permission::Yolo);
         deep.engine.set_orchestration_policy(orchestrator::OrchPolicy { nest_limit: 1, ..Default::default() });
         assert!(deep.call("open_session", deep.open()).unwrap_err().contains("Limit"));
+    }
+
+    #[test]
+    fn a_manager_with_yolo_completes_plan_items_in_its_own_project_without_asking() {
+        let d = Desk::new();
+        let other = d.other_project("inny");
+        let own_item = d.engine.add_plan_item_desktop(&d.project, "Own task", "", "owner").unwrap();
+        let other_item = d.engine.add_plan_item_desktop(&other, "Other task", "", "owner").unwrap();
+
+        let done = d
+            .call(
+                "complete_plan_item",
+                json!({
+                    "ids": [own_item.id, other_item.id],
+                    "version": "2.0.29",
+                    "commit": "abc1234",
+                    "reason": "wydane"
+                }),
+            )
+            .unwrap();
+        assert_eq!(done["withoutAsking"], true);
+        assert_eq!(done["updatedCount"], 1);
+        assert_eq!(done["completedIds"], json!([own_item.id]));
+        // Item from another project is never touched by a call scoped to the Manager's project.
+        assert_eq!(done["notFound"], json!([other_item.id]));
+        assert_eq!(d.engine.plan_items(Some(&other)).len(), 1);
+        assert_eq!(d.engine.plan_items(Some(&d.project)).len(), 0);
+
+        // Explicitly targeting another project asks the owner.
+        assert!(
+            d.card(
+                "complete_plan_item",
+                json!({ "id": other_item.id, "projectPath": other })
+            )
+            .contains("inny projekt niż projekt Kierownika")
+        );
     }
 }

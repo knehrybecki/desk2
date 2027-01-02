@@ -3122,6 +3122,10 @@ export interface McpPlanItem {
   status: string;
   createdBy: string;
   createdMs: number;
+  doneAtMs?: number;
+  shippedVersion?: string;
+  shippedCommit?: string;
+  doneReason?: string;
 }
 
 export interface McpNotificationEvent {
