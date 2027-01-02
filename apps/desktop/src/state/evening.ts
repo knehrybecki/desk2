@@ -1,7 +1,7 @@
 import { useEffect, useMemo } from "react";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
-import type { EveningMove, EveningView } from "@desk2/protocol";
+import type { EveningMove, EveningStartOptions, EveningView } from "@desk2/protocol";
 import { api } from "@/lib/api";
 import { isTauriRuntime } from "@/lib/runtime";
 
@@ -9,8 +9,8 @@ const KEY = ["evening"];
 
 export interface Evening {
   view: EveningView;
-  /** `moves`: the accounts whose sessions may go on at another one this night. */
-  start: (hour: number, lid: boolean, moves?: EveningMove[]) => Promise<void>;
+  /** `moves`: the accounts whose sessions may go on at another one this night. `options`: timed away mode and recorded reversible default decisions. */
+  start: (hour: number, lid: boolean, moves?: EveningMove[], options?: EveningStartOptions) => Promise<void>;
   end: () => Promise<void>;
 }
 
@@ -38,7 +38,7 @@ export function useEvening(): Evening | undefined {
   useChanges(qc);
   return useMemo(() => data && {
     view: data,
-    start: async (hour, lid, moves) => { qc.setQueryData(KEY, await api.eveningStart(hour, lid, moves)); },
+    start: async (hour, lid, moves, options) => { qc.setQueryData(KEY, await api.eveningStart(hour, lid, moves, options)); },
     end: async () => { qc.setQueryData(KEY, await api.eveningEnd()); },
   }, [data, qc]);
 }

@@ -9,6 +9,7 @@ import { onboardingProgress } from "@/lib/onboarding";
 import { useProgramStatuses } from "@/lib/programStatus";
 import { isTauriRuntime } from "@/lib/runtime";
 import { sessionOverrides } from "@/lib/sessionOverrides";
+import { createPreflightController, type PreflightController } from "@/lib/eveningPreflight";
 import { morningFixtureActs } from "@/lib/morningFixture";
 import { threadOf } from "@/lib/notices";
 import { workSince } from "@/lib/workSince";
@@ -90,6 +91,13 @@ export function NativeStartView() {
     return workRows(model, workSince(states, threads), now).map((r) => ({ ...r, account: paidBy.get(r.slug) }));
   }, [layout, projects, sessions, hiddenSessions, states, branches, now, accounts, programs, threads, agents, flowRuns, chatDir, disks, tr, kept]);
 
+  const preflight = useMemo<PreflightController>(() => createPreflightController(store, queue, {
+    start: api.chatStart,
+    send: api.chatSend,
+    answer: api.chatAnswerPermission,
+    close: api.chatClose,
+  }), [store, queue]);
+
   const morningActs = useMemo<MorningActs>(() => (isTauriRuntime() ? {
     // The page asks before the store of the chats has heard of the same change.
     spent: async (slug) => { await Promise.resolve(); return nights.spentAt(slug); },
@@ -98,6 +106,18 @@ export function NativeStartView() {
       const thread = threadOf(chat);
       if (!thread || !store.get(thread)) return false;
       queue.add(thread, fill(tr("Cofam odpowiedź „{answer}” na pytanie „{question}”. Przerwij to, co z niej wynika, i napisz, co już zrobiłeś. Potem zadaj to pytanie jeszcze raz i poczekaj na odpowiedź."), { answer, question }), []);
+      return true;
+    },
+    changeDecision: (d, nextChoice) => {
+      const thread = threadOf(d.chat);
+      if (!thread || !store.get(thread)) return false;
+      queue.add(thread, fill(tr("Zmieniam decyzję podjętą za mnie dla pytania „{question}”: zamiast „{before}” zastosuj „{after}” i zaktualizuj zmiany."), { question: d.question, before: d.chosen, after: nextChoice }), []);
+      return true;
+    },
+    undoDecision: (d) => {
+      const thread = threadOf(d.chat);
+      if (!thread || !store.get(thread)) return false;
+      queue.add(thread, fill(tr("Cofam domyślną decyzję „{answer}” dla pytania „{question}”. Wycofaj to, co z niej wynika, i zapytaj mnie ponownie."), { answer: d.chosen, question: d.question }), []);
       return true;
     },
     // Asked again when the sessions change: at the start they are not known yet.
@@ -218,6 +238,7 @@ export function NativeStartView() {
       onEnableAllFeatures={enableAllFeatures}
       bar={bar}
       evening={evening}
+      preflight={preflight}
       morningActs={morningActs}
       onError={toast}
       onNewProject={() => desk.setNewProjectOpen(true)}

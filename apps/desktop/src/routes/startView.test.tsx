@@ -314,6 +314,69 @@ describe("done for today", () => {
     await click("Wracam");
     expect(e.end).toHaveBeenCalledTimes(1);
   });
+
+  it("supports shorter away modes, gathers preflight questions with hard brake block, and records skipped defaults", async () => {
+    set(noticeFixture("#/?notices=none"));
+    const e = evening();
+    const deliver = vi.fn(() => [
+      { id: "pre:s1:1", chat: "s1", name: "Poprawka koszyka", agent: "claude", project: "sklep-online", question: "Format eksportu?", chosen: "CSV", alternatives: ["XLSX"], reversibility: "1 parametr" },
+    ]);
+    const preflight = {
+      gather: vi.fn(async (_w: any, _label: string, onProgress: any) => {
+        const res = {
+          done: true,
+          sessions: [{ slug: "s1", threadId: "t1", title: "Poprawka koszyka", place: "sklep-online", agent: "claude", delivery: "during" as const, status: "done" as const, count: 2 }],
+          questions: [
+            {
+              id: "pre:s1:brake", chat: "s1", threadId: "t1", sessionName: "Poprawka koszyka", agent: "claude", project: "sklep-online", delivery: "during" as const,
+              question: "Opublikować pakiet?", options: [{ id: "o0", label: "Opublikuj", detail: "", reversible: false }, { id: "o1", label: "Czekaj", detail: "", reversible: true }],
+              defaultIndex: -1, reversibilityNote: "", brakeBlocked: true,
+            },
+            {
+              id: "pre:s1:1", chat: "s1", threadId: "t1", sessionName: "Poprawka koszyka", agent: "claude", project: "sklep-online", delivery: "during" as const,
+              question: "Format eksportu?", options: [{ id: "o0", label: "CSV", detail: "", reversible: true }, { id: "o1", label: "XLSX", detail: "", reversible: true }],
+              defaultIndex: 0, reversibilityNote: "1 parametr", brakeBlocked: false,
+            },
+          ],
+        };
+        onProgress(res);
+        return res;
+      }),
+      deliver,
+    };
+    await show({ evening: e, work: [works], preflight });
+    await click("Kończę na dziś");
+    await click("Na godzinę");
+    expect(host.querySelector(".kd-window footer .is-main")!.textContent).toBe("Wychodzę na godzinę");
+    await click("Zapytaj sesje z góry");
+    expect(text()).toContain("Zgoda hamulca");
+    expect(host.querySelector('[data-preflight="brake"] button')).toBeNull();
+    expect(text()).toContain("Format eksportu?");
+    await go();
+    expect(deliver).toHaveBeenCalledTimes(1);
+    expect(e.start).toHaveBeenCalledWith(7, false, [], {
+      mode: "hour",
+      durationMin: 60,
+      decisions: [expect.objectContaining({ id: "pre:s1:1", chosen: "CSV" })],
+    });
+  });
+
+  it("shows the all-clear state when preflight returns zero questions", async () => {
+    set(noticeFixture("#/?notices=none"));
+    const e = evening();
+    const preflight = {
+      gather: vi.fn(async (_w: any, _label: string, onProgress: any) => {
+        const res = { done: true, sessions: [], questions: [] };
+        onProgress(res);
+        return res;
+      }),
+      deliver: vi.fn(() => []),
+    };
+    await show({ evening: e, work: [works], preflight });
+    await click("Kończę na dziś");
+    await click("Zapytaj sesje z góry");
+    expect(text()).toContain("Wszystko jasne — żadna sesja nie potrzebuje decyzji");
+  });
 });
 
 describe("the rest of Start", () => {

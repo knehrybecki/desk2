@@ -66,6 +66,8 @@ export function silenceSaid(time: string, work: number, tr: Tr): string {
 }
 export const waitTill =(n: number, tr: Tr) =>
   count(n, [tr("Bez odpowiedzi {n} sesja poczeka do rana."), tr("Bez odpowiedzi {n} sesje poczekają do rana."), tr("Bez odpowiedzi {n} sesji poczeka do rana.")]);
+export const autoDecisionCount = (n: number, tr: Tr) =>
+  count(n, [tr("{n} decyzja podjęta za Ciebie"), tr("{n} decyzje podjęte za Ciebie"), tr("{n} decyzji podjętych za Ciebie")]);
 
 /** Over the questions of the window; there are at most three. */
 export const questionsTitle = (n: number, tr: Tr) => [tr("Jedno pytanie przed końcem"), tr("Dwa pytania przed końcem"), tr("Trzy pytania przed końcem")][n - 1];

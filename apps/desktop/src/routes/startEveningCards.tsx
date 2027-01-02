@@ -65,3 +65,56 @@ export function EveningCard({ card: c, pick, failed, busy, now, until, accounts,
     </fieldset>
   );
 }
+
+import { PREFLIGHT_SKIP, type PreflightQuestion } from "@/lib/eveningPreflight";
+
+/** One anticipated question gathered ahead of leaving. Brake-blocked questions NEVER have a default or pre-approval button. */
+export function PreflightCard({ question: q, pick, busy, onPick }: {
+  question: PreflightQuestion; pick?: string; busy: boolean; onPick: (choice: string | null) => void;
+}) {
+  const tr = useTr();
+  const deliveryLabel = q.delivery === "during" ? tr("trafi w trakcie tury") : tr("trafi po bieżącym kroku");
+  if (q.brakeBlocked || q.defaultIndex < 0) {
+    return (
+      <fieldset className="kd-ask s-lit" data-card={q.id} data-preflight="brake" disabled={busy}>
+        <i className="s-lamp" aria-hidden="true" />
+        <legend>
+          <span className="kd-who">
+            <span className="kd-sort"><Lock size={13} aria-hidden="true" />{tr("Zgoda hamulca")}</span>
+            <span>{q.sessionName}</span>
+            {q.project && <span>· {q.project}</span>}
+          </span>
+          {q.question}
+        </legend>
+        <p className="st-dim">{tr("Ta sprawa wymaga osobnej zgody — hamulec zatrzyma sesję w momencie wykonania i nigdy nie wybierze opcji domyślnej.")}</p>
+      </fieldset>
+    );
+  }
+  const active = pick ?? PREFLIGHT_SKIP;
+  return (
+    <fieldset className="kd-ask" data-card={q.id} data-preflight="ordinary" disabled={busy}>
+      <legend>
+        <span className="kd-who">
+          <span>{q.sessionName}</span>
+          {q.project && <span>· {q.project}</span>}
+          <span className="kd-tag">{deliveryLabel}</span>
+        </span>
+        {q.question}
+      </legend>
+      {q.reversibilityNote && <p className="st-dim">{q.reversibilityNote}</p>}
+      <div className="st-acts" role="group">
+        {q.options.map((opt, idx) => {
+          const isDefault = idx === q.defaultIndex;
+          return (
+            <button key={opt.id} type="button" className="chip kd-pick" data-rec={isDefault ? "true" : undefined} aria-pressed={active === opt.id} onClick={() => onPick(active === opt.id ? PREFLIGHT_SKIP : opt.id)}>
+              {opt.label}{isDefault && <em> {tr("domyślna · odwracalna")}</em>}
+            </button>
+          );
+        })}
+        <button type="button" className="chip kd-pick is-skip" aria-pressed={active === PREFLIGHT_SKIP} onClick={() => onPick(PREFLIGHT_SKIP)}>
+          {tr("Pomiń (użyj domyślnej)")}
+        </button>
+      </div>
+    </fieldset>
+  );
+}

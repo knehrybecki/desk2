@@ -44,13 +44,18 @@ export function doneOf(results: readonly Result[], finished: readonly Notice[]):
   return all.filter((n, i) => all.findIndex((x) => x.chat === n.chat) === i);
 }
 
-export type Moved = Exclude<EveningStep, { is: "said" }>;
+export type AutoDecisionStep = Extract<EveningStep, { is: "autoDecision" }>;
+export function autoDecisionsOf(steps: readonly EveningStep[]): AutoDecisionStep[] {
+  return steps.filter((s): s is AutoDecisionStep => s.is === "autoDecision");
+}
+
+export type Moved = Exclude<EveningStep, { is: "said" } | { is: "autoDecision" }>;
 export interface WentOn { chat: string; name: string; agent: string; project: string; steps: Moved[] }
 /** What Desk did by itself, by conversation. Tests that wait for the owner stand among what has stopped, not here. */
 export function wentOn(steps: readonly EveningStep[], stopped: readonly Notice[]): WentOn[] {
   const out = new Map<string, WentOn>();
   for (const s of steps) {
-    if (s.is === "said" || (s.is === "tests" && stopped.some((n) => n.chat === s.chat && n.request.split("\n").at(-1) === s.branch))) continue;
+    if (s.is === "said" || s.is === "autoDecision" || (s.is === "tests" && stopped.some((n) => n.chat === s.chat && n.request.split("\n").at(-1) === s.branch))) continue;
     const { chat, name, agent, project } = s;
     out.set(chat, { chat, name, agent, project, steps: [...(out.get(chat)?.steps ?? []), s] });
   }

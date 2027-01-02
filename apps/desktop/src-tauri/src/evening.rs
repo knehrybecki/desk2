@@ -24,6 +24,10 @@ use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 /// The silence has begun, has another hour, or is over.
 pub const EVENT: &str = "evening://changed";
 const HOURS: std::ops::RangeInclusive<u32> = 5..=9;
+/// Allowed durations in minutes for shorter away modes (1h, 2h, 3h, 4h).
+const DURATIONS_MIN: [u32; 4] = [60, 120, 180, 240];
+/// Maximum recorded preflight default decisions per away period.
+const MAX_AUTO_DECISIONS: usize = 30;
 /// Said before the guard of `coffee.rs` lets the computer sleep.
 const LOW_BATTERY: u8 = 20;
 /// Between two steps nobody works for a moment.
@@ -73,11 +77,39 @@ pub enum By<'a> {
     Phone(&'a str),
 }
 
+/// Length mode of "Done for today" / away silence.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AwayMode {
+    Hour,
+    Hours,
+    #[default]
+    Night,
+}
+
 /// Agreed to for one night: once `from` is used up, its sessions may go on at `to`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Move {
     from: String,
     to: String,
+}
+
+/// Reversible default decision recorded when the owner skips a preflight question before leaving.
+/// Never represents a safety brake approval (`Send`, `Pay`, `Publish`, `Delete`, `ProjectRule`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutoDecision {
+    pub id: String,
+    pub chat: String,
+    pub name: String,
+    pub agent: String,
+    pub project: String,
+    pub question: String,
+    pub chosen: String,
+    #[serde(default)]
+    pub alternatives: Vec<String>,
+    #[serde(default)]
+    pub reversibility: String,
 }
 
 /// What Desk did by itself while it was silent. `name`, `agent` and `project`: of the session, as it was called then.
@@ -93,6 +125,21 @@ enum Step {
         #[serde(default, skip_deserializing)]
         now: String,
     },
+    /// Reversible default option taken by an agent for a skipped preflight question.
+    AutoDecision {
+        at: u64,
+        id: String,
+        chat: String,
+        name: String,
+        agent: String,
+        project: String,
+        question: String,
+        chosen: String,
+        #[serde(default)]
+        alternatives: Vec<String>,
+        #[serde(default)]
+        reversibility: String,
+    },
     /// What was said although it was silent: the battery, or that all work has stopped.
     Said { at: u64, battery: bool },
 }
@@ -100,7 +147,7 @@ enum Step {
 impl Step {
     fn chat(&mut self) -> Option<&mut String> {
         match self {
-            Self::Moved { chat, .. } | Self::Tests { chat, .. } => Some(chat),
+            Self::Moved { chat, .. } | Self::Tests { chat, .. } | Self::AutoDecision { chat, .. } => Some(chat),
             Self::Said { .. } => None,
         }
     }
@@ -112,6 +159,8 @@ impl Step {
 struct Morning {
     since: u64,
     ended: u64,
+    #[serde(default)]
+    mode: AwayMode,
     /// The oldest first.
     steps: Vec<Step>,
     /// As the list of the owner had it at the end. Reading them there takes nothing away here.
@@ -141,6 +190,8 @@ struct Night {
     used: BTreeMap<String, BTreeSet<String>>,
     since: u64,
     until: u64,
+    #[serde(default)]
+    mode: AwayMode,
     /// What the owner had set for the lid before this night.
     lid: Option<Level>,
     /// When it was last said that all work has stopped.
@@ -279,11 +330,16 @@ impl Evening {
     }
 
     /// Another hour for the same night, or a new one. `lid`: what was set for the lid when this night changes it.
+    #[cfg(test)]
     fn begin(&self, now: u64, until: u64, lid: Option<Level>, low: bool) -> Result<(), String> {
+        self.begin_with_mode(now, until, lid, low, AwayMode::Night)
+    }
+
+    fn begin_with_mode(&self, now: u64, until: u64, lid: Option<Level>, low: bool, mode: AwayMode) -> Result<(), String> {
         let mut night = self.night();
         let next = match &*night {
-            Some(n) if self.silence.is_on(now) => Night { until, lid: n.lid.or(lid), ..n.clone() },
-            _ => Night { since: now, until, lid, low, ..Night::default() },
+            Some(n) if self.silence.is_on(now) => Night { until, mode, lid: n.lid.or(lid), ..n.clone() },
+            _ => Night { since: now, until, mode, lid, low, ..Night::default() },
         };
         self.save(&next)?;
         self.silence.until(until);
@@ -338,6 +394,7 @@ fn next<T: TimeZone>(hour: u32, now: &NaiveDateTime, on: impl Fn(&NaiveDateTime)
 struct Hours {
     since: u64,
     until: u64,
+    mode: AwayMode,
     moves: Vec<Move>,
 }
 
@@ -373,7 +430,7 @@ fn morning_view<R: Runtime>(app: &AppHandle<R>) -> Option<Morning> {
 
 fn view(app: &AppHandle) -> View {
     let evening = app.state::<Evening>();
-    let night = evening.night().as_ref().filter(|n| remote::now() < n.until).map(|n| Hours { since: n.since, until: n.until, moves: n.moves.clone() });
+    let night = evening.night().as_ref().filter(|n| remote::now() < n.until).map(|n| Hours { since: n.since, until: n.until, mode: n.mode, moves: n.moves.clone() });
     View {
         night,
         battery: coffee::battery(),
@@ -387,19 +444,28 @@ fn view(app: &AppHandle) -> View {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "act", rename_all = "camelCase")]
 pub enum Act {
-    /// Begins the silence, or gives it another hour. `lid`: only what the owner has changed there.
-    Start { hour: u32, #[serde(default)] lid: Option<bool> },
+    /// Begins the silence, or gives it another hour/duration. `lid`: only what the owner has changed there.
+    Start {
+        #[serde(default)]
+        hour: Option<u32>,
+        #[serde(default)]
+        lid: Option<bool>,
+        #[serde(default)]
+        mode: Option<AwayMode>,
+        #[serde(default, rename = "durationMin")]
+        duration_min: Option<u32>,
+    },
     End,
 }
 
 /// For a phone, which may keep another time than this computer: so the hour as the clock here shows it. It names no
 /// session, so a phone gets it also while Desk is locked.
 pub fn for_phone(app: &AppHandle) -> Value {
-    let night = app.state::<Evening>().night().as_ref().filter(|n| remote::now() < n.until).map(|n| (n.since, n.until));
+    let night = app.state::<Evening>().night().as_ref().filter(|n| remote::now() < n.until).map(|n| (n.since, n.until, n.mode));
     let hour = |at: u64| i64::try_from(at).ok().and_then(|at| Local.timestamp_opt(at, 0).earliest()).map(|t| t.hour());
     let coffee = &app.state::<AppCoffee>().0;
     json!({
-        "night": night.map(|(since, until)| json!({ "since": since, "until": until, "hour": hour(until) })),
+        "night": night.map(|(since, until, mode)| json!({ "since": since, "until": until, "hour": hour(until), "mode": mode })),
         "lid": coffee.level() == Level::Lid,
         "lidAsks": coffee.lid_asks(),
     })
@@ -409,12 +475,13 @@ pub fn for_phone(app: &AppHandle) -> Value {
 pub fn from_phone(app: &AppHandle, act: Act, node: &str) -> Result<Value, String> {
     app.state::<lock::Lock>().begin_unlocked()?;
     match act {
-        Act::Start { hour, lid } => {
+        Act::Start { hour, lid, mode, duration_min } => {
             // Nobody would see the question for a password, and the phone would wait for it.
             if lid == Some(true) && app.state::<AppCoffee>().0.lid_asks() {
                 return Err(tr!("Pracę z zamkniętą klapą włącz pierwszy raz na Macu, bo zapyta o hasło.", "Switch on work with the lid closed on the Mac the first time: it asks for a password.").into());
             }
-            start(app, hour, lid, vec![])?;
+            let effective = mode.unwrap_or(if duration_min.is_some() { AwayMode::Hour } else { AwayMode::Night });
+            start(app, hour, lid, vec![], effective, duration_min, vec![])?;
         }
         Act::End => back(app, By::Phone(node)),
     }
@@ -432,9 +499,19 @@ pub fn evening_view(app: AppHandle) -> View {
 }
 
 #[tauri::command(async)]
-pub fn evening_start(app: AppHandle, desk: State<lock::Lock>, hour: u32, lid: bool, moves: Option<Vec<Move>>) -> Result<View, String> {
+pub fn evening_start(
+    app: AppHandle,
+    desk: State<lock::Lock>,
+    hour: Option<u32>,
+    lid: bool,
+    moves: Option<Vec<Move>>,
+    mode: Option<AwayMode>,
+    duration_min: Option<u32>,
+    decisions: Option<Vec<AutoDecision>>,
+) -> Result<View, String> {
     crate::unlocked(&desk)?;
-    start(&app, hour, Some(lid), moves.unwrap_or_default())?;
+    let effective = mode.unwrap_or(if duration_min.is_some() { AwayMode::Hour } else { AwayMode::Night });
+    start(&app, hour, Some(lid), moves.unwrap_or_default(), effective, duration_min, decisions.unwrap_or_default())?;
     Ok(view(&app))
 }
 
@@ -517,13 +594,37 @@ pub fn evening_end(app: AppHandle, desk: State<lock::Lock>) -> Result<View, Stri
 }
 
 /// `lid`: none leaves it as it is.
-fn start(app: &AppHandle, hour: u32, lid: Option<bool>, moves: Vec<Move>) -> Result<(), String> {
-    if !HOURS.contains(&hour) {
-        return Err(tr!("Cisza trwa do godziny między 5:00 a 9:00.", "The silence ends at an hour between 5:00 and 9:00.").into());
-    }
-    let until = next(hour, &Local::now().naive_local(), |t| Local.from_local_datetime(t))
-        .and_then(|t| u64::try_from(t.timestamp()).ok())
-        .ok_or_else(|| tr!("Nie udało się ustawić godziny.", "The hour could not be set.").to_string())?;
+fn start(
+    app: &AppHandle,
+    hour: Option<u32>,
+    lid: Option<bool>,
+    moves: Vec<Move>,
+    mode: AwayMode,
+    duration_min: Option<u32>,
+    decisions: Vec<AutoDecision>,
+) -> Result<(), String> {
+    let now = remote::now();
+    let (until, effective_mode) = if mode != AwayMode::Night || duration_min.is_some() {
+        let mins = duration_min.unwrap_or(match mode {
+            AwayMode::Hour => 60,
+            AwayMode::Hours => 180,
+            AwayMode::Night => 60,
+        });
+        if !DURATIONS_MIN.contains(&mins) {
+            return Err(tr!("Wyjście czasowe może trwać 1, 2, 3 albo 4 godziny.", "A timed away period can last 1, 2, 3 or 4 hours.").into());
+        }
+        let resolved = if mins == 60 { AwayMode::Hour } else { AwayMode::Hours };
+        (now.saturating_add(u64::from(mins) * 60), resolved)
+    } else {
+        let h = hour.unwrap_or(7);
+        if !HOURS.contains(&h) {
+            return Err(tr!("Cisza trwa do godziny między 5:00 a 9:00.", "The silence ends at an hour between 5:00 and 9:00.").into());
+        }
+        let at = next(h, &Local::now().naive_local(), |t| Local.from_local_datetime(t))
+            .and_then(|t| u64::try_from(t.timestamp()).ok())
+            .ok_or_else(|| tr!("Nie udało się ustawić godziny.", "The hour could not be set.").to_string())?;
+        (at, AwayMode::Night)
+    };
     let coffee = &app.state::<AppCoffee>().0;
     let before = coffee.level();
     // It may ask for a password and wait for it, so before anything else has changed.
@@ -534,12 +635,31 @@ fn start(app: &AppHandle, hour: u32, lid: Option<bool>, moves: Vec<Move>) -> Res
     let evening = app.state::<Evening>();
     let turn = evening.turn();
     let low = coffee::on_battery().is_some_and(|p| p <= LOW_BATTERY);
-    let began = evening.begin(remote::now(), until, shut.then_some(before), low);
+    let began = evening.begin_with_mode(now, until, shut.then_some(before), low, effective_mode);
     if began.is_err() && shut {
         let _ = coffee.set(before);
     }
     began?;
-    evening.change(|n| n.agree(moves));
+    evening.change(|n| {
+        n.agree(moves);
+        for d in decisions.into_iter().take(MAX_AUTO_DECISIONS) {
+            if d.question.trim().is_empty() || d.chosen.trim().is_empty() {
+                continue;
+            }
+            n.step(Step::AutoDecision {
+                at: now,
+                id: d.id,
+                chat: d.chat,
+                name: d.name,
+                agent: d.agent,
+                project: d.project,
+                question: d.question,
+                chosen: d.chosen,
+                alternatives: d.alternatives,
+                reversibility: d.reversibility,
+            });
+        }
+    });
     evening.keep(None);
     if lid == Some(false) {
         // Switched off by the owner: what this night had set, or the owner before it.
@@ -580,7 +700,7 @@ fn end<R: Runtime>(app: &AppHandle<R>, evening: &Evening, by: By) {
     lid_back(coffee, night.lid);
     // Desk may have been off at the hour, so it is not always now.
     let ended = remote::now().min(night.until);
-    evening.keep(Some(Morning { since: night.since, ended, steps: night.steps, results: inbox::results(app, night.since), seen: None }));
+    evening.keep(Some(Morning { since: night.since, ended, mode: night.mode, steps: night.steps, results: inbox::results(app, night.since), seen: None }));
     if let Some(r) = app.try_state::<remote::RemoteState>() {
         r.push().quiet_ends();
     }
@@ -912,7 +1032,7 @@ mod tests {
         let steps: Vec<_> = m.steps.iter().map(|s| match s {
             Step::Tests { chat, attempt, now, .. } => format!("tests {chat} {attempt} {now}"),
             Step::Moved { chat, from, to, .. } => format!("{chat} {from} {to}"),
-            Step::Said { .. } => String::new(),
+            Step::AutoDecision { .. } | Step::Said { .. } => String::new(),
         }).collect();
         assert_eq!(steps, ["tests c 2 none", "c home second", "c second third"], "one state of a branch, and every step leads to the session of now");
         moved(&app, "c", "d", "third".into(), "home".into());

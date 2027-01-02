@@ -237,6 +237,7 @@ import type {
   CoffeeLevel,
   CoffeeStatus,
   EveningMove,
+  EveningStartOptions,
   EveningView,
   ContextReport,
   Conversation,
@@ -1475,9 +1476,18 @@ export const api = {
       ? invoke<CoffeeStatus>("coffee_uninstall")
       : { level: "off", helperInstalled: false, sleepDisabled: false, stoppedBecause: null },
   eveningView: async (): Promise<EveningView> => (isTauriRuntime() ? invoke<EveningView>("evening_view") : eveningFixture()),
-  /** Silence until this hour, or another hour for the one that is on. `moves`: added to what was agreed to for this night. */
-  eveningStart: async (hour: number, lid: boolean, moves: EveningMove[] = []): Promise<EveningView> =>
-    isTauriRuntime() ? invoke<EveningView>("evening_start", { hour, lid, moves }) : eveningFixture({ hour, lid, moves }),
+  /** Silence until this hour or duration, or another hour for the one that is on. `moves`: added to what was agreed to for this night. */
+  eveningStart: async (hour: number, lid: boolean, moves: EveningMove[] = [], options?: EveningStartOptions): Promise<EveningView> =>
+    isTauriRuntime()
+      ? invoke<EveningView>("evening_start", {
+          hour,
+          lid,
+          moves,
+          ...(options?.mode ? { mode: options.mode } : {}),
+          ...(options?.durationMin !== undefined ? { durationMin: options.durationMin } : {}),
+          ...(options?.decisions?.length ? { decisions: options.decisions } : {}),
+        })
+      : eveningFixture({ hour, lid, moves, ...options }),
   /** The account a session may go on at this night, now that its own is used up. Null: none, it waits for the morning. */
   eveningAccount: async (conversation: string[], from: string): Promise<string | null> =>
     isTauriRuntime() ? invoke<string | null>("evening_account", { conversation, from }) : null,

@@ -1,5 +1,5 @@
-// "Done for today" and "I'm back", said or written to Desk. No model hears them, and there is nothing to agree to.
-import { EVENING_USUAL, eveningOrder, type EveningView } from "@desk2/protocol";
+// "Done for today", timed away, and "I'm back", said or written to Desk. No model hears them, and there is nothing to agree to.
+import { EVENING_USUAL, eveningOrder, type EveningMove, type EveningStartOptions, type EveningView } from "@desk2/protocol";
 import { clock, silenceSaid, type Tr } from "@/routes/startText";
 
 /** What Desk answers in one sentence; null: these words are for somebody else. */
@@ -7,7 +7,7 @@ export type EveningWords = (text: string) => Promise<string> | null;
 
 export interface EveningDesk {
   view: EveningView;
-  start: (hour: number, lid: boolean) => Promise<void>;
+  start: (hour: number, lid: boolean, moves?: EveningMove[], options?: EveningStartOptions) => Promise<void>;
   end: () => Promise<void>;
   /** How many sessions work now. */
   works: () => number;
@@ -23,7 +23,16 @@ export function sayEvening(text: string, { view, start, end, works, tr }: Evenin
       await end();
       return tr("Cisza skończona.");
     }
-    if (order.does === "refuse") return tr("Cisza może trwać do pełnej godziny od 5:00 do 9:00.");
+    if (order.does === "refuse") {
+      return order.reason === "duration"
+        ? tr("Wyjście czasowe może trwać 1, 2, 3 albo 4 godziny.")
+        : tr("Cisza może trwać do pełnej godziny od 5:00 do 9:00.");
+    }
+    if (order.durationMin !== undefined) {
+      const mode = order.mode ?? (order.durationMin === 60 ? "hour" : "hours");
+      await start(EVENING_USUAL, view.lid, undefined, { mode, durationMin: order.durationMin });
+      return silenceSaid(clock(now + order.durationMin * 60_000), works(), tr);
+    }
     // Said once more without an hour: the one that was chosen stays.
     if (night && order.hour === undefined) return silenceSaid(clock(night.until * 1000), works(), tr);
     const hour = order.hour ?? EVENING_USUAL;

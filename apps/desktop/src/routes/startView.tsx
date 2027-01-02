@@ -16,6 +16,7 @@ import { ONBOARDING_ROUTE, type OnboardingStep } from "@/lib/onboarding";
 import { agentName } from "@/lib/projectView";
 import type { Evening } from "@/state/evening";
 import { useT } from "@/state/prefs";
+import type { PreflightController } from "@/lib/eveningPreflight";
 import { EveningHero, EveningWindow } from "./startEvening";
 import { agrees, Buttons, Head, waited } from "./startParts";
 import { MorningColumn, MorningCounts, MorningDone, morningHeadline, useMorning, type MorningActs } from "./startMorning";
@@ -363,6 +364,8 @@ export interface StartContentProps {
   bar?: { keys: string; open: () => void };
   /** "Done for today". */
   evening?: Evening;
+  /** Optional preflight controller for asking working sessions ahead of leaving. */
+  preflight?: PreflightController;
   /** What the page of the morning does beside answering. */
   morningActs?: MorningActs;
   onError?: (text: string) => void;
@@ -378,7 +381,7 @@ export interface StartContentProps {
 }
 
 /** Start: the one thing to decide first, then the rest of what waits, who works, and beside it limits, bots and what has finished. */
-export function NativeStartContent({ onNewProject, ownerName, firstAgent = "antigravity", keys, features = [], onEnableAllFeatures, bar, evening, morningActs, onError = () => {}, snapshot = emptySnapshot, work = [], recent = [], steps, loading = false, failed = {}, refresh, openProject, resume }: StartContentProps) {
+export function NativeStartContent({ onNewProject, ownerName, firstAgent = "antigravity", keys, features = [], onEnableAllFeatures, bar, evening, preflight, morningActs, onError = () => {}, snapshot = emptySnapshot, work = [], recent = [], steps, loading = false, failed = {}, refresh, openProject, resume }: StartContentProps) {
   const t = useT();
   const tr = useTr();
   const navigate = useNavigate();
@@ -505,7 +508,7 @@ export function NativeStartContent({ onNewProject, ownerName, firstAgent = "anti
         {functions && <StartFunctions id={functionsId} features={features} onEnableAll={onEnableAllFeatures} />}
       </div>
     </div>
-    {evening && ending && <EveningWindow evening={evening} work={work} waits={waits} snapshot={snapshot} onClose={() => setEnding(false)} />}
+    {evening && ending && <EveningWindow evening={evening} work={work} waits={waits} snapshot={snapshot} preflight={preflight} onClose={() => setEnding(false)} />}
     </>
   );
 }

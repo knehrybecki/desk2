@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useRef, useState, type FocusEvent, type ReactNode, type RefObject } from "react";
-import { BatteryLow, CircleCheck, Clock, Coffee, Moon, TriangleAlert, X } from "lucide-react";
-import type { EveningView, Notice } from "@desk2/protocol";
+import { BatteryLow, CircleCheck, Clock, Coffee, Lock, Moon, Sparkles, TriangleAlert, X } from "lucide-react";
+import { EVENING_AWAY_HOURS, type EveningAwayMode, type EveningView, type Notice } from "@desk2/protocol";
 import { AgentAvatar } from "@/components/AgentAvatar";
 import { Dialog } from "@/components/ui/dialog";
 import { Face } from "@/components/notices/parts";
 import { useTr } from "@/dc/useTr";
+import { awayLabelOf, PREFLIGHT_SKIP, type PreflightController, type PreflightProgress, type PreflightSessionState } from "@/lib/eveningPreflight";
 import { nameOf, placeOf } from "@/lib/notices";
 import type { Evening } from "@/state/evening";
 import { useNotices } from "@/state/notices";
-import { EveningCard } from "./startEveningCards";
+import { EveningCard, PreflightCard } from "./startEveningCards";
 import type { Limit, StartSnapshot, WorkRow } from "./startModel";
 import { ALLOW, cardOf, LATER, limitCards, limitEnds, MOVE, nextHour, nightStarts, picksOf, shownCards, type Card, type LimitEnd } from "./startQuestions";
 import { clock, collected, fill, limitStops, moreWait, questionsTitle, renewsAt, waitTill } from "./startText";
@@ -79,26 +80,46 @@ function useKeptFocus(box: RefObject<HTMLElement | null>, main: RefObject<HTMLEl
   };
 }
 
-/** What will go on until the morning, what stops it, and the hour until which everything is silent. */
-export function EveningWindow({ evening, work, waits, snapshot, onClose }: { evening: Evening; work: WorkRow[]; waits: Notice[]; snapshot: StartSnapshot; onClose: () => void }) {
+function preflightStatusLabel(s: PreflightSessionState, tr: (text: string) => string): { is: "work" | "wait" | "idle"; text: string } {
+  if (s.status === "asking" || s.status === "pending") return { is: "work", text: tr("sprawdza plan…") };
+  if (s.status === "done") return { is: "work", text: s.count ? fill(tr("pytania: {n}"), { n: s.count }) : tr("brak pytań") };
+  if (s.status === "timeout") return { is: "idle", text: tr("przekroczono czas") };
+  if (s.status === "unsupported") return { is: "idle", text: tr("nie obsługuje zapytań w trakcie") };
+  return { is: "idle", text: tr("pracuje bez zmian") };
+}
+
+/** What will go on until the return, what stops it, preflight decisions, and the silence duration. */
+export function EveningWindow({ evening, work, waits, snapshot, preflight, onClose }: {
+  evening: Evening; work: WorkRow[]; waits: Notice[]; snapshot: StartSnapshot; preflight?: PreflightController; onClose: () => void;
+}) {
   const tr = useTr();
   const { view } = evening;
   const { asked } = useNotices();
+  const [mode, setMode] = useState<EveningAwayMode>(() => view.night?.mode ?? "night");
+  const [hoursAway, setHoursAway] = useState<number>(3);
   const [hour, setHour] = useState(() => (view.night ? new Date(view.night.until * 1000).getHours() : USUAL));
   const [lid, setLid] = useState(view.lid);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState("");
+  const [gathering, setGathering] = useState(false);
+  const [preflightState, setPreflightState] = useState<PreflightProgress | null>(null);
+  const [preflightPicks, setPreflightPicks] = useState<Record<string, string>>({});
+  const abortRef = useRef<AbortController | null>(null);
   const main = useRef<HTMLButtonElement>(null);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const before = document.activeElement;
     main.current?.focus({ preventScroll: true });
-    return () => { if (before instanceof HTMLElement && before.isConnected) before.focus({ preventScroll: true }); };
+    return () => {
+      abortRef.current?.abort();
+      if (before instanceof HTMLElement && before.isConnected) before.focus({ preventScroll: true });
+    };
   }, []);
 
   const minute = Math.floor(Date.now() / 60_000);
   const now = minute * 60_000;
-  const until = nextHour(hour, now);
+  const durationMin = mode === "hour" ? 60 : mode === "hours" ? hoursAway * 60 : undefined;
+  const until = durationMin !== undefined ? now + durationMin * 60_000 : nextHour(hour, now);
   const { bots: allBots, runs, flows, accounts, limits, samples, autoSwitch } = snapshot;
   const starts = useMemo(() => nightStarts(allBots, runs, flows, minute * 60_000, until), [allBots, runs, flows, minute, until]);
   const { works, stands, bots } = planOf(work, waits, snapshot);
@@ -106,6 +127,40 @@ export function EveningWindow({ evening, work, waits, snapshot, onClose }: { eve
   const cards = [...waits.flatMap((n) => cardOf(n, asked) ?? []), ...limitCards(ends)];
   const { shown, ids, picks, errors, sent, pick, pickAll, recommended, send } = useAnswers(cards);
   const onFocus = useKeptFocus(box, main, ids, busy);
+
+  const preflightQuestions = preflightState?.questions ?? [];
+  const ordinaryPreflight = preflightQuestions.filter((q) => !q.brakeBlocked && q.defaultIndex >= 0);
+
+  const gatherPreflight = async () => {
+    if (!preflight || !works.length || gathering) return;
+    abortRef.current?.abort();
+    const ac = new AbortController();
+    abortRef.current = ac;
+    setGathering(true);
+    setPreflightPicks({});
+    try {
+      await preflight.gather(works, awayLabelOf(mode, durationMin ?? 60, hour), (p) => setPreflightState(p), ac.signal);
+    } finally {
+      if (abortRef.current === ac) abortRef.current = null;
+      setGathering(false);
+    }
+  };
+  const stopGathering = () => {
+    abortRef.current?.abort();
+    setGathering(false);
+  };
+  const pickPreflight = (id: string, choice: string | null) => {
+    setPreflightPicks(({ [id]: _, ...rest }) => (choice === null ? rest : { ...rest, [id]: choice }));
+  };
+  const useDefaultsForRest = () => {
+    setPreflightPicks((old) => {
+      const next = { ...old };
+      for (const q of ordinaryPreflight) {
+        if (!next[q.id]) next[q.id] = PREFLIGHT_SKIP;
+      }
+      return next;
+    });
+  };
 
   const requests = waits.filter((n) => n.kind === "approval" || n.kind === "question");
   /** The answers that let a session go on; nothing chosen is as good as "in the morning". */
@@ -120,6 +175,8 @@ export function EveningWindow({ evening, work, waits, snapshot, onClose }: { eve
   const any = going || stands.length > 0 || starts.length > 0;
   const drains = going && view.battery !== null && !view.battery.charging;
   const start = async () => {
+    abortRef.current?.abort();
+    setGathering(false);
     setBusy(true);
     setFailed("");
     try {
@@ -129,7 +186,18 @@ export function EveningWindow({ evening, work, waits, snapshot, onClose }: { eve
         return;
       }
       const moves = shown.flatMap((c) => (c.kind === "limit" && picks[c.id] === MOVE ? [{ from: c.from, to: c.to.id }] : []));
-      await (moves.length ? evening.start(hour, lid, moves) : evening.start(hour, lid));
+      const autoDecisions = preflight && preflightQuestions.length
+        ? preflight.deliver(preflightQuestions, preflightPicks, awayLabelOf(mode, durationMin ?? 60, hour))
+        : [];
+      if (mode === "night" && !autoDecisions.length) {
+        await (moves.length ? evening.start(hour, lid, moves) : evening.start(hour, lid));
+      } else {
+        await evening.start(hour, lid, moves, {
+          mode,
+          ...(durationMin !== undefined ? { durationMin } : {}),
+          ...(autoDecisions.length ? { decisions: autoDecisions } : {}),
+        });
+      }
       onClose();
     } catch (e) {
       setFailed(e instanceof Error ? e.message : String(e));
@@ -159,22 +227,59 @@ export function EveningWindow({ evening, work, waits, snapshot, onClose }: { eve
     ...stops.map((e) => limitStops(e.slugs.length, e.out.at, tr)),
   ].filter(Boolean).join(" ");
 
+  const subText = mode === "hour"
+    ? fill(tr("Wyjście na godzinę (do {time}). Zgody hamulca czekają na powrót."), { time: clock(until) })
+    : mode === "hours"
+      ? fill(tr("Wyjście na {n} h (do {time}). Zgody hamulca czekają na powrót."), { n: hoursAway, time: clock(until) })
+      : (view.phone ? tr("Telefon i Mac milczą do rana. Wyjątki są na dole.") : tr("Mac milczy do rana. Wyjątki są na dole."));
+  const ctaLabel = mode === "hour"
+    ? tr("Wychodzę na godzinę")
+    : mode === "hours"
+      ? fill(tr("Wychodzę na {n} h"), { n: hoursAway })
+      : tr("Kończę na dziś");
+  const planHeading = mode === "night" ? tr("Do rana") : tr("Podczas wyjścia");
+  const allClear = preflightState?.done && !preflightQuestions.length && !stands.length && !shown.length;
+
   return (
     <Dialog onClose={busy ? () => {} : onClose} className="desk-landing kd-window" label={tr("Kończę na dziś")} tone="plain" modal>
       <header className="dlg-head">
         <AgentAvatar id="bot-blob-blue" size={52} state="asleep" />
         <div className="dlg-head-copy">
           <h1 className="dlg-title">{tr("Kończę na dziś")}</h1>
-          <p className="dlg-sub">{view.phone ? tr("Telefon i Mac milczą do rana. Wyjątki są na dole.") : tr("Mac milczy do rana. Wyjątki są na dole.")}</p>
+          <p className="dlg-sub">{subText}</p>
         </div>
-        <label className="kd-hour">
-          <span className="kd-hour-label">{tr("Cisza do")}</span>
-          <select className="field" aria-label={tr("Cisza do godziny")} value={hour} disabled={busy} onChange={(e) => setHour(Number(e.target.value))}>
-            {HOURS.map((h) => <option key={h} value={h}>{h}:00</option>)}
-          </select>
-        </label>
+        {mode === "night" ? (
+          <label className="kd-hour">
+            <span className="kd-hour-label">{tr("Cisza do")}</span>
+            <select className="field" aria-label={tr("Cisza do godziny")} value={hour} disabled={busy} onChange={(e) => setHour(Number(e.target.value))}>
+              {HOURS.map((h) => <option key={h} value={h}>{h}:00</option>)}
+            </select>
+          </label>
+        ) : mode === "hours" ? (
+          <label className="kd-hour">
+            <span className="kd-hour-label">{tr("Na ile")}</span>
+            <select className="field" aria-label={tr("Liczba godzin")} value={hoursAway} disabled={busy} onChange={(e) => setHoursAway(Number(e.target.value))}>
+              {EVENING_AWAY_HOURS.map((h) => <option key={h} value={h}>{h} h</option>)}
+            </select>
+          </label>
+        ) : (
+          <span className="kd-hour num">{fill(tr("do {time}"), { time: clock(until) })}</span>
+        )}
         <button type="button" className="icon-btn kd-x" aria-label={tr("Zamknij")} title={tr("Zamknij")} disabled={busy} onClick={onClose}><X size={16} aria-hidden="true" /></button>
       </header>
+      <div className="kd-mode-bar" role="group" aria-label={tr("Długość wyjścia")}>
+        <div className="kd-seg">
+          <button type="button" aria-pressed={mode === "hour"} disabled={busy} onClick={() => setMode("hour")}>{tr("Na godzinę")}</button>
+          <button type="button" aria-pressed={mode === "hours"} disabled={busy} onClick={() => setMode("hours")}>{tr("Na dłużej (2–4 h)")}</button>
+          <button type="button" aria-pressed={mode === "night"} disabled={busy} onClick={() => setMode("night")}>{tr("Na noc")}</button>
+        </div>
+        {preflight && works.length > 0 && !gathering && (
+          <button type="button" className="st-b" disabled={busy} onClick={() => void gatherPreflight()}>
+            <Sparkles size={14} aria-hidden="true" />
+            <span>{preflightState ? tr("Zapytaj ponownie") : tr("Zapytaj sesje z góry")}</span>
+          </button>
+        )}
+      </div>
       <div className="kd-body">
         {drains && (
           <section className="kd-warn">
@@ -186,8 +291,32 @@ export function EveningWindow({ evening, work, waits, snapshot, onClose }: { eve
             </label>
           </section>
         )}
+        {gathering && preflightState && (
+          <section className="kd-gather" aria-live="polite">
+            <div className="kd-asks">
+              <h2 className="st-grow">{tr("Zbieram przewidywane decyzje z pracujących sesji…")}</h2>
+              <button type="button" className="st-b is-text" onClick={stopGathering}>{tr("Pomiń czekanie")}</button>
+            </div>
+            <p className="st-dim">{tr("Kopia boczna sprawdza plan bez przerywania trwających tur (maks. 3 pytania na sesję).")}</p>
+            <ul className="kd-plan">
+              {preflightState.sessions.map((s) => {
+                const st = preflightStatusLabel(s, tr);
+                return <Row key={s.slug} face={<AgentAvatar id={s.agent} size={28} state={s.status === "asking" ? "working" : "background"} />} name={s.title} place={s.place} is={st.is} says={st.text} />;
+              })}
+            </ul>
+          </section>
+        )}
+        {allClear && (
+          <section className="kd-clear" role="status">
+            <CircleCheck size={18} aria-hidden="true" />
+            <div>
+              <h2>{tr("Wszystko jasne — żadna sesja nie potrzebuje decyzji")}</h2>
+              <p className="st-dim">{tr("Pracujące sesje sprawdziły swój plan i mogą iść dalej bez blokad.")}</p>
+            </div>
+          </section>
+        )}
         <section>
-          <h2>{tr("Do rana")}</h2>
+          <h2>{planHeading}</h2>
           {any ? (
             <ul className="kd-plan">
               {works.map((r) => <WorkEveningRow key={r.slug} r={r} says={working(r)} />)}
@@ -203,8 +332,14 @@ export function EveningWindow({ evening, work, waits, snapshot, onClose }: { eve
             </ul>
           ) : <p className="kd-none">{tr("Nic nie jest w toku. Żaden agent teraz nie pracuje.")}</p>}
         </section>
-        {(shown.length > 0 || note) && (
-          <section ref={box as RefObject<HTMLElement>} onFocus={onFocus} aria-label={shown.length ? questionsTitle(shown.length, tr) : undefined}>
+        {(shown.length > 0 || note || preflightQuestions.length > 0) && (
+          <section ref={box as RefObject<HTMLElement>} onFocus={onFocus} aria-label={shown.length ? questionsTitle(shown.length, tr) : tr("Przewidywane decyzje")}>
+            {preflightQuestions.length > 0 && (
+              <p className="kd-brake-note">
+                <Lock size={14} aria-hidden="true" />
+                <span>{tr("Zgody hamulca (wysłanie, płatność, publikacja, usunięcie, zakazy projektu) nigdy nie są zatwierdzane z góry — zawsze zatrzymują sesję.")}</span>
+              </p>
+            )}
             {shown.length > 0 && (
               <div className="kd-asks">
                 <h2 className="st-grow">{questionsTitle(shown.length, tr)}</h2>
@@ -215,9 +350,22 @@ export function EveningWindow({ evening, work, waits, snapshot, onClose }: { eve
             {shown.map((c) => (
               <EveningCard key={c.id} card={c} pick={picks[c.id]} failed={errors[c.id]} busy={busy} now={now} until={until} accounts={accounts} onPick={(x) => pick(c.id, x)} />
             ))}
+            {preflightQuestions.length > 0 && (
+              <>
+                <div className="kd-asks">
+                  <h2 className="st-grow">{fill(tr("Przewidywane decyzje: {n}"), { n: preflightQuestions.length })}</h2>
+                  {ordinaryPreflight.length > 0 && (
+                    <button type="button" className="st-b is-text" disabled={busy} onClick={useDefaultsForRest}>{tr("Użyj domyślnych dla reszty")}</button>
+                  )}
+                </div>
+                {preflightQuestions.map((q) => (
+                  <PreflightCard key={q.id} question={q} pick={preflightPicks[q.id]} busy={busy} onPick={(x) => pickPreflight(q.id, x)} />
+                ))}
+              </>
+            )}
           </section>
         )}
-        {going && !stands.length && !shown.length && <p className="kd-line is-ok"><CircleCheck size={16} aria-hidden="true" /><span>{tr("Brak pytań. Nikt nie czeka na odpowiedź.")}</span></p>}
+        {going && !stands.length && !shown.length && !allClear && !preflightQuestions.length && <p className="kd-line is-ok"><CircleCheck size={16} aria-hidden="true" /><span>{tr("Brak pytań. Nikt nie czeka na odpowiedź.")}</span></p>}
         <section className="kd-info">
           <p className="kd-line"><Moon size={16} aria-hidden="true" /><span>{view.phone ? tr("Telefon i Mac odezwą się tylko wtedy, gdy stanie cała praca albo Mac będzie zaraz zasypiał.") : tr("Mac odezwie się tylko wtedy, gdy stanie cała praca albo będzie zaraz zasypiał.")}</span></p>
           {!drains && <p className="kd-line"><Coffee size={16} aria-hidden="true" /><span>{awakeText(view, going, lid, tr)}</span></p>}
@@ -231,7 +379,7 @@ export function EveningWindow({ evening, work, waits, snapshot, onClose }: { eve
         )}
         <div className="st-acts">
           <button type="button" className="st-b is-text" disabled={busy} onClick={onClose}>{tr("Anuluj")}</button>
-          <button ref={main} type="button" className="st-b is-main" disabled={busy} onClick={() => void start()}>{tr("Kończę na dziś")}</button>
+          <button ref={main} type="button" className="st-b is-main" disabled={busy} onClick={() => void start()}>{ctaLabel}</button>
         </div>
       </footer>
     </Dialog>
