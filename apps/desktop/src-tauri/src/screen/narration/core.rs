@@ -331,6 +331,24 @@ pub fn summarize_recorded_step(recorded: &RecordedStep, timestamp_ms: u64) -> Op
             Some(target.app.clone()),
             true,
         ),
+        Act::Navigate { url, .. } => (format!("Otwarto stronę: {url}"), None, false),
+        Act::Select { target, .. } => {
+            if target.secret || is_password_field_name(&target.names) {
+                (
+                    "Wybór w polu chronionym (dane pominięte)".into(),
+                    Some(target.app.clone()),
+                    true,
+                )
+            } else {
+                let name = target_display_name(&target.names, &target.role);
+                (format!("Wybór z listy „{name}”"), Some(target.app.clone()), false)
+            }
+        }
+        Act::Verify { .. } => (
+            "Sprawdzenie potwierdzenia na stronie".into(),
+            None,
+            false,
+        ),
     };
     Some(NarrationStep {
         index: recorded.index,
@@ -440,6 +458,8 @@ mod tests {
             path: Vec::new(),
             near: Vec::new(),
             secret: false,
+            modal: false,
+            web: false,
         };
         let iban_step = RecordedStep {
             index: 0,

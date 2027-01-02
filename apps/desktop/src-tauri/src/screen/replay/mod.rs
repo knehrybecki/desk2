@@ -391,15 +391,17 @@ fn drive_with_hands(app: AppHandle, mut session: PlaybackSession, hands: &mut dy
 fn drive_playback(app: AppHandle, session: PlaybackSession) -> Result<PlayStatus, String> {
     PLAYING_ACTIVE.store(true, Ordering::SeqCst);
     let _guard = PlayingGuard;
-    let check = || -> Result<(), String> {
-        app.state::<crate::lock::Lock>().still_unlocked(session.epoch)?;
+    let check_app = app.clone();
+    let epoch = session.epoch;
+    let check = move || -> Result<(), String> {
+        check_app.state::<crate::lock::Lock>().still_unlocked(epoch)?;
         if PLAY_STOP.load(Ordering::SeqCst) {
             return Err(tr!("Powtórka zatrzymana.", "Replay stopped.").into());
         }
         if super::computer_locked() {
             return Err(tr!("Ekran jest zablokowany. Powtórka zatrzymana.", "Screen is locked. Replay stopped.").into());
         }
-        crate::computer::require_not_paused(&app)
+        crate::computer::require_not_paused(&check_app)
     };
     if session.engine == ReplayEngine::Browser {
         let mut hands = browser::BrowserHands::new(app.clone(), &check);
