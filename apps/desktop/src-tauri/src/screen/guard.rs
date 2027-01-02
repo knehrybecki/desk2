@@ -183,15 +183,19 @@ fn pressed(app: &AppHandle) {
     let computer = COMPUTER.load(Ordering::SeqCst);
     let rec = recording();
     let playing = super::replay::is_playing();
+    let narrating = super::narration::is_active();
     if stop_requested(
         &mut TAP.lock().unwrap(),
         computer,
-        live() != Live::Off || rec || playing,
+        live() != Live::Off || rec || playing || narrating,
         Instant::now(),
     ) {
         stop_live();
         if rec {
             super::replay::stop_on_escape(app);
+        }
+        if narrating {
+            super::narration::stop_on_escape(app);
         }
         super::replay::stop_playback_on_escape();
         if computer {

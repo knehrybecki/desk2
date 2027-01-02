@@ -1294,7 +1294,7 @@ impl DictJob {
         // `spoken` comes with a sentence that is not partial only when the recording is over.
         let last = !self.partial && (self.samples.is_empty() || self.spoken.is_some());
         publish_session(&self.app, &self.session, &text, self.partial, ms, last);
-        if !self.partial && !matches!(self.session.owner, Some(MicOwner::Chat | MicOwner::Hold)) {
+        if !self.partial && !matches!(self.session.owner, Some(MicOwner::Chat | MicOwner::Hold | MicOwner::Narration)) {
             for command in text.split_sentence_bounds().filter_map(agent_text) {
                 super::transcription::on_agent_command(&self.app, command);
             }
@@ -1960,7 +1960,7 @@ fn publish<R: tauri::Runtime>(
     // A single VAD segment may contain several unrelated sentences.
     // Pure dictation (chat mic or global Fn / ⌥⇧D hold) NEVER triggers wake/agent commands
     // or voice replies — it only transcribes text for the user.
-    if matches!(owner, Some(super::MicOwner::Chat | super::MicOwner::Hold)) {
+    if matches!(owner, Some(super::MicOwner::Chat | super::MicOwner::Hold | super::MicOwner::Narration)) {
         return;
     }
     for text in text.split_sentence_bounds().filter_map(agent_text) {

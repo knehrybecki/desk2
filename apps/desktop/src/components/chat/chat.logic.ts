@@ -34,12 +34,28 @@ import { brandAvatarId, effortLabel, effortTier, type DiscoveredModel, type Sele
 import { askedChange, writesWholeFile, changedFiles, type ChatView } from "@/lib/answerParts";
 import { alwaysText, answeredWhat, approvalSummary, askNeedsRaw, askTitle, contextPercent, describeTool, workedLabel, type AgentTurn, type Block, type Turn } from "@/lib/chatModel";
 import { CHAT_VIEWS, nextChatView, setChatView, toggleChanges } from "@/lib/chatView";
-import { hasDeskModifier } from "@/lib/platform";
+import { hasDeskModifier, isMac } from "@/lib/platform";
 import { chatOwnsSelectAll, formatChatTranscript, isChatSelectAllKey, isTextField, shouldSelectComposerFirst } from "@/lib/chatSelection";
 import { commandRows, deskCommands, findCommand, matching, parseCommand, typedCommand, type CommandRow } from "@/lib/slashCommands";
 import { createChatSecret, revokeChatSecret } from "@/lib/chatSecrets";
 import { detectPastedSecret, type ChatSecretMeta, type DetectedSecret } from "@desk2/protocol";
 import { SecretDetectBar, SecretDialog, SecretPill } from "./SecretDialog";
+import { NarrationLiveBar, NarrationPickDialog, NarrationPreviewDialog } from "./NarrationFlow";
+import {
+  buildNarrationPackage,
+  discardNarration,
+  dropNarrationFrame,
+  fetchNarrationSources,
+  listenNarrationEvents,
+  openNarrationMicSettings,
+  openNarrationScreenSettings,
+  startNarration,
+  stopNarration,
+  type NarrationDraft,
+  type NarrationFrame,
+  type NarrationLiveStatus,
+  type NarrationSources,
+} from "@/lib/narration";
 import { parseOwnerShell } from "@/lib/ownerShell";
 import type { PickedAttachment, Thread, ThreadMeta } from "@/lib/chatStore";
 import { insertMark, isImage, pastedFiles, previewOf, renumberMarks } from "@/lib/attachments";
@@ -254,6 +270,19 @@ interface PaneState {
   detectedSecret: DetectedSecret | null;
   draftSecrets: ChatSecretMeta[];
   sentSecrets: Record<number, ChatSecretMeta[]>;
+  /** Screen + voice narration state ("Nagraj ekran i opowiedz"). */
+  narrationPhase: "idle" | "pick" | "recording" | "preview";
+  narrationLoading: boolean;
+  narrationBusy: boolean;
+  narrationError: string;
+  narrationSources: NarrationSources | null;
+  narrationLive: NarrationLiveStatus | null;
+  narrationLiveWords: string[];
+  narrationPartial: string;
+  narrationLevel: number;
+  narrationDraft: NarrationDraft | null;
+  narrationTranscript: string;
+  narrationFrames: NarrationFrame[];
   /** Files being read; each has an empty tile. */
   loading: number;
   /** The text that is being improved. Once the field says something else, its answer is of no use. */
@@ -297,6 +326,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
   private field: HTMLTextAreaElement | null = null;
   private unregisterDrop?: () => void;
   private unregisterDraft?: () => void;
+  private narrationUnsub?: () => void;
   /** The conversation whose draft the cursor is in. The browser leaves it before the first letter of a draft that came back. */
   private caretOf = "";
   /** The first focus in a conversation puts the cursor behind the draft. A click then moves it to its own place. */
@@ -410,6 +440,18 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       detectedSecret: null,
       draftSecrets: [],
       sentSecrets: {},
+      narrationPhase: "idle",
+      narrationLoading: false,
+      narrationBusy: false,
+      narrationError: "",
+      narrationSources: null,
+      narrationLive: null,
+      narrationLiveWords: [],
+      narrationPartial: "",
+      narrationLevel: 0,
+      narrationDraft: null,
+      narrationTranscript: "",
+      narrationFrames: [],
       loading: 0,
       improving: null,
       commands: null,
@@ -847,6 +889,8 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     this.disposed = true;
     this.clearAllSelected();
     this.forgetLastWords();
+    this.narrationUnsub?.();
+    this.narrationUnsub = undefined;
     void this.dictation?.dispose();
   }
   componentDidUpdate(prev: ChatPaneProps) {
@@ -1248,6 +1292,177 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     if (secretIds) actions.send(text, attachments, swarm ? true : undefined, secretIds);
     else if (swarm) actions.send(text, attachments, true);
     else actions.send(text, attachments);
+  }
+
+  private narrationKey() {
+    return isMac() ? "⌘⇧R" : "Ctrl+Shift+R";
+  }
+
+  private openNarrationPicker() {
+    if (this.state.narrationPhase === "recording") return;
+    this.setState({
+      menu: "",
+      narrationPhase: "pick",
+      narrationError: "",
+      narrationBusy: false,
+    });
+    void this.loadNarrationSources();
+  }
+
+  private async loadNarrationSources() {
+    this.setState({ narrationLoading: true, narrationError: "" });
+    try {
+      const sources = await fetchNarrationSources();
+      if (!this.disposed) this.setState({ narrationSources: sources, narrationLoading: false });
+    } catch (err) {
+      if (!this.disposed) this.setState({ narrationLoading: false, narrationError: String(err) });
+    }
+  }
+
+  private async beginNarration(opts: { sourceId: string; sourceLabel: string; micId: string; maxFrames: number }) {
+    this.setState({
+      narrationBusy: true,
+      narrationError: "",
+      narrationLiveWords: [],
+      narrationPartial: "",
+      narrationLevel: 0,
+    });
+    this.narrationUnsub?.();
+    this.narrationUnsub = listenNarrationEvents({
+      onState: (status) => {
+        if (this.disposed) return;
+        if (status.stoppedReason === "locked") {
+          this.narrationUnsub?.();
+          this.narrationUnsub = undefined;
+          this.setState({
+            narrationPhase: "idle",
+            narrationLive: null,
+            narrationBusy: false,
+          });
+          return;
+        }
+        if (status.stoppedReason === "escape" && this.state.narrationPhase === "recording" && !this.state.narrationBusy) {
+          void this.finishNarration(false);
+          return;
+        }
+        if (status.active) {
+          this.setState({ narrationLive: status });
+        }
+      },
+      onPartial: (text) => {
+        if (this.disposed || this.state.narrationPhase !== "recording") return;
+        this.setState({ narrationPartial: text });
+      },
+      onFinal: (text) => {
+        if (this.disposed) return;
+        const clean = text.trim();
+        if (!clean) return;
+        if (this.state.narrationPhase === "recording") {
+          this.setState((prev) => ({
+            narrationLiveWords: [...prev.narrationLiveWords, clean],
+            narrationPartial: "",
+          }));
+        } else if (this.state.narrationPhase === "preview") {
+          this.setState((prev) => ({
+            narrationTranscript: prev.narrationTranscript.includes(clean)
+              ? prev.narrationTranscript
+              : [prev.narrationTranscript.trim(), clean].filter(Boolean).join(" "),
+          }));
+        }
+      },
+      onLevel: (level) => {
+        if (!this.disposed && this.state.narrationPhase === "recording") {
+          this.setState({ narrationLevel: level });
+        }
+      },
+      onVoiceError: (message) => {
+        if (!this.disposed && this.state.narrationPhase === "recording") {
+          this.props.toast(message);
+        }
+      },
+    });
+    try {
+      const live = await startNarration(opts);
+      if (this.disposed) return;
+      this.setState({
+        narrationPhase: "recording",
+        narrationLive: live,
+        narrationBusy: false,
+      });
+    } catch (err) {
+      this.narrationUnsub?.();
+      this.narrationUnsub = undefined;
+      if (!this.disposed) {
+        this.setState({ narrationBusy: false, narrationError: String(err) });
+      }
+    }
+  }
+
+  private async finishNarration(cancel: boolean) {
+    if (this.state.narrationBusy) return;
+    this.setState({ narrationBusy: true });
+    try {
+      const draft = await stopNarration(cancel);
+      if (this.disposed) return;
+      if (cancel) {
+        this.narrationUnsub?.();
+        this.narrationUnsub = undefined;
+        this.setState({
+          narrationPhase: "idle",
+          narrationLive: null,
+          narrationBusy: false,
+          narrationLiveWords: [],
+          narrationPartial: "",
+          narrationLevel: 0,
+        });
+        return;
+      }
+      const spoken = [...this.state.narrationLiveWords, this.state.narrationPartial]
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .join(" ");
+      this.setState({
+        narrationPhase: "preview",
+        narrationLive: null,
+        narrationBusy: false,
+        narrationDraft: draft,
+        narrationFrames: draft.frames,
+        narrationTranscript: spoken,
+      });
+    } catch (err) {
+      if (!this.disposed) {
+        this.setState({ narrationBusy: false });
+        this.props.toast(String(err));
+      }
+    }
+  }
+
+  private sendNarration() {
+    const draft = this.state.narrationDraft;
+    if (!draft) return;
+    const { text, attachments } = buildNarrationPackage({
+      transcript: this.state.narrationTranscript,
+      frames: this.state.narrationFrames,
+      steps: draft.steps,
+      sourceLabel: draft.sourceLabel,
+      durationMs: draft.durationMs,
+      waylandMode: draft.waylandMode,
+      tr: (t, vars) => this.tr(t, vars),
+    });
+    this.narrationUnsub?.();
+    this.narrationUnsub = undefined;
+    this.setState({
+      narrationPhase: "idle",
+      narrationDraft: null,
+      narrationTranscript: "",
+      narrationFrames: [],
+      narrationLiveWords: [],
+      narrationPartial: "",
+      narrationLevel: 0,
+    });
+    if (text || attachments.length) {
+      this.deliver(text, attachments);
+    }
   }
 
   /** Dictated text goes where the draft is; a message that waited for it goes out. */
@@ -1949,6 +2164,67 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
           secretError: "",
         });
       },
+      narrationKey: this.narrationKey(),
+      narrationOff: !!this.props.peer?.noFiles || !!this.props.blocked || s.narrationPhase === "recording",
+      narrationActive: s.narrationPhase === "recording",
+      narrationTitle: this.props.peer?.noFiles || this.tr("Nagraj ekran i opowiedz · {key}", { key: this.narrationKey() }),
+      openNarration: () => this.openNarrationPicker(),
+      narrationBar:
+        s.narrationPhase === "recording" && s.narrationLive
+          ? createElement(NarrationLiveBar, {
+              status: s.narrationLive,
+              liveText: [...s.narrationLiveWords, s.narrationPartial].filter(Boolean).join(" "),
+              level: s.narrationLevel,
+              stopping: s.narrationBusy,
+              tr: (txt: string, vars?: Record<string, string | number>) => this.tr(txt, vars),
+              onStop: () => void this.finishNarration(false),
+              onCancel: () => void this.finishNarration(true),
+            })
+          : null,
+      narrationDialog:
+        s.narrationPhase === "pick"
+          ? createElement(NarrationPickDialog, {
+              open: true,
+              loading: s.narrationLoading,
+              starting: s.narrationBusy,
+              error: s.narrationError,
+              data: s.narrationSources,
+              tr: (txt: string, vars?: Record<string, string | number>) => this.tr(txt, vars),
+              onClose: () => this.setState({ narrationPhase: "idle", narrationError: "", narrationBusy: false }),
+              onRefresh: () => void this.loadNarrationSources(),
+              onOpenScreenSettings: () => void openNarrationScreenSettings().catch((e) => this.props.toast(String(e))),
+              onOpenMicSettings: () => void openNarrationMicSettings().catch((e) => this.props.toast(String(e))),
+              onStart: (opts) => void this.beginNarration(opts),
+            })
+          : s.narrationPhase === "preview" && s.narrationDraft
+            ? createElement(NarrationPreviewDialog, {
+                open: true,
+                draft: s.narrationDraft,
+                transcript: s.narrationTranscript,
+                frames: s.narrationFrames,
+                supportsImages: !meta.mirror,
+                tr: (txt: string, vars?: Record<string, string | number>) => this.tr(txt, vars),
+                onTranscriptChange: (next) => this.setState({ narrationTranscript: next }),
+                onRemoveFrame: (frameId) => {
+                  const sid = this.state.narrationDraft?.sessionId ?? "";
+                  this.setState({
+                    narrationFrames: this.state.narrationFrames.filter((f) => f.id !== frameId),
+                  });
+                  if (sid) void dropNarrationFrame(sid, frameId).catch(() => {});
+                },
+                onDiscard: () => {
+                  const sid = this.state.narrationDraft?.sessionId ?? "";
+                  this.setState({
+                    narrationPhase: "idle",
+                    narrationDraft: null,
+                    narrationTranscript: "",
+                    narrationFrames: [],
+                  });
+                  if (sid) void discardNarration(sid).catch(() => {});
+                },
+                onSend: () => this.sendNarration(),
+              })
+            : null,
       secretDetectBar: s.detectedSecret
         ? createElement(SecretDetectBar, {
             detected: s.detectedSecret,
@@ -2313,6 +2589,9 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       paneKeys: (e: KeyboardEvent) => {
         if (e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && e.code === "KeyO") nextChatView();
         else if (hasDeskModifier(e) && e.shiftKey && !e.altKey && e.code === "KeyD") toggleChanges(meta.id);
+        else if (hasDeskModifier(e) && e.shiftKey && !e.altKey && e.code === "KeyR" && !this.props.peer?.noFiles && !this.props.blocked) {
+          this.openNarrationPicker();
+        }
         else return;
         e.preventDefault();
         e.stopPropagation();

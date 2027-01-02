@@ -171,6 +171,7 @@ impl Lock {
         // The bar stands above every window, also above the lock.
         let _ = crate::freefall::close(app);
         crate::screen::replay::stop_on_lock(app);
+        crate::screen::narration::stop_on_lock(app);
         if cfg!(target_os = "macos") {
             let _ = crate::menu(app, true).and_then(|m| app.set_menu(m));
         }

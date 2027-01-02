@@ -983,4 +983,6 @@ export const tplPl = {
   "fl.m.higher": "więcej lepiej",
   "fl.m.threshold": "próg",
   "fl.m.medianOf": "mediana z",
+  "nar.0": "Nagraj ekran i opowiedz",
+  "nar.1": "Nagraj ekran",
 } as const;

@@ -172,6 +172,48 @@ impl InputFormatCache {
 }
 
 static INPUT_FORMAT_CACHE: InputFormatCache = InputFormatCache::new(INPUT_FORMAT_CACHE_TTL);
+static PREFERRED_INPUT: Mutex<Option<String>> = Mutex::new(None);
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct MicDevice {
+    pub id: String,
+    pub name: String,
+    pub is_default: bool,
+}
+
+pub(crate) fn set_preferred_input(id: Option<String>) {
+    let clean = id.and_then(|s| {
+        let t = s.trim();
+        (!t.is_empty()).then(|| t.to_string())
+    });
+    *PREFERRED_INPUT.lock().unwrap_or_else(|e| e.into_inner()) = clean;
+}
+
+pub(crate) fn list_input_devices() -> Vec<MicDevice> {
+    let host = cpal::default_host();
+    let default_id = host
+        .default_input_device()
+        .and_then(|d| d.id().ok().map(|id| id.to_string()));
+    let mut out = Vec::new();
+    if let Ok(devices) = host.input_devices() {
+        for dev in devices {
+            let Some(id) = dev.id().ok().map(|i| i.to_string()) else {
+                continue;
+            };
+            let name = dev
+                .description()
+                .ok()
+                .map(|d| d.name().to_string())
+                .filter(|n| !n.trim().is_empty())
+                .unwrap_or_else(|| id.clone());
+            let is_default = default_id.as_deref() == Some(id.as_str());
+            out.push(MicDevice { id, name, is_default });
+        }
+    }
+    out.sort_by(|a, b| b.is_default.cmp(&a.is_default).then_with(|| a.name.cmp(&b.name)));
+    out
+}
 
 pub(crate) fn clear_input_format_cache() {
     INPUT_FORMAT_CACHE.clear();
@@ -225,8 +267,15 @@ pub(super) fn open_input_stream(
     tx: mpsc::SyncSender<Result<AudioFrame<Block>, String>>,
     gate: Arc<CaptureGate>,
 ) -> Result<(cpal::Stream, u32), String> {
-    let device = cpal::default_host()
-        .default_input_device()
+    let host = cpal::default_host();
+    let preferred = PREFERRED_INPUT.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let chosen = preferred.as_deref().and_then(|wanted| {
+        host.input_devices().ok()?.find(|d| {
+            d.id().ok().is_some_and(|id| id.to_string() == wanted)
+        })
+    });
+    let device = chosen
+        .or_else(|| host.default_input_device())
         .ok_or(NO_MICROPHONE)?;
     // `device.id()` reads only the host UID (e.g. `kAudioDevicePropertyDeviceUID` on macOS)
     // without creating an AUHAL unit; `device.description()` would probe supported configs.
@@ -637,7 +686,7 @@ pub(super) fn capture(app: &AppHandle, session: &Session) -> Result<(), String> 
     }
     let opened = Instant::now();
     let new_vad = || match session.owner {
-        Some(super::MicOwner::Hold) => Vad::for_dictation(rate),
+        Some(super::MicOwner::Hold | super::MicOwner::Narration) => Vad::for_dictation(rate),
         Some(super::MicOwner::Wake) => Vad::for_commands(rate, 480),
         Some(super::MicOwner::Live) => Vad::for_commands(rate, 950),
         _ => Vad::new(rate),

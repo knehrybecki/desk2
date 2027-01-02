@@ -1605,7 +1605,7 @@ export interface VoiceBargeInEvent {
 }
 
 /** Owner of the active microphone capture for transcript routing. */
-export type MicOwner = "call" | "live" | "hold" | "wake" | "chat";
+export type MicOwner = "call" | "live" | "hold" | "wake" | "chat" | "narration";
 
 /** Listen on the main webview. Only voice://agent requests agent action. */
 export interface VoiceEvents {
