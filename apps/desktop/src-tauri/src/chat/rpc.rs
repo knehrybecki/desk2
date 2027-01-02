@@ -174,10 +174,10 @@ fn thought_config(result: &Value) -> Option<(String, Vec<String>, Option<String>
 }
 
 enum Approval {
-    CommandOrFile,
+    CommandOrFile { braked: Vec<Hit> },
     /// Codex asks for a tool of an MCP server with an empty form. `session`: it may stay allowed.
-    Mcp { session: bool },
-    Legacy,
+    Mcp { session: bool, braked: Vec<Hit> },
+    Legacy { braked: Vec<Hit> },
     /// `braked`: what the safety brake stopped in the step, and which step it is.
     Acp { options: Vec<Value>, step: String, braked: Vec<Hit> },
     /// An ACP agent asks the person: a form that only the person fills in.
@@ -185,13 +185,33 @@ enum Approval {
 }
 
 impl Approval {
+    fn braked(&self) -> &[Hit] {
+        match self {
+            Self::CommandOrFile { braked }
+            | Self::Mcp { braked, .. }
+            | Self::Legacy { braked }
+            | Self::Acp { braked, .. } => braked,
+            Self::Question(_) => &[],
+        }
+    }
+
+    fn braked_mut(&mut self) -> Option<&mut Vec<Hit>> {
+        match self {
+            Self::CommandOrFile { braked }
+            | Self::Mcp { braked, .. }
+            | Self::Legacy { braked }
+            | Self::Acp { braked, .. } => Some(braked),
+            Self::Question(_) => None,
+        }
+    }
+
     fn decision(&self, allow: bool) -> Value {
         match self {
-            Self::CommandOrFile => json!({"decision": if allow {"accept"} else {"decline"}}),
+            Self::CommandOrFile { .. } => json!({"decision": if allow {"accept"} else {"decline"}}),
             Self::Mcp { .. } if allow => json!({"action":"accept","content":{}}),
             Self::Mcp { .. } => json!({"action":"decline"}),
-            Self::Legacy if allow => json!({"decision":"approved"}),
-            Self::Legacy => json!({"decision":{"denied":{"rejection":"Denied by the user"}}}),
+            Self::Legacy { .. } if allow => json!({"decision":"approved"}),
+            Self::Legacy { .. } => json!({"decision":{"denied":{"rejection":"Denied by the user"}}}),
             Self::Acp { options, .. } => {
                 // A one-shot approval must never pick an "always" option.
                 let kind = if allow { "allow_once" } else { "reject_once" };
@@ -279,6 +299,8 @@ pub(super) struct Client {
     text: HashMap<String, String>,
     /// The folder of the session, when the safety brake looks at the steps of this agent.
     guarded: Option<PathBuf>,
+    #[cfg(test)]
+    brake_runtime: Option<PathBuf>,
     /// What the person has just allowed in a step. OpenCode asks twice about one that leaves the project.
     passed: HashMap<String, Vec<Hit>>,
     /// Desk's own MCP server is attached to this process.
@@ -307,6 +329,8 @@ impl Client {
             changes: HashMap::new(),
             text: HashMap::new(),
             guarded: None,
+            #[cfg(test)]
+            brake_runtime: None,
             passed: HashMap::new(),
             desk_mcp: false,
             in_swarm: false,
@@ -462,6 +486,9 @@ impl Client {
             Permission::Ask => ("untrusted", "read-only"),
             Permission::Read => ("never", "read-only"),
             Permission::Edit => ("never", "workspace-write"),
+            // With the safety brake active, Codex must route untrusted commands, file changes and MCP calls
+            // through Desk: safe steps get immediate one-shot approval, while brake hits pause on a card.
+            Permission::Yolo if self.guarded.is_some() => ("untrusted", "danger-full-access"),
             Permission::Yolo => ("never", "danger-full-access"),
         };
         let params = ThreadParams {
@@ -601,7 +628,7 @@ impl Client {
             self.passed.insert(step.clone(), braked.clone());
         }
         let mut result = req.decision(allow);
-        if allow && always && matches!(req, Approval::Mcp { session: true }) {
+        if allow && always && matches!(&req, Approval::Mcp { session: true, braked } if braked.is_empty()) {
             result["_meta"] = json!({"persist":"session"});
         }
         Ok(self.encode(json!({"id":wire,"result":result})))
@@ -609,10 +636,7 @@ impl Client {
 
     /// What the safety brake stopped in a request.
     pub fn braked(&self, id: &str) -> &[Hit] {
-        match self.pending.get(id) {
-            Some((_, Approval::Acp { braked, .. })) => braked,
-            _ => &[],
-        }
+        self.pending.get(id).map_or(&[], |(_, req)| req.braked())
     }
 
     /// Answers what the safety brake stopped, when no person has to: it was allowed before, or `nobody` can answer now.
@@ -644,13 +668,31 @@ impl Client {
             .collect()
     }
 
+    fn runtime_dir(&self) -> PathBuf {
+        #[cfg(test)]
+        if let Some(dir) = &self.brake_runtime {
+            return dir.clone();
+        }
+        crate::env::runtime_dir(&crate::env::support_dir())
+    }
+
     /// What the safety brake says to a step. `before`: what the step was called with, as told before this question.
     fn look(&self, call: &Value, before: &Value) -> Option<Stop> {
         let folder = self.guarded.as_ref()?;
         let mut input = before.as_object().cloned().unwrap_or_default();
         input.extend(call["rawInput"].as_object().cloned().unwrap_or_default());
         let step = self.items.get(&string(call, "toolCallId")).unwrap_or(call);
-        crate::brake::acp::check(step, &input.into(), hook::place(&crate::env::runtime_dir(&crate::env::support_dir()), folder, folder))
+        crate::brake::acp::check(step, &input.into(), hook::place(&self.runtime_dir(), folder, folder))
+    }
+
+    /// What the safety brake says to a Codex approval request.
+    fn look_codex(&self, method: &str, p: &Value, mcp_tool: &str) -> Option<Stop> {
+        let folder = self.guarded.as_ref()?;
+        let item = p["itemId"]
+            .as_str()
+            .or_else(|| p["callId"].as_str())
+            .and_then(|id| self.items.get(id));
+        crate::brake::codex::check(method, p, item, mcp_tool, hook::place(&self.runtime_dir(), folder, folder))
     }
 
     pub fn interrupt(&mut self, session: &str) -> Option<String> {
@@ -904,13 +946,13 @@ impl Client {
             (false, "mcpServer/elicitation/request") if meta["codex_approval_kind"] == "mcp_tool_call" => {
                 let offered = meta["persist"] == "session"
                     || meta["persist"].as_array().is_some_and(|kinds| kinds.iter().any(|kind| kind == "session"));
-                (Approval::Mcp { session: browser && offered }, mcp_tool.as_str())
+                (Approval::Mcp { session: browser && offered, braked: Vec::new() }, mcp_tool.as_str())
             }
             (false, "item/commandExecution/requestApproval") => {
-                (Approval::CommandOrFile, "commandExecution")
+                (Approval::CommandOrFile { braked: Vec::new() }, "commandExecution")
             }
-            (false, "item/fileChange/requestApproval") => (Approval::CommandOrFile, "fileChange"),
-            (false, "execCommandApproval" | "applyPatchApproval") => (Approval::Legacy, method),
+            (false, "item/fileChange/requestApproval") => (Approval::CommandOrFile { braked: Vec::new() }, "fileChange"),
+            (false, "execCommandApproval" | "applyPatchApproval") => (Approval::Legacy { braked: Vec::new() }, method),
             (true, "session/request_permission") => (
                 Approval::Acp {
                     options: p["options"].as_array().cloned().unwrap_or_default(),
@@ -934,18 +976,27 @@ impl Client {
             return Some(self.encode(json!({"id":wire,"result":request.decision(false)})));
         }
         let mut brake = Vec::new();
-        if let Approval::Acp { braked, .. } = &mut request {
-            match self.look(&p["toolCall"], &before) {
-                None => {}
-                Some(Stop::Refuse(_)) => return Some(self.encode(json!({"id":wire,"result":request.decision(false)}))),
-                Some(Stop::Ask(hits)) => {
-                    if self.passed.get(&step).is_some_and(|passed| hits.iter().all(|hit| passed.contains(hit))) {
-                        self.passed.remove(&step);
-                        return Some(self.encode(json!({"id":wire,"result":request.decision(true)})));
-                    }
-                    braked.clone_from(&hits);
-                    brake = hits;
+        let stop = match &request {
+            Approval::Acp { .. } => self.look(&p["toolCall"], &before),
+            Approval::CommandOrFile { .. } | Approval::Legacy { .. } | Approval::Mcp { .. } => {
+                self.look_codex(method, p, mcp_tool.as_str())
+            }
+            Approval::Question(_) => None,
+        };
+        match stop {
+            None => {}
+            Some(Stop::Refuse(_)) => return Some(self.encode(json!({"id":wire,"result":request.decision(false)}))),
+            Some(Stop::Ask(hits)) => {
+                if matches!(request, Approval::Acp { .. })
+                    && self.passed.get(&step).is_some_and(|passed| hits.iter().all(|hit| passed.contains(hit)))
+                {
+                    self.passed.remove(&step);
+                    return Some(self.encode(json!({"id":wire,"result":request.decision(true)})));
                 }
+                if let Some(braked) = request.braked_mut() {
+                    braked.clone_from(&hits);
+                }
+                brake = hits;
             }
         }
         if matches!(permission, Permission::Yolo) && brake.is_empty() {
@@ -972,26 +1023,31 @@ impl Client {
             whole
         });
         let mut always_rule = None;
-        if let Approval::Mcp { session } = request {
+        if let Approval::Mcp { session, .. } = &request {
             details = meta["tool_params"].clone();
-            if browser && crate::browser_tool::only_looks(&details) {
+            if browser && brake.is_empty() && crate::browser_tool::only_looks(&details) {
                 return Some(self.encode(json!({"id":wire,"result":request.decision(true)})));
             }
-            always_rule = session.then(|| json!([{"toolName":tool}]).to_string());
+            always_rule = (*session && brake.is_empty()).then(|| json!([{"toolName":tool}]).to_string());
         }
         let id = format!("{}:{}", self.seq, json!(wire));
         if self.pending.contains_key(&id) {
             return None;
         }
-        if let Some(item) = p["itemId"].as_str().and_then(|id| self.items.get(id)) {
+        let item = p["itemId"].as_str().and_then(|id| self.items.get(id));
+        if let Some(item) = item {
             details["item"] = item.clone();
         }
+        let cwd = p["cwd"]
+            .as_str()
+            .or_else(|| item.and_then(|i| i["cwd"].as_str()))
+            .map(str::to_owned);
         self.pending.insert(id.clone(), (wire, request));
         out.push(ChatEvent::PermissionRequest {
             id,
             tool: tool.into(),
             summary: details.to_string(),
-            cwd: p["cwd"].as_str().map(str::to_owned),
+            cwd,
             always_rule,
             brake,
         });
@@ -1650,6 +1706,267 @@ mod tests {
             let (_, events) = step(&mut client, 2, run("2", "execute", RELEASE));
             let refused = client.refuse_braked();
             assert_eq!((refused.len(), refused[0].0.as_str(), chosen(&refused[0].1)), (1, card(&events).0, json!("no")));
+            assert!(client.refuse_braked().is_empty());
+        }
+
+        fn codex_client(project: &Path, runtime: &Path) -> Client {
+            let mut client = Client::new(Agent::Codex);
+            client.guarded = Some(project.to_path_buf());
+            client.brake_runtime = Some(runtime.to_path_buf());
+            client
+        }
+
+        fn codex_ask(
+            client: &mut Client,
+            id: i64,
+            method: &str,
+            params: &Value,
+        ) -> (Option<Value>, Vec<ChatEvent>) {
+            let mut out = Vec::new();
+            let reply = client.approval(RequestId::Number(id), method, params, Permission::Yolo, &mut out);
+            out.retain(|event| matches!(event, ChatEvent::PermissionRequest { .. }));
+            (reply.map(|line| serde_json::from_str(&line).unwrap()), out)
+        }
+
+        #[test]
+        fn codex_yolo_uses_untrusted_policy_when_brake_is_enabled() {
+            let dir = tempfile::tempdir().unwrap();
+            let cfg = Config {
+                computer: None,
+                agent: Agent::Codex,
+                program: PathBuf::from("codex"),
+                cwd: dir.path().to_path_buf(),
+                model: None,
+                effort: None,
+                permission: Permission::Yolo,
+                env: vec![],
+                disabled_mcp: vec![],
+                mcp: Default::default(),
+                acp: None,
+            };
+            let mut client = Client::new(Agent::Codex);
+            let mut turn = Turn::default();
+            let mut out = Vec::new();
+            let init_req: Value = serde_json::from_str(&client.begin(&cfg, None, "hi".into(), &[]).unwrap()).unwrap();
+            assert!(client.guarded.is_some(), "Codex must enable the safety brake");
+            let open_lines = client
+                .receive(&json!({"id": init_req["id"], "result": {"userAgent": "test"}}).to_string(), &cfg, &[], &mut turn, &mut out)
+                .unwrap()
+                .unwrap();
+            let start_req: Value = serde_json::from_str(open_lines.lines().nth(1).unwrap()).unwrap();
+            assert_eq!(start_req["method"], "thread/start");
+            assert_eq!(start_req["params"]["approvalPolicy"], "untrusted");
+            assert_eq!(start_req["params"]["sandbox"], "danger-full-access");
+            assert_eq!(start_req["params"]["approvalsReviewer"], "user");
+
+            // Without the brake (guarded = None), YOLO keeps the legacy "never" policy.
+            let mut unguarded = Client::new(Agent::Codex);
+            let unguarded_lines = unguarded.open(&cfg, None, &json!({})).unwrap();
+            let unguarded_req: Value = serde_json::from_str(unguarded_lines.lines().nth(1).unwrap()).unwrap();
+            assert_eq!(unguarded_req["params"]["approvalPolicy"], "never");
+            assert_eq!(unguarded_req["params"]["sandbox"], "danger-full-access");
+        }
+
+        #[test]
+        fn codex_yolo_auto_approves_safe_commands_and_stops_risky_ones_with_brake() {
+            let tmp = tempfile::tempdir().unwrap();
+            let project = tmp.path().join("project");
+            let runtime = tmp.path().join("runtime");
+            std::fs::create_dir_all(&project).unwrap();
+            std::fs::create_dir_all(runtime.join("brake")).unwrap();
+            let mut client = codex_client(&project, &runtime);
+
+            // Safe command passes immediately with no card.
+            let (reply, events) = codex_ask(
+                &mut client,
+                1,
+                "item/commandExecution/requestApproval",
+                &json!({"threadId": "t", "turnId": "u", "itemId": "c1", "command": "git status"}),
+            );
+            assert!(events.is_empty());
+            assert_eq!(reply.unwrap()["result"], json!({"decision": "accept"}));
+
+            // Deleting outside the project stops on a brake card without Always.
+            let (reply, events) = codex_ask(
+                &mut client,
+                2,
+                "item/commandExecution/requestApproval",
+                &json!({"threadId": "t", "turnId": "u", "itemId": "c2", "command": "rm -rf ~/Documents"}),
+            );
+            assert!(reply.is_none());
+            let (id, hits) = card(&events);
+            assert_eq!(hits[0].kind, Kind::Delete);
+            assert_eq!(client.braked(id), hits);
+            let accepted: Value = serde_json::from_str(&client.answer(id, true, true).unwrap()).unwrap();
+            assert_eq!(accepted, json!({"id": 2, "result": {"decision": "accept"}}));
+
+            // Force push to main also stops; declining sends "decline".
+            let (reply, events) = codex_ask(
+                &mut client,
+                3,
+                "item/commandExecution/requestApproval",
+                &json!({"threadId": "t", "turnId": "u", "itemId": "c3", "command": "git push --force origin main"}),
+            );
+            assert!(reply.is_none());
+            let (id, hits) = card(&events);
+            assert_eq!(hits[0].kind, Kind::Delete);
+            let declined: Value = serde_json::from_str(&client.answer(id, false, false).unwrap()).unwrap();
+            assert_eq!(declined, json!({"id": 3, "result": {"decision": "decline"}}));
+
+            // Legacy execCommandApproval is braked too and responds with legacy decisions.
+            let (reply, events) = codex_ask(
+                &mut client,
+                4,
+                "execCommandApproval",
+                &json!({"conversationId": "t", "callId": "k1", "command": ["git", "push", "--force", "origin", "main"], "cwd": project, "parsedCmd": []}),
+            );
+            assert!(reply.is_none());
+            let (id, hits) = card(&events);
+            assert_eq!(hits[0].kind, Kind::Delete);
+            let approved: Value = serde_json::from_str(&client.answer(id, true, false).unwrap()).unwrap();
+            assert_eq!(approved, json!({"id": 4, "result": {"decision": "approved"}}));
+        }
+
+        #[test]
+        fn codex_yolo_enforces_project_rules_and_guarded_files_on_file_changes() {
+            let tmp = tempfile::tempdir().unwrap();
+            let support = tmp.path().join("support");
+            let runtime = tmp.path().join("runtime");
+            let project = tmp.path().join("project");
+            std::fs::create_dir_all(&support).unwrap();
+            std::fs::create_dir_all(runtime.join("brake")).unwrap();
+            std::fs::create_dir_all(project.join(".git")).unwrap();
+            let project = std::fs::canonicalize(&project).unwrap();
+            let key = crate::project_rules::project_key(&project).unwrap();
+            let store = crate::project_rules::Store::new(&support, &runtime);
+            store
+                .save(
+                    &key,
+                    crate::project_rules::RuleDraft {
+                        id: None,
+                        name: "Migracji nikt nie rusza".into(),
+                        kind: crate::project_rules::RuleKind::File,
+                        patterns: vec!["migrations/**".into()],
+                        exceptions: vec!["!migrations/README.md".into()],
+                    },
+                )
+                .unwrap();
+
+            let mut client = codex_client(&project, &runtime);
+            let mut turn = Turn::default();
+
+            // Unprotected file change auto-approves in YOLO.
+            client.notification(
+                "item/started",
+                &json!({"item": {"type": "fileChange", "id": "fc-ok", "changes": [{"path": "src/main.rs", "kind": {"type": "update"}}]}}),
+                &mut turn,
+                &mut Vec::new(),
+            );
+            let (reply, events) = codex_ask(
+                &mut client,
+                10,
+                "item/fileChange/requestApproval",
+                &json!({"threadId": "t", "turnId": "u", "itemId": "fc-ok"}),
+            );
+            assert!(events.is_empty());
+            assert_eq!(reply.unwrap()["result"], json!({"decision": "accept"}));
+
+            // Protected migration file stops with a ProjectRule brake card.
+            client.notification(
+                "item/started",
+                &json!({"item": {"type": "fileChange", "id": "fc-mig", "changes": [{"path": "migrations/001.sql", "kind": {"type": "update"}}]}}),
+                &mut turn,
+                &mut Vec::new(),
+            );
+            let (reply, events) = codex_ask(
+                &mut client,
+                11,
+                "item/fileChange/requestApproval",
+                &json!({"threadId": "t", "turnId": "u", "itemId": "fc-mig"}),
+            );
+            assert!(reply.is_none());
+            let (id, hits) = card(&events);
+            assert_eq!(hits[0].kind, Kind::ProjectRule);
+            assert_eq!(hits[0].target, "migrations/001.sql");
+            let declined: Value = serde_json::from_str(&client.answer(id, false, false).unwrap()).unwrap();
+            assert_eq!(declined, json!({"id": 11, "result": {"decision": "decline"}}));
+
+            // Guarded brake file is refused immediately with no PermissionRequest card.
+            let guarded_path = runtime.join("brake/on").display().to_string();
+            client.notification(
+                "item/started",
+                &json!({"item": {"type": "fileChange", "id": "fc-guard", "changes": [{"path": guarded_path, "kind": {"type": "update"}}]}}),
+                &mut turn,
+                &mut Vec::new(),
+            );
+            let (reply, events) = codex_ask(
+                &mut client,
+                12,
+                "item/fileChange/requestApproval",
+                &json!({"threadId": "t", "turnId": "u", "itemId": "fc-guard"}),
+            );
+            assert!(events.is_empty(), "guarded brake files must never show an approval card");
+            assert_eq!(reply.unwrap()["result"], json!({"decision": "decline"}));
+
+            // Legacy applyPatchApproval touching a guarded file is also refused at once.
+            let guarded_rule = runtime.join("brake/rules/r.json").display().to_string();
+            let mut file_changes = serde_json::Map::new();
+            file_changes.insert(guarded_rule, json!({"type": "update", "unified_diff": ""}));
+            let (reply, events) = codex_ask(
+                &mut client,
+                13,
+                "applyPatchApproval",
+                &json!({"conversationId": "t", "callId": "p1", "fileChanges": file_changes}),
+            );
+            assert!(events.is_empty());
+            assert!(reply.unwrap()["result"]["decision"]["denied"].is_object());
+        }
+
+        #[test]
+        fn codex_yolo_brakes_risky_mcp_tools_and_refuses_when_nobody_can_answer() {
+            let tmp = tempfile::tempdir().unwrap();
+            let project = tmp.path().join("project");
+            let runtime = tmp.path().join("runtime");
+            std::fs::create_dir_all(&project).unwrap();
+            std::fs::create_dir_all(runtime.join("brake")).unwrap();
+            let mut client = codex_client(&project, &runtime);
+
+            // Read-only MCP tool auto-approves in YOLO.
+            let safe = question("crm", "list_tasks", json!({}));
+            let (reply, events) = codex_ask(&mut client, 20, "mcpServer/elicitation/request", &safe);
+            assert!(events.is_empty());
+            assert_eq!(reply.unwrap()["result"], json!({"action": "accept", "content": {}}));
+
+            // Destructive MCP tool stops on a brake card without Always or session persist.
+            let risky = question("crm", "delete_task", json!({"id": 42}));
+            let (reply, events) = codex_ask(&mut client, 21, "mcpServer/elicitation/request", &risky);
+            assert!(reply.is_none());
+            let (id, hits) = card(&events);
+            assert_eq!(hits[0].kind, Kind::Delete);
+            assert_eq!(client.braked(id), hits);
+            let accepted: Value = serde_json::from_str(&client.answer(id, true, true).unwrap()).unwrap();
+            assert_eq!(accepted, json!({"id": 21, "result": {"action": "accept", "content": {}}}));
+
+            // When nobody can answer (quiet evening / headless), `client.brake` declines at once.
+            let mut none = Consents::default();
+            let (_, mut events) = codex_ask(&mut client, 22, "mcpServer/elicitation/request", &risky);
+            assert!(client.brake(&mut events, None, &mut none).is_none() && events.len() == 1);
+            let (line, undone) = client.brake(&mut events, Some(Mode::Chat), &mut none).unwrap();
+            let reply: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!((reply["result"]["action"].as_str(), undone.len(), events.len()), (Some("decline"), 1, 0));
+
+            // Waiting braked Codex requests are also declined by `refuse_braked`.
+            let (_, events) = codex_ask(
+                &mut client,
+                23,
+                "item/commandExecution/requestApproval",
+                &json!({"threadId": "t", "turnId": "u", "itemId": "c23", "command": RELEASE}),
+            );
+            let id = card(&events).0.to_string();
+            let refused = client.refuse_braked();
+            assert_eq!(refused.len(), 1);
+            assert_eq!(refused[0].0, id);
+            assert_eq!(serde_json::from_str::<Value>(&refused[0].1).unwrap()["result"], json!({"decision": "decline"}));
             assert!(client.refuse_braked().is_empty());
         }
     }

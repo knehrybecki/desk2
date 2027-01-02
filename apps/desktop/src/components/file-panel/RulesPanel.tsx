@@ -184,11 +184,11 @@ export function RulesPanel({ view, error, locked, onSave, onToggle, onRemove, on
             <span className="pr-pill is-emerald">Przed krokiem · wszędzie</span>
           </div>
           <div className="pr-cov-row">
-            <span>OpenCode, Mistral Vibe</span>
+            <span>Codex, OpenCode, Mistral Vibe</span>
             <span className="pr-pill is-emerald">Przed krokiem · w czacie</span>
           </div>
           <div className="pr-cov-row">
-            <span>Codex, Antigravity</span>
+            <span>Antigravity</span>
             <span className="pr-pill is-amber">Po turze · ostrzeżenie</span>
           </div>
           <div className="pr-note">Agenci bez hooków nie mogą być zatrzymani przed krokiem. Desk sprawdza ich zmiany po turze i niczego sam nie cofa.</div>
