@@ -119,6 +119,7 @@ impl Play {
     }
 
     /// The person has done the step that only they can do.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn did_it(&mut self) {
         if matches!(self.recording.steps.get(self.at).map(|step| &step.act), Some(Act::Yourself { .. })) {
             self.at += 1;

@@ -140,6 +140,29 @@ impl Target {
         (find(looked, &target) == Ok(i)).then_some(target)
     }
 
+    /// Same as `of`, but marks the target as a password field (`secret = true`), e.g. when its name
+    /// or `IsSecureEventInputEnabled` identifies a secret field even if the app did not mark `AXSecureTextField`.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub fn of_secret(looked: &Looked, i: usize) -> Option<Self> {
+        let view = &looked.view;
+        let thing = view.things.get(i)?;
+        let window = &view.windows[thing.window];
+        let target = Self {
+            app: looked.app.clone(),
+            site: looked.site.clone(),
+            window: window.title.clone(),
+            modal: window.modal,
+            role: thing.role.clone(),
+            names: thing.names.iter().filter(|name| !norm(name).is_empty()).cloned().collect(),
+            id: thing.id.clone(),
+            web: thing.web,
+            secret: true,
+            path: path(view, i),
+            near: near(view, i, NEAR),
+        };
+        (find(looked, &target) == Ok(i)).then_some(target)
+    }
+
     /// Where keys go now: the control with the keyboard, or only the window when none has it.
     pub fn of_keys(looked: &Looked) -> Option<Self> {
         let view = &looked.view;
@@ -225,7 +248,10 @@ pub(crate) fn find(looked: &Looked, target: &Target) -> Result<usize, Miss> {
     let fits: Vec<usize> = (0..view.things.len())
         .filter(|&i| {
             let t = &view.things[i];
-            t.window == window && t.role == target.role && t.secure == target.secret && t.web == target.web && called(t)
+            // A non-secret step must never match a secure password field. A `Yourself` step (`target.secret`)
+            // may match either a secure control or a field identified by name (PIN/CVV/SMS) or Secure Input.
+            let secret_ok = if target.secret { t.secure || judge::is_field(t) } else { !t.secure };
+            t.window == window && t.role == target.role && secret_ok && t.web == target.web && called(t)
         })
         .collect();
     // A link around a button is one thing for the person.
@@ -333,6 +359,11 @@ pub(super) mod tests {
         let mut secret = was;
         secret.things[1].secure = true;
         assert_eq!(find(&on(&secret), &target), Err(Miss::Nothing));
+        // A non-secure field treated as secret by name (e.g. "Kod z SMS") is still found for `Yourself`.
+        let sms = view("Logowanie", vec![thing("AXTextField", "Kod z SMS", 0., 0.)]);
+        let sms_target = Target::of_secret(&on(&sms), 0).unwrap();
+        assert!(sms_target.secret);
+        assert_eq!(find(&on(&sms), &sms_target), Ok(0));
     }
 
     #[test]

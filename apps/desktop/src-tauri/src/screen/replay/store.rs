@@ -55,11 +55,45 @@ pub(crate) fn list(dir: &Path) -> Result<(Vec<Recording>, Vec<String>), String> 
     Ok((good, broken))
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn image_file(dir: &Path, id: &str, step: usize) -> Result<PathBuf, String> {
+    is_id(id)
+        .then(|| dir.join(format!("{id}-step-{step}.png")))
+        .ok_or_else(|| "Invalid recording id".into())
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn save_image(dir: &Path, id: &str, step: usize, png: &[u8]) -> Result<String, String> {
+    let path = image_file(dir, id, step)?;
+    crate::accounts::write_atomic(&path, png)?;
+    Ok(path.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string())
+}
+
+pub(crate) fn delete_images(dir: &Path, id: &str) -> Result<(), String> {
+    if !is_id(id) {
+        return Err("Invalid recording id".into());
+    }
+    let prefix = format!("{id}-step-");
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.to_string()),
+    };
+    for path in entries.filter_map(|e| Some(e.ok()?.path())) {
+        if path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(&prefix) && n.ends_with(".png")) {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn delete(dir: &Path, id: &str) -> Result<(), String> {
-    match std::fs::remove_file(file(dir, id)?) {
+    let res = match std::fs::remove_file(file(dir, id)?) {
         Err(e) if e.kind() != ErrorKind::NotFound => Err(e.to_string()),
         _ => Ok(()),
-    }
+    };
+    let _ = delete_images(dir, id);
+    res
 }
 
 #[cfg(test)]
@@ -85,8 +119,11 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(std::fs::metadata(dir.path().join("raport.json")).unwrap().permissions().mode() & 0o077, 0);
         }
+        save_image(dir.path(), "raport", 0, b"png").unwrap();
+        assert!(dir.path().join("raport-step-0.png").exists());
         delete(dir.path(), "raport").unwrap();
         assert!(load(dir.path(), "raport").is_err());
+        assert!(!dir.path().join("raport-step-0.png").exists());
     }
 
     #[test]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-replay-record-state"
+description = "Enables the replay_record_state command without any pre-configured scope."
+commands.allow = ["replay_record_state"]
+
+[[permission]]
+identifier = "deny-replay-record-state"
+description = "Denies the replay_record_state command without any pre-configured scope."
+commands.deny = ["replay_record_state"]
