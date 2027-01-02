@@ -1113,11 +1113,13 @@ mod imp {
                 let lalt = unsafe { GetAsyncKeyState(i32::from(VK_LMENU.0)) } < 0;
                 let altgr = ralt && !lalt;
                 let ctrl = if altgr {
-                    unsafe { GetAsyncKeyState(i32::from(VK_RCONTROL.0)) } < 0
+                    unsafe { GetAsyncKeyState(i32::from(VK_RCONTROL.0)) < 0 }
                 } else {
-                    unsafe { GetAsyncKeyState(i32::from(VK_CONTROL.0)) } < 0
-                        || unsafe { GetAsyncKeyState(i32::from(VK_LCONTROL.0)) } < 0
-                        || unsafe { GetAsyncKeyState(i32::from(VK_RCONTROL.0)) } < 0
+                    unsafe {
+                        GetAsyncKeyState(i32::from(VK_CONTROL.0)) < 0
+                            || GetAsyncKeyState(i32::from(VK_LCONTROL.0)) < 0
+                            || GetAsyncKeyState(i32::from(VK_RCONTROL.0)) < 0
+                    }
                 };
                 let alt = lalt;
                 let shift = unsafe { GetAsyncKeyState(i32::from(VK_SHIFT.0)) } < 0;
