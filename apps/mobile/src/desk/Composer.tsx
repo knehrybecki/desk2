@@ -18,14 +18,19 @@ export interface Added {
 }
 
 /** What to add, the text, dictation and "send". Everything else is behind the plus. It grows when there is something to send. */
-export function Composer({ w, hint, draft, onDraft, files, onRemoveFile, secrets = [], onAddSecret, onRemoveSecret, quote, onDropQuote, onAdd, when, dictating, interim, dictationSource, onDictate, sending, onSend }: {
+export function Composer({ w, hint, draft, onDraft, files, onRemoveFile, secrets = [], onAddSecret, onRemoveSecret, quote, onDropQuote, onAdd, when, dictating, interim, dictationSource, onDictate, sending, offline = false, editing, onSend }: {
   w: Words; hint: string; draft: string; onDraft: (text: string) => void; files: Added[]; onRemoveFile: (index: number) => void;
   secrets?: ChatSecretMeta[]; onAddSecret?: (label: string, value: string) => void | Promise<void>; onRemoveSecret?: (id: string) => void;
   /** A piece of an answer that goes with the message. */
   quote?: string; onDropQuote: () => void; onAdd: () => void;
   /** While the agent works: when it gets this message. */
   when?: { label: string; onPress: () => void };
-  dictating: boolean; interim: string; dictationSource?: 'desk' | 'phone' | null; onDictate: () => void; sending: boolean; onSend: () => void;
+  dictating: boolean; interim: string; dictationSource?: 'desk' | 'phone' | null; onDictate: () => void; sending: boolean;
+  /** True when queuing into the phone's offline queue instead of sending live. */
+  offline?: boolean;
+  /** Present when editing an existing queued message. */
+  editing?: { onCancel: () => void };
+  onSend: () => void;
 }) {
   const { width, fontScale } = useWindowDimensions();
   const [detected, setDetected] = useState<DetectedSecret | null>(null);
@@ -40,19 +45,28 @@ export function Composer({ w, hint, draft, onDraft, files, onRemoveFile, secrets
     else if (detected) setDetected(null);
   };
   const plus = <Tap d={ICON.plus} label={w.conv.optionsLabel} onPress={onAdd} />;
+  const sendLabel = sending ? w.sending : editing ? w.offlineQueue.saveEdit : offline ? w.offlineQueue.queueSend : w.send;
   const end = (
     <>
       <Tap d={dictating ? ICON.stop : ICON.mic} size={dictating ? 16 : 24} tone={dictating} label={dictating ? w.stopDictation : w.dictate} onPress={onDictate} />
       <Press
-        accessibilityRole="button" accessibilityLabel={sending ? w.sending : w.send} accessibilityState={{ disabled: !ready }} disabled={!ready} onPress={onSend}
-        look={(pressed) => [s.send, { backgroundColor: ready ? C.cta : C.p2, opacity: pressed ? 0.8 : 1 }]}
+        accessibilityRole="button" accessibilityLabel={sendLabel} accessibilityState={{ disabled: !ready }} disabled={!ready} onPress={onSend}
+        look={(pressed) => [s.send, { backgroundColor: ready ? (offline ? C.waitingTint : C.cta) : C.p2, borderWidth: ready && offline ? 1 : 0, borderColor: C.waitingEdge, opacity: pressed ? 0.8 : 1 }]}
       >
-        <Icon d={ICON.up} size={24} width={2} color={ready ? C.ink : C.muted} />
+        <Icon d={offline && !editing ? ICON.clock : ICON.up} size={22} width={2} color={ready ? (offline ? C.waiting : C.ink) : C.muted} />
       </Press>
     </>
   );
   return (
-    <View style={[s.box, large && s.large]}>
+    <View style={[s.box, large && s.large, editing && { borderColor: C.waiting }]}>
+      {editing ? (
+        <View style={s.editBar}>
+          <Txt size="xs" color={C.waiting} style={STRONG}>{w.offlineQueue.editingBanner}</Txt>
+          <Pressable accessibilityRole="button" accessibilityLabel={w.cancel} onPress={editing.onCancel} hitSlop={8}>
+            <Txt size="xs" style={STRONG}>{w.cancel}</Txt>
+          </Pressable>
+        </View>
+      ) : null}
       <MobileSecretDetectBar
         detected={detected}
         onDismiss={() => setDetected(null)}
@@ -175,6 +189,7 @@ export const ReportAct = ({ w, done, onPress }: { w: Words; done: boolean; onPre
 
 const s = themed(() => StyleSheet.create({
   box: { minHeight: 56, justifyContent: 'center', padding: 4, borderRadius: 16, borderWidth: 1, borderColor: C.edge, backgroundColor: C.field },
+  editBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8, backgroundColor: C.waitingTint },
   large: { gap: 4, paddingTop: 8 },
   extras: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingLeft: 8, paddingTop: 4 },
   few: { flexGrow: 0, flexShrink: 1, maxWidth: '56%' },

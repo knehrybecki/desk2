@@ -8,7 +8,7 @@ use crate::{App, AppCoffee, accounts, agents, artifacts, chat_mcp, coffee, cpu, 
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_clipboard_manager::ClipboardExt;
@@ -22,8 +22,36 @@ const LINE_BYTES: u64 = 256 * 1024;
 const READ: Duration = Duration::from_secs(4);
 const WRITE: Duration = Duration::from_secs(20);
 
+fn message_dedup() -> &'static Mutex<phone::MessageDedup> {
+    static DEDUP: OnceLock<Mutex<phone::MessageDedup>> = OnceLock::new();
+    DEDUP.get_or_init(|| Mutex::new(phone::MessageDedup::open(env::support_dir().join("phone-dedup.json"))))
+}
+
 /// `node`: the phone that asks.
 pub(crate) fn run(app: &AppHandle, node: &str, action: Action) -> Result<Value, String> {
+    let dedup_id = match &action {
+        Action::Say { client_message_id: Some(id), .. } => Some(id.clone()),
+        _ => None,
+    };
+    if let Some(ref id) = dedup_id {
+        match message_dedup().lock().unwrap().begin(node, id, remote::now()) {
+            phone::DedupBegin::Done(cached) => return Ok(cached),
+            phone::DedupBegin::InFlight => return Err("this message is already being sent".into()),
+            phone::DedupBegin::Proceed => {}
+        }
+    }
+    let result = run_inner(app, node, action);
+    if let Some(ref id) = dedup_id {
+        let mut dedup = message_dedup().lock().unwrap();
+        match &result {
+            Ok(val) => dedup.finish(node, id, val.clone(), remote::now()),
+            Err(_) => dedup.abort(node, id),
+        }
+    }
+    result
+}
+
+fn run_inner(app: &AppHandle, node: &str, action: Action) -> Result<Value, String> {
     if let Action::Say { files, .. } | Action::NewTalk { files, .. } = &action {
         // Only what this phone sent: the message must not point the agent at any other file.
         own_files(files)?;
@@ -48,7 +76,7 @@ pub(crate) fn run(app: &AppHandle, node: &str, action: Action) -> Result<Value, 
         Action::ReplyToNotice { reply, text } => {
             let slug = crate::inbox::take_reply(app, &reply).ok_or("stale")?;
             // Only a chat message. No bot management, permission answer or terminal fallback.
-            let ask = Action::Say { slug, text, files: vec![], quote: true };
+            let ask = Action::Say { slug, text, files: vec![], quote: true, client_message_id: None };
             let answer = phone_window::ask(app, &json!(ask), WRITE)?;
             if answer.is_null() { return Err("stale".into()); }
             Ok(answer)
@@ -320,6 +348,7 @@ fn computer(app: &AppHandle) -> Value {
         "controls": screen.controls,
         "unlocks": screen.unlocks,
         "network": network(),
+        "messageDedup": true,
     });
     if screen.wayland {
         computer["screenLimit"] = json!("wayland");

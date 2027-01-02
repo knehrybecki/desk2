@@ -123,6 +123,7 @@ vi.mock('./desk/ChatScreen', () => names('ChatScreen'));
 vi.mock('./desk/RunCard', () => names('RunCard'));
 vi.mock('./desk/ChatSheets', () => names('OptionsSheet', 'WhenSheet'));
 vi.mock('./desk/Composer', () => names('Composer', 'QueueRow'));
+vi.mock('./desk/OfflineQueueView', () => names('OfflineConnStrip', 'OfflineQueueList', 'OfflineSafetyNotice'));
 vi.mock('./desk/Sheets', () => names('AccountSheet', 'AskSheet', 'BotSheet', 'ClipboardSheet', 'ConfirmSheet', 'ListSheet', 'ModelSheet', 'NewSessionSheet', 'PermissionSheet', 'QueueSheet', 'TextSheet', 'UnlockSheet'));
 vi.mock('./desk/ReportSheet', () => names('ReportSheet'));
 vi.mock('./report', () => ({ reporter: () => async (text: string) => { env.reports.push(text); } }));
@@ -1119,14 +1120,17 @@ describe('what the message bar has like on the computer', () => {
     expect(get('QueueSheet')).toBeUndefined();
   });
 
-  it('stands still without a connection: what was read stays, and there is a way to wake the computer', async () => {
+  it('keeps composer available offline for queuing while showing the offline strip with wake', async () => {
     const { get, world, pass } = await shell();
     get('HomeScreen').onOpen(slug);
     await pass(1000);
     world.down = true;
     await pass(12_000);
-    const { composer, chat } = get('ChatScreen');
-    expect([composer.type, composer.props.flat, chat.busy]).toEqual(['Offline', true, false]);
+    const { composer, offlineBanner, chat } = get('ChatScreen');
+    expect([composer.type, composer.props.offline, chat.busy]).toEqual(['Composer', true, false]);
+    const strip = [offlineBanner?.props?.children].flat(3).find((x: any) => x?.type === 'OfflineConnStrip');
+    expect(strip?.type).toBe('OfflineConnStrip');
+    expect(typeof strip?.props?.onWake).toBe('function');
   });
 });
 

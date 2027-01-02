@@ -1976,7 +1976,7 @@ export type PhoneAction =
   /** Copies the picture `id` that an agent had made into the project of the session. Answers `{ path }`, its place there. */
   | { kind: "savePicture"; slug: string; id: string }
   /** `quote`: the text is a bot's own report sent back to it: Desk reads no order for itself in it. */
-  | { kind: "say"; slug: string; text: string; files?: string[]; quote?: boolean }
+  | { kind: "say"; slug: string; text: string; files?: string[]; quote?: boolean; clientMessageId?: string }
   /** One-use reference from the iPhone notification. Only the sending computer resolves it to a chat. */
   | { kind: "replyToNotice"; reply: string; text: string }
   | { kind: "interrupt"; slug: string }
@@ -2154,6 +2154,8 @@ export interface PhoneComputer {
   /** The version of Desk and what it can do for another computer. Missing in an older Desk. */
   version?: string;
   peer?: PeerInfo;
+  /** Supports idempotent `clientMessageId` deduplication for `say`. Missing in an older Desk. */
+  messageDedup?: boolean;
 }
 
 /** What `overview` answers. All but the sessions is missing from older desktops and while the window does not answer. */

@@ -284,7 +284,7 @@ function useTyping(): boolean {
 /** Android keeps it until the list has its height and stops at the end. iOS would show the empty room below. */
 const FROM_END = Platform.OS === 'android' ? { x: 0, y: 1_000_000 } : undefined;
 
-export function ChatScreen({ computer, strip, w, locale, now, chat, run, made, ask, answering, terminalHint, onAnswer, onTerminal, onStarter, composer, queue, reported, load, onReport, onCopy, onQuote, onAnother, onStop, onRetry, onModel, onBack, onMenu, onTabs }: {
+export function ChatScreen({ computer, strip, w, locale, now, chat, run, made, ask, answering, terminalHint, onAnswer, onTerminal, onStarter, composer, queue, offlineItems, offlineBanner, reported, load, onReport, onCopy, onQuote, onAnother, onStop, onRetry, onModel, onBack, onMenu, onTabs }: {
   /** Where a message goes, once the phone has more than one computer. */
   computer?: string;
   /** Another computer asks for something. */
@@ -299,6 +299,10 @@ export function ChatScreen({ computer, strip, w, locale, now, chat, run, made, a
   onAnswer: OnAnswer; onTerminal: () => void; composer: ReactNode;
   /** What waits to be sent, above the field. */
   queue?: ReactNode;
+  /** Messages persisted in the phone's offline queue for this conversation. */
+  offlineItems?: ReactNode;
+  /** Compact offline connection strip / safety notice shown above the composer. */
+  offlineBanner?: ReactNode;
   /** One of the ready beginnings. */
   onStarter: (text: string) => void;
   /** Answers that were reported, by when they began. `model`: only known of the last one. */
@@ -458,6 +462,7 @@ export function ChatScreen({ computer, strip, w, locale, now, chat, run, made, a
             })}
             {later === -1 ? run?.card : null}
             {chat.waiting.map((text, i) => <Mine key={`w${i}`} faded text={text} fresh={i >= seenRef.current!.waiting} />)}
+            {offlineItems}
             {chat.error && !chat.limit ? <Txt selectable size="sm" color={C.minusText}>{chat.error}</Txt> : null}
           </ScrollView>
           {away ? (
@@ -493,6 +498,7 @@ export function ChatScreen({ computer, strip, w, locale, now, chat, run, made, a
               {queue}
             </ScrollView>
           ) : null}
+          {offlineBanner}
           {composer}
         </View>
       </Keyboard>

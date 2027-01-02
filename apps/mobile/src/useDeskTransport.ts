@@ -4,6 +4,7 @@ import { AppState, Linking, Platform, Settings } from 'react-native';
 import { NATIVE_UNAVAILABLE_MESSAGE, loadDeskIroh } from '../modules/desk-iroh/src';
 import { ALL_RIGHTS } from './desk/logic';
 import { loadComputer, saveComputer } from './desk/memory';
+import { offlineQueue } from './desk/offlineQueue';
 import { DeskRemoteError, IrohTransport } from './irohTransport';
 import { isPairingCode, PairingCodeError, parsePairingCode } from './pairingPayload';
 import { dropSending, hostOfTag } from './pushServer';
@@ -300,6 +301,7 @@ export function useDeskTransport(locale = 'pl'): DeskTransportState {
       const all = now.all.filter((c) => c !== gone);
       const next = { all, at: now.at === node ? all[0]?.host.node ?? null : now.at };
       await dropHost(node, saved(next));
+      void offlineQueue.purgeNode(node).catch(() => {});
       adopt(next);
       const left = leave(gone.transport).catch(() => {}).finally(() => { gone.transport.close().catch(() => {}); });
       // A pairing that follows waits for it: the new computer's key must not come before the old one's end.

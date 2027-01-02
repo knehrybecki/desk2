@@ -18,6 +18,9 @@ import { joined, limitOf, quoteOf, withQuote, type Trace } from './src/desk/chat
 import { ChatScreen } from './src/desk/ChatScreen';
 import { OptionsSheet, WhenSheet } from './src/desk/ChatSheets';
 import { Composer, QueueRow } from './src/desk/Composer';
+import { isQueueableChatTarget, offlineQueue } from './src/desk/offlineQueue';
+import type { OfflineMessage } from './src/desk/offlineQueueStore';
+import { OfflineConnStrip, OfflineQueueList, OfflineSafetyNotice } from './src/desk/OfflineQueueView';
 import { EveningCard, EveningRow, EveningSheet } from './src/desk/Evening';
 import { gathered, nightOf, planOf, sayEvening } from './src/desk/eveningPlan';
 import { fetchFrontShotChunked, fetchFrontSnapshot, pollFrontUpdates, runFrontFix, runFrontKeep, type MobileFrontProjectState } from './src/desk/frontClient';
@@ -110,7 +113,7 @@ type Sheet =
 let startLinkRead = false;
 /** What was chosen on one computer and is done once it is on the screen. */
 export interface Wish { node: string; open: { session: string; agent?: string } | { ring: CallActionEvent } | 'access' | 'start' | 'notifications' | 'background' }
-interface Attached { id: string; name: string; path: string | null; image?: string }
+interface Attached { id: string; name: string; path: string | null; image?: string; localUri?: string; size?: number }
 interface Written { text: string; seen: number; at: number }
 
 /** These fill the phone. Every other screen keeps the bar with the tabs. */
@@ -220,10 +223,17 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   const [chatErrors, setChatErrors] = useState<Record<string, string>>({});
   const [written, setWritten] = useState<Record<string, Written[]>>({});
   const [drafts, setDrafts] = useKept<Record<string, string>>(node, 'drafts', {});
-  /** A file that was still on its way when the computer was left never arrived. */
-  const [attached, setAttached] = useKept<Record<string, Attached[]>>(node, 'files', {}, (all) => Object.fromEntries(Object.entries(all).map(([id, files]) => [id, files.filter((f) => f.path)])));
+  /** A file that was still on its way when the computer was left never arrived; offline local copies stay. */
+  const [attached, setAttached] = useKept<Record<string, Attached[]>>(node, 'files', {}, (all) => Object.fromEntries(Object.entries(all).map(([id, files]) => [id, files.filter((f) => f.path || f.localUri)])));
   /** A piece of an answer that goes with the next message. */
   const [quotes, setQuotes] = useKept<Record<string, string>>(node, 'quotes', {});
+  const [queueTick, setQueueTick] = useState(0);
+  const [editingQueueId, setEditingQueueId] = useState<string | null>(null);
+  useEffect(() => { setEditingQueueId(null); }, [slug]);
+  useEffect(() => {
+    void offlineQueue.load();
+    return offlineQueue.subscribe(() => setQueueTick((n) => n + 1));
+  }, []);
   /** When a working agent gets the next message; missing: as the computer does by itself. */
   const [moments, setMoments] = useState<Record<string, PhoneQueueMode>>({});
   const [traces, setTraces] = useState<Record<string, Trace[]>>({});
@@ -600,6 +610,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
       });
       setChatErrors((all) => (all[slug] ? { ...all, [slug]: '' } : all));
       if (!next.same) {
+        if (node) void offlineQueue.clearSent(node, slug);
         setWritten((all) => {
           // The window takes a message at once: what it answers later already has it, in the conversation or in the queue.
           const left = (all[slug] ?? NONE).filter((m) => (next.window ? m.at > asked : has(next.turns, m.text) <= m.seen && Date.now() - m.at < 600_000));
@@ -719,7 +730,20 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   const setFiles = (id: string, change: (old: Attached[]) => Attached[]) => setAttached((all) => ({ ...all, [id]: change(all[id] ?? []) }));
 
   /** `quote`: the words are a bot's own report, so the computer takes no order from them. */
-  const say = async (id: string, text: string, paths: string[], quote?: true) => { await act({ kind: 'say', slug: id, text, files: paths, quote }); };
+  const say = async (id: string, text: string, paths: string[], quote?: true, clientMessageId?: string) => {
+    await act({ kind: 'say', slug: id, text, files: paths, quote, ...(clientMessageId && { clientMessageId }) });
+  };
+
+  useEffect(() => {
+    if (!active || online !== true || !node || !computer) return;
+    void offlineQueue.flushNode(node, {
+      act,
+      messageDedup: !!computer.messageDedup,
+      onSent: (msg) => {
+        if (msg.slug === slugRef.current) askChat();
+      },
+    });
+  }, [active, online, node, computer, act, askChat, queueTick]);
 
   const decidingRef = useRef(false);
   /** To the question of a chat in the window. Resolves to false when it did not arrive. */
@@ -765,6 +789,79 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     // A command must stay at the beginning.
     const text = typed.startsWith('/') ? typed : withQuote(typed || files.length ? quote : '', typed);
     if (!slug || sendingRef.current || (!text && !files.length)) return;
+    if (editingQueueId) {
+      const targetId = editingQueueId;
+      void offlineQueue.edit(targetId, text).then((ok) => {
+        if (!ok) {
+          notify(w.offlineQueue.alreadySending);
+        } else {
+          setDraft(slug, () => '');
+          setQuote(slug, '');
+          setEditingQueueId(null);
+        }
+      });
+      return;
+    }
+    if (online === false) {
+      const check = isQueueableChatTarget({
+        slug,
+        isNewTalk: slug === NEW_TALK,
+        isTerminal: top?.k === 'session' && !!top.terminal,
+        isReadOnly: held === 'screen',
+        hasPendingApproval: !!request || (!!pending && !pending.questions.length),
+        hasPendingQuestion: !!pending?.questions.length,
+        text,
+      });
+      if (!check.ok) {
+        const msg =
+          check.reason === 'approval' || check.reason === 'question'
+            ? w.offlineQueue.safetyApproval
+            : check.reason === 'terminal'
+              ? w.offlineQueue.safetyTerminal
+              : check.reason === 'command'
+                ? w.offlineQueue.safetyCommand
+                : check.reason === 'new_talk'
+                  ? w.offlineQueue.safetyNewTalk
+                  : w.voice.onlyRead;
+        notify(msg);
+        return;
+      }
+      if (!node) return;
+      sendingRef.current = true;
+      setSending(true);
+      const localFiles = files
+        .filter((f): f is Attached & { localUri: string } => !!f.localUri)
+        .map((f) => ({ sourceUri: f.localUri, name: f.name, size: f.size ?? 0, isImage: !!f.image }));
+      void offlineQueue
+        .enqueue({ node, slug, text, quote: quote || undefined, attachments: localFiles })
+        .then(() => {
+          setDraft(slug, (old) => (old === draft ? '' : old));
+          setQuote(slug, '');
+          setFiles(slug, (old) => old.filter((f) => !files.includes(f)));
+          notify(w.offlineQueue.savedToQueue);
+        })
+        .catch((e) => notify(explain(e)))
+        .finally(() => { sendingRef.current = false; setSending(false); });
+      return;
+    }
+    if (files.some((f) => !f.path && !f.localUri)) return;
+    if (files.some((f) => !f.path && f.localUri) && node && slug !== NEW_TALK) {
+      sendingRef.current = true;
+      setSending(true);
+      const localFiles = files
+        .filter((f): f is Attached & { localUri: string } => !!f.localUri)
+        .map((f) => ({ sourceUri: f.localUri, name: f.name, size: f.size ?? 0, isImage: !!f.image }));
+      void offlineQueue
+        .enqueue({ node, slug, text, quote: quote || undefined, attachments: localFiles })
+        .then(() => {
+          setDraft(slug, (old) => (old === draft ? '' : old));
+          setQuote(slug, '');
+          setFiles(slug, (old) => old.filter((f) => !files.includes(f)));
+        })
+        .catch((e) => notify(explain(e)))
+        .finally(() => { sendingRef.current = false; setSending(false); });
+      return;
+    }
     if (files.some((f) => !f.path)) return;
     // One question: what is written under it is one's own answer to it.
     if (pending?.questions.length === 1 && text && !files.length) {
@@ -843,6 +940,13 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
       if (!file) return;
       if (file === 'denied') { notify(w.cameraDenied); return; }
       if (file.size > MAX_UPLOAD) { file.close(); notify(w.tooLarge); return; }
+      if (online === false) {
+        file.close();
+        if (slug === NEW_TALK) { notify(w.offlineQueue.safetyNewTalk); return; }
+        if (!file.uri) { notify(w.noConnection); return; }
+        setFiles(slug, (old) => [...old, { id, name: file.name, path: null, image: file.image, localUri: file.uri, size: file.size }]);
+        return;
+      }
       setFiles(slug, (old) => [...old, { id, name: file.name, path: null, image: file.image }]);
       const path = await upload(act, id, file);
       setFiles(slug, (old) => old.map((f) => (f.id === id ? { ...f, path } : f)));
@@ -1148,6 +1252,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     return {
       node: c.host.node, name: nameOf(c), os: here ? computer?.os ?? last?.os : news?.last?.os, online: here ? online : news?.online ?? null, seen: known?.seen ? seenAt(known.seen, now, w, locale) : undefined,
       working: here ? rows.filter((r) => r.group === 'working').length : news?.working ?? 0, waiting: here ? waiting.length : news?.waits.length ?? 0,
+      queued: offlineQueue.countWaitingForNode(c.host.node),
     };
   });
   useGarminBridge({
@@ -1434,9 +1539,15 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
       ask: on ? card : null, answering: approvals.answering || deciding, onAnswer: answer,
     };
     if (at1.terminal) {
+      const terminalOffline = flat ? (
+        <View style={{ gap: 8 }}>
+          <OfflineSafetyNotice text={w.offlineQueue.safetyTerminal} />
+          {flat}
+        </View>
+      ) : null;
       return (
         <TerminalScreen
-          {...both} key={at1.slug} title={title} note={many ? `${name} · ${note}` : note} strip={strip} state={badge} agent={agent} manager={!!current?.manager} text={lines[at1.slug] ?? ''} error={lineError} loading={lines[at1.slug] === undefined} offline={flat}
+          {...both} key={at1.slug} title={title} note={many ? `${name} · ${note}` : note} strip={strip} state={badge} agent={agent} manager={!!current?.manager} text={lines[at1.slug] ?? ''} error={lineError} loading={lines[at1.slug] === undefined} offline={terminalOffline}
           onChat={isShell(agent) ? undefined : () => setStack((s) => [...s.slice(0, -1), { ...at1, terminal: false }])}
           onKey={(key) => { void attempt(() => act({ kind: 'key', slug: at1.slug, key })).then(askLines); }}
           onRun={async (text) => { const ok = await attempt(() => transport.sendText(at1.slug, text)); askLines(); return ok; }}
@@ -1454,6 +1565,30 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     // Only what kind of AI it was: a name that the user gave to a bot stays here.
     const report = (id: string, text: string, model: string) => setSheet({ k: 'report', id, answer: { text, agent: kind === 'dot' ? 'Dot' : kind === 'team' ? w.tabBots : agentName(answers, w), model }, send: reporter() });
     const run = bot && botRun?.bot === bot.id ? botRun.run : null;
+    const offlineItemsList = offlineQueue.listForChat(node, at1.slug);
+    const canWriteOffline = online === false && !first && !onlyRead;
+    const offlineBanner = canWriteOffline ? (
+      <View style={{ gap: 6 }}>
+        {card ? <OfflineSafetyNotice text={w.offlineQueue.safetyApproval} /> : null}
+        <OfflineConnStrip
+          w={w} name={name} note={wakeText ?? (last?.seen ? w.seen(when(last.seen)) : w.silentText)}
+          canWake={canWake} waking={waking > 0} onWake={wake} showPlatformNote
+        />
+      </View>
+    ) : undefined;
+    const offlineItemsNode = offlineItemsList.length ? (
+      <OfflineQueueList
+        w={w} now={now} items={offlineItemsList}
+        onSendNow={(id) => { void offlineQueue.confirmSendNow(id); }}
+        onEdit={(item: OfflineMessage) => { setEditingQueueId(item.clientMessageId); setDraft(at1.slug, () => item.text); }}
+        onRemove={(id) => {
+          void offlineQueue.remove(id).then((ok) => {
+            if (!ok) notify(w.offlineQueue.alreadySending);
+            else if (editingQueueId === id) { setEditingQueueId(null); setDraft(at1.slug, () => ''); }
+          });
+        }}
+      />
+    ) : undefined;
     return (
       <ChatScreen
         run={bot && run ? {
@@ -1478,12 +1613,21 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
           // An older Desk only tells what waits, not when each of it is sent.
           waiting: [...(chat?.queue ? NONE : chat?.queued ?? NONE), ...mine],
         }}
-        composer={flat ?? (onlyRead ? <OnlyRead text={w.voice.onlyRead} /> :
+        offlineItems={offlineItemsNode}
+        offlineBanner={offlineBanner}
+        composer={first && flat ? (
+          <View style={{ gap: 8 }}>
+            <OfflineSafetyNotice text={w.offlineQueue.safetyNewTalk} />
+            {flat}
+          </View>
+        ) : (onlyRead ? <OnlyRead text={w.voice.onlyRead} /> :
           <Composer
-            w={w} hint={hint} draft={draft} onDraft={(text) => setDraft(at1.slug, () => text)} files={files.map((f) => ({ name: f.name, busy: !f.path, image: f.image }))}
+            w={w} hint={canWriteOffline ? w.offlineQueue.writeOffline : hint} draft={draft} onDraft={(text) => setDraft(at1.slug, () => text)} files={files.map((f) => ({ name: f.name, busy: !f.path && !f.localUri, image: f.image }))}
             onRemoveFile={(i) => setFiles(at1.slug, (old) => old.filter((_, j) => j !== i))} quote={quote || undefined} onDropQuote={() => setQuote(at1.slug, '')} onAdd={() => setSheet({ k: 'options' })}
             when={canWait ? { label: w.queue[moment], onPress: () => setSheet({ k: 'when' }) } : undefined}
-            dictating={dictation.recording} interim={dictation.interim} dictationSource={dictation.source} onDictate={() => { void dictation.toggle(); }} sending={sending || files.some((f) => !f.path)} onSend={submit}
+            offline={canWriteOffline}
+            editing={editingQueueId ? { onCancel: () => { setEditingQueueId(null); setDraft(at1.slug, () => ''); } } : undefined}
+            dictating={dictation.recording} interim={dictation.interim} dictationSource={dictation.source} onDictate={() => { void dictation.toggle(); }} sending={sending || files.some((f) => !f.path && !f.localUri)} onSend={submit}
           />
         )}
         queue={!flat && queue.length ? (
