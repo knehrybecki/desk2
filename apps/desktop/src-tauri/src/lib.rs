@@ -5851,6 +5851,24 @@ pub fn run() {
             voice::model::voice_remove_legacy_models,
             #[cfg(feature = "voice")]
             voice::stt::voice_retry_last,
+            #[cfg(feature = "voice")]
+            voice::user_words::dictation_words_get,
+            #[cfg(feature = "voice")]
+            voice::user_words::dictation_words_add,
+            #[cfg(feature = "voice")]
+            voice::user_words::dictation_words_update,
+            #[cfg(feature = "voice")]
+            voice::user_words::dictation_words_delete,
+            #[cfg(feature = "voice")]
+            voice::user_words::dictation_words_set_learning,
+            #[cfg(feature = "voice")]
+            voice::user_words::dictation_words_promote_candidate,
+            #[cfg(feature = "voice")]
+            voice::user_words::dictation_words_reject_candidate,
+            #[cfg(feature = "voice")]
+            voice::user_words::dictation_words_clear_blacklist,
+            #[cfg(feature = "voice")]
+            voice::user_words::dictation_words_observe_edit,
             voice::voice_open_mic_settings,
             #[cfg(feature = "voice")]
             voice::voice_start,
@@ -6990,6 +7008,15 @@ mod acl_tests {
             "voice_model_cancel",
             "voice_remove_legacy_models",
             "voice_retry_last",
+            "dictation_words_get",
+            "dictation_words_add",
+            "dictation_words_update",
+            "dictation_words_delete",
+            "dictation_words_set_learning",
+            "dictation_words_promote_candidate",
+            "dictation_words_reject_candidate",
+            "dictation_words_clear_blacklist",
+            "dictation_words_observe_edit",
             "voice_open_mic_settings",
             "voice_start",
             "voice_stop",

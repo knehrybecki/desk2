@@ -2890,6 +2890,68 @@ export const api = {
       await invoke("voice_retry_last");
     }
   },
+  dictationWordsGet: async (): Promise<import("./dictationWords").UserWordsStore> =>
+    isTauriRuntime()
+      ? invoke<import("./dictationWords").UserWordsStore>("dictation_words_get")
+      : (await import("./dictationWords")).emptyUserWordsStore(),
+  dictationWordsAdd: async (
+    heard: string,
+    word: string,
+  ): Promise<import("./dictationWords").UserWordsStore> =>
+    isTauriRuntime()
+      ? invoke<import("./dictationWords").UserWordsStore>("dictation_words_add", { heard, word })
+      : (await import("./dictationWords")).emptyUserWordsStore(),
+  dictationWordsUpdate: async (
+    id: string,
+    heard: string,
+    word: string,
+  ): Promise<import("./dictationWords").UserWordsStore> =>
+    isTauriRuntime()
+      ? invoke<import("./dictationWords").UserWordsStore>("dictation_words_update", { id, heard, word })
+      : (await import("./dictationWords")).emptyUserWordsStore(),
+  dictationWordsDelete: async (
+    id: string,
+    forceBlock = false,
+  ): Promise<import("./dictationWords").UserWordsStore> =>
+    isTauriRuntime()
+      ? invoke<import("./dictationWords").UserWordsStore>("dictation_words_delete", { id, forceBlock })
+      : (await import("./dictationWords")).emptyUserWordsStore(),
+  dictationWordsSetLearning: async (
+    enabled: boolean,
+  ): Promise<import("./dictationWords").UserWordsStore> =>
+    isTauriRuntime()
+      ? invoke<import("./dictationWords").UserWordsStore>("dictation_words_set_learning", { enabled })
+      : { ...(await import("./dictationWords")).emptyUserWordsStore(), learnFromEdits: enabled },
+  dictationWordsPromoteCandidate: async (
+    id: string,
+  ): Promise<import("./dictationWords").UserWordsStore> =>
+    isTauriRuntime()
+      ? invoke<import("./dictationWords").UserWordsStore>("dictation_words_promote_candidate", { id })
+      : (await import("./dictationWords")).emptyUserWordsStore(),
+  dictationWordsRejectCandidate: async (
+    id: string,
+  ): Promise<import("./dictationWords").UserWordsStore> =>
+    isTauriRuntime()
+      ? invoke<import("./dictationWords").UserWordsStore>("dictation_words_reject_candidate", { id })
+      : (await import("./dictationWords")).emptyUserWordsStore(),
+  dictationWordsClearBlacklist: async (): Promise<import("./dictationWords").UserWordsStore> =>
+    isTauriRuntime()
+      ? invoke<import("./dictationWords").UserWordsStore>("dictation_words_clear_blacklist")
+      : (await import("./dictationWords")).emptyUserWordsStore(),
+  dictationWordsObserveEdit: async (
+    dictated: string,
+    edited: string,
+    isPassword = false,
+    isCodeOrShell = false,
+  ): Promise<import("./dictationWords").LearnOutcome> =>
+    isTauriRuntime()
+      ? invoke<import("./dictationWords").LearnOutcome>("dictation_words_observe_edit", {
+          dictated,
+          edited,
+          isPassword,
+          isCodeOrShell,
+        })
+      : { learned: [], pending: [], rejectedReasons: [] },
   voiceOpenMicSettings: async (sound: boolean): Promise<void> => {
     if (isTauriRuntime()) await invoke("voice_open_mic_settings", { sound });
   },

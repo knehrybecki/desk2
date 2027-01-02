@@ -23,6 +23,7 @@ pub mod transcription;
 pub(crate) mod transcription_agent;
 mod transcription_flow;
 pub mod tts;
+pub mod user_words;
 pub(crate) mod vad;
 mod wake;
 pub(crate) mod zonos3_model;

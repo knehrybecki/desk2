@@ -21,6 +21,7 @@ import { attachChatScroll, type ScrollKeeper } from "@/lib/chatScroll";
 import { isExpensive, pricedModel } from "@/lib/modelPrice";
 import { ChatDictation, rewriteDraft } from "@/lib/chatComposer";
 import { api } from "@/lib/api";
+import { rememberDictatedField } from "@/lib/dictationWords";
 import { micLease } from "@/lib/micLease";
 import { getDictationProvider } from "@/lib/voiceDefaults";
 import { humanError, mapAvatarState, type Account, type Artifact, type ChangeApplies, type ChatAgent, type ChatPermission, type ClaudeQuotaStatus, type ContextReport, type PersistentState, type SlashCommand } from "@desk2/protocol";
@@ -1253,7 +1254,9 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
   /** Dictated text goes where the draft is; a message that waited for it goes out. */
   private heard(text: string) {
     this.untypedDrafts.add(this.id);
-    this.setDraft((this.draft.trimEnd() + " " + text).trim(), { partialDraft: "" });
+    const next = (this.draft.trimEnd() + " " + text).trim();
+    this.setDraft(next, { partialDraft: "" });
+    rememberDictatedField(this.field, text, next);
     if (this.lastWords !== undefined) this.sendHeard();
   }
 

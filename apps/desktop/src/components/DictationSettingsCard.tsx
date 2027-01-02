@@ -11,6 +11,7 @@ import {
   useVoiceDefaults,
   type DictationProvider,
 } from "@/lib/voiceDefaults";
+import { DictationWordsCard } from "@/components/DictationWordsCard";
 
 function ProviderIcon({ agentId }: { agentId: string }) {
   if (agentId === "local") {
@@ -286,6 +287,8 @@ export function DictationSettingsCard({ voiceModels }: { voiceModels?: VoiceMode
           </div>
         </div>
       </div>
+
+      <DictationWordsCard />
     </div>
   );
 }
