@@ -526,6 +526,53 @@ export interface EveningMorning {
   steps: EveningStep[];
   /** What had finished by the end, whether or not it was read since. */
   results: Omit<Notice, "part" | "card" | "muted">[];
+  /** Nightly measured improvement reports ready for the owner to review and merge. */
+  measures?: MorningMeasureReport[];
+}
+
+export type FlowMeasureDirection = "less" | "more";
+export type FlowMeasureThreshold = { kind: "absolute"; value: number } | { kind: "percent"; value: number };
+export type FlowMeasureOutcome = "kept" | "worse" | "noise" | "tests_failed" | "touched_measure_file" | "measure_error";
+
+export interface FlowMeasure {
+  command: string;
+  direction: FlowMeasureDirection;
+  unit?: string;
+  minImprovement: FlowMeasureThreshold;
+  repeats?: number;
+  protectedFiles?: string[];
+  allowedFiles?: string[];
+}
+
+export interface FlowMeasureRound {
+  round: number;
+  title: string;
+  summary?: string;
+  files?: string[];
+  before: number;
+  after?: number;
+  samples?: number[];
+  delta?: number;
+  outcome: FlowMeasureOutcome;
+  commit?: string;
+  durationMs?: number;
+  atMs?: number;
+}
+
+export interface MorningMeasureReport {
+  id: string;
+  name: string;
+  project: string;
+  branch: string;
+  chat: string;
+  command: string;
+  direction: FlowMeasureDirection;
+  unit: string;
+  repeats: number;
+  thresholdLabel: string;
+  base: number;
+  final: number;
+  rounds: FlowMeasureRound[];
 }
 
 export const REJECTED_CHANGED_EVENT = "rejected://changed";
@@ -1011,6 +1058,8 @@ export interface FlowDef {
   maxTasks?: number;
   /** Commands that prove the joined work. Left out: the ones Desk finds in the project. */
   tests?: string[];
+  /** Optional measurement configuration for nightly improvement runs. */
+  measure?: FlowMeasure;
 }
 
 /** A pending permission prompt Desk can display in full and resolve from the Swarm screen. */

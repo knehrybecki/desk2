@@ -1183,6 +1183,99 @@ pub(super) fn end_at(end: &End, started_ms: i64, now_ms: i64) -> Option<i64> {
     hours.into_iter().chain(hour).min()
 }
 
+/// Evaluates one round of a measured nightly workflow inside its isolated worktree copy:
+/// 1. Rejects immediately if the agent touched a protected measurement file or went outside allowed files.
+/// 2. Rejects if project tests failed.
+/// 3. Compares the median against the current best and noise threshold.
+/// 4. Commits on improvement or discards strictly inside the workflow copy on rejection.
+#[allow(clippy::too_many_arguments)]
+pub fn evaluate_measure_round(
+    run: &mut Run,
+    project: &Path,
+    copy_dir: &Path,
+    branch: &str,
+    title: String,
+    summary: String,
+    changed_files: Vec<String>,
+    tests_passed: bool,
+    measured: Result<super::measure::SampleStats, String>,
+    duration_ms: u64,
+    now_ms: i64,
+) -> Result<super::measure::MeasureRound, String> {
+    use super::measure::{MeasureRound, RoundOutcome, check_touched_files, evaluate_improvement};
+
+    let measure = run
+        .def
+        .measure
+        .clone()
+        .ok_or_else(|| "Workflow nie ma skonfigurowanego pomiaru.".to_string())?;
+    let round_no = run.measure_log.len() as u32 + 1;
+    let before = run.measure_best.or(run.measure_base).unwrap_or(0.0);
+
+    let mut reject = |outcome: RoundOutcome, after: Option<f64>, delta: Option<f64>, samples: Vec<f64>, note: String| -> Result<MeasureRound, String> {
+        copies::discard_round(project, copy_dir, branch)?;
+        let entry = MeasureRound {
+            round: round_no,
+            title: title.clone(),
+            summary: note,
+            files: changed_files.clone(),
+            before,
+            after,
+            samples,
+            delta,
+            outcome,
+            commit: None,
+            duration_ms,
+            at_ms: now_ms,
+        };
+        run.record_measure_round(entry.clone());
+        Ok(entry)
+    };
+
+    if let Some(bad) = check_touched_files(&changed_files, &measure.protected_files, &measure.allowed_files) {
+        return reject(
+            RoundOutcome::TouchedMeasureFile,
+            None,
+            None,
+            vec![],
+            format!("Naruszone pliki: {}", bad.join(", ")),
+        );
+    }
+
+    if !tests_passed {
+        return reject(RoundOutcome::TestsFailed, None, None, vec![], summary.clone());
+    }
+
+    let stats = match measured {
+        Ok(s) => s,
+        Err(err) => return reject(RoundOutcome::MeasureError, None, None, vec![], err),
+    };
+
+    let (delta, outcome) = evaluate_improvement(measure.direction, &measure.min_improvement, before, stats.median);
+    if outcome == RoundOutcome::Kept {
+        let msg = format!("measure(round {round_no}): {title}");
+        let commit = copies::commit(project, copy_dir, branch, &msg)?;
+        let entry = MeasureRound {
+            round: round_no,
+            title,
+            summary,
+            files: changed_files,
+            before,
+            after: Some(stats.median),
+            samples: stats.samples,
+            delta: Some(delta),
+            outcome: RoundOutcome::Kept,
+            commit,
+            duration_ms,
+            at_ms: now_ms,
+        };
+        run.record_measure_round(entry.clone());
+        Ok(entry)
+    } else {
+        reject(outcome, Some(stats.median), Some(delta), stats.samples, summary.clone())
+    }
+}
+
 /// A Desk without sessions, shared by the tests of the runner and of the tools.
 #[cfg(test)]
 pub(super) mod fake {

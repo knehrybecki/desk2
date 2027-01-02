@@ -70,6 +70,9 @@ pub struct Definition {
     /// So many tasks at most, also when a session hands them out as it goes.
     #[serde(skip_serializing_if = "is_usual_tasks", default = "usual_tasks")]
     pub max_tasks: u32,
+    /// Optional measurement configuration for nightly improvement loops.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub measure: Option<super::measure::Measure>,
 }
 
 /// A piece of the work for one session.
@@ -930,6 +933,19 @@ pub fn parse(v: &Value) -> Result<Definition, Vec<String>> {
         tests,
         tasks: r.tasks(map, "tasks"),
         max_tasks: r.number(map, "maxTasks", 1, MOST_TASKS).unwrap_or(TASKS),
+        measure: match map.get("measure") {
+            Some(Value::Null) | None => None,
+            Some(v) => match serde_json::from_value::<super::measure::Measure>(v.clone()) {
+                Ok(m) if !m.command.trim().is_empty() && !m.command.contains('\n') => Some(m),
+                _ => {
+                    r.push(tr!(
+                        "Pole „measure” wymaga niepustego polecenia pomiaru w jednym wierszu.",
+                        "The field \"measure\" requires a non-empty single-line measurement command."
+                    ).into());
+                    None
+                }
+            },
+        },
     };
     connections(&mut d, &mut r);
     if r.errors.is_empty() { Ok(d) } else { Err(r.errors) }

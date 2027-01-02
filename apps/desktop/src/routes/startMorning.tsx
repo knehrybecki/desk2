@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { Check, ChevronDown, Lock, Undo2 } from "lucide-react";
-import type { EveningMorning, Notice } from "@desk2/protocol";
+import type { EveningMorning, MorningMeasureReport, Notice } from "@desk2/protocol";
 import { Face, useCutText, useNoticeButtons, useSettled, type NoticeButton } from "@/components/notices/parts";
 import { useTr } from "@/dc/useTr";
 import { roomiest } from "@/lib/limitForecast";
 import { nameOf, openNotice, placeOf } from "@/lib/notices";
 import { agentName } from "@/lib/projectView";
 import { useNotices } from "@/state/notices";
-import { countOf, decisionsOf, doneOf, keepSent, minutesOf, readSent, stoppedOf, wentOn, withSent, type Apart, type Batch, type Decisions, type Moved, type Result, type Sent, type WentOn } from "./morningModel";
+import { bestMeasureRounds, countOf, decisionsOf, doneOf, keepSent, measureCounts, measureDeltaPercent, measureOutcomeLabel, minutesOf, readSent, stoppedOf, wentOn, withSent, type Apart, type Batch, type Decisions, type Moved, type Result, type Sent, type WentOn } from "./morningModel";
 import { accountText } from "./startEveningCards";
 import type { StartSnapshot } from "./startModel";
 import { Buttons, Head } from "./startParts";
@@ -187,6 +187,7 @@ export function MorningColumn({ m, recent, onChat }: { m: Morning; recent?: Reac
   const noNews = quiet(m);
   return (
     <div className="kd-morning" ref={box} onClickCapture={onClick}>
+      {m.morning.measures?.map((report) => <MorningMeasureCard key={report.id} report={report} m={m} />)}
       {noNews && first && <Result n={first} m={m} onChat={onChat} />}
       {noNews && !first && recent}
       {stopped.length > 0 && (
@@ -454,6 +455,69 @@ export function MorningDone({ m }: { m: Morning }) {
           <MorningDoneRow key={n.id} n={n} m={m} />
         ))}
         {shown.length < m.done.length && <button type="button" className="st-b is-text st-more" onClick={() => setAll(true)}>{fill(tr("Pokaż pozostałe {n}"), { n: m.done.length - shown.length })}</button>}
+      </div>
+    </section>
+  );
+}
+
+/** Nightly improvement with measurement: base vs final, top 3 changes, round log, and owner merge action. */
+function MorningMeasureCard({ report, m }: { report: MorningMeasureReport; m: Morning }) {
+  const tr = useTr();
+  const [filter, setFilter] = useState<"all" | "kept" | "rejected">("all");
+  const counts = measureCounts(report);
+  const best = bestMeasureRounds(report, 3);
+  const pct = measureDeltaPercent(report);
+  const diff = report.direction === "less" ? report.base - report.final : report.final - report.base;
+  const sign = report.direction === "less" ? (diff >= 0 ? "−" : "+") : (diff >= 0 ? "+" : "−");
+  const unit = report.unit ? ` ${report.unit}` : "";
+  const visibleRounds = report.rounds.filter((r) => (filter === "all" ? true : filter === "kept" ? r.outcome === "kept" : r.outcome !== "kept"));
+
+  return (
+    <section className="kd-group" aria-label={tr("Nocne ulepszanie z pomiarem")}>
+      <Head dot={counts.kept > 0 ? "done" : "idle"}>{report.name}</Head>
+      <div className="st-card" data-card="measure">
+        <div className="st-row">
+          <span className="st-name">{tr("Wynik bazowy")}: <b className="num">{report.base}{unit}</b> → {tr("Wynik końcowy")}: <b className="num">{report.final}{unit}</b></span>
+          {pct !== null && <span className="st-s num">{sign}{Math.abs(diff)}{unit} ({pct >= 0 ? "+" : ""}{pct.toFixed(1)}%)</span>}
+        </div>
+        <p className="st-dim">
+          {report.command} · {tr("mediana z")} {report.repeats} · {tr("próg")} {report.thresholdLabel} · {tr("Zostawione")}: {counts.kept}, {tr("Odrzucone")}: {counts.rejected}
+        </p>
+
+        {best.length > 0 && (
+          <div>
+            <p className="st-name">{tr("3 najlepsze zmiany")}</p>
+            <ul>
+              {best.map((r) => (
+                <li key={r.round}>
+                  <b className="num">#{r.round}</b> {r.title}{r.delta !== undefined ? ` (${sign}${Math.abs(r.delta)}${unit})` : ""}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        <div className="st-row" role="group" aria-label={tr("Filtr dziennika")}>
+          <button type="button" className="st-b" aria-pressed={filter === "all"} onClick={() => setFilter("all")}>{tr("Wszystkie")} ({counts.total})</button>
+          <button type="button" className="st-b" aria-pressed={filter === "kept"} onClick={() => setFilter("kept")}>{tr("Zostawione")} ({counts.kept})</button>
+          <button type="button" className="st-b" aria-pressed={filter === "rejected"} onClick={() => setFilter("rejected")}>{tr("Odrzucone")} ({counts.rejected})</button>
+        </div>
+
+        <ul>
+          {visibleRounds.map((r) => (
+            <li key={r.round}>
+              <span className="num">#{r.round}</span> {r.title} — <b>{tr(measureOutcomeLabel(r.outcome))}</b>
+            </li>
+          ))}
+        </ul>
+
+        <p className="st-dim">{tr("Hałas pomiarów czasu: na zajętym komputerze czas może się wahać. Najpewniejsze wyniki daje praca na zasilaczu.")}</p>
+
+        <div className="st-row">
+          <button type="button" className="st-b is-primary" disabled={counts.kept === 0} onClick={() => m.open(report.chat)}>
+            {tr("Przejrzyj i scal do projektu")} ({counts.kept})
+          </button>
+        </div>
       </div>
     </section>
   );

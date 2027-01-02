@@ -221,7 +221,7 @@ function relayText(def: FlowDef, tr: Tr): string {
 }
 
 /** What Desk will do with this workflow, in the owner's words. `git`: the sessions work in copies of the code. */
-export function rules(def: FlowDef, tr: Tr, git = true): { key: "konto" | "koniec" | "utknie" | "main"; label: string; text: string }[] {
+export function rules(def: FlowDef, tr: Tr, git = true): { key: "konto" | "koniec" | "utknie" | "main" | "pomiar"; label: string; text: string }[] {
   const { at, hours, rounds, emptyRounds } = def.end;
   const ends = [
     at && fill(tr("o {n}"), clockText(at)),
@@ -235,7 +235,14 @@ export function rules(def: FlowDef, tr: Tr, git = true): { key: "konto" | "konie
     zapytaj: tr("Wysyła Ci powiadomienie i bierze następną sprawę"),
     zdecyduj: tr("Raz decyduje sama, potem odkłada sprawę dla Ciebie"),
   }[def.stuck];
+  const m = def.measure;
+  const measureRow = m ? [{
+    key: "pomiar" as const,
+    label: tr("Pomiar Deska"),
+    text: `${m.command} · ${m.direction === "less" ? tr("mniej lepiej") : tr("więcej lepiej")} · ${tr("próg")} ${m.minImprovement.value}${m.minImprovement.kind === "percent" ? "%" : m.unit ? ` ${m.unit}` : ""} · ${tr("mediana z")} ${m.repeats ?? 5}`,
+  }] : [];
   return [
+    ...measureRow,
     { key: "konto", label: tr("Limit konta"), text: relayText(def, tr) },
     { key: "koniec", label: tr("Koniec"), text: end[0].toUpperCase() + end.slice(1) },
     { key: "utknie", label: tr("Gdy sesja utknie"), text: stuck },

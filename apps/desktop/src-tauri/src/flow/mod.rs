@@ -9,6 +9,7 @@ pub mod guide;
 pub mod host;
 pub mod limits;
 mod locks;
+pub mod measure;
 pub mod plans;
 pub mod prompt;
 pub mod run;

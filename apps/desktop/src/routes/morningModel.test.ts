@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { EveningStep, Notice } from "@desk2/protocol";
 import { noticeFixture, noticeFixtureAsked } from "@/lib/noticeFixture";
 import { answersOf } from "@/lib/notices";
-import { countOf, decisionsOf, doneOf, keepSent, minutesOf, readSent, stoppedOf, wentOn, withSent, type Result, type Sent } from "./morningModel";
+import { bestMeasureRounds, countOf, decisionsOf, doneOf, keepSent, measureCounts, measureDeltaPercent, measureOutcomeLabel, minutesOf, readSent, stoppedOf, wentOn, withSent, type Result, type Sent } from "./morningModel";
 
 const many = noticeFixture("#/?notices=morning-many").rows;
 const waits = (rows: Notice[]) => rows.filter((n) => n.kind !== "failed");
@@ -79,5 +79,35 @@ describe("the page of the morning", () => {
     store.setItem("desk2.morning.sent", "{");
     expect(readSent(100, store)).toEqual([]);
     expect(readSent(100, null)).toEqual([]);
+  });
+
+  it("summarizes nightly measured improvement reports for the morning page", () => {
+    const report = {
+      id: "m1",
+      name: "Przyspiesz start",
+      project: "/p",
+      branch: "wf/noc/wspolna",
+      chat: "flow:m1",
+      command: "pnpm bench:startup",
+      direction: "less" as const,
+      unit: "ms",
+      repeats: 5,
+      thresholdLabel: "30 ms",
+      base: 1420,
+      final: 980,
+      rounds: [
+        { round: 1, title: "A", before: 1420, after: 1475, delta: -55, outcome: "worse" as const },
+        { round: 2, title: "B", before: 1420, after: 1230, delta: 190, outcome: "kept" as const },
+        { round: 3, title: "C", before: 1230, after: 1212, delta: 18, outcome: "noise" as const },
+        { round: 4, title: "D", before: 1230, outcome: "tests_failed" as const },
+        { round: 5, title: "E", before: 1230, outcome: "touched_measure_file" as const },
+        { round: 6, title: "F", before: 1230, after: 1085, delta: 145, outcome: "kept" as const },
+        { round: 7, title: "G", before: 1085, after: 980, delta: 105, outcome: "kept" as const },
+      ],
+    };
+    expect(bestMeasureRounds(report, 2).map((r) => r.title)).toEqual(["B", "F"]);
+    expect(measureCounts(report)).toEqual({ total: 7, kept: 3, rejected: 4 });
+    expect(measureDeltaPercent(report)).toBeCloseTo(30.9859, 3);
+    expect(measureOutcomeLabel("touched_measure_file")).toBe("agent dotknął pliku pomiaru");
   });
 });

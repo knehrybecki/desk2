@@ -130,6 +130,23 @@ fn save_commit(project: &Path, dir: &Path, branch: &str, message: &str, swarm: b
     })
 }
 
+/// Discards all uncommitted changes of a rejected measurement round strictly inside
+/// the isolated workflow worktree copy. Refuses to touch the owner's main project folder.
+pub fn discard_round(project: &Path, dir: &Path, branch: &str) -> Result<(), String> {
+    let (top, _) = place(project)?;
+    let top_canon = top.canonicalize().unwrap_or(top);
+    let root = root(project, dir, branch)?;
+    let root_canon = root.canonicalize().unwrap_or_else(|_| root.clone());
+    if root_canon == top_canon {
+        return Err("Odmowa cofnięcia zmian: ścieżka wskazuje na główny folder projektu, a nie kopię workflow.".into());
+    }
+    let last = last(&root, branch)?;
+    git(&root, &["reset", "--quiet", "--hard", &last])?;
+    git(&root, &["clean", "-fd", "-q"])?;
+    forget(&root, PULLED);
+    Ok(())
+}
+
 /// Joins the checked commits of the part in `copy` into the shared copy `into`. When both
 /// changed the same, the shared copy stays as it was and the part gets the clash to solve.
 pub fn join(project: &Path, run: &str, copy: &str, into: &str, message: &str) -> Result<(CodeCopy, Joined), String> {
@@ -1031,5 +1048,33 @@ mod cleanup_tests {
         drop_folder(&top, "roj-1", "wspolna", idle, Duration::ZERO).unwrap();
         assert!(!copy.dir.parent().unwrap().exists());
         assert!(at(&top, &format!("refs/heads/{}", copy.branch)).is_some());
+    }
+
+    #[test]
+    fn discard_round_resets_only_the_workflow_copy_and_refuses_main_project() {
+        let temp = tempfile::tempdir().unwrap();
+        let top = temp.path().canonicalize().unwrap().join("project");
+        std::fs::create_dir(&top).unwrap();
+        git(&top, &["init", "-b", "main"]).unwrap();
+        std::fs::write(top.join("app.txt"), "v1\n").unwrap();
+        git(&top, &["add", "app.txt"]).unwrap();
+        git(&top, &["-c", "user.name=Desk", "-c", "user.email=desk@example.test", "-c", "commit.gpgsign=false",
+            "commit", "-m", "start"]).unwrap();
+
+        let copy = make(&top, "noc-1", "wspolna").unwrap();
+        // Mutate both tracked and untracked files in the workflow copy.
+        std::fs::write(copy.dir.join("app.txt"), "v2-worse\n").unwrap();
+        std::fs::write(copy.dir.join("temp.txt"), "junk\n").unwrap();
+        // Owner's main folder has its own uncommitted edit that must stay untouched.
+        std::fs::write(top.join("app.txt"), "owner-local\n").unwrap();
+
+        // Refuses main project directory.
+        assert!(discard_round(&top, &top, &copy.branch).is_err());
+
+        // Discards rejected round inside workflow copy only.
+        discard_round(&top, &copy.dir, &copy.branch).unwrap();
+        assert_eq!(std::fs::read_to_string(copy.dir.join("app.txt")).unwrap(), "v1\n");
+        assert!(!copy.dir.join("temp.txt").exists());
+        assert_eq!(std::fs::read_to_string(top.join("app.txt")).unwrap(), "owner-local\n");
     }
 }

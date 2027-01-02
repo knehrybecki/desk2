@@ -688,6 +688,15 @@ pub struct Run {
     saving: Vec<Effect>,
     #[serde(default)]
     unsaved: Vec<Effect>,
+    /// Baseline metric captured before round 1 of a measured nightly run.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub measure_base: Option<f64>,
+    /// Best accepted metric so far in a measured nightly run.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub measure_best: Option<f64>,
+    /// Full log of every measured round (kept and rejected).
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub measure_log: Vec<super::measure::MeasureRound>,
     /// What it asked for and Desk has not done yet, in order.
     #[serde(default)]
     pub pending: VecDeque<Effect>,
@@ -901,6 +910,9 @@ impl Run {
             closing: None,
             saving: vec![],
             unsaved: vec![],
+            measure_base: None,
+            measure_best: None,
+            measure_log: vec![],
             pending: VecDeque::new(),
             doing: false,
             cut: BTreeSet::new(),
@@ -911,6 +923,24 @@ impl Run {
             auto_approve: false,
             trust_folder: false,
         }
+    }
+
+    /// Records the outcome of a measured round, updating `measure_best` on improvement
+    /// or incrementing `empty_rounds` when the round was rejected.
+    pub fn record_measure_round(&mut self, round: super::measure::MeasureRound) {
+        if self.measure_base.is_none() {
+            self.measure_base = Some(round.before);
+        }
+        if round.outcome == super::measure::RoundOutcome::Kept {
+            if let Some(after) = round.after {
+                self.measure_best = Some(after);
+            }
+            self.empty_rounds = 0;
+            self.round_commits += 1;
+        } else {
+            self.empty_rounds += 1;
+        }
+        self.measure_log.push(round);
     }
 
     /// Is it still time to do this? Opening and pasting may have waited in a queue.
