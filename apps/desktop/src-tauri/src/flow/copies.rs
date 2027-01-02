@@ -1073,7 +1073,7 @@ mod cleanup_tests {
 
         // Discards rejected round inside workflow copy only.
         discard_round(&top, &copy.dir, &copy.branch).unwrap();
-        assert_eq!(std::fs::read_to_string(copy.dir.join("app.txt")).unwrap(), "v1\n");
+        assert_eq!(std::fs::read_to_string(copy.dir.join("app.txt")).unwrap().replace("\r\n", "\n"), "v1\n");
         assert!(!copy.dir.join("temp.txt").exists());
         assert_eq!(std::fs::read_to_string(top.join("app.txt")).unwrap(), "owner-local\n");
     }
