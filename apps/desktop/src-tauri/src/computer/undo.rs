@@ -148,9 +148,11 @@ pub fn element_mark(target: &Target, element: &Element) -> String {
 fn brake_kind_label(kind: BrakeKind) -> &'static str {
     match kind {
         BrakeKind::Send => "send",
-        BrakeKind::Pay => "pay",
+        BrakeKind::Buy => "pay",
         BrakeKind::Publish => "publish",
         BrakeKind::Delete => "delete",
+        BrakeKind::Other => "other",
+        BrakeKind::Unnamed => "unnamed",
     }
 }
 
@@ -315,9 +317,9 @@ fn classify_plan(plan: &Plan, previous_app: Option<&str>) -> (StepKind, String, 
                 }),
             )
         }
-        Action::Open { app } | Action::Focus { .. } => {
+        Action::Open { .. } | Action::Focus { .. } => {
             let title = format!("Przełączenie na {}", plan.target.name);
-            let rev = if let Some(prev) = previous_app.filter(|p| !p.is_empty() && *p != app.as_str()) {
+            let rev = if let Some(prev) = previous_app.filter(|p| !p.is_empty() && *p != plan.target.name.as_str()) {
                 Reversibility::Reversible(UndoRecipe::FocusBack {
                     previous_app: prev.to_string(),
                 })
