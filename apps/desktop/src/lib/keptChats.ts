@@ -18,6 +18,7 @@ import {
   type StoredConversation,
 } from "./chatHistory";
 import { DEFAULT_CHAT } from "./chatCatalog";
+import { isPersistentLabel } from "./chatTopic";
 import { chatReducer, emptyChat, ended, type Block, type ChatState, type ChatUsage, type Turn } from "./chatModel";
 import type { ChatStore, SessionOwner, Thread, ThreadMeta } from "./chatStore";
 import { keepRoom } from "./keepRoom";
@@ -362,7 +363,7 @@ function entryToRecord(entry: ChatHistoryIndexEntry): KeptRecord {
   const screenLive = isLiveConversation(meta.title, meta.screen);
   return {
     id: entry.id,
-    title: meta.title,
+    title: isPersistentLabel(meta.title) ? "" : meta.title,
     projectName: meta.projectName,
     tile: meta.tile,
     sessionId: entry.sessionId,

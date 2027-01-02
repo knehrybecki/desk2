@@ -2,20 +2,39 @@ import type { Turn } from "./chatModel";
 import { parseCommand } from "./slashCommands";
 
 const acknowledgement = /^(?:(?:ok(?:ay|ej)?|tak|super|dobrze|dzięki|dziękuję|jasne|proszę|leć|jedź|działaj|dalej|kontynuuj|yes|thanks|great|go|ahead|on|continue|please)[\s\p{P}\p{S}]*)+$/iu;
+const persistentLabel = /^↻\s*(?:Tryb wytrwały|Persistent mode)\b/i;
+
+/** True for Desk's synthetic persistent-mode round markers ("↻ Tryb wytrwały · runda 1/50"). */
+export const isPersistentLabel = (raw: string): boolean => persistentLabel.test(raw.trim());
 
 /** Strip Desk's wrappers before either naming a chat locally or asking its title model. */
 export function titleMessage(raw: string): string {
-  const text = raw.slice(0, 8000).replace(/<desk-note\b[^>]*>[\s\S]*?(?:<\/desk-note>|$)/gi, " ")
+  const text = raw.slice(0, 8000)
+    .replace(/<desk-note\b[^>]*>[\s\S]*?(?:<\/desk-note>|$)/gi, " ")
+    .replace(/<persistent_round\b[^>]*>[\s\S]*?(?:<\/persistent_round>|$)/gi, " ")
     .replace(/\n[ \t]*(?:Zasada Deska|Desk rule):[\s\S]*$/i, "")
     .replace(/\[(?:Obraz|Image)\s*#\d+\]/gi, " ").trim()
     .replace(/^(?:Zadanie od sesji głównej|Task from the main session):\s*/i, "")
     .replace(/\*\*/g, "").trim();
-  if (!text || /^(?:\[Desk:|<(?:cross-session-message|task-notification|system-reminder|teammate-message)\b)/.test(text)
+  if (!text || isPersistentLabel(text)
+    || /^(?:\[Desk:|<(?:cross-session-message|task-notification|system-reminder|teammate-message)\b)/.test(text)
     || parseCommand(text)?.args === "") return "";
   return text.length <= 100 && acknowledgement.test(text) ? "" : text;
 }
 
 export const draftTitle = (message: string) => message.replace(/\s+/g, " ").slice(0, 52).trimEnd();
+
+/** Recover a clean title from the latest real user message in a transcript (e.g. healing a poisoned persistent-round title). */
+export function recoverTopic(turns: Turn[]): string | null {
+  for (let i = turns.length - 1; i >= 0; i--) {
+    const turn = turns[i];
+    if (turn.role !== "user") continue;
+    const message = titleMessage(turn.text);
+    if (!message || message.startsWith("/")) continue;
+    return draftTitle(message);
+  }
+  return null;
+}
 
 /** Before titleSource, renames of loose chats and model titles were indistinguishable.
  * Only migrate an exact old draft. The index can arrive before the first turn. */
@@ -35,6 +54,7 @@ function terms(text: string) {
 /** Run once at the end of a delivered turn. Answers are evidence locally only,
  * never copied into a title or sent to a different provider. */
 export function nextTopic(title: string, turns: Turn[]): string | null {
+  if (isPersistentLabel(title)) return recoverTopic(turns);
   const recent = turns.slice(-10);
   const at = recent.findLastIndex(t => t.role === "user");
   const user = recent[at];

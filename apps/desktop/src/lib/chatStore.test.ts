@@ -162,6 +162,35 @@ describe("the title of a conversation", () => {
     expect(s.get("manual")!.meta.title).toBe(old);
   });
 
+  it("ignores persistent-mode round labels and self-heals previously poisoned titles on seed and hydration", async () => {
+    const { s } = mk();
+    const id = s.create({ id: "pm", cwd: "/p", projectPath: "/p", projectName: "p", title: "Napraw koszyk w sklepie", titleSource: "auto" });
+    s.handleEvent(ev(id, { type: "user_message", text: "↻ Tryb wytrwały · runda 1/50" }));
+    s.handleEvent(ev(id, { type: "turn_start" }));
+    s.handleEvent(ev(id, { type: "text_delta", text: "Pracuję dalej." }));
+    s.handleEvent(ev(id, { type: "turn_end", sessionId: "s", interrupted: false }));
+    s.flush();
+    expect(s.get(id)!.meta.title).toBe("Napraw koszyk w sklepie");
+
+    // Seed with a poisoned title and empty turns (as keptChats does before disk hydration),
+    // then prepend hydrated history: title clears immediately and heals from the last real user message.
+    const poisoned = "pm-poisoned";
+    s.seed(
+      {
+        id: poisoned, title: "↻ Tryb wytrwały · runda 1/50", titleSource: "auto",
+        modelIdx: 0, effort: 1, perm: "ask", cwd: "/p", projectPath: "/p", projectName: "p",
+        started: false, createdAt: 1, tile: "desk-1", mirror: false,
+      },
+      emptyChat(),
+    );
+    expect(s.get(poisoned)!.meta.title).toBe("");
+    s.prependTurns(poisoned, [
+      { id: "u1", role: "user", text: "Dokończ wydanie Desk 2.0.31", attachments: [], at: 10 },
+      { id: "u2", role: "user", text: "↻ Tryb wytrwały · runda 1/50", attachments: [], at: 20 },
+    ]);
+    expect(s.get(poisoned)!.meta.title).toBe("Dokończ wydanie Desk 2.0.31");
+  });
+
   it("is not asked for when the message did not reach its agent", async () => {
     const title = vi.fn(async () => "Tytuł");
     const failed = named(title);

@@ -36,6 +36,7 @@ it("a chat that nobody opened since the start has its kept name, after a name of
   expect(sessionTitle(s, {}, undefined, undefined, tr, "Napraw koszyk")).toBe("Napraw koszyk");
   expect(sessionTitle({ ...s, title: "Z terminala" }, {}, undefined, undefined, tr, "Napraw koszyk")).toBe("Z terminala");
   expect(sessionTitle({ ...s, view: "chat", title: "Z terminala" }, {}, undefined, undefined, tr, "Napraw koszyk")).toBe("Napraw koszyk");
+  expect(sessionTitle({ ...s, view: "chat" }, {}, undefined, undefined, tr, "↻ Tryb wytrwały · runda 1/50")).toMatch(/ #2$/);
 });
 
 it("formats raw Claude model ids into human-readable names in session list (N-3)", () => {

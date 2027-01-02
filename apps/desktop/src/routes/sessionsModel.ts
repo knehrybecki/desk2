@@ -2,6 +2,7 @@ import type { ModelRef } from "@/lib/modelPrice";
 import type { ProgramStatus, TabStatus } from "@/lib/programStatus";
 import type { Account, Layout, Project, SessionInfo, SessionState } from "@desk2/protocol";
 import { effortLabel } from "@/lib/chatChoices";
+import { isPersistentLabel } from "@/lib/chatTopic";
 import { cloudRunStatus, serviceInfo, type CloudRun } from "@/lib/cloud";
 import { timeText } from "@/lib/work";
 import { agentName, projectColor } from "@/lib/projectView";
@@ -268,8 +269,12 @@ const givenTitle = (s: SessionInfo, titles: Titles) => titles[s.slug] ?? titles[
 /** What a session is called in the list: the given name, the task of its flow, its chat or terminal, else its agent. */
 export function sessionTitle(s: SessionInfo, titles: Titles, flow: string | undefined, override: SessionThreadOverride | undefined, tr: (key: string) => string, kept?: string): string {
   const name = override?.modelLabel || agentName(s.agent);
-  const chat = override?.title?.trim() || (s.view === "chat" && kept?.trim());
-  return givenTitle(s, titles) ?? flow ?? (chat || s.title?.trim() || kept?.trim() || (s.instance > 0 ? `${name} #${s.instance + 1}` : name));
+  const clean = (v?: string) => {
+    const trimmed = v?.trim();
+    return trimmed && !isPersistentLabel(trimmed) ? trimmed : "";
+  };
+  const chat = clean(override?.title) || (s.view === "chat" && clean(kept));
+  return givenTitle(s, titles) ?? flow ?? (chat || clean(s.title) || clean(kept) || (s.instance > 0 ? `${name} #${s.instance + 1}` : name));
 }
 
 export function buildSesModel(input: SesInput): SesModel {

@@ -3,6 +3,7 @@ import type { Layout, Project, SessionInfo } from "@desk2/protocol";
 import { rootPathOf } from "@/routes/sessionsModel";
 import { legacySessionKey, projectTitleKey, storedSessionKey } from "@/state/sessionParity";
 import { agentName } from "./projectView";
+import { isPersistentLabel } from "./chatTopic";
 
 /** What src-tauri/src/cpu.rs reads. */
 export interface CpuSample { at: number; user: number; system: number; /** The graphics card, %; null where Desk cannot tell, here and below. */ gpu: number | null }
@@ -59,14 +60,15 @@ export function ownerOf(
   const slug = chat?.tile ?? id.replace(/^tile:/, "");
   const session = desk.sessions.find((s) => s.slug === slug);
   if (!session) {
-    if (chat) return { label: chat.title, slug: null };
+    if (chat) return { label: isPersistentLabel(chat.title) ? "" : chat.title, slug: null };
     // A bot whose conversation is not open here.
     return id.startsWith("bot:") ? { label: `Bot · ${id.slice(4)}`, slug: null } : null;
   }
   const root = rootPathOf(session.path, desk.projects);
   const project = desk.titles[projectTitleKey(root)] ?? desk.projects.find((p) => p.path === root)?.name ?? root.split(/[\\/]/).filter(Boolean).pop() ?? root;
   const own = [slug, storedSessionKey(session), legacySessionKey(session)].find((key) => desk.titles[key]);
-  const talk = chats.find((c) => c.tile === slug && !c.mirror)?.title.trim();
+  const rawTalk = chats.find((c) => c.tile === slug && !c.mirror)?.title.trim();
+  const talk = rawTalk && !isPersistentLabel(rawTalk) ? rawTalk : "";
   const agent = agentName(session.agent) + (session.instance > 0 ? ` #${session.instance + 1}` : "");
   return { label: `${project} · ${(own && desk.titles[own]) || talk || agent}`, slug };
 }

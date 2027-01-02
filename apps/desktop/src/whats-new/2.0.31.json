@@ -70,5 +70,11 @@
         "text": "Messages and photos written without a connection stay safely on disk (isolated per computer and conversation) and send automatically once back online with host-side deduplication. Approvals, agent questions and terminals are never queued."
       }
     }
+  ],
+  "fixes": [
+    {
+      "pl": "Etykiety rund Trybu wytrwałego („↻ Tryb wytrwały · runda …”) nie nadpisują już tytułu sesji ani etykiety w „Top procesy”, a wcześniej nadpisane sesje same odzyskują właściwy tytuł po uruchomieniu.",
+      "en": "Persistent-mode round markers (“↻ Persistent mode · round …”) can no longer overwrite session titles or Top processes labels, and previously affected sessions automatically recover their real title on startup."
+    }
   ]
 }

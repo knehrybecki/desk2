@@ -27,6 +27,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - "Done for today" & timed away — upfront decisions (`plan-1a2d7a23339-30`): extends the existing dialog and phone/voice commands with 1 h / 2–4 h / overnight modes, collects up to 3 anticipated decisions per working session via read-only side queries without interrupting running turns, records skipped reversible defaults for the "When you're back" summary with Change/Undo actions, and strictly keeps safety-brake approvals out of upfront answers.
 - Phone: offline message queue (`plan-1a2d7a1c209-20`): persistent per-`(computer, conversation)` on-disk queue with attachment copies, fresh `uploadId` on retry, 30-minute confirmation guard, server-side `(peer_node_id, client_message_id)` deduplication (`messageDedup`), and a hard safety boundary excluding brake approvals, agent questions, terminals, and `NEW_TALK`.
 
+### Fixed
+- Session titles: synthetic persistent-mode round messages (`↻ Tryb wytrwały · runda …` / `<persistent_round>`) are now ignored by automatic topic naming (`chatTopic.ts` and Rust `mirror::turn::topic`), and previously poisoned titles self-heal automatically on seed/hydration and are filtered from `sessionTitle`, `keptChats`, and `CpuPanel` ("Top procesy").
+
 ## [2.0.30] - 2027-01-02
 
 ### Added

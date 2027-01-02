@@ -3,7 +3,7 @@ import { chatReducer, emptyChat, type ChatAction, type ChatState, type ChatUsage
 import { isQuestionTool, letsThrough, parseQuestions } from "./attention";
 import { CHAT_MODELS, DEFAULT_CHAT, effortArg } from "./chatCatalog";
 import { accountNote, isAccountNote } from "./accountNote";
-import { draftTitle, legacyDraft, nextTopic, titleMessage } from "./chatTopic";
+import { draftTitle, isPersistentLabel, legacyDraft, nextTopic, recoverTopic, titleMessage } from "./chatTopic";
 import { routedModel,type SelectedModel, type RouteDecision,type ChatRouteOptions } from "./chatChoices";
 import { suggestFromMessage } from "./projectMemory";
 import { addRejectedIdea, ensureRejectedSync, formatRejectedPrompt, parseExplicitRejection } from "./rejectedIdeas";
@@ -659,6 +659,7 @@ export class ChatStore {
             // The same topic keeps its name, but loses what older versions of Desk left in it ("[Obraz #1]").
             const title = nextTopic(meta.title, stamped.turns) ?? titleMessage(meta.title);
             if (title && title !== meta.title) meta = { ...meta, title, titleSource: "auto" };
+            else if (!title && isPersistentLabel(meta.title)) meta = { ...meta, title: "", titleSource: "auto" };
           }
           this.threads.set(id, { meta, chat: stamped });
           if (stamped.sessionId && stamped.sessionId !== t.chat.sessionId) this.owners.set(id, ownerOf(this.acting({ ...t, chat: stamped })));
@@ -1057,7 +1058,11 @@ export class ChatStore {
   private async sendViaApi(id: string, text: string, attachments: ChatAttachment[], g: number, hint?: string) {
     const t = this.threads.get(id)!;
     const at = this.now();
-    const meta = t.meta.title ? t.meta : { ...t.meta, title: draftTitle(titleMessage(text)), titleSource: "auto" as const };
+    const hasTitle = !!t.meta.title && !isPersistentLabel(t.meta.title);
+    const draft = hasTitle ? "" : draftTitle(titleMessage(text));
+    const meta = draft
+      ? { ...t.meta, title: draft, titleSource: "auto" as const }
+      : isPersistentLabel(t.meta.title) ? { ...t.meta, title: "", titleSource: "auto" as const } : t.meta;
     this.threads.set(id, { meta, chat: chatReducer(t.chat, { type: "user_send", id: `u${at}-${++this.n}`, text, attachments: [], at }) });
     this.publish();
     const fail = (message: string) => {
@@ -1088,10 +1093,12 @@ export class ChatStore {
 
   create(o: CreateOptions): string {
     const id = o.id ?? `chat-${this.now().toString(36)}-${++this.n}`;
+    const poisonedTitle = !!o.title && o.titleSource !== "manual" && isPersistentLabel(o.title);
+    const initialTitle = poisonedTitle ? (recoverTopic(o.turns ?? []) ?? "") : (o.title ?? "");
     const meta: ThreadMeta = {
       id,
-      title: o.title ?? "",
-      titleSource: o.title ? o.titleSource ?? "manual" : "auto",
+      title: initialTitle,
+      titleSource: poisonedTitle ? "auto" : (o.title ? o.titleSource ?? "manual" : "auto"),
       modelIdx: o.modelIdx ?? DEFAULT_CHAT.modelIdx,
       effort: o.effort ?? DEFAULT_CHAT.effort,
       perm: o.perm ?? DEFAULT_CHAT.perm,
@@ -1156,7 +1163,14 @@ export class ChatStore {
     const seen = new Set(t.chat.turns.map((turn) => turn.id));
     const fresh = olderTurns.filter((turn) => !seen.has(turn.id));
     if (!fresh.length) return false;
-    this.threads.set(id, { ...t, chat: { ...t.chat, turns: [...fresh, ...t.chat.turns] } });
+    const turns = [...fresh, ...t.chat.turns];
+    let meta = t.meta;
+    if (!meta.mirror && meta.titleSource !== "manual" && (!meta.title || isPersistentLabel(meta.title)) && this.canName(t)) {
+      const recovered = recoverTopic(turns);
+      if (recovered) meta = { ...meta, title: recovered, titleSource: "auto" };
+      else if (isPersistentLabel(meta.title)) meta = { ...meta, title: "", titleSource: "auto" };
+    }
+    this.threads.set(id, { ...t, meta, chat: { ...t.chat, turns } });
     this.publish();
     return true;
   }
@@ -1274,6 +1288,9 @@ export class ChatStore {
     // Kept without its rights (a damaged record): it asks.
     if (!meta.perm) meta = { ...meta, perm: DEFAULT_CHAT.perm };
     if (invalidAccountFor(meta, meta.account)) meta = { ...meta, account: undefined };
+    if (meta.titleSource !== "manual" && isPersistentLabel(meta.title)) {
+      meta = { ...meta, title: recoverTopic(chat.turns) ?? "", titleSource: "auto" };
+    }
     const moved = !!options?.moveFrom && !!chat.sessionId && !meta.mirror && !meta.autoModel
       && threadModel(meta).agent === "claude" && !ChatStore.fresh(meta);
     // A session of another agent or account is not one to resume. Auto picks its agent with the first message.
@@ -1797,11 +1814,14 @@ export class ChatStore {
     if (autoAttempt) this.autoAttempt.set(id, autoAttempt);
     else this.autoAttempt.delete(id);
     this.lastSent.set(id, { gen: g, userTurnId, text, attachments, again: false, botCall, ...(hint ? { hint } : {}), ...(owner ? { owner } : {}) });
-    const message = t.meta.title ? "" : titleMessage(text);
+    const hasTitle = !!t.meta.title && !isPersistentLabel(t.meta.title);
+    const message = hasTitle ? "" : titleMessage(text);
     const draft = draftTitle(message);
     if (draft && !botCall && this.canName(t)) this.unnamed.set(id, { draft, text: message });
     else this.unnamed.delete(id);
-    const meta = draft ? { ...t.meta, title: draft, titleSource: "auto" as const } : t.meta;
+    const meta = draft
+      ? { ...t.meta, title: draft, titleSource: "auto" as const }
+      : isPersistentLabel(t.meta.title) ? { ...t.meta, title: "", titleSource: "auto" as const } : t.meta;
     this.threads.set(id, { meta, chat: chatReducer(t.chat, { type: "user_send", id: userTurnId, text, attachments: paths, at }) });
     this.publish();
     await this.dispatchTurn(id, text, attachments, g, requireDelivery, autoAttempt);

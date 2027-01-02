@@ -19,7 +19,12 @@ fn subject(mut text: &str) -> &str {
             break;
         }
     }
-    if text.starts_with("[Desk:") || text.starts_with('/') || text.starts_with('<') {
+    if text.starts_with("[Desk:")
+        || text.starts_with('/')
+        || text.starts_with('<')
+        || text.starts_with("↻ Tryb wytrwały")
+        || text.starts_with("↻ Persistent mode")
+    {
         return "";
     }
     text.lines().next().unwrap_or("").trim_matches(|c: char| c.is_whitespace() || c == '*')
@@ -72,6 +77,8 @@ mod tests {
         topic.update("Zaplanuj urlop nad morzem", "Koszyk działa");
         topic.update("ok", "");
         topic.update("leć dalej", "");
+        topic.update("↻ Tryb wytrwały · runda 1/50", "Kontynuuję zadanie");
+        topic.update("↻ Persistent mode · round 2/20", "Working");
         assert_eq!(topic.title, "Zaplanuj urlop nad morzem");
     }
 }
