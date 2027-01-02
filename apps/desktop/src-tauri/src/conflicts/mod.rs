@@ -69,6 +69,27 @@ pub fn emit_notice<R: tauri::Runtime>(app: &tauri::AppHandle<R>, notice: &Confli
     let _ = app.emit("conflict_notice", notice);
 }
 
+/// Drain pending `before_edit` notice files written by the standalone Claude `PreToolUse` hook
+/// (`<runtime_dir>/conflicts/notices/*.json`), emit `conflict_notice` to the frontend, and delete consumed files.
+pub fn drain_pending_notices<R: tauri::Runtime>(app: &tauri::AppHandle<R>, runtime: &Path) {
+    let dir = runtime.join("conflicts").join("notices");
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("json") {
+            continue;
+        }
+        if let Ok(text) = std::fs::read_to_string(&path)
+            && let Ok(notice) = serde_json::from_str::<ConflictNotice>(&text)
+        {
+            emit_notice(app, &notice);
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+}
+
 /// Build a `ConflictNotice` from an overlap discovered in `index::record_changes_and_find_overlaps`.
 pub fn build_detected_notice(
     session_id: &str,

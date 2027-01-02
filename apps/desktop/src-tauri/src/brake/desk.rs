@@ -43,6 +43,7 @@ pub fn start(app: &AppHandle, support: &Path, saved: &crate::layout::Layout) {
             if app.try_state::<inbox::Inbox>().is_some() {
                 hook::take_stopped(&runtime).iter().for_each(|stopped| left_undone(&app, stopped));
             }
+            crate::conflicts::drain_pending_notices(&app, &runtime);
             std::thread::sleep(BEAT);
         }
     });

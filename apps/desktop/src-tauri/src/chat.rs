@@ -2668,6 +2668,9 @@ fn open_chat<R: tauri::Runtime>(
     let conflict_agent = config.agent.program().to_string();
     chats
         .start_with_mcp(chat_id.clone(), config, resume, desk_mcp, move |event| {
+            if matches!(event, ChatEvent::ToolCall { .. } | ChatEvent::ToolResult { .. } | ChatEvent::TurnEnd { .. }) {
+                crate::conflicts::drain_pending_notices(&app, &crate::env::runtime_dir(&crate::env::support_dir()));
+            }
             if let ChatEvent::ToolResult { changes, .. } = &event
                 && !changes.is_empty()
             {
