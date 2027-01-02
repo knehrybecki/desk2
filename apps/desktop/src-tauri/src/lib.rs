@@ -4883,6 +4883,9 @@ impl mcp::McpHost for DesktopMcpHost {
         if tool == project_memory::TOOL {
             return project_memory::tool(&self.app, &who, args);
         }
+        if tool == project_rules::TOOL {
+            return project_rules::tool(&self.app, &who, args);
+        }
         artifacts::host::tool(&self.app, who, tool, args)
     }
 

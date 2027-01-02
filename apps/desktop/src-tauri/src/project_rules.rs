@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 pub const EVENT: &str = "project-rules://changed";
+pub const VIOLATION_EVENT: &str = "project-rules://violation";
 pub const TOOL: &str = "propose_project_rule";
 const MAX_NAME_CHARS: usize = 160;
 const MAX_PATTERNS: usize = 20;
@@ -618,10 +619,10 @@ pub fn definition() -> Value {
     })
 }
 
-pub fn tool(app: &AppHandle, who: &crate::mcp::Caller, args: &Value) -> Result<Value, String> {
+pub fn tool(app: &AppHandle, who: &crate::artifacts::tools::Caller, args: &Value) -> Result<Value, String> {
     let store = app.try_state::<AppProjectRules>().ok_or("Project rules store not initialized")?;
-    let folder = who.cwd.as_deref().ok_or("Missing project folder for session")?;
-    let key = resolve_key(folder)?;
+    let key = project_key(&who.folder)
+        .ok_or_else(|| tr!("Ta rozmowa nie ma projektu, więc nie ma własnych zakazów.", "This conversation has no project, so it has no project rules.").to_string())?;
     let name = args["name"].as_str().unwrap_or_default();
     let kind = match args["kind"].as_str() {
         Some("command") => RuleKind::Command,
@@ -640,7 +641,85 @@ pub fn tool(app: &AppHandle, who: &crate::mcp::Caller, args: &Value) -> Result<V
     let reason = args["reason"].as_str().unwrap_or_default();
     store.0.propose_as(&who.session, &key, name, kind, &patterns, &exceptions, reason, &who.agent)?;
     emit_changed(app, &key);
-    Ok(json!({ "ok": true, "queued": true, "message": "Proposal queued for owner approval." }))
+    Ok(json!({ "proposed": true, "saved": false, "note": "The owner decides. Agents cannot activate or weaken rules." }))
+}
+
+/// Violation detected after a turn completes (for all agents, including Codex and Antigravity).
+/// Desk NEVER reverts files automatically.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PostTurnViolation {
+    pub rule_id: String,
+    pub rule_name: String,
+    pub files: Vec<String>,
+    pub shared_folder: bool,
+}
+
+/// Lightweight snapshot of working-tree status before a turn starts (`git status --porcelain`).
+pub fn snapshot_workspace(cwd: &Path) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    let Ok(output) = std::process::Command::new("git")
+        .args(["status", "--porcelain", "-uall"])
+        .current_dir(cwd)
+        .output()
+    else {
+        return out;
+    };
+    if !output.status.success() {
+        return out;
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    for line in text.lines() {
+        if line.len() < 4 {
+            continue;
+        }
+        let status = line[..2].to_string();
+        let raw_path = line[3..].trim();
+        let path = raw_path.rsplit(" -> ").next().unwrap_or(raw_path).trim_matches('"');
+        if !path.is_empty() {
+            out.insert(path.replace('\\', "/"), status);
+        }
+    }
+    out
+}
+
+/// Compares workspace state after a turn against `before` and returns any violated file rules.
+pub fn check_post_turn(
+    runtime: &Path,
+    root: &Path,
+    cwd: &Path,
+    before: &BTreeMap<String, String>,
+    shared_folder: bool,
+) -> Vec<PostTurnViolation> {
+    let rules = load_snapshot(runtime, root);
+    if rules.is_empty() {
+        return Vec::new();
+    }
+    let after = snapshot_workspace(cwd);
+    let changed: Vec<String> = after
+        .iter()
+        .filter(|(path, status)| before.get(*path) != Some(*status))
+        .map(|(path, _)| path.clone())
+        .collect();
+    if changed.is_empty() {
+        return Vec::new();
+    }
+    let mut violations = Vec::new();
+    for rule in &rules {
+        if rule.kind != RuleKind::File {
+            continue;
+        }
+        let files: Vec<String> = changed.iter().filter(|f| rule.matches_file(f)).cloned().collect();
+        if !files.is_empty() {
+            violations.push(PostTurnViolation {
+                rule_id: rule.id.clone(),
+                rule_name: rule.name.clone(),
+                files,
+                shared_folder,
+            });
+        }
+    }
+    violations
 }
 
 #[cfg(test)]
