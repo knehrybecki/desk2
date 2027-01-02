@@ -33,7 +33,10 @@ pub fn check(tool: &str, input: &Value, place: &Place) -> Option<Stop> {
         "Bash" | "Monitor" | "PowerShell" => command(text("command"), if tool == "PowerShell" { Dialect::PowerShell } else { Dialect::Posix }, place),
         "Write" | "Edit" | "MultiEdit" | "NotebookEdit" => {
             let path = place.path(if text("file_path").is_empty() { text("notebook_path") } else { text("file_path") }, Some(&place.cwd))?;
-            place.is_guarded(&path).then(|| Stop::Refuse(GUARDED.into()))
+            if place.is_guarded(&path) {
+                return Some(Stop::Refuse(GUARDED.into()));
+            }
+            place.matching_file_rule(&path).map(|(rule, rel)| Stop::Ask(vec![Hit::project_rule(rule, rel)]))
         }
         _ => mcp(tool, input).map(|hit| Stop::Ask(vec![hit])),
     }
@@ -436,7 +439,7 @@ impl Run<'_> {
         let target: String = target.as_ref().replace(UNKNOWN, "…").split_whitespace().collect::<Vec<_>>().join(" ");
         let target = if target.chars().count() > 200 { target.chars().take(200).chain("…".chars()).collect() } else { target };
         self.known += usize::from(named.is_some());
-        let hit = Hit { kind, what: what.into(), target, named: named.unwrap_or_default() };
+        let hit = Hit { kind, what: what.into(), target, named: named.unwrap_or_default(), rule_id: None, rule_name: None };
         if !self.hits.contains(&hit) {
             self.hits.push(hit);
         }
@@ -632,8 +635,15 @@ impl Run<'_> {
 
     /// The files of the brake are not for agents.
     fn guard(&mut self, word: &str, scope: &Scope) {
-        if scope.on == On::Here && self.place.path(word, scope.cwd.as_deref()).is_some_and(|p| self.place.is_guarded(&p)) {
-            self.refuse = Some(GUARDED.into());
+        if scope.on == On::Here && let Some(path) = self.place.path(word, scope.cwd.as_deref()) {
+            if self.place.is_guarded(&path) {
+                self.refuse = Some(GUARDED.into());
+            } else if let Some((rule, rel)) = self.place.matching_file_rule(&path) {
+                let hit = Hit::project_rule(rule, rel);
+                if !self.hits.contains(&hit) {
+                    self.hits.push(hit);
+                }
+            }
         }
     }
 
@@ -673,6 +683,15 @@ impl Run<'_> {
         let p = program(&words[0]);
         self.seen_programs.insert(p.clone());
         let args: Vec<String> = words.split_off(1);
+        for rule in &self.place.project_rules {
+            if rule.matches_command(&p, &args) {
+                let cmd_str = if args.is_empty() { p.clone() } else { format!("{p} {}", args.join(" ")) };
+                let hit = Hit::project_rule(rule, cmd_str);
+                if !self.hits.contains(&hit) {
+                    self.hits.push(hit);
+                }
+            }
+        }
         if self.wrapped(&p, &args, &mut around, dialect, scope) {
             return;
         }
@@ -1859,7 +1878,79 @@ fn mcp(tool: &str, input: &Value) -> Option<Hit> {
         _ => None,
     });
     let target: String = [Some(format!("{} {name}", server.replace('_', " "))), to].into_iter().flatten().collect::<Vec<_>>().join(", ").chars().take(200).collect();
-    Some(Hit { kind, what: what.into(), target, named: Vec::new() })
+    Some(Hit { kind, what: what.into(), target, named: Vec::new(), rule_id: None, rule_name: None })
+}
+
+#[cfg(test)]
+mod project_rule_tests {
+    use super::*;
+    use crate::brake::target::test_place;
+    use crate::project_rules::{ProjectRule, RuleKind};
+    use serde_json::json;
+
+    fn with_rules() -> (tempfile::TempDir, Place) {
+        let (dir, mut place) = test_place();
+        place.project_rules = vec![
+            ProjectRule {
+                id: "r-mig".into(),
+                name: "Migracji nikt nie rusza".into(),
+                kind: RuleKind::File,
+                patterns: vec!["migrations/**".into()],
+                exceptions: vec!["!migrations/README.md".into()],
+                enabled: true,
+                by: "owner".into(),
+                created_at_ms: 0,
+                hits: 0,
+            },
+            ProjectRule {
+                id: "r-force".into(),
+                name: "Nikt nie robi force push".into(),
+                kind: RuleKind::Command,
+                patterns: vec!["git push --force".into(), "git push -f".into()],
+                exceptions: vec![],
+                enabled: true,
+                by: "owner".into(),
+                created_at_ms: 0,
+                hits: 0,
+            },
+        ];
+        (dir, place)
+    }
+
+    #[test]
+    fn blocks_protected_file_and_allows_exception() {
+        let (_dir, place) = with_rules();
+        let stop = check("Edit", &json!({ "file_path": "migrations/0014_users.sql" }), &place);
+        match stop {
+            Some(Stop::Ask(hits)) => {
+                assert_eq!(hits[0].kind, Kind::ProjectRule);
+                assert_eq!(hits[0].rule_id.as_deref(), Some("r-mig"));
+            }
+            other => panic!("expected Ask(ProjectRule), got {other:?}"),
+        }
+        assert_eq!(check("Edit", &json!({ "file_path": "migrations/README.md" }), &place), None);
+    }
+
+    #[test]
+    fn blocks_forbidden_command() {
+        let (_dir, place) = with_rules();
+        let stop = check("Bash", &json!({ "command": "git push --force origin main" }), &place);
+        match stop {
+            Some(Stop::Ask(hits)) => {
+                assert!(hits.iter().any(|h| h.kind == Kind::ProjectRule && h.rule_id.as_deref() == Some("r-force")));
+            }
+            other => panic!("expected Ask(ProjectRule), got {other:?}"),
+        }
+        assert_eq!(check("Bash", &json!({ "command": "git status" }), &place), None);
+    }
+
+    #[test]
+    fn refuses_editing_runtime_brake_rules() {
+        let (_dir, place) = with_rules();
+        let runtime_rule = place.guarded[0].join("brake/rules/abc.json");
+        let stop = check("Write", &json!({ "file_path": runtime_rule.display().to_string() }), &place);
+        assert!(matches!(stop, Some(Stop::Refuse(_))));
+    }
 }
 
 #[cfg(all(test, unix))]

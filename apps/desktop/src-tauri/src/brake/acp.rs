@@ -82,7 +82,7 @@ fn tool(step: &Value, input: &Value, place: &Place) -> Option<Stop> {
 fn unread(kind: Kind, command: &str) -> Hit {
     let line = command.split_whitespace().collect::<Vec<_>>().join(" ");
     let target = if line.chars().count() > 200 { line.chars().take(200).chain("…".chars()).collect() } else { line };
-    Hit { kind, what: tr!("Polecenie, którego Desk nie umie sprawdzić", "A command Desk cannot check").into(), target, named: Vec::new() }
+    Hit { kind, what: tr!("Polecenie, którego Desk nie umie sprawdzić", "A command Desk cannot check").into(), target, named: Vec::new(), rule_id: None, rule_name: None }
 }
 
 #[cfg(all(test, unix))]

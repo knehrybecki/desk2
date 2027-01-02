@@ -23,6 +23,40 @@ pub struct Place {
     pub temporary: Vec<PathBuf>,
     /// The command that moves things to the Trash on this computer, if there is one.
     pub trash: Option<Trash>,
+    /// Active project-wide prohibition rules loaded from the runtime snapshot.
+    pub project_rules: Vec<crate::project_rules::ProjectRule>,
+}
+
+impl Place {
+    /// Returns the first enabled file rule matching `path` relative to `self.root`, along with its relative path.
+    pub fn matching_file_rule(&self, path: &Path) -> Option<(&crate::project_rules::ProjectRule, String)> {
+        if self.project_rules.is_empty() {
+            return None;
+        }
+        let clean = plain(path);
+        let root = plain(&self.root);
+        let rel = clean
+            .strip_prefix(&root)
+            .ok()
+            .or_else(|| {
+                let real_path = real(&clean);
+                let real_root = dunce_canonicalize(&root).unwrap_or(root);
+                real_path.strip_prefix(&real_root).ok().map(Path::to_path_buf).and_then(|_| None)
+            });
+        let rel_buf = match rel {
+            Some(r) => r.to_path_buf(),
+            None => {
+                let real_path = real(&clean);
+                let real_root = dunce_canonicalize(&self.root).unwrap_or_else(|_| plain(&self.root));
+                real_path.strip_prefix(&real_root).ok()?.to_path_buf()
+            }
+        };
+        let rel_str = rel_buf.to_string_lossy().replace('\\', "/");
+        self.project_rules
+            .iter()
+            .find(|r| r.matches_file(&rel_str))
+            .map(|r| (r, rel_str))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

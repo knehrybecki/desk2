@@ -26,6 +26,8 @@ pub enum Kind {
     Pay,
     Publish,
     Delete,
+    #[serde(rename = "project_rule")]
+    ProjectRule,
 }
 
 /// One thing the brake holds.
@@ -41,6 +43,10 @@ pub struct Hit {
     /// words, so deleting a repository, making one public, paying or deleting data always shows the card.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub named: Vec<Word>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rule_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rule_name: Option<String>,
 }
 
 /// One thing a command touches. Each kind has its own way to be the same thing as a word of a question.
@@ -58,6 +64,17 @@ impl Hit {
     /// "Publish a release on GitHub: me/app v1.2"
     pub fn line(&self) -> String {
         if self.target.is_empty() { self.what.clone() } else { format!("{}: {}", self.what, self.target) }
+    }
+
+    pub fn project_rule(rule: &crate::project_rules::ProjectRule, target: String) -> Self {
+        Self {
+            kind: Kind::ProjectRule,
+            what: tr!(format!("Zakaz projektu: {}", rule.name), format!("Project rule: {}", rule.name)),
+            target,
+            named: Vec::new(),
+            rule_id: Some(rule.id.clone()),
+            rule_name: Some(rule.name.clone()),
+        }
     }
 }
 
