@@ -34,7 +34,9 @@ pub(crate) fn wayland_replay_refusal() -> String {
 pub(crate) fn check_replay_session(session: LinuxSession) -> Result<(), String> {
     match session {
         LinuxSession::X11 => Ok(()),
-        s if s.is_wayland() => Err(wayland_replay_refusal()),
+        LinuxSession::WaylandGnome | LinuxSession::WaylandKde | LinuxSession::WaylandOther => {
+            Err(wayland_replay_refusal())
+        }
         LinuxSession::Unknown => Err(tr!(
             "Nie wykryto sesji graficznej X11. Powtórki na Linuksie wymagają sesji X11.",
             "No X11 graphical session was detected. Replays on Linux require an X11 session."
