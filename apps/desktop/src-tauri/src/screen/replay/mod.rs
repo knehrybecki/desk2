@@ -4,7 +4,10 @@
 //! `target` finds a control again, `play` does one step after another, `store` keeps the recordings,
 //! `sensitive` holds password/card/IBAN/PESEL/forbidden-app rules, and `record` drives the recording state machine.
 //! None of those knows an OS, so their rules are tested without a screen. `mac` binds them to macOS Accessibility and
-//! the `guard.rs` event monitor.
+//! the `guard.rs` event monitor; `linux` binds them to Linux X11 (AT-SPI2 + XInput2) and refuses Wayland honestly.
+#[cfg(any(target_os = "linux", test))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) mod linux;
 #[cfg(target_os = "macos")]
 pub(crate) mod mac;
 pub(crate) mod play;
@@ -176,17 +179,17 @@ pub(crate) fn on_mac_pointer(phase: PointerEvent, x: f64, y: f64) {
 static CONSENT_CLICK: Mutex<Option<Instant>> = Mutex::new(None);
 
 /// Witnessed physical click inside Desk's main window or bar (for replay's safety brake).
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 pub(crate) fn witness_consent_click(now: Instant) {
     *CONSENT_CLICK.lock().unwrap_or_else(|e| e.into_inner()) = Some(now);
 }
 
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 pub(crate) fn clear_consent_click() {
     *CONSENT_CLICK.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 pub(crate) fn take_consent_click(now: Instant) -> bool {
     CONSENT_CLICK
         .lock()
@@ -199,7 +202,9 @@ pub(crate) fn take_consent_click(now: Instant) -> bool {
 pub(crate) fn stop_on_escape(app: &AppHandle) {
     #[cfg(target_os = "macos")]
     mac::stop_recording_with_reason(app, record::StopReason::Escape);
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    linux::stop_recording_with_reason(app, record::StopReason::Escape);
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     let _ = app;
 }
 
@@ -209,7 +214,9 @@ pub(crate) fn stop_on_lock(app: &AppHandle) {
     clear_consent_click();
     #[cfg(target_os = "macos")]
     mac::stop_recording_with_reason(app, record::StopReason::DeskLocked);
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    linux::stop_recording_with_reason(app, record::StopReason::DeskLocked);
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     let _ = app;
 }
 
@@ -217,7 +224,7 @@ pub(crate) fn stop_on_lock(app: &AppHandle) {
 // Active playback state (one replay at a time)
 // ---------------------------------------------------------------------------
 
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 struct PlaybackSession {
     id: String,
     play: Play,
@@ -250,7 +257,7 @@ pub(crate) struct ReplayList {
     pub broken: Vec<String>,
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn drive_playback(app: AppHandle, mut session: PlaybackSession) -> Result<PlayStatus, String> {
     let check = || -> Result<(), String> {
         app.state::<crate::lock::Lock>().still_unlocked(session.epoch)?;
@@ -262,7 +269,10 @@ fn drive_playback(app: AppHandle, mut session: PlaybackSession) -> Result<PlaySt
         }
         crate::computer::require_not_paused(&app)
     };
+    #[cfg(target_os = "macos")]
     let mut hands = mac::MacHands::new(&check);
+    #[cfg(target_os = "linux")]
+    let mut hands = linux::LinuxHands::new(&check)?;
     loop {
         check()?;
         let turn = session.play.step(&mut hands, &check)?;
@@ -331,9 +341,12 @@ pub(crate) fn replay_save(app: AppHandle, recording: Recording) -> Result<(), St
     app.state::<crate::lock::Lock>().require_unlocked()?;
     let dir = replays_dir();
     store::save(&dir, &recording)?;
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     {
+        #[cfg(target_os = "macos")]
         let images = mac::take_pending_images();
+        #[cfg(target_os = "linux")]
+        let images = linux::take_pending_images();
         for (idx, mut png) in images {
             // Rule 7: only save button thumbnails for non-field, non-secret Press steps.
             let is_press = recording
@@ -364,22 +377,18 @@ pub(crate) async fn replay_record_start(app: AppHandle) -> Result<RecordStatus, 
             .await
             .map_err(|e| e.to_string())?
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
     {
-        #[cfg(target_os = "linux")]
-        if super::linux::on_wayland() {
-            return Err(
-                tr!(
-                    "Na Waylandzie Desk nie słyszy kliknięć w innych oknach, więc nagrywanie kroków jest wyłączone.",
-                    "On Wayland Desk cannot observe clicks in other windows, so step recording is disabled."
-                )
-                .into(),
-            );
-        }
+        tauri::async_runtime::spawn_blocking(move || linux::start_linux_recording(&app))
+            .await
+            .map_err(|e| e.to_string())?
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
         Err(
             tr!(
-                "Nagrywanie kroków jest obecnie dostępne na macOS (Windows i Linux X11 w kolejnym etapie).",
-                "Step recording is currently available on macOS (Windows and Linux X11 coming next)."
+                "Nagrywanie kroków jest obecnie dostępne na macOS i Linux X11 (Windows w kolejnym etapie).",
+                "Step recording is currently available on macOS and Linux X11 (Windows coming next)."
             )
             .into(),
         )
@@ -395,7 +404,13 @@ pub(crate) async fn replay_record_stop(app: AppHandle, cancel: Option<bool>) -> 
             .await
             .map_err(|e| e.to_string())?
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    {
+        tauri::async_runtime::spawn_blocking(move || linux::stop_linux_recording(&app, cancel))
+            .await
+            .map_err(|e| e.to_string())?
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         let _ = (app, cancel);
         Ok(RecordDraft {
@@ -415,7 +430,9 @@ pub(crate) fn replay_record_state(app: AppHandle) -> Result<RecordStatus, String
     app.state::<crate::lock::Lock>().require_unlocked()?;
     #[cfg(target_os = "macos")]
     return Ok(mac::current_status());
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    return Ok(linux::current_status());
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     Ok(RecordStatus {
         active: false,
         step_count: 0,
@@ -445,7 +462,9 @@ pub(crate) async fn replay_play_start(
             .into(),
         );
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(target_os = "linux")]
+    linux::ensure_x11_replay()?;
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     {
         let recording = store::load(&replays_dir(), &id)?;
         let total = recording.steps.len();
@@ -463,13 +482,13 @@ pub(crate) async fn replay_play_start(
             .await
             .map_err(|e| e.to_string())?
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         let _ = (id, given, epoch);
         Err(
             tr!(
-                "Uruchamianie powtórek jest obecnie dostępne na macOS.",
-                "Running replays is currently available on macOS."
+                "Uruchamianie powtórek jest obecnie dostępne na macOS i Linux X11.",
+                "Running replays is currently available on macOS and Linux X11."
             )
             .into(),
         )
@@ -484,7 +503,9 @@ pub(crate) async fn replay_play_continue(
 ) -> Result<PlayStatus, String> {
     let epoch = app.state::<crate::lock::Lock>().begin_unlocked()?;
     crate::computer::require_not_paused(&app)?;
-    #[cfg(target_os = "macos")]
+    #[cfg(target_os = "linux")]
+    linux::ensure_x11_replay()?;
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     {
         let mut session = PLAYBACK
             .lock()
@@ -520,10 +541,10 @@ pub(crate) async fn replay_play_continue(
             .await
             .map_err(|e| e.to_string())?
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         let _ = (agree, did_it, epoch);
-        Err(tr!("Uruchamianie powtórek jest obecnie dostępne na macOS.", "Running replays is currently available on macOS.").into())
+        Err(tr!("Uruchamianie powtórek jest obecnie dostępne na macOS i Linux X11.", "Running replays is currently available on macOS and Linux X11.").into())
     }
 }
 
