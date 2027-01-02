@@ -2868,7 +2868,6 @@ export const screensEn: Record<string, string> = {
   "Wynik końcowy": "Final",
   "Zostawione": "Kept",
   "Odrzucone": "Rejected",
-  "Wszystkie": "All",
   "3 najlepsze zmiany": "Top 3 improvements",
   "Filtr dziennika": "Round log filter",
   "Zostawiona": "Kept",

@@ -474,7 +474,7 @@ function MorningMeasureCard({ report, m }: { report: MorningMeasureReport; m: Mo
 
   return (
     <section className="kd-group" aria-label={tr("Nocne ulepszanie z pomiarem")}>
-      <Head dot={counts.kept > 0 ? "done" : "idle"}>{report.name}</Head>
+      <Head dot={counts.kept > 0 ? "done" : undefined}>{report.name}</Head>
       <div className="st-card" data-card="measure">
         <div className="st-row">
           <span className="st-name">{tr("Wynik bazowy")}: <b className="num">{report.base}{unit}</b> → {tr("Wynik końcowy")}: <b className="num">{report.final}{unit}</b></span>
