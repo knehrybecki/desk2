@@ -375,7 +375,7 @@ impl Tasks {
                 self.started(tool, id);
                 if !self.listed {
                     let name = self.call_of(id).map(|call| call.name.clone()).filter(|name| !name.is_empty());
-                    self.lose(name.unwrap_or_else(|| id.into()));
+                    self.lose(name.unwrap_or_else(|| id.into()), now);
                 }
             }
             (Some("system"), Some("background_tasks_changed")) => {
@@ -838,6 +838,10 @@ impl Chats {
     /// With the background of the last launch. `support`: where it is kept.
     pub(crate) fn load(support: &Path) -> Self {
         Self(Default::default(), Background::load(support), Default::default())
+    }
+
+    pub(crate) fn background(&self) -> &Background {
+        &self.1
     }
 
     pub(crate) fn background_kept(&self, chat: &str) {
