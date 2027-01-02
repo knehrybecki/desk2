@@ -1,10 +1,10 @@
 # Powtórki z pracy agenta: zrobił raz w przeglądarce, potem działa bez modelu
 
-Data: 2.01.2027. Pozycja planu: `plan-1a2d7a1ce78-26`. Gałąź: `wf/automaty/powtorki-z-agenta-makieta`. Makieta: `docs/mockups/powtorki-z-pracy-agenta/index.html`.
+Data: 2.01.2027. Pozycja planu: `plan-1a2d7a1ce78-26`. Gałąź: `wf/automaty/powtorki-z-agenta-makieta`. Makieta: `docs/mockups/powtorki-z-pracy-agenta/index.html` (artefakt `powtorki-z-pracy-agenta-przegladarka-bez-596b11`, wersja 1, **zaakceptowana przez właściciela 2.01.2027**).
 
 **O co chodzi.** Rozszerzenie funkcji „Pokaż raz, Desk powtórzy” (`docs/badania/pokaz-raz-desk-powtorzy.md`). Gdy agent raz wykonał zadanie w przeglądarce Deska (np. wypełnił formularz, złożył zlecenie albo pobrał raport), człowiek może kliknąć **„Zapisz jako powtórkę”** pod zakończoną turą. Od tej pory to samo zadanie uruchamia się bez modelu, bez zużywania limitu, w tym samym silniku, edytorze, na tej samej liście (`Automatyzacje → Powtórki`) i z tym samym hamulcem bezpieczeństwa co zwykłe Powtórki.
 
-Podstawa: aktualny kod Deska (`browser_tool.rs`, `browser_page.js`, `native_browser.rs`, `brake/page.rs`, `mcp.rs`, `screen/replay/*.rs`, `src/lib/replay.ts`, `src/components/replays/*`). **Na tej gałęzi nie zmieniono kodu produkcyjnego.**
+**Stan wdrożenia:** Etapy 1–4 zaimplementowane na tej gałęzi (ślad w RAM + stabilne cele w `browser_page.js`/`browser_tool.rs`, filtr danych klienta w `sensitive.rs`, czysty moduł `replay/trace.rs`, `BrowserHands` w `replay/browser.rs` + wspólny `play.rs` z `Verify`/`NoConfirmation` i hamulcem `brake::page::check`, karta zapisu w czacie + kreator `AgentSaveReplayDialog`, odznaka `Z agenta` i Etap 4 „Wskaż na stronie” / „Zapytaj agenta” w `Automatyzacje → Powtórki`). Etap 5 (wsadowe CSV) pozostaje na kolejne wydanie.
 
 ---
 

@@ -2693,6 +2693,7 @@ fn open_chat<R: tauri::Runtime>(
             if matches!(event, ChatEvent::TurnStart) {
                 let snap = crate::project_rules::snapshot_workspace(&rule_cwd);
                 *rule_before.lock().unwrap_or_else(|e| e.into_inner()) = Some(snap);
+                crate::browser_tool::turn_started(&chat_id, &conflict_agent);
             }
             if matches!(event, ChatEvent::ToolCall { .. } | ChatEvent::ToolResult { .. } | ChatEvent::TurnEnd { .. }) {
                 crate::conflicts::drain_pending_notices(&app, &crate::env::runtime_dir(&crate::env::support_dir()));
@@ -2755,6 +2756,7 @@ fn open_chat<R: tauri::Runtime>(
                     }
                 }
                 let errored = failed.swap(false, std::sync::atomic::Ordering::SeqCst);
+                crate::browser_tool::turn_ended(&chat_id, interrupted, errored);
                 crate::persistent_tools::turn_ended(&app, &chat_id, interrupted, errored);
             }
         })?;

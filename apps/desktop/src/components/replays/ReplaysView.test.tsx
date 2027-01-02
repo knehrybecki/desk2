@@ -4,14 +4,17 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { makeTr } from "@/i18n/tpl";
 import {
+  hasSuccessfulBrowserWork,
   REPLAY_CONSENT_WAIT_MS,
   REPLAY_VERSION,
+  type AgentReplayDraft,
   type PlayStatus,
   type RecordDraft,
   type RecordState,
   type Replay,
   type ReplayTarget,
 } from "@/lib/replay";
+import { AgentBrowserSaveCard } from "./AgentSaveReplayDialog";
 import { ReplaysView, type ReplayClient } from "./ReplaysView";
 
 let root: Root;
@@ -79,6 +82,13 @@ function makeMockClient(initial: Replay[]) {
       turn: { turn: "done" },
     })),
     playStop: vi.fn(async () => {}),
+    agentDraft: vi.fn(async (): Promise<AgentReplayDraft | null> => null),
+    browserControls: vi.fn(async () => ({
+      url: "https://nadaj.dpd.example/zlecenia/nowe",
+      title: "Nowe zlecenie",
+      controls: [{ role: "AXButton", name: "Potwierdź nadanie" }],
+    })),
+    openBrowserTab: vi.fn(async () => {}),
     onRecordState: vi.fn(async (cb: (s: RecordState) => void) => {
       recordListener = cb;
       return () => {
@@ -246,5 +256,110 @@ describe("ReplaysView", () => {
 
     const updated = mock.saved()[0];
     expect(updated.steps[2].do === "press" && updated.steps[2].target.names).toEqual(["Pobierz CSV"]);
+  });
+
+  it("shows browser replay origin badge, never retries on NoConfirmation, and keeps redacted PII defaults empty", async () => {
+    const webTarget = (over: Partial<ReplayTarget> = {}): ReplayTarget => ({
+      app: "desk-browser",
+      site: { at: "https://nadaj.dpd.example" },
+      window: "Nowe zlecenie",
+      role: "AXTextField",
+      names: ["Odbiorca"],
+      web: true,
+      ...over,
+    });
+    const browserReplay: Replay = {
+      version: REPLAY_VERSION,
+      id: "zlecenie-dpd",
+      name: "Nowe zlecenie kuriera DPD",
+      origin: { kind: "agent", agent: "claude", site: "nadaj.dpd.example" },
+      engine: "browser",
+      steps: [
+        { do: "navigate", url: "https://nadaj.dpd.example/zlecenia/nowe", site: { at: "https://nadaj.dpd.example" }, reuseTab: false },
+        { do: "type", target: webTarget(), text: "", ask: true, replace: true },
+        { do: "select", target: webTarget({ role: "AXPopUpButton", names: ["Typ paczki"] }), value: "Standard", ask: true, options: ["Standard", "Paleta"] },
+        { do: "press", target: webTarget({ role: "AXButton", names: ["Zatwierdź i wyślij zlecenie"] }) },
+        { do: "verify", site: { at: "https://nadaj.dpd.example" }, expect: { kind: "text", text: "Zlecenie zostało utworzone" } },
+      ],
+    };
+    const mock = makeMockClient([browserReplay]);
+    mock.client.playStart = vi.fn(async (id: string): Promise<PlayStatus> => ({
+      id,
+      at: 4,
+      total: 5,
+      turn: { turn: "stop", why: "noconfirmation", expected: "Zlecenie zostało utworzone" },
+    }));
+
+    await act(async () => {
+      root.render(<ReplaysView tr={makeTr("pl")} toast={vi.fn()} client={mock.client} />);
+    });
+
+    expect(box.textContent).toContain("Z agenta");
+    expect(box.textContent).toContain("Przeglądarka (bez modelu)");
+    await clickButton("Uruchom");
+    expect(box.textContent).toContain("niezapisane");
+
+    const input = box.querySelector<HTMLInputElement>(".dialog input.field")!;
+    await setInput(input, "Anna Nowak");
+    const submitBtn = box.querySelector<HTMLButtonElement>('.dialog button[type="submit"]')!;
+    await act(async () => {
+      submitBtn.click();
+    });
+
+    // Empty PII-redacted field must NEVER be saved back to disk as default hint!
+    const savedStep1 = mock.saved()[0].steps[1];
+    expect(savedStep1.do === "type" && savedStep1.text).toBe("");
+
+    // NoConfirmation stops cleanly with "Otwórz kartę przeglądarki" and NO retry button.
+    expect(box.textContent).toContain("Brak potwierdzenia na stronie");
+    expect(box.textContent).toContain("nie kliknie drugi raz");
+    expect(findButton("Kontynuuj")).toBeUndefined();
+    await clickButton("Otwórz kartę przeglądarki");
+    expect(mock.client.openBrowserTab).toHaveBeenCalledTimes(1);
+  });
+
+  it("saves an agent browser replay only after explicit confirmation in the wizard and detects mutating work only", async () => {
+    expect(hasSuccessfulBrowserWork([{ kind: "tool", name: "mcp__desk__browser", input: '{"action":"snapshot"}', status: "ok" }])).toBe(false);
+    expect(hasSuccessfulBrowserWork([{ kind: "tool", name: "mcp__desk__browser", input: '{"action":"click","text":"Wyślij"}', status: "error" }])).toBe(false);
+    expect(hasSuccessfulBrowserWork([{ kind: "tool", name: "mcp__desk__browser", input: '{"action":"click","text":"Wyślij"}', status: "ok" }])).toBe(true);
+
+    const mock = makeMockClient([]);
+    const draft: AgentReplayDraft = {
+      suggestedName: "Zlecenie DPD",
+      site: "nadaj.dpd.example",
+      agent: "claude",
+      steps: [
+        { do: "navigate", url: "https://nadaj.dpd.example/zlecenia/nowe", site: { at: "https://nadaj.dpd.example" }, reuseTab: false },
+        {
+          do: "type",
+          target: { app: "desk-browser", site: { at: "https://nadaj.dpd.example" }, window: "DPD", role: "AXTextField", names: ["Odbiorca"], web: true },
+          text: "",
+          ask: true,
+          replace: true,
+        },
+        { do: "verify", site: { at: "https://nadaj.dpd.example" }, expect: { kind: "text", text: "Zlecenie zostało utworzone" } },
+      ],
+      stepMeta: [{ stepIndex: 1, variableReason: "pii", redacted: true }],
+      cleaned: [{ action: "click", reason: "backtrack", detail: "Anuluj" }],
+      skippedReads: 4,
+      hasVerify: true,
+    };
+    mock.client.agentDraft = vi.fn(async () => draft);
+    const toast = vi.fn();
+
+    await act(async () => {
+      root.render(<AgentBrowserSaveCard chatId="seschat:dpd" agent="claude" tr={makeTr("pl")} toast={toast} client={mock.client} />);
+    });
+
+    await clickButton("Zapisz jako powtórkę");
+    expect(box.textContent).toContain("Dane klienta ukryte");
+    expect(box.textContent).toContain("pominięto 1 pomyłek i 4 podglądów strony");
+
+    await clickButton("Zapisz powtórkę");
+    expect(mock.client.save).toHaveBeenCalledTimes(1);
+    const saved = mock.saved()[0];
+    expect(saved.engine).toBe("browser");
+    expect(saved.origin?.kind).toBe("agent");
+    expect(saved.steps.length).toBe(3);
   });
 });

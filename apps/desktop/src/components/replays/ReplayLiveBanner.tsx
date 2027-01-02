@@ -13,7 +13,7 @@ import {
   type Replay,
   type Tr,
 } from "@/lib/replay";
-import { IconDone, IconLock, IconLost, IconPlay, IconPoint, IconSend, IconShield, IconStop } from "./ReplayIcons";
+import { IconDone, IconGlobe, IconLock, IconLost, IconPlay, IconPoint, IconSend, IconShield, IconStop } from "./ReplayIcons";
 
 export function RecordingLiveCard({
   state,
@@ -81,6 +81,7 @@ export function PlaybackLiveCard({
   onRetry,
   onRepick,
   onAskAgent,
+  onOpenBrowserTab,
   onDismiss,
 }: {
   status: PlayStatus;
@@ -93,6 +94,7 @@ export function PlaybackLiveCard({
   onRetry: () => void;
   onRepick: (stepIndex: number) => void;
   onAskAgent: (stepIndex: number) => void;
+  onOpenBrowserTab?: () => void;
   onDismiss: () => void;
 }) {
   const { turn } = status;
@@ -205,6 +207,7 @@ export function PlaybackLiveCard({
 
   if (turn.turn === "stop") {
     const info = stopWhyCopy(turn, currentStep, tr);
+    const isBrowser = replay?.engine === "browser";
     return (
       <section className="pw-live" data-tone="bad" role="alert" aria-label={info.title}>
         <div className="pw-live-head">
@@ -218,15 +221,21 @@ export function PlaybackLiveCard({
             {info.canRepick && (
               <button type="button" className="btn-primary" onClick={() => onRepick(status.at)}>
                 <IconPoint />
-                {tr("Pokaż nowy przycisk")}
+                {isBrowser ? tr("Wskaż na stronie") : tr("Pokaż nowy przycisk")}
               </button>
             )}
             {info.canRepick && (
               <button type="button" className="btn-ghost" onClick={() => onAskAgent(status.at)}>
-                {tr("Poproś agenta")}
+                {isBrowser ? tr("Zapytaj agenta") : tr("Poproś agenta")}
               </button>
             )}
-            {!info.canRepick && (
+            {info.canOpenTab && onOpenBrowserTab && (
+              <button type="button" className="btn-primary" disabled={busy} onClick={onOpenBrowserTab}>
+                <IconGlobe size={14} />
+                {tr("Otwórz kartę przeglądarki")}
+              </button>
+            )}
+            {!info.canRepick && !info.canOpenTab && (
               <button type="button" className="btn-primary" disabled={busy} onClick={onRetry}>
                 <IconPlay />
                 {tr("Kontynuuj")}

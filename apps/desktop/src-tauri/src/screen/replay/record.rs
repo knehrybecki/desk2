@@ -201,16 +201,25 @@ fn wipe_step(step: &mut Step) {
     }
     match &mut step.act {
         Act::Open { app } => wipe_string(app),
+        Act::Navigate { url, .. } => wipe_string(url),
         Act::Press { target, .. } => wipe_target(target),
         Act::Type { target, text, .. } => {
             wipe_target(target);
             wipe_string(text);
+        }
+        Act::Select { target, value, options, .. } => {
+            wipe_target(target);
+            wipe_string(value);
+            for opt in options {
+                wipe_string(opt);
+            }
         }
         Act::Keys { target, combo, .. } => {
             wipe_target(target);
             wipe_string(combo);
         }
         Act::Yourself { target } => wipe_target(target),
+        Act::Verify { .. } => {}
     }
 }
 

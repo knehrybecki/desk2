@@ -58,6 +58,190 @@ pub(crate) fn contains_sensitive_data(text: &str) -> bool {
     has_card_number(text) || has_iban(text) || has_pesel(text)
 }
 
+/// Customer PII field labels (normalized) whose default values are always cleared when saving
+/// an agent browser trace so customer personal data never leaks into `replays/<id>.json`.
+const CUSTOMER_PII_WORDS: &[&str] = &[
+    "odbiorca",
+    "klient",
+    "klienta",
+    "nazwisko",
+    "imie",
+    "kontrahent",
+    "telefon",
+    "tel",
+    "komorka",
+    "email",
+    "mail",
+    "nip",
+    "pesel",
+    "ulica",
+    "adres",
+    "recipient",
+    "customer",
+    "surname",
+    "phone",
+    "mobile",
+    "street",
+    "address",
+];
+
+const CUSTOMER_PII_PHRASES: &[&str] = &[
+    "imie i nazwisko",
+    "dane klienta",
+    "dane odbiorcy",
+    "adres email",
+    "adres e mail",
+    "e mail",
+    "nr telefonu",
+    "numer telefonu",
+    "kod pocztowy",
+    "adres dostawy",
+    "adres zamieszkania",
+    "full name",
+    "first name",
+    "last name",
+    "phone number",
+    "email address",
+    "shipping address",
+    "billing address",
+    "postal code",
+    "zip code",
+];
+
+/// Returns true when the control label clearly names a customer personal-data field.
+pub(crate) fn is_customer_pii_field_name(names: &[String]) -> bool {
+    names.iter().any(|raw| {
+        let text = norm(raw);
+        if text.is_empty() {
+            return false;
+        }
+        let padded = format!(" {text} ");
+        if CUSTOMER_PII_PHRASES.iter().any(|phrase| padded.contains(&format!(" {phrase} "))) {
+            return true;
+        }
+        text.split(' ').any(|word| CUSTOMER_PII_WORDS.contains(&word))
+    })
+}
+
+/// Checks whether `text` contains an e-mail address, phone number, Polish NIP (checksum-verified),
+/// or financial/PESEL sensitive data.
+pub(crate) fn contains_customer_pii(text: &str) -> bool {
+    contains_sensitive_data(text) || has_email(text) || has_nip(text) || has_phone_number(text)
+}
+
+pub(crate) fn has_email(text: &str) -> bool {
+    for token in text.split(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '<' | '>' | '(' | ')' | '"' | '\'')) {
+        let Some((local, domain)) = token.split_once('@') else { continue };
+        if local.is_empty() || domain.len() < 4 || domain.contains('@') {
+            continue;
+        }
+        if !local.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'%' | b'+' | b'-')) {
+            continue;
+        }
+        let Some((host, tld)) = domain.rsplit_once('.') else { continue };
+        if !host.is_empty()
+            && tld.len() >= 2
+            && tld.bytes().all(|b| b.is_ascii_alphabetic())
+            && host.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Validates a 10-digit Polish NIP tax identifier (weights `[6, 5, 7, 2, 3, 4, 5, 6, 7]`, mod 11).
+pub(crate) fn valid_nip(digits: &[u8]) -> bool {
+    if digits.len() != 10 || digits.iter().all(|&d| d == 0) {
+        return false;
+    }
+    const WEIGHTS: [u32; 9] = [6, 5, 7, 2, 3, 4, 5, 6, 7];
+    let sum: u32 = digits[..9].iter().zip(WEIGHTS).map(|(&d, w)| u32::from(d) * w).sum();
+    let check = sum % 11;
+    check != 10 && check == u32::from(digits[9])
+}
+
+fn has_nip(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let starts_pl = i + 2 < bytes.len()
+            && bytes[i].eq_ignore_ascii_case(&b'p')
+            && bytes[i + 1].eq_ignore_ascii_case(&b'l')
+            && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric());
+        let start_digits = if starts_pl {
+            let mut k = i + 2;
+            while k < bytes.len() && matches!(bytes[k], b' ' | b'-') {
+                k += 1;
+            }
+            if k < bytes.len() && bytes[k].is_ascii_digit() { Some(k) } else { None }
+        } else if bytes[i].is_ascii_digit() && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric()) {
+            Some(i)
+        } else {
+            None
+        };
+        if let Some(mut j) = start_digits {
+            let mut digits = Vec::with_capacity(11);
+            while j < bytes.len() {
+                if bytes[j].is_ascii_digit() {
+                    digits.push(bytes[j] - b'0');
+                    j += 1;
+                } else if matches!(bytes[j], b'-' | b' ') && j + 1 < bytes.len() && bytes[j + 1].is_ascii_digit() {
+                    j += 1;
+                } else {
+                    break;
+                }
+            }
+            let bounded = j == bytes.len() || !bytes[j].is_ascii_alphanumeric();
+            if bounded && digits.len() == 10 && valid_nip(&digits) {
+                return true;
+            }
+            i = j.max(i + 1);
+            continue;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Detects Polish/international phone numbers (9..=13 digits with optional `+` and phone separators),
+/// while ignoring dates like `2027-01-02` and `02.01.2027`.
+pub(crate) fn has_phone_number(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let starts = (bytes[i] == b'+' && i + 1 < bytes.len() && bytes[i + 1].is_ascii_digit())
+            || (bytes[i].is_ascii_digit() && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric()));
+        if !starts {
+            i += 1;
+            continue;
+        }
+        let has_plus = bytes[i] == b'+';
+        let mut j = if has_plus { i + 1 } else { i };
+        let mut digits = 0usize;
+        let mut has_dot = false;
+        while j < bytes.len() {
+            if bytes[j].is_ascii_digit() {
+                digits += 1;
+                j += 1;
+            } else if matches!(bytes[j], b' ' | b'-' | b'(' | b')') {
+                j += 1;
+            } else if bytes[j] == b'.' {
+                has_dot = true;
+                break;
+            } else {
+                break;
+            }
+        }
+        let bounded = j == bytes.len() || !bytes[j].is_ascii_alphanumeric();
+        if bounded && !has_dot && ((has_plus && (9..=15).contains(&digits)) || (!has_plus && digits == 9)) {
+            return true;
+        }
+        i = j.max(i + 1);
+    }
+    false
+}
+
 /// Luhn checksum for a sequence of ASCII digits (13..=19 digits, not all zero).
 pub(crate) fn valid_luhn(digits: &[u8]) -> bool {
     if !(13..=19).contains(&digits.len()) || digits.iter().all(|&d| d == 0) {
@@ -650,5 +834,36 @@ mod tests {
         assert!(s.capacity() >= old_len);
         let raw = unsafe { std::slice::from_raw_parts(ptr, old_len) };
         assert!(raw.iter().all(|&b| b == 0), "buffer must be zeroed in memory: {raw:?}");
+    }
+
+    #[test]
+    fn customer_pii_filters_catch_email_phone_nip_and_customer_labels() {
+        for pii in [
+            "jan.kowalski@firma.example",
+            "Kontakt: biuro+test@sklep.pl",
+            "+48 501 234 567",
+            "501-234-567",
+            "501234567",
+            "5261040828",
+            "PL 526-104-08-28",
+        ] {
+            assert!(contains_customer_pii(pii), "{pii}");
+        }
+        for safe in [
+            "2027-01-02",
+            "02.01.2027",
+            "Standard do 31,5 kg",
+            "Faktury styczeń 2027",
+            "4,5 kg",
+            "1234567890", // invalid NIP checksum
+        ] {
+            assert!(!contains_customer_pii(safe), "{safe}");
+        }
+        assert!(is_customer_pii_field_name(&["Odbiorca".into()]));
+        assert!(is_customer_pii_field_name(&["Imię i nazwisko".into()]));
+        assert!(is_customer_pii_field_name(&["Numer telefonu".into()]));
+        assert!(is_customer_pii_field_name(&["Adres e-mail".into()]));
+        assert!(!is_customer_pii_field_name(&["Data nadania".into()]));
+        assert!(!is_customer_pii_field_name(&["Typ paczki".into()]));
     }
 }

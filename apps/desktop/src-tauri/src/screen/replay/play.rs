@@ -1,8 +1,8 @@
 //! Does the steps of a recording, one at a time. Whatever is not as it was stops it, and nothing is ever pressed twice: what
 //! was pressed counts as done before anybody knows whether it worked.
 use super::{
-    Act, Recording,
-    target::{self, Looked, Miss, Target},
+    Act, Recording, VerifyExpect,
+    target::{self, Looked, Miss, Site, Target},
 };
 use crate::screen::quick::judge::{self, Asked, Kind, Still, Value, View};
 use serde::Serialize;
@@ -10,6 +10,13 @@ use std::{
     collections::{HashMap, HashSet},
     time::Duration,
 };
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum VerifyOutcome {
+    Confirmed,
+    Waiting,
+    Problem(String),
+}
 
 /// The screen and the clock. An error of `press`, `write` or `keys` means that nothing was done.
 pub(crate) trait Hands {
@@ -26,6 +33,20 @@ pub(crate) trait Hands {
     fn keys(&mut self, combo: &str) -> Result<(), String>;
     /// Why this key has to be asked about now, and what it would press.
     fn key_risk(&mut self, combo: &str) -> Result<Option<(Kind, String)>, String>;
+
+    // Browser-only extensions with safe defaults so OS Accessibility hands need no changes.
+    fn navigate(&mut self, _url: &str, _site: &Site, _reuse_tab: bool) -> Result<(), String> {
+        Err("Navigate is only supported for browser replays.".into())
+    }
+    fn select(&mut self, _on: &Looked, _i: usize, _value: &str) -> Result<(), String> {
+        Err("Select is only supported for browser replays.".into())
+    }
+    fn verify(&mut self, _site: &Site, _expect: &VerifyExpect) -> Result<VerifyOutcome, String> {
+        Err("Verify is only supported for browser replays.".into())
+    }
+    fn page_risk(&mut self, _on: &Looked, _i: usize) -> Option<(Kind, String)> {
+        None
+    }
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -45,6 +66,9 @@ pub(crate) enum Why {
     Filled,
     /// It was pressed, and nothing shows that it worked.
     Unsure,
+    /// Submit/save ran, but the expected confirmation did not appear on the page. Never retried.
+    #[serde(rename = "noconfirmation")]
+    NoConfirmation { expected: String },
     /// It was pressed, and the program says that it went wrong.
     Problem { text: String },
 }
@@ -91,16 +115,28 @@ const COMES: Duration = Duration::from_secs(6);
 const LINGERS: Duration = Duration::from_millis(1500);
 const OPENS: Duration = Duration::from_secs(15);
 const SHOWS: Duration = Duration::from_millis(2500);
+const CONFIRM_WAIT: Duration = Duration::from_secs(10);
 const QUIET: Duration = Duration::from_millis(200);
 
 pub(crate) type Check<'a> = &'a dyn Fn() -> Result<(), String>;
+
+fn describe_expect(expect: &VerifyExpect) -> String {
+    match expect {
+        VerifyExpect::Text { text } => text.clone(),
+        VerifyExpect::UrlPath { path } => path.clone(),
+        VerifyExpect::Download { ext } if ext.is_empty() => "pobranie pliku".into(),
+        VerifyExpect::Download { ext } => format!("plik .{ext}"),
+    }
+}
 
 impl Play {
     /// `given`: the texts the person gave before the start, by the number of their step.
     pub fn new(mut recording: Recording, given: &HashMap<usize, String>) -> Result<Self, String> {
         for (i, step) in recording.steps.iter_mut().enumerate() {
-            if let (Act::Type { text, ask: true, .. }, Some(now)) = (&mut step.act, given.get(&i)) {
-                text.clone_from(now);
+            match (&mut step.act, given.get(&i)) {
+                (Act::Type { text, ask: true, .. }, Some(now)) => text.clone_from(now),
+                (Act::Select { value, ask: true, .. }, Some(now)) => value.clone_from(now),
+                _ => {}
             }
         }
         recording.check()?;
@@ -132,13 +168,86 @@ impl Play {
         check()?;
         match step.act.clone() {
             Act::Open { app } => self.open(hands, check, &app),
+            Act::Navigate { url, site, reuse_tab } => self.navigate(hands, check, &url, &site, reuse_tab),
             Act::Press { target, to, quiet } => self.press(hands, check, &target, to, quiet),
             Act::Type { target, text, replace, .. } => self.write(hands, check, &target, &text, replace),
+            Act::Select { target, value, .. } => self.select(hands, check, &target, &value),
             Act::Keys { target, combo, quiet } => self.keys(hands, check, &target, &combo, quiet),
             Act::Yourself { target } => Ok(match look_for(hands, check, &target, target::find)? {
                 Ok(_) => Turn::Yourself,
                 Err(why) => Turn::Stop(why),
             }),
+            Act::Verify { site, expect } => self.verify(hands, check, &site, &expect),
+        }
+    }
+
+    fn navigate(&mut self, hands: &mut dyn Hands, check: Check, url: &str, site: &Site, reuse_tab: bool) -> Result<Turn, String> {
+        check()?;
+        hands.navigate(url, site, reuse_tab)?;
+        let end = hands.now() + OPENS;
+        loop {
+            check()?;
+            if hands.read()?.is_some_and(|looked| looked.site == *site) {
+                self.at += 1;
+                return Ok(Turn::Next);
+            }
+            if hands.now() > end {
+                return Ok(Turn::Stop(Why::Site));
+            }
+            hands.wait(TICK);
+        }
+    }
+
+    fn select(&mut self, hands: &mut dyn Hands, check: Check, target: &Target, value: &str) -> Result<Turn, String> {
+        let (before, i) = match look_for(hands, check, target, target::find)? {
+            Ok(found) => found,
+            Err(why) => return Ok(Turn::Stop(why)),
+        };
+        if !hands.holds(&before, i, value) {
+            check()?;
+            hands.select(&before, i, value)?;
+            self.at += 1;
+            let end = hands.now() + SHOWS;
+            loop {
+                hands.wait(TICK);
+                check()?;
+                if let Some(now) = hands.read()?
+                    && let Ok(idx) = target::find(&now, target)
+                    && hands.holds(&now, idx, value)
+                {
+                    return Ok(Turn::Next);
+                }
+                if hands.now() > end {
+                    return Ok(Turn::Stop(Why::Unsure));
+                }
+            }
+        }
+        self.at += 1;
+        Ok(Turn::Next)
+    }
+
+    /// Waits for post-submit confirmation. Never retries the preceding submit step: on timeout stops with `Why::NoConfirmation`.
+    fn verify(&mut self, hands: &mut dyn Hands, check: Check, site: &Site, expect: &VerifyExpect) -> Result<Turn, String> {
+        let end = hands.now() + CONFIRM_WAIT;
+        loop {
+            check()?;
+            match hands.verify(site, expect)? {
+                VerifyOutcome::Confirmed => {
+                    self.at += 1;
+                    return Ok(Turn::Next);
+                }
+                VerifyOutcome::Problem(text) => {
+                    return Ok(Turn::Stop(Why::Problem { text }));
+                }
+                VerifyOutcome::Waiting => {
+                    if hands.now() > end {
+                        return Ok(Turn::Stop(Why::NoConfirmation {
+                            expected: describe_expect(expect),
+                        }));
+                    }
+                    hands.wait(TICK);
+                }
+            }
         }
     }
 
@@ -187,9 +296,13 @@ impl Play {
             self.at += 1;
             return Ok(Turn::Next);
         }
-        if let Some(kind) = judge::risky(&before.view, i) {
-            let label = thing.names.first().cloned().unwrap_or_default();
-            if let Some(turn) = self.brake(hands, &before.view, thing.window, Some(thing.key), (kind, label)) {
+        let page_risk = hands.page_risk(&before, i);
+        let risk = page_risk.or_else(|| {
+            judge::risky(&before.view, i)
+                .map(|kind| (kind, thing.names.first().cloned().unwrap_or_default()))
+        });
+        if let Some(risk) = risk {
+            if let Some(turn) = self.brake(hands, &before.view, thing.window, Some(thing.key), risk) {
                 return Ok(turn);
             }
         }
@@ -365,7 +478,7 @@ mod tests {
     }
     fn play(acts: Vec<Act>) -> Play {
         let steps = acts.into_iter().map(|act| Step { label: None, act }).collect();
-        Play::new(Recording { version: VERSION, id: "a".into(), name: "a".into(), keys: None, voice: None, steps }, &HashMap::new()).unwrap()
+        Play::new(Recording { version: VERSION, id: "a".into(), name: "a".into(), origin: None, engine: Default::default(), keys: None, voice: None, steps }, &HashMap::new()).unwrap()
     }
     fn press(view: &View, i: usize) -> Act {
         Act::Press { target: Target::of(&on(view), i).unwrap(), to: None, quiet: false }
@@ -464,5 +577,46 @@ mod tests {
         play.agree();
         assert_eq!(play.step(&mut hands, GO), Ok(Turn::Next));
         assert_eq!(hands.pressed, ["return"]);
+    }
+
+    #[test]
+    fn verify_stops_with_no_confirmation_and_never_reclicks_submit() {
+        struct VerifyScreen {
+            clock: Duration,
+            view: View,
+            pressed: Vec<String>,
+            outcome: VerifyOutcome,
+        }
+        impl Hands for VerifyScreen {
+            fn now(&self) -> Duration { self.clock }
+            fn wait(&mut self, time: Duration) { self.clock += time; }
+            fn read(&mut self) -> Result<Option<Looked>, String> { Ok(Some(on(&self.view))) }
+            fn open(&mut self, _: &str) -> Result<(), String> { Ok(()) }
+            fn press(&mut self, on: &Looked, i: usize) -> Result<(), String> {
+                self.pressed.push(on.view.things[i].names[0].clone());
+                Ok(())
+            }
+            fn holds(&mut self, _: &Looked, _: usize, _: &str) -> bool { false }
+            fn write(&mut self, _: &Looked, _: usize, _: &str) -> Result<(), String> { Ok(()) }
+            fn keys(&mut self, _: &str) -> Result<(), String> { Ok(()) }
+            fn key_risk(&mut self, _: &str) -> Result<Option<(Kind, String)>, String> { Ok(None) }
+            fn verify(&mut self, _: &Site, _: &VerifyExpect) -> Result<VerifyOutcome, String> {
+                Ok(self.outcome.clone())
+            }
+        }
+        let window = view("Zlecenie", vec![thing("AXButton", "Zapisz", 0., 0.)]);
+        let mut play = play(vec![
+            Act::Press { target: Target::of(&on(&window), 0).unwrap(), to: None, quiet: true },
+            Act::Verify { site: Site::At("https://dpd.example".into()), expect: VerifyExpect::Text { text: "Zlecenie zostało utworzone".into() } },
+        ]);
+        let mut hands = VerifyScreen { clock: Duration::ZERO, view: window, pressed: vec![], outcome: VerifyOutcome::Waiting };
+        assert_eq!(play.step(&mut hands, GO), Ok(Turn::Next));
+        assert_eq!(hands.pressed, ["Zapisz"]);
+        // Verify times out cleanly -> NoConfirmation, and submit is NEVER pressed a second time.
+        assert_eq!(
+            play.step(&mut hands, GO),
+            Ok(Turn::Stop(Why::NoConfirmation { expected: "Zlecenie zostało utworzone".into() }))
+        );
+        assert_eq!(hands.pressed, ["Zapisz"]);
     }
 }

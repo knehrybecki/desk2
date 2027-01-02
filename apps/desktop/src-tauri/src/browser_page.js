@@ -881,10 +881,294 @@
     return to === "up" || to === "top" ? "Already at the top." : "Already at the end.";
   };
 
+  // ── Replay & Trace helpers (stable semantic descriptors, zero ephemeral refs) ──
+  const VOLATILE_ID = /^(?::r[0-9a-z]+:|(?:ember|mui|radix|react|headlessui|select2|ng|v|el|id|uid|uid_|auto)[-_]?\d+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{12,})$/i;
+  const stableIdOf = (el) => {
+    for (const attr of ["data-testid", "data-test", "data-cy", "name", "id"]) {
+      const raw = clean(el.getAttribute?.(attr) ?? "", 80);
+      if (!raw || /\s/.test(raw) || VOLATILE_ID.test(raw) || /\d{6,}/.test(raw)) continue;
+      return raw;
+    }
+    return "";
+  };
+  const canonicalRole = (el) => {
+    const kind = kindOf(el);
+    if (kind === "password field" || (el.tagName === "INPUT" && el.type === "password")) return "AXSecureTextField";
+    switch (kind) {
+      case "button": case "clickable": return "AXButton";
+      case "link": return "AXLink";
+      case "checkbox": return "AXCheckBox";
+      case "radio": return "AXRadioButton";
+      case "switch": return "AXSwitch";
+      case "tab": return "AXTab";
+      case "menuitem": case "menuitemcheckbox": case "menuitemradio": return "AXMenuItem";
+      case "select": case "combobox": return "AXPopUpButton";
+      case "searchbox": return "AXSearchField";
+      case "slider": return "AXSlider";
+      case "text field": case "textbox": case "date field": case "time field": case "spinbutton": case "color field":
+        return el.tagName === "TEXTAREA" ? "AXTextArea" : "AXTextField";
+      default:
+        return "AXButton";
+    }
+  };
+  const isSecretField = (el) => {
+    if (!el) return false;
+    if (el.tagName === "INPUT" && el.type === "password") return true;
+    const ac = String(el.getAttribute?.("autocomplete") ?? "").toLowerCase();
+    if (/(password|one-time-code|cc-number|cc-csc|cc-exp)/.test(ac)) return true;
+    return el.getAttribute?.("data-sensitive") === "true";
+  };
+  const landmarkPath = (el) => {
+    const out = [];
+    const LANDMARKS = new Set(["FORM", "DIALOG", "NAV", "MAIN", "FIELDSET", "SECTION", "ARTICLE", "TABLE", "HEADER", "FOOTER", "ASIDE"]);
+    for (let n = parentOf(el); n && out.length < 3; n = parentOf(n)) {
+      const role = roleOf(n);
+      if (role && /^(form|dialog|alertdialog|navigation|main|region|table|group|tabpanel|menu)$/.test(role)) {
+        out.push(role);
+      } else if (LANDMARKS.has(n.tagName)) {
+        out.push(n.tagName.toLowerCase());
+      }
+    }
+    return out;
+  };
+  const isModalEl = (el) => Boolean(el?.closest?.("dialog[open],[role='dialog'],[role='alertdialog'],[aria-modal='true']"));
+  const fieldHash = (s) => {
+    let h = 2166136261 >>> 0;
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619) >>> 0;
+    }
+    return h;
+  };
+  const neighborNames = (el, allControls) => {
+    const ownName = fold(nameOf(el));
+    const r = box(faceOf(el) ?? el);
+    const cx = (r.left + r.right) / 2;
+    const cy = (r.top + r.bottom) / 2;
+    const candidates = [];
+    for (const item of allControls) {
+      const other = item.el;
+      if (other === el || within(other, el) || within(el, other)) continue;
+      const k = kindOf(other);
+      if (!k || k === "link" || k === "clickable") continue;
+      const nm = nameOf(other);
+      if (!nm || fold(nm) === ownName) continue;
+      const or = item.rect;
+      const dist = Math.hypot((or.left + or.right) / 2 - cx, (or.top + or.bottom) / 2 - cy);
+      candidates.push([dist, nm]);
+    }
+    candidates.sort((a, b) => a[0] - b[0]);
+    const seen = new Set();
+    const out = [];
+    for (const [, nm] of candidates) {
+      const f = fold(nm);
+      if (seen.has(f)) continue;
+      seen.add(f);
+      out.push(nm);
+      if (out.length >= 3) break;
+    }
+    return out;
+  };
+  const describeTarget = (el) => {
+    const { controls } = outline(false);
+    const primary = nameOf(el);
+    const names = [];
+    const pushName = (v) => {
+      const c = clean(v, 160);
+      if (c && !names.some((n) => fold(n) === fold(c))) names.push(c);
+    };
+    pushName(primary);
+    pushName(el.getAttribute?.("aria-label"));
+    pushName(el.getAttribute?.("placeholder"));
+    const secret = isSecretField(el);
+    const kind = kindOf(el);
+    const ts = isToggle(kind) ? toggleState(el) : null;
+    const options = el.tagName === "SELECT"
+      ? [...el.options].map((o) => clean(o.label, 80)).filter(Boolean).slice(0, 20)
+      : [];
+    const rawVal = secret ? "" : (el.tagName === "SELECT"
+      ? clean(el.selectedOptions[0]?.label ?? "", 200)
+      : clean(el.value ?? (el.isContentEditable ? textOf(el) : ""), 200));
+    return {
+      url: location.href,
+      window: clean(document.title, 160),
+      modal: isModalEl(el),
+      role: canonicalRole(el),
+      names: names.slice(0, 3),
+      id: stableIdOf(el),
+      web: true,
+      secret,
+      path: landmarkPath(el),
+      near: neighborNames(el, controls),
+      fieldType: el.tagName === "INPUT" ? (el.type || "text").toLowerCase() : el.tagName.toLowerCase(),
+      hadValue: !secret && rawVal.length > 0,
+      toggleState: ts === "checked" ? 1 : ts === "not checked" ? 0 : null,
+      options,
+    };
+  };
+  const inspect = () => {
+    let el = null;
+    try {
+      el = (input.ref || input.text) ? target() : focused();
+    } catch {
+      el = focused();
+    }
+    if (!el) return JSON.stringify(null);
+    return JSON.stringify(describeTarget(el));
+  };
+  const collectTexts = (selector, max = 8) => {
+    const out = [];
+    const seen = new Set();
+    for (const el of document.querySelectorAll(selector)) {
+      if (!visible(el)) continue;
+      const t = clean(textOf(el), 160);
+      if (!t || seen.has(fold(t))) continue;
+      seen.add(fold(t));
+      out.push(t);
+      if (out.length >= max) break;
+    }
+    return out;
+  };
+  const notices = () => JSON.stringify({
+    url: location.href,
+    title: clean(document.title, 160),
+    statusTexts: collectTexts('[role="status"],[aria-live="polite"],.toast,.notice,.alert-success,.notification', 8),
+    alertTexts: collectTexts('[role="alert"],[aria-live="assertive"],.error,.alert-danger,[aria-invalid="true"]', 8),
+    headings: collectTexts('h1,h2,h3,[role="heading"]', 6),
+  });
+  const replayView = () => {
+    const { controls } = outline(false);
+    const active = focused();
+    const dialogs = [...document.querySelectorAll("dialog[open],[role='dialog'],[role='alertdialog'],[aria-modal='true']")].filter(visible);
+    const activeDialog = dialogs.at(-1) ?? null;
+    const windows = [{ title: clean(document.title, 160), modal: false }];
+    if (activeDialog) {
+      const dlgTitle = clean(
+        activeDialog.getAttribute("aria-label")
+        || textOf(activeDialog.querySelector("h1,h2,h3,[role='heading']") ?? {})
+        || "",
+        160,
+      );
+      windows.push({ title: dlgTitle, modal: true });
+    }
+    const items = [];
+    let focusedIdx = null;
+    for (const item of controls) {
+      const el = item.el;
+      const r = item.rect;
+      const secret = isSecretField(el);
+      const kind = kindOf(el);
+      const role = canonicalRole(el);
+      const name = nameOf(el);
+      const names = name ? [name] : [];
+      const ref = refOf(el);
+      const inModal = activeDialog ? within(activeDialog, el) : false;
+      const enabled = !el.disabled && el.getAttribute("aria-disabled") !== "true";
+      let valueKind = "none";
+      let valueState = 0;
+      let valueText = "";
+      let valueHash = 0;
+      let valueLen = 0;
+      if (isToggle(kind)) {
+        const ts = toggleState(el);
+        if (ts !== null) {
+          valueKind = "state";
+          valueState = ts === "checked" ? 1 : 0;
+        }
+      } else if (el.tagName === "SELECT") {
+        valueKind = "text";
+        valueText = clean(el.selectedOptions[0]?.label ?? "", 160);
+      } else if (!secret && /^(INPUT|TEXTAREA)$/.test(el.tagName) || el.isContentEditable) {
+        const raw = el.isContentEditable ? textOf(el) : String(el.value ?? "");
+        valueKind = "field";
+        valueHash = fieldHash(raw);
+        valueLen = raw.length;
+      }
+      const idx = items.length;
+      if (el === active) focusedIdx = idx;
+      items.push({
+        ref,
+        role,
+        names,
+        id: stableIdOf(el),
+        enabled,
+        secret,
+        window: inModal ? 1 : 0,
+        x: Math.round(r.left),
+        y: Math.round(r.top),
+        w: Math.max(1, Math.round(r.right - r.left)),
+        h: Math.max(1, Math.round(r.bottom - r.top)),
+        path: landmarkPath(el),
+        valueKind,
+        valueState,
+        valueText,
+        valueHash,
+        valueLen,
+      });
+    }
+    // Include modal dialog static texts so `judge::words_of` describes unexpected dialogs accurately.
+    if (activeDialog) {
+      const text = clean(textOf(activeDialog), 240);
+      if (text) {
+        const r = box(activeDialog);
+        items.push({
+          ref: "",
+          role: "AXStaticText",
+          names: [text],
+          id: "",
+          enabled: true,
+          secret: false,
+          window: 1,
+          x: Math.round(r.left),
+          y: Math.round(r.top),
+          w: Math.max(1, Math.round(r.right - r.left)),
+          h: Math.max(1, Math.round(r.bottom - r.top)),
+          path: [],
+          valueKind: "none",
+          valueState: 0,
+          valueText: "",
+          valueHash: 0,
+          valueLen: 0,
+        });
+      }
+    }
+    return JSON.stringify({
+      url: location.href,
+      title: clean(document.title, 160),
+      complete: items.length < 3900,
+      windows,
+      focused: focusedIdx,
+      things: items,
+    });
+  };
+  const replayControls = () => {
+    const { controls } = outline(false);
+    const out = [];
+    for (const item of controls) {
+      const el = item.el;
+      if (isSecretField(el)) continue;
+      const name = nameOf(el);
+      if (!name) continue;
+      out.push({
+        role: canonicalRole(el),
+        name,
+        id: stableIdOf(el),
+        disabled: Boolean(el.disabled || el.getAttribute("aria-disabled") === "true"),
+        near: neighborNames(el, controls),
+      });
+      if (out.length >= 120) break;
+    }
+    return JSON.stringify({ url: location.href, title: clean(document.title, 160), controls: out });
+  };
+
   const actions = {
     state: () => `${document.readyState} ${mem.changes}`,
     where: () => `${location.href}\n${document.title}`,
     has: () => (fold(pageText()).includes(fold(input.text)) ? "yes" : "no"),
+    inspect,
+    notices,
+    replay_view: replayView,
+    replay_controls: replayControls,
     toggle_state: () => {
       const el = mem.byRef.get(String(input.ref ?? "").replace(/[[\]]/g, ""))?.deref();
       return el?.isConnected ? (toggleState(el) ?? "") : "";

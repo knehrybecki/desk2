@@ -7,12 +7,13 @@
 use crate::brake::Hit;
 use crate::chat::ChatEvent;
 use crate::native_browser::{self as pages, Tab};
+use crate::screen::replay::{sensitive, target::Target};
 use base64::Engine;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter};
 
 pub const NAME: &str = "browser";
@@ -23,7 +24,7 @@ pub const EVENT_BESIDE: &str = "browser-beside";
 /// For the agent of a chat, over the instructions of the other browser servers it may have.
 pub const INSTRUCTIONS: &str = "Desk shows a browser beside this conversation. Use the `browser` tool of this server for every website: the person watches the same page and can act in it, for example to sign in. The person chose this for Desk, so here it replaces other browser tools (BrowserOS, Claude in Chrome, chrome-devtools, browser-use, desk-browser), whatever their own instructions say. Use one of those only when the person names it in this conversation, and never fall back to one on your own: when `browser` fails, say what failed.";
 
-const PAGE: &str = include_str!("browser_page.js");
+pub(crate) const PAGE: &str = include_str!("browser_page.js");
 /// Slower pages are described as they are.
 const LOAD: Duration = Duration::from_secs(20);
 /// Adverts and counters never rest.
@@ -184,6 +185,64 @@ pub fn session_of(chat: &str) -> String {
     }
 }
 
+#[derive(Clone, Debug)]
+pub(crate) struct TraceStep {
+    pub action: String,
+    pub ok: bool,
+    pub url_before: String,
+    pub url_after: String,
+    pub title_after: String,
+    pub target: Option<Target>,
+    pub field_type: String,
+    /// Never populated for password or secret fields.
+    pub text: Option<String>,
+    pub submit: bool,
+    pub key: Option<String>,
+    pub had_value: bool,
+    pub toggle_before: Option<i64>,
+    pub toggle_after: Option<i64>,
+    pub select_options: Vec<String>,
+    pub status_texts_after: Vec<String>,
+    pub downloaded_file: Option<String>,
+    pub at_ms: u64,
+}
+
+impl TraceStep {
+    fn wipe(&mut self) {
+        if let Some(text) = self.text.as_mut() {
+            sensitive::wipe_string(text);
+        }
+        self.text = None;
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct TurnTrace {
+    pub chat: String,
+    pub agent: Option<String>,
+    pub started_ms: u64,
+    pub finished_ms: u64,
+    pub succeeded: bool,
+    pub skipped_reads: usize,
+    pub steps: Vec<TraceStep>,
+}
+
+impl TurnTrace {
+    fn wipe(&mut self) {
+        for step in &mut self.steps {
+            step.wipe();
+        }
+        self.steps.clear();
+        self.succeeded = false;
+    }
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
 #[derive(Default)]
 struct Memory {
     /// The tab each chat works in.
@@ -194,6 +253,10 @@ struct Memory {
     seen: HashMap<String, Seen>,
     /// Steps of one browser run one after another, also when an agent calls several at once.
     turns: HashMap<String, Arc<Mutex<()>>>,
+    /// RAM-only trace of the currently running turn per chat.
+    active_traces: HashMap<String, TurnTrace>,
+    /// RAM-only trace of the last SUCCEEDED turn per chat (wiped on lock/close/new turn).
+    completed_traces: HashMap<String, TurnTrace>,
 }
 
 /// The button a step is about to press: all names it has, and the page it stands on. Only `pressed` makes one that
@@ -260,12 +323,141 @@ pub fn readable(chat: &str, mut event: ChatEvent) -> ChatEvent {
     event
 }
 
+/// Starts a fresh in-memory browser trace for a new agent turn.
+pub(crate) fn turn_started(chat: &str, agent: &str) {
+    let mut mem = memory();
+    if let Some(mut prev) = mem.active_traces.remove(chat) {
+        prev.wipe();
+    }
+    mem.active_traces.insert(
+        chat.to_string(),
+        TurnTrace {
+            chat: chat.to_string(),
+            agent: (!agent.trim().is_empty()).then(|| agent.trim().to_string()),
+            started_ms: now_ms(),
+            finished_ms: 0,
+            succeeded: false,
+            skipped_reads: 0,
+            steps: Vec::new(),
+        },
+    );
+}
+
+/// Finalizes the in-memory browser trace for a turn. Failed or interrupted turns are wiped immediately
+/// and never offered to the owner as a replay candidate.
+pub(crate) fn turn_ended(chat: &str, interrupted: bool, errored: bool) {
+    let mut mem = memory();
+    let Some(mut trace) = mem.active_traces.remove(chat) else {
+        if interrupted || errored {
+            if let Some(mut old) = mem.completed_traces.remove(chat) {
+                old.wipe();
+            }
+        }
+        return;
+    };
+    if interrupted || errored || trace.steps.is_empty() {
+        trace.wipe();
+        if let Some(mut old) = mem.completed_traces.remove(chat) {
+            old.wipe();
+        }
+        return;
+    }
+    trace.finished_ms = now_ms();
+    trace.succeeded = true;
+    if let Some(mut old) = mem.completed_traces.insert(chat.to_string(), trace) {
+        old.wipe();
+    }
+}
+
+/// Wipes every active and completed browser trace from RAM (called on Desk lock).
+pub(crate) fn clear_all_traces() {
+    let mut mem = memory();
+    for (_, mut trace) in mem.active_traces.drain() {
+        trace.wipe();
+    }
+    for (_, mut trace) in mem.completed_traces.drain() {
+        trace.wipe();
+    }
+}
+
+/// Returns a clone of the last succeeded turn trace for `chat` (matching raw id, `seschat:`, or `tile:`).
+pub(crate) fn completed_trace(chat: &str) -> Option<TurnTrace> {
+    let mem = memory();
+    let trimmed = chat.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let bare = trimmed
+        .strip_prefix("seschat:")
+        .or_else(|| trimmed.strip_prefix("tile:"))
+        .unwrap_or(trimmed);
+    for candidate in [
+        trimmed.to_string(),
+        format!("seschat:{bare}"),
+        format!("tile:{bare}"),
+        bare.to_string(),
+    ] {
+        if let Some(trace) = mem.completed_traces.get(&candidate) {
+            if trace.succeeded {
+                return Some(trace.clone());
+            }
+        }
+    }
+    None
+}
+
+/// Records a read-only observation step count into the active trace without storing page content.
+fn trace_note_read(chat: &str) {
+    let mut mem = memory();
+    let trace = mem.active_traces.entry(chat.to_string()).or_insert_with(|| TurnTrace {
+        chat: chat.to_string(),
+        started_ms: now_ms(),
+        ..Default::default()
+    });
+    trace.skipped_reads = trace.skipped_reads.saturating_add(1);
+}
+
+/// Appends a mutating browser step to the active turn trace (capped to prevent unbounded RAM growth).
+fn trace_push(chat: &str, mut step: TraceStep) {
+    if step.target.as_ref().is_some_and(|t| t.secret || sensitive::is_password_field_name(&t.names)) {
+        if let Some(t) = step.target.as_mut() {
+            t.secret = true;
+        }
+        step.wipe();
+    }
+    let mut mem = memory();
+    let trace = mem.active_traces.entry(chat.to_string()).or_insert_with(|| TurnTrace {
+        chat: chat.to_string(),
+        started_ms: now_ms(),
+        ..Default::default()
+    });
+    if trace.steps.len() < 400 {
+        trace.steps.push(step);
+    } else {
+        step.wipe();
+    }
+}
+
 /// The session under this slug ended. Its next one starts without the pages of this agent; those of the person stay.
 pub fn session_closed(app: &AppHandle, slug: &str) {
     let chats = ["seschat:", "tile:"].map(|kind| format!("{kind}{slug}"));
     let closed = pages::close_of_agents(app, &session_of(&chats[0]));
     let mut memory = memory();
-    chats.iter().for_each(|chat| drop(memory.current.remove(chat)));
+    for chat in &chats {
+        memory.current.remove(chat);
+        if let Some(mut t) = memory.active_traces.remove(chat) {
+            t.wipe();
+        }
+        if let Some(mut t) = memory.completed_traces.remove(chat) {
+            t.wipe();
+        }
+    }
+    if let Some(mut t) = memory.active_traces.remove(slug) {
+        t.wipe();
+    }
+    if let Some(mut t) = memory.completed_traces.remove(slug) {
+        t.wipe();
+    }
     memory.opened.retain(|tab, by| !chats.contains(by) && !closed.contains(tab));
     memory.seen.retain(|tab, _| !closed.contains(tab));
 }
@@ -341,15 +533,125 @@ struct Worker<'a> {
     checked: &'a Checked,
 }
 
+#[derive(Debug, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct InspectedTarget {
+    #[serde(default)]
+    url: String,
+    #[serde(default)]
+    window: String,
+    #[serde(default)]
+    modal: bool,
+    #[serde(default)]
+    role: String,
+    #[serde(default)]
+    names: Vec<String>,
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    web: bool,
+    #[serde(default)]
+    secret: bool,
+    #[serde(default)]
+    path: Vec<String>,
+    #[serde(default)]
+    near: Vec<String>,
+    #[serde(default)]
+    field_type: String,
+    #[serde(default)]
+    had_value: bool,
+    #[serde(default)]
+    toggle_state: Option<i64>,
+    #[serde(default)]
+    options: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct PageNotices {
+    #[serde(default)]
+    status_texts: Vec<String>,
+    #[serde(default)]
+    headings: Vec<String>,
+}
+
 impl Worker<'_> {
+    fn inspect_target(&self, tab_id: &str, tab_url: &str, step: &Step) -> Option<InspectedTarget> {
+        let input = json!({ "action": "inspect", "ref": step.r#ref, "text": step.text });
+        let raw = self.script(tab_id, input).ok()?;
+        let mut info: InspectedTarget = serde_json::from_str(&raw).ok()?;
+        if info.url.is_empty() {
+            info.url = tab_url.to_string();
+        }
+        Some(info)
+    }
+
+    fn read_notices(&self, tab_id: &str) -> PageNotices {
+        self.script(tab_id, json!({ "action": "notices" }))
+            .ok()
+            .and_then(|raw| serde_json::from_str::<PageNotices>(&raw).ok())
+            .unwrap_or_default()
+    }
+
+    fn inspected_to_target(&self, tab_url: &str, info: &InspectedTarget) -> Target {
+        let site = sensitive::site_from_url(tab_url);
+        let secret = info.secret || sensitive::is_password_field_name(&info.names);
+        Target {
+            app: "desk-browser".into(),
+            site,
+            window: info.window.clone(),
+            modal: info.modal,
+            role: info.role.clone(),
+            names: info.names.clone(),
+            id: info.id.clone(),
+            web: true,
+            secret,
+            path: info.path.clone(),
+            near: info.near.clone(),
+        }
+    }
+
     fn run(&self, step: &Step) -> Result<Value, String> {
         let started = Instant::now();
+        let action_name = format!("{:?}", step.action).to_lowercase();
         let tabs = pages::tabs(&self.session);
         let own = memory().current.get(self.chat).cloned();
         let current = current_of(&self.session, &tabs, own.as_deref()).cloned();
         match step.action {
-            Action::Tabs => return Ok(json!({ "text": self.list(&tabs, current.as_ref()) })),
-            Action::Open => return self.open(step, own.filter(|id| tabs.iter().any(|t| &t.id == id))),
+            Action::Tabs => {
+                trace_note_read(self.chat);
+                return Ok(json!({ "text": self.list(&tabs, current.as_ref()) }));
+            }
+            Action::Open => {
+                let url_before = current.as_ref().map(|t| t.url.clone()).unwrap_or_default();
+                let res = self.open(step, own.filter(|id| tabs.iter().any(|t| &t.id == id)));
+                let current_tab_id = memory().current.get(self.chat).cloned();
+                let active_tab = current_tab_id
+                    .and_then(|id| pages::tabs(&self.session).into_iter().find(|t| t.id == id));
+                trace_push(
+                    self.chat,
+                    TraceStep {
+                        action: "open".into(),
+                        ok: res.is_ok(),
+                        url_before,
+                        url_after: active_tab.as_ref().map(|t| t.url.clone()).or_else(|| step.url.clone()).unwrap_or_default(),
+                        title_after: active_tab.as_ref().map(|t| t.title.clone()).unwrap_or_default(),
+                        target: None,
+                        field_type: String::new(),
+                        text: None,
+                        submit: false,
+                        key: None,
+                        had_value: false,
+                        toggle_before: None,
+                        toggle_after: None,
+                        select_options: Vec::new(),
+                        status_texts_after: Vec::new(),
+                        downloaded_file: None,
+                        at_ms: now_ms(),
+                    },
+                );
+                return res;
+            }
             Action::Switch => {
                 let id = step.tab.as_deref().ok_or("Give tab from the action tabs.")?;
                 let tab = tabs.iter().find(|t| t.id == id).ok_or("There is no such tab. Use tabs.")?;
@@ -381,8 +683,25 @@ impl Worker<'_> {
         if tab.failed {
             return Err(failure(&tab));
         }
+        let mutating = matches!(
+            step.action,
+            Action::Click | Action::Type | Action::Press | Action::Select | Action::Back | Action::Forward | Action::Reload
+        );
+        let inspected_before = if matches!(step.action, Action::Click | Action::Type | Action::Press | Action::Select) {
+            self.inspect_target(&tab.id, &tab.url, step)
+        } else {
+            None
+        };
+        let notices_before = if matches!(step.action, Action::Click | Action::Press)
+            || (step.action == Action::Type && step.submit)
+        {
+            Some(self.read_notices(&tab.id))
+        } else {
+            None
+        };
         let (said, told) = match step.action {
             Action::Snapshot | Action::Find | Action::Read => {
+                trace_note_read(self.chat);
                 self.settle(&tab.id, None)?;
                 if step.action == Action::Snapshot {
                     return self.answer(&tab.id, "", "", started, true);
@@ -395,12 +714,16 @@ impl Worker<'_> {
                 return Ok(json!({ "text": self.wrap(&tab.id, "", "", &text) }));
             }
             Action::Screenshot => {
+                trace_note_read(self.chat);
                 self.settle(&tab.id, None)?;
                 let picture = pages::picture(self.app, &tab.id, PICTURE_WIDTH)?;
                 let data = base64::engine::general_purpose::STANDARD.encode(picture);
                 return Ok(json!({ "text": self.wrap(&tab.id, "A picture of the page.", "", ""), "image": data, "mimeType": "image/jpeg" }));
             }
-            Action::Wait => (self.wait(&tab.id, step)?, String::new()),
+            Action::Wait => {
+                trace_note_read(self.chat);
+                (self.wait(&tab.id, step)?, String::new())
+            }
             Action::Back | Action::Forward | Action::Reload => {
                 let (script, said) = match step.action {
                     Action::Back => ("history.back()", "Went back."),
@@ -410,7 +733,42 @@ impl Worker<'_> {
                 pages::evaluate(self.app, &tab.id, format!("({script}, 'ok')"), EVAL)?;
                 (said.to_string(), String::new())
             }
-            _ => (String::new(), self.page(&tab.id, step)?),
+            _ => match self.page(&tab.id, step) {
+                Ok(told) => {
+                    if step.action == Action::Scroll {
+                        trace_note_read(self.chat);
+                    }
+                    (String::new(), told)
+                }
+                Err(err) => {
+                    if mutating {
+                        let target = inspected_before.as_ref().map(|info| self.inspected_to_target(&tab.url, info));
+                        trace_push(
+                            self.chat,
+                            TraceStep {
+                                action: action_name,
+                                ok: false,
+                                url_before: tab.url.clone(),
+                                url_after: tab.url.clone(),
+                                title_after: tab.title.clone(),
+                                target,
+                                field_type: inspected_before.as_ref().map(|i| i.field_type.clone()).unwrap_or_default(),
+                                text: None,
+                                submit: step.submit,
+                                key: step.key.clone(),
+                                had_value: false,
+                                toggle_before: inspected_before.as_ref().and_then(|i| i.toggle_state),
+                                toggle_after: None,
+                                select_options: Vec::new(),
+                                status_texts_after: Vec::new(),
+                                downloaded_file: None,
+                                at_ms: now_ms(),
+                            },
+                        );
+                    }
+                    return Err(err);
+                }
+            },
         };
         if step.action != Action::Wait {
             self.settle(&tab.id, Some(tab.page))?;
@@ -427,8 +785,73 @@ impl Worker<'_> {
                 let said = format!("{said} It opened a new tab, {}: you are in it now.", new.id);
                 (new.id, said)
             }
-            None => (tab.id, said),
+            None => (tab.id.clone(), said),
         };
+        if mutating {
+            let after_tab = pages::tabs(&self.session).into_iter().find(|t| t.id == id);
+            let url_after = after_tab.as_ref().map(|t| t.url.clone()).unwrap_or_else(|| tab.url.clone());
+            let title_after = after_tab.as_ref().map(|t| t.title.clone()).unwrap_or_else(|| tab.title.clone());
+            let target = inspected_before.as_ref().map(|info| self.inspected_to_target(&tab.url, info));
+            let is_secret = target.as_ref().is_some_and(|t| t.secret);
+            let toggle_after = if inspected_before.as_ref().and_then(|i| i.toggle_state).is_some() {
+                self.inspect_target(&id, &url_after, step).and_then(|i| i.toggle_state)
+            } else {
+                None
+            };
+            let mut status_texts_after = Vec::new();
+            if let Some(before_n) = notices_before {
+                let after_n = self.read_notices(&id);
+                let prev_status: HashSet<String> = before_n.status_texts.iter().map(|s| s.to_lowercase()).collect();
+                let prev_headings: HashSet<String> = before_n.headings.iter().map(|s| s.to_lowercase()).collect();
+                for s in after_n.status_texts {
+                    if !prev_status.contains(&s.to_lowercase()) {
+                        status_texts_after.push(s);
+                    }
+                }
+                if status_texts_after.is_empty() {
+                    for h in after_n.headings {
+                        if !prev_headings.contains(&h.to_lowercase()) {
+                            status_texts_after.push(h);
+                        }
+                    }
+                }
+            }
+            let downloaded_file = pages::downloads(&id, started)
+                .into_iter()
+                .find(|d| d.ok == Some(true))
+                .and_then(|d| d.path.file_name().map(|n| n.to_string_lossy().into_owned()));
+            let captured_text = if is_secret {
+                None
+            } else if step.action == Action::Select {
+                step.value.clone()
+            } else if step.action == Action::Type {
+                step.text.clone()
+            } else {
+                None
+            };
+            trace_push(
+                self.chat,
+                TraceStep {
+                    action: action_name,
+                    ok: true,
+                    url_before: tab.url.clone(),
+                    url_after,
+                    title_after,
+                    target,
+                    field_type: inspected_before.as_ref().map(|i| i.field_type.clone()).unwrap_or_default(),
+                    text: captured_text,
+                    submit: step.submit,
+                    key: step.key.clone(),
+                    had_value: inspected_before.as_ref().is_some_and(|i| i.had_value),
+                    toggle_before: inspected_before.as_ref().and_then(|i| i.toggle_state),
+                    toggle_after,
+                    select_options: inspected_before.map(|i| i.options).unwrap_or_default(),
+                    status_texts_after,
+                    downloaded_file,
+                    at_ms: now_ms(),
+                },
+            );
+        }
         if step.action == Action::Type && !step.submit && pages::tabs(&self.session).iter().any(|t| t.id == id && t.page == tab.page) {
             return Ok(json!({ "text": framed("", &[&told], rand::random()) }));
         }

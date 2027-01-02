@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-replay-open-browser-tab"
+description = "Enables the replay_open_browser_tab command without any pre-configured scope."
+commands.allow = ["replay_open_browser_tab"]
+
+[[permission]]
+identifier = "deny-replay-open-browser-tab"
+description = "Denies the replay_open_browser_tab command without any pre-configured scope."
+commands.deny = ["replay_open_browser_tab"]

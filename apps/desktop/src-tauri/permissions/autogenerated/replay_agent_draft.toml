@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-replay-agent-draft"
+description = "Enables the replay_agent_draft command without any pre-configured scope."
+commands.allow = ["replay_agent_draft"]
+
+[[permission]]
+identifier = "deny-replay-agent-draft"
+description = "Denies the replay_agent_draft command without any pre-configured scope."
+commands.deny = ["replay_agent_draft"]
