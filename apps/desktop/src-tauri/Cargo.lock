@@ -1544,7 +1544,7 @@ dependencies = [
 
 [[package]]
 name = "desk"
-version = "2.0.28"
+version = "2.0.29"
 dependencies = [
  "atspi",
  "base64 0.21.7",

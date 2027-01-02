@@ -32,10 +32,13 @@ export function ManagerLedgerPanel({ managerSlug, projectPath }: ManagerLedgerPa
         .catch((err) => { if (alive) setError(String(err)); });
     };
     refresh();
-    const unlisten = listen(MANAGER_LEDGER_EVENT, refresh);
+    const unlisten =
+      typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
+        ? listen(MANAGER_LEDGER_EVENT, refresh).catch(() => () => {})
+        : null;
     return () => {
       alive = false;
-      unlisten.then((fn) => fn());
+      void unlisten?.then((fn) => fn());
     };
   }, [managerSlug]);
 

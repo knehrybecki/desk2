@@ -82,7 +82,7 @@ export function useProjectRules(root: string | null | undefined, enabled = true)
   const [error, setError] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
-    if (!root || !enabled) return;
+    if (!root || !enabled || typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return;
     try {
       const next = await invoke<ProjectRulesView>("project_rules_view", { folder: root });
       setView(next);
@@ -97,15 +97,17 @@ export function useProjectRules(root: string | null | undefined, enabled = true)
   }, [refresh]);
 
   useEffect(() => {
-    if (!root || !enabled) return;
+    if (!root || !enabled || typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return;
     let alive = true;
     let unlisten: (() => void) | null = null;
     listen(RULES_EVENT, () => {
       if (alive) void refresh();
-    }).then((fn) => {
-      if (alive) unlisten = fn;
-      else fn();
-    });
+    })
+      .then((fn) => {
+        if (alive) unlisten = fn;
+        else fn();
+      })
+      .catch(() => {});
     return () => {
       alive = false;
       unlisten?.();

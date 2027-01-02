@@ -1,0 +1,112 @@
+{
+  "top": [
+    {
+      "show": "automaty",
+      "pl": {
+        "title": "„Pokaż raz, Desk powtórzy” — zakładka Powtórki",
+        "text": "Nagraj serię kliknięć i wpisów na Macu, a Desk powtórzy je po kliknięciu, skrócie albo głosie. Pola haseł i danych wrażliwych są pomijane automatycznie, a ryzykowne przyciski zawsze wymagają Twojej zgody.",
+        "limit": "Nagrywanie i powtarzanie na żywo działa na razie na macOS."
+      },
+      "en": {
+        "title": "“Show it once, Desk repeats it” — Replays tab",
+        "text": "Record a sequence of clicks and typing on your Mac and replay it on click, shortcut or by voice. Passwords and sensitive fields are skipped automatically, and risky actions always ask for your consent.",
+        "limit": "Live recording and playback currently run on macOS."
+      }
+    },
+    {
+      "show": "sesje",
+      "pl": {
+        "title": "Kierownik z listą zleceń, oddawaniem sesji i sprzątaniem",
+        "text": "Kierownik pamięta zlecenia i zasady „Od teraz…”, możesz oddać mu otwartą sesję (bez podnoszenia jej do YOLO) i jednym kliknięciem w „Posprzątaj” albo automatem w tle zamknąć czyste, bezczynne sesje i zakończone roje."
+      },
+      "en": {
+        "title": "Manager task ledger, session hand-over and cleanup",
+        "text": "Manager keeps a persistent list of tasks and “From now on…” rules, lets you hand over an open session (never escalating to YOLO), and closes clean idle sessions and finished swarms via “Clean up” or an optional background cleaner."
+      }
+    },
+    {
+      "show": "rozmowa",
+      "pl": {
+        "title": "Sekrety bez wklejania, własne zakazy i schemat planu",
+        "text": "Przekazuj hasła i klucze przez /secret lub menu załączników w prywatnym pliku na 24 h poza historią czatu, ustaw własne zakazy projektu obowiązujące każdego agenta oraz przeglądaj i komentuj plan agenta jako klikalny schemat z różnicami wersji."
+      },
+      "en": {
+        "title": "Secrets without pasting, project rules and plan diagrams",
+        "text": "Share passwords and keys via /secret or the attachment menu in a private 24h file outside chat history, enforce project-wide rules across all agents, and review agent plans as interactive diagrams with version diffs."
+      }
+    },
+    {
+      "show": "automaty",
+      "pl": {
+        "title": "Nocne ulepszanie z pomiarem, boty na CI/PR i zapas limitu",
+        "text": "Workflow może mierzyć wynik po każdej rundzie i zostawiać tylko poprawy. Boty budzą się po wynikach GitHub Actions oraz zmianach PR-ów i zgłoszeń, pilnują zapasu limitu konta i zatrzymują się po 3 pustych przebiegach."
+      },
+      "en": {
+        "title": "Measured nightly workflows, CI/PR bots and quota reserve",
+        "text": "Workflows can measure each round and keep only real improvements. Bots now wake on GitHub Actions CI results and PR/issue updates, respect a quota reserve, and pause after 3 consecutive empty runs."
+      }
+    },
+    {
+      "show": "sesje",
+      "pl": {
+        "title": "Wspólna pamięć projektu, ostrzeżenia o konfliktach i „Cofnij”",
+        "text": "Wszystkie worktree i agenci korzystają z jednej pamięci projektu z zatwierdzaniem propozycji. Desk ostrzega przed edycją tego samego pliku w dwóch sesjach naraz i pozwala cofnąć kroki sterowania komputerem do granicy hamulca."
+      },
+      "en": {
+        "title": "Shared project memory, conflict warnings and Undo",
+        "text": "All worktrees and agents share one project memory with proposal review. Desk warns before two sessions edit the same file at once and lets you undo computer-control steps up to the safety brake."
+      }
+    }
+  ],
+  "faster": [
+    {
+      "show": "opcje",
+      "pl": {
+        "title": "Leniwy start serwerów MCP (domyślnie włączony)",
+        "text": "Serwery MCP uruchamiają się dopiero przy pierwszym użyciu zamiast w każdej otwartej sesji, co oszczędza kilka gigabajtów pamięci RAM bez zmiany działania narzędzi."
+      },
+      "en": {
+        "title": "Lazy MCP server startup (on by default)",
+        "text": "MCP servers now start only on first use instead of in every open session, saving gigabytes of RAM without changing how tools work."
+      }
+    },
+    {
+      "show": "glos",
+      "pl": {
+        "title": "Szybszy start dyktowania na Macu",
+        "text": "Desk zapamiętuje format bieżącego mikrofonu na 5 minut (bez otwierania go w tle), pomijając powtarzane przygotowanie systemu przed startem nagrania."
+      },
+      "en": {
+        "title": "Faster dictation startup on Mac",
+        "text": "Desk remembers the current microphone format for 5 minutes (without holding the mic open), skipping repeated system setup before recording starts."
+      }
+    }
+  ],
+  "phone": [
+    {
+      "show": "sesje",
+      "pl": {
+        "title": "Co działa w tle, sekrety i schemat planu na telefonie",
+        "text": "W aplikacji mobilnej w zakładce Więcej widać procesy działające w tle na wybranym komputerze (z bezpiecznym zatrzymywaniem), można dodać prywatny sekret i przeglądać plan agenta w zakładkach."
+      },
+      "en": {
+        "title": "Background tasks, secrets and plan view on phone",
+        "text": "The mobile app now lists background processes per computer under More (with safe stop confirmation), supports private chat secrets, and shows agent plans in mobile tabs."
+      }
+    }
+  ],
+  "fixes": [
+    {
+      "pl": "Przewijanie stron w Brave z rozmowy głosowej odczytuje treść strony (AXWebArea) i respektuje ustawienie „3c. Zgody klikania” przy zachowaniu hamulca bezpieczeństwa.",
+      "en": "Voice scrolling in Brave now reads web page content (AXWebArea) and respects the “3c. Click approvals” setting while keeping the safety brake active."
+    },
+    {
+      "pl": "Stare wpisy „W tle: ?” wygasają po 30 minutach, a techniczne pliki `.desk/artifacts/.gitignore` nie blokują już usuwania czystych worktree przy zamykaniu sesji.",
+      "en": "Stale “Background: ?” entries now expire after 30 minutes, and `.desk/artifacts/.gitignore` files no longer block clean worktree removal when closing sessions."
+    },
+    {
+      "pl": "OpenCode 2.7.0 zachowuje blokadę wykonania kodu (`execute` i `opencode_api`) oraz ograniczenie narzędzi MCP do artefaktów.",
+      "en": "OpenCode 2.7.0 keeps code-execution restrictions (`execute` and `opencode_api` denied) and limits Desk MCP tools to artifacts."
+    }
+  ]
+}

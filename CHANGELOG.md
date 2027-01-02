@@ -17,6 +17,31 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Phone, iOS & Watch: reply by voice directly from an Apple Watch notification (routed to the exact computer and conversation via a single-use opaque reference, never for approvals or terminals), and open dictation straight from the iPhone Action Button ("Dyktuj do agenta").
 - Phone & Garmin: standalone Connect IQ 9.3+ watch app (`apps/garmin`) and optional phone bridge (`apps/mobile/modules/desk-garmin`) ready for watch trials once Connect IQ SDK 9.3+ is attached.
 
+## [2.0.29] - 2027-01-02
+
+### Added
+- Replays ("Pokaż raz, Desk powtórzy"): macOS step recording, sensitive-field guards (passwords, cards, IBAN, PESEL), replay engine with safety-brake consent, and the Replays tab under Automations (list, step editor, "Ask before start", keyboard shortcuts, voice commands, and "Show new button" / "Ask agent" recovery).
+- Session cleanup: "Posprzątaj" popover in Sessions and optional background auto-cleaner (also in Settings → Orchestration) that closes clean, merged, idle sessions, archives finished swarms, and clears stale "Background: ?" entries while preserving chat history and protecting active, pinned, waiting, dirty, unmerged, or last-per-project sessions.
+- Manager ledger & hand-over: persistent task list and "From now on…" rules per Manager, plus handing over or detaching open sessions from desktop and phone (never escalating to YOLO, keeping approvals with the owner, never closing sessions without asking).
+- Project-wide rules ("Własne zakazy projektu"): store rules enforced before actions in the safety brake and checked after turns, with agent proposals via `propose_project_rule` and the Rules panel.
+- Chat secrets (`/secret` and attachment menu, desktop + mobile): store passwords and API keys in a private 24h file (`0600` / owner ACL) outside the project and chat history, with automatic paste detection and output redaction.
+- Interactive plan diagrams: agent plans render as clickable SVG DAGs with node/edge notes, recommended decisions, `v1 → v2` version diffs from conversation history, and mobile tab view.
+- Shared project memory: unified memory across worktrees and all four agents with proposal review, budget overview, and exact per-agent context preview.
+- Measured nightly workflows: per-round desk measurement keeping only improvements above noise threshold, with morning summary and top-3 improvements.
+- Event-driven bots & quota hygiene: wake bots on GitHub Actions CI results and PR/issue updates (with untrusted content isolated from tools), reserve account quota for scheduled bots/workflows, and auto-pause schedules after 3 consecutive empty runs (`[NO_ACTION]` resets the counter).
+- File conflict warnings: O(1) cross-worktree index, `PreToolUse` warning hook with nonce sanitization, post-edit detection for other agents, conflict card, and tree badge.
+- Computer control Undo: `UndoJournal` with safety-brake boundary, post-undo verification, and `ComputerUndoPanel`.
+- Phone: "Background tasks" view under More with per-computer switching, safe labels, and stop confirmation.
+
+### Changed
+- Lazy MCP server startup (`desk --mcp-proxy`, on by default): starts stdio MCP servers only on first use across all 5 agents, with Settings UI and per-server eager overrides.
+- Dictation: caches the current microphone's input format (`SampleFormat` + `StreamConfig`) for 5 minutes (cleared on error or Desk lock, without holding the mic open) to skip redundant CoreAudio `AUHAL` setup on macOS.
+
+### Fixed
+- Brave / Chromium voice control: `observe` enables `AXManualAccessibility` / `AXEnhancedUserInterface` and traverses `AXWebArea` / `AXHeading` via BFS, `scroll` verifies real viewport movement instead of returning false success on tabs, and voice calls now respect the "3c. Click approvals" setting while keeping the safety brake active.
+- Worktree & background cleanup: `.desk/artifacts/.gitignore` and technical Desk files no longer block removing clean merged worktrees on session close, and stale `lost` background entries expire after 30 minutes.
+- OpenCode 2.7.0: denies `opencode_api` alongside `execute` and keeps `only_artifacts` MCP scoping.
+
 ## [2.0.28] - 2027-01-01
 
 ### Added
