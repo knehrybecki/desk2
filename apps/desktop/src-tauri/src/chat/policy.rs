@@ -50,7 +50,7 @@ pub(super) fn opencode_command<'a>(cmd: &'a mut std::process::Command, support: 
 
 /// Whether the safety brake stands before every step: only these agents ask Desk about each of them.
 pub(super) fn braked(cfg: &Config) -> bool {
-    cfg.agent == Agent::Opencode || is_vibe(cfg)
+    matches!(cfg.agent, Agent::Codex | Agent::Opencode) || is_vibe(cfg)
 }
 
 fn is_vibe(cfg: &Config) -> bool {

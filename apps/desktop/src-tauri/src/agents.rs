@@ -225,11 +225,11 @@ pub fn claude_full() -> &'static str {
     claude_full_under(claude_policies())
 }
 
-/// Claude has the brake as a hook, the other two ask Desk before each step of a chat (chat/policy.rs).
+/// Claude has the brake as a hook, the others ask Desk before each step of a chat (chat/policy.rs).
 fn brake(id: &str) -> Option<&'static str> {
     match id {
         "claude" => brake_under(claude_policies()),
-        "opencode" | "mistral-vibe" => Some("chat"),
+        "codex" | "opencode" | "mistral-vibe" => Some("chat"),
         _ => None,
     }
 }
@@ -925,7 +925,7 @@ printf 'started\n'
 
     #[test]
     fn only_agents_the_brake_can_stop_are_shown_with_it() {
-        assert_eq!(["claude", "opencode", "mistral-vibe", "codex", "antigravity", "gemini", "shell"].map(brake), [Some("everywhere"), Some("chat"), Some("chat"), None, None, None, None]);
+        assert_eq!(["claude", "opencode", "mistral-vibe", "codex", "antigravity", "gemini", "shell"].map(brake), [Some("everywhere"), Some("chat"), Some("chat"), Some("chat"), None, None, None]);
         let t = tempfile::tempdir().unwrap();
         for (text, seen) in [(r#"{"allowManagedHooksOnly":false}"#, true), (r#"{"allowManagedHooksOnly":true}"#, false), (r#"{"disableAllHooks":true}"#, false)] {
             std::fs::write(t.path().join("managed-settings.json"), text).unwrap();

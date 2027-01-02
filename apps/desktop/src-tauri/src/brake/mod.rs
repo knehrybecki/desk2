@@ -8,6 +8,7 @@
 //! agent wrote is not seen here.
 
 pub mod acp;
+pub mod codex;
 pub mod consent;
 pub mod desk;
 pub mod hook;
