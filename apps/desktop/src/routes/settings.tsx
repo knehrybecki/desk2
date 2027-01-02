@@ -514,7 +514,11 @@ function VoiceAndDictationSettings() {
           <Seg
             label={tr("Poziom zgód klikania")}
             value={clickApproval}
-            onChange={(v) => setClickApproval(v as ClickApprovalMode)}
+            onChange={(v) => {
+              const next = v as ClickApprovalMode;
+              setClickApproval(next);
+              void updateLayout({ clickApproval: next }).catch((e) => toast(String(e)));
+            }}
             options={CLICK_APPROVAL_OPTIONS.map((o) => ({ id: o.id, label: o.label }))}
           />
         </div>

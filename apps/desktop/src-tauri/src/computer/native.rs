@@ -12,6 +12,111 @@ pub fn keeps_secrets(app: &str) -> bool {
         || ["1password", "bitwarden", "keepass", "lastpass", "dashlane"].iter().any(|s| id.contains(s))
 }
 
+/// Only container roles can scroll a page or panel; a tab (`AXRadioButton`) or button never does.
+pub(crate) fn is_scrollable_role(role: &str) -> bool {
+    matches!(role, "AXScrollArea" | "AXWebArea" | "AXTable" | "AXOutline" | "AXList")
+}
+
+/// Picks the best clipped element outside `viewport` `[x, y, w, h]` to scroll toward `direction`
+/// via `AXScrollToVisible` (Chromium/Electron pages clip off-screen items to 0 height/width at the edge).
+pub(crate) fn pick_scroll_anchor<T>(
+    viewport: [f64; 4],
+    direction: Direction,
+    candidates: impl IntoIterator<Item = (T, [f64; 4])>,
+) -> Option<T> {
+    let [vx, vy, vw, vh] = viewport;
+    let center_x = vx + vw / 2.;
+    let center_y = vy + vh / 2.;
+    let mut best: Option<(f64, T)> = None;
+    for (item, [cx, cy, cw, ch]) in candidates {
+        let score = match direction {
+            Direction::Down => {
+                if cw < 4. || cy < vy + vh - 4. {
+                    continue;
+                }
+                if cx + cw <= vx || cx >= vx + vw {
+                    continue;
+                }
+                let mid = cx + cw / 2.;
+                // Prefer wider items near the horizontal center and closest to the bottom edge.
+                (mid - center_x).abs() * 0.5 + (cy - (vy + vh)).max(0.) - cw.min(vw) * 0.5
+            }
+            Direction::Up => {
+                if cw < 4. || cy + ch > vy + 4. {
+                    continue;
+                }
+                if cx + cw <= vx || cx >= vx + vw {
+                    continue;
+                }
+                let mid = cx + cw / 2.;
+                // For Up, Chromium places all above-viewport items at `cy == vy`; take the last one in DOM order
+                // (just above the current viewport) by breaking ties toward later items, weighted by center/width.
+                (mid - center_x).abs() * 0.5 + (vy - (cy + ch)).max(0.) - cw.min(vw) * 0.5
+            }
+            Direction::Right => {
+                if ch < 4. || cx < vx + vw - 4. {
+                    continue;
+                }
+                if cy + ch <= vy || cy >= vy + vh {
+                    continue;
+                }
+                let mid = cy + ch / 2.;
+                (mid - center_y).abs() * 0.5 + (cx - (vx + vw)).max(0.) - ch.min(vh) * 0.5
+            }
+            Direction::Left => {
+                if ch < 4. || cx + cw > vx + 4. {
+                    continue;
+                }
+                if cy + ch <= vy || cy >= vy + vh {
+                    continue;
+                }
+                let mid = cy + ch / 2.;
+                (mid - center_y).abs() * 0.5 + (vx - (cx + cw)).max(0.) - ch.min(vh) * 0.5
+            }
+        };
+        let replace = match &best {
+            None => true,
+            Some((best_score, _)) => match direction {
+                // Above/left clipped items all stack at `vy`/`vx`; later DOM items are closer to the current top,
+                // so `<=` within 8pt prefers the item one screen above instead of jumping all the way to the top.
+                Direction::Up | Direction::Left => score <= *best_score + 8.,
+                Direction::Down | Direction::Right => score < *best_score,
+            },
+        };
+        if replace {
+            best = Some((score, item));
+        }
+    }
+    best.map(|(_, item)| item)
+}
+
+/// True when the visible content inside `viewport` `[x, y, w, h]` moved or changed between `before` and `after`.
+pub(crate) fn scroll_changed(viewport: [f64; 4], before: &[Element], after: &[Element]) -> bool {
+    fn snap<'a>(list: &'a [Element], [vx, vy, vw, vh]: [f64; 4]) -> Vec<(&'a str, &'a str, i64, i64)> {
+        list.iter()
+            .filter(|e| {
+                let cx = e.x + e.w / 2.;
+                let cy = e.y + e.h / 2.;
+                e.role != "AXScrollArea"
+                    && e.role != "AXWebArea"
+                    && cx >= vx
+                    && cx <= vx + vw
+                    && cy >= vy
+                    && cy <= vy + vh
+            })
+            .map(|e| (e.role.as_str(), e.title.as_str(), e.x.round() as i64, e.y.round() as i64))
+            .collect()
+    }
+    let b = snap(before, viewport);
+    let a = snap(after, viewport);
+    if b != a {
+        return true;
+    }
+    // Fallback when a native container exposes no inner controls in `observe`: check any element move.
+    b.is_empty()
+        && before.len() != after.len()
+}
+
 pub fn protected_app(app: &str) -> bool {
     #[cfg(target_os = "windows")]
     if super::win_logic::protected_win_app(app) {
@@ -41,7 +146,7 @@ mod mac {
     };
     use objc2::rc::autoreleasepool;
     use objc2_app_kit::NSWorkspace;
-    use std::{ffi::c_void, ptr};
+    use std::{collections::VecDeque, ffi::c_void, ptr};
     #[link(name = "ApplicationServices", kind = "framework")]
     unsafe extern "C" {
         fn AXIsProcessTrusted() -> bool;
@@ -52,6 +157,7 @@ mod mac {
             key: CFStringRef,
             out: *mut CFTypeRef,
         ) -> i32;
+        fn AXUIElementCopyActionNames(node: CFTypeRef, out: *mut CFArrayRef) -> i32;
         fn AXUIElementSetMessagingTimeout(node: CFTypeRef, seconds: f32) -> i32;
         fn AXUIElementPerformAction(node: CFTypeRef, action: CFStringRef) -> i32;
         fn AXUIElementSetAttributeValue(node: CFTypeRef, key: CFStringRef, value: CFTypeRef)
@@ -123,6 +229,17 @@ mod mac {
             }
             frame.iter().all(|v| v.is_finite()).then_some(frame)
         }
+        fn supports_action(&self, wanted: &str) -> bool {
+            let mut out = ptr::null();
+            unsafe {
+                if AXUIElementCopyActionNames(self.0.as_CFTypeRef(), &mut out) != 0 || out.is_null()
+                {
+                    return false;
+                }
+                let names = CFArray::<CFString>::wrap_under_create_rule(out);
+                names.iter().any(|name| *name == wanted)
+            }
+        }
     }
     pub fn permissions() -> Permissions {
         Permissions {
@@ -154,42 +271,75 @@ mod mac {
                 })
         })
     }
-    fn tree(target: &Target) -> Result<(Node, Vec<(Node, Element)>, bool), String> {
-        if self::target(&target.app)? != *target {
-            return Err("Aplikacja zmieniła się. Odczytaj ją ponownie.".into());
+    const MAX_TREE_NODES: usize = 1200;
+    const MAX_TREE_DEPTH: usize = 24;
+    const MAX_RETURNED_ELEMENTS: usize = 300;
+    fn is_browser_bundle(id: &str) -> bool {
+        let lower = id.to_ascii_lowercase();
+        [
+            "com.brave.browser",
+            "com.google.chrome",
+            "org.chromium.chromium",
+            "com.microsoft.edgemac",
+            "com.vivaldi.vivaldi",
+            "company.thebrowser.browser",
+            "company.thebrowser.dia",
+            "com.operasoftware.opera",
+            "org.mozilla.firefox",
+            "app.zen-browser.zen",
+        ]
+        .iter()
+        .any(|prefix| {
+            lower
+                .strip_prefix(prefix)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+        })
+    }
+    fn request_web_accessibility(root: &Node) {
+        let t = CFBoolean::true_value();
+        for attr in ["AXManualAccessibility", "AXEnhancedUserInterface"] {
+            let already = root
+                .get(attr)
+                .and_then(|v| v.downcast::<CFBoolean>())
+                .is_some_and(bool::from);
+            if !already {
+                unsafe {
+                    let _ = AXUIElementSetAttributeValue(
+                        root.0.as_CFTypeRef(),
+                        CFString::new(attr).as_concrete_TypeRef(),
+                        t.as_CFTypeRef(),
+                    );
+                }
+            }
         }
-        let ptr = unsafe { AXUIElementCreateApplication(target.pid) };
-        if ptr.is_null() {
-            return Err("Nie można odczytać aplikacji.".into());
-        }
-        let root = Node(unsafe { CFType::wrap_under_create_rule(ptr) });
-        unsafe {
-            AXUIElementSetMessagingTimeout(ptr, 0.2);
-        }
-        let window = root
-            .node("AXFocusedWindow")
-            .or_else(|| root.node("AXMainWindow"))
-            .ok_or("Aplikacja nie udostępnia okna przez Dostępność.")?;
-        let mut stack = vec![(window.clone(), "0".to_string(), 0)];
+    }
+    fn scan_window(window: &Node) -> Result<(Vec<(Node, Element)>, bool, bool), String> {
+        let mut queue = VecDeque::new();
+        queue.push_back((window.clone(), "0".to_string(), 0usize));
         let mut elements = Vec::new();
         let mut secure = false;
-        let mut count = 0;
+        let mut has_web = false;
+        let mut count = 0usize;
         let until = Instant::now() + Duration::from_secs(3);
-        while let Some((node, id, depth)) = stack.pop() {
+        while let Some((node, id, depth)) = queue.pop_front() {
             count += 1;
-            if count > 600 || Instant::now() > until {
-                return Err("Odczyt aplikacji trwa zbyt długo. Spróbuj ponownie.".into());
+            if count > MAX_TREE_NODES || Instant::now() > until {
+                break;
             }
             if node.secure() {
                 secure = true;
                 continue;
             }
             let role = node.text("AXRole");
+            if role == "AXWebArea" {
+                has_web = true;
+            }
             let enabled = !node
                 .get("AXEnabled")
                 .and_then(|v| v.downcast::<CFBoolean>())
                 .is_some_and(|v| !bool::from(v));
             if enabled
+                && elements.len() < MAX_RETURNED_ELEMENTS
                 && matches!(
                     role.as_str(),
                     "AXButton"
@@ -201,7 +351,9 @@ mod mac {
                         | "AXMenuItem"
                         | "AXPopUpButton"
                         | "AXScrollArea"
+                        | "AXWebArea"
                         | "AXStaticText"
+                        | "AXHeading"
                 )
             {
                 if let Some([x, y, w, h]) = node.frame().filter(|r| r[2] > 0. && r[3] > 0.) {
@@ -217,7 +369,7 @@ mod mac {
                         node.clone(),
                         Element {
                             id: id.clone(),
-                            role,
+                            role: role.clone(),
                             title: title.chars().take(240).collect(),
                             x,
                             y,
@@ -227,25 +379,190 @@ mod mac {
                     ));
                 }
             }
-            if depth < 16
+            if depth < MAX_TREE_DEPTH
+                && !matches!(role.as_str(), "AXStaticText" | "AXTextField" | "AXTextArea" | "AXScrollBar")
                 && let Some(children) = node.get("AXChildren").and_then(|v| v.downcast::<CFArray>())
             {
-                for (i, p) in children
-                    .iter()
-                    .enumerate()
-                    .take(200)
-                    .collect::<Vec<_>>()
-                    .into_iter()
-                    .rev()
-                {
+                for (i, p) in children.iter().enumerate().take(200) {
                     let child = unsafe { CFType::wrap_under_get_rule(*p) };
                     if child.type_of() == unsafe { AXUIElementGetTypeID() } {
-                        stack.push((Node(child), format!("{id}.{i}"), depth + 1));
+                        queue.push_back((Node(child), format!("{id}.{i}"), depth + 1));
                     }
                 }
             }
         }
+        Ok((elements, secure, has_web))
+    }
+    fn tree_with_check(
+        target: &Target,
+        wait_for_web: bool,
+        check: &dyn Fn() -> Result<(), String>,
+    ) -> Result<(Node, Vec<(Node, Element)>, bool), String> {
+        if self::target(&target.app)? != *target {
+            return Err("Aplikacja zmieniła się. Odczytaj ją ponownie.".into());
+        }
+        let ptr = unsafe { AXUIElementCreateApplication(target.pid) };
+        if ptr.is_null() {
+            return Err("Nie można odczytać aplikacji.".into());
+        }
+        let root = Node(unsafe { CFType::wrap_under_create_rule(ptr) });
+        unsafe {
+            AXUIElementSetMessagingTimeout(ptr, 0.25);
+        }
+        // Chromium/Electron apps build the page AXWebArea lazily after AXEnhancedUserInterface / AXManualAccessibility.
+        let browser = is_browser_bundle(&target.app);
+        request_web_accessibility(&root);
+        let read_window = || {
+            root.node("AXFocusedWindow")
+                .or_else(|| root.node("AXMainWindow"))
+                .or_else(|| {
+                    root.get("AXWindows")
+                        .and_then(|v| v.downcast::<CFArray>())
+                        .and_then(|arr| arr.get(0).map(|item| unsafe { CFType::wrap_under_get_rule(*item) }))
+                        .filter(|v| v.type_of() == unsafe { AXUIElementGetTypeID() })
+                        .map(Node)
+                })
+                .ok_or_else(|| "Aplikacja nie udostępnia okna przez Dostępność.".to_string())
+        };
+        let mut window = read_window()?;
+        let (mut elements, mut secure, mut has_web) = scan_window(&window)?;
+        if wait_for_web && browser && !has_web {
+            let deadline = Instant::now() + Duration::from_millis(2400);
+            while Instant::now() < deadline {
+                check()?;
+                std::thread::sleep(Duration::from_millis(120));
+                request_web_accessibility(&root);
+                window = read_window()?;
+                (elements, secure, has_web) = scan_window(&window)?;
+                if has_web {
+                    break;
+                }
+            }
+        }
         Ok((window, elements, secure))
+    }
+    fn find_web_scroll_anchor(
+        container: &Node,
+        viewport: [f64; 4],
+        direction: Direction,
+    ) -> Option<Node> {
+        let mut queue = VecDeque::new();
+        queue.push_back((container.clone(), 0usize));
+        let mut candidates = Vec::new();
+        let mut visited = 0usize;
+        let until = Instant::now() + Duration::from_millis(1500);
+        while let Some((node, depth)) = queue.pop_front() {
+            visited += 1;
+            if visited > 2500 || Instant::now() > until {
+                break;
+            }
+            if node.secure() {
+                continue;
+            }
+            let role = node.text("AXRole");
+            if depth > 0
+                && !matches!(role.as_str(), "AXScrollArea" | "AXWebArea" | "AXWindow")
+                && let Some(frame) = node.frame()
+                && !matches!(role.as_str(), "AXGroup" | "AXGenericElement" | "AXList")
+            {
+                candidates.push((node.clone(), frame));
+            }
+            if depth < 28
+                && !matches!(role.as_str(), "AXStaticText" | "AXTextField" | "AXTextArea" | "AXScrollBar")
+                && let Some(children) = node.get("AXChildren").and_then(|v| v.downcast::<CFArray>())
+            {
+                for p in children.iter().take(200) {
+                    let child = unsafe { CFType::wrap_under_get_rule(*p) };
+                    if child.type_of() == unsafe { AXUIElementGetTypeID() } {
+                        queue.push_back((Node(child), depth + 1));
+                    }
+                }
+            }
+        }
+        pick_scroll_anchor(viewport, direction, candidates)
+    }
+    fn scroll_via_scrollbar(container: &Node, direction: Direction) -> bool {
+        let (bar_key, delta_sign) = match direction {
+            Direction::Down => ("AXVerticalScrollBar", 1.0_f64),
+            Direction::Up => ("AXVerticalScrollBar", -1.0_f64),
+            Direction::Right => ("AXHorizontalScrollBar", 1.0_f64),
+            Direction::Left => ("AXHorizontalScrollBar", -1.0_f64),
+        };
+        let Some(bar) = container.node(bar_key) else {
+            return false;
+        };
+        let Some(current) = bar
+            .get("AXValue")
+            .and_then(|v| v.downcast::<CFNumber>())
+            .and_then(|n| n.to_f64())
+        else {
+            return false;
+        };
+        let Some([_, _, vw, vh]) = container.frame() else {
+            return false;
+        };
+        let content_span = container
+            .get("AXChildren")
+            .and_then(|v| v.downcast::<CFArray>())
+            .map(|children| {
+                children
+                    .iter()
+                    .filter_map(|p| {
+                        let child = Node(unsafe { CFType::wrap_under_get_rule(*p) });
+                        (child.text("AXRole") != "AXScrollBar")
+                            .then(|| child.frame())
+                            .flatten()
+                    })
+                    .map(|r| {
+                        if matches!(direction, Direction::Up | Direction::Down) {
+                            r[3]
+                        } else {
+                            r[2]
+                        }
+                    })
+                    .fold(0.0_f64, f64::max)
+            })
+            .unwrap_or(0.0);
+        let page = if matches!(direction, Direction::Up | Direction::Down) {
+            vh
+        } else {
+            vw
+        };
+        let max_offset = content_span - page;
+        let step = if max_offset > 2. {
+            (page * 0.85 / max_offset).clamp(0.05, 1.0)
+        } else {
+            0.25
+        };
+        let next = (current + delta_sign * step).clamp(0.0, 1.0);
+        if (next - current).abs() < 1e-4 {
+            return false;
+        }
+        let key = CFString::new("AXValue");
+        let mut settable = 0;
+        unsafe {
+            if AXUIElementIsAttributeSettable(
+                bar.0.as_CFTypeRef(),
+                key.as_concrete_TypeRef(),
+                &mut settable,
+            ) != 0
+                || settable == 0
+            {
+                return false;
+            }
+            if AXUIElementSetAttributeValue(
+                bar.0.as_CFTypeRef(),
+                key.as_concrete_TypeRef(),
+                CFNumber::from(next).as_CFTypeRef(),
+            ) != 0
+            {
+                return false;
+            }
+        }
+        bar.get("AXValue")
+            .and_then(|v| v.downcast::<CFNumber>())
+            .and_then(|n| n.to_f64())
+            .is_some_and(|after| (after - current).abs() > 1e-4)
     }
     fn capture(
         target: &Target,
@@ -338,7 +655,7 @@ mod mac {
         check: &dyn Fn() -> Result<(), String>,
     ) -> Result<(Vec<Element>, Option<String>), String> {
         check()?;
-        let (window, items, secure) = tree(target)?;
+        let (window, items, secure) = tree_with_check(target, true, check)?;
         check()?;
         let image = if screenshot {
             if secure {
@@ -367,20 +684,28 @@ mod mac {
                 Err("Nie można otworzyć aplikacji.".into())
             };
         }
-        let (_, items, _) = tree(&plan.target)?;
+        let (_, items, _) = tree_with_check(&plan.target, false, check)?;
         let expected = plan.element.as_ref().ok_or("Brak elementu.")?;
+        let before_elements: Vec<Element> = items.iter().map(|(_, e)| e.clone()).collect();
         let (node, _) = items
             .into_iter()
             .find(|(_, e)| e == expected)
             .ok_or("Element zmienił się. Odczytaj aplikację ponownie.")?;
         check()?;
-        let code = match &plan.action {
-            Action::Click { .. } => unsafe {
-                AXUIElementPerformAction(
-                    node.0.as_CFTypeRef(),
-                    CFString::new("AXPress").as_concrete_TypeRef(),
-                )
-            },
+        match &plan.action {
+            Action::Click { .. } => {
+                let code = unsafe {
+                    AXUIElementPerformAction(
+                        node.0.as_CFTypeRef(),
+                        CFString::new("AXPress").as_concrete_TypeRef(),
+                    )
+                };
+                if code != 0 {
+                    return Err(format!(
+                        "Aplikacja nie potwierdziła czynności (AX_{code}). Sprawdź stan przed ponowieniem. Kursor nie został przejęty."
+                    ));
+                }
+            }
             Action::Type { text, .. } => {
                 if !matches!(expected.role.as_str(), "AXTextField" | "AXTextArea") || node.secure()
                 {
@@ -400,34 +725,86 @@ mod mac {
                     }
                 }
                 check()?;
-                unsafe {
+                let code = unsafe {
                     AXUIElementSetAttributeValue(
                         node.0.as_CFTypeRef(),
                         key.as_concrete_TypeRef(),
                         CFString::new(text).as_CFTypeRef(),
                     )
+                };
+                if code != 0 {
+                    return Err(format!(
+                        "Aplikacja nie potwierdziła czynności (AX_{code}). Sprawdź stan przed ponowieniem. Kursor nie został przejęty."
+                    ));
                 }
             }
             Action::Scroll { direction, .. } => {
-                let name = match direction {
+                if !is_scrollable_role(&expected.role) {
+                    return Err(format!(
+                        "Element {} nie jest obszarem przewijania. Wskaż element treści strony lub obszaru przewijania (AXWebArea lub AXScrollArea).",
+                        expected.role
+                    ));
+                }
+                let viewport = [expected.x, expected.y, expected.w, expected.h];
+                let action_name = match direction {
                     Direction::Up => "AXScrollUpByPage",
                     Direction::Down => "AXScrollDownByPage",
                     Direction::Left => "AXScrollLeftByPage",
                     Direction::Right => "AXScrollRightByPage",
                 };
-                unsafe {
-                    AXUIElementPerformAction(
-                        node.0.as_CFTypeRef(),
-                        CFString::new(name).as_concrete_TypeRef(),
-                    )
+                let moved_since = |before: &[Element]| -> Result<bool, String> {
+                    let deadline = Instant::now() + Duration::from_millis(450);
+                    loop {
+                        check()?;
+                        std::thread::sleep(Duration::from_millis(90));
+                        let (_, after_items, _) = tree_with_check(&plan.target, false, check)?;
+                        let after_elements: Vec<Element> =
+                            after_items.into_iter().map(|(_, e)| e).collect();
+                        if scroll_changed(viewport, before, &after_elements) {
+                            return Ok(true);
+                        }
+                        if Instant::now() >= deadline {
+                            return Ok(false);
+                        }
+                    }
+                };
+                let mut moved = false;
+                if node.supports_action(action_name) {
+                    let code = unsafe {
+                        AXUIElementPerformAction(
+                            node.0.as_CFTypeRef(),
+                            CFString::new(action_name).as_concrete_TypeRef(),
+                        )
+                    };
+                    if code == 0 {
+                        moved = moved_since(&before_elements)?;
+                    }
+                }
+                if !moved && scroll_via_scrollbar(&node, *direction) {
+                    moved = true;
+                }
+                if !moved
+                    && let Some(anchor) = find_web_scroll_anchor(&node, viewport, *direction)
+                {
+                    check()?;
+                    let code = unsafe {
+                        AXUIElementPerformAction(
+                            anchor.0.as_CFTypeRef(),
+                            CFString::new("AXScrollToVisible").as_concrete_TypeRef(),
+                        )
+                    };
+                    if code == 0 {
+                        moved = moved_since(&before_elements)?;
+                    }
+                }
+                if !moved {
+                    return Err(
+                        "Widok nie przesunął się (to już koniec strony albo element nie reaguje na przewijanie)."
+                            .into(),
+                    );
                 }
             }
             _ => return Err("Nieobsługiwana czynność.".into()),
-        };
-        if code != 0 {
-            return Err(format!(
-                "Aplikacja nie potwierdziła czynności (AX_{code}). Sprawdź stan przed ponowieniem. Kursor nie został przejęty."
-            ));
         }
         Ok(json!({"ok":true,"via":"accessibility","app":plan.target.app}))
     }

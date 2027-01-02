@@ -26,6 +26,7 @@ import { useChatsCore } from "./chats";
 import { useDesk } from "./deskContext";
 import {
   CLICK_MODEL_OPTIONS,
+  clickApprovalToSave,
   getClickApprovalMode,
   adoptDictationProvider,
   getAfterDictation,
@@ -665,6 +666,13 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
     triedTts.current = engine;
     void updateLayout({ ttsEngine: engine }).catch(console.warn);
   }, [settingsRead, layout?.ttsEngine, ttsMode, updateLayout]);
+  const triedApproval = useRef<string | null>(null);
+  useEffect(() => {
+    const mode = settingsRead ? clickApprovalToSave(layout?.clickApproval) : null;
+    if (!mode || triedApproval.current === mode) return;
+    triedApproval.current = mode;
+    void updateLayout?.({ clickApproval: mode })?.catch(console.warn);
+  }, [settingsRead, layout?.clickApproval, clickApproval, updateLayout]);
   useEffect(() => {
     if (!fixture) syncComputerPolicy(session, layout, clickApproval, () => finish("user"));
   }, [fixture, session, layout?.computerUse, layout?.computerPause, clickApproval, finish]);

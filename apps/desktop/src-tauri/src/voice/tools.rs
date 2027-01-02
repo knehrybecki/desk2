@@ -58,7 +58,7 @@ impl VoiceTools for DeskVoiceTools {
         if name == "computer_control" {
             let action: crate::computer::Action =
                 serde_json::from_value(args.clone()).map_err(|e| e.to_string())?;
-            return crate::computer::run(&self.app, "voice", action, &|| {
+            return crate::computer::run(&self.app, "voice", action, true, &|| {
                 !self.app.state::<crate::lock::Lock>().is_locked()
             });
         }

@@ -65,6 +65,74 @@ pub enum Action {
         app: String,
     },
 }
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum ClickApproval {
+    /// Strict agent consent: asks before every action (unless app-wide reusable grant applies).
+    #[default]
+    Agent,
+    /// Voice "Zawsze pytaj": asks before click/type/key/open, allows read-only observe, scroll, and focus.
+    Ask,
+    /// Voice "Pytaj przy wpisywaniu": allows safe clicks, observe, scroll, focus; asks before typing, keys, open, or risky clicks.
+    Safe,
+    /// Voice "Bez pytania": allows observe, scroll, focus, open, safe clicks, and ordinary typing/keys; asks on safety-brake risks.
+    Free,
+    /// Voice "Tylko podgląd": allows observe; highlights target element on screen without executing actions.
+    DryRun,
+}
+
+impl ClickApproval {
+    pub fn from_setting(raw: &str) -> Self {
+        match raw.trim() {
+            "free" => Self::Free,
+            "safe" => Self::Safe,
+            "dry-run" => Self::DryRun,
+            "ask" => Self::Ask,
+            // Empty string means the user never changed "3c. Zgody klikania", whose UI default is "Bez pytania" ("free").
+            "" => Self::Free,
+            _ => Self::Ask,
+        }
+    }
+}
+
+fn plan_hits_safety_brake(plan: &Plan) -> bool {
+    use crate::screen::quick::judge;
+    let element_risky = || {
+        plan.element.as_ref().is_some_and(|e| {
+            e.title.trim().is_empty()
+                || judge::words_risk(&e.title).is_some()
+                || ["ok", "okej", "tak", "yes", "dalej", "next", "kontynuuj", "continue", "gotowe", "done", "wykonaj", "proceed"]
+                    .contains(&judge::norm(&e.title).as_str())
+        })
+    };
+    match &plan.action {
+        Action::Observe { .. } | Action::Scroll { .. } | Action::Focus { .. } | Action::Open { .. } => false,
+        Action::Click { .. } | Action::DoubleClick { .. } | Action::RightClick { .. } => element_risky(),
+        Action::Type { text, .. } => {
+            undo::is_secret_element(plan.element.as_ref())
+                || text.contains(['\n', '\r', '\t'])
+                || element_risky()
+        }
+        Action::Key { key, .. } => {
+            let Ok((_, mods)) = crate::screen::keys::parse_combo(key) else {
+                return true;
+            };
+            let name = crate::screen::keys::key_name(key);
+            if mods.cmd && matches!(name.as_str(), "backspace" | "delete" | "return" | "enter") {
+                return true;
+            }
+            if matches!(name.as_str(), "return" | "enter" | "backspace" | "delete") {
+                let is_address = plan
+                    .element
+                    .as_ref()
+                    .is_some_and(|e| judge::address_bar(std::slice::from_ref(&e.title)));
+                return !is_address;
+            }
+            false
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Direction {
@@ -457,6 +525,16 @@ impl Controller {
         backend: &dyn Backend,
         alive: &dyn Fn() -> bool,
     ) -> Result<Value, String> {
+        self.call_with_approval(actor, action, ClickApproval::Agent, backend, alive)
+    }
+    pub fn call_with_approval(
+        &self,
+        actor: &str,
+        action: Action,
+        approval: ClickApproval,
+        backend: &dyn Backend,
+        alive: &dyn Fn() -> bool,
+    ) -> Result<Value, String> {
         let _serial = self
             .serial
             .try_lock()
@@ -473,7 +551,7 @@ impl Controller {
         let plan = self.plan(actor, action, backend)?;
         self.state.lock().unwrap().active = true;
         backend.changed(self.status());
-        let result = self.run(actor, plan, epoch, backend, alive);
+        let result = self.run(actor, plan, epoch, approval, backend, alive);
         self.state.lock().unwrap().active = false;
         let _ = backend.guide(None);
         backend.changed(self.status());
@@ -484,6 +562,7 @@ impl Controller {
         actor: &str,
         plan: Plan,
         epoch: u64,
+        approval: ClickApproval,
         backend: &dyn Backend,
         alive: &dyn Fn() -> bool,
     ) -> Result<Value, String> {
@@ -495,13 +574,51 @@ impl Controller {
             }
         );
         let check = || self.check(epoch, backend, screenshot, alive);
+        if approval == ClickApproval::DryRun && !matches!(plan.action, Action::Observe { .. }) {
+            backend.guide(Some(&plan))?;
+            for _ in 0..8 {
+                check()?;
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            return Ok(json!({
+                "ok": false,
+                "preview": true,
+                "app": plan.target.app,
+                "message": "Tylko podgląd (tak ustawiono w „Zgody klikania”): pokazano wskazanie na ekranie, nic nie wykonano."
+            }));
+        }
         let grant = (actor.to_string(), plan.target.app.clone());
+        let brake = plan_hits_safety_brake(&plan);
         let (ask, allowed) = {
             let s = self.state.lock().unwrap();
-            (
-                s.ask,
-                !s.ask && plan.action.reusable() && s.grants.contains(&grant),
-            )
+            let remembered = !s.ask && plan.action.reusable() && s.grants.contains(&grant);
+            let policy_allows = match approval {
+                ClickApproval::Agent => remembered,
+                ClickApproval::DryRun => matches!(plan.action, Action::Observe { screenshot: false, .. }),
+                ClickApproval::Ask => {
+                    remembered
+                        || (!s.ask && plan.action.reusable())
+                }
+                ClickApproval::Safe => {
+                    remembered
+                        || (!s.ask && plan.action.reusable())
+                        || matches!(plan.action, Action::Observe { screenshot: false, .. } | Action::Scroll { .. } | Action::Focus { .. })
+                        || (!brake && matches!(plan.action, Action::Click { .. }))
+                }
+                ClickApproval::Free => {
+                    remembered
+                        || matches!(
+                            plan.action,
+                            Action::Observe { .. } | Action::Scroll { .. } | Action::Focus { .. } | Action::Open { .. }
+                        )
+                        || (!brake
+                            && matches!(
+                                plan.action,
+                                Action::Click { .. } | Action::Type { .. } | Action::Key { .. }
+                            ))
+                }
+            };
+            (s.ask, policy_allows)
         };
         if !allowed {
             let (tx, rx) = mpsc::channel();

@@ -278,6 +278,8 @@ export interface Layout {
   autoSwitchAccounts?: boolean;
   computerUse?: boolean;
   computerAsk?: boolean;
+  /** Voice click approval policy ("3c. Zgody klikania"): `""` / `"free"` (default), `"safe"`, `"ask"`, or `"dry-run"`. */
+  clickApproval?: "ask" | "safe" | "free" | "dry-run" | string;
   computerPause?: boolean;
   leaderAgent?: string;
   nestLimit?: number;

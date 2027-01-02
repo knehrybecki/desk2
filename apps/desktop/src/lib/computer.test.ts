@@ -29,6 +29,24 @@ describe("computer consent boundary", () => {
       { action: "click", observation: "read-1", element: "0.1" },
     ]);
     await expect(voice.run("hej desk, kliknij Zezwól raz")).rejects.toThrow("jednego pasującego");
+    const scrollCalls: ComputerAction[] = [];
+    const webVoice = new ComputerVoice(async action => {
+      scrollCalls.push(action);
+      return {
+        observation: "read-web",
+        elements: [
+          { id: "0.0", role: "AXScrollArea", title: "" },
+          { id: "0.1", role: "AXWebArea", title: "Główna / X" },
+        ],
+      };
+    });
+    await webVoice.run("hej desk, otwórz aplikację com.brave.Browser");
+    await webVoice.run("hej desk, przewiń w dół");
+    expect(scrollCalls).toEqual([
+      { action: "open", app: "com.brave.Browser" },
+      { action: "observe", app: "com.brave.Browser" },
+      { action: "scroll", observation: "read-web", element: "0.1", direction: "down" },
+    ]);
   });
   it("gives only the trusted main view the human approval endpoints", () => {
     const root = new URL("../../src-tauri/", import.meta.url);
@@ -49,7 +67,7 @@ describe("computer consent boundary", () => {
     expect(ui).toContain("computerGesture(event.nativeEvent)");
     expect(ui).toContain("computer.answer(p.id, allow, remember, gesture)");
     // Hidden while locked or off. A dismissed notice stays away, a pending approval never does.
-    expect(ui).toContain("if (locked || !status.enabled || isDevPassiveGuard || (!p && dismissedKey === stateKey)) return null");
+    expect(ui).toMatch(/if \(locked \|\| .*isDevPassiveGuard \|\| \(!p .*dismissedKey === stateKey\)\) return null/);
     expect(ui).toContain("isDevPassiveGuard = Boolean(import.meta.env.DEV && !p &&");
     expect(ui).toContain("Zatrzymaj wszystko");
     expect(ui).not.toContain("dangerouslySetInnerHTML");

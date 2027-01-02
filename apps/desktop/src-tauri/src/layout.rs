@@ -192,6 +192,8 @@ pub struct Layout {
     pub computer_use: bool,
     /// Ask before clicking or typing during live computer control.
     pub computer_ask: bool,
+    /// Voice click approval policy ("3c. Zgody klikania"): `""` / `"free"` (default), `"safe"`, `"ask"`, or `"dry-run"`.
+    pub click_approval: String,
     /// Pause live computer control when the user moves the mouse or types.
     pub computer_pause: bool,
     /// Default leader/coordinator agent id for orchestration.
@@ -462,6 +464,7 @@ impl Default for Layout {
             auto_switch_accounts: false,
             computer_use: false,
             computer_ask: true,
+            click_approval: String::new(),
             computer_pause: true,
             leader_agent: DEFAULT_LEADER_AGENT.into(),
             nest_limit: DEFAULT_NEST_LIMIT,

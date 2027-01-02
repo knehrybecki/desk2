@@ -4366,8 +4366,8 @@ fn workflow_run_state_str(state: orchestrator::RunState) -> &'static str {
 }
 
 impl mcp::McpHost for DesktopMcpHost {
-    fn computer_control(&self, actor: &str, action: computer::Action, alive: &dyn Fn() -> bool) -> Result<serde_json::Value, String> {
-        computer::run(&self.app, actor, action, alive)
+    fn computer_control(&self, actor: &str, action: computer::Action, voice: bool, alive: &dyn Fn() -> bool) -> Result<serde_json::Value, String> {
+        computer::run(&self.app, actor, action, voice, alive)
     }
     fn look_at_screen(&self) -> Result<serde_json::Value, String> {
         let seen = screen::look(&self.app, true)?;

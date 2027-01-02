@@ -3,7 +3,7 @@ import { Component as Glos } from "@/routes/dc/glos.logic";
 import { CHAT_MODELS } from "./chatCatalog";
 import { liveThreadOptions } from "./screenLive";
 import {
-  adoptDictationProvider, CLICK_GROUNDER_OPTIONS, TTS_MODE_OPTIONS, applyVoicePreset, getClickApprovalMode, getClickSpeechMode, getDictationProvider, rememberAsking,
+  adoptDictationProvider, CLICK_GROUNDER_OPTIONS, TTS_MODE_OPTIONS, applyVoicePreset, clickApprovalToSave, getClickApprovalMode, getClickSpeechMode, getDictationProvider, rememberAsking,
   setClickApprovalMode, setClickSpeechMode, setDictationProvider, shouldSpeak, CLICK_GROUNDER_STORAGE_KEY, CLICK_MODEL_OPTIONS, CLICK_MODEL_STORAGE_KEY, detectVoicePreset,
   getClickGrounderMode, getDefaultClickModelIdx, getVoicePipelineConfig, setClickGrounderMode, setDefaultClickModelIdx, VOICE_PRESETS,
   getDefaultVoiceAgent, getMicTriggerMode, getZonos3Voice, rememberInstalledAgents, rememberLocalClickModel, setDefaultVoiceAgent, setMicTriggerMode, setTtsOutputMode, setZonos3Voice,
@@ -154,6 +154,12 @@ it("remembers whether Desk asks, and a preset does not change it", () => {
     rememberAsking(mode === "safe");
     expect(getClickApprovalMode()).toBe(mode);
   }
+  localStorage.clear();
+  expect(clickApprovalToSave("")).toBe("free");
+  expect(clickApprovalToSave("free")).toBeNull();
+  localStorage.clear();
+  expect(clickApprovalToSave("ask")).toBeNull();
+  expect(getClickApprovalMode()).toBe("ask");
 });
 
 it("recommends one set, and one press sets voice while keeping TinyASR dictation unless chosen otherwise", () => {

@@ -169,20 +169,27 @@ pub fn run(
     app: &AppHandle,
     actor: &str,
     action: Action,
+    voice: bool,
     alive: &dyn Fn() -> bool,
 ) -> Result<Value, String> {
     let c = app.state::<Controller>();
     let l = crate::layout::load(&app.state::<crate::App>().layout_path);
     c.configure(l.computer_use, l.computer_ask);
+    let approval = if voice {
+        ClickApproval::from_setting(&l.click_approval)
+    } else {
+        ClickApproval::Agent
+    };
     let lock = app.state::<crate::lock::Lock>();
     let epoch = lock.begin_unlocked()?;
     require_status(&c.status())?;
     guard::require_computer_guard()?;
-    let res = c.call(actor, action, &Desktop { app: app.clone() }, &|| {
+    let res = c.call_with_approval(actor, action, approval, &Desktop { app: app.clone() }, &|| {
         let current = crate::layout::load(&app.state::<crate::App>().layout_path);
         current.computer_use
             && current.computer_ask == l.computer_ask
             && current.computer_pause == l.computer_pause
+            && (!voice || current.click_approval == l.click_approval)
             && guard::require_computer_guard().is_ok()
             && lock.still_unlocked(epoch).is_ok()
             && alive()
@@ -292,7 +299,7 @@ pub fn computer_resume(
 }
 #[tauri::command(async)]
 pub fn computer_request(app: AppHandle, action: Action) -> Result<Value, String> {
-    run(&app, "Rozmowa lub głos", action, &|| true)
+    run(&app, "Rozmowa lub głos", action, true, &|| true)
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]

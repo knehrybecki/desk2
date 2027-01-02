@@ -319,4 +319,115 @@ fn strict_schema_and_protected_targets() {
         }
         .reusable()
     );
+    // Only container roles can scroll; tabs (AXRadioButton) and buttons are rejected.
+    assert!(native::is_scrollable_role("AXWebArea"));
+    assert!(native::is_scrollable_role("AXScrollArea"));
+    assert!(!native::is_scrollable_role("AXRadioButton"));
+    assert!(!native::is_scrollable_role("AXButton"));
+
+    // Clipped web anchors and scroll movement detection.
+    let viewport = [0., 148., 1512., 734.];
+    let anchors = vec![
+        ("sidebar-link", [24., 882., 113., 0.]),
+        ("main-feed-card", [389., 882., 600., 0.]),
+    ];
+    assert_eq!(
+        native::pick_scroll_anchor(viewport, Direction::Down, anchors),
+        Some("main-feed-card")
+    );
+    let before = vec![
+        Element { id: "0.1".into(), role: "AXWebArea".into(), title: "X".into(), x: 0., y: 148., w: 1512., h: 734. },
+        Element { id: "0.2".into(), role: "AXLink".into(), title: "@Browar93".into(), x: 389., y: 217., w: 40., h: 84. },
+    ];
+    assert!(!native::scroll_changed(viewport, &before, &before));
+    let mut after = before.clone();
+    after[1].y = 160.;
+    assert!(native::scroll_changed(viewport, &before, &after));
+}
+
+struct RiskyFake {
+    writes: AtomicUsize,
+}
+impl Backend for RiskyFake {
+    fn permissions(&self) -> Permissions {
+        Permissions { supported: true, accessibility: true, screen_recording: true }
+    }
+    fn target(&self, app: &str) -> Result<Target, String> {
+        Ok(Target { app: app.into(), name: "Brave Browser".into(), pid: 58004 })
+    }
+    fn observe(
+        &self,
+        _: &Target,
+        _: bool,
+        check: &dyn Fn() -> Result<(), String>,
+    ) -> Result<(Vec<Element>, Option<String>), String> {
+        check()?;
+        Ok((
+            vec![
+                Element { id: "0.1".into(), role: "AXWebArea".into(), title: "Główna / X".into(), x: 0., y: 148., w: 1512., h: 734. },
+                Element { id: "0.2".into(), role: "AXButton".into(), title: "Odśwież".into(), x: 80., y: 50., w: 30., h: 30. },
+                Element { id: "0.3".into(), role: "AXButton".into(), title: "Wyślij".into(), x: 600., y: 300., w: 80., h: 32. },
+                Element { id: "0.4".into(), role: "AXTextField".into(), title: "Pasek adresu i wyszukiwania".into(), x: 200., y: 50., w: 500., h: 30. },
+            ],
+            None,
+        ))
+    }
+    fn act(&self, _: &Plan, check: &dyn Fn() -> Result<(), String>) -> Result<Value, String> {
+        check()?;
+        self.writes.fetch_add(1, Ordering::SeqCst);
+        Ok(json!({"ok": true, "via": "accessibility"}))
+    }
+}
+
+#[test]
+fn voice_click_approval_modes_honor_free_safe_ask_dry_run_and_keep_agent_and_brake_strict() {
+    let c = Arc::new(Controller::default());
+    // Even with `computer_ask = true` (default in layout.json), voice modes respect "3c. Zgody klikania".
+    c.configure(true, true);
+    let f = RiskyFake { writes: AtomicUsize::new(0) };
+
+    // 1. Free ("Bez pytania"): observe, open, scroll, safe click, and typing run without human prompt...
+    let obs = c.call_with_approval("voice", observe(), ClickApproval::Free, &f, &|| true).unwrap();
+    let id = obs["observation"].as_str().unwrap().to_string();
+    assert!(c.call_with_approval("voice", Action::Open { app: "com.brave.Browser".into() }, ClickApproval::Free, &f, &|| true).is_ok());
+    let obs = c.call_with_approval("voice", observe(), ClickApproval::Free, &f, &|| true).unwrap();
+    let id2 = obs["observation"].as_str().unwrap().to_string();
+    assert!(c.call_with_approval("voice", Action::Scroll { observation: id2, element: "0.1".into(), direction: Direction::Down }, ClickApproval::Free, &f, &|| true).is_ok());
+    let obs = c.call_with_approval("voice", observe(), ClickApproval::Free, &f, &|| true).unwrap();
+    let id3 = obs["observation"].as_str().unwrap().to_string();
+    assert!(c.call_with_approval("voice", Action::Click { observation: id3, element: "0.2".into() }, ClickApproval::Free, &f, &|| true).is_ok());
+    let obs = c.call_with_approval("voice", observe(), ClickApproval::Free, &f, &|| true).unwrap();
+    let id4 = obs["observation"].as_str().unwrap().to_string();
+    assert!(c.call_with_approval("voice", Action::Type { observation: id4, element: "0.4".into(), text: "x.com".into() }, ClickApproval::Free, &f, &|| true).is_ok());
+
+    // ...but a risky button ("Wyślij") STILL hits the safety brake and waits for human consent!
+    let obs = c.call_with_approval("voice", observe(), ClickApproval::Free, &f, &|| true).unwrap();
+    let id5 = obs["observation"].as_str().unwrap().to_string();
+    let deny = approve(&c, false, false);
+    assert!(c.call_with_approval("voice", Action::Click { observation: id5, element: "0.3".into() }, ClickApproval::Free, &f, &|| true).is_err());
+    deny.join().unwrap();
+
+    // 2. Safe ("Pytaj przy wpisywaniu"): safe click runs directly, typing asks.
+    let obs = c.call_with_approval("voice", observe(), ClickApproval::Safe, &f, &|| true).unwrap();
+    let id6 = obs["observation"].as_str().unwrap().to_string();
+    assert!(c.call_with_approval("voice", Action::Click { observation: id6, element: "0.2".into() }, ClickApproval::Safe, &f, &|| true).is_ok());
+    let obs = c.call_with_approval("voice", observe(), ClickApproval::Safe, &f, &|| true).unwrap();
+    let id7 = obs["observation"].as_str().unwrap().to_string();
+    let deny = approve(&c, false, false);
+    assert!(c.call_with_approval("voice", Action::Type { observation: id7, element: "0.4".into(), text: "x.com".into() }, ClickApproval::Safe, &f, &|| true).is_err());
+    deny.join().unwrap();
+
+    // 3. DryRun ("Tylko podgląd"): observe works, click returns preview without writing.
+    let before_writes = f.writes.load(Ordering::SeqCst);
+    let obs = c.call_with_approval("voice", observe(), ClickApproval::DryRun, &f, &|| true).unwrap();
+    let id8 = obs["observation"].as_str().unwrap().to_string();
+    let preview = c.call_with_approval("voice", Action::Click { observation: id8, element: "0.2".into() }, ClickApproval::DryRun, &f, &|| true).unwrap();
+    assert_eq!(preview["preview"], true);
+    assert_eq!(f.writes.load(Ordering::SeqCst), before_writes);
+
+    // 4. Non-voice Agent mode remains strictly gated by `computer_ask` on every action, including observe.
+    let _ = id;
+    let deny = approve(&c, false, false);
+    assert!(c.call_with_approval("agent", observe(), ClickApproval::Agent, &f, &|| true).is_err());
+    deny.join().unwrap();
 }

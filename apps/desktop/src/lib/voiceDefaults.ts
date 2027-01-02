@@ -333,6 +333,19 @@ export function setClickApprovalMode(mode: ClickApprovalMode): void {
   writeStorage(CLICK_APPROVAL_STORAGE_KEY, mode);
 }
 
+/**
+ * Keeps `layout.clickApproval` in sync with "3c. Zgody klikania" (`localStorage`) so Rust `computer_control`
+ * called from live voice conversations honors the exact same approval policy.
+ */
+export function clickApprovalToSave(saved: string | undefined): ClickApprovalMode | null {
+  const chosen = getClickApprovalMode();
+  if (readStorage(CLICK_APPROVAL_STORAGE_KEY) === null && (saved === "ask" || saved === "safe" || saved === "free" || saved === "dry-run")) {
+    writeStorage(CLICK_APPROVAL_STORAGE_KEY, saved);
+    return null;
+  }
+  return chosen === saved ? null : chosen;
+}
+
 /** The switch "ask before clicking and typing" in the bar and in Ekran na żywo. Finer choices from Options stay. */
 export function rememberAsking(ask: boolean): void {
   const mode = getClickApprovalMode();

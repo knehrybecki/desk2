@@ -603,7 +603,7 @@ impl Spoken {
 
 /// Host boundary so `McpEngine` is testable without Tauri.
 pub trait McpHost: Send + Sync + 'static {
-    fn computer_control(&self, _actor: &str, _action: crate::computer::Action, _alive: &dyn Fn() -> bool) -> Result<Value, String> {
+    fn computer_control(&self, _actor: &str, _action: crate::computer::Action, _voice: bool, _alive: &dyn Fn() -> bool) -> Result<Value, String> {
         Err("Computer control is unavailable".into())
     }
     /// `app`, `window` in front and the picture of the display (`image`, `mimeType`).
@@ -3307,6 +3307,7 @@ impl McpEngine {
             return self.host.computer_control(
                 &format!("{}:{}:{}", session.agent, session.slug, session.registered_ms),
                 action,
+                in_live_voice(session),
                 &|| self.check_session(session).is_ok() && !self.host.is_locked(),
             );
         }
@@ -6296,8 +6297,13 @@ mod tests {
         fn same_close_project(&self, a: &str, b: &str) -> bool {
             crate::tiles::checkout::same_project(&self.root, Path::new(a), Path::new(b))
         }
-        fn computer_control(&self, actor: &str, action: crate::computer::Action, alive: &dyn Fn()->bool) -> Result<Value,String> {
-            self.computer.call(actor,action,&FakeComputer,alive)
+        fn computer_control(&self, actor: &str, action: crate::computer::Action, voice: bool, alive: &dyn Fn()->bool) -> Result<Value,String> {
+            let approval = if voice {
+                crate::computer::ClickApproval::Free
+            } else {
+                crate::computer::ClickApproval::Agent
+            };
+            self.computer.call_with_approval(actor,action,approval,&FakeComputer,alive)
         }
         fn note_for_session(&self, chat: &str, text: &str) -> Result<usize, String> {
             let mut notes = self.notes.lock().unwrap();

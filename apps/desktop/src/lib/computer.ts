@@ -98,7 +98,11 @@ export class ComputerVoice {
       const type = /^wpisz\s+(.+?)\s+w polu\s+(.+)$/i.exec(command);
       const scroll = /^przewiń\s+(w dół|w górę|w lewo|w prawo)$/i.exec(command);
       const title = click?.[1] ?? type?.[2];
-      const matching = snapshot.elements.filter(e => scroll ? e.role === "AXScrollArea" : e.title.toLocaleLowerCase("pl") === title?.toLocaleLowerCase("pl"));
+      const matching = scroll
+        ? (snapshot.elements.filter(e => e.role === "AXWebArea").length === 1
+            ? snapshot.elements.filter(e => e.role === "AXWebArea")
+            : snapshot.elements.filter(e => e.role === "AXScrollArea"))
+        : snapshot.elements.filter(e => e.title.toLocaleLowerCase("pl") === title?.toLocaleLowerCase("pl"));
       if (matching.length !== 1) throw new Error("Nie ma jednego pasującego elementu. Podaj dokładną nazwę przycisku lub pola.");
       const ref = { observation: snapshot.observation, element: matching[0].id };
       if (click) await this.request({ action: "click", ...ref });
