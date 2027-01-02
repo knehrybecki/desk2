@@ -570,3 +570,126 @@
     opacity: 1 !important;
   }
 }
+
+/* 6b. schemat planu z komentarzami */
+.gpl { display: flex; flex-direction: column; gap: 12px; }
+.gpl-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.gpl-legend, .gpl-ver, .gpl-diff, .gpl-files { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.gpl-diff {
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: color-mix(in oklab, var(--accent) 10%, transparent);
+  font-size: 12px;
+}
+.gpl-b {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--fg-muted);
+  background: var(--control);
+  border: 1px solid var(--hairline);
+}
+.gpl-b[data-ch="nowy"] {
+  color: var(--emerald);
+  background: color-mix(in oklab, var(--emerald) 14%, transparent);
+  border-color: color-mix(in oklab, var(--emerald) 35%, transparent);
+}
+.gpl-b[data-ch="zmieniony"] {
+  color: var(--amber);
+  background: color-mix(in oklab, var(--amber) 14%, transparent);
+  border-color: color-mix(in oklab, var(--amber) 35%, transparent);
+}
+.gpl-b[data-ch="usuniety"] {
+  color: var(--rose);
+  background: color-mix(in oklab, var(--rose) 14%, transparent);
+  border-color: color-mix(in oklab, var(--rose) 35%, transparent);
+}
+.gpl-grid { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 12px; align-items: start; }
+@media (max-width: 720px) { .gpl-grid { grid-template-columns: 1fr; } }
+.gpl-canvas {
+  overflow-x: auto;
+  padding: 8px;
+  border-radius: 12px;
+  border: 1px solid var(--hairline);
+  background: var(--canvas);
+}
+.gpl-svg { width: 100%; height: auto; display: block; }
+.gpl-node, .gpl-edge { cursor: pointer; }
+.gpl-nbox { fill: var(--elevated); stroke: var(--hairline-strong); stroke-width: 1.5; }
+.gpl-node[data-ch="nowy"] .gpl-nbox { fill: color-mix(in oklab, var(--emerald) 10%, var(--elevated)); stroke: var(--emerald); }
+.gpl-node[data-ch="zmieniony"] .gpl-nbox { fill: color-mix(in oklab, var(--amber) 10%, var(--elevated)); stroke: var(--amber); }
+.gpl-node[data-ch="usuniety"] .gpl-nbox { fill: color-mix(in oklab, var(--rose) 10%, var(--elevated)); stroke: var(--rose); stroke-dasharray: 5 3; }
+.gpl-node[data-sel="true"] .gpl-nbox { stroke: var(--accent); stroke-width: 2.5; }
+.gpl-dring { fill: none; stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 4 3; }
+.gpl-ntag { font-size: 11px; font-weight: 600; fill: var(--fg-muted); }
+.gpl-node[data-ch="nowy"] .gpl-ntag { fill: var(--emerald); }
+.gpl-node[data-ch="zmieniony"] .gpl-ntag { fill: var(--amber); }
+.gpl-node[data-ch="usuniety"] .gpl-ntag { fill: var(--rose); }
+.gpl-ntitle { font-size: 13px; font-weight: 600; fill: var(--fg); }
+.gpl-node[data-ch="usuniety"] .gpl-ntitle { text-decoration: line-through; fill: var(--fg-muted); }
+.gpl-nsub { font-size: 11px; fill: var(--fg-muted); }
+.gpl-nbadge { fill: var(--accent); }
+.gpl-nbadge-t { font-size: 11px; font-weight: 600; fill: var(--cta-fg); }
+.gpl-ehit { fill: none; stroke: transparent; stroke-width: 18; }
+.gpl-eline { fill: none; stroke: var(--fg-subtle); stroke-width: 1.6; }
+.gpl-edge[data-ch="nowy"] .gpl-eline { stroke: var(--emerald); }
+.gpl-edge[data-ch="zmieniony"] .gpl-eline { stroke: var(--amber); }
+.gpl-edge[data-ch="usuniety"] .gpl-eline { stroke: var(--rose); stroke-dasharray: 5 3; }
+.gpl-edge[data-sel="true"] .gpl-eline { stroke: var(--accent); stroke-width: 2.5; }
+.gpl-epill { fill: var(--canvas); stroke: var(--hairline-strong); stroke-width: 1; }
+.gpl-edge[data-sel="true"] .gpl-epill { stroke: var(--accent); fill: var(--elevated-2); }
+.gpl-elbl { font-size: 11px; fill: var(--fg-muted); }
+.gpl-side, .gpl-qs { display: flex; flex-direction: column; gap: 8px; }
+.gpl-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--hairline);
+  background: var(--elevated);
+}
+.gpl-box-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.gpl-file {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--control);
+  color: var(--fg-muted);
+}
+.gpl-ta {
+  width: 100%;
+  min-height: 64px;
+  padding: 8px;
+  border-radius: 8px;
+  border: 1px solid var(--hairline-strong);
+  background: var(--control-field);
+  color: var(--fg);
+  font-size: 13px;
+  resize: vertical;
+}
+.gpl-qt { margin: 0; font-size: 13px; font-weight: 500; }
+.gpl-opts { display: flex; flex-direction: column; gap: 6px; }
+.gpl-opt { justify-content: space-between; width: 100%; text-align: left; }
+.gpl-rec {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent);
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: color-mix(in oklab, var(--accent) 14%, transparent);
+}
+.gpl-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--hairline);
+}
+.gpl-fmeta { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }

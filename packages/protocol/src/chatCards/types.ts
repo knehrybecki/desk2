@@ -30,7 +30,7 @@ export const CHAT_CARD_LIMITS = {
   wykres: { maxPoints: 60, maxSeries: 6, maxUnitChars: 20 },
   os: { maxItems: 30, minMinute: 0, maxMinute: 10_080 },
   porownanie: { maxChanges: 12, maxRefChars: 300 },
-  schemat: { maxNodes: 8, maxEdges: 16 },
+  schemat: { maxNodes: 16, maxEdges: 28, maxFilesPerNode: 8, maxQuestions: 12, maxReasonChars: 160 },
   rysunek: { maxStrokes: 200, maxPolylinePoints: 64, minSize: 80, maxSize: 2000 },
 } as const;
 
@@ -144,20 +144,43 @@ export interface PorownanieCard extends BaseCard {
   zmiany: string[];
 }
 
+export type SchematChange = "nowy" | "zmieniony" | "usuniety";
+
+export const SCHEMAT_CHANGES: readonly SchematChange[] = ["nowy", "zmieniony", "usuniety"];
+
+export interface PlanPytanie extends SprawaItem {
+  /** Agent-recommended option; must exist in `opcje`. */
+  polecane?: string;
+  /** Short rationale for the recommendation. */
+  powod?: string;
+}
+
 export interface SchematNode {
   id: string;
   nazwa: string;
   ikona?: SchematIcon;
   opis: string;
+  /** Optional change marker in plan mode. */
+  zmiana?: SchematChange;
+  /** Optional list of safe project-relative file paths. */
+  pliki?: string[];
 }
 
-export type SchematEdge = [string, string, string?];
+export type SchematEdge = [string, string, string?, SchematChange?];
 
 export interface SchematCard extends BaseCard {
   karta: "schemat";
+  /** Plan mode enables comments, decision questions, and version diffing. */
+  tryb?: "plan";
+  /** Plan version number (e.g. 1, 2). */
+  wersja?: number;
+  /** Optional Desk artifact id storing previous plan versions. */
+  artefaktId?: string;
   wezly: SchematNode[];
   linie: SchematEdge[];
   powrot?: [string, string, string];
+  /** Optional decision questions attached to the plan. */
+  pytania?: PlanPytanie[];
 }
 
 export interface RysunekCard extends BaseCard {

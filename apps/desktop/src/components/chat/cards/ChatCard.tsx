@@ -164,6 +164,7 @@ export function ChatCard({
     if (card.karta === "prace") return summarizePrace(card, locale).text;
     if (card.karta === "wykres") return card.opis || (card.jednostka ? `${card.jednostka}` : "");
     if (card.karta === "os") return card.data || "";
+    if (card.karta === "schemat" && card.wersja) return `v${card.wersja}`;
     return "";
   })();
 
@@ -222,7 +223,7 @@ export function ChatCard({
       ) : card.karta === "porownanie" ? (
         <PorownanieView card={card} draft={draft} updateDraft={updateDraft} env={env} />
       ) : card.karta === "schemat" ? (
-        <SchematView card={card} draft={draft} updateDraft={updateDraft} />
+        <SchematView card={card} draft={draft} updateDraft={updateDraft} stale={isStale} env={env} />
       ) : (
         <RysunekView card={card} draft={draft} updateDraft={updateDraft} stale={isStale} env={env} />
       )}

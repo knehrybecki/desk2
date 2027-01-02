@@ -22,11 +22,14 @@ import {
   formatCardDecimal1,
   formatDuration,
   formatMinutesClock,
+  formatPlanReply,
   formatSprawyReply,
+  isPlanSchemat,
   osRatio,
   parseChatCard,
   pracaStatusLabel,
   rysunekStrokePath,
+  schematChangeLabel,
   summarizeOs,
   summarizePrace,
   userSketchPath,
@@ -392,33 +395,208 @@ function PorownanieMobile({
   );
 }
 
-function SchematMobile({ card }: { card: SchematCard }) {
+function SchematMobile({
+  card,
+  stale,
+  pl,
+  onSendText,
+}: {
+  card: SchematCard;
+  stale: boolean;
+  pl: boolean;
+  onSendText?: (text: string) => void;
+}) {
+  const locale = pl ? 'pl' : 'en';
   const [activeId, setActiveId] = useState<string>(card.wezly[Math.min(1, Math.max(0, card.wezly.length - 1))]?.id ?? '');
+  const [tab, setTab] = useState<'elements' | 'questions'>('elements');
+  const [comments, setComments] = useState<Record<string, string>>({});
+  const [draftNote, setDraftNote] = useState('');
+  const [choices, setChoices] = useState<Record<string, string>>({});
+  const [sent, setSent] = useState(false);
+
+  if (!isPlanSchemat(card)) {
+    const active = card.wezly.find((n) => n.id === activeId) ?? card.wezly[0];
+    return (
+      <View style={s.stack}>
+        <View style={s.chips}>
+          {card.wezly.map((n) => {
+            const on = n.id === active?.id;
+            return (
+              <Pressable
+                key={n.id}
+                accessibilityRole="button"
+                accessibilityState={{ selected: on }}
+                onPress={() => setActiveId(n.id)}
+                style={[s.chip, on && s.chipActive]}
+              >
+                <Txt size="xs" strong color={on ? C.ink : C.text}>{n.nazwa}</Txt>
+              </Pressable>
+            );
+          })}
+        </View>
+        {active ? (
+          <Txt size="sm" muted>
+            <Txt size="sm" strong>{active.nazwa}. </Txt>
+            {active.opis}
+          </Txt>
+        ) : null}
+      </View>
+    );
+  }
+
   const active = card.wezly.find((n) => n.id === activeId) ?? card.wezly[0];
+  const activeKey = active ? `node:${active.id}` : '';
+  const questions = card.pytania ?? [];
+  const commentCount = Object.values(comments).filter((v) => v.trim().length > 0).length;
+  const locked = stale || sent;
+
+  const selectNode = (id: string) => {
+    setActiveId(id);
+    setDraftNote(comments[`node:${id}`] ?? '');
+  };
+
+  const saveNote = () => {
+    if (locked || !activeKey) return;
+    const trimmed = draftNote.trim();
+    setComments((prev) => {
+      const next = { ...prev };
+      if (trimmed) next[activeKey] = trimmed;
+      else delete next[activeKey];
+      return next;
+    });
+  };
+
+  const submit = () => {
+    if (locked || !onSendText) return;
+    const text = formatPlanReply(card, comments, choices, locale);
+    setSent(true);
+    onSendText(text);
+  };
+
   return (
     <View style={s.stack}>
-      <View style={s.chips}>
-        {card.wezly.map((n) => {
-          const on = n.id === active?.id;
-          return (
-            <Pressable
-              key={n.id}
-              accessibilityRole="button"
-              accessibilityState={{ selected: on }}
-              onPress={() => setActiveId(n.id)}
-              style={[s.chip, on && s.chipActive]}
-            >
-              <Txt size="xs" strong color={on ? C.ink : C.text}>{n.nazwa}</Txt>
-            </Pressable>
-          );
-        })}
-      </View>
-      {active ? (
-        <Txt size="sm" muted>
-          <Txt size="sm" strong>{active.nazwa}. </Txt>
-          {active.opis}
-        </Txt>
+      {questions.length > 0 ? (
+        <View style={s.chips}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ selected: tab === 'elements' }}
+            onPress={() => setTab('elements')}
+            style={[s.chip, { minHeight: 44, justifyContent: 'center' }, tab === 'elements' && s.chipActive]}
+          >
+            <Txt size="xs" strong color={tab === 'elements' ? C.ink : C.text}>
+              {pl ? `Elementy (${card.wezly.length})` : `Elements (${card.wezly.length})`}
+            </Txt>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ selected: tab === 'questions' }}
+            onPress={() => setTab('questions')}
+            style={[s.chip, { minHeight: 44, justifyContent: 'center' }, tab === 'questions' && s.chipActive]}
+          >
+            <Txt size="xs" strong color={tab === 'questions' ? C.ink : C.text}>
+              {pl ? `Pytania (${questions.length})` : `Questions (${questions.length})`}
+            </Txt>
+          </Pressable>
+        </View>
       ) : null}
+
+      {tab === 'elements' ? (
+        <View style={s.stack}>
+          {card.wezly.map((n) => {
+            const on = n.id === active?.id;
+            const hasNote = Boolean(comments[`node:${n.id}`]?.trim());
+            const tone = n.zmiana === 'nowy' ? C.done : n.zmiana === 'usuniety' ? C.minus : C.muted;
+            return (
+              <Pressable
+                key={n.id}
+                accessibilityRole="button"
+                accessibilityState={{ selected: on }}
+                onPress={() => selectNode(n.id)}
+                style={[s.row, { minHeight: 48, paddingVertical: 8 }, on && s.previewBox]}
+              >
+                <View style={s.between}>
+                  <Txt size="sm" strong style={{ flex: 1 }}>{n.nazwa}</Txt>
+                  <Txt size="xs" color={tone}>{schematChangeLabel(n.zmiana, locale)}</Txt>
+                </View>
+                <Txt size="xs" muted>{n.opis}</Txt>
+                {hasNote ? <Txt size="xs" strong>{pl ? 'Uwaga przypięta' : 'Comment pinned'}</Txt> : null}
+              </Pressable>
+            );
+          })}
+          {active && !locked ? (
+            <View style={s.commentRow}>
+              <TextInput
+                value={draftNote}
+                onChangeText={setDraftNote}
+                placeholder={pl ? `Uwaga do: ${active.nazwa}…` : `Comment on ${active.nazwa}…`}
+                placeholderTextColor={C.muted}
+                style={[s.input, { minHeight: 44 }]}
+              />
+              <Pressable
+                accessibilityRole="button"
+                onPress={saveNote}
+                style={[s.chip, { minHeight: 44, justifyContent: 'center' }]}
+              >
+                <Txt size="xs" strong>{pl ? 'Zapisz' : 'Save'}</Txt>
+              </Pressable>
+            </View>
+          ) : null}
+        </View>
+      ) : (
+        <View style={s.stack}>
+          {questions.map((q) => (
+            <View key={q.id} style={s.row}>
+              <Txt size="xs" muted>{q.gdzie}</Txt>
+              <Txt size="sm">{q.pytanie}</Txt>
+              <View style={s.chips}>
+                {q.opcje.map((opt) => {
+                  const on = choices[q.id] === opt;
+                  return (
+                    <Pressable
+                      key={opt}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: on, disabled: locked }}
+                      disabled={locked}
+                      onPress={() => setChoices((prev) => ({ ...prev, [q.id]: prev[q.id] === opt ? '' : opt }))}
+                      style={[s.chip, { minHeight: 44, justifyContent: 'center' }, on && s.chipActive, locked && s.disabled]}
+                    >
+                      <Txt size="xs" color={on ? C.ink : C.text}>
+                        {opt}{q.polecane === opt ? (pl ? ' · Polecane' : ' · Recommended') : ''}
+                      </Txt>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+          ))}
+        </View>
+      )}
+
+      {stale ? (
+        <Txt size="xs" muted>{pl ? 'Ten plan jest już zamknięty.' : 'This plan is closed.'}</Txt>
+      ) : sent ? (
+        <Txt size="xs" muted>{pl ? 'Wysłane do agenta.' : 'Sent to the agent.'}</Txt>
+      ) : (
+        <View style={s.stack}>
+          <Pressable
+            accessibilityRole="button"
+            disabled={!onSendText}
+            onPress={submit}
+            style={[s.chip, s.chipPrimary, { minHeight: 44, justifyContent: 'center', alignItems: 'center' }, !onSendText && s.disabled]}
+          >
+            <Txt size="xs" strong color={C.ink}>
+              {commentCount > 0
+                ? (pl ? 'Wyślij uwagi do planu' : 'Send plan feedback')
+                : (pl ? 'Zatwierdź plan' : 'Approve plan')}
+            </Txt>
+          </Pressable>
+          <Txt size="xs" muted>
+            {pl
+              ? 'Zatwierdzenie planu nie daje zgody na narzędzia. Hamulec bezpieczeństwa działa jak dotąd.'
+              : 'Approving the plan does not grant tool permission. Safety checks still apply.'}
+          </Txt>
+        </View>
+      )}
     </View>
   );
 }
@@ -656,7 +834,7 @@ export function MobileChatCard({
       ) : card.karta === 'porownanie' ? (
         <PorownanieMobile card={card} pictures={actions?.pictures} pl={pl} />
       ) : card.karta === 'schemat' ? (
-        <SchematMobile card={card} />
+        <SchematMobile card={card} stale={stale} pl={pl} onSendText={actions?.onSendText} />
       ) : (
         <RysunekMobile card={card} stale={stale} pl={pl} onSendText={actions?.onSendText} />
       )}

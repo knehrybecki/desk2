@@ -13,6 +13,10 @@ export interface CardDraftState {
   compareSlider: number;
   activeNode: string | null;
   drawnOnce: boolean;
+  planComments: Record<string, string>;
+  planSelectedKey: string | null;
+  planShowDiff: boolean;
+  planSent: boolean;
 }
 
 const DEFAULT_DRAFT: CardDraftState = {
@@ -28,6 +32,10 @@ const DEFAULT_DRAFT: CardDraftState = {
   compareSlider: 50,
   activeNode: null,
   drawnOnce: false,
+  planComments: {},
+  planSelectedKey: null,
+  planShowDiff: true,
+  planSent: false,
 };
 
 const STORAGE_PREFIX = "desk2.chat-card.v1:";
@@ -66,6 +74,10 @@ function loadDraft(key: string): CardDraftState {
           compareMode: parsed.compareMode === "obok" ? "obok" : "suwak",
           compareSlider: typeof parsed.compareSlider === "number" ? Math.max(0, Math.min(100, parsed.compareSlider)) : 50,
           activeNode: typeof parsed.activeNode === "string" ? parsed.activeNode : null,
+          planComments: parsed.planComments && typeof parsed.planComments === "object" ? parsed.planComments : {},
+          planSelectedKey: typeof parsed.planSelectedKey === "string" ? parsed.planSelectedKey : null,
+          planShowDiff: typeof parsed.planShowDiff === "boolean" ? parsed.planShowDiff : true,
+          planSent: Boolean(parsed.planSent),
         };
         drafts.set(key, hydrated);
         return hydrated;
