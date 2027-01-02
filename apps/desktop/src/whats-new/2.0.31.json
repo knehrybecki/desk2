@@ -1,0 +1,74 @@
+{
+  "top": [
+    {
+      "show": "opcje",
+      "pl": {
+        "title": "Spis wszystkich funkcji i bezpieczne „Wypróbuj”",
+        "text": "W Ustawieniach pojawiła się zakładka Spis funkcji z wyszukiwarką, filtrami stanu i 6 wbudowanymi piaskownicami „Wypróbuj” (bez kosztów modelu i bez zmian w plikach projektu)."
+      },
+      "en": {
+        "title": "Feature catalog & safe “Try it” sandboxes",
+        "text": "Settings now includes a Feature catalog with search, live status filters, and 6 interactive “Try it” sandboxes (zero model cost and zero project file changes)."
+      }
+    },
+    {
+      "show": "glos",
+      "pl": {
+        "title": "Dyktowanie: „Moje słowa” i nauka z poprawek",
+        "text": "Dodaj własne nazwiska, nazwy firm i skróty dla lokalnego TinyASR (działa na komputerze i z telefonu). Desk ostrożnie uczy się też z Twoich poprawek w polach czatu z obsługą polskich odmian i szybkim „Cofnij”."
+      },
+      "en": {
+        "title": "Dictation: “My words” & learning from edits",
+        "text": "Add custom names, company terms and acronyms for local TinyASR (works on desktop and phone). Desk also carefully learns from your edits in chat fields with Polish inflection handling and quick Undo."
+      }
+    },
+    {
+      "show": "rozmowa",
+      "pl": {
+        "title": "Nagraj ekran i opowiedz",
+        "text": "Pokaż błąd zamiast go opisywać: Desk nagrywa Twój głos lokalnym TinyASR, kliknięcia (z ochroną danych wrażliwych) oraz zdjęcia ważnych chwil z podglądem i usuwaniem pojedynczych klatek przed wysłaniem do agenta.",
+        "limit": "Na Linuksie z Waylandem nagranie zapisuje głos i zdjęcia zmian ekranu (bez listy kliknięć)."
+      },
+      "en": {
+        "title": "Record screen & narrate",
+        "text": "Show a bug instead of typing it: Desk captures your voice via local TinyASR, clicks (with sensitive-data guards), and key screenshots with a review step to remove individual frames before sending to any vision-capable agent.",
+        "limit": "On Linux Wayland, recordings capture voice and screen-change snapshots without a click list."
+      }
+    },
+    {
+      "show": "automaty",
+      "pl": {
+        "title": "Powtórki z pracy agenta w przeglądarce",
+        "text": "Po udanej pracy agenta w przeglądarce Deska kliknij „Zapisz jako powtórkę”. Desk oczyści pomyłki, zamieni zmienne na pola „Zapytaj przed startem”, ukryje hasła i dane klienta, a następnym razem wykona całość bez modelu i bez ponawiania przy braku potwierdzenia."
+      },
+      "en": {
+        "title": "Replays from agent browser work",
+        "text": "After an agent finishes a browser task, click “Save as replay”. Desk strips missteps, turns variable inputs into pre-run prompts, redacts passwords and customer data, and replays it later without a model—stopping cleanly if confirmation is missing."
+      }
+    },
+    {
+      "show": "start",
+      "pl": {
+        "title": "„Kończę na dziś” i wyjście na 1–4 h — pytania z góry",
+        "text": "Przed krótszym wyjściem lub na noc Desk zbiera przewidywane decyzje od pracujących sesji na jednej karcie z odwracalną propozycją domyślną i pokazuje po powrocie, co agenci wybrali sami. Zgody hamulca nigdy nie są zatwierdzane z góry."
+      },
+      "en": {
+        "title": "“Done for today” & timed away — upfront decisions",
+        "text": "Before stepping away for 1–4 hours or overnight, Desk collects anticipated decisions from working sessions in one card with reversible defaults and reports self-taken choices when you return. Safety-brake approvals are never pre-approved."
+      }
+    }
+  ],
+  "phone": [
+    {
+      "show": "sesje",
+      "pl": {
+        "title": "Kolejka wiadomości offline na telefonie",
+        "text": "Wiadomości i zdjęcia napisane bez zasięgu czekają bezpiecznie na dysku telefonu (osobno dla każdego komputera i rozmowy) i wychodzą same po powrocie połączenia z deduplikacją po stronie komputera. Zgody hamulca, pytania i terminal nigdy nie wchodzą do kolejki."
+      },
+      "en": {
+        "title": "Offline message queue on phone",
+        "text": "Messages and photos written without a connection stay safely on disk (isolated per computer and conversation) and send automatically once back online with host-side deduplication. Approvals, agent questions and terminals are never queued."
+      }
+    }
+  ]
+}

@@ -17,6 +17,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Phone, iOS & Watch: reply by voice directly from an Apple Watch notification (routed to the exact computer and conversation via a single-use opaque reference, never for approvals or terminals), and open dictation straight from the iPhone Action Button ("Dyktuj do agenta").
 - Phone & Garmin: standalone Connect IQ 9.3+ watch app (`apps/garmin`) and optional phone bridge (`apps/mobile/modules/desk-garmin`) ready for watch trials once Connect IQ SDK 9.3+ is attached.
 
+## [2.0.31] - 2027-01-02
+
+### Added
+- Settings → Feature catalog & Try-it ("Spis funkcji"): declarative catalog of Desk features grouped into 5 categories with diacritic-insensitive search, real status filters, 6 local zero-cost interactive sandboxes (`/secret`, Safety Brake, Plan Diagram `v1 → v2`, Dictation bar, Session Cleanup dry-run, File Conflict warning), and a link from What's New.
+- Dictation "My words" & careful learning (`plan-1a2d7a1c61a-22`): local custom dictionary (`0600`) for TinyASR (desktop + phone) with a 64-hint priority budget, live `Job::RefreshHints` without helper restarts, Polish inflection `caseFamily` rules, 7 safety gates for learning from chat edits, Pending candidates tab, and one-click Undo + blacklist.
+- Record screen & narrate (`plan-1a2d7a1ca77-24`): capture a window or display with local TinyASR speech, recorded clicks (with all 7 sensitive-data guards; voice + snapshots on Linux Wayland), dHash frame deduplication (default cap 8 frames), an editable preview with per-frame deletion and privacy warning, delivery via `Attachment::Picked`, and 7-day local auto-cleanup.
+- Replays from agent browser work (`plan-1a2d7a1ce78-26`): explicit "Save as replay" after a successful agent browser turn, RAM-only semantic `BrowserTrace` (no ephemeral refs), trace cleanup stripping missteps, automatic variable prompts and PII/password redaction, `Act::Verify` confirmation check without blind retries, and `BrowserHands` execution in the shared Replays engine without model usage.
+- "Done for today" & timed away — upfront decisions (`plan-1a2d7a23339-30`): extends the existing dialog and phone/voice commands with 1 h / 2–4 h / overnight modes, collects up to 3 anticipated decisions per working session via read-only side queries without interrupting running turns, records skipped reversible defaults for the "When you're back" summary with Change/Undo actions, and strictly keeps safety-brake approvals out of upfront answers.
+- Phone: offline message queue (`plan-1a2d7a1c209-20`): persistent per-`(computer, conversation)` on-disk queue with attachment copies, fresh `uploadId` on retry, 30-minute confirmation guard, server-side `(peer_node_id, client_message_id)` deduplication (`messageDedup`), and a hard safety boundary excluding brake approvals, agent questions, terminals, and `NEW_TALK`.
+
 ## [2.0.30] - 2027-01-02
 
 ### Added
