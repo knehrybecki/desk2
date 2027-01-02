@@ -3314,3 +3314,5 @@ export interface AutomationChannelsInput {
   smtpPassword?: string;
   grokKey?: string;
 }
+
+export * from "./chatSecrets";

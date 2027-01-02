@@ -21,4 +21,20 @@
 .dc-talk .composer[data-dropping="true"]{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in oklab,var(--accent) 22%,transparent)}
 .drop-hint{position:absolute;inset:0;z-index:4;display:grid;place-items:center;border-radius:inherit;background:color-mix(in oklab,var(--elevated-2) 92%,var(--accent));color:var(--fg);font-size:var(--text-body);font-weight:600;pointer-events:none}
 
+.secret-pill{display:inline-flex;align-items:center;gap:var(--space-1\.5);min-height:28px;padding:var(--space-1) var(--space-2) var(--space-1) var(--space-2\.5);border-radius:8px;font-size:var(--text-ui);line-height:16px;background:color-mix(in oklab,var(--accent) 12%,var(--elevated));border:1px solid color-mix(in oklab,var(--accent) 32%,var(--hairline));color:var(--fg)}
+.secret-pill-name{font-weight:600;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.secret-pill-meta{font-size:var(--text-micro);color:var(--fg-subtle);font-variant-numeric:tabular-nums}
+.secret-pill.is-revoked,.secret-pill.is-expired,.secret-pill.is-missing{background:var(--elevated);border-color:var(--hairline);color:var(--fg-muted)}
+.secret-pill.is-revoked .secret-pill-name,.secret-pill.is-expired .secret-pill-name{text-decoration:line-through;color:var(--fg-subtle)}
+.secret-pill-act{display:inline-flex;align-items:center;gap:var(--space-1);min-height:20px;padding:0 var(--space-1\.5);border-radius:4px;border:none;background:transparent;color:var(--fg-muted);font-size:var(--text-micro);cursor:pointer}
+.secret-pill-act:hover{background:color-mix(in oklab,var(--rose) 12%,transparent);color:var(--rose)}
+
+.secret-detect-bar{display:flex;align-items:center;justify-content:space-between;gap:var(--space-2);flex-wrap:wrap;padding:var(--space-2) var(--space-3);border-radius:12px;background:color-mix(in oklab,var(--amber) 12%,var(--elevated));border:1px solid color-mix(in oklab,var(--amber) 34%,var(--hairline));font-size:var(--text-ui)}
+.secret-detect-left{display:flex;align-items:center;gap:var(--space-2);min-width:0;flex:1}
+.secret-field-wrap{position:relative;display:flex;align-items:center}
+.secret-eye-btn{position:absolute;right:4px;width:28px;height:28px;border:none;border-radius:8px;background:transparent;color:var(--fg-muted);display:grid;place-items:center;cursor:pointer}
+.secret-eye-btn:hover{background:var(--control-hover);color:var(--fg)}
+.secret-info-box{display:flex;align-items:flex-start;gap:var(--space-2);padding:var(--space-2\.5) var(--space-3);border-radius:12px;background:var(--canvas);border:1px solid var(--hairline);font-size:var(--text-ui);color:var(--fg-muted)}
+.secret-alert{display:flex;align-items:flex-start;gap:var(--space-2);padding:var(--space-2\.5) var(--space-3);border-radius:12px;background:color-mix(in oklab,var(--rose) 12%,var(--elevated));border:1px solid color-mix(in oklab,var(--rose) 36%,var(--hairline));font-size:var(--text-ui);color:var(--fg)}
+
 @media (prefers-reduced-motion:reduce){.attached-image button{transition:none}.attached-image.is-loading{animation:none}}
