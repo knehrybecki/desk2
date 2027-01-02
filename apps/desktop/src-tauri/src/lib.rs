@@ -99,6 +99,7 @@ pub mod file_panel_preview;
 pub mod flow;
 pub mod project;
 pub mod chat_secrets;
+pub mod manager_ledger;
 pub mod project_memory;
 pub mod project_rules;
 pub mod prompt_ai;
@@ -1982,6 +1983,81 @@ fn open_in_cloud(handle: &AppHandle, wish: Option<cloud::Wish>, agent: &str, ask
 /// opened it here and sees its terminal, so an agent that is missing may be installed in it.
 #[tauri::command(async)]
 #[allow(clippy::too_many_arguments)]
+/// Owner-only: hands an existing open session over to a Manager in the same project.
+/// Never raises the session's permissions to YOLO; counts toward the 12-session limit;
+/// marks `adopted = true` so the Manager cannot close it or remove its worktree without asking.
+#[tauri::command]
+fn adopt_session_to_manager(
+    app_handle: AppHandle,
+    lock: State<'_, lock::Lock>,
+    app: State<'_, App>,
+    chats: State<'_, chat::Chats>,
+    ledger: State<'_, manager_ledger::AppLedger>,
+    session_slug: String,
+    manager_slug: String,
+    summary: Option<String>,
+) -> Result<manager_ledger::LedgerView, String> {
+    if lock.is_locked() {
+        return Err("Desk jest zablokowany.".into());
+    }
+    if session_slug.trim().is_empty() || manager_slug.trim().is_empty() || session_slug == manager_slug {
+        return Err("Nieprawidłowa sesja lub Kierownik.".into());
+    }
+    let tiles = app.tiles(&chats);
+    let sess = tiles.iter().find(|t| t.info.slug == session_slug).ok_or_else(|| "Nie znaleziono otwartej sesji.".to_string())?;
+    let mgr = tiles.iter().find(|t| t.info.slug == manager_slug).ok_or_else(|| "Nie znaleziono sesji Kierownika.".to_string())?;
+    if !orchestrator::same_project(Path::new(&mgr.info.path), Path::new(&sess.info.path)) {
+        return Err("Można oddać tylko sesję z tego samego projektu co Kierownik.".into());
+    }
+    let open_count = tiles
+        .iter()
+        .filter(|t| tiles::parent_of(&app.hooks.state_dir, &t.info.slug).as_deref() == Some(manager_slug.as_str()))
+        .count();
+    if open_count >= manager_ledger::MAX_OPEN_SESSIONS {
+        return Err(format!(
+            "Kierownik ma już {} otwartych sesji (limit {}).",
+            open_count,
+            manager_ledger::MAX_OPEN_SESSIONS
+        ));
+    }
+    tiles::remember_parent(&app.hooks.state_dir, &session_slug, Some(&manager_slug))?;
+    let project_root = project_memory::project_of(Path::new(&mgr.info.path)).unwrap_or_else(|| mgr.info.path.clone());
+    let title = sess.title.clone().unwrap_or_else(|| sess.info.slug.clone());
+    let short = summary.unwrap_or_default();
+    ledger.0.record_open(
+        &manager_slug,
+        &project_root,
+        &session_slug,
+        &title,
+        "",
+        &sess.info.agent,
+        "",
+        true,
+        &short,
+    )?;
+    let _ = app_handle.emit(manager_ledger::EVENT, ());
+    ledger.0.view(&manager_slug)
+}
+
+/// Owner-only: detaches a previously handed-over session from a Manager.
+#[tauri::command]
+fn detach_session_from_manager(
+    app_handle: AppHandle,
+    lock: State<'_, lock::Lock>,
+    app: State<'_, App>,
+    ledger: State<'_, manager_ledger::AppLedger>,
+    session_slug: String,
+    manager_slug: String,
+) -> Result<manager_ledger::LedgerView, String> {
+    if lock.is_locked() {
+        return Err("Desk jest zablokowany.".into());
+    }
+    tiles::remember_parent(&app.hooks.state_dir, &session_slug, None)?;
+    ledger.0.detach(&manager_slug, &session_slug)?;
+    let _ = app_handle.emit(manager_ledger::EVENT, ());
+    ledger.0.view(&manager_slug)
+}
+
 fn open_session(
     handle: AppHandle,
     lock: State<lock::Lock>,
@@ -4534,6 +4610,7 @@ impl mcp::McpHost for DesktopMcpHost {
         // The task is the last argument. A chat adds the memory of the project by itself.
         if let Some(text) = extra.as_mut().and_then(|args| args.last_mut()) {
             *text = project_memory::before_task(&self.app, project_dir, std::mem::take(text));
+            *text = manager_ledger::before_subsession_task(&self.app, project_dir, std::mem::take(text));
         }
         // The task goes to what the tile will show, chat or terminal. Without the window that is not known: a task in
         // the terminal under an empty chat would look lost.
@@ -4669,7 +4746,8 @@ impl mcp::McpHost for DesktopMcpHost {
         let tile = self.app.state::<App>().tiles(&self.app.state::<chat::Chats>()).into_iter().find(|t| t.info.slug == slug)?.info;
         // The person may have moved its chat to another account.
         let (agent, account) = phone_host::chat_agent(&self.app, slug).unwrap_or((tile.agent, Some(tile.account)));
-        Some(mcp::Child { path: tile.path, agent, account: account.filter(|id| !id.is_empty()) })
+        let adopted = self.app.state::<manager_ledger::AppLedger>().0.is_adopted(parent, slug);
+        Some(mcp::Child { path: tile.path, agent, account: account.filter(|id| !id.is_empty()), adopted })
     }
 
     fn open_children(&self, parent: &str) -> usize {
@@ -5650,6 +5728,7 @@ pub fn run() {
             rejected::setup(app.handle(), &support);
             chat_secrets::setup(app.handle(), &support);
             project_memory::setup(app.handle(), &support);
+            manager_ledger::setup(app.handle(), &support);
             project_rules::setup(app.handle(), &support);
             let mut disabled_guardian = saved.guardian.clone();
             disabled_guardian.enabled = false;
@@ -5717,6 +5796,11 @@ pub fn run() {
             chat_secrets::chat_secret_create,
             chat_secrets::chat_secret_revoke,
             chat_secrets::chat_secret_status,
+            manager_ledger::manager_ledger_view,
+            manager_ledger::manager_rule_add,
+            manager_ledger::manager_rule_remove,
+            adopt_session_to_manager,
+            detach_session_from_manager,
             project_memory::project_memory_view,
             project_memory::project_memory_check,
             project_memory::project_memory_save,

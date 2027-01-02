@@ -431,6 +431,8 @@ export interface HistorySession {
   tile: string | null;
   /** It was in Manager mode. In an older conversation known only after its messages are counted. */
   manager?: boolean;
+  /** Handed over by the owner to a Manager; Manager cannot close it or remove its worktree without asking. */
+  adopted?: boolean;
   /** The conversation that gave this one its work. */
   lead?: string | null;
   /** How many conversations it gave work to. */

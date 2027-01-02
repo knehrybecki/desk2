@@ -27,6 +27,9 @@ export interface TreeProps {
   onComputer: () => void; onOpen: (slug: string) => void;
   /** Asks before closing and ending the session (same flow as its menu). */
   onCloseSession?: (slug: string, reset?: () => void) => void;
+  /** Owner-only: hands an open session over to a Manager in the same project, or detaches it. */
+  onAdoptSession?: (slug: string) => void;
+  onDetachSession?: (slug: string) => void;
   /** `project`: the folder of the project whose plus was pressed. */
   onNew: (project?: string) => void; onProject: (place: Place) => void;
   /** Optional front state per project path (absent on older Desk). */
