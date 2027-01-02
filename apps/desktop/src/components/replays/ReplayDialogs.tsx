@@ -29,14 +29,17 @@ export function RecordIntroDialog({
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
-  const missingPane: "accessibility" | "inputMonitoring" | null = permissions
-    ? !permissions.accessibility
-      ? "accessibility"
-      : permissions.inputMonitoring === false
-        ? "inputMonitoring"
-        : null
-    : null;
-  const unsupported = permissions ? !permissions.supported : false;
+  const isWayland = Boolean(permissions?.session?.startsWith("wayland"));
+  const isMacPlatform = permissions?.platform ? permissions.platform === "macos" : true;
+  const unsupported = permissions ? !permissions.supported || isWayland : false;
+  const missingPane: "accessibility" | "inputMonitoring" | null =
+    permissions && !unsupported && isMacPlatform
+      ? !permissions.accessibility
+        ? "accessibility"
+        : permissions.inputMonitoring === false
+          ? "inputMonitoring"
+          : null
+      : null;
 
   const permBadges: { label: string; ok: boolean }[] = [
     { label: tr("Dostępność"), ok: permissions ? permissions.accessibility : true },
