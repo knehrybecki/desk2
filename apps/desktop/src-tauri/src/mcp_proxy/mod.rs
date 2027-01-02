@@ -233,6 +233,59 @@ pub fn wrap_command(support: &Path, def: &ProxyServerDef) -> Result<(String, Vec
     ))
 }
 
+/// Wrap stdio entries in a Claude `--mcp-config` JSON object (`{ "mcpServers": { ... } }`)
+/// when lazy MCP is enabled and the server is not marked eager.
+pub fn wrap_claude_mcp_json(support: &Path, root: &mut Value) {
+    let settings = load_settings(support);
+    if !settings.enabled {
+        return;
+    }
+    let Some(servers) = root.get_mut("mcpServers").and_then(Value::as_object_mut) else {
+        return;
+    };
+    for (name, entry) in servers.iter_mut() {
+        let Some(obj) = entry.as_object_mut() else { continue };
+        let Some(command) = obj.get("command").and_then(Value::as_str).map(String::from) else {
+            continue;
+        };
+        let args: Vec<String> = obj
+            .get("args")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(String::from)
+            .collect();
+        if !should_wrap_stdio(&settings, name, &command, &args) {
+            continue;
+        }
+        let env: BTreeMap<String, String> = obj
+            .get("env")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flatten()
+            .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
+            .collect();
+        let cwd = obj.get("cwd").and_then(Value::as_str).map(String::from);
+        let def = ProxyServerDef {
+            id: safe_id(name),
+            name: name.clone(),
+            command,
+            args,
+            env,
+            cwd,
+        };
+        if let Ok((exe, proxy_args)) = wrap_command(support, &def) {
+            obj.insert("command".into(), Value::String(exe));
+            obj.insert(
+                "args".into(),
+                Value::Array(proxy_args.into_iter().map(Value::String).collect()),
+            );
+            obj.remove("env");
+        }
+    }
+}
+
 fn load_runtime(support: &Path) -> BTreeMap<String, RuntimeEntry> {
     let path = base_dir(support).join(RUNTIME_FILE);
     std::fs::read(&path)
@@ -754,5 +807,23 @@ mod tests {
         assert_eq!(v["id"], 9);
         assert_eq!(v["error"]["code"], -32000);
         assert_eq!(v["error"]["data"]["stderr"], "ENOENT: uvx");
+    }
+
+    #[test]
+    fn wrap_claude_mcp_json_respects_enabled_and_eager() {
+        let dir = tempfile::tempdir().unwrap();
+        set_server_eager(dir.path(), "watcher", true).unwrap();
+        let mut cfg = json!({
+            "mcpServers": {
+                "browser-use": { "command": "uvx", "args": ["browser-use"], "env": { "SECRET": "top" } },
+                "watcher": { "command": "node", "args": ["watch.js"] },
+                "desk": { "type": "http", "url": "http://127.0.0.1:1234/mcp" }
+            }
+        });
+        wrap_claude_mcp_json(dir.path(), &mut cfg);
+        assert_eq!(cfg["mcpServers"]["browser-use"]["args"][0], "--mcp-proxy");
+        assert!(cfg["mcpServers"]["browser-use"].get("env").is_none());
+        assert_eq!(cfg["mcpServers"]["watcher"]["command"], "node");
+        assert_eq!(cfg["mcpServers"]["desk"]["type"], "http");
     }
 }

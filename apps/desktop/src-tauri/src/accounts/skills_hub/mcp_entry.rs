@@ -308,8 +308,35 @@ fn wanted(spec: &McpSpec, agent: &str, key: &str) -> Result<Value, String> {
             _ => {}
         }
     } else {
-        let command = fill(config["command"].as_str().ok_or_else(|| "Brak polecenia serwera MCP.".to_string())?, plain, agent)?;
-        let args = config["args"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|arg| fill(arg, plain, agent)).collect::<Result<Vec<_>, _>>()?;
+        let mut command = fill(config["command"].as_str().ok_or_else(|| "Brak polecenia serwera MCP.".to_string())?, plain, agent)?;
+        let mut args = config["args"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|arg| fill(arg, plain, agent)).collect::<Result<Vec<_>, _>>()?;
+        let support = crate::env::support_dir();
+        let lazy_settings = crate::mcp_proxy::load_settings(&support);
+        let wrapped_lazy = if crate::mcp_proxy::should_wrap_stdio(&lazy_settings, &spec.name, &command, &args) {
+            let mut env_map = std::collections::BTreeMap::new();
+            for (k, v) in pairs(config, "env") {
+                if let Ok(filled_v) = fill(&v, Refs::None, agent) {
+                    env_map.insert(k, filled_v);
+                }
+            }
+            let def = crate::mcp_proxy::ProxyServerDef {
+                id: crate::mcp_proxy::safe_id(&spec.name),
+                name: spec.name.clone(),
+                command: command.clone(),
+                args: args.clone(),
+                env: env_map,
+                cwd: config["cwd"].as_str().map(String::from),
+            };
+            if let Ok((exe, proxy_args)) = crate::mcp_proxy::wrap_command(&support, &def) {
+                command = exe;
+                args = proxy_args;
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        };
         if agent == "opencode" {
             entry.insert("type".into(), "local".into());
             entry.insert("command".into(), std::iter::once(command).chain(args).collect::<Vec<_>>().into());
@@ -317,16 +344,18 @@ fn wanted(spec: &McpSpec, agent: &str, key: &str) -> Result<Value, String> {
             entry.insert("command".into(), command.into());
             entry.insert("args".into(), args.into());
         }
-        if agent == "codex" {
-            let (mut fixed, mut named) = (serde_json::Map::new(), Vec::new());
-            for (name, value) in pairs(config, "env") {
-                if whole_ref(&value) == Some(name.as_str()) { named.push(name); } else { fixed.insert(name, fill(&value, Refs::None, agent)?.into()); }
+        if !wrapped_lazy {
+            if agent == "codex" {
+                let (mut fixed, mut named) = (serde_json::Map::new(), Vec::new());
+                for (name, value) in pairs(config, "env") {
+                    if whole_ref(&value) == Some(name.as_str()) { named.push(name); } else { fixed.insert(name, fill(&value, Refs::None, agent)?.into()); }
+                }
+                if !fixed.is_empty() { entry.insert("env".into(), fixed.into()); }
+                if !named.is_empty() { entry.insert("env_vars".into(), named.into()); }
+            } else {
+                let env = filled("env")?;
+                if !env.is_empty() { let field = if agent == "opencode" { "environment" } else { "env" }; entry.insert(field.into(), env.into()); }
             }
-            if !fixed.is_empty() { entry.insert("env".into(), fixed.into()); }
-            if !named.is_empty() { entry.insert("env_vars".into(), named.into()); }
-        } else {
-            let env = filled("env")?;
-            if !env.is_empty() { let field = if agent == "opencode" { "environment" } else { "env" }; entry.insert(field.into(), env.into()); }
         }
         if let Some(cwd) = config["cwd"].as_str().filter(|_| agent != "grok") { entry.insert("cwd".into(), fill(cwd, plain, agent)?.into()); }
         if agent == "mistral-vibe" { entry.insert("transport".into(), "stdio".into()); }
