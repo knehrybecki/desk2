@@ -2664,8 +2664,23 @@ fn open_chat<R: tauri::Runtime>(
     };
     let chats = handle.state::<Chats>();
     let key = chat_id.clone();
+    let conflict_cwd = config.cwd.clone();
+    let conflict_agent = config.agent.program().to_string();
     chats
         .start_with_mcp(chat_id.clone(), config, resume, desk_mcp, move |event| {
+            if let ChatEvent::ToolResult { changes, .. } = &event
+                && !changes.is_empty()
+            {
+                crate::conflicts::observe_changes(
+                    &app,
+                    &conflict_cwd,
+                    &chat_id,
+                    &chat_id,
+                    &conflict_agent,
+                    "current",
+                    changes,
+                );
+            }
             if let Some(limits) = &limits {
                 limits.lock().unwrap_or_else(|e| e.into_inner()).see(&crate::env::support_dir(), &chat_id, &event);
             }
