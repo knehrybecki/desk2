@@ -1,0 +1,1183 @@
+<!doctype html>
+<html lang="pl" data-theme="obsidian">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Cofnij — sterowanie komputerem (makieta Deska)</title>
+<style>
+/* Tokeny 1:1 z packages/ui/src/styles/tokens.css oraz docs/LAYOUT.md */
+:root, [data-theme="obsidian"] {
+  --stage: #0A0A0B;
+  --canvas: #0E0E10;
+  --rail: #121215;
+  --elevated: #17171B;
+  --elevated-2: #1F1F24;
+  --hairline: rgba(255,255,255,0.08);
+  --hairline-strong: rgba(255,255,255,0.15);
+  --fg: #F2F2F5;
+  --fg-muted: #B8B8C2;
+  --fg-subtle: #9A9AA6;
+  --accent: #8EA8CF;
+  --emerald: #5CC292;
+  --amber: #DEB055;
+  --rose: #E5827E;
+  --cta-bg: #F2F2F5;
+  --cta-fg: #0A0A0B;
+  --agent-claude: #E89272;
+  --control: color-mix(in oklab, var(--hairline-strong) 32%, transparent);
+  --control-hover: color-mix(in oklab, var(--hairline-strong) 64%, transparent);
+  --control-on: var(--hairline-strong);
+  --shadow-window: 0 32px 90px -24px rgba(0,0,0,0.75), 0 0 0 1px var(--hairline);
+  --shadow-control: 0 1px 2px rgba(0,0,0,0.16);
+  --font-sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, monospace;
+  color-scheme: dark;
+}
+[data-theme="light"] {
+  --stage: #ECECEF;
+  --canvas: #F7F7F8;
+  --rail: #F1F1F4;
+  --elevated: #FFFFFF;
+  --elevated-2: #EFEFF3;
+  --hairline: rgba(15,23,42,0.09);
+  --hairline-strong: rgba(15,23,42,0.17);
+  --fg: #111114;
+  --fg-muted: #44444D;
+  --fg-subtle: #5E5E68;
+  --accent: #365694;
+  --emerald: #226845;
+  --amber: #7B4A04;
+  --rose: #AC2828;
+  --cta-bg: #111114;
+  --cta-fg: #FFFFFF;
+  --agent-claude: #993C1C;
+  --control: var(--elevated);
+  --control-hover: color-mix(in oklab, var(--elevated-2) 60%, var(--elevated));
+  --control-on: color-mix(in oklab, var(--fg) 10%, var(--elevated));
+  --shadow-window: 0 28px 72px -24px rgba(15,23,42,0.22), 0 0 0 1px var(--hairline);
+  --shadow-control: 0 1px 2px rgba(0,0,0,0.06);
+  color-scheme: light;
+}
+
+* { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  padding: 0;
+  background: var(--stage);
+  color: var(--fg);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Pasek sterowania makietą (poza oknem Deska) */
+.proto-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 12px 20px;
+  background: var(--rail);
+  border-bottom: 1px solid var(--hairline);
+}
+.proto-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.proto-badge {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: color-mix(in oklab, var(--accent) 14%, transparent);
+  color: var(--accent);
+}
+.proto-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.seg {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--canvas);
+  border: 1px solid var(--hairline);
+  gap: 2px;
+}
+.seg button {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--fg-muted);
+  font: inherit;
+  font-size: 12px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease, transform 140ms ease;
+}
+.seg button:hover { color: var(--fg); }
+.seg button:active { transform: scale(0.97); }
+.seg button[aria-pressed="true"] {
+  background: var(--elevated-2);
+  color: var(--fg);
+  font-weight: 500;
+  box-shadow: var(--shadow-control);
+}
+
+/* Scena okna Deska */
+.stage-wrap {
+  padding: 20px;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  min-height: calc(100vh - 56px);
+}
+.desk-window {
+  width: 1100px;
+  max-width: 100%;
+  height: 680px;
+  background: var(--canvas);
+  border-radius: 16px;
+  box-shadow: var(--shadow-window);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  transition: width 200ms ease, height 200ms ease;
+}
+.desk-window.is-narrow {
+  width: 800px;
+  height: 500px;
+}
+
+/* Pasek tytułu okna */
+.win-top {
+  height: 40px;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 12px;
+  background: var(--rail);
+  border-bottom: 1px solid var(--hairline);
+}
+.win-dots {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.win-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 9999px;
+  background: var(--hairline-strong);
+}
+.win-title {
+  font-size: 12px;
+  color: var(--fg-muted);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.win-os {
+  font-size: 11px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--hairline);
+  color: var(--fg-subtle);
+}
+
+/* Układ wnętrza okna: lewy pasek + czat + panel kroków sterowania */
+.win-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+}
+.left-rail {
+  width: 68px;
+  flex: 0 0 auto;
+  background: var(--rail);
+  border-right: 1px solid var(--hairline);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 12px 6px;
+  gap: 8px;
+}
+.desk-window.is-narrow .left-rail {
+  width: 52px;
+  padding: 8px 4px;
+}
+.rail-btn {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 4px;
+  border-radius: 8px;
+  color: var(--fg-subtle);
+  font-size: 11px;
+  text-align: center;
+}
+.rail-btn.is-active {
+  background: var(--elevated-2);
+  color: var(--fg);
+}
+.desk-window.is-narrow .rail-btn span { display: none; }
+
+/* Główna kolumna czatu (kontekst rozmowy z agentem) */
+.chat-col {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--hairline);
+}
+.desk-window.is-narrow .chat-col {
+  display: none;
+}
+.chat-head {
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--hairline);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.chat-head h1 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.chat-sub {
+  font-size: 12px;
+  color: var(--fg-subtle);
+}
+.chat-scroll {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.msg-user {
+  align-self: flex-end;
+  max-width: 82%;
+  padding: 10px 12px;
+  border-radius: 16px 16px 4px 16px;
+  background: var(--elevated);
+  border: 1px solid var(--hairline);
+  font-size: 13px;
+}
+.msg-agent {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 92%;
+}
+.agent-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+.agent-dot {
+  width: 20px;
+  height: 20px;
+  border-radius: 9999px;
+  background: var(--agent-claude);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+}
+.inline-trail {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--elevated);
+  border: 1px solid var(--hairline);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+.inline-trail strong { color: var(--fg); font-weight: 500; }
+
+/* Panel główny tej makiety: Kroki sterowania komputerem i Cofnij */
+.undo-pane {
+  width: 440px;
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  background: var(--canvas);
+  min-height: 0;
+}
+.desk-window.is-narrow .undo-pane {
+  width: 100%;
+  flex: 1 1 auto;
+}
+.undo-head {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--rail);
+}
+.undo-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.undo-head h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.count-pill {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--elevated-2);
+  color: var(--fg-muted);
+}
+.undo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Przyciski Tafli (docs/UI.md) */
+.btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  border: 1px solid var(--hairline-strong);
+  background: var(--control);
+  color: var(--fg);
+  box-shadow: var(--shadow-control);
+  transition: background 140ms ease, transform 140ms ease, border-color 140ms ease;
+}
+.btn:hover:not(:disabled) { background: var(--control-hover); }
+.btn:active:not(:disabled) { transform: scale(0.97); }
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.btn[data-busy="true"] {
+  opacity: 1;
+  cursor: progress;
+}
+.btn-primary {
+  background: var(--cta-bg);
+  color: var(--cta-fg);
+  border-color: transparent;
+}
+.btn-primary:hover:not(:disabled) {
+  filter: brightness(0.92);
+  background: var(--cta-bg);
+}
+.btn-quiet {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  color: var(--fg-muted);
+}
+.btn-quiet:hover:not(:disabled) {
+  background: var(--control);
+  color: var(--fg);
+}
+.btn-sm {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
+/* Baner weryfikacji po cofnięciu */
+.verify-banner {
+  margin: 12px 16px 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--hairline);
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 12px;
+}
+.verify-banner.is-ok {
+  background: color-mix(in oklab, var(--emerald) 10%, var(--elevated));
+  border-color: color-mix(in oklab, var(--emerald) 30%, transparent);
+}
+.verify-banner.is-err {
+  background: color-mix(in oklab, var(--rose) 10%, var(--elevated));
+  border-color: color-mix(in oklab, var(--rose) 35%, transparent);
+}
+.verify-banner.is-busy {
+  background: color-mix(in oklab, var(--accent) 10%, var(--elevated));
+  border-color: color-mix(in oklab, var(--accent) 30%, transparent);
+}
+.verify-banner[hidden] { display: none; }
+.verify-body { flex: 1 1 auto; min-width: 0; }
+.verify-title { font-weight: 600; color: var(--fg); margin-bottom: 2px; }
+.verify-desc { color: var(--fg-muted); }
+
+/* Lista kroków w stylu Nici */
+.steps-scroll {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 12px 16px 16px;
+}
+.thread {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.step-item {
+  position: relative;
+  display: flex;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--elevated);
+  border: 1px solid var(--hairline);
+  transition: background 140ms ease, border-color 140ms ease;
+}
+.step-item.is-undone {
+  opacity: 0.62;
+  background: transparent;
+  border-style: dashed;
+}
+.step-item.is-locked {
+  opacity: 0.58;
+  background: transparent;
+}
+.step-item.is-brake {
+  background: color-mix(in oklab, var(--amber) 9%, var(--elevated));
+  border-color: color-mix(in oklab, var(--amber) 34%, transparent);
+}
+.step-item.is-failed {
+  background: color-mix(in oklab, var(--rose) 9%, var(--elevated));
+  border-color: color-mix(in oklab, var(--rose) 36%, transparent);
+}
+.step-item.is-busy {
+  border-color: color-mix(in oklab, var(--accent) 45%, transparent);
+}
+
+.step-node {
+  width: 24px;
+  height: 24px;
+  flex: 0 0 auto;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--elevated-2);
+  color: var(--fg-muted);
+  margin-top: 1px;
+}
+.step-item.is-brake .step-node {
+  background: color-mix(in oklab, var(--amber) 18%, transparent);
+  color: var(--amber);
+}
+.step-item.is-undone .step-node {
+  background: color-mix(in oklab, var(--emerald) 16%, transparent);
+  color: var(--emerald);
+}
+.step-item.is-failed .step-node {
+  background: color-mix(in oklab, var(--rose) 18%, transparent);
+  color: var(--rose);
+}
+
+.step-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.step-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.step-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--fg);
+}
+.step-time {
+  font-size: 11px;
+  color: var(--fg-subtle);
+  font-variant-numeric: tabular-nums;
+  flex: 0 0 auto;
+}
+.step-diff {
+  font-size: 12px;
+  color: var(--fg-muted);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+}
+.diff-old {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: color-mix(in oklab, var(--rose) 12%, transparent);
+  color: var(--fg-muted);
+  text-decoration: line-through;
+}
+.diff-new {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: color-mix(in oklab, var(--emerald) 12%, transparent);
+  color: var(--fg);
+}
+.step-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 8px;
+  margin-top: 2px;
+}
+.step-app {
+  font-size: 11px;
+  color: var(--fg-subtle);
+}
+.tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+.tag-amber {
+  background: color-mix(in oklab, var(--amber) 14%, transparent);
+  color: var(--amber);
+}
+.tag-ok {
+  background: color-mix(in oklab, var(--emerald) 14%, transparent);
+  color: var(--emerald);
+}
+.tag-err {
+  background: color-mix(in oklab, var(--rose) 14%, transparent);
+  color: var(--rose);
+}
+.tag-muted {
+  background: var(--elevated-2);
+  color: var(--fg-subtle);
+}
+
+/* Pozioma linia granicy hamulca */
+.brake-divider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0;
+  font-size: 11px;
+  color: var(--amber);
+}
+.brake-divider::before,
+.brake-divider::after {
+  content: "";
+  flex: 1 1 auto;
+  height: 1px;
+  background: color-mix(in oklab, var(--amber) 35%, transparent);
+}
+
+/* Stan pusty */
+.empty-state {
+  padding: 36px 20px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  color: var(--fg-muted);
+}
+.empty-state[hidden] { display: none; }
+.empty-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: var(--elevated);
+  border: 1px solid var(--hairline);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--fg-subtle);
+}
+.empty-title { font-size: 14px; font-weight: 600; color: var(--fg); }
+.empty-desc { font-size: 12px; max-width: 280px; }
+
+/* Kręcące się kółko wyłącznie w trakcie cofania */
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+.spinner {
+  width: 13px;
+  height: 13px;
+  border-radius: 9999px;
+  border: 2px solid color-mix(in oklab, currentColor 25%, transparent);
+  border-top-color: currentColor;
+  animation: spin 1.1s linear infinite;
+  flex: 0 0 auto;
+}
+@media (prefers-reduced-motion: reduce) {
+  .spinner { animation: none; }
+  .btn, .desk-window { transition: none; }
+}
+</style>
+</head>
+<body>
+
+<div class="proto-bar" role="region" aria-label="Sterowanie podglądem makiety">
+  <div class="proto-title">
+    <span>Makieta: „Cofnij” dla sterowania komputerem</span>
+    <span class="proto-badge">Desk UI · Bungee + Hamulec</span>
+  </div>
+  <div class="proto-controls">
+    <div class="seg" role="group" aria-label="Motyw">
+      <button type="button" data-set-theme="obsidian" aria-pressed="true">Ciemny</button>
+      <button type="button" data-set-theme="light" aria-pressed="false">Jasny</button>
+    </div>
+    <div class="seg" role="group" aria-label="Rozmiar okna">
+      <button type="button" data-set-size="std" aria-pressed="true">Standardowe</button>
+      <button type="button" data-set-size="narrow" aria-pressed="false">Wąskie 800×500</button>
+    </div>
+    <div class="seg" role="group" aria-label="Scenariusz">
+      <button type="button" data-set-scene="mixed" aria-pressed="true">Po pracy</button>
+      <button type="button" data-set-scene="busy" aria-pressed="false">W trakcie</button>
+      <button type="button" data-set-scene="conflict" aria-pressed="false">Błąd weryfikacji</button>
+      <button type="button" data-set-scene="empty" aria-pressed="false">Pusty</button>
+    </div>
+    <button type="button" class="btn btn-quiet" id="btn-reset">Resetuj</button>
+  </div>
+</div>
+
+<div class="stage-wrap">
+  <div class="desk-window" id="desk-window">
+    <div class="win-top">
+      <div class="win-dots" aria-hidden="true">
+        <span class="win-dot"></span><span class="win-dot"></span><span class="win-dot"></span>
+      </div>
+      <div class="win-title">
+        <span>Desk · Rozmowa z Claude</span>
+        <span class="win-os">macOS · Windows · Linux</span>
+      </div>
+      <div style="width:46px"></div>
+    </div>
+
+    <div class="win-body">
+      <nav class="left-rail" aria-label="Nawigacja">
+        <div class="rail-btn">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8M12 18v3"/></svg>
+          <span>Sesje</span>
+        </div>
+        <div class="rail-btn is-active">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          <span>Rozmowy</span>
+        </div>
+        <div class="rail-btn">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v18M3 12h18"/></svg>
+          <span>Ekrany</span>
+        </div>
+      </nav>
+
+      <section class="chat-col" aria-label="Rozmowa">
+        <div class="chat-head">
+          <div>
+            <h1>Przygotowanie oferty w Poczcie i Arkuszu</h1>
+            <div class="chat-sub">Sterowanie komputerem włączone · Esc Esc zatrzymuje wszystko</div>
+          </div>
+          <span class="tag tag-ok">Gotowe</span>
+        </div>
+        <div class="chat-scroll">
+          <div class="msg-user">
+            Uzupełnij numer oferty w Arkuszu, zaznacz rabat 5%, zapisz plik i wyślij szkic do działu sprzedaży, potem dopisz notatkę w Kalendarzu.
+          </div>
+          <div class="msg-agent">
+            <div class="agent-row">
+              <span class="agent-dot">C</span>
+              <span>Claude · przed chwilą</span>
+            </div>
+            <div>
+              Wykonałem 6 kroków w Arkuszu, Poczcie i Kalendarzu. Przed wysłaniem wiadomości zatrzymał mnie hamulec Deska i poczekałem na Twoją zgodę.
+            </div>
+            <div class="inline-trail">
+              <span><strong>Sterowanie komputerem</strong> · 6 kroków (3 odwracalne po ostatniej granicy)</span>
+              <span class="tag tag-muted">Otwarte obok →</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <aside class="undo-pane" aria-label="Kroki sterowania komputerem">
+        <div class="undo-head">
+          <div class="undo-head-row">
+            <h2>
+              <span>Kroki na komputerze</span>
+              <span class="count-pill" id="step-count">6</span>
+            </h2>
+            <span class="step-app" id="undo-limit-note">3 do cofnięcia</span>
+          </div>
+          <div class="undo-actions">
+            <button type="button" class="btn btn-primary" id="btn-undo-last">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 14 4 9l5-5"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>
+              <span>Cofnij ostatni</span>
+            </button>
+            <button type="button" class="btn" id="btn-undo-all">
+              <span>Cofnij całe zadanie</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="verify-banner is-ok" id="verify-banner" hidden role="status" aria-live="polite">
+          <div id="verify-icon" style="margin-top:2px"></div>
+          <div class="verify-body">
+            <div class="verify-title" id="verify-title"></div>
+            <div class="verify-desc" id="verify-desc"></div>
+          </div>
+          <button type="button" class="btn btn-quiet btn-sm" id="btn-close-banner" aria-label="Zamknij komunikat">✕</button>
+        </div>
+
+        <div class="steps-scroll">
+          <div class="empty-state" id="empty-state" hidden>
+            <div class="empty-icon">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 14 4 9l5-5"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>
+            </div>
+            <div class="empty-title">Brak kroków do cofnięcia</div>
+            <div class="empty-desc">Gdy agent kliknie, wpisze tekst lub zmieni ustawienie w programie na komputerze, każdy krok pojawi się tutaj z przyciskiem „Cofnij”.</div>
+          </div>
+
+          <div class="thread" id="steps-list">
+            <!-- Statyczny HTML domyślnego widoku (widoczny od razu także bez JS) -->
+            <div class="step-item">
+              <div class="step-node" aria-hidden="true">✎</div>
+              <div class="step-main">
+                <div class="step-top">
+                  <span class="step-title">Wpisanie tekstu w polu „Notatka”</span>
+                  <span class="step-time">13:44:18</span>
+                </div>
+                <div class="step-diff">
+                  <span class="diff-old">puste</span> → <span class="diff-new">Oferta #2027-04 wysłana</span>
+                </div>
+                <div class="step-meta">
+                  <span class="step-app">Kalendarz · Spotkanie zespołu</span>
+                  <button type="button" class="btn btn-sm">Cofnij</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="step-item">
+              <div class="step-node" aria-hidden="true">☑</div>
+              <div class="step-main">
+                <div class="step-top">
+                  <span class="step-title">Zaznaczenie pola „Przypomnij jutro”</span>
+                  <span class="step-time">13:44:12</span>
+                </div>
+                <div class="step-diff">
+                  <span class="diff-old">wyłączone</span> → <span class="diff-new">włączone</span>
+                </div>
+                <div class="step-meta">
+                  <span class="step-app">Kalendarz · Spotkanie zespołu</span>
+                  <button type="button" class="btn btn-sm">Cofnij do tego kroku</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="step-item">
+              <div class="step-node" aria-hidden="true">⧉</div>
+              <div class="step-main">
+                <div class="step-top">
+                  <span class="step-title">Przełączenie okna na Kalendarz</span>
+                  <span class="step-time">13:44:05</span>
+                </div>
+                <div class="step-diff">
+                  <span class="diff-old">Poczta</span> → <span class="diff-new">Kalendarz</span>
+                </div>
+                <div class="step-meta">
+                  <span class="step-app">Przełączenie fokusu</span>
+                  <button type="button" class="btn btn-sm">Cofnij do tego kroku</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="brake-divider">Granica cofania — dalej nie cofniesz automatycznie</div>
+
+            <div class="step-item is-brake">
+              <div class="step-node" aria-hidden="true">⚠</div>
+              <div class="step-main">
+                <div class="step-top">
+                  <span class="step-title">Kliknięcie „Wyślij” (wiadomość e-mail)</span>
+                  <span class="step-time">13:43:51</span>
+                </div>
+                <div class="step-diff">Do: sprzedaz@przyklad.pl · Temat: Oferta #2027-04</div>
+                <div class="step-meta">
+                  <span class="tag tag-amber">Nie da się cofnąć — wymagało zgody hamulca</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="step-item is-locked">
+              <div class="step-node" aria-hidden="true">💾</div>
+              <div class="step-main">
+                <div class="step-top">
+                  <span class="step-title">Zapis pliku „oferta-2027-04.xlsx”</span>
+                  <span class="step-time">13:43:29</span>
+                </div>
+                <div class="step-diff">Zapisano zmiany w arkuszu (kopia sprzed zapisu)</div>
+                <div class="step-meta">
+                  <span class="step-app">Arkusz · za granicą hamulca</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="step-item is-locked">
+              <div class="step-node" aria-hidden="true">☑</div>
+              <div class="step-main">
+                <div class="step-top">
+                  <span class="step-title">Zaznaczenie „Rabat 5%”</span>
+                  <span class="step-time">13:43:14</span>
+                </div>
+                <div class="step-diff">
+                  <span class="diff-old">wyłączone</span> → <span class="diff-new">włączone</span>
+                </div>
+                <div class="step-meta">
+                  <span class="step-app">Arkusz · za granicą hamulca</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  const INITIAL_STEPS = [
+    {
+      id: "s6", icon: "✎", title: "Wpisanie tekstu w polu „Notatka”", time: "13:44:18",
+      oldVal: "puste", newVal: "Oferta #2027-04 wysłana",
+      app: "Kalendarz · Spotkanie zespołu", reversible: true, state: "done", willFail: false
+    },
+    {
+      id: "s5", icon: "☑", title: "Zaznaczenie pola „Przypomnij jutro”", time: "13:44:12",
+      oldVal: "wyłączone", newVal: "włączone",
+      app: "Kalendarz · Spotkanie zespołu", reversible: true, state: "done", willFail: false
+    },
+    {
+      id: "s4", icon: "⧉", title: "Przełączenie okna na Kalendarz", time: "13:44:05",
+      oldVal: "Poczta", newVal: "Kalendarz",
+      app: "Przełączenie fokusu", reversible: true, state: "done", willFail: false
+    },
+    {
+      id: "s3", icon: "⚠", title: "Kliknięcie „Wyślij” (wiadomość e-mail)", time: "13:43:51",
+      desc: "Do: sprzedaz@przyklad.pl · Temat: Oferta #2027-04",
+      app: "Poczta", reversible: false, state: "brake"
+    },
+    {
+      id: "s2", icon: "💾", title: "Zapis pliku „oferta-2027-04.xlsx”", time: "13:43:29",
+      desc: "Zapisano zmiany w arkuszu (kopia sprzed zapisu)",
+      app: "Arkusz", reversible: true, state: "locked"
+    },
+    {
+      id: "s1", icon: "☑", title: "Zaznaczenie „Rabat 5%”", time: "13:43:14",
+      oldVal: "wyłączone", newVal: "włączone",
+      app: "Arkusz", reversible: true, state: "locked"
+    }
+  ];
+
+  let steps = [];
+  let busy = false;
+  let banner = null;
+
+  const listEl = document.getElementById("steps-list");
+  const emptyEl = document.getElementById("empty-state");
+  const countEl = document.getElementById("step-count");
+  const limitNoteEl = document.getElementById("undo-limit-note");
+  const btnLast = document.getElementById("btn-undo-last");
+  const btnAll = document.getElementById("btn-undo-all");
+  const bannerEl = document.getElementById("verify-banner");
+  const bannerIcon = document.getElementById("verify-icon");
+  const bannerTitle = document.getElementById("verify-title");
+  const bannerDesc = document.getElementById("verify-desc");
+  const winEl = document.getElementById("desk-window");
+
+  function cloneSteps() {
+    return INITIAL_STEPS.map(s => Object.assign({}, s));
+  }
+
+  function setBanner(kind, title, desc) {
+    banner = { kind, title, desc };
+    renderBanner();
+  }
+
+  function renderBanner() {
+    if (!banner) {
+      bannerEl.hidden = true;
+      return;
+    }
+    bannerEl.hidden = false;
+    bannerEl.className = "verify-banner " + (banner.kind === "ok" ? "is-ok" : banner.kind === "err" ? "is-err" : "is-busy");
+    if (banner.kind === "busy") {
+      bannerIcon.innerHTML = '<div class="spinner" style="color:var(--accent)"></div>';
+    } else if (banner.kind === "ok") {
+      bannerIcon.innerHTML = '<span style="color:var(--emerald);font-weight:700">✓</span>';
+    } else {
+      bannerIcon.innerHTML = '<span style="color:var(--rose);font-weight:700">✕</span>';
+    }
+    bannerTitle.textContent = banner.title;
+    bannerDesc.textContent = banner.desc;
+  }
+
+  function undoableIndices() {
+    const out = [];
+    for (let i = 0; i < steps.length; i++) {
+      const s = steps[i];
+      if (!s.reversible) break;
+      if (s.state === "done" || s.state === "failed") out.push(i);
+    }
+    return out;
+  }
+
+  function render() {
+    const undoable = undoableIndices();
+    countEl.textContent = String(steps.length);
+    emptyEl.hidden = steps.length > 0;
+    listEl.hidden = steps.length === 0;
+
+    if (steps.length === 0) {
+      limitNoteEl.textContent = "Brak kroków";
+    } else if (undoable.length === 0) {
+      limitNoteEl.textContent = "Zatrzymano na granicy hamulca";
+    } else {
+      limitNoteEl.textContent = undoable.length + " do cofnięcia";
+    }
+
+    btnLast.disabled = busy || undoable.length === 0;
+    btnAll.disabled = busy || undoable.length === 0;
+    if (busy) {
+      btnLast.setAttribute("data-busy", "true");
+    } else {
+      btnLast.removeAttribute("data-busy");
+    }
+
+    renderBanner();
+    listEl.innerHTML = "";
+
+    steps.forEach((s, idx) => {
+      if (s.state === "brake") {
+        const div = document.createElement("div");
+        div.className = "brake-divider";
+        div.textContent = "Granica cofania — dalej nie cofniesz automatycznie";
+        listEl.appendChild(div);
+      }
+
+      const item = document.createElement("div");
+      item.className = "step-item"
+        + (s.state === "undone" ? " is-undone" : "")
+        + (s.state === "locked" ? " is-locked" : "")
+        + (s.state === "brake" ? " is-brake" : "")
+        + (s.state === "failed" ? " is-failed" : "")
+        + (s.state === "busy" ? " is-busy" : "");
+
+      const diffHtml = s.oldVal !== undefined
+        ? `<span class="diff-old">${s.oldVal}</span> → <span class="diff-new">${s.newVal}</span>`
+        : `<span>${s.desc || ""}</span>`;
+
+      let rightHtml = "";
+      if (s.state === "busy") {
+        rightHtml = `<span class="tag tag-muted"><span class="spinner"></span> Cofam i sprawdzam…</span>`;
+      } else if (s.state === "undone") {
+        rightHtml = `<span class="tag tag-ok">✓ Cofnięto i sprawdzone</span>`;
+      } else if (s.state === "failed") {
+        rightHtml = `<span class="tag tag-err">✕ Sprawdź ręcznie</span>`;
+      } else if (s.state === "brake") {
+        rightHtml = `<span class="tag tag-amber">Nie da się cofnąć — wymagało zgody hamulca</span>`;
+      } else if (s.state === "locked") {
+        rightHtml = `<span class="step-app">Za granicą hamulca</span>`;
+      } else if (s.state === "done") {
+        const isFirstUndoable = undoable[0] === idx;
+        const label = isFirstUndoable ? "Cofnij" : "Cofnij do tego kroku";
+        rightHtml = `<button type="button" class="btn btn-sm" data-undo-to="${idx}" ${busy ? "disabled" : ""}>${label}</button>`;
+      }
+
+      item.innerHTML = `
+        <div class="step-node" aria-hidden="true">${s.state === "undone" ? "✓" : s.state === "failed" ? "✕" : s.icon}</div>
+        <div class="step-main">
+          <div class="step-top">
+            <span class="step-title">${s.title}</span>
+            <span class="step-time">${s.time}</span>
+          </div>
+          <div class="step-diff">${diffHtml}</div>
+          <div class="step-meta">
+            <span class="step-app">${s.app}</span>
+            ${rightHtml}
+          </div>
+        </div>
+      `;
+      listEl.appendChild(item);
+    });
+  }
+
+  function runUndo(targetIndex) {
+    if (busy) return;
+    const queue = [];
+    for (let i = 0; i <= targetIndex; i++) {
+      if (!steps[i].reversible) break;
+      if (steps[i].state === "done" || steps[i].state === "failed") queue.push(i);
+    }
+    if (queue.length === 0) return;
+
+    busy = true;
+    setBanner("busy", "Cofam kroki i sprawdzam okno…", "Odczytuję stan kontrolki po przywróceniu.");
+
+    let pos = 0;
+    function next() {
+      if (pos >= queue.length) {
+        busy = false;
+        setBanner("ok", "Cofnięto i sprawdzone", `Przywrócono ${queue.length} ${queue.length === 1 ? "krok" : "kroki"} i potwierdzono stan okna.`);
+        render();
+        return;
+      }
+      const i = queue[pos];
+      steps[i].state = "busy";
+      render();
+      setTimeout(() => {
+        if (steps[i].willFail) {
+          steps[i].state = "failed";
+          busy = false;
+          setBanner(
+            "err",
+            "Nie udało się cofnąć automatycznie — okno się zmieniło, sprawdź ręcznie",
+            `Krok „${steps[i].title}” nie zgadza się ze stanem sprzed wykonania. Dalsze cofanie zostało zatrzymane.`
+          );
+          render();
+          return;
+        }
+        steps[i].state = "undone";
+        pos++;
+        next();
+      }, 420);
+    }
+    next();
+  }
+
+  function loadScene(name) {
+    busy = false;
+    banner = null;
+    if (name === "empty") {
+      steps = [];
+    } else if (name === "busy") {
+      steps = cloneSteps();
+      steps[0].state = "busy";
+      busy = true;
+      banner = { kind: "busy", title: "Cofam krok i sprawdzam okno…", desc: "Przywracam poprzednią wartość pola „Notatka” w Kalendarzu." };
+    } else if (name === "conflict") {
+      steps = cloneSteps();
+      steps[0].state = "undone";
+      steps[1].state = "failed";
+      steps[1].willFail = true;
+      banner = {
+        kind: "err",
+        title: "Nie udało się cofnąć automatycznie — okno się zmieniło, sprawdź ręcznie",
+        desc: "Okno „Spotkanie zespołu” zostało zamknięte lub zmienione przez człowieka. Dalsze cofanie zatrzymano."
+      };
+    } else {
+      steps = cloneSteps();
+    }
+    render();
+  }
+
+  listEl.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-undo-to]");
+    if (!btn) return;
+    runUndo(Number(btn.getAttribute("data-undo-to")));
+  });
+
+  btnLast.addEventListener("click", () => {
+    const u = undoableIndices();
+    if (u.length) runUndo(u[0]);
+  });
+
+  btnAll.addEventListener("click", () => {
+    const u = undoableIndices();
+    if (u.length) runUndo(u[u.length - 1]);
+  });
+
+  document.getElementById("btn-close-banner").addEventListener("click", () => {
+    banner = null;
+    renderBanner();
+  });
+
+  document.getElementById("btn-reset").addEventListener("click", () => {
+    const activeScene = document.querySelector('[data-set-scene][aria-pressed="true"]')?.getAttribute("data-set-scene") || "mixed";
+    loadScene(activeScene);
+  });
+
+  document.querySelectorAll("[data-set-theme]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      document.documentElement.setAttribute("data-theme", btn.getAttribute("data-set-theme"));
+      document.querySelectorAll("[data-set-theme]").forEach(b => b.setAttribute("aria-pressed", String(b === btn)));
+    });
+  });
+
+  document.querySelectorAll("[data-set-size]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      winEl.classList.toggle("is-narrow", btn.getAttribute("data-set-size") === "narrow");
+      document.querySelectorAll("[data-set-size]").forEach(b => b.setAttribute("aria-pressed", String(b === btn)));
+    });
+  });
+
+  document.querySelectorAll("[data-set-scene]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("[data-set-scene]").forEach(b => b.setAttribute("aria-pressed", String(b === btn)));
+      loadScene(btn.getAttribute("data-set-scene"));
+    });
+  });
+
+  loadScene("mixed");
+})();
+</script>
+</body>
+</html>
