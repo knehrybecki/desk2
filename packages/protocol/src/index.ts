@@ -701,6 +701,8 @@ export type ChatEventBody =
       costUsd?: string;
     }
   | { type: "turn_end"; sessionId: string | null; interrupted: boolean }
+  /** Project-wide file rule violated during a turn (checked post-turn; never reverted automatically). */
+  | { type: "rule_violation"; ruleId: string; ruleName: string; files: string[]; sharedFolder: boolean }
   /** The agent replaces the conversation so far with a summary of it. Tokens before and after, if it tells them. */
   | { type: "compaction"; state: "running" | "done" | "failed"; before?: number; after?: number }
   | { type: "models"; models: { id: string; name: string; efforts?: string[] }[]; current: string | null }

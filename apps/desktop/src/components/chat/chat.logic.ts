@@ -14,6 +14,7 @@ import { ComposerCaption, ComposerLight, ComposerWork } from "@/components/kit/c
 import { lightState, workStep } from "@/lib/composerLight";
 import { nextCaption } from "@/lib/liveStage";
 import { ConsentAnswer, ConsentCard } from "@/components/kit/work/ConsentCard";
+import { RuleViolationCard } from "./RuleViolationCard";
 import { PriceMark } from "@/components/PriceMark";
 import { isChatMotionActive, MOTION_MS } from "@/lib/chatMotion";
 import { attachChatScroll, type ScrollKeeper } from "@/lib/chatScroll";
@@ -332,6 +333,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
   /** Approval ids present on mount vs newly arrived live with motion active. */
   private seenAskIds = new Set<string>();
   private enteredAskIds = new Set<string>();
+  private dismissedViolations = new Set<string>();
   /** Turns that are here, and those that came one at a time to a conversation already on the screen. */
   private knownTurnIds: Set<string> | null = null;
   private newTurnIds = new Set<string>();
@@ -1406,6 +1408,30 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     const pend = thread.chat.pending;
     // A question has its own form: a yes here would close it without an answer.
     if (!pend || isQuestionTool(pend.tool)) {
+      const violations = (thread.chat.ruleViolations ?? []).filter((v) => !this.dismissedViolations.has(`${turnId ?? ""}:${v.ruleId}`));
+      if (!pend && violations.length > 0) {
+        const v = violations[0];
+        const key = `${turnId ?? ""}:${v.ruleId}`;
+        const card = createElement(RuleViolationCard, {
+          key,
+          violation: v,
+          agentName: who,
+          onAskFix: (files, ruleName) => {
+            this.dismissedViolations.add(key);
+            this.consent = null;
+            this.forceUpdate();
+            actions.send(`Cofnij zmiany naruszające zakaz projektu „${ruleName}” w plikach: ${files.join(", ")}.`, []);
+          },
+          onOpenDiff: () => actions.openReview?.(),
+          onAllowOnce: () => {
+            this.dismissedViolations.add(key);
+            this.consent = null;
+            this.forceUpdate();
+          },
+        });
+        this.consent = { from: this.props, card };
+        return card;
+      }
       this.consent = { from: this.props, card: null };
       return null;
     }

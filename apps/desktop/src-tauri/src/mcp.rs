@@ -1302,6 +1302,7 @@ pub fn is_own_tool(tool: &str) -> bool {
         || tool == crate::pictures::TOOL
         || tool == crate::check_changed::TOOL
         || tool == crate::project_memory::TOOL
+        || tool == crate::project_rules::TOOL
         || [READ_TOOLS, WRITE_TOOLS, CHAT_TOOLS, FLOW_TOOLS, crate::artifacts::tools::ALL].iter().any(|known| known.contains(&tool))
 }
 
@@ -1987,6 +1988,7 @@ fn session_tools(session: &ActiveSession) -> Value {
         tools.push(crate::pictures::definition());
         tools.push(crate::check_changed::definition());
         tools.push(crate::project_memory::definition());
+        tools.push(crate::project_rules::definition());
         if bot_may_ring(session) {
             tools.extend(tool_definitions(false).as_array().into_iter().flatten().filter(|t| t["name"] == CALL_OWNER).cloned());
         }
@@ -2006,6 +2008,7 @@ fn session_tools(session: &ActiveSession) -> Value {
                 list.push(crate::pictures::definition());
                 list.push(crate::check_changed::definition());
                 list.push(crate::project_memory::definition());
+                list.push(crate::project_rules::definition());
             }
             if in_terminal(session) {
                 list.extend(tool_definitions(true).as_array().into_iter().flatten().filter(|t| t["name"] == LOCAL_WORKER).cloned());
@@ -3183,7 +3186,7 @@ impl McpEngine {
         if session.computer_only && !session_tools(session).as_array().is_some_and(|tools| tools.iter().any(|t| t["name"] == tool)) {
             return Err("This session only provides computer control".into());
         }
-        if tool == crate::pictures::TOOL || tool == crate::project_memory::TOOL || crate::artifacts::tools::ALL.contains(&tool) {
+        if tool == crate::pictures::TOOL || tool == crate::project_memory::TOOL || tool == crate::project_rules::TOOL || crate::artifacts::tools::ALL.contains(&tool) {
             return self.call_artifact_tool(session, tool, args);
         }
         if tool == crate::check_changed::TOOL {
@@ -6983,7 +6986,7 @@ mod tests {
     fn with_pictures(tools: &[&str]) -> Vec<String> {
         tools
             .iter()
-            .chain([&crate::pictures::TOOL, &crate::check_changed::TOOL, &crate::project_memory::TOOL])
+            .chain([&crate::pictures::TOOL, &crate::check_changed::TOOL, &crate::project_memory::TOOL, &crate::project_rules::TOOL])
             .map(|t| t.to_string())
             .collect()
     }

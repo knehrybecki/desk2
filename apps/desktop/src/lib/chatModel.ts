@@ -89,6 +89,8 @@ export interface ChatState {
   error: string | null;
   /** Persistent mode of this chat (null: not asked yet). */
   persistent: PersistentStatus | null;
+  /** Post-turn project rule violations (never reverted automatically). */
+  ruleViolations?: Array<{ ruleId: string; ruleName: string; files: string[]; sharedFolder: boolean }>;
 }
 
 export const emptyChat = (): ChatState => ({ turns: [], models: [], currentModel: null, busy: false, usage: null, sessionId: null, pending: null, error: null, persistent: null, claudeQuota: null });
@@ -347,6 +349,13 @@ export function reduceEvent(state: ChatState, ev: ChatEvent, at: number): ChatSt
     case "turn_end": {
       const next = withAgent(state, (t) => ({ ...t, running: false, interrupted: ev.interrupted, endedAt: at, blocks: settleAnswer(t.blocks) }));
       return { ...next, busy: false, pending: null, sessionId: ev.sessionId ?? state.sessionId };
+    }
+    case "rule_violation": {
+      const prev = state.ruleViolations ?? [];
+      return {
+        ...state,
+        ruleViolations: [...prev, { ruleId: ev.ruleId, ruleName: ev.ruleName, files: ev.files, sharedFolder: ev.sharedFolder }],
+      };
     }
     case "claude_quota":
       return ev.status === state.claudeQuota ? state : { ...state, claudeQuota: ev.status };

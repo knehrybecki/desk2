@@ -184,6 +184,7 @@ pub fn place(runtime: &Path, root: &Path, cwd: &Path) -> Place {
         guarded: vec![runtime.into()],
         temporary: target::temporary(),
         trash: Trash::here(),
+        project_rules: crate::project_rules::load_snapshot(runtime, root),
     }
 }
 
@@ -252,7 +253,7 @@ pub fn hits_of(reason: &str) -> Option<Vec<Hit>> {
     let text = reason.split_once(MARK)?.1;
     // Whatever stands after the list does not matter; a list that cannot be read is still a hit.
     let hits = serde_json::Deserializer::from_str(text).into_iter::<Vec<Hit>>().next().and_then(Result::ok);
-    Some(hits.filter(|h| !h.is_empty()).unwrap_or_else(|| vec![Hit { kind: super::Kind::Send, what: tr!("Czynność zatrzymana przez hamulec", "Something the safety brake stopped").into(), target: String::new(), named: Vec::new() }]))
+    Some(hits.filter(|h| !h.is_empty()).unwrap_or_else(|| vec![Hit { kind: super::Kind::Send, what: tr!("Czynność zatrzymana przez hamulec", "Something the safety brake stopped").into(), target: String::new(), named: Vec::new(), rule_id: None, rule_name: None }]))
 }
 
 pub fn note(runtime: &Path, stopped: &Stopped) {

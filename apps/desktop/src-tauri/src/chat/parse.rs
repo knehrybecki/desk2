@@ -1381,7 +1381,7 @@ mod tests {
         let release_of = |target: &str| {
             use crate::brake::Word;
             let (repo, version) = target.split_once(' ').unwrap();
-            vec![Hit { kind: crate::brake::Kind::Publish, what: "A release".into(), target: target.into(), named: vec![Word::Repo(repo.into()), Word::Version(version.into())] }]
+            vec![Hit { kind: crate::brake::Kind::Publish, what: "A release".into(), target: target.into(), named: vec![Word::Repo(repo.into()), Word::Version(version.into())], rule_id: None, rule_name: None }]
         };
         let told = |target: &str| format!("desk-brake:{}", json!(release_of(target)));
         let goes_on = |line_of: String, nobody: Option<Mode>| {

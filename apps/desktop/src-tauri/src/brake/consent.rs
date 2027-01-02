@@ -201,7 +201,7 @@ fn consent(input: &Value, question: &str, option: &str, passes: &Passes, now: In
         // "Delete old in me/app?" may mean a folder there.
         Kind::Delete => of_branches(&seen),
         // The words of a command do not tell what it will cost.
-        Kind::Pay => false,
+        Kind::Pay | Kind::ProjectRule => false,
     };
     let release = passes.kind == Kind::Publish;
     clear.then_some(Consent { kind: passes.kind, targets, until: now + if release { RELEASE } else { HOUR }, once: !release })
@@ -300,7 +300,7 @@ mod tests {
     }
 
     fn hit(kind: Kind, named: &[Word]) -> Vec<Hit> {
-        vec![Hit { kind, what: "x".into(), target: "x".into(), named: named.to_vec() }]
+        vec![Hit { kind, what: "x".into(), target: "x".into(), named: named.to_vec(), rule_id: None, rule_name: None }]
     }
 
     fn repo(text: &str) -> Word {

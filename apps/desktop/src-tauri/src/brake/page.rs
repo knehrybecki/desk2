@@ -14,7 +14,7 @@ pub fn check(names: &str, host: &str) -> Option<Hit> {
     }
     names.lines().find_map(|name| {
         let (kind, what) = kind(&parts(name))?;
-        Some(Hit { kind, what: what.into(), target: format!("\"{name}\", {host}"), named: Vec::new() })
+        Some(Hit { kind, what: what.into(), target: format!("\"{name}\", {host}"), named: Vec::new(), rule_id: None, rule_name: None })
     })
 }
 
