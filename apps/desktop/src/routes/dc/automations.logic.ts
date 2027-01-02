@@ -1,7 +1,7 @@
-import { type AvatarState, type BotPermissionMode, type BotReply, type BotSpec, type BotTemplate, type McpActionLogEntry, type Project } from "@desk2/protocol";
+import { type AvatarState, type Bot, type BotPermissionMode, type BotReply, type BotSpec, type BotTemplate, type McpActionLogEntry, type Project } from "@desk2/protocol";
 import { DCLogic } from "@/dc/logic";
 import {
-  AGENTS, EVENTS, FULL_ACCESS, REPLIES, SCHEDULES, draftFromSpec, isJob, specFromDraft, triggerLabel, trimMemory, validLimit,
+  AGENTS, EVENTS, FULL_ACCESS, REPLIES, SCHEDULES, botAttentionReason, draftFromSpec, isJob, specFromDraft, triggerLabel, trimMemory, validLimit,
   canReadGitHub, isGitHub, READER_HINT, READER_REQUIRED,
   type BotView, type JobDraft, type JobView,
 } from "../automationsModel";
@@ -199,18 +199,24 @@ export class Component extends DCLogic<Props, State> {
       const live = controls.running;
       const last = job.history[0];
       const historyError = this.props.runErrors?.[job.id] || "";
+      const attention = botAttentionReason(job.spec as Bot);
       const status = !job.supported ? this.tr("Nieobsługiwane") : live ? this.tr("W toku")
+        : attention ? this.tr(attention.canResume ? "Wstrzymany" : "Czeka na zapas")
         : job.nightStatus ? job.nightStatus : last ? statusOf(last) : this.tr(!job.enabled ? "Wstrzymano" : job.spec.triggers.some((t) => t.kind === "schedule") ? "W kolejce"
           : isJob(job.spec) ? "Gotowa" : "Nasłuchuje");
       return {
         ...job, ...controls, live, ready: !live, status,
+        attentionText: attention ? this.tr(attention.text) : "",
+        attentionClass: attention?.tone === "rose" ? "t-rose" : "muted",
+        canResume: Boolean(attention?.canResume),
+        resume: () => void actions.toggle(job.id, false),
         avatarState: face(job, live),
         lastTime: live ? this.tr("Teraz") : last?.time ?? this.tr("Pierwszy start"),
         agentName: AGENTS[job.agent as keyof typeof AGENTS] ?? job.agent,
         triggerInfo: job.webhookUrl || job.cron, expanded: !!expanded[job.id], noRuns: !last && !historyError, historyError,
         // Green is work that goes on (docs/UI.md); what is finished is quiet.
-        statusClass: live ? "badge--emerald" : !job.nightStatus && last?.failed ? "badge--rose" : "",
-        dot: live ? "dot--emerald is-work" : last?.failed ? "dot--rose is-bad" : "",
+        statusClass: live ? "badge--emerald" : attention?.tone === "rose" ? "badge--rose" : attention?.tone === "amber" ? "badge--amber" : !job.nightStatus && last?.failed ? "badge--rose" : "",
+        dot: live ? "dot--emerald is-work" : attention?.tone === "rose" || last?.failed ? "dot--rose is-bad" : "",
         history: job.history.map((record) => ({
           ...record, status: statusOf(record), tone: record.skipped ? "muted" : record.failed ? "t-rose" : "",
           openLog: () => this.setState({ log: record }),
@@ -386,6 +392,12 @@ export class Component extends DCLogic<Props, State> {
       typePrompt: (e: Input) => change({ prompt: e.target.value }),
       typeCron: (e: Input) => change({ cron: e.target.value }),
       typeLimit: (e: Input) => change({ dailyLimit: e.target.value }),
+      typeReserve: (e: Input) => {
+        const n = Number(e.target.value);
+        change({ minLimitReservePct: Number.isFinite(n) ? Math.max(0, Math.min(100, Math.round(n))) : 0 });
+      },
+      toggleStopEmpty: () => change({ stopAfterEmptyRuns: !draft.stopAfterEmptyRuns }),
+      noLimitAgent: draft.agent !== "claude" && draft.agent !== "codex" && draft.agent !== "auto",
       typeGlob: (e: Input) => change({ glob: e.target.value }),
       typePath: (e: Input) => change({ path: e.target.value }),
       typeBranch: (e: Input) => change({ branch: e.target.value }),

@@ -2776,4 +2776,10 @@ export const screensEn: Record<string, string> = {
   "Od razu wysyła wiadomość w komunikatorze, a w terminalu uruchamia polecenie. Przy dłuższym dyktowaniu Enter jest jeden, na końcu.": "Sends a message at once in a messenger, and runs the command in a terminal. A longer dictation gets one Enter, at the end.",
   "Zostaw kopię w schowku": "Keep a copy in the clipboard",
   "Podyktowany tekst możesz wkleić drugi raz. Zastępuje to, co było w schowku. Hasła nigdy tam nie trafiają.": "You can paste the dictated text again. It replaces what was in the clipboard. Passwords never go there.",
+  "Zostaw co najmniej % limitu (harmonogram)": "Keep at least % of limit (schedule)",
+  "Dotyczy startów o stałej porze (0 wyłącza). Ręczne „Uruchom teraz” zawsze działa.": "Applies to scheduled starts (0 disables). Manual \"Run now\" always works.",
+  "Ten agent nie podaje stanu limitu — zapas nie wstrzyma startu.": "This agent does not report limit status — reserve will not hold starts.",
+  "Zatrzymaj harmonogram po 3 pustych przebiegach z rzędu": "Pause schedule after 3 empty runs in a row",
+  "Odpowiedź [NO_ACTION] to poprawny wynik i zeruje licznik.": "A [NO_ACTION] response is a valid result and resets the counter.",
+  "Wznów": "Resume",
 };

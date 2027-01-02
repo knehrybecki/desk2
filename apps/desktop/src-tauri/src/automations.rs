@@ -115,6 +115,27 @@ pub enum Reply {
     Call,
 }
 
+fn default_min_limit_reserve() -> Option<u8> { Some(30) }
+fn default_stop_after_empty_runs() -> bool { true }
+fn is_zero_u32(v: &u32) -> bool { *v == 0 }
+
+/// Why a bot was automatically paused by Desk.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum PauseReason {
+    /// Paused after N consecutive empty or non-progressing scheduled runs.
+    EmptyRuns { count: u32, at_ms: i64 },
+}
+
+/// Scheduled run is waiting for enough account limit reserve to become available.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LimitWait {
+    pub left_pct: u8,
+    pub required_pct: u8,
+    pub resets_ms: i64,
+}
+
 /// Everything the user edits about a bot.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
@@ -156,6 +177,12 @@ pub struct BotSpec {
     pub remote_report: bool,
     /// Runs per local day; `None` is unlimited.
     pub daily_limit: Option<u32>,
+    /// Minimum remaining account limit % required for scheduled starts (`Some(0)` or `None` disables).
+    #[serde(default = "default_min_limit_reserve")]
+    pub min_limit_reserve_pct: Option<u8>,
+    /// Automatically pause schedule after 3 consecutive empty runs.
+    #[serde(default = "default_stop_after_empty_runs")]
+    pub stop_after_empty_runs: bool,
     /// How things that happen wake it (`wakes.rs`).
     pub wake: Wake,
     pub paused: bool,
@@ -183,6 +210,8 @@ impl Default for BotSpec {
             review_with_grok: false,
             remote_report: false,
             daily_limit: None,
+            min_limit_reserve_pct: default_min_limit_reserve(),
+            stop_after_empty_runs: default_stop_after_empty_runs(),
             wake: Wake::default(),
             paused: false,
         }
@@ -196,6 +225,15 @@ pub struct Bot {
     pub created_ms: i64,
     #[serde(flatten)]
     pub spec: BotSpec,
+    /// Consecutive empty runs (reset on any valid result, including `[NO_ACTION]`, or on resume).
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub consecutive_empty_runs: u32,
+    /// Set when Desk automatically paused the bot (e.g. after 3 empty runs in a row).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pause_reason: Option<PauseReason>,
+    /// Set when the last scheduled start was held back by the limit reserve.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting_limit: Option<LimitWait>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -238,6 +276,8 @@ pub struct Late {
 /// What a run left "running" by a crash or a quit says of itself.
 const INTERRUPTED: &str = "interrupted: the app closed during the run";
 const LIMIT_REACHED: &str = "daily run limit reached";
+const LIMIT_RESERVE: &str = "waiting for limit reserve";
+const EMPTY_RUNS_LIMIT: u32 = 3;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -716,6 +756,7 @@ fn told(run: &Run) -> String {
     let answer = answer_of(&run.summary, run.status == RunStatus::Failed);
     let text = match (run.status, run.summary.as_str()) {
         (RunStatus::Skipped, LIMIT_REACHED) => tr!("Rutyna pominięta: wyczerpany dzienny limit uruchomień.", "Routine skipped: the daily run limit is used up.").to_string(),
+        (RunStatus::Skipped, LIMIT_RESERVE) => tr!("Rutyna czeka na zapas limitu konta.", "Routine waiting for account limit reserve.").to_string(),
         (RunStatus::Failed, INTERRUPTED) => tr!("Rutyna przerwana: Desk został zamknięty w trakcie.", "Routine interrupted: Desk was closed while it ran.").to_string(),
         (RunStatus::Failed, summary) if denied_of(summary).is_some() => format!(
             "{}: {}. {}",
@@ -740,6 +781,35 @@ pub fn is_no_action_summary(summary: &str) -> bool {
     let answer = answer_of(summary, false);
     let start = answer.trim_start().to_ascii_uppercase();
     (start.starts_with("[NO_ACTION]") || start.starts_with("[BRAK_ZMIAN]")) && !lists_cases(answer)
+}
+
+/// Returns true when a finished run produced no useful result and should increment the empty-run streak.
+/// `[NO_ACTION]` / `[BRAK_ZMIAN]` is a valid result (NOT empty). Transient account/limit/auth failures
+/// and `INTERRUPTED` are not counted as empty runs either.
+pub fn is_empty_run(run: &Run) -> bool {
+    if run.status == RunStatus::Skipped {
+        return false;
+    }
+    if is_no_action_summary(&run.summary) {
+        return false;
+    }
+    match run.status {
+        RunStatus::Ok => answer_of(&run.summary, false).trim().is_empty(),
+        RunStatus::Failed => {
+            if run.summary == INTERRUPTED {
+                return false;
+            }
+            let answer = answer_of(&run.summary, true);
+            let low = answer.trim().to_lowercase();
+            let transient_account = [
+                "usage limit", "rate limit", "rate_limit", "hit your limit", "limit reached",
+                "quota", "too many requests", "resource_exhausted", "out of credits",
+                "not logged in", "run /login", "unauthorized", "authentication_error",
+            ].iter().any(|n| low.contains(n));
+            !transient_account
+        }
+        RunStatus::Running | RunStatus::Skipped => false,
+    }
 }
 
 /// The text the agent gets on stdin: the bot's identity first, then the trigger.
@@ -1505,12 +1575,29 @@ fn unfinished(steps: u32, used: &[String], words: &str, clean: &dyn Fn(&str) -> 
 /// All lifecycle events go to the main window. Only completed runs carry a
 /// reply destination, so skips and starts cannot send duplicate notifications.
 pub type Notify = Arc<dyn Fn(&Run, Option<&Bot>) + Send + Sync>;
+pub type LimitReader = Arc<dyn Fn(&str) -> Vec<(String, Option<crate::flow::run::Limit>)> + Send + Sync>;
+
+fn default_limit_reader() -> LimitReader {
+    Arc::new(|agent: &str| {
+        let now_s = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let Some(home) = dirs::home_dir() else { return vec![] };
+        let state_dir = home.join(".desk2").join("status");
+        crate::usage::usage(&[agent.to_string()], &state_dir, &home)
+            .into_iter()
+            .map(|u| (u.agent, crate::flow::limits::worst(&u.windows, now_s)))
+            .collect()
+    })
+}
 
 pub struct Automations {
     path: PathBuf,
     store: Mutex<StoreState>,
     runner: Arc<dyn BotRunner>,
     notify: Notify,
+    limit_reader: Mutex<LimitReader>,
     changes: tokio::sync::watch::Sender<()>,
     /// "Check again": every source looks at once.
     looks: tokio::sync::watch::Sender<()>,
@@ -2421,11 +2508,17 @@ impl Automations {
             path,
             runner,
             notify,
+            limit_reader: Mutex::new(default_limit_reader()),
             changes: tokio::sync::watch::channel(()).0,
             looks: tokio::sync::watch::channel(()).0,
             night: Mutex::new(None),
             merge_ms: wakes::MERGE_MS,
         }
+    }
+
+    #[cfg(test)]
+    pub fn set_limit_reader(&self, reader: LimitReader) {
+        *self.limit_reader.lock().unwrap_or_else(|e| e.into_inner()) = reader;
     }
 
     pub fn init_error(&self) -> Option<String> {
@@ -2524,7 +2617,7 @@ impl Automations {
     pub fn create(&self, mut spec: BotSpec) -> Result<Bot, String> {
         own_folder::settle(self.support(), &mut spec, None);
         validate(&spec)?;
-        let bot = Bot { id: self.id("bot-"), created_ms: now_ms(), spec };
+        let bot = Bot { id: self.id("bot-"), created_ms: now_ms(), spec, consecutive_empty_runs: 0, pause_reason: None, waiting_limit: None };
         self.with_store(|s| {
             s.checked.insert(bot.id.clone(), now_ms());
             webhook::update_secret(s, &bot.id, &bot.spec);
@@ -2650,6 +2743,9 @@ impl Automations {
             if !paused {
                 // Fires that fell while paused are not caught up.
                 s.checked.insert(id.to_string(), now_ms());
+                bot.consecutive_empty_runs = 0;
+                bot.pause_reason = None;
+                bot.waiting_limit = None;
             }
             let updated = bot.clone();
             wakes::forget_paused(s);
@@ -2685,7 +2781,7 @@ impl Automations {
                 .iter()
                 .find(|b| b.id == bot_id)
                 .ok_or("no such bot")?;
-            let bot = bot.clone();
+            let mut bot = bot.clone();
             if trigger == "catch-up" {
                 run.late = state.late.remove(bot_id);
             }
@@ -2704,7 +2800,7 @@ impl Automations {
                 .and_then(|m| m.get(&day))
                 .copied()
                 .unwrap_or(0);
-            let skip = if wake.is_some() {
+            let mut skip = if wake.is_some() {
                 None
             } else if respect_pause && bot.spec.paused {
                 Some("paused")
@@ -2715,6 +2811,40 @@ impl Automations {
             } else {
                 None
             };
+            // Scheduled starts check account limit reserve; manual "Run now" (respect_pause = false) always bypasses it.
+            if skip.is_none() && respect_pause && scheduled && wake.is_none() {
+                let reserve_pct = bot.spec.min_limit_reserve_pct.unwrap_or(30);
+                let readings = {
+                    let reader = self.limit_reader.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                    reader(&bot.spec.agent)
+                };
+                match crate::flow::limits::check_reserve(
+                    reserve_pct,
+                    Some(bot.spec.account_id.as_str()),
+                    bot.spec.auto_failover,
+                    &readings,
+                ) {
+                    crate::flow::limits::ReserveDecision::Wait { left_pct, required_pct, resets_ms } => {
+                        if let Some(stored) = next.bots.iter_mut().find(|b| b.id == bot_id) {
+                            stored.waiting_limit = Some(LimitWait { left_pct, required_pct, resets_ms });
+                        }
+                        skip = Some(LIMIT_RESERVE);
+                    }
+                    crate::flow::limits::ReserveDecision::Allow { account_id } => {
+                        if let Some(stored) = next.bots.iter_mut().find(|b| b.id == bot_id) {
+                            stored.waiting_limit = None;
+                        }
+                        if let Some(acc) = account_id.filter(|s| !s.is_empty() && s != "default") {
+                            bot.spec.account_id = acc;
+                        }
+                    }
+                    crate::flow::limits::ReserveDecision::Unknown => {
+                        if let Some(stored) = next.bots.iter_mut().find(|b| b.id == bot_id) {
+                            stored.waiting_limit = None;
+                        }
+                    }
+                }
+            }
             if let Some(why) = skip {
                 run.status = RunStatus::Skipped;
                 run.ended_ms = Some(at);
@@ -2818,11 +2948,31 @@ impl Automations {
                 woke: started.woke.clone(),
             });
             let stopped = changed && wakes::ended(&mut next, &run, status);
+            let mut paused_empty = false;
+            if changed && run.status != RunStatus::Skipped {
+                if let Some(bot) = next.bots.iter_mut().find(|b| b.id == run.bot_id) {
+                    bot.waiting_limit = None;
+                    if is_empty_run(&run) {
+                        bot.consecutive_empty_runs = bot.consecutive_empty_runs.saturating_add(1);
+                        if bot.spec.stop_after_empty_runs && bot.consecutive_empty_runs >= EMPTY_RUNS_LIMIT {
+                            bot.spec.paused = true;
+                            bot.pause_reason = Some(PauseReason::EmptyRuns {
+                                count: bot.consecutive_empty_runs,
+                                at_ms: ended_ms,
+                            });
+                            paused_empty = true;
+                        }
+                    } else {
+                        bot.consecutive_empty_runs = 0;
+                        bot.pause_reason = None;
+                    }
+                }
+            }
             if changed {
                 match save_store(&self.path, &next) {
                     Ok(()) => {
                         state.data = next;
-                        (run, None, stopped)
+                        (run, None, stopped || paused_empty)
                     }
                     Err(e) => (run, Some(e), false),
                 }
@@ -3410,7 +3560,7 @@ mod tests {
 
     #[test]
     fn opencode_runs_headless_only_with_full_permissions() {
-        let mut bot = Bot { id: "b".into(), created_ms: 0, spec: BotSpec { agent: "opencode".into(), ..BotSpec::default() } };
+        let mut bot = Bot { id: "b".into(), created_ms: 0, spec: BotSpec { agent: "opencode".into(), ..BotSpec::default() }, consecutive_empty_runs: 0, pause_reason: None, waiting_limit: None };
         bot.spec.permissions.mode = PermissionMode::Read;
         assert!(cli_command(&bot).is_err());
         bot.spec.permissions.mode = PermissionMode::Yolo;
@@ -3877,7 +4027,7 @@ mod tests {
         quiet_spec.quiet_when_no_action = true;
         quiet_spec.replies = vec![Reply::InApp];
         let prompt = full_prompt(&RunRequest {
-            bot: Bot { id: "bot-q".into(), created_ms: 0, spec: quiet_spec.clone() },
+            bot: Bot { id: "bot-q".into(), created_ms: 0, spec: quiet_spec.clone(), consecutive_empty_runs: 0, pause_reason: None, waiting_limit: None },
             trigger: "schedule".into(),
             memory: String::new(),
             event_data: None,
@@ -3887,7 +4037,7 @@ mod tests {
         assert!(prompt.contains("[NO_ACTION]"));
 
         let normal_prompt = full_prompt(&RunRequest {
-            bot: Bot { id: "bot-n".into(), created_ms: 0, spec: spec("Normal") },
+            bot: Bot { id: "bot-n".into(), created_ms: 0, spec: spec("Normal"), consecutive_empty_runs: 0, pause_reason: None, waiting_limit: None },
             trigger: "schedule".into(),
             memory: String::new(),
             event_data: None,
@@ -4068,7 +4218,7 @@ mod tests {
     fn a_bot_is_asked_for_a_report_the_owner_can_read() {
         let ask = |trigger: &str| {
             full_prompt(&RunRequest {
-                bot: Bot { id: "bot-r".into(), created_ms: 0, spec: spec("Report") },
+                bot: Bot { id: "bot-r".into(), created_ms: 0, spec: spec("Report"), consecutive_empty_runs: 0, pause_reason: None, waiting_limit: None },
                 trigger: trigger.into(),
                 memory: String::new(),
                 event_data: None,
@@ -4093,7 +4243,7 @@ mod tests {
                     let ask = |trigger: &str| {
                         let mut spec = spec("Report");
                         spec.quiet_when_no_action = quiet;
-                        let bot = Bot { id: "bot-r".into(), created_ms: 0, spec };
+                        let bot = Bot { id: "bot-r".into(), created_ms: 0, spec, consecutive_empty_runs: 0, pause_reason: None, waiting_limit: None };
                         full_prompt(&RunRequest { bot, trigger: trigger.into(), memory: "Notes".into(), event_data: data.clone(), tasks: tasks.clone() })
                     };
                     for trigger in ["schedule", "catch-up", "manual", "event", "webhook", "file-change", "git-push", "git-pr"] {
@@ -4333,6 +4483,9 @@ mod tests {
                 permissions: Permissions { mode, allowed_tools: vec!["Bash".into(), "Read".into()] },
                 ..BotSpec::default()
             },
+            consecutive_empty_runs: 0,
+            pause_reason: None,
+            waiting_limit: None,
         }
     }
 
@@ -4944,5 +5097,71 @@ mod tests {
         })
         .unwrap();
         assert_eq!(e.next_call_secs(now), Some(600));
+    }
+
+    #[test]
+    fn empty_runs_auto_pause_no_action_and_resume() {
+        let tmp = tempfile::tempdir().unwrap();
+        let runner = Arc::new(FixedRunner(Mutex::new(Ok(String::new()))));
+        let e = Automations::new(tmp.path(), runner.clone(), Arc::new(|_, _| {}));
+        e.set_limit_reader(Arc::new(|_| vec![]));
+        let bot = e.create(spec("Guard")).unwrap();
+
+        // 2 empty runs do not pause yet.
+        e.run_blocking(&bot.id, "schedule", true).unwrap();
+        e.run_blocking(&bot.id, "schedule", true).unwrap();
+        let b = e.list().into_iter().find(|b| b.id == bot.id).unwrap();
+        assert!(!b.spec.paused && b.consecutive_empty_runs == 2);
+
+        // [NO_ACTION] is a valid result and resets the streak to 0.
+        *runner.0.lock().unwrap() = Ok("[NO_ACTION] Brak zmian w repo.".into());
+        e.run_blocking(&bot.id, "schedule", true).unwrap();
+        let b = e.list().into_iter().find(|b| b.id == bot.id).unwrap();
+        assert!(!b.spec.paused && b.consecutive_empty_runs == 0 && b.pause_reason.is_none());
+
+        // 3 empty runs in a row pause the bot with PauseReason::EmptyRuns.
+        *runner.0.lock().unwrap() = Ok("   ".into());
+        for _ in 0..3 {
+            e.run_blocking(&bot.id, "schedule", true).unwrap();
+        }
+        let b = e.list().into_iter().find(|b| b.id == bot.id).unwrap();
+        assert!(b.spec.paused);
+        assert_eq!(b.consecutive_empty_runs, 3);
+        assert!(matches!(b.pause_reason, Some(PauseReason::EmptyRuns { count: 3, .. })));
+
+        // Manual "Run now" (respect_pause = false) still works while paused.
+        *runner.0.lock().unwrap() = Ok("Raport ręczny OK.".into());
+        let manual = e.run_blocking(&bot.id, "manual", false).unwrap();
+        assert_eq!(manual.status, RunStatus::Ok);
+        let b = e.list().into_iter().find(|b| b.id == bot.id).unwrap();
+        assert_eq!(b.consecutive_empty_runs, 0);
+
+        // Resume clears paused state and reason.
+        let resumed = e.set_paused(&bot.id, false).unwrap();
+        assert!(!resumed.spec.paused && resumed.consecutive_empty_runs == 0 && resumed.pause_reason.is_none());
+    }
+
+    #[test]
+    fn limit_reserve_holds_schedule_and_allows_manual() {
+        let tmp = tempfile::tempdir().unwrap();
+        let runner = Arc::new(FixedRunner(Mutex::new(Ok("Wynik OK.".into()))));
+        let e = Automations::new(tmp.path(), runner, Arc::new(|_, _| {}));
+        // 18% left < 30% required
+        e.set_limit_reader(Arc::new(|_| vec![
+            ("acc-1".into(), Some(crate::flow::run::Limit { used: 82.0, resets_ms: 99_000 })),
+        ]));
+        let bot = e.create(spec("Nightly")).unwrap();
+
+        // Scheduled start is skipped and records waiting_limit without incrementing consecutive_empty_runs.
+        let skipped = e.run_blocking(&bot.id, "schedule", true).unwrap();
+        assert_eq!(skipped.status, RunStatus::Skipped);
+        assert_eq!(skipped.summary, LIMIT_RESERVE);
+        let b = e.list().into_iter().find(|b| b.id == bot.id).unwrap();
+        assert_eq!(b.waiting_limit, Some(LimitWait { left_pct: 18, required_pct: 30, resets_ms: 99_000 }));
+        assert_eq!(b.consecutive_empty_runs, 0);
+
+        // Manual "Run now" (respect_pause = false) bypasses limit reserve and runs.
+        let manual = e.run_blocking(&bot.id, "manual", false).unwrap();
+        assert_eq!(manual.status, RunStatus::Ok);
     }
 }

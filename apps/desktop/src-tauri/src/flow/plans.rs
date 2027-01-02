@@ -7,6 +7,9 @@ use std::path::{Path, PathBuf};
 /// Later than this the start is missed: the night it was meant for is over.
 const LATE_MS: i64 = 60 * 60_000;
 
+fn default_plan_reserve() -> u8 { 30 }
+fn default_stop_after_empty() -> bool { true }
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Plan {
@@ -20,6 +23,15 @@ pub struct Plan {
     pub next_ms: Option<i64>,
     #[serde(default)]
     pub why: Option<String>,
+    /// Minimum remaining limit % required for scheduled start (0 disables).
+    #[serde(default = "default_plan_reserve")]
+    pub min_limit_reserve_pct: u8,
+    /// Pause schedule after 3 consecutive empty runs.
+    #[serde(default = "default_stop_after_empty")]
+    pub stop_after_empty_runs: bool,
+    /// Number of consecutive empty runs recorded for this schedule.
+    #[serde(default)]
+    pub consecutive_empty_runs: u32,
 }
 
 /// The same for the card.
@@ -32,6 +44,9 @@ pub struct PlanView {
     /// The workflow has changed since: the owner has to confirm the hour again.
     pub stale: bool,
     pub why: Option<String>,
+    pub min_limit_reserve_pct: u8,
+    pub stop_after_empty_runs: bool,
+    pub consecutive_empty_runs: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,7 +83,16 @@ impl Plan {
 
     /// `hash`: of the version that is on the disk now.
     pub fn view(&self, hash: &str) -> PlanView {
-        PlanView { at: self.at.clone(), daily: self.daily, next_ms: self.next_ms, stale: self.hash != hash, why: self.why.clone() }
+        PlanView {
+            at: self.at.clone(),
+            daily: self.daily,
+            next_ms: self.next_ms,
+            stale: self.hash != hash,
+            why: self.why.clone(),
+            min_limit_reserve_pct: self.min_limit_reserve_pct,
+            stop_after_empty_runs: self.stop_after_empty_runs,
+            consecutive_empty_runs: self.consecutive_empty_runs,
+        }
     }
 
     /// After a start, or instead of one: every day it comes back, once it is over.
@@ -110,7 +134,7 @@ mod tests {
     #[test]
     fn an_hour_late_is_too_late() {
         let start = at(12, 22, 23, 0);
-        let plan = Plan { project: "/p".into(), id: "n".into(), hash: "h".into(), at: "23:00".into(), daily: false, next_ms: Some(start), why: None };
+        let plan = Plan { project: "/p".into(), id: "n".into(), hash: "h".into(), at: "23:00".into(), daily: false, next_ms: Some(start), why: None, min_limit_reserve_pct: 30, stop_after_empty_runs: true, consecutive_empty_runs: 0 };
         let after = |min: i64| due(&plan, start + min * 60_000);
         assert_eq!([after(-1), after(0), after(59), after(61)], [Due::No, Due::Now, Due::Now, Due::Missed]);
         assert_eq!(due(&Plan { next_ms: None, ..plan }, start), Due::No);
