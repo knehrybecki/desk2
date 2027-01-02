@@ -6,15 +6,18 @@ use serde_json::{Value, json};
 const OPENCODE_ASK: &str = "desk-ask";
 
 pub(super) fn opencode_command<'a>(cmd: &'a mut std::process::Command, support: &std::path::Path) -> &'a mut std::process::Command {
-    // OpenCode 2 adds Code Mode (`execute`), background automations and cross-session/worktree
+    // OpenCode 2 adds Code Mode (`execute`), background automations and cross-session/worktree/API
     // helpers that either hide inner calls from ACP or run without `permission.assert`. Denying
-    // `execute` makes OpenCode 2 expose tools directly so every step reaches Desk and the brake.
+    // `execute` makes OpenCode 2 expose tools directly so every step reaches Desk and the brake
+    // (in 2.7.0+ standalone `webfetch` moved into `execute`; OpenCode still opens web pages via
+    // Desk's `browser` MCP tool). `opencode_api` is denied so `opencode://` cannot steer sessions.
     let mut rules = json!({
         "*": "ask",
         "task": "deny",
         "execute": "deny",
         "automation_*": "deny",
         "opencode_session_*": "deny",
+        "opencode_api": "deny",
         "opencode_worktree_create": "deny",
         "cd": "deny"
     });
@@ -277,6 +280,7 @@ mod tests {
             "execute": "deny",
             "automation_*": "deny",
             "opencode_session_*": "deny",
+            "opencode_api": "deny",
             "opencode_worktree_create": "deny",
             "cd": "deny"
         });
@@ -314,7 +318,7 @@ mod tests {
     }
     #[test]
     fn opencode_must_advertise_the_configured_ask_agent() {
-        for supported in ["1.19.3", "1.19.6", "2.4.4", "2.6.7", "opencode v2.6.7"] {
+        for supported in ["1.19.3", "1.19.6", "2.4.4", "2.6.7", "2.7.0", "opencode v2.6.7"] {
             assert!(opencode_version_supported(supported), "{supported}");
         }
         for rejected in ["1.19.2", "2.0.0", "2.4.3", "2.6.7-beta.1", "3.0.0", "opencode v3.0.0"] {

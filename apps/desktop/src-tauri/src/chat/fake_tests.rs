@@ -917,7 +917,7 @@ assert sys.argv[1:] == ["acp"], sys.argv
 assert os.environ.get("OPENCODE_DISABLE_PROJECT_CONFIG") == "true"
 cfg = json.loads(os.environ["OPENCODE_CONFIG_CONTENT"])
 perm = cfg["agent"]["desk-ask"]["permission"]
-for denied in ("task", "execute", "automation_*", "opencode_session_*", "opencode_worktree_create", "cd"):
+for denied in ("task", "execute", "automation_*", "opencode_session_*", "opencode_api", "opencode_worktree_create", "cd"):
     assert perm[denied] == "deny", (denied, perm)
 assert perm["*"] == "ask"
 policies = {(p["action"], p["resource"]): p["effect"] for p in cfg["policies"]}
