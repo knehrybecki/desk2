@@ -1,0 +1,1451 @@
+<!DOCTYPE html>
+<html lang="pl" data-theme="obsidian">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dyktowanie: Moje słowa — makieta Deska</title>
+<style>
+/* Tokeny z packages/ui/src/styles/tokens.css */
+:root, [data-theme="obsidian"] {
+  --stage: #0A0A0B;
+  --canvas: #0E0E10;
+  --rail: #121215;
+  --elevated: #17171B;
+  --elevated-2: #1F1F24;
+  --hairline: rgba(255,255,255,0.08);
+  --hairline-strong: rgba(255,255,255,0.15);
+  --fg: #F2F2F5;
+  --fg-muted: #B8B8C2;
+  --fg-subtle: #9A9AA6;
+  --accent: #8EA8CF;
+  --emerald: #5CC292;
+  --amber: #DEB055;
+  --rose: #E5827E;
+  --cta-bg: #F2F2F5;
+  --cta-fg: #0A0A0B;
+  --agent-claude: #E89272;
+  --control: color-mix(in oklab, var(--hairline-strong) 32%, transparent);
+  --control-hover: color-mix(in oklab, var(--hairline-strong) 64%, transparent);
+  --control-on: var(--hairline-strong);
+  --control-field: color-mix(in oklab, var(--hairline-strong) 32%, var(--canvas));
+  --control-track: color-mix(in oklab, var(--fg) 26%, transparent);
+  --control-thumb: #FFFFFF;
+  --scrim: rgb(0 0 0 / 52%);
+  --shadow-control: 0 1px 2px rgb(0 0 0 / 16%);
+  --shadow-menu: 0 12px 32px -12px rgb(0 0 0 / 56%);
+  --shadow-dialog: 0 24px 48px -12px rgb(0 0 0 / 54%);
+  --kit-hi: rgba(255,255,255,0.09);
+  --danger-solid-fg: #0A0A0B;
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  color-scheme: dark;
+}
+[data-theme="light"] {
+  --stage: #ECECEF;
+  --canvas: #F7F7F8;
+  --rail: #F1F1F4;
+  --elevated: #FFFFFF;
+  --elevated-2: #EFEFF3;
+  --hairline: rgba(15,23,42,0.09);
+  --hairline-strong: rgba(15,23,42,0.17);
+  --fg: #111114;
+  --fg-muted: #44444D;
+  --fg-subtle: #5E5E68;
+  --accent: #365694;
+  --emerald: #226845;
+  --amber: #7B4A04;
+  --rose: #AC2828;
+  --cta-bg: #111114;
+  --cta-fg: #FFFFFF;
+  --agent-claude: #993C1C;
+  --control: var(--elevated);
+  --control-hover: color-mix(in oklab, var(--elevated-2) 60%, var(--elevated));
+  --control-on: color-mix(in oklab, var(--fg) 10%, var(--elevated));
+  --control-field: var(--elevated);
+  --control-track: color-mix(in oklab, var(--fg) 22%, transparent);
+  --control-thumb: #FFFFFF;
+  --scrim: rgb(0 0 0 / 32%);
+  --shadow-control: 0 1px 2px rgb(0 0 0 / 6%);
+  --shadow-menu: 0 12px 32px -12px rgb(15 23 42 / 24%);
+  --shadow-dialog: 0 24px 48px -12px rgb(15 23 42 / 28%);
+  --kit-hi: rgba(255,255,255,0.85);
+  --danger-solid-fg: #FFFFFF;
+  color-scheme: light;
+}
+
+* { box-sizing: border-box; }
+html, body {
+  margin: 0; padding: 0; min-height: 100%;
+  background: var(--stage); color: var(--fg);
+  font-family: var(--font-sans); font-size: 13px; line-height: 1.4;
+  -webkit-font-smoothing: antialiased;
+}
+button {
+  font: inherit; color: inherit; background: none; border: 0; padding: 0;
+  cursor: pointer;
+  transition: transform 140ms cubic-bezier(.2,.8,.2,1), background-color 140ms ease, border-color 140ms ease, opacity 140ms ease;
+}
+button:active:not(:disabled) { transform: scale(0.97); }
+button:disabled { opacity: 0.45; cursor: not-allowed; }
+button:focus-visible, input:focus-visible, textarea:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 1ms !important; animation-duration: 1ms !important; }
+}
+
+.mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.num { font-variant-numeric: tabular-nums; }
+.muted { color: var(--fg-muted); }
+.subtle { color: var(--fg-subtle); }
+.cut { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row { display: flex; align-items: center; gap: 8px; }
+.between { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.stack { display: flex; flex-direction: column; }
+
+/* Pasek sterowania makietą */
+.demo-bar {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 10px 20px; background: var(--rail); border-bottom: 1px solid var(--hairline);
+}
+.demo-title { font-size: 13px; font-weight: 600; }
+.demo-sub { font-size: 11px; color: var(--fg-subtle); }
+.demo-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+.seg {
+  display: inline-flex; padding: 2px; gap: 2px; border-radius: 8px;
+  background: color-mix(in oklab, var(--hairline-strong) 40%, transparent);
+  border: 1px solid var(--hairline);
+}
+.seg button {
+  height: 26px; padding: 0 10px; border-radius: 6px; font-size: 12px; color: var(--fg-muted);
+}
+.seg button[aria-pressed="true"] {
+  background: var(--elevated); color: var(--fg); font-weight: 500;
+  box-shadow: var(--shadow-control);
+}
+
+/* Ramka okna Deska */
+.stage-wrap {
+  display: flex; justify-content: center; padding: 20px;
+}
+.desk-window {
+  position: relative; display: flex; width: 1120px; max-width: 100%; height: 700px;
+  background: var(--canvas); border: 1px solid var(--hairline-strong);
+  border-radius: 16px; overflow: hidden; box-shadow: var(--shadow-menu);
+  transition: width 200ms ease, height 200ms ease;
+}
+.desk-window[data-size="narrow"] {
+  width: 800px; height: 500px;
+}
+
+/* Lewy pasek nawigacji */
+.app-rail {
+  width: 76px; flex-shrink: 0; background: var(--rail); border-right: 1px solid var(--hairline);
+  display: flex; flex-direction: column; align-items: center; padding: 12px 6px; gap: 4px;
+}
+.desk-window[data-size="narrow"] .app-rail { width: 56px; }
+.rail-spacer { flex: 1 1 auto; }
+.rail-btn {
+  width: 100%; padding: 8px 4px; border-radius: 8px;
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  color: var(--fg-muted); font-size: 11px;
+}
+.desk-window[data-size="narrow"] .rail-btn span { display: none; }
+.rail-btn:hover { background: var(--control); color: var(--fg); }
+.rail-btn[aria-current="page"] {
+  background: var(--elevated-2); color: var(--fg); font-weight: 500;
+}
+.rail-btn svg { width: 18px; height: 18px; flex-shrink: 0; }
+
+/* Panel boczny Ustawień */
+.opt-side {
+  width: 212px; flex-shrink: 0; background: var(--rail); border-right: 1px solid var(--hairline);
+  padding: 16px 12px; display: flex; flex-direction: column; gap: 16px; overflow-y: auto;
+}
+.desk-window[data-size="narrow"] .opt-side { width: 176px; padding: 12px 8px; }
+.opt-side-title { font-size: 16px; font-weight: 600; padding: 0 8px; }
+.opt-group-label {
+  font-size: 11px; font-weight: 600; color: var(--fg-subtle);
+  text-transform: uppercase; letter-spacing: 0.04em; padding: 0 8px; margin-bottom: 4px;
+}
+.opt-nav-btn {
+  width: 100%; height: 32px; padding: 0 8px; border-radius: 8px;
+  display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--fg-muted);
+  text-align: left;
+}
+.opt-nav-btn:hover { background: var(--control); color: var(--fg); }
+.opt-nav-btn[aria-current="true"] {
+  background: var(--elevated-2); color: var(--fg); font-weight: 500;
+}
+.opt-nav-btn svg { width: 15px; height: 15px; flex-shrink: 0; opacity: 0.8; }
+
+/* Główna treść Ustawień — przewija się tylko zewnętrzny panel */
+.opt-main {
+  flex: 1 1 auto; min-width: 0; overflow-y: auto;
+  padding: 24px 32px 48px;
+}
+.desk-window[data-size="narrow"] .opt-main { padding: 16px 20px 36px; }
+.opt-inner {
+  max-width: 720px; display: flex; flex-direction: column; gap: 20px;
+}
+.screen-title { font-size: 24px; font-weight: 600; margin: 0; line-height: 1.2; }
+.section-head { font-size: 14px; font-weight: 600; margin: 0; }
+.opt-hint { font-size: 12px; color: var(--fg-muted); line-height: 1.45; }
+
+/* Karty i kontrolki Tafli */
+.card {
+  background: var(--elevated); border: 1px solid var(--hairline);
+  border-radius: 12px; overflow: hidden;
+}
+.card-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  padding: 12px 20px;
+}
+.card-row + .card-row { border-top: 1px solid var(--hairline); }
+.card-pad { padding: 16px 20px; }
+.card-pad + .card-pad, .card-pad + .card-row, .card-row + .card-pad {
+  border-top: 1px solid var(--hairline);
+}
+.row-title { font-size: 13px; font-weight: 500; }
+
+/* Przyciski */
+.btn-primary {
+  height: 32px; padding: 0 12px; border-radius: 8px; font-size: 12px; font-weight: 500;
+  background: var(--cta-bg); color: var(--cta-fg);
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  white-space: nowrap;
+}
+.btn-primary:hover:not(:disabled) { opacity: 0.9; }
+.btn-ghost {
+  height: 28px; padding: 0 10px; border-radius: 8px; font-size: 12px; font-weight: 500;
+  background: var(--control); color: var(--fg); border: 1px solid var(--hairline);
+  box-shadow: var(--shadow-control);
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  white-space: nowrap;
+}
+.btn-ghost:hover:not(:disabled) { background: var(--control-hover); border-color: var(--hairline-strong); }
+.btn-quiet {
+  height: 28px; padding: 0 10px; border-radius: 8px; font-size: 12px; font-weight: 500;
+  color: var(--fg-muted); display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+}
+.btn-quiet:hover:not(:disabled) { background: var(--control); color: var(--fg); }
+.btn-danger-text {
+  height: 28px; padding: 0 10px; border-radius: 8px; font-size: 12px; font-weight: 500;
+  background: var(--control); color: var(--rose); border: 1px solid var(--hairline);
+  display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+}
+.btn-danger-text:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--rose) 12%, transparent);
+  border-color: color-mix(in oklab, var(--rose) 36%, transparent);
+}
+.btn-danger-solid {
+  height: 32px; padding: 0 12px; border-radius: 8px; font-size: 12px; font-weight: 600;
+  background: var(--rose); color: var(--danger-solid-fg);
+  display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+}
+.btn-danger-solid:hover:not(:disabled) { opacity: 0.9; }
+.icon-btn {
+  width: 28px; height: 28px; border-radius: 8px;
+  display: inline-flex; align-items: center; justify-content: center;
+  color: var(--fg-muted);
+}
+.icon-btn:hover:not(:disabled) { background: var(--control); color: var(--fg); }
+
+/* Pola tekstowe */
+.field {
+  height: 32px; padding: 0 10px; border-radius: 8px;
+  background: var(--control-field); color: var(--fg);
+  border: 1px solid var(--hairline-strong); font: inherit; font-size: 13px;
+  min-width: 0;
+}
+.field::placeholder { color: var(--fg-subtle); }
+.field:focus {
+  border-color: var(--accent);
+  box-shadow: inset 0 -2px 0 color-mix(in oklab, var(--accent) 65%, transparent);
+  outline: none;
+}
+.field[aria-invalid="true"] { border-color: var(--rose); }
+.field-err { font-size: 11px; color: var(--rose); margin-top: 4px; }
+
+/* Przełącznik Switch */
+.switch {
+  position: relative; width: 34px; height: 20px; border-radius: 9999px;
+  background: var(--control-track); flex-shrink: 0;
+  transition: background-color 140ms ease;
+}
+.switch[aria-checked="true"] { background: var(--accent); }
+.switch::after {
+  content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px;
+  border-radius: 9999px; background: var(--control-thumb);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 24%);
+  transition: transform 140ms cubic-bezier(.2,.8,.2,1);
+}
+.switch[aria-checked="true"]::after { transform: translateX(14px); }
+
+/* Plakietki i chipy */
+.badge {
+  display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 6px;
+  border-radius: 4px; font-size: 11px; font-weight: 500; white-space: nowrap;
+  background: var(--elevated-2); color: var(--fg-muted); border: 1px solid var(--hairline);
+}
+.badge-accent {
+  background: color-mix(in oklab, var(--accent) 14%, transparent);
+  border-color: color-mix(in oklab, var(--accent) 32%, transparent);
+  color: var(--fg);
+}
+.badge-emerald {
+  background: color-mix(in oklab, var(--emerald) 14%, transparent);
+  border-color: color-mix(in oklab, var(--emerald) 32%, transparent);
+  color: var(--emerald);
+}
+.badge-amber {
+  background: color-mix(in oklab, var(--amber) 14%, transparent);
+  border-color: color-mix(in oklab, var(--amber) 36%, transparent);
+  color: var(--amber);
+}
+.badge-rose {
+  background: color-mix(in oklab, var(--rose) 14%, transparent);
+  border-color: color-mix(in oklab, var(--rose) 36%, transparent);
+  color: var(--rose);
+}
+
+.chip {
+  height: 26px; padding: 0 10px; border-radius: 8px; font-size: 12px;
+  background: var(--control); color: var(--fg-muted); border: 1px solid var(--hairline);
+  display: inline-flex; align-items: center; gap: 6px;
+}
+.chip:hover { background: var(--control-hover); color: var(--fg); }
+.chip[aria-pressed="true"] {
+  background: color-mix(in oklab, var(--accent) 16%, var(--elevated));
+  border-color: color-mix(in oklab, var(--accent) 42%, transparent);
+  color: var(--fg); font-weight: 500;
+}
+
+/* Budżet 64 podpowiedzi TinyASR */
+.budget-box {
+  display: flex; flex-direction: column; gap: 8px;
+}
+.budget-track {
+  width: 100%; height: 8px; border-radius: 9999px;
+  background: var(--elevated-2); overflow: hidden; display: flex; gap: 2px;
+}
+.budget-seg-manual { background: var(--accent); height: 100%; }
+.budget-seg-learned { background: var(--emerald); height: 100%; }
+.budget-seg-desk { background: color-mix(in oklab, var(--fg) 20%, transparent); height: 100%; }
+.budget-track.is-over .budget-seg-manual,
+.budget-track.is-over .budget-seg-learned { background: var(--amber); }
+
+.budget-legend {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 12px; font-size: 11px; color: var(--fg-muted);
+}
+.legend-dot {
+  display: inline-block; width: 8px; height: 8px; border-radius: 9999px; margin-right: 4px; vertical-align: middle;
+}
+
+.banner-amber {
+  display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border-radius: 8px;
+  background: color-mix(in oklab, var(--amber) 12%, transparent);
+  border: 1px solid color-mix(in oklab, var(--amber) 34%, transparent);
+  font-size: 12px; color: var(--fg); line-height: 1.45;
+}
+.banner-amber svg { width: 16px; height: 16px; flex-shrink: 0; color: var(--amber); margin-top: 2px; }
+
+/* Formularz dodawania słowa */
+.add-form {
+  display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; align-items: end;
+}
+.desk-window[data-size="narrow"] .add-form {
+  grid-template-columns: 1fr;
+}
+.field-label {
+  display: block; font-size: 11px; font-weight: 500; color: var(--fg-muted); margin-bottom: 4px;
+}
+
+/* Lista słów */
+.words-toolbar {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+}
+.words-list {
+  display: flex; flex-direction: column;
+}
+.word-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 10px 20px; border-top: 1px solid var(--hairline);
+}
+.word-row:hover { background: color-mix(in oklab, var(--fg) 2%, transparent); }
+.word-row.is-overflow { opacity: 0.78; }
+.word-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1 1 auto; }
+.word-expr { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; }
+.word-heard { color: var(--fg-muted); text-decoration: line-through; text-decoration-color: color-mix(in oklab, var(--fg-subtle) 60%, transparent); }
+.word-arrow { color: var(--fg-subtle); font-size: 12px; }
+.word-correct { font-weight: 600; color: var(--fg); }
+.word-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 11px; color: var(--fg-subtle); }
+.word-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.desk-window[data-size="narrow"] .word-row {
+  flex-direction: column; align-items: stretch; gap: 8px; padding: 10px 16px;
+}
+.desk-window[data-size="narrow"] .word-actions { justify-content: flex-end; }
+
+/* Stan pusty */
+.empty-state {
+  padding: 28px 20px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 10px;
+}
+.empty-icon {
+  width: 40px; height: 40px; border-radius: 12px;
+  background: var(--elevated-2); border: 1px solid var(--hairline);
+  display: flex; align-items: center; justify-content: center; color: var(--fg-muted);
+}
+.empty-title { font-size: 14px; font-weight: 600; }
+.empty-desc { font-size: 12px; color: var(--fg-muted); max-width: 440px; }
+.example-chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 4px; }
+
+/* Widok Etapu 2 — Czat i nauka z poprawek */
+.chat-layout {
+  flex: 1 1 auto; min-width: 0; display: flex; min-height: 0;
+}
+.chat-main {
+  flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; padding: 20px 24px; gap: 16px;
+  overflow-y: auto;
+}
+.chat-side {
+  width: 320px; flex-shrink: 0; background: var(--rail); border-left: 1px solid var(--hairline);
+  padding: 16px 20px; overflow-y: auto; display: flex; flex-direction: column; gap: 16px;
+}
+.desk-window[data-size="narrow"] .chat-layout { flex-direction: column; overflow-y: auto; }
+.desk-window[data-size="narrow"] .chat-main { overflow: visible; padding: 16px; }
+.desk-window[data-size="narrow"] .chat-side {
+  width: 100%; border-left: 0; border-top: 1px solid var(--hairline); overflow: visible;
+}
+
+.chat-bubble-user {
+  align-self: flex-end; max-width: 82%; padding: 10px 14px;
+  background: var(--elevated); border: 1px solid var(--hairline);
+  border-radius: 16px 16px 4px 16px; font-size: 14px;
+}
+.chat-answer { font-size: 14px; color: var(--fg); line-height: 1.5; max-width: 90%; }
+
+.composer {
+  margin-top: auto; background: var(--elevated); border: 1px solid var(--hairline-strong);
+  border-radius: 16px; padding: 12px 16px; display: flex; flex-direction: column; gap: 10px;
+  box-shadow: inset 0 -2px 0 color-mix(in oklab, var(--accent) 45%, transparent);
+}
+.composer-text {
+  width: 100%; min-height: 64px; border: 0; background: transparent; color: var(--fg);
+  font: inherit; font-size: 14px; line-height: 1.5; resize: none; outline: none;
+}
+.sim-card {
+  padding: 10px 12px; border-radius: 8px; background: var(--elevated); border: 1px solid var(--hairline);
+  display: flex; flex-direction: column; gap: 6px;
+}
+.sim-card-title { font-size: 12px; font-weight: 600; }
+.sim-card-desc { font-size: 11px; color: var(--fg-muted); line-height: 1.4; }
+.decision-log {
+  padding: 10px 12px; border-radius: 8px; font-size: 12px; line-height: 1.45;
+  background: var(--elevated); border: 1px solid var(--hairline);
+}
+
+/* Toast (docs/UI.md: wysokość 44 px, znak 15 px, zwykły przycisk) */
+.toast-slot {
+  position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%);
+  z-index: 30; pointer-events: none; max-width: calc(100% - 32px);
+}
+.toast {
+  pointer-events: auto; min-height: 44px; padding: 6px 10px 6px 12px; border-radius: 12px;
+  background: var(--elevated); border: 1px solid var(--hairline-strong);
+  box-shadow: var(--shadow-dialog); display: inline-flex; align-items: center; gap: 10px;
+  font-size: 13px; color: var(--fg);
+  opacity: 0; transform: translateY(8px);
+  transition: opacity 200ms ease, transform 200ms cubic-bezier(.2,.8,.2,1);
+}
+.toast.is-open { opacity: 1; transform: translateY(0); }
+.toast-icon { width: 15px; height: 15px; flex-shrink: 0; color: var(--emerald); }
+.toast-icon.is-amber { color: var(--amber); }
+
+/* Okno potwierdzenia usunięcia (Tafla, tone="bad", 420px) */
+.scrim {
+  position: absolute; inset: 0; background: var(--scrim); z-index: 40;
+  display: none; align-items: center; justify-content: center; padding: 16px;
+}
+.scrim.is-open { display: flex; }
+.dialog {
+  width: 420px; max-width: 100%; border-radius: 16px; overflow: hidden;
+  background:
+    radial-gradient(120% 120px at 50% 0%, color-mix(in oklab, var(--rose) 18%, transparent), transparent 72%),
+    var(--elevated);
+  border: 1px solid var(--hairline-strong); box-shadow: var(--shadow-dialog);
+}
+.dlg-body { padding: 20px; display: flex; flex-direction: column; gap: 12px; }
+.dlg-head { display: flex; align-items: center; gap: 12px; }
+.dlg-icon {
+  width: 36px; height: 36px; border-radius: 8px; flex-shrink: 0;
+  background: color-mix(in oklab, var(--rose) 14%, transparent);
+  color: var(--rose); display: flex; align-items: center; justify-content: center;
+}
+.dlg-title { font-size: 18px; font-weight: 600; margin: 0; }
+.dlg-will {
+  margin: 0; padding: 10px 12px 10px 28px; border-radius: 8px;
+  background: var(--elevated-2); border: 1px solid var(--hairline);
+  font-size: 12px; color: var(--fg-muted); line-height: 1.5;
+}
+.dlg-foot {
+  padding: 12px 20px; border-top: 1px solid var(--hairline);
+  display: flex; align-items: center; justify-content: flex-end; gap: 8px;
+}
+
+.hidden { display: none !important; }
+</style>
+</head>
+<body>
+
+<div class="demo-bar">
+  <div>
+    <div class="demo-title">Makieta: Dyktowanie — „Moje słowa” (Etap 1 i Etap 2)</div>
+    <div class="demo-sub">plan-1a2d7a1c61a-22 · TinyASR limit 64 podpowiedzi · lokalnie na komputerze i dla telefonu</div>
+  </div>
+  <div class="demo-controls">
+    <div class="seg" role="group" aria-label="Scenariusz">
+      <button type="button" data-scene="populated" aria-pressed="true">Lista słów</button>
+      <button type="button" data-scene="empty" aria-pressed="false">Pusta lista</button>
+      <button type="button" data-scene="overflow" aria-pressed="false">Ponad 64</button>
+      <button type="button" data-scene="chat" aria-pressed="false">Etap 2: Nauka + Toast</button>
+    </div>
+    <div class="seg" role="group" aria-label="Motyw">
+      <button type="button" data-theme-btn="obsidian" aria-pressed="true">Ciemny</button>
+      <button type="button" data-theme-btn="light" aria-pressed="false">Jasny</button>
+    </div>
+    <div class="seg" role="group" aria-label="Rozmiar okna">
+      <button type="button" data-size-btn="normal" aria-pressed="true">1120 × 700</button>
+      <button type="button" data-size-btn="narrow" aria-pressed="false">800 × 500</button>
+    </div>
+  </div>
+</div>
+
+<div class="stage-wrap">
+  <div class="desk-window" id="deskWindow" data-size="normal">
+    <!-- Lewy pasek Deska -->
+    <nav class="app-rail" aria-label="Nawigacja Deska">
+      <button type="button" class="rail-btn" data-nav="chat" aria-current="false" title="Rozmowy">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11a8 8 0 0 1-8 8H5l-3 3V11a8 8 0 0 1 8-8h3a8 8 0 0 1 8 8"/></svg>
+        <span>Rozmowy</span>
+      </button>
+      <button type="button" class="rail-btn" data-nav="sessions" aria-current="false" title="Sesje">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
+        <span>Sesje</span>
+      </button>
+      <button type="button" class="rail-btn" data-nav="voice" aria-current="false" title="Głos">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
+        <span>Głos</span>
+      </button>
+      <div class="rail-spacer"></div>
+      <button type="button" class="rail-btn" data-nav="settings" aria-current="page" title="Ustawienia · ⌘O">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h9m4 0h3M4 12h3m4 0h9M4 18h11m4 0h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></svg>
+        <span>Ustawienia</span>
+      </button>
+    </nav>
+
+    <!-- WIDOK 1: USTAWIENIA -> GŁOS I DYKTOMANIE -->
+    <div id="settingsView" style="display:flex; flex:1 1 auto; min-width:0; min-height:0;">
+      <aside class="opt-side" aria-label="Sekcje ustawień">
+        <div class="opt-side-title">Ustawienia</div>
+        <div>
+          <div class="opt-group-label">Praca</div>
+          <button type="button" class="opt-nav-btn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="6" width="16" height="12" rx="2"/><path d="M9 10v4m6-4v4"/></svg>
+            <span class="cut">Agenty</span>
+          </button>
+          <button type="button" class="opt-nav-btn" aria-current="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/></svg>
+            <span class="cut">Głos i dyktowanie</span>
+          </button>
+          <button type="button" class="opt-nav-btn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+            <span class="cut">Projekty</span>
+          </button>
+        </div>
+        <div>
+          <div class="opt-group-label">Spokój</div>
+          <button type="button" class="opt-nav-btn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/></svg>
+            <span class="cut">Powiadomienia</span>
+          </button>
+        </div>
+      </aside>
+
+      <main class="opt-main">
+        <div class="opt-inner">
+          <div>
+            <h1 class="screen-title">Głos i dyktowanie</h1>
+            <p class="opt-hint" style="margin:6px 0 0;">Wszystko zostaje lokalnie na tym komputerze. Słownik „Moje słowa” działa też podczas dyktowania z połączonego telefonu.</p>
+          </div>
+
+          <!-- Skrócona istniejąca karta Dyktowanie (kontekst z DictationSettingsCard.tsx) -->
+          <div class="stack" style="gap:8px;">
+            <h2 class="section-head">Dyktowanie</h2>
+            <div class="card">
+              <div class="card-row">
+                <div>
+                  <div class="row-title">Globalne dyktowanie wszędzie (Fn · ⌥⇧D)</div>
+                  <div class="opt-hint">Dyktuj w dowolnej aplikacji na Macu — wpisuje prosto w kursor.</div>
+                </div>
+                <button type="button" class="switch" role="switch" aria-checked="true" aria-label="Globalne dyktowanie wszędzie"></button>
+              </div>
+              <div class="card-row">
+                <div>
+                  <div class="row-title">Silnik dyktowania</div>
+                  <div class="opt-hint">Lokalny (TinyASR · polski · gotowy) · używany też dla telefonu</div>
+                </div>
+                <span class="badge badge-emerald">TinyASR · lokalnie</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- NOWA KARTA: MOJE SŁOWA -->
+          <div class="stack" style="gap:8px;">
+            <div class="between">
+              <h2 class="section-head">Moje słowa</h2>
+              <span class="opt-hint mono" id="localPathHint">tylko lokalnie · komputer + telefon</span>
+            </div>
+
+            <div class="card">
+              <!-- Przełącznik Etapu 2: ostrożna nauka -->
+              <div class="card-row">
+                <div>
+                  <div class="row-title">Ucz się z moich poprawek w polach Deska</div>
+                  <div class="opt-hint">Gdy poprawisz podyktowane słowo w czacie, Desk ostrożnie je zapamięta (niepewne dopiero za drugim razem; krótkie i zwykłe słowa pomija).</div>
+                </div>
+                <button type="button" class="switch" id="learnSwitch" role="switch" aria-checked="true" aria-label="Ucz się z moich poprawek w polach Deska"></button>
+              </div>
+
+              <!-- Budżet 64 podpowiedzi TinyASR -->
+              <div class="card-pad budget-box" id="budgetBox">
+                <div class="between">
+                  <span class="row-title">Budżet podpowiedzi TinyASR</span>
+                  <span class="mono" style="font-size:12px;" id="budgetCounter">8 / 64 własnych · 56 słów Deska</span>
+                </div>
+                <div class="budget-track" id="budgetTrack" aria-label="Wykorzystanie limitu 64 podpowiedzi">
+                  <div class="budget-seg-manual" id="segManual" style="width:7.8%;"></div>
+                  <div class="budget-seg-learned" id="segLearned" style="width:4.7%;"></div>
+                  <div class="budget-seg-desk" id="segDesk" style="width:87.5%;"></div>
+                </div>
+                <div class="budget-legend" id="budgetLegend">
+                  <span><span class="legend-dot" style="background:var(--accent);"></span>Ręczne: <strong class="num" id="cntManual">5</strong></span>
+                  <span><span class="legend-dot" style="background:var(--emerald);"></span>Wyuczone: <strong class="num" id="cntLearned">3</strong></span>
+                  <span><span class="legend-dot" style="background:color-mix(in oklab, var(--fg) 26%, transparent);"></span>Słowa Deska: <strong class="num" id="cntDesk">56</strong></span>
+                  <span class="subtle" id="cntOverflowWrap" style="display:none;">Poza limitem 64: <strong class="num" id="cntOverflow" style="color:var(--amber);">0</strong></span>
+                </div>
+                <div class="banner-amber hidden" id="overflowBanner" role="status">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                  <div>
+                    <strong>Przekroczono limit 64 podpowiedzi TinyASR.</strong>
+                    Pierwszeństwo w modelu mają słowa <strong>ręcznie dodane</strong> oraz <strong>ostatnio używane</strong>. Pozostałe pary „usłyszane → poprawne” nadal działają automatycznie po rozpoznaniu tekstu.
+                  </div>
+                </div>
+              </div>
+
+              <!-- Formularz dodawania -->
+              <div class="card-pad">
+                <form class="add-form" id="addForm" novalidate>
+                  <div>
+                    <label class="field-label" for="inputWord">Poprawne słowo (wymagane)</label>
+                    <input class="field" id="inputWord" type="text" placeholder="np. Makarowski, Enova, Subiekt" style="width:100%;">
+                  </div>
+                  <div>
+                    <label class="field-label" for="inputHeard">Gdy usłyszy (opcjonalnie)</label>
+                    <input class="field" id="inputHeard" type="text" placeholder="np. enowa, makarofski" style="width:100%;">
+                  </div>
+                  <button type="submit" class="btn-primary">Dodaj słowo</button>
+                </form>
+                <div class="field-err hidden" id="addError" role="alert"></div>
+              </div>
+
+              <!-- Filtry i szukanie -->
+              <div class="card-pad words-toolbar" id="wordsToolbar">
+                <div class="row" style="gap:6px; flex-wrap:wrap;">
+                  <button type="button" class="chip" data-filter="all" aria-pressed="true">Wszystkie (<span class="num" id="fAll">8</span>)</button>
+                  <button type="button" class="chip" data-filter="manual" aria-pressed="false">Ręczne (<span class="num" id="fManual">5</span>)</button>
+                  <button type="button" class="chip" data-filter="learned" aria-pressed="false">Wyuczone (<span class="num" id="fLearned">3</span>)</button>
+                  <button type="button" class="chip" data-filter="candidates" aria-pressed="false">Oczekujące (<span class="num" id="fCand">1</span>)</button>
+                </div>
+                <input class="field" id="searchInput" type="search" placeholder="Szukaj słowa…" style="width:190px; height:28px; font-size:12px;">
+              </div>
+
+              <!-- Lista słów (statyczny stan początkowy widoczny też bez JS!) -->
+              <div class="words-list" id="wordsList">
+                <div class="word-row">
+                  <div class="word-main">
+                    <div class="word-expr">
+                      <span class="word-heard">enowa</span>
+                      <span class="word-arrow">→</span>
+                      <span class="word-correct">Enova</span>
+                      <span class="badge badge-accent">Ręczne</span>
+                      <span class="badge badge-emerald">W TinyASR #1</span>
+                    </div>
+                    <div class="word-meta">
+                      <span>Podpowiedź + podmiana po dyktowaniu</span>
+                      <span>·</span>
+                      <span class="num">użyto 14 razy</span>
+                    </div>
+                  </div>
+                  <div class="word-actions">
+                    <button type="button" class="btn-ghost">Edytuj</button>
+                    <button type="button" class="btn-danger-text">Usuń</button>
+                  </div>
+                </div>
+                <div class="word-row">
+                  <div class="word-main">
+                    <div class="word-expr">
+                      <span class="word-correct">Makarowski</span>
+                      <span class="badge badge-accent">Ręczne</span>
+                      <span class="badge badge-emerald">W TinyASR #2</span>
+                    </div>
+                    <div class="word-meta">
+                      <span>Podpowiedź w modelu (nazwisko / firma)</span>
+                      <span>·</span>
+                      <span class="num">użyto 9 razy</span>
+                    </div>
+                  </div>
+                  <div class="word-actions">
+                    <button type="button" class="btn-ghost">Edytuj</button>
+                    <button type="button" class="btn-danger-text">Usuń</button>
+                  </div>
+                </div>
+                <div class="word-row">
+                  <div class="word-main">
+                    <div class="word-expr">
+                      <span class="word-heard">makarowski</span>
+                      <span class="word-arrow">→</span>
+                      <span class="word-correct">Makarowski</span>
+                      <span class="badge">Wyuczone</span>
+                      <span class="badge">Rodzina odmian</span>
+                      <span class="badge badge-emerald">W TinyASR #6</span>
+                    </div>
+                    <div class="word-meta">
+                      <span>Podnosi wielką literę także w odmianach (np. Makarowskiego)</span>
+                      <span>·</span>
+                      <span class="num">użyto 6 razy</span>
+                    </div>
+                  </div>
+                  <div class="word-actions">
+                    <button type="button" class="btn-ghost">Edytuj</button>
+                    <button type="button" class="btn-danger-text">Usuń</button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Stopka czarnej listy -->
+              <div class="card-row" id="blacklistRow" style="background:color-mix(in oklab, var(--elevated-2) 45%, transparent);">
+                <div class="opt-hint">
+                  Czarna lista (usunięte lub cofnięte — nie wracają same): <strong class="num" id="blockedCount">1</strong> (<span class="mono" id="blockedPreview">kodu → kody</span>)
+                </div>
+                <button type="button" class="btn-quiet" id="clearBlacklistBtn">Wyczyść czarną listę</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+
+    <!-- WIDOK 2: ETAP 2 — NAUKA Z POPRAWEK W POLU CZATU DESKA -->
+    <div id="chatView" class="chat-layout hidden">
+      <div class="chat-main">
+        <div class="between">
+          <div>
+            <div style="font-size:16px; font-weight:600;">Sesja: Zamówienia i CRM</div>
+            <div class="opt-hint">Symulacja Etapu 2: popraw podyktowane słowo w polu pisania Deska</div>
+          </div>
+          <span class="badge badge-emerald">Nauka z poprawek włączona</span>
+        </div>
+
+        <div class="chat-bubble-user">Sprawdź proszę ostatnie zamówienia z wczoraj i przygotuj krótkie podsumowanie.</div>
+        <div class="chat-answer">Sprawdziłem 14 zamówień z wczoraj. Trzy czekają na potwierdzenie faktury. Co chcesz zrobić dalej?</div>
+
+        <div class="composer">
+          <div class="between">
+            <span class="opt-hint" style="font-size:11px;">Tekst wstawiony dyktowaniem (TinyASR) — kliknij poprawkę w panelu obok lub edytuj ręcznie:</span>
+            <span class="badge">Dyktowano przed chwilą</span>
+          </div>
+          <textarea class="composer-text" id="composerInput" aria-label="Pole wiadomości">Wyślij fakturę dla makarowski z systemu enowa, zrób nowy łorktri i prześlij to jutro.</textarea>
+          <div class="between">
+            <div class="row" style="gap:6px;">
+              <button type="button" class="btn-ghost" id="resetComposerBtn">Przywróć podyktowane zdanie</button>
+            </div>
+            <button type="button" class="btn-primary" id="fakeSendBtn">Wyślij</button>
+          </div>
+        </div>
+      </div>
+
+      <aside class="chat-side" aria-label="Symulacja reguł ostrożnej nauki">
+        <div>
+          <div style="font-size:14px; font-weight:600;">Sprawdź reguły ostrożnej nauki</div>
+          <div class="opt-hint" style="margin-top:4px;">Kliknij wybraną poprawkę, żeby zobaczyć reakcję Deska i dyskretny toast z „Cofnij”.</div>
+        </div>
+
+        <div class="sim-card">
+          <div class="sim-card-title">1. Pewna poprawka (za 1. razem)</div>
+          <div class="sim-card-desc">Wielka litera nazwy własnej w środku zdania. Od razu zapamiętane jako rodzina odmian (1 slot).</div>
+          <button type="button" class="btn-ghost" id="simCaseBtn">Popraw: makarowski → Makarowski</button>
+        </div>
+
+        <div class="sim-card">
+          <div class="sim-card-title">2. Niepewna poprawka (za 2. razem)</div>
+          <div class="sim-card-desc">Większa różnica pisowni. Za 1. razem kandydat oczekujący, dopiero za 2. razem trafia do „Moich słów”.</div>
+          <button type="button" class="btn-ghost" id="simSecondBtn">Popraw: łorktri → worktree (<span class="num" id="simSecondCount">0</span>/2)</button>
+        </div>
+
+        <div class="sim-card">
+          <div class="sim-card-title">3. Polska odmiana — ODRZUCONE</div>
+          <div class="sim-card-desc">Zmiana samego przypadka gramatycznego to redakcja zdania, nie błąd dyktowania.</div>
+          <button type="button" class="btn-ghost" id="simInflectBtn">Popraw: Makarowski → Makarowskiemu</button>
+        </div>
+
+        <div class="sim-card">
+          <div class="sim-card-title">4. Zwykłe słowa — ODRZUCONE</div>
+          <div class="sim-card-desc">Oba słowa są w słowniku polskim — to zmiana myśli autora.</div>
+          <button type="button" class="btn-ghost" id="simCommonBtn">Popraw: jutro → pojutrze</button>
+        </div>
+
+        <div class="decision-log" id="decisionLog">
+          <strong>Ostatnia decyzja:</strong><br>
+          <span class="muted">Kliknij jedną z poprawek powyżej, żeby przetestować bramki bezpieczeństwa i toast „Cofnij”.</span>
+        </div>
+      </aside>
+    </div>
+
+    <!-- DYSKRETNY TOAST (Etap 2: Zapamiętano + Cofnij) -->
+    <div class="toast-slot" aria-live="polite">
+      <div class="toast" id="toastEl" role="status">
+        <svg class="toast-icon" id="toastIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+        <span id="toastText">Zapamiętano: makarowski → Makarowski</span>
+        <button type="button" class="btn-ghost" id="toastUndoBtn" style="height:26px; padding:0 8px;">Cofnij</button>
+      </div>
+    </div>
+
+    <!-- OKNO POTWIERDZENIA USUNIĘCIA (Tafla, tone="bad") -->
+    <div class="scrim" id="deleteScrim" role="dialog" aria-modal="true" aria-labelledby="delTitle">
+      <div class="dialog">
+        <div class="dlg-body">
+          <div class="dlg-head">
+            <div class="dlg-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
+            </div>
+            <h3 class="dlg-title" id="delTitle">Usunąć słowo ze słownika?</h3>
+          </div>
+          <div class="opt-hint" id="delDesc">Usuwasz wpis „enowa → Enova”.</div>
+          <ul class="dlg-will" id="delWill">
+            <li>Zniknie z podpowiedzi TinyASR i z podmian po dyktowaniu (na komputerze i na telefonie).</li>
+            <li id="delBlacklistBullet">Trafi na czarną listę, więc Desk nie doda go ponownie automatycznie (zawsze możesz wpisać je ręcznie).</li>
+          </ul>
+        </div>
+        <div class="dlg-foot">
+          <button type="button" class="btn-quiet" id="delCancelBtn">Anuluj</button>
+          <button type="button" class="btn-danger-solid" id="delConfirmBtn">Usuń</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  const MAX_HINTS = 64;
+
+  const INITIAL_WORDS = [
+    { id: "w1", heard: "enowa", word: "Enova", source: "manual", caseFamily: false, hits: 14, lastUsed: 100 },
+    { id: "w2", heard: "", word: "Makarowski", source: "manual", caseFamily: false, hits: 9, lastUsed: 96 },
+    { id: "w3", heard: "szubiekt", word: "Subiekt", source: "manual", caseFamily: false, hits: 7, lastUsed: 90 },
+    { id: "w4", heard: "", word: "Fakturownia", source: "manual", caseFamily: false, hits: 5, lastUsed: 84 },
+    { id: "w5", heard: "", word: "Rzeszów", source: "manual", caseFamily: false, hits: 3, lastUsed: 75 },
+    { id: "w6", heard: "makarowski", word: "Makarowski", source: "learned", caseFamily: true, hits: 6, lastUsed: 92 },
+    { id: "w7", heard: "komit", word: "commit", source: "learned", caseFamily: false, hits: 4, lastUsed: 80 },
+    { id: "w8", heard: "tajpskrypcie", word: "TypeScripcie", source: "learned", caseFamily: false, hits: 2, lastUsed: 70 }
+  ];
+
+  const INITIAL_CANDIDATES = [
+    { id: "c1", heard: "bejslinkera", word: "Baselinkera", count: 1 }
+  ];
+
+  function buildOverflowWords() {
+    const base = INITIAL_WORDS.map((w) => ({ ...w }));
+    const extras = [
+      ["krosno", "Krosno"], ["", "Baselinker"], ["", "InPost"], ["", "Allegro"],
+      ["", "Kowalczyk"], ["", "Brzozów"], ["", "Przemyśl"], ["", "Tarnobrzeg"],
+      ["", "Mielec"], ["", "Dębica"], ["", "Sanok"], ["", "Jarosław"],
+      ["", "Stalowa Wola"], ["", "Jasło"], ["", "Łańcut"], ["", "Leżajsk"],
+      ["", "Strzyżów"], ["", "Kolbuszowa"], ["", "Nisko"], ["", "Lubaczów"],
+      ["", "Meble Makarowski"], ["", "Malmö"], ["", "Nordic"], ["", "Verona"],
+      ["", "Milano"], ["", "Chesterfield"], ["", "Katalog B2B"], ["", "Hurtownia"],
+      ["", "Proforma"], ["", "Wz"], ["", "Paragon"], ["", "Korekta"],
+      ["", "Kurier DPD"], ["", "Paczkomat"], ["", "Paleta"], ["", "Magazyn"],
+      ["", "Tapicerka"], ["", "Welur"], ["", "Bukla"], ["", "Dąb Sonoma"],
+      ["", "Orzech"], ["", "Kaszmir"], ["", "Antracyt"], ["", "Stelaż"],
+      ["", "Pianka HR"], ["", "Sprężyna"], ["", "Narożnik"], ["", "Kanapa"],
+      ["", "Fotel"], ["", "Pufa"], ["", "Komoda"], ["", "Witryna"],
+      ["", "Szafka RTV"], ["", "Stolik"], ["", "Krzesło"], ["", "Biurko"],
+      ["rebejs", "rebase"], ["stasz", "stash"], ["czerypik", "cherry-pick"], ["", "Vitest"],
+      ["tauri", "Tauri"], ["", "Worktree"]
+    ];
+    extras.forEach((pair, idx) => {
+      base.push({
+        id: "ov_" + idx,
+        heard: pair[0],
+        word: pair[1],
+        source: idx < 52 ? "manual" : "learned",
+        caseFamily: false,
+        hits: Math.max(1, 60 - idx),
+        lastUsed: 65 - idx
+      });
+    });
+    return base;
+  }
+
+  let state = {
+    scene: "populated",
+    filter: "all",
+    search: "",
+    learnEnabled: true,
+    editingId: null,
+    pendingDeleteId: null,
+    words: INITIAL_WORDS.map((w) => ({ ...w })),
+    candidates: INITIAL_CANDIDATES.map((c) => ({ ...c })),
+    blocked: [{ heard: "kodu", word: "kody" }],
+    simWorktreeCount: 0,
+    toastTimer: null,
+    toastHover: false,
+    lastToastUndo: null
+  };
+
+  const $ = (id) => document.getElementById(id);
+  const deskWindow = $("deskWindow");
+  const settingsView = $("settingsView");
+  const chatView = $("chatView");
+  const wordsList = $("wordsList");
+  const wordsToolbar = $("wordsToolbar");
+  const overflowBanner = $("overflowBanner");
+  const budgetTrack = $("budgetTrack");
+  const deleteScrim = $("deleteScrim");
+  const toastEl = $("toastEl");
+
+  function sortByPriority(list) {
+    return list.slice().sort((a, b) => {
+      if (a.source !== b.source) return a.source === "manual" ? -1 : 1;
+      if (b.lastUsed !== a.lastUsed) return b.lastUsed - a.lastUsed;
+      return b.hits - a.hits;
+    });
+  }
+
+  function rankMap(list) {
+    const sorted = sortByPriority(list);
+    const map = new Map();
+    sorted.forEach((item, idx) => map.set(item.id, idx + 1));
+    return { sorted, map };
+  }
+
+  function esc(str) {
+    return String(str).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
+
+  function renderBudget() {
+    const { sorted } = rankMap(state.words);
+    const total = sorted.length;
+    const active = sorted.slice(0, MAX_HINTS);
+    const manualIn = active.filter((w) => w.source === "manual").length;
+    const learnedIn = active.filter((w) => w.source === "learned").length;
+    const deskSlots = Math.max(0, MAX_HINTS - active.length);
+    const overflow = Math.max(0, total - MAX_HINTS);
+
+    $("cntManual").textContent = String(sorted.filter((w) => w.source === "manual").length);
+    $("cntLearned").textContent = String(sorted.filter((w) => w.source === "learned").length);
+    $("cntDesk").textContent = String(deskSlots);
+
+    if (overflow > 0) {
+      $("budgetCounter").textContent = `64 / 64 w TinyASR · ${overflow} poza limitem`;
+      $("cntOverflow").textContent = String(overflow);
+      $("cntOverflowWrap").style.display = "inline";
+      overflowBanner.classList.remove("hidden");
+      budgetTrack.classList.add("is-over");
+    } else {
+      $("budgetCounter").textContent = `${total} / 64 własnych · ${deskSlots} słów Deska`;
+      $("cntOverflowWrap").style.display = "none";
+      overflowBanner.classList.add("hidden");
+      budgetTrack.classList.remove("is-over");
+    }
+
+    $("segManual").style.width = `${(manualIn / MAX_HINTS) * 100}%`;
+    $("segLearned").style.width = `${(learnedIn / MAX_HINTS) * 100}%`;
+    $("segDesk").style.width = `${(deskSlots / MAX_HINTS) * 100}%`;
+
+    $("fAll").textContent = String(total);
+    $("fManual").textContent = String(sorted.filter((w) => w.source === "manual").length);
+    $("fLearned").textContent = String(sorted.filter((w) => w.source === "learned").length);
+    $("fCand").textContent = String(state.candidates.length);
+  }
+
+  function renderBlacklist() {
+    $("blockedCount").textContent = String(state.blocked.length);
+    if (state.blocked.length === 0) {
+      $("blockedPreview").textContent = "pusta";
+      $("clearBlacklistBtn").disabled = true;
+    } else {
+      const sample = state.blocked.slice(0, 3).map((b) => b.heard ? `${b.heard} → ${b.word}` : b.word).join(", ");
+      const rest = state.blocked.length > 3 ? ` +${state.blocked.length - 3}` : "";
+      $("blockedPreview").textContent = sample + rest;
+      $("clearBlacklistBtn").disabled = false;
+    }
+  }
+
+  function renderWords() {
+    renderBudget();
+    renderBlacklist();
+
+    if (state.filter === "candidates") {
+      wordsToolbar.classList.remove("hidden");
+      if (state.candidates.length === 0) {
+        wordsList.innerHTML = `<div class="empty-state">
+          <div class="empty-title">Brak oczekujących kandydatów</div>
+          <div class="empty-desc">Gdy poprawisz niepewne słowo pierwszy raz, pojawi się tu i poczeka na drugie potwierdzenie.</div>
+        </div>`;
+        return;
+      }
+      wordsList.innerHTML = state.candidates.map((c) => `
+        <div class="word-row">
+          <div class="word-main">
+            <div class="word-expr">
+              <span class="word-heard">${esc(c.heard)}</span>
+              <span class="word-arrow">→</span>
+              <span class="word-correct">${esc(c.word)}</span>
+              <span class="badge badge-amber">Oczekuje · ${c.count}/2</span>
+            </div>
+            <div class="word-meta">Wejdzie automatycznie przy drugiej takiej poprawce albo kliknij „Dodaj teraz”.</div>
+          </div>
+          <div class="word-actions">
+            <button type="button" class="btn-ghost" data-promote="${esc(c.id)}">Dodaj teraz</button>
+            <button type="button" class="btn-danger-text" data-drop-cand="${esc(c.id)}">Odrzuć</button>
+          </div>
+        </div>
+      `).join("");
+      return;
+    }
+
+    if (state.words.length === 0) {
+      wordsToolbar.classList.add("hidden");
+      wordsList.innerHTML = `<div class="empty-state">
+        <div class="empty-icon">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/></svg>
+        </div>
+        <div class="empty-title">Nie masz jeszcze własnych słów</div>
+        <div class="empty-desc">Dodaj nazwiska, nazwy firm lub skróty, które dyktowanie często przekręca. Lista zostaje wyłącznie na tym komputerze i działa też dla dyktowania z telefonu.</div>
+        <div class="example-chips">
+          <button type="button" class="chip" data-example-word="Makarowski" data-example-heard="">+ Makarowski</button>
+          <button type="button" class="chip" data-example-word="Enova" data-example-heard="enowa">+ enowa → Enova</button>
+          <button type="button" class="chip" data-example-word="Subiekt" data-example-heard="szubiekt">+ szubiekt → Subiekt</button>
+        </div>
+      </div>`;
+      return;
+    }
+
+    wordsToolbar.classList.remove("hidden");
+    const { sorted, map } = rankMap(state.words);
+    const q = state.search.trim().toLowerCase();
+    const filtered = sorted.filter((w) => {
+      if (state.filter === "manual" && w.source !== "manual") return false;
+      if (state.filter === "learned" && w.source !== "learned") return false;
+      if (q && !w.word.toLowerCase().includes(q) && !(w.heard || "").toLowerCase().includes(q)) return false;
+      return true;
+    });
+
+    if (filtered.length === 0) {
+      wordsList.innerHTML = `<div class="empty-state">
+        <div class="empty-title">Brak pasujących słów</div>
+        <div class="empty-desc">Zmień filtr albo wyczyść pole szukania.</div>
+      </div>`;
+      return;
+    }
+
+    // W scenariuszu > 64 pokaż pierwsze 6 aktywnych i ostatnie 8 (w tym wszystkie poza limitem), żeby od razu było widać granicę 64
+    let display = filtered;
+    let omittedCount = 0;
+    if (state.scene === "overflow" && !q && state.filter === "all" && filtered.length > 16) {
+      display = [...filtered.slice(0, 5), null, ...filtered.slice(MAX_HINTS - 2)];
+      omittedCount = filtered.length - 5 - (filtered.length - (MAX_HINTS - 2));
+    }
+
+    wordsList.innerHTML = display.map((w) => {
+      if (w === null) {
+        return `<div class="word-row" style="justify-content:center; background:color-mix(in oklab, var(--elevated-2) 35%, transparent);">
+          <span class="opt-hint">… jeszcze <strong class="num">${omittedCount}</strong> aktywnych słów w limicie 64 podpowiedzi TinyASR …</span>
+        </div>`;
+      }
+      const rank = map.get(w.id);
+      const inTiny = rank <= MAX_HINTS;
+
+      if (state.editingId === w.id) {
+        return `<div class="word-row">
+          <div class="row" style="flex:1 1 auto; flex-wrap:wrap;">
+            <input class="field" id="editHeard" value="${esc(w.heard)}" placeholder="Gdy usłyszy (opcjonalnie)" style="width:160px;">
+            <span class="word-arrow">→</span>
+            <input class="field" id="editWord" value="${esc(w.word)}" placeholder="Poprawne słowo" style="width:180px;">
+          </div>
+          <div class="word-actions">
+            <button type="button" class="btn-primary" style="height:28px;" data-save-edit="${esc(w.id)}">Zapisz</button>
+            <button type="button" class="btn-quiet" data-cancel-edit="1">Anuluj</button>
+          </div>
+        </div>`;
+      }
+
+      const statusBadge = inTiny
+        ? `<span class="badge badge-emerald">W TinyASR #${rank}</span>`
+        : (w.heard
+          ? `<span class="badge badge-amber">Poza limitem 64 · tylko podmiana</span>`
+          : `<span class="badge badge-amber">Poza limitem 64 · czeka</span>`);
+
+      const expr = w.heard
+        ? `<span class="word-heard">${esc(w.heard)}</span><span class="word-arrow">→</span><span class="word-correct">${esc(w.word)}</span>`
+        : `<span class="word-correct">${esc(w.word)}</span>`;
+
+      const desc = w.caseFamily
+        ? "Podnosi wielką literę także w odmianach (np. Makarowskiego)"
+        : (w.heard ? "Podpowiedź + podmiana po dyktowaniu" : "Podpowiedź w modelu TinyASR");
+
+      return `<div class="word-row ${inTiny ? "" : "is-overflow"}">
+        <div class="word-main">
+          <div class="word-expr">
+            ${expr}
+            <span class="badge ${w.source === "manual" ? "badge-accent" : ""}">${w.source === "manual" ? "Ręczne" : "Wyuczone"}</span>
+            ${w.caseFamily ? `<span class="badge">Rodzina odmian</span>` : ""}
+            ${statusBadge}
+          </div>
+          <div class="word-meta">
+            <span>${desc}</span>
+            <span>·</span>
+            <span class="num">użyto ${w.hits} razy</span>
+          </div>
+        </div>
+        <div class="word-actions">
+          <button type="button" class="btn-ghost" data-edit="${esc(w.id)}">Edytuj</button>
+          <button type="button" class="btn-danger-text" data-delete="${esc(w.id)}">Usuń</button>
+        </div>
+      </div>`;
+    }).join("");
+  }
+
+  function showToast(text, { undoFn = null, tone = "ok" } = {}) {
+    clearTimeout(state.toastTimer);
+    $("toastText").textContent = text;
+    const undoBtn = $("toastUndoBtn");
+    state.lastToastUndo = undoFn;
+    undoBtn.classList.toggle("hidden", !undoFn);
+    const icon = $("toastIcon");
+    icon.classList.toggle("is-amber", tone === "amber");
+    toastEl.classList.add("is-open");
+    scheduleToastHide();
+  }
+
+  function scheduleToastHide() {
+    clearTimeout(state.toastTimer);
+    state.toastTimer = setTimeout(() => {
+      if (!state.toastHover) toastEl.classList.remove("is-open");
+    }, 6000);
+  }
+
+  toastEl.addEventListener("mouseenter", () => { state.toastHover = true; clearTimeout(state.toastTimer); });
+  toastEl.addEventListener("mouseleave", () => { state.toastHover = false; scheduleToastHide(); });
+
+  $("toastUndoBtn").addEventListener("click", () => {
+    if (state.lastToastUndo) {
+      const fn = state.lastToastUndo;
+      state.lastToastUndo = null;
+      fn();
+    }
+    toastEl.classList.remove("is-open");
+  });
+
+  function setScene(scene) {
+    state.scene = scene;
+    state.editingId = null;
+    state.filter = "all";
+    state.search = "";
+    $("searchInput").value = "";
+
+    document.querySelectorAll("[data-scene]").forEach((b) => {
+      b.setAttribute("aria-pressed", String(b.dataset.scene === scene));
+    });
+    document.querySelectorAll(".chip[data-filter]").forEach((b) => {
+      b.setAttribute("aria-pressed", String(b.dataset.filter === "all"));
+    });
+
+    const isChat = scene === "chat";
+    settingsView.classList.toggle("hidden", isChat);
+    chatView.classList.toggle("hidden", !isChat);
+    document.querySelector('[data-nav="settings"]').setAttribute("aria-current", isChat ? "false" : "page");
+    document.querySelector('[data-nav="chat"]').setAttribute("aria-current", isChat ? "page" : "false");
+
+    if (scene === "empty") {
+      state.words = [];
+      state.candidates = [];
+    } else if (scene === "overflow") {
+      state.words = buildOverflowWords();
+      state.candidates = INITIAL_CANDIDATES.map((c) => ({ ...c }));
+    } else if (scene === "populated") {
+      state.words = INITIAL_WORDS.map((w) => ({ ...w }));
+      state.candidates = INITIAL_CANDIDATES.map((c) => ({ ...c }));
+    }
+    renderWords();
+  }
+
+  document.querySelectorAll("[data-scene]").forEach((btn) => {
+    btn.addEventListener("click", () => setScene(btn.dataset.scene));
+  });
+  document.querySelector('[data-nav="settings"]').addEventListener("click", () => {
+    if (state.scene === "chat") setScene("populated");
+  });
+  document.querySelector('[data-nav="chat"]').addEventListener("click", () => setScene("chat"));
+
+  document.querySelectorAll("[data-theme-btn]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const theme = btn.dataset.themeBtn;
+      document.documentElement.setAttribute("data-theme", theme);
+      document.querySelectorAll("[data-theme-btn]").forEach((b) => b.setAttribute("aria-pressed", String(b === btn)));
+    });
+  });
+
+  document.querySelectorAll("[data-size-btn]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const sz = btn.dataset.sizeBtn;
+      deskWindow.setAttribute("data-size", sz);
+      document.querySelectorAll("[data-size-btn]").forEach((b) => b.setAttribute("aria-pressed", String(b === btn)));
+    });
+  });
+
+  $("learnSwitch").addEventListener("click", (e) => {
+    state.learnEnabled = !state.learnEnabled;
+    e.currentTarget.setAttribute("aria-checked", String(state.learnEnabled));
+  });
+
+  document.querySelectorAll(".chip[data-filter]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.filter = btn.dataset.filter;
+      document.querySelectorAll(".chip[data-filter]").forEach((b) => b.setAttribute("aria-pressed", String(b === btn)));
+      renderWords();
+    });
+  });
+
+  $("searchInput").addEventListener("input", (e) => {
+    state.search = e.target.value;
+    renderWords();
+  });
+
+  $("addForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const wordEl = $("inputWord");
+    const heardEl = $("inputHeard");
+    const errEl = $("addError");
+    const word = wordEl.value.trim();
+    const heard = heardEl.value.trim();
+
+    if (word.length < 2) {
+      wordEl.setAttribute("aria-invalid", "true");
+      errEl.textContent = "Wpisz poprawne słowo (co najmniej 2 znaki).";
+      errEl.classList.remove("hidden");
+      return;
+    }
+    if (/[,;]/.test(word) || /[,;]/.test(heard)) {
+      wordEl.setAttribute("aria-invalid", "true");
+      errEl.textContent = "Przecinek i średnik nie są dozwolone — dodaj każde słowo osobno.";
+      errEl.classList.remove("hidden");
+      return;
+    }
+    wordEl.removeAttribute("aria-invalid");
+    errEl.classList.add("hidden");
+
+    // Ręczne dodanie zdejmuje wpis z czarnej listy
+    state.blocked = state.blocked.filter((b) => !(b.heard.toLowerCase() === heard.toLowerCase() && b.word.toLowerCase() === word.toLowerCase()));
+    state.words.unshift({
+      id: "w_" + Date.now(),
+      heard,
+      word,
+      source: "manual",
+      caseFamily: false,
+      hits: 0,
+      lastUsed: 200
+    });
+    wordEl.value = "";
+    heardEl.value = "";
+    renderWords();
+    showToast(heard ? `Dodano: ${heard} → ${word}` : `Dodano słowo: ${word}`);
+  });
+
+  wordsList.addEventListener("click", (e) => {
+    const ex = e.target.closest("[data-example-word]");
+    if (ex) {
+      $("inputWord").value = ex.dataset.exampleWord;
+      $("inputHeard").value = ex.dataset.exampleHeard || "";
+      $("inputWord").focus();
+      return;
+    }
+    const editBtn = e.target.closest("[data-edit]");
+    if (editBtn) {
+      state.editingId = editBtn.dataset.edit;
+      renderWords();
+      return;
+    }
+    if (e.target.closest("[data-cancel-edit]")) {
+      state.editingId = null;
+      renderWords();
+      return;
+    }
+    const saveBtn = e.target.closest("[data-save-edit]");
+    if (saveBtn) {
+      const id = saveBtn.dataset.saveEdit;
+      const w = state.words.find((x) => x.id === id);
+      const nextWord = $("editWord").value.trim();
+      const nextHeard = $("editHeard").value.trim();
+      if (w && nextWord.length >= 2) {
+        w.word = nextWord;
+        w.heard = nextHeard;
+        state.editingId = null;
+        renderWords();
+        showToast("Zapisano zmianę w słowniku.");
+      }
+      return;
+    }
+    const delBtn = e.target.closest("[data-delete]");
+    if (delBtn) {
+      const w = state.words.find((x) => x.id === delBtn.dataset.delete);
+      if (!w) return;
+      state.pendingDeleteId = w.id;
+      const label = w.heard ? `${w.heard} → ${w.word}` : w.word;
+      $("delDesc").textContent = `Usuwasz wpis „${label}”.`;
+      $("delBlacklistBullet").classList.toggle("hidden", w.source !== "learned");
+      deleteScrim.classList.add("is-open");
+      return;
+    }
+    const prom = e.target.closest("[data-promote]");
+    if (prom) {
+      const idx = state.candidates.findIndex((c) => c.id === prom.dataset.promote);
+      if (idx >= 0) {
+        const [c] = state.candidates.splice(idx, 1);
+        state.words.unshift({ id: "w_" + Date.now(), heard: c.heard, word: c.word, source: "manual", caseFamily: false, hits: 1, lastUsed: 180 });
+        renderWords();
+        showToast(`Dodano: ${c.heard} → ${c.word}`);
+      }
+      return;
+    }
+    const dropCand = e.target.closest("[data-drop-cand]");
+    if (dropCand) {
+      const idx = state.candidates.findIndex((c) => c.id === dropCand.dataset.dropCand);
+      if (idx >= 0) {
+        const [c] = state.candidates.splice(idx, 1);
+        state.blocked.push({ heard: c.heard, word: c.word });
+        renderWords();
+        showToast(`Odrzucono i dodano na czarną listę: ${c.heard} → ${c.word}`, { tone: "amber" });
+      }
+    }
+  });
+
+  $("delCancelBtn").addEventListener("click", () => {
+    state.pendingDeleteId = null;
+    deleteScrim.classList.remove("is-open");
+  });
+  $("delConfirmBtn").addEventListener("click", () => {
+    const idx = state.words.findIndex((w) => w.id === state.pendingDeleteId);
+    if (idx >= 0) {
+      const [removed] = state.words.splice(idx, 1);
+      if (removed.source === "learned") {
+        state.blocked.push({ heard: removed.heard, word: removed.word });
+      }
+      renderWords();
+      showToast(`Usunięto: ${removed.heard ? `${removed.heard} → ${removed.word}` : removed.word}`);
+    }
+    state.pendingDeleteId = null;
+    deleteScrim.classList.remove("is-open");
+  });
+  deleteScrim.addEventListener("click", (e) => {
+    if (e.target === deleteScrim) {
+      state.pendingDeleteId = null;
+      deleteScrim.classList.remove("is-open");
+    }
+  });
+
+  $("clearBlacklistBtn").addEventListener("click", () => {
+    state.blocked = [];
+    renderBlacklist();
+    showToast("Wyczyszczono czarną listę.");
+  });
+
+  // Symulacja Etapu 2 w czacie
+  const DEFAULT_COMPOSER = "Wyślij fakturę dla makarowski z systemu enowa, zrób nowy łorktri i prześlij to jutro.";
+  const composerInput = $("composerInput");
+  const decisionLog = $("decisionLog");
+
+  $("resetComposerBtn").addEventListener("click", () => {
+    composerInput.value = DEFAULT_COMPOSER;
+  });
+
+  function isBlocked(heard, word) {
+    return state.blocked.some((b) => b.heard.toLowerCase() === heard.toLowerCase() && b.word.toLowerCase() === word.toLowerCase());
+  }
+
+  $("simCaseBtn").addEventListener("click", () => {
+    composerInput.value = composerInput.value.replace(/\bmakarowski\b/, "Makarowski");
+    if (isBlocked("makarowski", "Makarowski")) {
+      decisionLog.innerHTML = `<strong>Zablokowane (czarna lista):</strong><br><span class="muted">Wcześniej cofnięto „makarowski → Makarowski”, więc Desk nie uczy się tej pary ponownie.</span>`;
+      return;
+    }
+    const addedId = "learn_" + Date.now();
+    state.words.unshift({ id: addedId, heard: "makarowski", word: "Makarowski", source: "learned", caseFamily: true, hits: 1, lastUsed: 250 });
+    decisionLog.innerHTML = `<strong>Przyjęto za 1. razem (pewna zmiana):</strong><br><span class="muted">Wielka litera nazwy własnej w środku zdania. Zapisano jako 1 slot („rodzina odmian”) — obejmie też Makarowskiego bez zmiany końcówki.</span>`;
+    showToast("Zapamiętano: makarowski → Makarowski", {
+      undoFn: () => {
+        state.words = state.words.filter((w) => w.id !== addedId);
+        state.blocked.push({ heard: "makarowski", word: "Makarowski" });
+        decisionLog.innerHTML = `<strong>Cofnięto i dodano na czarną listę:</strong><br><span class="muted">Para „makarowski → Makarowski” została usunięta i nie wróci sama. Kliknij przycisk jeszcze raz, żeby sprawdzić blokadę.</span>`;
+      }
+    });
+  });
+
+  $("simSecondBtn").addEventListener("click", () => {
+    composerInput.value = composerInput.value.replace(/\błorktri\b/, "worktree");
+    if (isBlocked("łorktri", "worktree")) {
+      decisionLog.innerHTML = `<strong>Zablokowane (czarna lista):</strong><br><span class="muted">Wcześniej cofnięto „łorktri → worktree”.</span>`;
+      return;
+    }
+    state.simWorktreeCount += 1;
+    $("simSecondCount").textContent = String(Math.min(state.simWorktreeCount, 2));
+    if (state.simWorktreeCount === 1) {
+      decisionLog.innerHTML = `<strong>Kandydat oczekujący (1/2):</strong><br><span class="muted">Większa różnica pisowni (łorktri → worktree). Desk nie przerywa pracy — zapisuje kandydata w tle i przyjmie go dopiero przy drugiej takiej poprawce.</span>`;
+      return;
+    }
+    const addedId = "learn_wt_" + Date.now();
+    state.words.unshift({ id: addedId, heard: "łorktri", word: "worktree", source: "learned", caseFamily: false, hits: 2, lastUsed: 260 });
+    decisionLog.innerHTML = `<strong>Przyjęto za 2. razem:</strong><br><span class="muted">Druga identyczna poprawka potwierdziła parę „łorktri → worktree”.</span>`;
+    showToast("Zapamiętano: łorktri → worktree", {
+      undoFn: () => {
+        state.words = state.words.filter((w) => w.id !== addedId);
+        state.blocked.push({ heard: "łorktri", word: "worktree" });
+        state.simWorktreeCount = 0;
+        $("simSecondCount").textContent = "0";
+        decisionLog.innerHTML = `<strong>Cofnięto i dodano na czarną listę:</strong><br><span class="muted">Para „łorktri → worktree” została usunięta i zablokowana.</span>`;
+      }
+    });
+  });
+
+  $("simInflectBtn").addEventListener("click", () => {
+    composerInput.value = composerInput.value.replace(/\bMakarowski\b|\bmakarowski\b/, "Makarowskiemu");
+    decisionLog.innerHTML = `<strong>Odrzucono (polska odmiana):</strong><br><span class="muted">Wspólny rdzeń „makarowski-” i zmiana wyłącznie końcówki przypadka („-emu”). To redakcja zdania, nie błąd dyktowania — brak toastu i brak wpisu.</span>`;
+  });
+
+  $("simCommonBtn").addEventListener("click", () => {
+    composerInput.value = composerInput.value.replace(/\bjutro\b/, "pojutrze");
+    decisionLog.innerHTML = `<strong>Odrzucono (zwykłe słowa ze słownika):</strong><br><span class="muted">Zarówno „jutro”, jak i „pojutrze” są w słowniku polskim. To zmiana myśli autora — brak toastu i brak wpisu.</span>`;
+  });
+
+  $("fakeSendBtn").addEventListener("click", () => {
+    showToast("Wiadomość wysłana (symulacja makiety).");
+  });
+
+  renderWords();
+})();
+</script>
+</body>
+</html>
