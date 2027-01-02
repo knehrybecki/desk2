@@ -600,6 +600,27 @@
 </div>
 </div>
 </sc-if>
+<sc-if value="{{adoptConfirmOpen}}" hint-placeholder-val="{{false}}">
+<div class="scrim se-modal" role="dialog" aria-modal="true" aria-label="Oddaj sesję Kierownikowi">
+<button class="se-menu-shade" type="button" onClick="{{closeAdoptConfirm}}" aria-label="Zamknij okno"></button>
+<div class="dialog" style="position: relative; z-index: 41; width: 460px">
+<div class="between">
+<h3 style="margin: 0">Oddać sesję Kierownikowi?</h3>
+<button class="icon-btn" type="button" onClick="{{closeAdoptConfirm}}" aria-label="Zamknij" title="Zamknij">✕</button>
+</div>
+<p class="muted" style="margin: 0">{{adoptConfirmTitle}}</p>
+<ul class="muted" style="margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px">
+<li>Uprawnienia nie rosną do YOLO</li>
+<li>Prośby o zgodę nadal trafiają do właściciela</li>
+<li>Kierownik nie zamknie sesji ani nie usunie jej worktree bez pytania</li>
+</ul>
+<div class="row" style="justify-content: flex-end; gap: 8px; padding-top: 4px; border-top: 1px solid var(--hairline)">
+<button class="btn-quiet" type="button" onClick="{{closeAdoptConfirm}}">Anuluj</button>
+<button class="btn-primary" type="button" onClick="{{confirmAdoptToManager}}">Oddaj Kierownikowi</button>
+</div>
+</div>
+</div>
+</sc-if>
 <sc-if value="{{hasLocalToast}}" hint-placeholder-val="{{false}}">
 <div class="toast surface se-toast" role="status">
 <span>{{localToastText}}</span>

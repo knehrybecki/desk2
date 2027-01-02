@@ -975,4 +975,11 @@ export const tplEn = {
   "bot.reserve.3": "This agent does not report quota — reserve will not pause scheduled runs.",
   "bot.empty.1": "Pause schedule after 3 consecutive empty runs",
   "bot.empty.2": "A [NO_ACTION] reply counts as a valid result and resets the counter.",
+  "fl.m.noise": "Timing measurement noise",
+  "fl.m.noiseHint": "Measured by Desk, not the agent. On a busy computer timings can fluctuate — for timing metrics use AC power and a noise threshold of at least 3–5%.",
+  "fl.m.deskMeasure": "Desk measurement",
+  "fl.m.lower": "lower is better",
+  "fl.m.higher": "higher is better",
+  "fl.m.threshold": "threshold",
+  "fl.m.medianOf": "median of",
 } as const;

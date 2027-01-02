@@ -69,7 +69,7 @@ impl Default for LazyMcpSettings {
 
 /// Server definition written by Desk to `<support>/mcp-proxy/defs/<id>.json` (0600 on Unix)
 /// so secret env values never appear in process arguments (`ps`).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProxyServerDef {
     pub id: String,

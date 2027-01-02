@@ -655,7 +655,7 @@ pub struct PostTurnViolation {
 /// Lightweight snapshot of working-tree status before a turn starts (`git status --porcelain`).
 pub fn snapshot_workspace(cwd: &Path) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
-    let Ok(output) = std::process::Command::new("git")
+    let Ok(output) = crate::background::command("git")
         .args(["status", "--porcelain", "-uall"])
         .current_dir(cwd)
         .output()
@@ -850,7 +850,7 @@ mod tests {
         let repo = support.join("git-proj");
         std::fs::create_dir_all(repo.join("migrations")).unwrap();
         let git = |args: &[&str]| {
-            let status = std::process::Command::new("git").args(args).current_dir(&repo).status().unwrap();
+            let status = crate::background::command("git").args(args).current_dir(&repo).status().unwrap();
             assert!(status.success(), "git {args:?} failed");
         };
         git(&["init"]);

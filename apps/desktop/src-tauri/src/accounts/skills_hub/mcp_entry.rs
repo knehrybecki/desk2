@@ -269,7 +269,7 @@ fn pairs(config: &Value, field: &str) -> Vec<(String, String)> {
 }
 
 /// The entry with everything that the server needs, in the form of the agent.
-fn wanted(spec: &McpSpec, agent: &str, key: &str) -> Result<Value, String> {
+fn wanted(support: Option<&Path>, spec: &McpSpec, agent: &str, key: &str, persist_proxy: bool) -> Result<Value, String> {
     let config = &spec.config;
     // Names go into the file too, and OpenCode fills the whole text of it.
     let names = pairs(config, if config["url"].is_string() { "headers" } else { "env" });
@@ -310,27 +310,46 @@ fn wanted(spec: &McpSpec, agent: &str, key: &str) -> Result<Value, String> {
     } else {
         let mut command = fill(config["command"].as_str().ok_or_else(|| "Brak polecenia serwera MCP.".to_string())?, plain, agent)?;
         let mut args = config["args"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|arg| fill(arg, plain, agent)).collect::<Result<Vec<_>, _>>()?;
-        let support = crate::env::support_dir();
-        let lazy_settings = crate::mcp_proxy::load_settings(&support);
-        let wrapped_lazy = if crate::mcp_proxy::should_wrap_stdio(&lazy_settings, &spec.name, &command, &args) {
-            let mut env_map = std::collections::BTreeMap::new();
-            for (k, v) in pairs(config, "env") {
-                if let Ok(filled_v) = fill(&v, Refs::None, agent) {
-                    env_map.insert(k, filled_v);
+        let wrapped_lazy = if let Some(support) = support {
+            let lazy_settings = crate::mcp_proxy::load_settings(support);
+            if crate::mcp_proxy::should_wrap_stdio(&lazy_settings, &spec.name, &command, &args) {
+                let mut env_map = std::collections::BTreeMap::new();
+                for (k, v) in pairs(config, "env") {
+                    if let Ok(filled_v) = fill(&v, Refs::None, agent) {
+                        env_map.insert(k, filled_v);
+                    }
                 }
-            }
-            let def = crate::mcp_proxy::ProxyServerDef {
-                id: crate::mcp_proxy::safe_id(&spec.name),
-                name: spec.name.clone(),
-                command: command.clone(),
-                args: args.clone(),
-                env: env_map,
-                cwd: config["cwd"].as_str().map(String::from),
-            };
-            if let Ok((exe, proxy_args)) = crate::mcp_proxy::wrap_command(&support, &def) {
-                command = exe;
-                args = proxy_args;
-                true
+                let def = crate::mcp_proxy::ProxyServerDef {
+                    id: crate::mcp_proxy::safe_id(&spec.name),
+                    name: spec.name.clone(),
+                    command: command.clone(),
+                    args: args.clone(),
+                    env: env_map,
+                    cwd: config["cwd"].as_str().map(String::from),
+                };
+                if persist_proxy {
+                    if let Ok((exe, proxy_args)) = crate::mcp_proxy::wrap_command(support, &def) {
+                        command = exe;
+                        args = proxy_args;
+                        true
+                    } else {
+                        false
+                    }
+                } else if crate::mcp_proxy::load_def(support, &def.id).ok().as_ref() == Some(&def) {
+                    if let Ok(exe) = std::env::current_exe() {
+                        command = exe.to_string_lossy().to_string();
+                        args = vec![
+                            "--mcp-proxy".into(),
+                            "--server".into(),
+                            crate::mcp_proxy::safe_id(&def.id),
+                        ];
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                }
             } else {
                 false
             }
@@ -570,11 +589,11 @@ impl Look {
     }
 }
 
-fn look(settings: &Settings, spec: &McpSpec, agent: &str, key: &str, written: Option<&String>) -> Result<Look, String> {
+fn look(support: Option<&Path>, settings: &Settings, spec: &McpSpec, agent: &str, key: &str, written: Option<&String>) -> Result<Look, String> {
     let Some(entry) = settings.get(agent, key)? else { return Ok(Look { found: Found::Missing, on: false, ours: false, marked: false }) };
     let on = is_on(&entry);
     let now = mark(&entry);
-    let new = wanted(spec, agent, key).ok();
+    let new = wanted(support, spec, agent, key, false).ok();
     // An entry of the person that says the same is still theirs. Only Gemini has no switch, and there it can come back with one click.
     let marked = written == Some(&now);
     let ours = marked;
@@ -600,7 +619,7 @@ pub(super) fn find(support: &Path, home: &Path, spec: &McpSpec, agent: &str) -> 
     let written = read_written(support)?;
     let mut all = None;
     for path in files(support, home, agent)? {
-        let seen = look(&Settings::open(&path, agent)?, spec, agent, &key, written.get(&normalize_key(&path)).and_then(|servers| servers.get(&key)))?;
+        let seen = look(Some(support), &Settings::open(&path, agent)?, spec, agent, &key, written.get(&normalize_key(&path)).and_then(|servers| servers.get(&key)))?;
         if seen.found != Found::Works || !seen.on { return Ok((seen.found, seen.on)); }
         all = Some((seen.found, seen.on));
     }
@@ -612,7 +631,7 @@ pub(super) fn lacks(support: &Path, home: &Path, spec: &McpSpec, agent: &str) ->
     let key = key(spec, agent);
     let written = read_written(support)?;
     for path in files(support, home, agent)? {
-        let seen = look(&Settings::open(&path, agent)?, spec, agent, &key, written.get(&normalize_key(&path)).and_then(|servers| servers.get(&key)))?;
+        let seen = look(Some(support), &Settings::open(&path, agent)?, spec, agent, &key, written.get(&normalize_key(&path)).and_then(|servers| servers.get(&key)))?;
         if seen.wants() { return Ok(true); }
     }
     Ok(false)
@@ -630,12 +649,12 @@ pub(super) fn taken_out(support: &Path, home: &Path, spec: &McpSpec, agent: &str
 }
 
 pub(super) fn has(path: &Path, agent: &str, spec: &McpSpec) -> Result<bool, String> {
-    let seen = look(&Settings::open(path, agent)?, spec, agent, &key(spec, agent), None)?;
+    let seen = look(None, &Settings::open(path, agent)?, spec, agent, &key(spec, agent), None)?;
     Ok(seen.on && matches!(seen.found, Found::Works | Found::Differs { .. }))
 }
 
 /// Why the agent cannot have this server at all.
-pub(super) fn refusal(spec: &McpSpec, agent: &str) -> Option<String> { wanted(spec, agent, &key(spec, agent)).err() }
+pub(super) fn refusal(spec: &McpSpec, agent: &str) -> Option<String> { wanted(None, spec, agent, &key(spec, agent), false).err() }
 
 /// The first of these names that the agent reaches by settings of its own or of the project, where Desk cannot turn it off
 /// for one conversation.
@@ -695,7 +714,7 @@ pub(super) fn set(support: &Path, home: &Path, spec: &McpSpec, agent: &str, ask:
     for path in files(support, home, agent)? {
         let mut settings = Settings::open(&path, agent)?;
         let file = normalize_key(&path);
-        let seen = look(&settings, spec, agent, &key, written.get(&file).and_then(|servers| servers.get(&key)))?;
+        let seen = look(Some(support), &settings, spec, agent, &key, written.get(&file).and_then(|servers| servers.get(&key)))?;
         if ask.gentle && !seen.wants() { continue; }
         let before = settings.piece(agent, &key);
         let mut ours = seen.ours;
@@ -709,7 +728,7 @@ pub(super) fn set(support: &Path, home: &Path, spec: &McpSpec, agent: &str, ask:
                 if needs_key(spec) && !ask.key {
                     return Err(tr!("Połączenie {name} używa klucza. Desk nie da go innemu agentowi bez Twojej zgody.", "The connection {name} uses a key. Desk does not give it to another agent without your consent.").replace("{name}", &spec.name));
                 }
-                settings.put(agent, &key, &wanted(spec, agent, &key)?)?;
+                settings.put(agent, &key, &wanted(Some(support), spec, agent, &key, true)?)?;
                 ours = true;
             }
         }

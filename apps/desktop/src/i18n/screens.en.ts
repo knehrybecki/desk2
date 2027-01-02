@@ -3103,4 +3103,8 @@ export const screensEn: Record<string, string> = {
   "30 min": "30 min",
   "/secret": "/secret",
   "Czeka na zapas": "Waiting for reserve",
+  "Oddaj sesję Kierownikowi": "Hand session over to Manager",
+  "Oddać sesję Kierownikowi?": "Hand session over to Manager?",
+  "Prośby o zgodę nadal trafiają do właściciela": "Approval requests still go to the owner",
+  "Kierownik nie zamknie sesji ani nie usunie jej worktree bez pytania": "Manager will not close the session or remove its worktree without asking",
 };

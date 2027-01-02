@@ -208,6 +208,7 @@ export class Component extends DCLogic {
       pvError: '',
       pvSaving: false,
       wtModal: false,
+      adoptConfirm: null as null | { slug: string; managerSlug: string; title: string },
       wtBusy: false,
       wtProj: '',
       wtHost: 'local',
@@ -1851,10 +1852,7 @@ export class Component extends DCLogic {
                   manager: !!en.manager,
                   adopted: !!en.adopted,
                   adoptToManager: (managerSlug: string) => {
-                    const ok = window.confirm(
-                      'Oddać sesję Kierownikowi?\n\n• Uprawnienia nie rosną do YOLO\n• Prośby o zgodę nadal trafiają do właściciela\n• Kierownik nie zamknie sesji ani nie usunie jej worktree bez pytania'
-                    );
-                    if (ok && en.slug) void adoptSessionToManager(en.slug, managerSlug);
+                    if (en.slug) this.setState({ adoptConfirm: { slug: en.slug, managerSlug, title: en.title || en.slug } });
                   },
                   detachFromManager: (managerSlug: string) => {
                     if (en.slug) void detachSessionFromManager(en.slug, managerSlug);
@@ -2577,6 +2575,14 @@ export class Component extends DCLogic {
       },
       wtModalOpen: s.wtModal,
       closeWtModal: () => this.setState({ wtModal: false }),
+      adoptConfirmOpen: !!s.adoptConfirm,
+      adoptConfirmTitle: s.adoptConfirm?.title || '',
+      closeAdoptConfirm: () => this.setState({ adoptConfirm: null }),
+      confirmAdoptToManager: () => {
+        const pending = this.state.adoptConfirm;
+        this.setState({ adoptConfirm: null });
+        if (pending) void adoptSessionToManager(pending.slug, pending.managerSlug);
+      },
       wtProj: s.wtProj,
       wtProjColor: wtSelProj ? wtSelProj.color : 'var(--accent)',
       wtProjects,

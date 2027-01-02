@@ -35,12 +35,12 @@ describe("a command in a message", () => {
 describe("the list of commands", () => {
   it("has Desk's own first, then the agent's, then the skills", () => {
     expect(names(commandRows(own, agent, ["order-rules"], "pl"))).toEqual([
-      "resume", "clear", "compact", "rename", "model", "code-review", "recap", "reload-skills", "usage", "order-rules", "shop:brand-check",
+      "resume", "clear", "compact", "rename", "model", "secret", "code-review", "recap", "reload-skills", "usage", "order-rules", "shop:brand-check",
     ]);
   });
 
   it("has only what this conversation can do", () => {
-    expect(names(deskCommands({ history: false, clear: true, compact: false, rename: false, model: true }, pl))).toEqual(["clear", "model"]);
+    expect(names(deskCommands({ history: false, clear: true, compact: false, rename: false, model: true }, pl))).toEqual(["clear", "model", "secret"]);
     expect(deskCommands({ ...all, compact: "plain" }, pl).find((c) => c.name === "compact")?.hint).toBe("");
   });
 
@@ -71,7 +71,7 @@ describe("finding a command", () => {
   const rows = commandRows(own, agent, [], "pl");
 
   it("puts names that start with the text first, then other names of a command, then the rest", () => {
-    expect(names(matching(rows, "re"))).toEqual(["resume", "rename", "recap", "reload-skills", "clear", "code-review"]);
+    expect(names(matching(rows, "re"))).toEqual(["resume", "rename", "recap", "reload-skills", "clear", "code-review", "secret"]);
     expect(names(matching(rows, "BRAND"))).toEqual(["shop:brand-check"]);
     expect(names(matching(rows, "zzz"))).toEqual([]);
     expect(matching(rows, "")).toBe(rows);

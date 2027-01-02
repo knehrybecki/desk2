@@ -976,4 +976,11 @@ export const tplPl = {
   "bot.reserve.3": "Ten agent nie podaje stanu limitu — zapas nie wstrzyma startu.",
   "bot.empty.1": "Zatrzymaj harmonogram po 3 pustych przebiegach z rzędu",
   "bot.empty.2": "Odpowiedź [NO_ACTION] to poprawny wynik i zeruje licznik.",
+  "fl.m.noise": "Hałas pomiarów czasu",
+  "fl.m.noiseHint": "Mierzy Desk, nie agent. Na zajętym komputerze czas może się wahać — dla pomiarów czasu zalecamy zasilacz i próg szumu min. 3–5%.",
+  "fl.m.deskMeasure": "Pomiar Deska",
+  "fl.m.lower": "mniej lepiej",
+  "fl.m.higher": "więcej lepiej",
+  "fl.m.threshold": "próg",
+  "fl.m.medianOf": "mediana z",
 } as const;

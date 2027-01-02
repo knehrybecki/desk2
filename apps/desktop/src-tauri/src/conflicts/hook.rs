@@ -14,7 +14,7 @@
 use super::{index, sanitize, seen, ConflictMode, ConflictNotice};
 use serde_json::{json, Value};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 const GIT_DIFF_BUDGET: Duration = Duration::from_millis(150);
@@ -57,19 +57,13 @@ pub fn quick_git_diff(other_worktree: &Path, rel_path: &str) -> Option<String> {
     if !other_worktree.is_dir() || sanitize::is_sensitive_path(rel_path) {
         return None;
     }
-    let mut cmd = Command::new("git");
+    let mut cmd = crate::background::command("git");
     cmd.args(["-C"])
         .arg(other_worktree)
         .args(["diff", "-U2", "--no-color", "--", rel_path])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
-    }
 
     let mut child = cmd.spawn().ok()?;
     let deadline = Instant::now() + GIT_DIFF_BUDGET;

@@ -470,7 +470,8 @@ fn what_is_turned_off_theirs_or_taken_back_stays_so() {
     run(&s, &h, &AGENTS).unwrap();
     server(&h, "local", Some(serde_json::json!({"command": "node", "args": ["newer.js"]})));
     run(&s, &h, &AGENTS).unwrap();
-    assert!(!text(&h, ".codex/config.toml").contains("crm.example") && text(&h, ".codex/config.toml").contains("newer.js"));
+    let local_def = || read_optional_text(&s.join("mcp-proxy/defs/local.json")).unwrap_or_default();
+    assert!(!text(&h, ".codex/config.toml").contains("crm.example") && (text(&h, ".codex/config.toml").contains("newer.js") || local_def().contains("newer.js")));
     assert_eq!(text(&h, ".gemini/config/mcp_config.json"), files.iter().find(|(file, _)| *file == agy).unwrap().1);
     assert!(gone.symlink_metadata().is_err() && !h.join(".codex/skills/one").exists());
 
@@ -481,7 +482,7 @@ fn what_is_turned_off_theirs_or_taken_back_stays_so() {
     assert_eq!(deed.given, ["calendar"]);
     undo(&s, &h, deed.id).unwrap();
     run(&s, &h, &AGENTS).unwrap();
-    assert!(!text(&h, ".codex/config.toml").contains("calendar") && text(&h, ".codex/config.toml").contains("newer.js"));
+    assert!(!text(&h, ".codex/config.toml").contains("calendar") && (text(&h, ".codex/config.toml").contains("newer.js") || local_def().contains("newer.js")));
 }
 
 #[test]
@@ -489,7 +490,17 @@ fn a_key_follows_by_itself_only_when_the_consent_covers_keys() {
     let (_t, s, h) = fixture();
     servers(&h, "https://crm.example/mcp", KEY);
     set(&s, &h, &AGENTS, true, false).unwrap();
-    let none = |key: &str| settings(&h).iter().all(|(_, text)| !text.contains(key)) && !read_optional_text(&opencode_file(&s)).unwrap().contains(key);
+    let none = |key: &str| {
+        let proxy_has = std::fs::read_dir(s.join("mcp-proxy/defs"))
+            .ok()
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|e| std::fs::read_to_string(e.path()).unwrap_or_default().contains(key));
+        settings(&h).iter().all(|(_, text)| !text.contains(key))
+            && !read_optional_text(&opencode_file(&s)).unwrap().contains(key)
+            && !proxy_has
+    };
     assert!(none(KEY) && h.join(".codex/skills/one/SKILL.md").is_file());
     // Those that were there got a no; only a later one is worth a word.
     assert!(overview(&s, &h, &[], &AGENTS).unwrap().waiting.is_empty());
