@@ -13,9 +13,9 @@ pub(super) mod apps;
 #[allow(dead_code)]
 mod run;
 #[cfg(target_os = "macos")]
-mod risk;
+pub(super) mod risk;
 #[cfg(target_os = "macos")]
-mod tree;
+pub(super) mod tree;
 #[cfg(target_os = "macos")]
 mod volume;
 #[cfg(target_os = "macos")]

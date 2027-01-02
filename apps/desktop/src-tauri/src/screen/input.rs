@@ -305,7 +305,7 @@ unsafe extern "C" {
     fn IsSecureEventInputEnabled() -> u8;
 }
 
-fn secure_input(pid: i32) -> keys::SecureInput {
+pub(super) fn secure_input(pid: i32) -> keys::SecureInput {
     // SAFETY: takes no arguments and only reads.
     if unsafe { IsSecureEventInputEnabled() } == 0 {
         return keys::SecureInput::Off;

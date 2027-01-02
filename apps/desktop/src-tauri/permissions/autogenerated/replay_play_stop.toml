@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-replay-play-stop"
+description = "Enables the replay_play_stop command without any pre-configured scope."
+commands.allow = ["replay_play_stop"]
+
+[[permission]]
+identifier = "deny-replay-play-stop"
+description = "Denies the replay_play_stop command without any pre-configured scope."
+commands.deny = ["replay_play_stop"]

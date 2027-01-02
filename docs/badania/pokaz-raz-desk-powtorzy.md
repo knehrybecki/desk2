@@ -8,18 +8,23 @@ Podstawa: kod Deska i dokumentacja systemów. **Niczego tu nie próbowano na ży
 
 ## Stan budowy
 
-Na tej gałęzi, niewydane i jeszcze do niczego niepodłączone:
+Zrealizowane po stronie rdzenia (Etap 0, Etap 1 i Etap 2):
 
 | Co | Gdzie |
 | --- | --- |
+| Doprecyzowana reguła hamulca (rzeczowniki nawigacyjne tylko dla zakładek, pozycji menu i wierszy listy; przyciski akcji bez zmian) | `quick/judge.rs` |
 | Stały identyfikator elementu na trzech systemach | `Thing::id` w `quick/judge.rs`, odczyt w `quick/tree.rs`, `win.rs`, `linux.rs` |
 | Szukanie celu: dokładnie jeden albo żaden | `replay/target.rs` |
-| Kolejne kroki, zgoda hamulca, powody zatrzymania | `replay/play.rs`, na atrapie ekranu (`Hands`) |
-| Zapis, po jednym pliku na powtórkę | `replay/store.rs` |
+| Kolejne kroki, zgoda hamulca, powody zatrzymania | `replay/play.rs` |
+| Zapis, po jednym pliku na powtórkę (+ opcjonalne obrazki przycisków `0600`) | `replay/store.rs` |
+| Filtry danych wrażliwych (hasło/PIN/CVV/SMS/token, karta/IBAN/NRB/PESEL z sumą kontrolną, programy zakazane, `Site` z `AXURL`/`AXDocument`, czyszczenie buforów w pamięci) | `replay/sensitive.rs` |
+| Maszyna stanów nagrywania (bez pojedynczych znaków, bufor najazdu na wyścig okna, wykrywanie przeciągania, limit 10 min) | `replay/record.rs` |
+| Prawdziwe `Hands` na macOS (`MacHands`), odczyt `Site` od przeglądarki, wątek nagrywania i podpięcie pod `guard.rs` / `lock.rs` | `replay/mac.rs`, `guard.rs`, `lock.rs` |
+| Komendy Tauri (`replay_*`, tylko okno `main` w ACL) i zdarzenia dla paska (`replay://state`, `replay://play`, 700 ms + klik człowieka w oknie/pasku) | `replay/mod.rs`, `lib.rs`, `build.rs`, `capabilities/default.json` |
 
-Nie ma jeszcze: nagrywania, prawdziwych `Hands`, poleceń dla okna ani ekranu. **Reguł hamulca nie zmieniono** („Zamówienia” nadal liczy się jak zakup): to rozluźnia ochronę także dla agentów, więc czeka na osobny przegląd. Inaczej niż w planie niżej: zamiast `expect` krok ma `quiet` (po naciśnięciu nic nie było widać) i `to` (stan pola wyboru po kliknięciu, żeby drugie kliknięcie go nie odznaczyło), a pole z tekstem człowieka jest nadpisywane tylko wtedy, gdy coś w nim stało także przy nagraniu (`replace`).
+Nie ma jeszcze: interfejsu zakładki „Powtórki” i widoków paska (Etap 3), „Pokaż nowy przycisk” / „Poproś agenta” (Etap 4), nagrywania i `Hands` na Windowsie oraz Linuksie X11 (Etap 5). Część specyficzna dla macOS (`#[cfg(target_os = "macos")]` w `replay/mac.rs` i `guard.rs`) wymaga kompilacji na Macu przy scalaniu. Inaczej niż w planie niżej: zamiast `expect` krok ma `quiet` (po naciśnięciu nic nie było widać) i `to` (stan pola wyboru po kliknięciu, żeby drugie kliknięcie go nie odznaczyło), a pole z tekstem człowieka jest nadpisywane tylko wtedy, gdy coś w nim stało także przy nagraniu (`replace`).
 
-Po przeglądzie bezpieczeństwa: zgoda obejmuje jeden rodzaj ryzyka i jeden element, a nie tylko teksty okna. Skrót klawiszowy idzie tylko do tego samego okna i pola co przy nagraniu. Element ze strony WWW, okno z pytaniem i każdy skrót klawiszowy pamiętają adres strony (`site`). „Na pewno nie ma strony” (`nowhere`) i „nie wiadomo” (`unknown`) to dwa różne stany: przy drugim kroku nie da się nagrać ani powtórzyć. `Hands` podają `nowhere` tylko dla programu, który na pewno nie pokazuje strony. **Prawdziwe `Hands` muszą brać ten adres od przeglądarki** (`AXURL` albo `AXDocument`, `ValuePattern` dokumentu, atrybuty dokumentu AT-SPI), nigdy z treści strony.
+Po przeglądzie bezpieczeństwa: zgoda obejmuje jeden rodzaj ryzyka i jeden element, a nie tylko teksty okna. Skrót klawiszowy idzie tylko do tego samego okna i pola co przy nagraniu. Element ze strony WWW, okno z pytaniem i każdy skrót klawiszowy pamiętają adres strony (`site`). „Na pewno nie ma strony” (`nowhere`) i „nie wiadomo” (`unknown`) to dwa różne stany: przy drugim kroku nie da się nagrać ani powtórzyć. `MacHands` podają `nowhere` tylko dla programu, który na pewno nie pokazuje strony (nie jest przeglądarką, brak `AXWebArea`, pełny odczyt) i biorą adres wyłącznie od przeglądarki (`AXDocument` okna i `AXURL` głównego `AXWebArea`), nigdy z treści strony ani z pola adresu.
 
 ## Wnioski
 

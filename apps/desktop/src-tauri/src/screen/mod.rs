@@ -42,8 +42,7 @@ mod remote_hand;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 mod stroke;
 pub(crate) mod quick;
-/// Recorded steps. The rules are here; what reads and presses for them comes with the recording itself.
-#[allow(dead_code)]
+/// Recorded steps ("Pokaż raz, Desk powtórzy").
 pub(crate) mod replay;
 #[cfg(any(target_os = "macos", target_os = "linux", test))]
 #[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]

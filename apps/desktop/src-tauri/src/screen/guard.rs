@@ -44,6 +44,7 @@ impl DoubleTap {
 static COMPUTER: AtomicBool = AtomicBool::new(false);
 static AUTO_PAUSE: AtomicBool = AtomicBool::new(false);
 static LIVE: Mutex<Session> = Mutex::new(Session::new());
+static RECORDING: AtomicBool = AtomicBool::new(false);
 static NATIVE: AtomicBool = AtomicBool::new(false);
 static TAP: Mutex<DoubleTap> = Mutex::new(DoubleTap { last: None });
 static VIA_SHORTCUT: AtomicBool = AtomicBool::new(false);
@@ -128,19 +129,64 @@ fn escape() -> Shortcut {
     Shortcut::new(None, Code::Escape)
 }
 
+pub(crate) fn recording() -> bool {
+    RECORDING.load(Ordering::SeqCst)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn input_monitoring_available() -> bool {
+    monitor::available()
+}
+
+/// Enables or disables the OS global input monitor for step recording.
+/// Dispatches to the AppKit main thread on macOS so `NSEvent` monitors are always managed there.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn set_recording(app: &AppHandle, on: bool) -> Result<(), String> {
+    RECORDING.store(on, Ordering::SeqCst);
+    #[cfg(target_os = "macos")]
+    {
+        let handle = app.clone();
+        super::on_main(app, move |_| {
+            let res = apply_guard(&handle);
+            if on && !NATIVE.load(Ordering::SeqCst) {
+                RECORDING.store(false, Ordering::SeqCst);
+                let _ = apply_guard(&handle);
+                return Err(
+                    tr!(
+                        "Włącz Monitorowanie wprowadzania dla Desk w ustawieniach prywatności macOS.",
+                        "Enable Input Monitoring for Desk in macOS Privacy & Security."
+                    )
+                    .into(),
+                );
+            }
+            res
+        })??;
+        Ok(())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        apply_guard(app)
+    }
+}
+
 fn stop_requested(tap: &mut DoubleTap, computer_enabled: bool, live: bool, at: Instant) -> bool {
     (computer_enabled || live) && tap.press(at)
 }
 
 fn pressed(app: &AppHandle) {
     let computer = COMPUTER.load(Ordering::SeqCst);
+    let rec = recording();
     if stop_requested(
         &mut TAP.lock().unwrap(),
         computer,
-        live() != Live::Off,
+        live() != Live::Off || rec,
         Instant::now(),
     ) {
         stop_live();
+        if rec {
+            super::replay::stop_on_escape(app);
+        }
+        super::replay::stop_playback_on_escape();
         if computer {
             crate::computer::pause(app);
         }
@@ -335,7 +381,7 @@ pub fn require_live_guard(task: u64) -> Result<(), String> {
 fn apply_guard(app: &AppHandle) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
-        let watch = live() != Live::Off || COMPUTER.load(Ordering::SeqCst);
+        let watch = live() != Live::Off || COMPUTER.load(Ordering::SeqCst) || RECORDING.load(Ordering::SeqCst);
         // Always: a consent for the safety brake needs a press that a program cannot make (brake/consent.rs).
         if !monitor::watch_own_windows(app, true) {
             crate::computer::clear_local_gesture(app);
@@ -692,6 +738,16 @@ mod monitor {
             })
     }
 
+    fn bar_window_event(event: &NSEvent) -> bool {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return false;
+        };
+        let Some(window) = event.window(mtm) else {
+            return false;
+        };
+        crate::freefall::is_bar(window.windowNumber() as i64)
+    }
+
     fn local_event(app: &AppHandle, event: &NSEvent) {
         use crate::brake::consent;
         use crate::computer::{
@@ -705,19 +761,32 @@ mod monitor {
         if kind == Kind::KeyDown
             && key == Some(0x35)
             && !event.isARepeat()
-            && (super::live() != super::Live::Off || super::NATIVE.load(Ordering::SeqCst))
+            && (super::live() != super::Live::Off || super::recording() || super::NATIVE.load(Ordering::SeqCst))
         {
             super::pressed(app);
         }
-        if !physical(event) || !main_window_event(app, event) {
-            crate::computer::clear_local_gesture(app);
-            consent::no_press();
-            return;
-        }
+        let in_main = main_window_event(app, event);
+        let in_bar = !in_main && bar_window_event(event);
         let plain = !event
             .modifierFlags()
             .intersects(Mods::Command | Mods::Control | Mods::Option);
         let now = std::time::Instant::now();
+        // Physical clicks in Desk's main window or bar witness human consent for replay's brake.
+        if physical(event) && (in_main || in_bar) && plain {
+            match (kind, key) {
+                (Kind::LeftMouseDown, _) | (Kind::LeftMouseUp, _) => {
+                    super::super::replay::witness_consent_click(now);
+                }
+                _ => {}
+            }
+        } else if !physical(event) {
+            super::super::replay::clear_consent_click();
+        }
+        if !physical(event) || !in_main {
+            crate::computer::clear_local_gesture(app);
+            consent::no_press();
+            return;
+        }
         match (kind, key) {
             // A key that is held repeats; it is still the first press.
             (Kind::KeyDown, Some(0x24 | 0x4c | 0x31)) if plain && event.isARepeat() => {}
@@ -766,18 +835,57 @@ mod monitor {
             let seen = RcBlock::new(move |e: NonNull<NSEvent>| {
                 // SAFETY: AppKit owns the event for the callback duration.
                 let event = unsafe { e.as_ref() };
-                if event.r#type() == Kind::KeyDown && event.keyCode() == 0x35 {
+                let kind = event.r#type();
+                if kind == Kind::KeyDown && event.keyCode() == 0x35 {
                     if !event.isARepeat() {
                         super::pressed(&handle);
                     }
-                } else if physical(event) {
+                    return;
+                }
+                if !physical(event) {
+                    return;
+                }
+                if kind != Kind::LeftMouseUp {
                     super::takeover(&handle);
+                }
+                // Recording listens ONLY while explicitly active; Rule 1 drops typed characters
+                // right here in this callback without ever reading event.characters().
+                if super::recording() {
+                    match kind {
+                        Kind::KeyDown if !event.isARepeat() => {
+                            let flags = event.modifierFlags();
+                            super::super::replay::on_mac_key(
+                                event.keyCode(),
+                                flags.contains(Mods::Command),
+                                flags.contains(Mods::Control),
+                                flags.contains(Mods::Option),
+                                flags.contains(Mods::Shift),
+                            );
+                        }
+                        Kind::MouseMoved
+                        | Kind::LeftMouseDown
+                        | Kind::LeftMouseUp
+                        | Kind::LeftMouseDragged => {
+                            if let Some(cg) = event.CGEvent() {
+                                let pt = CGEvent::location(Some(&cg));
+                                let phase = match kind {
+                                    Kind::MouseMoved => super::super::replay::PointerEvent::Moved,
+                                    Kind::LeftMouseDown => super::super::replay::PointerEvent::Down,
+                                    Kind::LeftMouseUp => super::super::replay::PointerEvent::Up,
+                                    _ => super::super::replay::PointerEvent::Dragged,
+                                };
+                                super::super::replay::on_mac_pointer(phase, pt.x, pt.y);
+                            }
+                        }
+                        _ => {}
+                    }
                 }
             });
             NSEvent::addGlobalMonitorForEventsMatchingMask_handler(
                 Mask::KeyDown
                     | Mask::MouseMoved
                     | Mask::LeftMouseDown
+                    | Mask::LeftMouseUp
                     | Mask::RightMouseDown
                     | Mask::OtherMouseDown
                     | Mask::LeftMouseDragged
