@@ -14,8 +14,8 @@
 //!   `desk_state`, `focus_session`) require no approval and are counted per
 //!   agent rather than logged individually.
 //! - Write tools (`create_bot`, `update_bot`, `run_workflow`, `open_session`,
-//!   `send_task`, `close_session`, `create_worktree`, `add_plan_item`, `notify_owner`, `create_project`,
-//!   `handoff_conversation`) pass Rust-enforced
+//!   `send_task`, `close_session`, `create_worktree`, `add_plan_item`, `complete_plan_item`,
+//!   `notify_owner`, `create_project`, `handoff_conversation`) pass Rust-enforced
 //!   hard limits and per-agent daily write limits, then block for owner
 //!   approval on desktop or a paired phone (reusing `remote::PermissionRequest`).
 //!   A Manager with YOLO looks after its own sessions without that question (`mcp/manager.rs`).
@@ -54,6 +54,7 @@ use tokio::sync::watch;
 mod computer_session;
 mod live_voice;
 mod manager;
+mod plan_sync;
 pub(crate) use computer_session::ComputerSession;
 pub use manager::Child;
 
@@ -150,6 +151,7 @@ pub const WRITE_TOOLS: &[&str] = &[
     "set_session_model",
     "close_session",
     "add_plan_item",
+    "complete_plan_item",
     "notify_owner",
     "call_owner",
     "create_project",
@@ -458,6 +460,14 @@ pub struct PlanItem {
     pub status: String,
     pub created_by: String,
     pub created_ms: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub done_at_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shipped_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shipped_commit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub done_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1545,11 +1555,12 @@ pub fn tool_definitions(include_chat: bool) -> Value {
         },
         {
             "name": "read_plan",
-            "description": "Read persisted plan items stored by Desk in plan.json (read-only, no approval needed).",
+            "description": "Read persisted plan items stored by Desk in plan.json (read-only, no approval needed). Returns active (open) items by default; pass includeDone: true to include completed items.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "projectPath": { "type": "string", "description": "Optional absolute path of a known project to filter by." }
+                    "projectPath": { "type": "string", "description": "Optional absolute path of a known project to filter by." },
+                    "includeDone": { "type": "boolean", "default": false, "description": "Include items already marked as done (defaults to false)." }
                 },
                 "additionalProperties": false
             }
@@ -1681,6 +1692,27 @@ pub fn tool_definitions(include_chat: bool) -> Value {
                     "projectPath": { "type": "string", "description": "Absolute path to a known project." },
                     "title": { "type": "string", "minLength": 1, "maxLength": 200 },
                     "notes": { "type": "string", "maxLength": 2000, "default": "" }
+                },
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "complete_plan_item",
+            "description": "Mark one or more plan items in Desk's plan.json as done (requires owner approval, except for a Manager with YOLO in its own project).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "minLength": 1, "maxLength": 128, "description": "Single plan item id to mark as done." },
+                    "ids": {
+                        "type": "array",
+                        "items": { "type": "string", "minLength": 1, "maxLength": 128 },
+                        "maxItems": 100,
+                        "description": "Multiple plan item ids to mark as done."
+                    },
+                    "projectPath": { "type": "string", "description": "Optional absolute path of a known project; defaults to the calling session's project." },
+                    "version": { "type": "string", "maxLength": 64, "description": "Optional shipped version or release tag (e.g. \"2.0.29\" or \"v2.0.29\")." },
+                    "commit": { "type": "string", "maxLength": 64, "description": "Optional shipped commit hash." },
+                    "reason": { "type": "string", "maxLength": 400, "description": "Optional completion reason." }
                 },
                 "additionalProperties": false
             }
@@ -2205,17 +2237,51 @@ impl McpEngine {
     }
 
     pub fn plan_items(&self, project_path: Option<&str>) -> Vec<PlanItem> {
-        let items = load_plan_items(&self.support_dir);
-        let Some(filter) = project_path.map(str::trim).filter(|s| !s.is_empty()) else {
-            return items;
+        self.plan_items_filtered(project_path, false)
+    }
+
+    pub fn plan_items_filtered(&self, project_path: Option<&str>, include_done: bool) -> Vec<PlanItem> {
+        let filter = project_path.map(str::trim).filter(|s| !s.is_empty());
+        if let Some(proj) = filter {
+            let _ = plan_sync::reconcile_shipped_plan_items_cached(
+                &self.fs_lock,
+                &self.support_dir,
+                Path::new(proj),
+            );
+        } else {
+            let open_projects: BTreeSet<String> = {
+                let _guard = self.fs_lock.lock().unwrap_or_else(|e| e.into_inner());
+                load_plan_items(&self.support_dir)
+                    .into_iter()
+                    .filter(|i| i.status == "open" && !i.project_path.trim().is_empty())
+                    .map(|i| i.project_path)
+                    .collect()
+            };
+            for proj in open_projects {
+                let _ = plan_sync::reconcile_shipped_plan_items_cached(
+                    &self.fs_lock,
+                    &self.support_dir,
+                    Path::new(&proj),
+                );
+            }
+        }
+        let items = {
+            let _guard = self.fs_lock.lock().unwrap_or_else(|e| e.into_inner());
+            load_plan_items(&self.support_dir)
         };
-        let norm_filter = orchestrator::normalize_project(filter).unwrap_or_else(|_| filter.into());
+        let norm_filter = filter.map(|f| {
+            orchestrator::normalize_project(f).unwrap_or_else(|_| f.into())
+        });
         items
             .into_iter()
-            .filter(|i| {
-                let norm = orchestrator::normalize_project(&i.project_path)
-                    .unwrap_or_else(|_| i.project_path.clone());
-                norm == norm_filter
+            .filter(|i| include_done || i.status == "open")
+            .filter(|i| match &norm_filter {
+                None => true,
+                Some(nf) => {
+                    let norm = orchestrator::normalize_project(&i.project_path)
+                        .unwrap_or_else(|_| i.project_path.clone());
+                    norm == *nf
+                }
             })
             .collect()
     }
@@ -2251,6 +2317,10 @@ impl McpEngine {
             status: "open".into(),
             created_by: created_by.to_string(),
             created_ms: now_ms(),
+            done_at_ms: None,
+            shipped_version: None,
+            shipped_commit: None,
+            done_reason: None,
         };
         let _guard = self.fs_lock.lock().unwrap_or_else(|e| e.into_inner());
         let mut items = load_plan_items(&self.support_dir);
@@ -3919,11 +3989,27 @@ impl McpEngine {
                 serde_json::to_value(checks).map_err(|e| e.to_string())
             }
             "read_plan" => {
+                if let Some(obj) = args.as_object() {
+                    reject_unknown_keys(obj, &["projectPath", "includeDone"])?;
+                }
                 let filter = match args.get("projectPath").and_then(Value::as_str) {
                     Some(p) if !p.trim().is_empty() => Some(self.resolve_known_project(p)?),
                     _ => None,
                 };
-                serde_json::to_value(self.plan_items(filter.as_deref()))
+                let include_done = match args.get("includeDone") {
+                    None | Some(Value::Null) => false,
+                    Some(v) => v
+                        .as_bool()
+                        .ok_or_else(|| "argument 'includeDone' must be a boolean".to_string())?,
+                };
+                if filter.is_none() && !session.project_path.trim().is_empty() {
+                    let _ = plan_sync::reconcile_shipped_plan_items_cached(
+                        &self.fs_lock,
+                        &self.support_dir,
+                        Path::new(&session.project_path),
+                    );
+                }
+                serde_json::to_value(self.plan_items_filtered(filter.as_deref(), include_done))
                     .map_err(|e| e.to_string())
             }
             "desk_state" => {
@@ -4596,6 +4682,74 @@ impl McpEngine {
                     },
                 })
             }
+            "complete_plan_item" => {
+                reject_unknown_keys(obj, &["id", "ids", "projectPath", "version", "commit", "reason"])?;
+                let mut ids: Vec<String> = Vec::new();
+                if let Some(single) = optional_str(obj, "id", 128)? {
+                    ids.push(single);
+                }
+                if let Some(val) = obj.get("ids") && !val.is_null() {
+                    let arr = val
+                        .as_array()
+                        .ok_or_else(|| "argument 'ids' must be an array of strings".to_string())?;
+                    if arr.len() > 100 {
+                        return Err("argument 'ids' exceeds max length (100)".into());
+                    }
+                    for entry in arr {
+                        let s = entry
+                            .as_str()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .ok_or_else(|| "each element of 'ids' must be a non-empty string".to_string())?;
+                        if s.chars().count() > 128 {
+                            return Err("an element of 'ids' exceeds max length (128)".into());
+                        }
+                        if !ids.iter().any(|x| x == s) {
+                            ids.push(s.to_string());
+                        }
+                    }
+                }
+                if ids.is_empty() {
+                    return Err("provide at least one plan item id via 'id' or 'ids'".into());
+                }
+                let project_path = match optional_str(obj, "projectPath", 1024)? {
+                    Some(raw) => Some(self.resolve_known_project(&raw)?),
+                    None if !session.project_path.trim().is_empty() => {
+                        Some(self.resolve_known_project(&session.project_path)?)
+                    }
+                    None => None,
+                };
+                let version = optional_str(obj, "version", 64)?;
+                let commit = optional_str(obj, "commit", 64)?;
+                let reason = optional_str(obj, "reason", 400)?;
+                let mut details = format!(
+                    "Complete plan item(s)\nids: {}",
+                    line(&ids.join(", ")),
+                );
+                if let Some(ref p) = project_path {
+                    details.push_str(&format!("\nproject: {}", line(p)));
+                }
+                if let Some(ref v) = version {
+                    details.push_str(&format!("\nversion: {}", line(v)));
+                }
+                if let Some(ref c) = commit {
+                    details.push_str(&format!("\ncommit: {}", line(c)));
+                }
+                if let Some(ref r) = reason {
+                    details.push_str(&format!("\nreason: {}", long(r)));
+                }
+                Ok(PreparedWrite {
+                    title: format!("{} ({}) → complete_plan_item", session.agent, session.slug),
+                    details,
+                    action: WriteAction::CompletePlanItem {
+                        ids,
+                        project_path,
+                        version,
+                        commit,
+                        reason,
+                    },
+                })
+            }
             "notify_owner" => {
                 reject_unknown_keys(obj, &["title", "body"])?;
                 let title = required_str(obj, "title", 120)?;
@@ -4815,6 +4969,15 @@ impl McpEngine {
             }
             WriteAction::CloseSession { parent, slug } => {
                 let folder = self.host.close_child_session(&parent, &slug)?;
+                if folder.kept.is_none() && !session.project_path.trim().is_empty() {
+                    let proj = Path::new(&session.project_path);
+                    plan_sync::invalidate_cache(proj);
+                    let _ = plan_sync::reconcile_shipped_plan_items_locked(
+                        &self.fs_lock,
+                        &self.support_dir,
+                        proj,
+                    );
+                }
                 let path = folder.path.display().to_string();
                 let (worktree, what) = match folder.kept {
                     None => (json!({ "path": path, "removed": true, "note": "Only the folder is gone. Its branch and commits stay." }), "removed its worktree".to_string()),
@@ -4869,6 +5032,10 @@ impl McpEngine {
                     status: "open".into(),
                     created_by: format!("{}:{}", session.agent, session.slug),
                     created_ms: now_ms(),
+                    done_at_ms: None,
+                    shipped_version: None,
+                    shipped_commit: None,
+                    done_reason: None,
                 };
                 {
                     let _guard = self.fs_lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -4882,6 +5049,90 @@ impl McpEngine {
                 }
                 let summary = format!("added plan item '{}' ({})", title, item.id);
                 Ok((serde_json::to_value(item).map_err(|e| e.to_string())?, summary))
+            }
+            WriteAction::CompletePlanItem {
+                ids,
+                project_path,
+                version,
+                commit,
+                reason,
+            } => {
+                let version = version.map(|v| redact_text(&v, Some(&session.token)));
+                let commit = commit.map(|c| redact_text(&c, Some(&session.token)));
+                let reason = reason.map(|r| redact_text(&r, Some(&session.token)));
+                let norm_filter = project_path.as_deref().map(|p| {
+                    orchestrator::normalize_project(p).unwrap_or_else(|_| p.to_string())
+                });
+                let now = u64::try_from(now_ms()).unwrap_or(0);
+                let mut completed: Vec<PlanItem> = Vec::new();
+                let mut completed_ids: Vec<String> = Vec::new();
+                let mut already_done: Vec<String> = Vec::new();
+                let mut matched: BTreeSet<String> = BTreeSet::new();
+                {
+                    let _guard = self.fs_lock.lock().unwrap_or_else(|e| e.into_inner());
+                    let mut items = load_plan_items(&self.support_dir);
+                    for item in &mut items {
+                        if !ids.iter().any(|wanted| wanted == &item.id) {
+                            continue;
+                        }
+                        if let Some(ref nf) = norm_filter {
+                            let item_norm = orchestrator::normalize_project(&item.project_path)
+                                .unwrap_or_else(|_| item.project_path.clone());
+                            if item_norm != *nf {
+                                continue;
+                            }
+                        }
+                        matched.insert(item.id.clone());
+                        if item.status == "done" {
+                            already_done.push(item.id.clone());
+                            continue;
+                        }
+                        item.status = "done".into();
+                        item.done_at_ms = Some(now);
+                        if version.is_some() {
+                            item.shipped_version = version.clone();
+                        }
+                        if commit.is_some() {
+                            item.shipped_commit = commit.clone();
+                        }
+                        if reason.is_some() {
+                            item.done_reason = reason.clone();
+                        }
+                        completed_ids.push(item.id.clone());
+                        completed.push(item.clone());
+                    }
+                    if !completed.is_empty() {
+                        save_plan_items(&self.support_dir, &items)?;
+                    }
+                }
+                let not_found: Vec<String> = ids
+                    .iter()
+                    .filter(|id| !matched.contains(id.as_str()))
+                    .cloned()
+                    .collect();
+                let summary = if completed_ids.is_empty() {
+                    format!(
+                        "no open plan items updated (already done: {}, not found: {})",
+                        already_done.len(),
+                        not_found.len()
+                    )
+                } else {
+                    format!(
+                        "completed {} plan item(s): {}",
+                        completed_ids.len(),
+                        completed_ids.join(", ")
+                    )
+                };
+                Ok((
+                    json!({
+                        "completed": completed,
+                        "completedIds": completed_ids,
+                        "alreadyDone": already_done,
+                        "notFound": not_found,
+                        "updatedCount": completed_ids.len(),
+                    }),
+                    summary,
+                ))
             }
             WriteAction::NotifyOwner { title, body } => {
                 // A chat goes by its conversation: the slug of its access leads nowhere.
@@ -5033,6 +5284,13 @@ enum WriteAction {
         project_path: String,
         title: String,
         notes: String,
+    },
+    CompletePlanItem {
+        ids: Vec<String>,
+        project_path: Option<String>,
+        version: Option<String>,
+        commit: Option<String>,
+        reason: Option<String>,
     },
     NotifyOwner { title: String, body: String },
     CallOwner { reason: String, message: String, target: Option<String> },
@@ -10084,6 +10342,239 @@ mod tests {
             assert!(ran.exists());
             assert_eq!(host.approvals.lock().unwrap().len(), before);
         }
+    }
+
+    #[test]
+    fn complete_plan_item_and_read_plan_filter_preserve_other_projects_and_permissions() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (engine, host, _) = setup_engine(tmp.path(), 50, Duration::from_secs(5));
+        let proj_a = host.project_path();
+        let proj_b_dir = tmp.path().join("other-project");
+        std::fs::create_dir_all(&proj_b_dir).unwrap();
+        let proj_b = orchestrator::normalize_project(&proj_b_dir.display().to_string()).unwrap();
+
+        // Write a legacy plan.json without the new optional fields to verify backward compatibility.
+        let legacy = json!([
+            {
+                "id": "plan-legacy-1",
+                "projectPath": proj_a,
+                "title": "Legacy open task 1",
+                "notes": "",
+                "status": "open",
+                "createdBy": "claude:lead",
+                "createdMs": 1000
+            },
+            {
+                "id": "plan-legacy-2",
+                "projectPath": proj_a,
+                "title": "Legacy open task 2",
+                "notes": "",
+                "status": "open",
+                "createdBy": "claude:lead",
+                "createdMs": 1001
+            },
+            {
+                "id": "plan-legacy-3",
+                "projectPath": proj_a,
+                "title": "Legacy open task 3",
+                "notes": "",
+                "status": "open",
+                "createdBy": "claude:lead",
+                "createdMs": 1002
+            },
+            {
+                "id": "plan-other-1",
+                "projectPath": proj_b,
+                "title": "Other project task",
+                "notes": "",
+                "status": "open",
+                "createdBy": "claude:lead",
+                "createdMs": 1003
+            }
+        ]);
+        std::fs::write(plan_path(tmp.path()), serde_json::to_string_pretty(&legacy).unwrap()).unwrap();
+
+        let mut session = consent_session(&engine, "lead", "tok-plan");
+        session.project_path = proj_a.clone();
+        engine.activate_session(session.clone());
+
+        // 1. Single id completion with owner approval.
+        let approve1 = approve_next(&engine, "desktop", true);
+        let res1 = engine
+            .call_tool_blocking(
+                &session,
+                "complete_plan_item",
+                &json!({
+                    "id": "plan-legacy-1",
+                    "projectPath": proj_a,
+                    "version": "2.0.29",
+                    "commit": "deadbee",
+                    "reason": "wydane w v2.0.29"
+                }),
+            )
+            .unwrap();
+        approve1.join().unwrap();
+        assert_eq!(res1["updatedCount"], 1);
+        assert_eq!(res1["completedIds"], json!(["plan-legacy-1"]));
+        assert_eq!(res1["completed"][0]["status"], "done");
+        assert_eq!(res1["completed"][0]["shippedVersion"], "2.0.29");
+        assert_eq!(res1["completed"][0]["shippedCommit"], "deadbee");
+        assert_eq!(res1["completed"][0]["doneReason"], "wydane w v2.0.29");
+        assert!(res1["completed"][0]["doneAtMs"].as_u64().is_some());
+
+        // 2. Bulk ids completion (including an already-done id and another project's id).
+        let approve2 = approve_next(&engine, "desktop", true);
+        let res2 = engine
+            .call_tool_blocking(
+                &session,
+                "complete_plan_item",
+                &json!({
+                    "ids": ["plan-legacy-1", "plan-legacy-2", "plan-other-1"],
+                    "projectPath": proj_a,
+                    "version": "v2.0.30"
+                }),
+            )
+            .unwrap();
+        approve2.join().unwrap();
+        assert_eq!(res2["updatedCount"], 1);
+        assert_eq!(res2["completedIds"], json!(["plan-legacy-2"]));
+        assert_eq!(res2["alreadyDone"], json!(["plan-legacy-1"]));
+        assert_eq!(res2["notFound"], json!(["plan-other-1"]));
+
+        // 3. Atomic write preserved 0o600 permissions on Unix and kept other projects untouched.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(plan_path(tmp.path())).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        let all_on_disk = load_plan_items(tmp.path());
+        assert_eq!(all_on_disk.len(), 4);
+        let other_item = all_on_disk.iter().find(|i| i.id == "plan-other-1").unwrap();
+        assert_eq!(other_item.status, "open");
+
+        // 4. read_plan hides done items by default (includeDone: false) and returns all when includeDone: true.
+        let open_only = engine
+            .call_tool_blocking(&session, "read_plan", &json!({ "projectPath": proj_a }))
+            .unwrap();
+        let open_arr = open_only.as_array().unwrap();
+        assert_eq!(open_arr.len(), 1);
+        assert_eq!(open_arr[0]["id"], "plan-legacy-3");
+
+        let with_done = engine
+            .call_tool_blocking(
+                &session,
+                "read_plan",
+                &json!({ "projectPath": proj_a, "includeDone": true }),
+            )
+            .unwrap();
+        let all_arr = with_done.as_array().unwrap();
+        assert_eq!(all_arr.len(), 3);
+        assert_eq!(all_arr.iter().filter(|i| i["status"] == "done").count(), 2);
+    }
+
+    #[test]
+    fn reconcile_shipped_plan_items_closes_only_certain_shipped_items() {
+        let tmp = tempfile::tempdir().unwrap();
+        let support = tmp.path().join("support");
+        let project = tmp.path().join("repo");
+        let other_project = tmp.path().join("other");
+        std::fs::create_dir_all(&support).unwrap();
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::create_dir_all(&other_project).unwrap();
+
+        let git = |args: &[&str]| {
+            let out = crate::background::command("git")
+                .arg("-C")
+                .arg(&project)
+                .args(args)
+                .env("GIT_AUTHOR_NAME", "Test")
+                .env("GIT_AUTHOR_EMAIL", "test@example.com")
+                .env("GIT_COMMITTER_NAME", "Test")
+                .env("GIT_COMMITTER_EMAIL", "test@example.com")
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{:?}: {}", args, String::from_utf8_lossy(&out.stderr));
+        };
+
+        git(&["init", "-b", "main"]);
+        std::fs::write(project.join("README.md"), "init\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-m", "initial commit"]);
+
+        // Create a merged feature branch.
+        git(&["checkout", "-b", "wf/planowanie/merged-branch"]);
+        std::fs::write(project.join("merged.txt"), "done\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-m", "merged work"]);
+        git(&["checkout", "main"]);
+        git(&["merge", "--no-ff", "wf/planowanie/merged-branch", "-m", "merge branch"]);
+
+        // Commit mentioning a plan item ID directly on main, then tag v2.0.29.
+        std::fs::write(project.join("feature.txt"), "ok\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-m", "feat: close plan-shipped-commit-1"]);
+        git(&["tag", "v2.0.29"]);
+
+        // Create an unmerged branch that must NOT close its plan item.
+        git(&["checkout", "-b", "wf/planowanie/unmerged-branch"]);
+        std::fs::write(project.join("wip.txt"), "wip\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-m", "wip work"]);
+        git(&["checkout", "main"]);
+
+        let proj_str = orchestrator::normalize_project(&project.display().to_string()).unwrap();
+        let other_str = orchestrator::normalize_project(&other_project.display().to_string()).unwrap();
+        let mk = |id: &str, p: &str, title: &str, notes: &str| PlanItem {
+            id: id.into(),
+            project_path: p.into(),
+            title: title.into(),
+            notes: notes.into(),
+            status: "open".into(),
+            created_by: "claude:lead".into(),
+            created_ms: 1000,
+            done_at_ms: None,
+            shipped_version: None,
+            shipped_commit: None,
+            done_reason: None,
+        };
+        let initial = vec![
+            mk("plan-old-ver", &proj_str, "Desk 2.0.7: stara poprawka", ""),
+            mk("plan-shipped-commit-1", &proj_str, "Zadanie oznaczone w commicie", ""),
+            mk("plan-merged-branch", &proj_str, "Scalona gałąź", "branch: wf/planowanie/merged-branch"),
+            mk("plan-unmerged-branch", &proj_str, "Niescalona gałąź", "branch: wf/planowanie/unmerged-branch"),
+            mk("plan-unrelated", &proj_str, "Boty Google", "Zupełnie otwarty temat"),
+            mk("plan-future-ver", &proj_str, "Desk 2.0.99: przyszłe wydanie", ""),
+            mk("plan-other-proj", &other_str, "Desk 2.0.7: inny projekt", ""),
+        ];
+        save_plan_items(&support, &initial).unwrap();
+
+        let closed = plan_sync::reconcile_shipped_plan_items(&support, &project).unwrap();
+        assert_eq!(closed, 3);
+
+        let after = load_plan_items(&support);
+        let by_id = |id: &str| after.iter().find(|i| i.id == id).unwrap().clone();
+
+        let old_ver = by_id("plan-old-ver");
+        assert_eq!(old_ver.status, "done");
+        assert_eq!(old_ver.shipped_version.as_deref(), Some("v2.0.29"));
+        assert_eq!(old_ver.done_reason.as_deref(), Some("wydane w v2.0.29"));
+        assert!(old_ver.done_at_ms.is_some());
+
+        let by_commit = by_id("plan-shipped-commit-1");
+        assert_eq!(by_commit.status, "done");
+        assert!(by_commit.shipped_commit.is_some());
+        assert_eq!(by_commit.shipped_version.as_deref(), Some("v2.0.29"));
+
+        let by_branch = by_id("plan-merged-branch");
+        assert_eq!(by_branch.status, "done");
+        assert!(by_branch.shipped_commit.is_some());
+
+        // Must remain open.
+        assert_eq!(by_id("plan-unmerged-branch").status, "open");
+        assert_eq!(by_id("plan-unrelated").status, "open");
+        assert_eq!(by_id("plan-future-ver").status, "open");
+        assert_eq!(by_id("plan-other-proj").status, "open");
     }
 }
 

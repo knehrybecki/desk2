@@ -372,6 +372,7 @@ describe("ChatStore", () => {
     expect(sent).toMatch(/cały zestaw testów i pełną kompilację uruchamiasz raz Ty po scaleniu[^\n]*po jednej rzeczy naraz/i);
     expect(sent).toMatch(/skończona i scalona, od razu zamknij przez close_session/i);
     expect(sent).toMatch(/close_session[^\n]*usuwa wtedy też katalog jej worktree, a gałąź zostaje/i);
+    expect(sent).toMatch(/wydaniu zmian na produkcję[^\n]*complete_plan_item/i);
     expect(sent).toMatch(/contextPercent[^\n]*streszczeni/i);
     expect(sent).toMatch(/zakończ odpowiedź[^\n]*nie czekaj/i);
     expect(sent).toMatch(/ask_dot[^\n]*dot_result/i);
