@@ -31,7 +31,7 @@ import {
   type Tr,
 } from "@/lib/replay";
 import { BeforeStartDialog, DeleteReplayDialog, RecordIntroDialog } from "./ReplayDialogs";
-import { IconBack, IconDone, IconEdit, IconLost, IconPlay, IconRec } from "./ReplayIcons";
+import { IconBack, IconDone, IconEdit, IconGlobe, IconLost, IconPlay, IconRec } from "./ReplayIcons";
 import { PlaybackLiveCard, RecordingLiveCard } from "./ReplayLiveBanner";
 import { ReplayStepRow } from "./ReplayStepRow";
 
@@ -209,13 +209,20 @@ export function ReplaysView({
       setBusy(true);
       setDialogError("");
       try {
-        // Persist updated default hints for `ask: true` steps when provided.
+        // Persist updated default hints for `ask: true` steps when provided,
+        // EXCEPT empty PII-redacted browser fields so customer data entered at runtime is never persisted.
         if (given && Object.keys(given).length > 0) {
           let changed = false;
           const updatedSteps = replay.steps.map((step, i) => {
-            if (step.do === "type" && step.ask && i in given && given[i] !== step.text) {
+            if (!(i in given)) return step;
+            if (step.do === "type" && step.ask && given[i] !== step.text) {
+              if (replay.engine === "browser" && !step.text) return step;
               changed = true;
               return { ...step, text: given[i] };
+            }
+            if (step.do === "select" && step.ask && given[i] !== step.value) {
+              changed = true;
+              return { ...step, value: given[i] };
             }
             return step;
           });
@@ -259,7 +266,7 @@ export function ReplaysView({
       setEditStepIdx(null);
       setEditingField(null);
       setFieldError("");
-      if (replay.steps.some((s) => s.do === "type" && s.ask)) {
+      if (replay.steps.some((s) => (s.do === "type" || s.do === "select") && s.ask)) {
         setDialogError("");
         setDialog("before");
       } else {
@@ -549,18 +556,46 @@ export function ReplaysView({
     setRepickStepIdx(stepIndex);
   };
 
-  const handleAskAgentFromStop = (stepIndex: number) => {
+  const handleAskAgentFromStop = async (stepIndex: number) => {
     const targetReplay = recordings.find((r) => r.id === playStatus?.id) ?? selected;
     if (!targetReplay) return;
     const step = targetReplay.steps[stepIndex];
     if (!step) return;
-    // Privacy rule: pass ONLY this single step's target description — never other steps or typed values.
-    const prompt = tr("Pomóż znaleźć nowy element dla kroku powtórki: {summary}")
+    // Privacy rule: pass ONLY this single step's target description + (for browser) control names without field values or passwords.
+    let prompt = tr("Pomóż znaleźć nowy element dla kroku powtórki: {summary}")
       .replace("{summary}", stepTargetSummary(step, tr));
+    if (targetReplay.engine === "browser" && client.browserControls) {
+      try {
+        const site =
+          step.do === "press" || step.do === "type" || step.do === "select"
+            ? (step.target.site && typeof step.target.site === "object" && "at" in step.target.site ? step.target.site.at : undefined)
+            : undefined;
+        const snap = await client.browserControls(site);
+        const names = snap.controls
+          .filter((c) => !c.disabled && c.name)
+          .slice(0, 25)
+          .map((c) => c.name);
+        if (names.length > 0) {
+          prompt += `\n${tr("Dostępne elementy na stronie ({url}): {list}")
+            .replace("{url}", snap.url || site || "")
+            .replace("{list}", names.join(", "))}`;
+        }
+      } catch {
+        // Proceed with the single-step summary alone if the browser tab is not open.
+      }
+    }
     if (onAskAgent) {
       onAskAgent(targetReplay, stepIndex, prompt);
     } else {
       toast(tr("Przekaż agentowi opis tylko tego jednego kroku (bez pozostałych kroków i haseł)."));
+    }
+  };
+
+  const handleOpenBrowserTab = async () => {
+    try {
+      await client.openBrowserTab?.();
+    } catch (e) {
+      toast(String(e), undefined, undefined, undefined, "bad");
     }
   };
 
@@ -593,7 +628,8 @@ export function ReplaysView({
             if (activePlaybackReplay) startReplay(activePlaybackReplay);
           }}
           onRepick={handleRepickFromStop}
-          onAskAgent={handleAskAgentFromStop}
+          onAskAgent={(idx) => void handleAskAgentFromStop(idx)}
+          onOpenBrowserTab={() => void handleOpenBrowserTab()}
           onDismiss={() => setPlayStatus(null)}
         />
       )}
@@ -664,9 +700,19 @@ export function ReplaysView({
                       }}
                     >
                       <b>{item.name}</b>
-                      <span>
-                        {formatStepCount(item.steps.length, tr)} ·{" "}
-                        <span className={last.isRose ? "t-rose" : undefined}>{last.text}</span>
+                      <span className="pw-item-meta">
+                        {item.origin?.kind === "agent" ? (
+                          <span className="badge badge--accent">
+                            <IconGlobe size={11} />
+                            {tr("Z agenta")}
+                          </span>
+                        ) : (
+                          <span className="badge">{tr("Nagrane ręcznie")}</span>
+                        )}
+                        <span>
+                          {formatStepCount(item.steps.length, tr)} ·{" "}
+                          <span className={last.isRose ? "t-rose" : undefined}>{last.text}</span>
+                        </span>
                       </span>
                     </button>
                     <button
@@ -724,6 +770,17 @@ export function ReplaysView({
                   ) : (
                     <div className="pw-name">
                       <h2>{selected.name}</h2>
+                      {selected.origin?.kind === "agent" && (
+                        <span className="badge badge--accent">
+                          <IconGlobe size={12} />
+                          {selected.origin.agent
+                            ? tr("Z agenta · {agent}").replace("{agent}", selected.origin.agent)
+                            : tr("Z agenta")}
+                        </span>
+                      )}
+                      {selected.engine === "browser" && (
+                        <span className="badge">{tr("Przeglądarka (bez modelu)")}</span>
+                      )}
                       <button
                         type="button"
                         className="icon-btn"
@@ -945,6 +1002,11 @@ export function ReplaysView({
                         onMoveUp={() => void handleMoveStep(i, i - 1)}
                         onMoveDown={() => void handleMoveStep(i, i + 1)}
                         onDelete={() => void handleDeleteStep(i)}
+                        loadBrowserControls={
+                          selected.engine === "browser" && client.browserControls
+                            ? async (site) => (await client.browserControls(site)).controls
+                            : undefined
+                        }
                       />
                     );
                   })}

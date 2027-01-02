@@ -662,6 +662,218 @@
   line-height: 20px;
 }
 
+/* Powtórki z pracy agenta: karta pod turą w czacie, kreator zapisu, odznaka pochodzenia */
+.pw-item-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+}
+
+.pw-lab-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pw-agent-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 8px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--elevated);
+  box-shadow: inset 0 0 0 1px var(--hairline-strong);
+}
+
+.pw-agent-copy {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.pw-agent-copy b {
+  display: block;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 600;
+}
+
+.pw-agent-copy p {
+  font-size: 12px;
+  line-height: 16px;
+  margin-top: 2px;
+}
+
+.pw-agent-ico {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  background: color-mix(in oklab, var(--emerald) 14%, var(--elevated-2));
+  color: var(--emerald);
+}
+
+.pw-wiz-dialog {
+  width: min(580px, calc(100vw - 32px));
+}
+
+.pw-wiz-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: 60vh;
+  overflow-y: auto;
+}
+
+.pw-cleaned {
+  border-radius: 12px;
+  background: var(--canvas);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+  padding: 8px 12px;
+}
+
+.pw-cleaned-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 18px;
+  text-align: left;
+  color: var(--fg-muted);
+}
+
+.pw-cleaned-btn b {
+  color: var(--fg);
+  font-weight: 500;
+}
+
+.pw-cleaned-list {
+  margin: 8px 0 0;
+  padding: 8px 0 0 16px;
+  border-top: 1px solid var(--hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--fg-muted);
+}
+
+.pw-wiz-list-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+}
+
+.pw-wiz-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pw-wiz-step {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--canvas);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+}
+
+.pw-wiz-step[data-muted="true"] {
+  opacity: 0.55;
+}
+
+.pw-wiz-step-left {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.pw-wiz-num {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 9999px;
+  display: grid;
+  place-items: center;
+  background: var(--elevated-2);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.pw-wiz-num[data-verify="true"] {
+  color: var(--emerald);
+  box-shadow: inset 0 0 0 1px var(--emerald);
+}
+
+.pw-wiz-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.pw-wiz-copy > b {
+  display: block;
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.pw-wiz-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  margin-top: 4px;
+}
+
+.pw-wiz-check {
+  font-size: 12px;
+}
+
+.pw-wiz-step-right {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+}
+
+.pw-repick-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.badge--accent {
+  background: color-mix(in oklab, var(--accent) 14%, transparent);
+  color: var(--fg);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--accent) 36%, transparent);
+}
+
 @keyframes pwFade {
   from {
     opacity: 0;

@@ -5,6 +5,7 @@
 //! `sensitive` holds password/card/IBAN/PESEL/forbidden-app rules, and `record` drives the recording state machine.
 //! None of those knows an OS, so their rules are tested without a screen. `mac` binds them to macOS Accessibility and
 //! the `guard.rs` event monitor; `linux` binds them to Linux X11 (AT-SPI2 + XInput2) and refuses Wayland honestly.
+pub(crate) mod browser;
 #[cfg(any(target_os = "linux", test))]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) mod linux;
@@ -15,6 +16,7 @@ pub(crate) mod record;
 pub(crate) mod sensitive;
 pub(crate) mod store;
 pub(crate) mod target;
+pub(crate) mod trace;
 #[cfg(any(target_os = "windows", test))]
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub(crate) mod win;
@@ -31,7 +33,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use target::Target;
+use target::{Site, Target};
 use tauri::{AppHandle, Manager};
 
 pub(crate) const VERSION: u32 = 1;
@@ -43,11 +45,54 @@ const CONSENT_WAIT: Duration = Duration::from_millis(700);
 /// Maximum age of a witnessed hardware click in Desk's window or bar.
 const CONSENT_CLICK_AGE: Duration = Duration::from_secs(1);
 
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum ReplayOriginKind {
+    Manual,
+    Agent,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ReplayOrigin {
+    pub kind: ReplayOriginKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub site: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum ReplayEngine {
+    #[default]
+    Desktop,
+    Browser,
+}
+
+fn is_default_engine(engine: &ReplayEngine) -> bool {
+    *engine == ReplayEngine::Desktop
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub(crate) enum VerifyExpect {
+    Text { text: String },
+    UrlPath { path: String },
+    Download { #[serde(default)] ext: String },
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub(crate) struct Recording {
     pub version: u32,
     pub id: String,
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<ReplayOrigin>,
+    #[serde(default, skip_serializing_if = "is_default_engine")]
+    pub engine: ReplayEngine,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keys: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -70,6 +115,13 @@ pub(crate) enum Act {
     Open {
         app: String,
     },
+    /// Opens a web page in Desk's browser (new tab by default, or reuses an open tab on the same site when `reuse_tab` is true).
+    Navigate {
+        url: String,
+        site: Site,
+        #[serde(default, rename = "reuseTab")]
+        reuse_tab: bool,
+    },
     Press {
         target: Target,
         /// The state it had afterwards: a box that is ticked already is not pressed, or it would be cleared.
@@ -89,6 +141,15 @@ pub(crate) enum Act {
         #[serde(default)]
         replace: bool,
     },
+    /// Chooses an option from a `<select>` dropdown in Desk's browser.
+    Select {
+        target: Target,
+        value: String,
+        #[serde(default)]
+        ask: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        options: Vec<String>,
+    },
     /// A combination such as `cmd+c`. What is in the clipboard is never kept.
     Keys {
         /// The window and what had the keyboard in it: the same keys mean something else elsewhere.
@@ -100,6 +161,11 @@ pub(crate) enum Act {
     /// A password: only the person types it, and nothing about it is kept.
     Yourself {
         target: Target,
+    },
+    /// Verifies that a confirmation appeared after saving/submitting. Never retries the preceding step.
+    Verify {
+        site: Site,
+        expect: VerifyExpect,
     },
 }
 
@@ -119,15 +185,27 @@ impl Recording {
         for step in &self.steps {
             match &step.act {
                 Act::Open { app } if app.trim().is_empty() => return bad("application"),
+                Act::Navigate { url, site, .. } if !site.known() || sensitive::site_from_url(url) != *site => return bad("page"),
                 // A new line would press Return, a tab would go to another field: nobody would be asked about those.
                 Act::Type { text, .. } if !typable(text) => return bad("text"),
-                Act::Press { target, .. } | Act::Type { target, .. } | Act::Keys { target, .. } if target.secret => return bad("password"),
+                Act::Select { value, .. } if !typable(value) => return bad("text"),
+                Act::Press { target, .. } | Act::Type { target, .. } | Act::Select { target, .. } | Act::Keys { target, .. } if target.secret => return bad("password"),
                 Act::Yourself { target } if !target.secret => return bad("password"),
                 // Which page it was nobody would know.
-                Act::Press { target, .. } | Act::Type { target, .. } | Act::Yourself { target } if target.on_site() && !target.site.known() => return bad("page"),
+                Act::Press { target, .. } | Act::Type { target, .. } | Act::Select { target, .. } | Act::Yourself { target } if target.on_site() && !target.site.known() => return bad("page"),
                 Act::Keys { target, .. } if !target.site.known() => return bad("page"),
                 Act::Keys { combo, .. } => {
                     super::keys::parse_combo(combo)?;
+                }
+                Act::Verify { site, expect } => {
+                    if !site.known() {
+                        return bad("page");
+                    }
+                    match expect {
+                        VerifyExpect::Text { text } if text.trim().is_empty() => return bad("verify"),
+                        VerifyExpect::UrlPath { path } if path.trim().is_empty() => return bad("verify"),
+                        _ => {}
+                    }
                 }
                 _ => {}
             }
@@ -217,6 +295,7 @@ pub(crate) fn stop_on_escape(app: &AppHandle) {
 pub(crate) fn stop_on_lock(app: &AppHandle) {
     stop_playback_on_escape();
     clear_consent_click();
+    crate::browser_tool::clear_all_traces();
     #[cfg(target_os = "macos")]
     mac::stop_recording_with_reason(app, record::StopReason::DeskLocked);
     #[cfg(target_os = "linux")]
@@ -231,9 +310,9 @@ pub(crate) fn stop_on_lock(app: &AppHandle) {
 // Active playback state (one replay at a time)
 // ---------------------------------------------------------------------------
 
-#[cfg_attr(not(any(target_os = "macos", target_os = "linux", target_os = "windows")), allow(dead_code))]
 struct PlaybackSession {
     id: String,
+    engine: ReplayEngine,
     play: Play,
     total: usize,
     epoch: u64,
@@ -271,39 +350,18 @@ pub(crate) struct ReplayList {
     pub broken: Vec<String>,
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 struct PlayingGuard;
 
-#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 impl Drop for PlayingGuard {
     fn drop(&mut self) {
         PLAYING_ACTIVE.store(false, Ordering::SeqCst);
     }
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
-fn drive_playback(app: AppHandle, mut session: PlaybackSession) -> Result<PlayStatus, String> {
-    PLAYING_ACTIVE.store(true, Ordering::SeqCst);
-    let _guard = PlayingGuard;
-    let check = || -> Result<(), String> {
-        app.state::<crate::lock::Lock>().still_unlocked(session.epoch)?;
-        if PLAY_STOP.load(Ordering::SeqCst) {
-            return Err(tr!("Powtórka zatrzymana.", "Replay stopped.").into());
-        }
-        if super::computer_locked() {
-            return Err(tr!("Ekran jest zablokowany. Powtórka zatrzymana.", "Screen is locked. Replay stopped.").into());
-        }
-        crate::computer::require_not_paused(&app)
-    };
-    #[cfg(target_os = "macos")]
-    let mut hands = mac::MacHands::new(&check);
-    #[cfg(target_os = "linux")]
-    let mut hands = linux::LinuxHands::new(&check)?;
-    #[cfg(target_os = "windows")]
-    let mut hands = win::WinHands::new(&check);
+fn drive_with_hands(app: AppHandle, mut session: PlaybackSession, hands: &mut dyn play::Hands, check: play::Check) -> Result<PlayStatus, String> {
     loop {
         check()?;
-        let turn = session.play.step(&mut hands, &check)?;
+        let turn = session.play.step(hands, check)?;
         let status = PlayStatus {
             id: session.id.clone(),
             at: session.play.at(),
@@ -327,6 +385,50 @@ fn drive_playback(app: AppHandle, mut session: PlaybackSession) -> Result<PlaySt
                 return Ok(status);
             }
         }
+    }
+}
+
+fn drive_playback(app: AppHandle, session: PlaybackSession) -> Result<PlayStatus, String> {
+    PLAYING_ACTIVE.store(true, Ordering::SeqCst);
+    let _guard = PlayingGuard;
+    let check = || -> Result<(), String> {
+        app.state::<crate::lock::Lock>().still_unlocked(session.epoch)?;
+        if PLAY_STOP.load(Ordering::SeqCst) {
+            return Err(tr!("Powtórka zatrzymana.", "Replay stopped.").into());
+        }
+        if super::computer_locked() {
+            return Err(tr!("Ekran jest zablokowany. Powtórka zatrzymana.", "Screen is locked. Replay stopped.").into());
+        }
+        crate::computer::require_not_paused(&app)
+    };
+    if session.engine == ReplayEngine::Browser {
+        let mut hands = browser::BrowserHands::new(app.clone(), &check);
+        return drive_with_hands(app, session, &mut hands, &check);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let mut hands = mac::MacHands::new(&check);
+        return drive_with_hands(app, session, &mut hands, &check);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let mut hands = linux::LinuxHands::new(&check)?;
+        return drive_with_hands(app, session, &mut hands, &check);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let mut hands = win::WinHands::new(&check);
+        return drive_with_hands(app, session, &mut hands, &check);
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+    {
+        Err(
+            tr!(
+                "Uruchamianie powtórek nie jest obsługiwane na tym systemie.",
+                "Running replays is not supported on this platform."
+            )
+            .into(),
+        )
     }
 }
 
@@ -506,39 +608,30 @@ pub(crate) async fn replay_play_start(
             .into(),
         );
     }
+    let recording = store::load(&replays_dir(), &id)?;
+    let engine = recording.engine;
     #[cfg(target_os = "linux")]
-    linux::ensure_x11_replay()?;
-    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
-    {
-        #[cfg(target_os = "windows")]
+    if engine == ReplayEngine::Desktop {
+        linux::ensure_x11_replay()?;
+    }
+    #[cfg(target_os = "windows")]
+    if engine == ReplayEngine::Desktop {
         super::guard::ensure_replay_guard(&app);
-        let recording = store::load(&replays_dir(), &id)?;
-        let total = recording.steps.len();
-        let play = Play::new(recording, &given.unwrap_or_default())?;
-        {
-            let mut slot = PLAYBACK.lock().unwrap_or_else(|e| e.into_inner());
-            if slot.is_some() || PLAYING_ACTIVE.load(Ordering::SeqCst) {
-                return Err(tr!("Jedna powtórka już działa.", "A replay is already running.").into());
-            }
-            *slot = None;
-        }
-        PLAY_STOP.store(false, Ordering::SeqCst);
-        let session = PlaybackSession { id, play, total, epoch, asked_at: None };
-        tauri::async_runtime::spawn_blocking(move || drive_playback(app, session))
-            .await
-            .map_err(|e| e.to_string())?
     }
-    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+    let total = recording.steps.len();
+    let play = Play::new(recording, &given.unwrap_or_default())?;
     {
-        let _ = (id, given, epoch);
-        Err(
-            tr!(
-                "Uruchamianie powtórek nie jest obsługiwane na tym systemie.",
-                "Running replays is not supported on this platform."
-            )
-            .into(),
-        )
+        let mut slot = PLAYBACK.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.is_some() || PLAYING_ACTIVE.load(Ordering::SeqCst) {
+            return Err(tr!("Jedna powtórka już działa.", "A replay is already running.").into());
+        }
+        *slot = None;
     }
+    PLAY_STOP.store(false, Ordering::SeqCst);
+    let session = PlaybackSession { id, engine, play, total, epoch, asked_at: None };
+    tauri::async_runtime::spawn_blocking(move || drive_playback(app, session))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -549,49 +642,46 @@ pub(crate) async fn replay_play_continue(
 ) -> Result<PlayStatus, String> {
     let epoch = app.state::<crate::lock::Lock>().begin_unlocked()?;
     crate::computer::require_not_paused(&app)?;
+    let mut session = PLAYBACK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take()
+        .ok_or_else(|| tr!("Brak wstrzymanej powtórki.", "No paused replay.").to_string())?;
     #[cfg(target_os = "linux")]
-    linux::ensure_x11_replay()?;
-    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
-    {
-        let mut session = PLAYBACK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take()
-            .ok_or_else(|| tr!("Brak wstrzymanej powtórki.", "No paused replay.").to_string())?;
-        if session.epoch != epoch {
-            return Err(tr!("Desk został zablokowany w międzyczasie. Uruchom powtórkę od nowa.", "Desk was locked meanwhile. Start the replay again.").into());
+    if session.engine == ReplayEngine::Desktop {
+        if let Err(e) = linux::ensure_x11_replay() {
+            *PLAYBACK.lock().unwrap_or_else(|e| e.into_inner()) = Some(session);
+            return Err(e);
         }
-        if agree == Some(true) {
-            let now = Instant::now();
-            if let Err(e) = check_consent_delay(session.asked_at, now) {
-                *PLAYBACK.lock().unwrap_or_else(|e| e.into_inner()) = Some(session);
-                return Err(e);
-            }
-            if !take_consent_click(now) {
-                *PLAYBACK.lock().unwrap_or_else(|e| e.into_inner()) = Some(session);
-                return Err(
-                    tr!(
-                        "Zgodę musi kliknąć człowiek w oknie albo pasku Deska.",
-                        "Consent must be clicked by a person in Desk's window or bar."
-                    )
-                    .into(),
-                );
-            }
-            session.play.agree();
-            session.asked_at = None;
-        } else if did_it == Some(true) {
-            session.play.did_it();
+    }
+    if session.epoch != epoch {
+        return Err(tr!("Desk został zablokowany w międzyczasie. Uruchom powtórkę od nowa.", "Desk was locked meanwhile. Start the replay again.").into());
+    }
+    if agree == Some(true) {
+        let now = Instant::now();
+        if let Err(e) = check_consent_delay(session.asked_at, now) {
+            *PLAYBACK.lock().unwrap_or_else(|e| e.into_inner()) = Some(session);
+            return Err(e);
         }
-        PLAY_STOP.store(false, Ordering::SeqCst);
-        tauri::async_runtime::spawn_blocking(move || drive_playback(app, session))
-            .await
-            .map_err(|e| e.to_string())?
+        if !take_consent_click(now) {
+            *PLAYBACK.lock().unwrap_or_else(|e| e.into_inner()) = Some(session);
+            return Err(
+                tr!(
+                    "Zgodę musi kliknąć człowiek w oknie albo pasku Deska.",
+                    "Consent must be clicked by a person in Desk's window or bar."
+                )
+                .into(),
+            );
+        }
+        session.play.agree();
+        session.asked_at = None;
+    } else if did_it == Some(true) {
+        session.play.did_it();
     }
-    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-    {
-        let _ = (agree, did_it, epoch);
-        Err(tr!("Uruchamianie powtórek nie jest obsługiwane na tym systemie.", "Running replays is not supported on this platform.").into())
-    }
+    PLAY_STOP.store(false, Ordering::SeqCst);
+    tauri::async_runtime::spawn_blocking(move || drive_playback(app, session))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -599,6 +689,37 @@ pub(crate) fn replay_play_stop(app: AppHandle) -> Result<(), String> {
     stop_playback_on_escape();
     let _ = app;
     Ok(())
+}
+
+/// Builds a cleaned, privacy-safe replay draft from the last SUCCEEDED browser agent turn in RAM.
+/// Returns `None` when the turn failed, was interrupted, or had no repeatable browser steps.
+#[tauri::command]
+pub(crate) fn replay_agent_draft(app: AppHandle, chat_id: String) -> Result<Option<trace::AgentReplayDraft>, String> {
+    app.state::<crate::lock::Lock>().require_unlocked()?;
+    let Some(turn) = crate::browser_tool::completed_trace(&chat_id) else {
+        return Ok(None);
+    };
+    Ok(trace::clean_trace(&turn))
+}
+
+/// Reads ONLY interactive control metadata (never field values or passwords) from the open browser tab
+/// for Stage 4 "Wskaż na stronie" and privacy-scoped "Zapytaj agenta".
+#[tauri::command]
+pub(crate) async fn replay_browser_controls(
+    app: AppHandle,
+    site: Option<String>,
+) -> Result<browser::BrowserControlsSnapshot, String> {
+    app.state::<crate::lock::Lock>().require_unlocked()?;
+    tauri::async_runtime::spawn_blocking(move || browser::read_controls(&app, site.as_deref()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Focuses the browser tab used by the last browser replay (e.g. after `Why::NoConfirmation`).
+#[tauri::command]
+pub(crate) fn replay_open_browser_tab(app: AppHandle) -> Result<(), String> {
+    app.state::<crate::lock::Lock>().require_unlocked()?;
+    browser::open_last_replay_tab(&app)
 }
 
 #[cfg(test)]

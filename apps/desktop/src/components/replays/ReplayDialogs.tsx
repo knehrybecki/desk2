@@ -154,12 +154,19 @@ export function BeforeStartDialog({
 }) {
   const askSteps = replay.steps
     .map((step, index) => ({ step, index }))
-    .filter((entry): entry is { step: Extract<Replay["steps"][number], { do: "type" }>; index: number } =>
-      entry.step.do === "type" && Boolean(entry.step.ask),
+    .filter(
+      (
+        entry,
+      ): entry is {
+        step: Extract<Replay["steps"][number], { do: "type" | "select" }>;
+        index: number;
+      } => (entry.step.do === "type" || entry.step.do === "select") && Boolean(entry.step.ask),
     );
 
   const [values, setValues] = useState<Record<number, string>>(() =>
-    Object.fromEntries(askSteps.map(({ step, index }) => [index, step.text])),
+    Object.fromEntries(
+      askSteps.map(({ step, index }) => [index, step.do === "select" ? step.value : step.text]),
+    ),
   );
   const [localError, setLocalError] = useState("");
 
@@ -207,25 +214,57 @@ export function BeforeStartDialog({
         <div className="dlg-head">
           <div className="dlg-head-copy">
             <h2 className="dlg-title">{tr("Przed startem")}</h2>
-            <p className="dlg-sub">{replay.name}</p>
+            <p className="dlg-sub">
+              {replay.engine === "browser"
+                ? tr("{name} · działa bez modelu").replace("{name}", replay.name)
+                : replay.name}
+            </p>
           </div>
+          {replay.origin?.kind === "agent" && <span className="badge badge--accent">{tr("Z agenta")}</span>}
         </div>
 
-        {askSteps.map(({ step, index }, i) => (
-          <label key={index} className="pw-ask">
-            <span className="pw-lab">{stepPrimaryName(step, tr)}</span>
-            <input
-              className="field"
-              autoFocus={i === 0}
-              value={values[index] ?? ""}
-              onChange={(e) => {
-                setLocalError("");
-                setValues((prev) => ({ ...prev, [index]: e.target.value }));
-              }}
-              placeholder={tr("Wpisz wartość dla kroku {n}").replace("{n}", String(index + 1))}
-            />
-          </label>
-        ))}
+        {askSteps.map(({ step, index }, i) => {
+          const isEmptyDefault = step.do === "type" ? !step.text : !step.value;
+          return (
+            <label key={index} className="pw-ask">
+              <span className="pw-lab-row">
+                <span className="pw-lab">{stepPrimaryName(step, tr)}</span>
+                {isEmptyDefault && <span className="badge badge--amber">{tr("niezapisane")}</span>}
+              </span>
+              {step.do === "select" && step.options && step.options.length > 0 ? (
+                <select
+                  className="field"
+                  autoFocus={i === 0}
+                  value={values[index] ?? ""}
+                  onChange={(e) => {
+                    setLocalError("");
+                    setValues((prev) => ({ ...prev, [index]: e.target.value }));
+                  }}
+                >
+                  {!step.options.includes(values[index] ?? "") && (
+                    <option value={values[index] ?? ""}>{values[index] || tr("Wybierz opcję…")}</option>
+                  )}
+                  {step.options.map((opt) => (
+                    <option key={opt} value={opt}>
+                      {opt}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  className="field"
+                  autoFocus={i === 0}
+                  value={values[index] ?? ""}
+                  onChange={(e) => {
+                    setLocalError("");
+                    setValues((prev) => ({ ...prev, [index]: e.target.value }));
+                  }}
+                  placeholder={tr("Wpisz wartość dla kroku {n}").replace("{n}", String(index + 1))}
+                />
+              )}
+            </label>
+          );
+        })}
 
         {hints && <p className="muted">{hints}</p>}
 

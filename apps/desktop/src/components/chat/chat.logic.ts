@@ -15,6 +15,8 @@ import { lightState, workStep } from "@/lib/composerLight";
 import { nextCaption } from "@/lib/liveStage";
 import { ConsentAnswer, ConsentCard } from "@/components/kit/work/ConsentCard";
 import { RuleViolationCard } from "./RuleViolationCard";
+import { AgentBrowserSaveCard } from "@/components/replays/AgentSaveReplayDialog";
+import { hasSuccessfulBrowserWork } from "@/lib/replay";
 import { PriceMark } from "@/components/PriceMark";
 import { isChatMotionActive, MOTION_MS } from "@/lib/chatMotion";
 import { attachChatScroll, type ScrollKeeper } from "@/lib/chatScroll";
@@ -1409,6 +1411,17 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     const resolved = !ask ? s.resolvedAsks[t.id] : undefined;
     const metaEnter = this.settledLiveTurns.has(t.id);
     const agentColor = (t.agent ?? this.agent ?? "").toLowerCase();
+    // Show "Zapisz jako powtórkę" ONLY on the latest completed, non-errored, non-interrupted turn with mutating browser work.
+    const browserReplayCard =
+      last && !running && !t.error && !t.interrupted && hasSuccessfulBrowserWork(t.blocks)
+        ? createElement(AgentBrowserSaveCard, {
+            key: `replay-${t.id}`,
+            chatId: thread.meta.id,
+            agent: t.agent,
+            tr: (phrase: string) => this.tr(phrase),
+            toast: this.props.toast,
+          })
+        : null;
     return {
       key: t.id,
       agentTurnClass: this.newTurnIds.has(t.id) ? "agent-turn is-new" : "agent-turn",
@@ -1443,6 +1456,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       forkTitle: this.props.peer?.only ?? this.tr("Nowa rozmowa stąd"),
       usage: usage && usage.costUsd ? tokens + " · $" + usage.costUsd : tokens,
       asked: resolved ? createElement(ConsentAnswer, { allowed: resolved.allow, text: resolved.text }) : null,
+      browserReplayCard,
       interrupted: t.interrupted, error: !!t.error, errorText: this.failure(t.error ?? "").text, errorRaw: this.failure(t.error ?? "").raw,
       flowCards,
     };

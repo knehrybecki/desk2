@@ -3514,6 +3514,9 @@ export const api = {
   replayPlayStart: (id: string, given?: Record<number, string>): Promise<PlayStatus> => replayApi.playStart(id, given),
   replayPlayContinue: (opts?: { agree?: boolean; didIt?: boolean }): Promise<PlayStatus> => replayApi.playContinue(opts),
   replayPlayStop: (): Promise<void> => replayApi.playStop(),
+  replayAgentDraft: (chatId: string) => replayApi.agentDraft(chatId),
+  replayBrowserControls: (site?: string) => replayApi.browserControls(site),
+  replayOpenBrowserTab: (): Promise<void> => replayApi.openBrowserTab(),
   onReplayRecordState: (cb: (state: RecordState) => void): Promise<() => void> => replayApi.onRecordState(cb),
   onReplayPlayStatus: (cb: (status: PlayStatus) => void): Promise<() => void> => replayApi.onPlayStatus(cb),
 };

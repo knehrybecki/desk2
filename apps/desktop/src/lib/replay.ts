@@ -41,13 +41,36 @@ export interface ReplayTarget {
   near?: string[];
 }
 
+/** `replay::ReplayOriginKind` (`#[serde(rename_all = "lowercase")]`). */
+export type ReplayOriginKind = "manual" | "agent";
+
+/** `replay::ReplayOrigin` (`#[serde(rename_all = "camelCase")]`). */
+export interface ReplayOrigin {
+  kind: ReplayOriginKind;
+  agent?: string;
+  createdAt?: number;
+  site?: string;
+}
+
+/** `replay::ReplayEngine` (`#[serde(rename_all = "lowercase")]`). */
+export type ReplayEngine = "desktop" | "browser";
+
+/** `replay::VerifyExpect` (`#[serde(tag = "kind", rename_all = "camelCase")]`). */
+export type ReplayVerifyExpect =
+  | { kind: "text"; text: string }
+  | { kind: "urlPath"; path: string }
+  | { kind: "download"; ext?: string };
+
 /** `replay::Act` (`#[serde(tag = "do", rename_all = "lowercase")]`). */
 export type ReplayAct =
   | { do: "open"; app: string }
+  | { do: "navigate"; url: string; site: ReplaySite; reuseTab?: boolean }
   | { do: "press"; target: ReplayTarget; to?: number; quiet?: boolean }
   | { do: "type"; target: ReplayTarget; text: string; ask?: boolean; replace?: boolean }
+  | { do: "select"; target: ReplayTarget; value: string; ask?: boolean; options?: string[] }
   | { do: "keys"; target: ReplayTarget; combo: string; quiet?: boolean }
-  | { do: "yourself"; target: ReplayTarget };
+  | { do: "yourself"; target: ReplayTarget }
+  | { do: "verify"; site: ReplaySite; expect: ReplayVerifyExpect };
 
 /** `replay::Step` (`label` + `#[serde(flatten)] act`). */
 export type ReplayStep = ReplayAct & {
@@ -59,9 +82,55 @@ export interface Replay {
   version: number;
   id: string;
   name: string;
+  origin?: ReplayOrigin;
+  engine?: ReplayEngine;
   keys?: string;
   voice?: string;
   steps: ReplayStep[];
+}
+
+/** `trace::CleanedItem`. */
+export interface CleanedTraceItem {
+  action: string;
+  reason: string;
+  detail: string;
+}
+
+/** `trace::DraftStepMeta`. */
+export interface DraftStepMeta {
+  stepIndex: number;
+  variableReason?: string;
+  redacted?: boolean;
+  secretMasked?: boolean;
+  options?: string[];
+}
+
+/** `trace::AgentReplayDraft`. */
+export interface AgentReplayDraft {
+  suggestedName: string;
+  site: string;
+  agent?: string;
+  steps: ReplayStep[];
+  stepMeta: DraftStepMeta[];
+  cleaned: CleanedTraceItem[];
+  skippedReads: number;
+  hasVerify: boolean;
+}
+
+/** `browser::BrowserControlHint`. */
+export interface BrowserControlHint {
+  role: string;
+  name: string;
+  id?: string;
+  disabled?: boolean;
+  near?: string[];
+}
+
+/** `browser::BrowserControlsSnapshot`. */
+export interface BrowserControlsSnapshot {
+  url: string;
+  title: string;
+  controls: BrowserControlHint[];
 }
 
 /** `replay::ReplayList`. */
@@ -130,6 +199,7 @@ export type ReplayStopWhy =
   | { why: "window"; text: string }
   | { why: "filled" }
   | { why: "unsure" }
+  | { why: "noconfirmation"; expected: string }
   | { why: "problem"; text: string };
 
 /** `play::Turn` (`#[serde(tag = "turn", rename_all = "lowercase")]`). */
@@ -278,6 +348,27 @@ export const replayApi = {
     }
   },
 
+  agentDraft: async (chatId: string): Promise<AgentReplayDraft | null> => {
+    if (isTauriRuntime()) {
+      return invoke<AgentReplayDraft | null>("replay_agent_draft", { chatId });
+    }
+    return null;
+  },
+
+  browserControls: async (site?: string): Promise<BrowserControlsSnapshot> => {
+    if (isTauriRuntime()) {
+      return invoke<BrowserControlsSnapshot>("replay_browser_controls", { site: site ?? null });
+    }
+    return { url: "", title: "", controls: [] };
+  },
+
+  openBrowserTab: async (): Promise<void> => {
+    if (isTauriRuntime()) {
+      await invoke<void>("replay_open_browser_tab");
+      return;
+    }
+  },
+
   onRecordState: async (cb: (state: RecordState) => void): Promise<() => void> => {
     if (isTauriRuntime()) return listenCurrentWebview<RecordState>(REPLAY_STATE_EVENT, cb);
     previewStateListeners.add(cb);
@@ -412,7 +503,7 @@ export function summarizeReplay(replay: Replay): ReplaySummary {
     stepCount: replay.steps.length,
     keys: replay.keys,
     voice: replay.voice,
-    hasAsk: replay.steps.some((s) => s.do === "type" && Boolean(s.ask)),
+    hasAsk: replay.steps.some((s) => (s.do === "type" || s.do === "select") && Boolean(s.ask)),
     hasSecret: replay.steps.some((s) => s.do === "yourself"),
     hasRisk: replay.steps.some((s) => isStepRisky(s)),
   };
@@ -439,9 +530,16 @@ export function validateRecordingForSave(recording: Replay): string | null {
   if (recording.steps.length === 0 || recording.steps.length > REPLAY_MOST_STEPS) return "Invalid recording: number of steps";
   for (const step of recording.steps) {
     if (step.do === "open" && !step.app.trim()) return "Invalid recording: application";
+    if (step.do === "navigate" && (!step.url.trim() || step.site === "unknown" || step.site === "nowhere")) return "Invalid recording: page";
     if (step.do === "type" && !isTypableText(step.text)) return "Invalid recording: text";
-    if ((step.do === "press" || step.do === "type" || step.do === "keys") && step.target.secret) return "Invalid recording: password";
+    if (step.do === "select" && !isTypableText(step.value)) return "Invalid recording: text";
+    if ((step.do === "press" || step.do === "type" || step.do === "select" || step.do === "keys") && step.target.secret) return "Invalid recording: password";
     if (step.do === "yourself" && !step.target.secret) return "Invalid recording: password";
+    if (step.do === "verify") {
+      if (step.site === "unknown" || step.site === "nowhere") return "Invalid recording: page";
+      if (step.expect.kind === "text" && !step.expect.text.trim()) return "Invalid recording: verify";
+      if (step.expect.kind === "urlPath" && !step.expect.path.trim()) return "Invalid recording: verify";
+    }
   }
   return null;
 }
@@ -484,10 +582,10 @@ export function draftToSteps(draft: RecordDraft): { steps: ReplayStep[]; skipped
   return { steps, skippedCount };
 }
 
-/** Stage 4 helper ("Pokaż nowy przycisk"): updates target name and clears custom label so risk & copy re-evaluate cleanly. */
+/** Stage 4 helper ("Pokaż nowy przycisk" / "Wskaż na stronie"): updates target name and clears custom label so risk & copy re-evaluate cleanly. */
 export function replaceStepTargetName(step: ReplayStep, nextName: string): ReplayStep {
   const cleaned = nextName.trim();
-  if (!cleaned || (step.do !== "press" && step.do !== "type")) return step;
+  if (!cleaned || (step.do !== "press" && step.do !== "type" && step.do !== "select")) return step;
   const { label: _dropped, ...rest } = step;
   return {
     ...rest,
@@ -498,6 +596,32 @@ export function replaceStepTargetName(step: ReplayStep, nextName: string): Repla
       id: "",
     },
   };
+}
+
+/** Read-only browser actions that do not produce a repeatable flow by themselves. */
+const BROWSER_READ_ONLY_ACTIONS = new Set(["snapshot", "find", "read", "scroll", "wait", "tabs", "screenshot"]);
+
+/** True when a completed agent turn executed at least one successful mutating step in Desk's browser. */
+export function hasSuccessfulBrowserWork(
+  blocks: readonly { kind: string; name?: string; input?: string; status?: string }[],
+): boolean {
+  let mutating = 0;
+  for (const b of blocks) {
+    if (b.kind !== "tool" || b.name !== "mcp__desk__browser") continue;
+    if (b.status === "error" || b.status === "running") continue;
+    let action = "";
+    try {
+      const parsed = JSON.parse(b.input ?? "{}") as { action?: unknown };
+      if (typeof parsed.action === "string") action = parsed.action.toLowerCase();
+    } catch {
+      const m = /"action"\s*:\s*"([a-z]+)"/i.exec(b.input ?? "");
+      if (m) action = m[1].toLowerCase();
+    }
+    if (action && !BROWSER_READ_ONLY_ACTIONS.has(action)) {
+      mutating += 1;
+    }
+  }
+  return mutating > 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -673,6 +797,19 @@ export function stepRoleLabel(role: string, tr: Tr): string {
 
 export function stepPrimaryName(step: ReplayStep, tr: Tr): string {
   if (step.do === "open") return appDisplayName(step.app);
+  if (step.do === "navigate") {
+    try {
+      const u = new URL(step.url);
+      return u.hostname.replace(/^www\./, "") + (u.pathname === "/" ? "" : u.pathname);
+    } catch {
+      return step.url;
+    }
+  }
+  if (step.do === "verify") {
+    if (step.expect.kind === "text") return step.expect.text;
+    if (step.expect.kind === "urlPath") return step.expect.path;
+    return step.expect.ext ? `.${step.expect.ext}` : tr("pobrany plik");
+  }
   if (step.do === "keys") return step.combo;
   return step.target.names[0] || tr("element bez nazwy");
 }
@@ -682,6 +819,8 @@ export function stepTitle(step: ReplayStep, tr: Tr): string {
   switch (step.do) {
     case "open":
       return tr("Otwórz program {app}").replace("{app}", appDisplayName(step.app));
+    case "navigate":
+      return tr("Otwórz stronę {url}").replace("{url}", stepPrimaryName(step, tr));
     case "press":
       return tr("Kliknij „{name}”").replace("{name}", stepPrimaryName(step, tr));
     case "type":
@@ -690,10 +829,18 @@ export function stepTitle(step: ReplayStep, tr: Tr): string {
         : tr("Wpisz „{text}” w polu „{name}”")
             .replace("{text}", step.text)
             .replace("{name}", stepPrimaryName(step, tr));
+    case "select":
+      return step.ask
+        ? tr("Wybierz z listy „{name}” przed startem").replace("{name}", stepPrimaryName(step, tr))
+        : tr("Wybierz „{value}” z listy „{name}”")
+            .replace("{value}", step.value)
+            .replace("{name}", stepPrimaryName(step, tr));
     case "keys":
       return tr("Naciśnij {combo}").replace("{combo}", step.combo);
     case "yourself":
       return tr("{name}: wpisujesz Ty").replace("{name}", stepPrimaryName(step, tr));
+    case "verify":
+      return tr("Sprawdź potwierdzenie na stronie");
   }
 }
 
@@ -701,6 +848,10 @@ export function stepSubtitle(step: ReplayStep, tr: Tr): string {
   switch (step.do) {
     case "open":
       return tr("Gdy jest zamknięty, Desk go uruchomi");
+    case "navigate":
+      return step.reuseTab
+        ? tr("Użyje otwartej karty tej strony lub otworzy nową")
+        : tr("Nowa karta w przeglądarce właściciela");
     case "yourself":
       return tr("Desk nie zapisał, co tu było");
     case "type":
@@ -712,6 +863,23 @@ export function stepSubtitle(step: ReplayStep, tr: Tr): string {
       return step.target.window
         ? tr("Okno {win}").replace("{win}", step.target.window)
         : tr("W programie, który jest na wierzchu");
+    case "select":
+      if (step.ask) {
+        return step.value
+          ? tr("Domyślnie: {value}").replace("{value}", step.value)
+          : tr("Bez podpowiedzi");
+      }
+      return step.target.window
+        ? tr("Okno {win}").replace("{win}", step.target.window)
+        : tr("Lista na stronie");
+    case "verify":
+      if (step.expect.kind === "text") {
+        return tr("Oczekiwany tekst: „{text}” · brak potwierdzenia zatrzymuje bez ponawiania").replace("{text}", step.expect.text);
+      }
+      if (step.expect.kind === "urlPath") {
+        return tr("Oczekiwany adres: {path} · brak potwierdzenia zatrzymuje bez ponawiania").replace("{path}", step.expect.path);
+      }
+      return tr("Oczekiwane pobranie pliku · brak potwierdzenia zatrzymuje bez ponawiania");
     case "press":
     case "keys":
       return step.target.window
@@ -721,7 +889,7 @@ export function stepSubtitle(step: ReplayStep, tr: Tr): string {
 }
 
 export function stepTargetSummary(step: ReplayStep, tr: Tr): string {
-  if (step.do === "open") return "";
+  if (step.do === "open" || step.do === "navigate" || step.do === "verify") return "";
   const { target } = step;
   const role = stepRoleLabel(target.role, tr);
   const capRole = role.charAt(0).toUpperCase() + role.slice(1);
@@ -743,12 +911,17 @@ export function stepCropLabel(step: ReplayStep): string {
   switch (step.do) {
     case "open":
       return (appDisplayName(step.app)[0] ?? "A").toUpperCase();
+    case "navigate":
+      return "WWW";
+    case "verify":
+      return "✓";
     case "keys":
       return step.combo;
     case "yourself":
       return "";
     case "press":
     case "type":
+    case "select":
       return step.target.names[0] || step.target.role.replace(/^AX/, "");
   }
 }
@@ -763,7 +936,7 @@ export function formatStepCount(n: number, tr: Tr): string {
   return tr("{n} kroków").replace("{n}", String(n));
 }
 
-export function stopWhyCopy(why: ReplayStopWhy, step: ReplayStep | undefined, tr: Tr): { title: string; detail: string; canRepick: boolean } {
+export function stopWhyCopy(why: ReplayStopWhy, step: ReplayStep | undefined, tr: Tr): { title: string; detail: string; canRepick: boolean; canOpenTab?: boolean } {
   const name = step ? stepPrimaryName(step, tr) : "";
   switch (why.why) {
     case "missing":
@@ -772,13 +945,13 @@ export function stopWhyCopy(why: ReplayStopWhy, step: ReplayStep | undefined, tr
         detail: name
           ? tr("Nie ma tu „{name}”. Nic nie kliknięto.").replace("{name}", name)
           : tr("Nie ma tu zapisanego elementu. Nic nie kliknięto."),
-        canRepick: step?.do === "press" || step?.do === "type",
+        canRepick: step?.do === "press" || step?.do === "type" || step?.do === "select",
       };
     case "several":
       return {
         title: tr("Znaleziono kilka pasujących celów"),
         detail: tr("Desk nie zgaduje, który z nich wybrać. Nic nie kliknięto."),
-        canRepick: step?.do === "press" || step?.do === "type",
+        canRepick: step?.do === "press" || step?.do === "type" || step?.do === "select",
       };
     case "window":
       return {
@@ -823,6 +996,15 @@ export function stopWhyCopy(why: ReplayStopWhy, step: ReplayStep | undefined, tr
         title: tr("Nie widać skutku tego kroku"),
         detail: tr("Krok został wykonany raz i nie został ponowiony, żeby nie wysłać niczego dwa razy."),
         canRepick: false,
+      };
+    case "noconfirmation":
+      return {
+        title: tr("Brak potwierdzenia na stronie"),
+        detail: why.expected
+          ? tr("Strona nie pokazała oczekiwanego potwierdzenia („{expected}”). Powtórka została zatrzymana i nie kliknie drugi raz, żeby uniknąć duplikatu.").replace("{expected}", why.expected)
+          : tr("Strona nie pokazała potwierdzenia po wysłaniu. Powtórka została zatrzymana i nie kliknie drugi raz, żeby uniknąć duplikatu."),
+        canRepick: false,
+        canOpenTab: true,
       };
     case "problem":
       return {

@@ -102,7 +102,7 @@ mod tests {
     use crate::screen::replay::{Act, Step, VERSION, target::Target};
 
     fn recording(id: &str, act: Act) -> Recording {
-        Recording { version: VERSION, id: id.into(), name: id.into(), keys: None, voice: None, steps: vec![Step { label: None, act }] }
+        Recording { version: VERSION, id: id.into(), name: id.into(), origin: None, engine: Default::default(), keys: None, voice: None, steps: vec![Step { label: None, act }] }
     }
 
     #[test]

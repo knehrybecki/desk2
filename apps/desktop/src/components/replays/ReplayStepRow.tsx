@@ -1,5 +1,5 @@
-// Single step row on the vertical thread line, with inline editor and Stage 4 "Pokaż nowy przycisk" flow.
-import { useState } from "react";
+// Single step row on the vertical thread line, with inline editor and Stage 4 target replacement.
+import { useEffect, useState } from "react";
 import {
   isStepRisky,
   isTypableText,
@@ -9,10 +9,11 @@ import {
   stepSubtitle,
   stepTargetSummary,
   stepTitle,
+  type BrowserControlHint,
   type ReplayStep,
   type Tr,
 } from "@/lib/replay";
-import { IconAsk, IconDown, IconEdit, IconLock, IconLost, IconPoint, IconShield, IconTrash, IconUp } from "./ReplayIcons";
+import { IconAsk, IconDone, IconDown, IconEdit, IconGlobe, IconLock, IconLost, IconPoint, IconShield, IconTrash, IconUp } from "./ReplayIcons";
 
 export function ReplayStepRow({
   step,
@@ -30,6 +31,7 @@ export function ReplayStepRow({
   onMoveUp,
   onMoveDown,
   onDelete,
+  loadBrowserControls,
 }: {
   step: ReplayStep;
   index: number;
@@ -46,17 +48,52 @@ export function ReplayStepRow({
   onMoveUp: () => void;
   onMoveDown: () => void;
   onDelete: () => void;
+  loadBrowserControls?: (site?: string) => Promise<BrowserControlHint[]>;
 }) {
   const risky = isStepRisky(step);
-  const canHaveTarget = step.do === "press" || step.do === "type" || step.do === "yourself";
-  const canRepick = step.do === "press" || step.do === "type";
+  const canHaveTarget = step.do === "press" || step.do === "type" || step.do === "select" || step.do === "yourself";
+  const canRepick = step.do === "press" || step.do === "type" || step.do === "select";
+  const isWebTarget = canRepick && Boolean(step.target.web);
   const currentName = stepPrimaryName(step, tr);
 
   const [labelDraft, setLabelDraft] = useState(step.label ?? "");
-  const [textDraft, setTextDraft] = useState(step.do === "type" ? step.text : "");
+  const [textDraft, setTextDraft] = useState(
+    step.do === "type" ? step.text : step.do === "select" ? step.value : "",
+  );
+  const [verifyDraft, setVerifyDraft] = useState(
+    step.do === "verify"
+      ? step.expect.kind === "text"
+        ? step.expect.text
+        : step.expect.kind === "urlPath"
+          ? step.expect.path
+          : step.expect.ext ?? ""
+      : "",
+  );
   const [textErr, setTextErr] = useState("");
   const [repickName, setRepickName] = useState("");
   const [repickConfirm, setRepickConfirm] = useState<string | null>(null);
+  const [liveControls, setLiveControls] = useState<BrowserControlHint[]>([]);
+
+  useEffect(() => {
+    if (!repickOpen || !isWebTarget || !loadBrowserControls) {
+      setLiveControls([]);
+      return;
+    }
+    const site = step.do === "press" || step.do === "type" || step.do === "select"
+      ? (step.target.site && typeof step.target.site === "object" && "at" in step.target.site ? step.target.site.at : undefined)
+      : undefined;
+    let alive = true;
+    void loadBrowserControls(site)
+      .then((list) => {
+        if (alive) setLiveControls(list.filter((c) => !c.disabled).slice(0, 12));
+      })
+      .catch(() => {
+        if (alive) setLiveControls([]);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [repickOpen, isWebTarget, loadBrowserControls, step]);
 
   const commitLabel = (value: string) => {
     setLabelDraft(value);
@@ -71,20 +108,36 @@ export function ReplayStepRow({
 
   const commitText = (value: string) => {
     setTextDraft(value);
-    if (step.do !== "type") return;
+    if (step.do !== "type" && step.do !== "select") return;
     if (!isTypableText(value)) {
       setTextErr(tr("Tekst nie może zawierać znaków nowej linii ani przekraczać 2000 znaków."));
       return;
     }
     setTextErr("");
-    onUpdate({ ...step, text: value });
+    if (step.do === "type") onUpdate({ ...step, text: value });
+    else onUpdate({ ...step, value });
+  };
+
+  const commitVerify = (value: string) => {
+    setVerifyDraft(value);
+    if (step.do !== "verify") return;
+    const trimmed = value.trim();
+    if (!trimmed && step.expect.kind !== "download") return;
+    if (step.expect.kind === "text") onUpdate({ ...step, expect: { kind: "text", text: trimmed } });
+    else if (step.expect.kind === "urlPath") onUpdate({ ...step, expect: { kind: "urlPath", path: trimmed } });
+    else onUpdate({ ...step, expect: { kind: "download", ext: trimmed } });
   };
 
   const toggleAsk = () => {
-    if (step.do !== "type") return;
+    if (step.do !== "type" && step.do !== "select") return;
     const { label: _dropped, ...rest } = step;
     setLabelDraft("");
     onUpdate({ ...rest, ask: !step.ask });
+  };
+
+  const toggleReuseTab = () => {
+    if (step.do !== "navigate") return;
+    onUpdate({ ...step, reuseTab: !step.reuseTab });
   };
 
   const toggleReplace = () => {
@@ -120,6 +173,10 @@ export function ReplayStepRow({
         <span className="pw-crop" data-k={step.do} aria-hidden="true">
           {step.do === "open" ? (
             <i>{stepCropLabel(step)}</i>
+          ) : step.do === "navigate" ? (
+            <IconGlobe size={14} />
+          ) : step.do === "verify" ? (
+            <IconDone size={14} strokeWidth={2.2} />
           ) : step.do === "yourself" ? (
             <IconLock size={14} />
           ) : (
@@ -137,10 +194,16 @@ export function ReplayStepRow({
                 stepSubtitle(step, tr)
               )}
             </span>
-            {step.do === "type" && step.ask && (
+            {(step.do === "type" || step.do === "select") && step.ask && (
               <span className="badge">
                 <IconAsk size={12} strokeWidth={2} />
                 {tr("Zapytaj przed startem")}
+              </span>
+            )}
+            {step.do === "verify" && (
+              <span className="badge badge--emerald">
+                <IconDone size={12} strokeWidth={2.2} />
+                {tr("Weryfikacja efektu")}
               </span>
             )}
             {risky && (
@@ -188,7 +251,16 @@ export function ReplayStepRow({
             aria-expanded={open}
             onClick={() => {
               setLabelDraft(step.label ?? "");
-              setTextDraft(step.do === "type" ? step.text : "");
+              setTextDraft(step.do === "type" ? step.text : step.do === "select" ? step.value : "");
+              setVerifyDraft(
+                step.do === "verify"
+                  ? step.expect.kind === "text"
+                    ? step.expect.text
+                    : step.expect.kind === "urlPath"
+                      ? step.expect.path
+                      : step.expect.ext ?? ""
+                  : "",
+              );
               setTextErr("");
               onToggleOpen();
             }}
@@ -220,7 +292,14 @@ export function ReplayStepRow({
             />
           </label>
 
-          {step.do === "type" && (
+          {step.do === "navigate" && (
+            <label className="check pw-target">
+              <input type="checkbox" checked={Boolean(step.reuseTab)} onChange={toggleReuseTab} />
+              {tr("Użyj już otwartej karty tej samej strony")}
+            </label>
+          )}
+
+          {(step.do === "type" || step.do === "select") && (
             <>
               <label>
                 <span className="pw-lab">{step.ask ? tr("Podpowiedź") : tr("Tekst")}</span>
@@ -254,11 +333,30 @@ export function ReplayStepRow({
                 </div>
               </div>
 
-              <label className="check pw-target">
-                <input type="checkbox" checked={Boolean(step.replace)} onChange={toggleReplace} />
-                {tr("Zastąp tekst, który już stoi w polu")}
-              </label>
+              {step.do === "type" && (
+                <label className="check pw-target">
+                  <input type="checkbox" checked={Boolean(step.replace)} onChange={toggleReplace} />
+                  {tr("Zastąp tekst, który już stoi w polu")}
+                </label>
+              )}
             </>
+          )}
+
+          {step.do === "verify" && (
+            <label className="pw-target">
+              <span className="pw-lab">
+                {step.expect.kind === "text"
+                  ? tr("Oczekiwany tekst potwierdzenia na stronie")
+                  : step.expect.kind === "urlPath"
+                    ? tr("Oczekiwana ścieżka adresu po zapisie")
+                    : tr("Oczekiwane rozszerzenie pobranego pliku")}
+              </span>
+              <input
+                className="field"
+                value={verifyDraft}
+                onChange={(e) => commitVerify(e.target.value)}
+              />
+            </label>
           )}
 
           {canHaveTarget && (
@@ -276,8 +374,26 @@ export function ReplayStepRow({
           )}
 
           {canRepick && repickOpen && (
-            <div className="pw-repick" role="region" aria-label={tr("Pokaż nowy przycisk")}>
-              <span className="pw-lab">{tr("Nowa nazwa przycisku lub pola w programie")}</span>
+            <div className="pw-repick" role="region" aria-label={isWebTarget ? tr("Wskaż na stronie") : tr("Pokaż nowy przycisk")}>
+              <span className="pw-lab">
+                {isWebTarget
+                  ? tr("Wybierz element z otwartej strony albo wpisz jego nową nazwę")
+                  : tr("Nowa nazwa przycisku lub pola w programie")}
+              </span>
+              {!repickConfirm && liveControls.length > 0 && (
+                <div className="pw-repick-chips">
+                  {liveControls.map((ctrl, idx) => (
+                    <button
+                      key={`${ctrl.name}-${idx}`}
+                      type="button"
+                      className="chip"
+                      onClick={() => setRepickConfirm(ctrl.name)}
+                    >
+                      {ctrl.name}
+                    </button>
+                  ))}
+                </div>
+              )}
               {!repickConfirm ? (
                 <div className="pw-repick-row">
                   <input
