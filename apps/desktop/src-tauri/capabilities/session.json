@@ -387,6 +387,7 @@
     "allow-computer-resume",
     "allow-computer-request",
     "allow-computer-permission-settings",
+    "allow-computer-undo-list",
     "allow-temp-chat-create",
     "allow-temp-chat-keep",
     "allow-temp-chat-close",

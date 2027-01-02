@@ -178,7 +178,7 @@ pub fn run(
     let epoch = lock.begin_unlocked()?;
     require_status(&c.status())?;
     guard::require_computer_guard()?;
-    c.call(actor, action, &Desktop { app: app.clone() }, &|| {
+    let res = c.call(actor, action, &Desktop { app: app.clone() }, &|| {
         let current = crate::layout::load(&app.state::<crate::App>().layout_path);
         current.computer_use
             && current.computer_ask == l.computer_ask
@@ -186,7 +186,11 @@ pub fn run(
             && guard::require_computer_guard().is_ok()
             && lock.still_unlocked(epoch).is_ok()
             && alive()
-    })
+    });
+    if res.is_ok() {
+        publish_undo(&app, &c.undo_list(None));
+    }
+    res
 }
 
 #[tauri::command]
@@ -337,4 +341,76 @@ pub fn computer_permission_settings(app: AppHandle, pane: PermissionPane) -> Res
         let _ = pane;
         Err("Te ustawienia są dostępne tylko na macOS.".into())
     }
+}
+
+fn publish_undo(app: &AppHandle, steps: &[undo::UndoStepView]) {
+    let _ = app.emit_to("main", "computer://undo", steps);
+}
+
+#[tauri::command]
+pub fn computer_undo_list(
+    app: AppHandle,
+    session_id: Option<String>,
+) -> Vec<undo::UndoStepView> {
+    app.state::<Controller>().undo_list(session_id.as_deref())
+}
+
+fn run_undo_from_ui(
+    app: AppHandle,
+    webview: Webview,
+    session_id: Option<String>,
+    target_step_id: Option<String>,
+) -> Result<undo::UndoResult, String> {
+    if webview.label() != "main" || webview.window().label() != "main" {
+        return Err("Cofanie sterowania komputerem jest dostępne wyłącznie w głównym oknie Desk.".into());
+    }
+    let lock = app.state::<crate::lock::Lock>();
+    let epoch = lock.begin_unlocked()?;
+    let c = app.state::<Controller>();
+    let l = crate::layout::load(&app.state::<crate::App>().layout_path);
+    c.configure(l.computer_use, l.computer_ask);
+    require_switched_on(&c.status())?;
+    guard::require_computer_guard()?;
+    let res = c.undo_steps(
+        session_id.as_deref(),
+        target_step_id.as_deref(),
+        &Desktop { app: app.clone() },
+        &|| {
+            let current = crate::layout::load(&app.state::<crate::App>().layout_path);
+            current.computer_use
+                && guard::require_computer_guard().is_ok()
+                && lock.still_unlocked(epoch).is_ok()
+        },
+    )?;
+    publish_undo(&app, &res.steps);
+    Ok(res)
+}
+
+#[tauri::command(async)]
+pub fn computer_undo_step(
+    app: AppHandle,
+    webview: Webview,
+    step_id: String,
+    session_id: Option<String>,
+) -> Result<undo::UndoResult, String> {
+    run_undo_from_ui(app, webview, session_id, Some(step_id))
+}
+
+#[tauri::command(async)]
+pub fn computer_undo_to(
+    app: AppHandle,
+    webview: Webview,
+    step_id: String,
+    session_id: Option<String>,
+) -> Result<undo::UndoResult, String> {
+    run_undo_from_ui(app, webview, session_id, Some(step_id))
+}
+
+#[tauri::command(async)]
+pub fn computer_undo_all(
+    app: AppHandle,
+    webview: Webview,
+    session_id: Option<String>,
+) -> Result<undo::UndoResult, String> {
+    run_undo_from_ui(app, webview, session_id, None)
 }

@@ -2,9 +2,10 @@ import { useEffect, useState, type MouseEvent } from "react";
 import { X } from "lucide-react";
 import { useTr } from "@/dc/useTr";
 import { isMac } from "@/lib/platform";
-import { computer, computerGesture, idleComputer } from "@/lib/computer";
+import { computer, computerGesture, idleComputer, type ComputerUndoStep } from "@/lib/computer";
 import { useDesk } from "@/state/deskContext";
 import { useToast } from "./ui/toast";
+import { ComputerUndoPanel } from "./ComputerUndoPanel";
 
 const GUARD_DISMISS_KEY = "desk2.cc.dismissedGuard";
 
@@ -13,6 +14,7 @@ export function ComputerControl({ locked }: { locked: boolean }) {
   const tr = useTr(), toast = useToast();
   const { updateLayout } = useDesk();
   const [status, setStatus] = useState(idleComputer);
+  const [undoSteps, setUndoSteps] = useState<ComputerUndoStep[]>([]);
   const [busy, setBusy] = useState(false);
   const [dismissedKey, setDismissedKey] = useState<string | null>(() => {
     try { return localStorage.getItem(GUARD_DISMISS_KEY); } catch { return null; }
@@ -20,23 +22,31 @@ export function ComputerControl({ locked }: { locked: boolean }) {
   useEffect(() => {
     let alive = true, generation = 0;
     let off: (() => void) | undefined;
+    let offUndo: (() => void) | undefined;
     const refresh = () => {
       const read = ++generation;
       void computer.status().then(s => {
         if (alive && read === generation) setStatus(s);
       }).catch(() => {});
+      void computer.undoList().then(steps => {
+        if (alive) setUndoSteps(steps);
+      }).catch(() => {});
     };
     void computer.subscribe(s => { generation++; if (alive) setStatus(s); }).then(f => {
       if (alive) { off = f; refresh(); } else f();
     }).catch(refresh);
+    void computer.subscribeUndo(steps => { if (alive) setUndoSteps(steps); }).then(f => {
+      if (alive) offUndo = f; else f();
+    }).catch(() => {});
     window.addEventListener("focus", refresh);
-    return () => { alive = false; off?.(); window.removeEventListener("focus", refresh); };
+    return () => { alive = false; off?.(); offUndo?.(); window.removeEventListener("focus", refresh); };
   }, []);
   const p = status.pending[0];
+  const hasUndo = undoSteps.length > 0;
   const stateKey = `${status.paused ? "p" : status.active ? "a" : "i"}:${status.guardError ?? ""}`;
-  const isDevPassiveGuard = Boolean(import.meta.env.DEV && !p && !status.active && status.guardError);
-  // Never hide an active approval request; silence passive dev guard nagging and remember dismissals.
-  if (locked || !status.enabled || isDevPassiveGuard || (!p && dismissedKey === stateKey)) return null;
+  const isDevPassiveGuard = Boolean(import.meta.env.DEV && !p && !status.active && !hasUndo && status.guardError);
+  // Never hide an active approval request or recorded undo steps; silence passive dev guard nagging and remember dismissals.
+  if (locked || (!status.enabled && !hasUndo) || isDevPassiveGuard || (!p && !hasUndo && dismissedKey === stateKey)) return null;
   const dismiss = () => {
     setDismissedKey(stateKey);
     try { localStorage.setItem(GUARD_DISMISS_KEY, stateKey); } catch { /* ignore */ }
@@ -100,5 +110,6 @@ export function ComputerControl({ locked }: { locked: boolean }) {
         </button>
       )}
     </div>
+    <ComputerUndoPanel steps={undoSteps} onStepsChange={setUndoSteps} />
   </section>;
 }

@@ -15,6 +15,30 @@ export type ComputerAction =
 export interface ComputerPending { id: string; caller: string; app: string; details: string; canRemember: boolean }
 export interface ComputerStatus { enabled: boolean; paused: boolean; active: boolean; pending: ComputerPending[]; guardError?: string }
 export interface ComputerPermissions { supported: boolean; accessibility: boolean; screenRecording: boolean }
+export type ComputerUndoStepKind = "type" | "toggle" | "switchTabOrWindow" | "scroll" | "saveFile" | "key" | "click" | "brake";
+export type ComputerUndoStepState = "done" | "undone" | "failed" | "brake" | "locked";
+export interface ComputerUndoStep {
+  id: string;
+  sessionId: string;
+  kind: ComputerUndoStepKind;
+  title: string;
+  appLabel: string;
+  oldPreview?: string;
+  newPreview?: string;
+  reversible: boolean;
+  brakeKind?: string;
+  state: ComputerUndoStepState;
+  timestampMs: number;
+  errorReason?: string;
+}
+export interface ComputerUndoResult {
+  verified: boolean;
+  undoneCount: number;
+  stoppedAtBrake: boolean;
+  failedStepId?: string;
+  message: string;
+  steps: ComputerUndoStep[];
+}
 export type ComputerGesture = "pointer" | "keyboard";
 export const idleComputer: ComputerStatus = { enabled: false, paused: false, active: false, pending: [] };
 
@@ -33,6 +57,11 @@ export const computer = {
   resume: (gesture: ComputerGesture) => invoke<void>("computer_resume", { gesture }),
   request: (action: ComputerAction) => invoke<unknown>("computer_request", { action }),
   settings: (pane: "accessibility" | "screenRecording" | "inputMonitoring") => invoke<void>("computer_permission_settings", { pane }),
+  undoList: (sessionId?: string) => isTauriRuntime() ? invoke<ComputerUndoStep[]>("computer_undo_list", { sessionId }) : Promise.resolve([]),
+  subscribeUndo: (f: (steps: ComputerUndoStep[]) => void) => isTauriRuntime() ? listen<ComputerUndoStep[]>("computer://undo", e => f(e.payload)) : Promise.resolve(() => {}),
+  undoStep: (stepId: string, sessionId?: string) => invoke<ComputerUndoResult>("computer_undo_step", { stepId, sessionId }),
+  undoTo: (stepId: string, sessionId?: string) => invoke<ComputerUndoResult>("computer_undo_to", { stepId, sessionId }),
+  undoAll: (sessionId?: string) => invoke<ComputerUndoResult>("computer_undo_all", { sessionId }),
 };
 
 /** A wake phrase starts no input injection. Even an unambiguous app request goes

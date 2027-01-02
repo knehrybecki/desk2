@@ -5800,6 +5800,10 @@ pub fn run() {
             computer::computer_resume,
             computer::computer_request,
             computer::computer_permission_settings,
+            computer::computer_undo_list,
+            computer::computer_undo_step,
+            computer::computer_undo_to,
+            computer::computer_undo_all,
             voice::transcription::transcription_status,
             #[cfg(feature = "voice")]
             voice::transcription::transcription_settings,
