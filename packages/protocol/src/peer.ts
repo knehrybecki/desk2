@@ -65,6 +65,9 @@ export type PeerAsk =
   | PeerTalkAsk
   /** As the phone: pieces of a file and of a picture. */
   | { kind: "upload"; id: string; name: string; offset: number; data: string }
+  /** Tworzy lokalny sekret na komputerze (wartość nie wraca do telefonu ani historii). */
+  | { kind: "secret_create"; label: string; value: string; conversationId?: string }
+  | { kind: "secret_revoke"; id: string }
   | { kind: "picture"; slug: string; path: string; width: number; offset: number };
 
 /**

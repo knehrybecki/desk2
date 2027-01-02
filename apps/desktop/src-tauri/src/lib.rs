@@ -98,6 +98,7 @@ pub mod file_panel;
 pub mod file_panel_preview;
 pub mod flow;
 pub mod project;
+pub mod chat_secrets;
 pub mod project_memory;
 pub mod project_rules;
 pub mod prompt_ai;
@@ -5647,6 +5648,7 @@ pub fn run() {
             pictures::host::setup(app.handle(), &support);
             front::setup(app.handle(), &support);
             rejected::setup(app.handle(), &support);
+            chat_secrets::setup(app.handle(), &support);
             project_memory::setup(app.handle(), &support);
             project_rules::setup(app.handle(), &support);
             let mut disabled_guardian = saved.guardian.clone();
@@ -5712,6 +5714,9 @@ pub fn run() {
             rejected::rejected_list,
             rejected::rejected_add,
             rejected::rejected_remove,
+            chat_secrets::chat_secret_create,
+            chat_secrets::chat_secret_revoke,
+            chat_secrets::chat_secret_status,
             project_memory::project_memory_view,
             project_memory::project_memory_check,
             project_memory::project_memory_save,

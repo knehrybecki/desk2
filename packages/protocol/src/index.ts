@@ -1991,6 +1991,8 @@ export type PhoneAction =
   | { kind: "readFile"; path: string }
   /** One piece of a file, base64. The first has `offset` 0; the answer names the file on the computer. */
   | { kind: "upload"; id: string; name: string; offset: number; data: string }
+  | { kind: "secret_create"; label: string; value: string; conversationId?: string }
+  | { kind: "secret_revoke"; id: string }
   /** The owner's list, after `act` when there is one. Answers `PhoneInbox`. */
   | { kind: "inbox"; act?: NoticeAct }
   /** Frontend screen check state for a known project, or ordered event batches since `afterSeq`. */
@@ -3354,3 +3356,5 @@ export interface AutomationChannelsInput {
   smtpPassword?: string;
   grokKey?: string;
 }
+
+export * from "./chatSecrets";

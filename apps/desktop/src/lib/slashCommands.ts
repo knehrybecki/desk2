@@ -46,6 +46,7 @@ export function deskCommands(can: OwnCommands, tr: (text: string) => string): Co
     ...(can.rename ? [row("rename", "[nazwa]", "Zmień nazwę tej rozmowy", "", "name")] : []),
     ...(can.mcp ? [row("mcp", "", "Pokaż serwery MCP", "desk")] : []),
     ...(can.model ? [row("model", "", "Wybierz model i wysiłek", "desk", "effort")] : []),
+    row("secret", "", "Przekaż hasło lub klucz poza historią czatu", "desk", "haslo", "klucz"),
     ...(can.shell ? [{ ...row("!", "[polecenie]", "Uruchom polecenie w powłoce (bez agenta)", "desk", "shell", "sh", "bash"), prefix: "!" as const }] : []),
   ];
 }

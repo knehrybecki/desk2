@@ -8,6 +8,9 @@
   "permissions": [
     "core:default",
     "allow-autocorrect",
+    "allow-chat-secret-create",
+    "allow-chat-secret-revoke",
+    "allow-chat-secret-status",
     "allow-stall-note",
     "core:window:allow-start-dragging",
     "notification:default",
