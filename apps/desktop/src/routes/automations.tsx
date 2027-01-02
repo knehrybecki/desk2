@@ -1,12 +1,16 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
 import { listen } from "@tauri-apps/api/event";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api, isTauriRuntime } from "@/lib/api";
 import { deleteBotHistory } from "@/lib/botThread";
+import { SCREEN_ROUTE } from "@/lib/nav";
 import { DcView } from "@/dc/logic";
 import { useTr } from "@/dc/useTr";
+import { ReplaysView } from "@/components/replays/ReplaysView";
+import { IconRec } from "@/components/replays/ReplayIcons";
 import { apiBotsSnapshot, profileAgents } from "./apiBotsApi";
 import { useDesk } from "@/state/deskContext";
 import { useToast } from "@/components/ui/toast";
@@ -19,11 +23,29 @@ import template from "./dc/automations.tpl.html?raw";
 
 export function AutomationsView({ page = "jobs" }: { page?: "jobs" | "bots" }) {
   const qc = useQueryClient();
+  const navigate = useNavigate();
   const { data: apiProfiles } = useQuery({ queryKey: ["api-bots"], queryFn: apiBotsSnapshot });
   const toast = useToast();
   const tr = useTr();
-  const { projects } = useDesk();
+  const { projects, layout } = useDesk();
   const native = isTauriRuntime();
+  const [section, setSection] = useState<"jobs" | "replays">(() => {
+    try {
+      return new URLSearchParams(window.location.search).get("tab") === "replays" ? "replays" : "jobs";
+    } catch {
+      return "jobs";
+    }
+  });
+  const [recordTrigger, setRecordTrigger] = useState(0);
+  const { data: replayData } = useQuery({
+    queryKey: ["replays"],
+    queryFn: api.replayList,
+    enabled: page === "jobs",
+  });
+  const [replayCount, setReplayCount] = useState<number>(0);
+  useEffect(() => {
+    if (replayData) setReplayCount(replayData.recordings.length);
+  }, [replayData]);
   const { data: bots = [], isPending: loading, error: loadError } = useQuery({ queryKey: ["automations"], queryFn: api.automationsList,
     // The night begins and ends without an event of its own.
     refetchInterval: (query) => (query.state.data?.some((b) => b.wakes) ? 30_000 : false) });
@@ -112,11 +134,60 @@ export function AutomationsView({ page = "jobs" }: { page?: "jobs" | "bots" }) {
       await refresh();
     },
   };
+  const topTabs =
+    page === "jobs" ? (
+      <div className="tabs" role="group" aria-label={tr("Widok")}>
+        <button type="button" className="row" aria-pressed={section === "jobs"} onClick={() => setSection("jobs")}>
+          {tr("Automatyzacje")} <span className="badge num">{jobs.length}</span>
+        </button>
+        <button type="button" className="row" aria-pressed={section === "replays"} onClick={() => setSection("replays")}>
+          {tr("Powtórki")} <span className="badge num">{replayCount}</span>
+        </button>
+      </div>
+    ) : null;
+
+  if (page === "jobs" && section === "replays") {
+    return (
+      <div className="scr stage-bg desk-auto">
+        <div className="page">
+          <header className="page-head">
+            <div className="row wrap auto-title">
+              <h1 className="hero-title">{tr("Automatyzacje")}</h1>
+            </div>
+            {replayCount > 0 && (
+              <button type="button" className="btn-ghost" onClick={() => setRecordTrigger((n) => n + 1)}>
+                <IconRec />
+                {tr("Nagraj kroki")}
+              </button>
+            )}
+          </header>
+          {topTabs}
+          <ReplaysView
+            tr={tr}
+            toast={toast}
+            deskKeys={layout?.keys}
+            recordTrigger={recordTrigger}
+            onCountChange={(count) => {
+              setReplayCount(count);
+              void qc.invalidateQueries({ queryKey: ["replays"] });
+            }}
+            onAskAgent={(_replay, _stepIdx, prompt) => {
+              void writeText(prompt).catch(() => {});
+              toast(tr("Skopiowano opis kroku dla agenta. Wklej go w rozmowie, aby znaleźć nowy cel."));
+              void navigate({ to: SCREEN_ROUTE.rozmowa });
+            }}
+          />
+        </div>
+      </div>
+    );
+  }
+
   return (
     <DcView
       template={template}
       logic={Component}
       props={{
+        topTabs,
         channelsPanel: <AutomationChannelsPanel />,
         apiAgents: profileAgents(apiProfiles),
         page, loading, loadError: loadError ? String(loadError) : "", jobs, bots: botTab, running, runErrors, projects, actions, templates, templateError,
