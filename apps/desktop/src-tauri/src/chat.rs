@@ -1182,6 +1182,7 @@ struct Chat {
     background: background::Own,
     /// The shared memory of the project, where the conversation has one.
     memory: Option<crate::project_memory::Reminder>,
+    secrets: Option<Arc<crate::chat_secrets::Store>>,
     /// What the person has already allowed; gone with the process of the agent.
     consents: Consents,
     /// Dropped with the chat, after its process.
@@ -1214,7 +1215,18 @@ fn left_undone(key: &str, turn: &Turn, config: &Config, hits: Vec<crate::brake::
 }
 
 impl Chat {
-    fn push_event(&mut self, event: ChatEvent) {
+    fn push_event(&mut self, mut event: ChatEvent) {
+        if let Some(secrets) = &self.secrets {
+            match &mut event {
+                ChatEvent::TextDelta { text } | ChatEvent::ThinkingDelta { text } => {
+                    *text = secrets.redact_active(text);
+                }
+                ChatEvent::ToolCall { input, .. } => {
+                    *input = secrets.redact_active(input);
+                }
+                _ => {}
+            }
+        }
         self.outbox.push_back(Outgoing::Event(event));
     }
 
@@ -2260,6 +2272,7 @@ impl Chats {
                 given: HashMap::new(),
                 background,
                 memory: None,
+                secrets: None,
                 consents: Consents::default(),
                 _isolated_dir: isolated_dir,
                 #[cfg(test)]
@@ -2889,9 +2902,10 @@ pub fn chat_send(
     attachments: Vec<Attachment>,
     bot_call: Option<bool>,
     owner: Option<bool>,
+    secret_ids: Option<Vec<String>>,
 ) -> Result<(), String> {
     let consent = bot_call.filter(|flag| *flag).map(|_| crate::bot_calls::chat_has_consent(&handle, &chat_id));
-    send_message(&handle, &chats, &lock, &chat_id, text, attachments, consent, owners(&window, owner))
+    send_message_with_secrets(&handle, &chats, &lock, &chat_id, text, attachments, consent, owners(&window, owner), secret_ids)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2905,11 +2919,38 @@ fn send_message<R: tauri::Runtime>(
     call_consent: Option<bool>,
     owner: bool,
 ) -> Result<(), String> {
+    send_message_with_secrets(handle, chats, lock, chat_id, text, attachments, call_consent, owner, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn send_message_with_secrets<R: tauri::Runtime>(
+    handle: &AppHandle<R>,
+    chats: &Chats,
+    lock: &crate::lock::Lock,
+    chat_id: &str,
+    text: String,
+    attachments: Vec<Attachment>,
+    call_consent: Option<bool>,
+    owner: bool,
+    secret_ids: Option<Vec<String>>,
+) -> Result<(), String> {
     unlocked(lock)?;
     let shared = chats.get(chat_id)?;
     crate::ci_return::wrote(handle, chat_id, &text);
     // The first message after the owner started persistent mode is round one.
-    let text = crate::persistent_tools::first_round(handle, chat_id, text);
+    let mut text = crate::persistent_tools::first_round(handle, chat_id, text);
+    if let Some(secrets) = handle.try_state::<crate::chat_secrets::AppSecrets>() {
+        shared.lock().unwrap().secrets = Some(Arc::clone(&secrets.0));
+        if let Some(ids) = secret_ids.as_deref()
+            && let Some(note) = secrets.0.format_prompt_note(ids)
+        {
+            text = if text.trim().is_empty() {
+                note
+            } else {
+                format!("{note}\n\n{text}")
+            };
+        }
+    }
     Chat::send_for_turn(&shared, text, attachments, None, call_consent, owner)
 }
 
