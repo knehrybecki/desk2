@@ -17,6 +17,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Phone, iOS & Watch: reply by voice directly from an Apple Watch notification (routed to the exact computer and conversation via a single-use opaque reference, never for approvals or terminals), and open dictation straight from the iPhone Action Button ("Dyktuj do agenta").
 - Phone & Garmin: standalone Connect IQ 9.3+ watch app (`apps/garmin`) and optional phone bridge (`apps/mobile/modules/desk-garmin`) ready for watch trials once Connect IQ SDK 9.3+ is attached.
 
+## [2.0.30] - 2027-01-02
+
+### Added
+- Replays ("Pokaż raz, Desk powtórzy") on Windows and Linux X11: full recording and playback backends using Windows UI Automation (`WH_MOUSE_LL` / `WH_KEYBOARD_LL`) and Linux AT-SPI2 + XInput2 (`x11rb`), with all seven sensitive-data guards, safety-brake consent clicks, and an honest refusal on Wayland.
+- Safety brake for Codex: Codex sessions (including YOLO mode via `approvalPolicy: "untrusted"`) now pass command, file-change, legacy, and MCP approvals through `brake` and project-wide rules, auto-approving safe steps and pausing risky ones on the consent card.
+- Automatic plan cleanup & `complete_plan_item` MCP tool: `read_plan` hides completed items by default (`includeDone: false`), `reconcile_shipped_plan_items` automatically marks items whose release tag/commit/branch is already on production, and Manager sessions with YOLO can complete items in their own project via `complete_plan_item`.
+
+### Fixed
+- File conflict warnings: eliminated false-positive conflict spam from closed sessions and clean/committed worktrees (verifying uncommitted status with `git status --porcelain`), moved the notice strip into the compact composer slot with a hard max-height, collapsed diffs by default, added "Ignore all" and a single-line ignored bar, deduplicated per file, and cleared old notices on turn boundaries.
+- Git branch switching & undo (`plan-1a2d7a1b7e1-17`): `git switch` and `switch --detach` now pass `--no-overwrite-ignore` with English git output parsing and clear PL/EN error messages naming blocked ignored files (such as `.env`) instead of silently overwriting them.
+
 ## [2.0.29] - 2027-01-02
 
 ### Added

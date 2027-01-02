@@ -1,0 +1,49 @@
+{
+  "top": [
+    {
+      "show": "sesje",
+      "pl": {
+        "title": "Ostrzeżenia o konfliktach plików bez zasłaniania czatu",
+        "text": "Zamknięte sesje i czyste worktree nie wywołują już fałszywych alarmów. Ostrzeżenia pokazują się w zwartym pasku tuż nad polem pisania ze zwiniętym diffem, przyciskiem „Ignoruj wszystkie”, jedną linią dla zignorowanych i czyszczeniem między turami."
+      },
+      "en": {
+        "title": "Non-intrusive file conflict warnings",
+        "text": "Closed sessions and clean worktrees no longer trigger false warnings. Active notices appear in a compact strip above the composer with collapsed diffs by default, “Ignore all”, a single-line ignored pill, and automatic clearing between turns."
+      }
+    },
+    {
+      "show": "automaty",
+      "pl": {
+        "title": "„Pokaż raz, Desk powtórzy” także na Windowsie i Linuksie X11",
+        "text": "Nagrywanie i odtwarzanie kroków działa teraz nie tylko na macOS, ale też na Windowsie (UI Automation) i Linuksie X11 (AT-SPI2 + XInput2) z pełną ochroną haseł, kart, IBAN/PESEL i hamulcem bezpieczeństwa.",
+        "limit": "Na Linuksie z Waylandem nagrywanie i odtwarzanie są wyłączone z czytelnym komunikatem."
+      },
+      "en": {
+        "title": "Replays now on Windows and Linux X11",
+        "text": "Step recording and playback now work on Windows (UI Automation) and Linux X11 (AT-SPI2 + XInput2) in addition to macOS, with all sensitive-field guards and safety-brake consent.",
+        "limit": "On Linux Wayland, recording and playback are disabled with a clear notice."
+      }
+    },
+    {
+      "show": "rozmowa",
+      "pl": {
+        "title": "Hamulec bezpieczeństwa dla Codexa",
+        "text": "Sesje Codexa (także w trybie YOLO) przechodzą teraz przez hamulec bezpieczeństwa i własne zakazy projektu: zwykłe kroki idą bez pytania, a ryzykowne polecenia, edycje i narzędzia MCP zatrzymują się na karcie zgody."
+      },
+      "en": {
+        "title": "Safety brake for Codex",
+        "text": "Codex sessions (including YOLO mode) now pass through Desk’s safety brake and project rules: safe steps proceed automatically while risky commands, file edits and MCP tools pause on a consent card."
+      }
+    }
+  ],
+  "fixes": [
+    {
+      "pl": "Przełączanie gałęzi i cofanie w Przeglądzie używa `--no-overwrite-ignore`, więc pliki ignorowane przez Gita (np. `.env`) nie mogą już zostać po cichu nadpisane.",
+      "en": "Switching branches and undoing a switch in Review now pass `--no-overwrite-ignore`, preventing ignored files such as `.env` from being silently overwritten."
+    },
+    {
+      "pl": "Plan projektu (`plan.json`) automatycznie zamyka pozycje już wypchnięte na produkcję, a Kierownik ma narzędzie `complete_plan_item` do oznaczania wydanych zadań.",
+      "en": "The project plan (`plan.json`) now automatically closes items already shipped to production, and Manager sessions can mark shipped items done with `complete_plan_item`."
+    }
+  ]
+}
