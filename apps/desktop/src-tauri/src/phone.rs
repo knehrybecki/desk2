@@ -1399,19 +1399,19 @@ mod tests {
     #[test]
     fn adopt_and_detach_actions_parse_and_validate() {
         let adopt: Action = serde_json::from_str(
-            r#"{"kind":"adopt_session","slug":"sess-1","managerSlug":"mgr-1","summary":"Refaktor cache"}"#,
+            r#"{"kind":"adoptSession","slug":"sess-1","managerSlug":"mgr-1","summary":"Refaktor cache"}"#,
         )
         .unwrap();
         assert!(adopt.check().is_ok());
 
         let same_slug: Action = serde_json::from_str(
-            r#"{"kind":"adopt_session","slug":"mgr-1","managerSlug":"mgr-1"}"#,
+            r#"{"kind":"adoptSession","slug":"mgr-1","managerSlug":"mgr-1"}"#,
         )
         .unwrap();
         assert!(same_slug.check().is_err());
 
         let detach: Action = serde_json::from_str(
-            r#"{"kind":"detach_session","slug":"sess-1","managerSlug":"mgr-1"}"#,
+            r#"{"kind":"detachSession","slug":"sess-1","managerSlug":"mgr-1"}"#,
         )
         .unwrap();
         assert!(detach.check().is_ok());

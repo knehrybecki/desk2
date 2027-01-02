@@ -1980,10 +1980,6 @@ fn open_in_cloud(handle: &AppHandle, wish: Option<cloud::Wish>, agent: &str, ask
     cloud.0.start_run(&verdict, ask, &windows).map(|run| Some(run.slug))
 }
 
-/// Launch the terminal shared by both tile views. `task`: what the agent gets as its first message. `install`: a person
-/// opened it here and sees its terminal, so an agent that is missing may be installed in it.
-#[tauri::command(async)]
-#[allow(clippy::too_many_arguments)]
 /// Owner-only: hands an existing open session over to a Manager in the same project.
 /// Never raises the session's permissions to YOLO; counts toward the 12-session limit;
 /// marks `adopted = true` so the Manager cannot close it or remove its worktree without asking.
@@ -2059,6 +2055,10 @@ fn detach_session_from_manager(
     ledger.0.view(&manager_slug)
 }
 
+/// Launch the terminal shared by both tile views. `task`: what the agent gets as its first message. `install`: a person
+/// opened it here and sees its terminal, so an agent that is missing may be installed in it.
+#[tauri::command(async)]
+#[allow(clippy::too_many_arguments)]
 fn open_session(
     handle: AppHandle,
     lock: State<lock::Lock>,

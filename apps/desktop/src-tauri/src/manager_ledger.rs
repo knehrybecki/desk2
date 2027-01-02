@@ -210,7 +210,7 @@ impl Store {
         Self { path, data: Mutex::default() }
     }
 
-    fn load_locked(&self, guard: &mut Option<Data>) -> Result<&mut Data, String> {
+    fn load_locked<'a>(&self, guard: &'a mut Option<Data>) -> Result<&'a mut Data, String> {
         if guard.is_none() {
             let loaded = match std::fs::read(&self.path) {
                 Ok(bytes) => {
@@ -382,7 +382,17 @@ impl Store {
             if task_tokens.is_empty() {
                 continue;
             }
-            let common = cand_tokens.intersection(&task_tokens).count();
+            let common = cand_tokens
+                .iter()
+                .filter(|c| {
+                    task_tokens.contains(*c)
+                        || (c.len() >= 5
+                            && task_tokens.iter().any(|t| {
+                                t.len() >= 5
+                                    && c.chars().take(5).eq(t.chars().take(5))
+                            }))
+                })
+                .count();
             let denom = cand_tokens.len().min(task_tokens.len());
             if denom > 0 && common * 2 >= denom {
                 return Some(SimilarTask {

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-detach-session-from-manager"
+description = "Enables the detach_session_from_manager command without any pre-configured scope."
+commands.allow = ["detach_session_from_manager"]
+
+[[permission]]
+identifier = "deny-detach-session-from-manager"
+description = "Denies the detach_session_from_manager command without any pre-configured scope."
+commands.deny = ["detach_session_from_manager"]
