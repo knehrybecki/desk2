@@ -195,9 +195,9 @@ impl Bridge for DemoBridge {
                     "evening": { "night": hour.map(|hour| json!({ "since": now() - 60, "until": now() + 8 * 3600, "hour": hour })), "lid": lid, "lidAsks": false },
                 })
             }
-            Action::Evening { act: Act::Start { hour, lid } } => {
+            Action::Evening { act: Act::Start { hour, lid, .. } } => {
                 let mut evening = self.evening.lock().unwrap();
-                *evening = (Some(hour), lid.unwrap_or(evening.1));
+                *evening = (Some(hour.unwrap_or(8)), lid.unwrap_or(evening.1));
                 json!({})
             }
             Action::Evening { act: Act::End } => {
