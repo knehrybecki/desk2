@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { McpActionLogEntry, McpStatus } from "@desk2/protocol";
 import { compile } from "@/dc/logic";
 import { renderTemplate } from "@/dc/render";
-import { formatMcpDecision, formatMcpTime, formatMcpTodayUsage, mcpLogRows, totalMcpReads } from "./mcpModel";
+import { formatMcpDecision, formatMcpTime, formatMcpTodayUsage, lazyMcpServerRows, mcpLogRows, totalMcpReads } from "./mcpModel";
 import { Component as OptionsLogic } from "./dc/options.logic";
 import optionsTemplate from "./dc/options.tpl.html?raw";
 import { Component as AutomationsLogic } from "./dc/automations.logic";
@@ -86,6 +86,24 @@ describe("mcpModel helpers", () => {
     expect(formatMcpTodayUsage({ todayCounts: {}, dailyLimit: 50 }, 50)).toBe("");
     expect(formatMcpTodayUsage({ ...SAMPLE_STATUS, managerCounts: { claude: 12 } }, 50)).toBe("claude: 3/50 · codex: 1/50 · Kierownik (claude): 12/300");
     expect(formatMcpDecision({ decision: "automatic", decidedBy: "manager-yolo" })).toEqual({ text: "Bez pytania (manager-yolo)", tone: "badge--emerald" });
+  });
+
+  it("maps lazy MCP servers to states with eager override and error precedence", () => {
+    const rows = lazyMcpServerRows({
+      enabled: true,
+      servers: [
+        { id: "browser-use", name: "browser-use", command: "uvx browser-use", state: "waiting", eager: false, builtin: false, toolsCount: 4, cacheUpdatedAt: 100, error: null, errorDetail: null },
+        { id: "osmates", name: "osmates", command: "osmates mcp", state: "running", eager: false, builtin: false, toolsCount: 18, cacheUpdatedAt: 100, error: null, errorDetail: null },
+        { id: "watcher", name: "watcher", command: "node watch.js", state: "waiting", eager: true, builtin: false, toolsCount: 6, cacheUpdatedAt: 100, error: null, errorDetail: null },
+        { id: "broken", name: "broken", command: "npx broken", state: "waiting", eager: false, builtin: false, toolsCount: 0, cacheUpdatedAt: 0, error: "ENOENT", errorDetail: "not found" },
+      ],
+    });
+    expect(rows.map((r) => [r.id, r.stateLabel, r.stateBadgeClass])).toEqual([
+      ["browser-use", "Czeka na użycie", "badge"],
+      ["osmates", "Działa", "badge t-emerald"],
+      ["watcher", "Zawsze od startu", "badge t-amber"],
+      ["broken", "Błąd startu", "badge t-rose"],
+    ]);
   });
 
   it("maps action log entries into display rows", () => {

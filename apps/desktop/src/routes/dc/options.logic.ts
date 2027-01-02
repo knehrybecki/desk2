@@ -6,7 +6,8 @@ import { effortLabel } from "@/lib/chatChoices";
 import { chatSettings, hasTileChat, launchMode, normalizeChatContrast } from "@/lib/chatUi";
 import { comboSignature, defaultCombo, OPTION_KEYS, parseCombo } from "@/lib/keys";
 import { fmtKey, isAltGrChord, isMac } from "@/lib/platform";
-import { formatMcpTodayUsage } from "../mcpModel";
+import { api } from "@/lib/api";
+import { formatMcpTodayUsage, lazyMcpServerRows } from "../mcpModel";
 import { agentBadge } from "@/lib/agentCatalog";
 import { updateProgressView } from "@/lib/updateProgress";
 
@@ -117,6 +118,9 @@ export class Component extends DCLogic {
     this.changeKey(index, optionCombo(e));
   }
   unavailable() { this.props.toast?.(this.tr(nativePl["native.unavailable"])); }
+  onMount() {
+    api.mcpLazyOverview().then(lazyMcp => this.setState({ lazyMcp })).catch(() => {});
+  }
   installOrchSkill() {
     if (!isBrowserPreview()) { this.unavailable(); return; }
     this.setState({ orchSkill: true });
@@ -410,6 +414,44 @@ export class Component extends DCLogic {
         actions.patchLayout({ mcpEnabled: next });
         toast(this.tr(next ? 'Serwer MCP „desk” włączony.' : 'Serwer MCP „desk” wyłączony.'));
       },
+      lazyMcpEnabled: (s.lazyMcp ? s.lazyMcp.enabled : true),
+      hasLazyMcpServers: !!(s.lazyMcp && s.lazyMcp.servers && s.lazyMcp.servers.length),
+      toggleLazyMcp: async () => {
+        const cur = s.lazyMcp ? s.lazyMcp.enabled : true;
+        const next = !cur;
+        try {
+          const updated = await api.mcpLazySetEnabled(next);
+          this.setState({ lazyMcp: { enabled: next, servers: updated.servers.length ? updated.servers : (s.lazyMcp?.servers || []) } });
+          toast(this.tr(next ? 'Leniwy start serwerów MCP włączony.' : 'Leniwy start serwerów MCP wyłączony.'));
+        } catch (e) { toast(String(e)); }
+      },
+      lazyMcpServers: lazyMcpServerRows(s.lazyMcp, t => this.tr(t)).map(row => ({
+        ...row,
+        eagerDisabled: !(s.lazyMcp ? s.lazyMcp.enabled : true),
+        busy: !!(s.lazyMcpBusy && s.lazyMcpBusy[row.id]),
+        toggleEager: async () => {
+          try {
+            const updated = await api.mcpLazySetEager(row.name, !row.eager);
+            this.setState({ lazyMcp: updated });
+            toast(this.tr(!row.eager ? 'Serwer będzie uruchamiany z każdą sesją.' : 'Serwer będzie uruchamiany dopiero przy pierwszym użyciu.'));
+          } catch (e) { toast(String(e)); }
+        },
+        refresh: async () => {
+          this.setState({ lazyMcpBusy: { ...(s.lazyMcpBusy || {}), [row.id]: true } });
+          try {
+            const refreshed = await api.mcpLazyRefresh(row.id);
+            const cur = s.lazyMcp || { enabled: true, servers: [] };
+            this.setState({
+              lazyMcp: { ...cur, servers: cur.servers.map(x => x.id === refreshed.id ? refreshed : x) },
+              lazyMcpBusy: { ...(s.lazyMcpBusy || {}), [row.id]: false },
+            });
+            toast(this.tr('Odświeżono listę narzędzi.'));
+          } catch (e) {
+            this.setState({ lazyMcpBusy: { ...(s.lazyMcpBusy || {}), [row.id]: false } });
+            toast(String(e));
+          }
+        },
+      })),
       orchAgents: availableNonShell.map(a => {
         const auto = ['claude', 'codex', 'gemini'].includes(a.id);
         const on = layout.mcpEnabled !== false;
