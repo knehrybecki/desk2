@@ -1,0 +1,2067 @@
+<!doctype html>
+<html lang="pl" data-theme="obsidian">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Desk 2.0.29 — Spis funkcji i „Wypróbuj” w Ustawieniach (makieta)</title>
+<style>
+/* Tokeny 1:1 z packages/ui/src/styles/tokens.css + skale z docs/UI.md i docs/LAYOUT.md */
+:root {
+  --space-05: 2px;
+  --space-1: 4px;
+  --space-15: 6px;
+  --space-2: 8px;
+  --space-25: 10px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 28px;
+  --space-8: 32px;
+  --space-9: 36px;
+
+  --text-micro: 11px;
+  --text-caption: 11px;
+  --text-ui: 12px;
+  --text-body: 13px;
+  --text-section: 14px;
+  --text-subheading: 16px;
+  --text-heading: 18px;
+  --text-title: 24px;
+
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-xl: 12px;
+  --radius-2xl: 16px;
+  --radius-full: 9999px;
+
+  --m-fast: 140ms;
+  --m-base: 200ms;
+  --m-enter: 240ms;
+  --m-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  --font-sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+}
+
+[data-theme="obsidian"] {
+  --stage: #0A0A0B;
+  --canvas: #0E0E10;
+  --rail: #121215;
+  --elevated: #17171B;
+  --elevated-2: #1F1F24;
+  --hairline: rgba(255,255,255,0.08);
+  --hairline-strong: rgba(255,255,255,0.15);
+  --fg: #F2F2F5;
+  --fg-muted: #B8B8C2;
+  --fg-subtle: #9A9AA6;
+  --accent: #8EA8CF;
+  --focus-ring: #8EA8CF;
+  --emerald: #5CC292;
+  --amber: #DEB055;
+  --rose: #E5827E;
+  --cta-bg: #F2F2F5;
+  --cta-fg: #0A0A0B;
+  --control: color-mix(in oklab, var(--hairline-strong) 32%, transparent);
+  --control-hover: color-mix(in oklab, var(--hairline-strong) 64%, transparent);
+  --control-field: color-mix(in oklab, var(--hairline-strong) 32%, var(--canvas));
+  --control-track: color-mix(in oklab, var(--fg) 26%, transparent);
+  --control-thumb: #FFFFFF;
+  --scrim: rgb(0 0 0 / 52%);
+  --shadow-control: 0 1px 2px rgb(0 0 0 / 16%);
+  --shadow-dialog: 0 24px 48px -12px rgb(0 0 0 / 52%);
+  --tafla-bg: linear-gradient(180deg, color-mix(in oklab, var(--fg) 5%, var(--elevated)), var(--elevated));
+  --kit-hi: rgba(255,255,255,0.10);
+  color-scheme: dark;
+}
+
+[data-theme="light"] {
+  --stage: #ECECEF;
+  --canvas: #F7F7F8;
+  --rail: #F1F1F4;
+  --elevated: #FFFFFF;
+  --elevated-2: #EFEFF3;
+  --hairline: rgba(15,23,42,0.09);
+  --hairline-strong: rgba(15,23,42,0.17);
+  --fg: #111114;
+  --fg-muted: #44444D;
+  --fg-subtle: #5E5E68;
+  --accent: #365694;
+  --focus-ring: #365694;
+  --emerald: #226845;
+  --amber: #7B4A04;
+  --rose: #AC2828;
+  --cta-bg: #111114;
+  --cta-fg: #FFFFFF;
+  --control: var(--elevated);
+  --control-hover: color-mix(in oklab, var(--elevated-2) 60%, var(--elevated));
+  --control-field: var(--elevated);
+  --control-track: color-mix(in oklab, var(--fg) 22%, transparent);
+  --control-thumb: #FFFFFF;
+  --scrim: rgb(0 0 0 / 32%);
+  --shadow-control: 0 1px 2px rgb(0 0 0 / 6%);
+  --shadow-dialog: 0 24px 48px -12px rgb(15 23 42 / 24%);
+  --tafla-bg: var(--elevated);
+  --kit-hi: rgba(255,255,255,0.9);
+  color-scheme: light;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  height: 100%;
+  background: var(--stage);
+  color: var(--fg);
+  font: 400 var(--text-body)/1.45 var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+h1, h2, h3, p { margin: 0; }
+button, input, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; background: none; border: 0; padding: 0; }
+button:focus-visible, input:focus-visible, textarea:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.tnum { font-variant-numeric: tabular-nums; }
+
+/* Pasek sterowania makietą (poza oknem Deska) */
+.mock-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-4);
+  background: var(--rail);
+  border-bottom: 1px solid var(--hairline);
+  font-size: var(--text-ui);
+  flex-wrap: wrap;
+}
+.mock-bar-left, .mock-bar-right {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.mock-label {
+  font-weight: 600;
+  color: var(--fg);
+}
+.mock-note {
+  color: var(--fg-muted);
+  font-size: var(--text-caption);
+}
+
+.mock-stage {
+  display: flex;
+  justify-content: center;
+  align-items: stretch;
+  height: calc(100vh - 45px);
+  padding: var(--space-3);
+  overflow: auto;
+}
+
+/* Okno Deska */
+.desk-window {
+  width: 100%;
+  max-width: 1320px;
+  height: 100%;
+  min-height: 480px;
+  display: flex;
+  flex-direction: column;
+  background: var(--canvas);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-2xl);
+  overflow: hidden;
+  box-shadow: var(--shadow-dialog);
+  container: options / inline-size;
+  position: relative;
+}
+.desk-window.is-compact {
+  width: 800px;
+  height: 500px;
+  min-height: 500px;
+  max-height: 500px;
+  flex: none;
+  align-self: center;
+}
+
+.desk-options {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: row;
+  overflow: hidden;
+  position: relative;
+}
+
+/* Lewy pasek Ustawień (.opt-rail) */
+.opt-rail {
+  flex: 0 0 236px;
+  width: 236px;
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-4) var(--space-3);
+  background: color-mix(in oklab, var(--rail) 86%, var(--canvas));
+  border-right: 1px solid var(--hairline);
+  overflow: hidden auto;
+}
+.opt-rail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 var(--space-2);
+  gap: var(--space-2);
+}
+.opt-rail-title {
+  font-size: var(--text-subheading);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.opt-search-wrap {
+  position: relative;
+  margin-top: var(--space-2);
+  display: flex;
+  align-items: center;
+}
+.opt-search-ico {
+  position: absolute;
+  left: 10px;
+  color: var(--fg-muted);
+  pointer-events: none;
+}
+.opt-search {
+  width: 100%;
+  height: 32px;
+  padding: 0 var(--space-3) 0 var(--space-8);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: color-mix(in oklab, var(--fg) 5%, transparent);
+  color: var(--fg);
+  font-size: var(--text-ui);
+}
+.opt-search::placeholder { color: var(--fg-muted); }
+.opt-search:focus {
+  outline: none;
+  background: var(--control-field);
+  box-shadow: inset 0 0 0 1px var(--focus-ring), 0 0 0 3px color-mix(in oklab, var(--focus-ring) 20%, transparent);
+}
+.overline {
+  font-size: var(--text-micro);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--fg-subtle);
+  margin: var(--space-5) var(--space-2) var(--space-15);
+}
+.nav-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border-radius: var(--radius-md);
+  border: 1px solid transparent;
+  color: var(--fg-muted);
+  font-size: var(--text-body);
+  font-weight: 500;
+  text-align: left;
+  transition: background-color var(--m-fast) var(--m-ease), color var(--m-fast) var(--m-ease);
+}
+.nav-btn > span:first-child {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.nav-btn svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+.nav-btn:hover {
+  color: var(--fg);
+  background: var(--hairline);
+}
+.nav-btn[data-active="true"] {
+  color: var(--fg);
+  border-color: var(--hairline-strong);
+  background: var(--elevated-2);
+}
+.nav-btn[data-active="true"] svg { color: var(--accent); }
+.dot-accent {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: var(--accent);
+  flex: none;
+}
+.opt-rail-foot {
+  margin-top: auto;
+  padding: var(--space-5) var(--space-2) 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--fg-subtle);
+  font-size: var(--text-ui);
+}
+
+/* Główny obszar (.opt-main + .opt-panel) */
+.opt-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  position: relative;
+  overflow: hidden;
+}
+.opt-panel {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  scrollbar-gutter: stable;
+}
+.page {
+  max-width: 1080px;
+  padding: var(--space-7) clamp(var(--space-4), 3cqw, var(--space-8)) var(--space-9);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+/* Nagłówek ekranu */
+.hero-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+}
+.hero-title {
+  font-size: var(--text-title);
+  line-height: 1.2;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.hero-sub {
+  margin-top: var(--space-1);
+  color: var(--fg-muted);
+  font-size: var(--text-ui);
+  line-height: 18px;
+  max-width: 620px;
+}
+.hero-stats {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.stat-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-15);
+  padding: var(--space-1) var(--space-25);
+  border-radius: var(--radius-md);
+  background: var(--elevated);
+  border: 1px solid var(--hairline);
+  font-size: var(--text-ui);
+  color: var(--fg-muted);
+}
+.stat-pill strong {
+  color: var(--fg);
+  font-weight: 600;
+}
+
+/* Pasek wyszukiwania i filtrów */
+.filter-bar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.filter-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+.fc-search-wrap {
+  position: relative;
+  flex: 1 1 240px;
+  min-width: 200px;
+  display: flex;
+  align-items: center;
+}
+.fc-search {
+  width: 100%;
+  height: 32px;
+  padding: 0 var(--space-7) 0 var(--space-8);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-md);
+  background: var(--control-field);
+  color: var(--fg);
+  font-size: var(--text-ui);
+}
+.fc-search::placeholder { color: var(--fg-muted); }
+.fc-search:focus {
+  outline: none;
+  border-color: var(--focus-ring);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--focus-ring) 20%, transparent);
+}
+.fc-search-clear {
+  position: absolute;
+  right: 6px;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-sm);
+  display: inline-grid;
+  place-items: center;
+  color: var(--fg-muted);
+}
+.fc-search-clear:hover { color: var(--fg); background: var(--hairline); }
+
+/* Segmented control (Tafla) */
+.seg {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-05);
+  padding: 2px;
+  border-radius: var(--radius-md);
+  background: color-mix(in oklab, var(--fg) 6%, var(--canvas));
+  border: 1px solid var(--hairline);
+  flex-wrap: wrap;
+}
+.seg button {
+  min-height: 26px;
+  padding: var(--space-1) var(--space-25);
+  border-radius: 6px;
+  font-size: var(--text-ui);
+  font-weight: 500;
+  color: var(--fg-muted);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-15);
+  transition: background-color var(--m-fast) var(--m-ease), color var(--m-fast) var(--m-ease), transform var(--m-fast) var(--m-ease);
+}
+.seg button:hover { color: var(--fg); }
+.seg button:active { transform: scale(0.97); }
+.seg button[aria-pressed="true"] {
+  background: var(--elevated);
+  color: var(--fg);
+  box-shadow: 0 0 0 1px var(--hairline-strong), var(--shadow-control);
+}
+.seg-count {
+  font-size: var(--text-micro);
+  color: var(--fg-subtle);
+}
+.seg button[aria-pressed="true"] .seg-count { color: var(--fg-muted); }
+
+/* Szybkie skoki po kategoriach */
+.cat-chips {
+  display: flex;
+  align-items: center;
+  gap: var(--space-15);
+  flex-wrap: wrap;
+}
+.chip {
+  min-height: 26px;
+  padding: var(--space-1) var(--space-25);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--hairline);
+  background: var(--elevated);
+  color: var(--fg-muted);
+  font-size: var(--text-ui);
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-15);
+  transition: background-color var(--m-fast) var(--m-ease), border-color var(--m-fast) var(--m-ease), color var(--m-fast) var(--m-ease), transform var(--m-fast) var(--m-ease);
+}
+.chip:hover { color: var(--fg); border-color: var(--hairline-strong); }
+.chip:active { transform: scale(0.97); }
+.chip[aria-pressed="true"] {
+  color: var(--fg);
+  border-color: color-mix(in oklab, var(--accent) 55%, var(--hairline-strong));
+  background: color-mix(in oklab, var(--accent) 12%, var(--elevated));
+}
+
+/* Baner błędu (stan opcjonalny) */
+.err-banner {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-xl);
+  border: 1px solid color-mix(in oklab, var(--rose) 40%, var(--hairline));
+  background: color-mix(in oklab, var(--rose) 10%, var(--elevated));
+  font-size: var(--text-ui);
+}
+.err-banner.is-visible { display: flex; flex-wrap: wrap; }
+.err-banner-left {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.err-banner svg { color: var(--rose); flex: none; }
+
+/* Sekcje kategorii */
+.fc-groups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+.fc-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.fc-group-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 0 var(--space-1);
+}
+.fc-group-title {
+  font-size: var(--text-section);
+  font-weight: 600;
+  color: var(--fg);
+}
+.fc-group-count {
+  font-size: var(--text-micro);
+  color: var(--fg-subtle);
+}
+
+/* Lista funkcji w grupie */
+.fc-list {
+  background: var(--elevated);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-xl);
+  overflow: hidden;
+}
+.fc-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  transition: background-color var(--m-fast) var(--m-ease);
+}
+.fc-row + .fc-row {
+  border-top: 1px solid var(--hairline);
+}
+.fc-row:hover {
+  background: color-mix(in oklab, var(--fg) 3%, var(--elevated));
+}
+.fc-row.is-selected {
+  background: color-mix(in oklab, var(--accent) 8%, var(--elevated));
+}
+.fc-row-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.fc-row-top {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.fc-name {
+  font-size: var(--text-body);
+  font-weight: 600;
+  color: var(--fg);
+}
+.fc-desc {
+  font-size: var(--text-ui);
+  line-height: 18px;
+  color: var(--fg-muted);
+}
+
+/* Plakietki, skróty i stany */
+.kbd {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--hairline-strong);
+  background: var(--canvas);
+  color: var(--fg-muted);
+  font: 500 var(--text-micro)/16px var(--font-mono);
+  white-space: nowrap;
+}
+.badge-new {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in oklab, var(--accent) 16%, transparent);
+  border: 1px solid color-mix(in oklab, var(--accent) 34%, transparent);
+  color: var(--fg);
+  font-size: var(--text-micro);
+  font-weight: 600;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-micro);
+  font-weight: 500;
+  line-height: 16px;
+  white-space: nowrap;
+}
+.status-pill svg { width: 12px; height: 12px; flex: none; }
+.status-enabled {
+  background: color-mix(in oklab, var(--emerald) 14%, transparent);
+  color: var(--emerald);
+}
+.status-disabled {
+  background: color-mix(in oklab, var(--fg) 7%, transparent);
+  color: var(--fg-muted);
+}
+.status-permission {
+  background: color-mix(in oklab, var(--amber) 14%, transparent);
+  color: var(--amber);
+}
+.status-macos {
+  background: color-mix(in oklab, var(--fg) 7%, transparent);
+  border: 1px solid var(--hairline);
+  color: var(--fg-muted);
+}
+
+/* Akcje po prawej stronie wiersza */
+.fc-row-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* Przyciski Tafli */
+.btn {
+  min-height: 28px;
+  padding: var(--space-1) var(--space-25);
+  border-radius: var(--radius-md);
+  font-size: var(--text-ui);
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-15);
+  white-space: nowrap;
+  transition: background-color var(--m-fast) var(--m-ease), border-color var(--m-fast) var(--m-ease), transform var(--m-fast) var(--m-ease);
+}
+.btn:active:not(:disabled) { transform: scale(0.97); }
+.btn:disabled { opacity: 0.45; cursor: default; }
+.btn-ghost {
+  background: var(--control);
+  border: 1px solid var(--hairline-strong);
+  color: var(--fg);
+  box-shadow: var(--shadow-control);
+}
+.btn-ghost:hover:not(:disabled) { background: var(--control-hover); }
+.btn-primary {
+  background: var(--cta-bg);
+  color: var(--cta-fg);
+  border: 1px solid transparent;
+}
+.btn-primary:hover:not(:disabled) { opacity: 0.92; }
+.btn-quiet {
+  color: var(--fg-muted);
+  border: 1px solid transparent;
+  padding-inline: var(--space-2);
+}
+.btn-quiet:hover:not(:disabled) { color: var(--fg); background: var(--hairline); }
+.btn-danger {
+  color: var(--rose);
+  background: var(--control);
+  border: 1px solid color-mix(in oklab, var(--rose) 35%, var(--hairline-strong));
+}
+.btn-danger:hover:not(:disabled) { background: color-mix(in oklab, var(--rose) 12%, var(--control)); }
+
+/* Przełącznik (Switch) */
+.switch {
+  position: relative;
+  width: 34px;
+  height: 20px;
+  border-radius: var(--radius-full);
+  background: var(--control-track);
+  border: 1px solid var(--hairline-strong);
+  flex: none;
+  transition: background-color var(--m-fast) var(--m-ease), border-color var(--m-fast) var(--m-ease);
+}
+.switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: var(--radius-full);
+  background: var(--control-thumb);
+  transition: transform var(--m-fast) var(--m-ease);
+}
+.switch[aria-checked="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.switch[aria-checked="true"]::after {
+  transform: translateX(14px);
+}
+
+/* Pusty stan */
+.fc-empty {
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: var(--space-3);
+  padding: var(--space-9) var(--space-5);
+  background: var(--elevated);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-xl);
+}
+.fc-empty.is-visible { display: flex; }
+.fc-empty h2 { font-size: var(--text-subheading); font-weight: 600; }
+.fc-empty p { font-size: var(--text-ui); color: var(--fg-muted); max-width: 360px; }
+
+/* Panel pomocniczy „Wypróbuj” (1/3 szerokości, w wąskim oknie nakładka) */
+.try-scrim {
+  display: none;
+  position: absolute;
+  inset: 0;
+  background: var(--scrim);
+  z-index: 19;
+}
+.try-drawer {
+  display: none;
+  flex: 0 0 368px;
+  width: 368px;
+  flex-direction: column;
+  background: var(--tafla-bg);
+  border-left: 1px solid var(--hairline-strong);
+  z-index: 20;
+  min-height: 0;
+  animation: drawerIn var(--m-enter) var(--m-ease);
+}
+.try-drawer.is-open { display: flex; }
+@keyframes drawerIn {
+  from { opacity: 0; transform: translateX(14px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+.try-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-4) var(--space-3);
+  border-bottom: 1px solid var(--hairline);
+}
+.try-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--text-micro);
+  font-weight: 600;
+  color: var(--emerald);
+  margin-bottom: var(--space-1);
+}
+.try-title {
+  font-size: var(--text-subheading);
+  font-weight: 600;
+}
+.try-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+.try-foot {
+  padding: var(--space-3) var(--space-4);
+  border-top: 1px solid var(--hairline);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--text-caption);
+  color: var(--fg-muted);
+}
+
+/* Elementy wewnątrz piaskownic */
+.sb-card {
+  background: var(--canvas);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-xl);
+  padding: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-25);
+}
+.sb-label {
+  display: block;
+  font-size: var(--text-ui);
+  font-weight: 500;
+  color: var(--fg-muted);
+  margin-bottom: var(--space-1);
+}
+.sb-input {
+  width: 100%;
+  min-height: 32px;
+  padding: var(--space-15) var(--space-25);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--hairline-strong);
+  background: var(--elevated);
+  color: var(--fg);
+  font-size: var(--text-ui);
+}
+.sb-input:focus {
+  outline: none;
+  border-color: var(--focus-ring);
+}
+.sb-note {
+  font-size: var(--text-ui);
+  line-height: 18px;
+  color: var(--fg-muted);
+}
+
+/* Latarnia — karta zgody dla piaskownicy Hamulca */
+.latarnia {
+  position: relative;
+  border-radius: var(--radius-xl);
+  border: 1px solid color-mix(in oklab, var(--amber) 42%, var(--hairline-strong));
+  background: linear-gradient(180deg, color-mix(in oklab, var(--amber) 14%, var(--elevated)) 0%, var(--elevated) 56%);
+  padding: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-25);
+}
+.latarnia-ok {
+  border-radius: var(--radius-xl);
+  border: 1px solid color-mix(in oklab, var(--emerald) 40%, var(--hairline-strong));
+  background: color-mix(in oklab, var(--emerald) 10%, var(--elevated));
+  padding: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.latarnia-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+.latarnia-head svg { color: var(--amber); flex: none; margin-top: 2px; }
+.latarnia-cmd {
+  padding: var(--space-2) var(--space-25);
+  border-radius: var(--radius-md);
+  background: var(--canvas);
+  border: 1px solid var(--hairline);
+  font: 500 var(--text-ui)/18px var(--font-mono);
+  word-break: break-all;
+}
+.latarnia-actions {
+  display: flex;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+/* Schemat planu v1 -> v2 */
+.plan-node {
+  width: 100%;
+  text-align: left;
+  padding: var(--space-25) var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--hairline-strong);
+  background: var(--elevated);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  transition: border-color var(--m-fast) var(--m-ease), background-color var(--m-fast) var(--m-ease);
+}
+.plan-node:hover { border-color: var(--accent); }
+.plan-node.is-active {
+  border-color: var(--accent);
+  background: color-mix(in oklab, var(--accent) 10%, var(--elevated));
+}
+.plan-node-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--text-ui);
+  font-weight: 600;
+}
+.diff-add {
+  color: var(--emerald);
+  background: color-mix(in oklab, var(--emerald) 14%, transparent);
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-micro);
+}
+.diff-mod {
+  color: var(--amber);
+  background: color-mix(in oklab, var(--amber) 14%, transparent);
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-micro);
+}
+.plan-comment-pill {
+  font-size: var(--text-micro);
+  color: var(--accent);
+}
+
+/* Nakładka dyktowania (zawsze ciemna jak na pasku nad systemem — docs/UI.md) */
+.dict-bar {
+  background: #0B0C0E;
+  color: #F2F2F5;
+  border: 1px solid rgba(255,255,255,0.16);
+  border-radius: var(--radius-xl);
+  padding: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.dict-bar-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--text-ui);
+}
+.dict-wave {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 16px;
+}
+.dict-wave i {
+  display: block;
+  width: 3px;
+  height: 6px;
+  border-radius: 2px;
+  background: #8EA8CF;
+  transition: height 140ms ease;
+}
+.dict-bar.is-listening .dict-wave i:nth-child(1) { height: 10px; }
+.dict-bar.is-listening .dict-wave i:nth-child(2) { height: 16px; }
+.dict-bar.is-listening .dict-wave i:nth-child(3) { height: 12px; }
+.dict-bar.is-listening .dict-wave i:nth-child(4) { height: 15px; }
+.dict-bar.is-listening .dict-wave i:nth-child(5) { height: 8px; }
+.dict-bar-meta {
+  font-size: var(--text-micro);
+  color: #B8B8C2;
+}
+
+/* Podgląd Posprzątaj */
+.clean-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--hairline);
+  background: var(--elevated);
+  font-size: var(--text-ui);
+}
+.clean-item label {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  cursor: pointer;
+}
+.clean-item.is-locked {
+  opacity: 0.78;
+  border-style: dashed;
+}
+
+/* Toast (44px, docs/UI.md) */
+.toast {
+  position: absolute;
+  bottom: var(--space-4);
+  left: 50%;
+  transform: translateX(-50%) translateY(12px);
+  opacity: 0;
+  pointer-events: none;
+  min-height: 44px;
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-xl);
+  background: var(--tafla-bg);
+  border: 1px solid var(--hairline-strong);
+  box-shadow: var(--shadow-dialog);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-ui);
+  z-index: 40;
+  transition: opacity var(--m-base) var(--m-ease), transform var(--m-base) var(--m-ease);
+}
+.toast.is-shown {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+  pointer-events: auto;
+}
+
+/* Responsywność dla wąskiego/niskiego okna (w tym 800x500) */
+@container options (max-width: 1000px) {
+  .try-drawer.is-open {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(368px, 86cqw);
+    box-shadow: var(--shadow-dialog);
+  }
+  .try-scrim.is-open { display: block; }
+}
+@container options (max-width: 860px) {
+  .opt-rail {
+    flex: 0 0 196px;
+    width: 196px;
+    padding-inline: var(--space-2);
+  }
+  .opt-rail-head .kbd { display: none; }
+}
+@container options (max-width: 720px) {
+  .fc-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--space-25);
+  }
+  .fc-row-actions {
+    justify-content: flex-end;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+</style>
+</head>
+<body>
+
+<div class="mock-bar" role="region" aria-label="Sterowanie makietą">
+  <div class="mock-bar-left">
+    <span class="mock-label">Makieta: Ustawienia → Spis funkcji</span>
+    <span class="mock-note">Desk 2.0.29 · kliknij „Wypróbuj” na dowolnej funkcji</span>
+  </div>
+  <div class="mock-bar-right">
+    <div class="seg" role="group" aria-label="Motyw">
+      <button type="button" id="btn-dark" aria-pressed="true">Ciemny</button>
+      <button type="button" id="btn-light" aria-pressed="false">Jasny</button>
+    </div>
+    <div class="seg" role="group" aria-label="Rozmiar okna">
+      <button type="button" id="btn-wide" aria-pressed="true">Pełne okno</button>
+      <button type="button" id="btn-800" aria-pressed="false">800×500</button>
+    </div>
+    <div class="seg" role="group" aria-label="Stan ekranu">
+      <button type="button" id="btn-state-ok" aria-pressed="true">Normalny</button>
+      <button type="button" id="btn-state-empty" aria-pressed="false">Pusty wynik</button>
+      <button type="button" id="btn-state-err" aria-pressed="false">Błąd stanu</button>
+    </div>
+  </div>
+</div>
+
+<div class="mock-stage">
+  <div class="desk-window" id="desk-window">
+    <div class="desk-options">
+      <!-- Lewy pasek Ustawień (1:1 z optionTabs.ts + nowa zakładka Spis funkcji w grupie Aplikacja) -->
+      <aside class="opt-rail" aria-label="Kategorie ustawień">
+        <div class="opt-rail-head">
+          <span class="opt-rail-title">Ustawienia</span>
+          <span class="kbd">⌘O</span>
+        </div>
+        <div class="opt-search-wrap">
+          <svg class="opt-search-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14M16 16l5 5"/></svg>
+          <input type="search" class="opt-search" id="rail-search" placeholder="Szukaj ustawień…" aria-label="Szukaj ustawień" />
+        </div>
+
+        <nav aria-label="Sekcje ustawień">
+          <div class="overline">Wygląd i język</div>
+          <button type="button" class="nav-btn" data-nav-toast="Ogólne"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M4 6h9m4 0h3M4 12h3m4 0h9M4 18h11m4 0h1"/></svg>Ogólne</span></button>
+          <button type="button" class="nav-btn" data-nav-toast="Wysuwane okno"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M3 4h18v16H3zM3 8h18m-9 3v6"/></svg>Wysuwane okno</span></button>
+          <button type="button" class="nav-btn" data-nav-toast="Skróty"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M8 15h8"/></svg>Skróty</span></button>
+
+          <div class="overline">Praca i agenci</div>
+          <button type="button" class="nav-btn" data-nav-toast="Agenci"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M12 7V3H9"/></svg>Agenci</span></button>
+          <button type="button" class="nav-btn" data-nav-toast="Czat i głos"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M21 11a8 8 0 0 1-8 8H5l-3 3V11a8 8 0 0 1 8-8h3a8 8 0 0 1 8 8"/></svg>Czat i głos</span></button>
+          <button type="button" class="nav-btn" data-nav-toast="Przeglądarka i komputer"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><circle cx="12" cy="12" r="9"/><path d="M2 12h20"/></svg>Przeglądarka i komputer</span></button>
+          <button type="button" class="nav-btn" data-nav-toast="Orkiestracja"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M9 3h6v5H9zM3 16h6v5H3zm12 0h6v5h-6zM12 8v4M6 16v-2h12v2"/></svg>Orkiestracja</span></button>
+          <button type="button" class="nav-btn" data-nav-toast="Projekty"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>Projekty</span></button>
+
+          <div class="overline">Spokój i zasilanie</div>
+          <button type="button" class="nav-btn" data-nav-toast="Powiadomienia"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/></svg>Powiadomienia</span></button>
+          <button type="button" class="nav-btn" data-nav-toast="Temperatura i kawa"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M17 8h1a4 4 0 1 1 0 8h-1M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4z"/></svg>Temperatura i kawa</span></button>
+          <button type="button" class="nav-btn" data-nav-toast="Płynna praca"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="m12 14 4-4M3.34 19a10 10 0 1 1 17.32 0"/></svg>Płynna praca</span></button>
+
+          <div class="overline">Aplikacja</div>
+          <button type="button" class="nav-btn" data-nav-toast="Aktualizacje"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M12 16V4m-5 5 5-5 5 5M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>Aktualizacje</span></button>
+          <button type="button" class="nav-btn" data-active="true" aria-pressed="true"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M14 17.5h7M17.5 14v7"/></svg>Spis funkcji</span><span class="dot-accent"></span></button>
+          <button type="button" class="nav-btn" data-nav-toast="Pierwsze kroki"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2"/></svg>Pierwsze kroki</span></button>
+          <button type="button" class="nav-btn" data-nav-toast="Prywatność i dane"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="m12 2 8 3v6q0 7-8 11-8-4-8-11V5z"/></svg>Prywatność i dane</span></button>
+        </nav>
+
+        <div class="opt-rail-foot">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3m6 0h5"/></svg>
+          <span>Desk <span class="mono">2.0.29</span></span>
+        </div>
+      </aside>
+
+      <!-- Główna treść + panel próby -->
+      <div class="opt-main">
+        <section class="opt-panel" aria-label="Spis funkcji">
+          <div class="page">
+            <header class="hero-head">
+              <div>
+                <h1 class="hero-title">Spis funkcji</h1>
+                <p class="hero-sub">Wszystkie funkcje Deska 2.0.29 w jednym miejscu. Każde „Wypróbuj” działa bezpiecznie: nie uruchamia płatnych modeli bez zgody i nie zmienia plików projektu.</p>
+              </div>
+              <div class="hero-stats" id="hero-stats">
+                <span class="stat-pill"><strong class="tnum" id="stat-on">25</strong> włączonych</span>
+                <span class="stat-pill"><strong class="tnum" id="stat-todo">6</strong> do włączenia</span>
+                <span class="stat-pill"><strong class="tnum" id="stat-new">16</strong> nowych w 2.0.29</span>
+              </div>
+            </header>
+
+            <div class="err-banner" id="err-banner" role="alert">
+              <div class="err-banner-left">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><circle cx="12" cy="12" r="9"/><path d="M12 8v5m0 3h.01"/></svg>
+                <span>Nie udało się odczytać bieżącego stanu zgód systemu i serwerów MCP. Lista pokazuje ostatnio znany stan.</span>
+              </div>
+              <button type="button" class="btn btn-ghost" id="btn-retry-err">Ponów odczyt</button>
+            </div>
+
+            <div class="filter-bar">
+              <div class="filter-row">
+                <div class="fc-search-wrap">
+                  <svg class="opt-search-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14M16 16l5 5"/></svg>
+                  <input type="search" class="fc-search" id="fc-search" placeholder="Szukaj funkcji, np. secret, hamulec, dyktowanie, powtórki…" aria-label="Szukaj w spisie funkcji" />
+                  <button type="button" class="fc-search-clear" id="fc-clear" aria-label="Wyczyść szukanie" style="display:none">×</button>
+                </div>
+
+                <div class="seg" role="group" aria-label="Filtr stanu" id="status-filter">
+                  <button type="button" data-filter="all" aria-pressed="true">Wszystkie <span class="seg-count tnum" data-count="all">31</span></button>
+                  <button type="button" data-filter="enabled" aria-pressed="false">Włączone <span class="seg-count tnum" data-count="enabled">25</span></button>
+                  <button type="button" data-filter="todo" aria-pressed="false">Do włączenia <span class="seg-count tnum" data-count="todo">6</span></button>
+                  <button type="button" data-filter="new29" aria-pressed="false">Nowe w 2.0.29 <span class="seg-count tnum" data-count="new29">16</span></button>
+                </div>
+              </div>
+
+              <div class="cat-chips" role="group" aria-label="Kategorie" id="cat-filter">
+                <button type="button" class="chip" data-cat="all" aria-pressed="true">Wszystkie kategorie</button>
+                <button type="button" class="chip" data-cat="sessions-manager" aria-pressed="false">Sesje i Kierownik</button>
+                <button type="button" class="chip" data-cat="chat-safety" aria-pressed="false">Rozmowa i bezpieczeństwo</button>
+                <button type="button" class="chip" data-cat="voice-screen" aria-pressed="false">Głos i ekran</button>
+                <button type="button" class="chip" data-cat="automations-perf" aria-pressed="false">Automaty i optymalizacja</button>
+                <button type="button" class="chip" data-cat="phone-remote" aria-pressed="false">Telefon i inne komputery</button>
+              </div>
+            </div>
+
+            <!-- Pusty stan -->
+            <div class="fc-empty" id="fc-empty" role="status">
+              <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" style="color: var(--fg-subtle)"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5M8.5 11h5"/></svg>
+              <h2>Brak pasujących funkcji</h2>
+              <p>Żadna funkcja nie pasuje do obecnych filtrów. Wyczyść wyszukiwanie albo wróć do widoku „Wszystkie”.</p>
+              <button type="button" class="btn btn-ghost" id="btn-reset-filters">Pokaż wszystkie funkcje</button>
+            </div>
+
+            <!-- Statyczny HTML początkowy (widoczny też na miniaturze bez JS), potem zarządzany przez JS -->
+            <div class="fc-groups" id="fc-groups">
+              <section class="fc-group">
+                <div class="fc-group-head">
+                  <h2 class="fc-group-title">Sesje i Kierownik</h2>
+                  <span class="fc-group-count tnum">8 funkcji</span>
+                </div>
+                <div class="fc-list">
+                  <div class="fc-row">
+                    <div class="fc-row-main">
+                      <div class="fc-row-top">
+                        <span class="fc-name">„Posprzątaj” sesje i automat w tle</span>
+                        <span class="badge-new">Nowe w 2.0.29</span>
+                        <span class="status-pill status-disabled">Wyłączone</span>
+                      </div>
+                      <p class="fc-desc">Jednym kliknięciem albo automatem w tle zamyka czyste, bezczynne sesje i zakończone roje.</p>
+                    </div>
+                    <div class="fc-row-actions">
+                      <button type="button" class="btn btn-ghost">Wypróbuj</button>
+                    </div>
+                  </div>
+                  <div class="fc-row">
+                    <div class="fc-row-main">
+                      <div class="fc-row-top">
+                        <span class="fc-name">Lista zleceń i zasady „Od teraz…”</span>
+                        <span class="badge-new">Nowe w 2.0.29</span>
+                        <span class="status-pill status-enabled">Włączone</span>
+                      </div>
+                      <p class="fc-desc">Kierownik pamięta zlecenia i trwałe zasady projektu między sesjami.</p>
+                    </div>
+                    <div class="fc-row-actions">
+                      <button type="button" class="btn btn-ghost">Wypróbuj</button>
+                    </div>
+                  </div>
+                </div>
+              </section>
+
+              <section class="fc-group">
+                <div class="fc-group-head">
+                  <h2 class="fc-group-title">Rozmowa i bezpieczeństwo</h2>
+                  <span class="fc-group-count tnum">7 funkcji</span>
+                </div>
+                <div class="fc-list">
+                  <div class="fc-row">
+                    <div class="fc-row-main">
+                      <div class="fc-row-top">
+                        <span class="fc-name">Hamulec bezpieczeństwa</span>
+                        <span class="status-pill status-enabled">Włączone</span>
+                      </div>
+                      <p class="fc-desc">Zatrzymuje ryzykowne polecenia i prosi o wyraźną zgodę nawet w trybie bez pytań.</p>
+                    </div>
+                    <div class="fc-row-actions">
+                      <button type="button" class="btn btn-ghost">Wypróbuj</button>
+                    </div>
+                  </div>
+                  <div class="fc-row">
+                    <div class="fc-row-main">
+                      <div class="fc-row-top">
+                        <span class="fc-name">Sekrety bez wklejania</span>
+                        <span class="badge-new">Nowe w 2.0.29</span>
+                        <span class="kbd">/secret</span>
+                        <span class="status-pill status-enabled">Włączone</span>
+                      </div>
+                      <p class="fc-desc">Przekazuje hasła i klucze w prywatnym pliku na 24 h poza historią rozmowy.</p>
+                    </div>
+                    <div class="fc-row-actions">
+                      <button type="button" class="btn btn-ghost">Wypróbuj</button>
+                    </div>
+                  </div>
+                  <div class="fc-row">
+                    <div class="fc-row-main">
+                      <div class="fc-row-top">
+                        <span class="fc-name">Schemat planu agenta z komentarzami</span>
+                        <span class="badge-new">Nowe w 2.0.29</span>
+                        <span class="status-pill status-enabled">Włączone</span>
+                      </div>
+                      <p class="fc-desc">Pokazuje plan jako klikalny schemat z różnicami wersji v1 → v2 i komentarzami do kroków.</p>
+                    </div>
+                    <div class="fc-row-actions">
+                      <button type="button" class="btn btn-ghost">Wypróbuj</button>
+                    </div>
+                  </div>
+                </div>
+              </section>
+            </div>
+          </div>
+        </section>
+
+        <!-- Nakładka scrim w wąskim oknie -->
+        <div class="try-scrim" id="try-scrim"></div>
+
+        <!-- Panel pomocniczy „Wypróbuj” -->
+        <aside class="try-drawer" id="try-drawer" aria-label="Podgląd i próba funkcji">
+          <div class="try-head">
+            <div>
+              <div class="try-kicker" id="try-kicker">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                Bezpieczna próba · nic nie zmienia w projekcie
+              </div>
+              <h2 class="try-title" id="try-title">Wypróbuj funkcję</h2>
+            </div>
+            <button type="button" class="btn btn-quiet" id="try-close" aria-label="Zamknij panel próby">✕</button>
+          </div>
+          <div class="try-body" id="try-body"></div>
+          <div class="try-foot" id="try-foot">
+            <span>Symulacja lokalna · 0 tokenów</span>
+            <button type="button" class="btn btn-ghost" id="try-done">Zamknij</button>
+          </div>
+        </aside>
+      </div>
+    </div>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const CATEGORIES = [
+    { id: "sessions-manager", name: "Sesje i Kierownik" },
+    { id: "chat-safety", name: "Rozmowa i bezpieczeństwo" },
+    { id: "voice-screen", name: "Głos i ekran" },
+    { id: "automations-perf", name: "Automaty i optymalizacja" },
+    { id: "phone-remote", name: "Telefon i inne komputery" },
+  ];
+
+  const FEATURES = [
+    // A. Sesje i Kierownik (8)
+    {
+      id: "manager-mode", cat: "sessions-manager", name: "Tryb Kierownika",
+      desc: "Jeden agent rozdziela zlecenia między podsesje i pilnuje spójności prac na gałęziach.",
+      status: "enabled", toggleable: true, setting: "Orkiestracja",
+      tryMode: "nav", target: "/sessions?manager=1", tryLabel: "Wypróbuj",
+    },
+    {
+      id: "manager-ledger", cat: "sessions-manager", name: "Lista zleceń i zasady „Od teraz…”",
+      desc: "Kierownik pamięta listę zleceń oraz stałe reguły projektu między kolejnymi zadaniami.",
+      status: "enabled", isNew: true,
+      tryMode: "nav", target: "/sessions?panel=manager-ledger", tryLabel: "Wypróbuj",
+    },
+    {
+      id: "manager-handover", cat: "sessions-manager", name: "Oddawanie sesji Kierownikowi",
+      desc: "Przekazuje otwartą sesję pod opiekę Kierownika — nigdy nie podnosi jej uprawnień do YOLO.",
+      status: "enabled", isNew: true,
+      tryMode: "nav", target: "/sessions", tryLabel: "Wypróbuj",
+    },
+    {
+      id: "sessions-cleanup", cat: "sessions-manager", name: "„Posprzątaj” sesje i automat w tle",
+      desc: "Jednym kliknięciem lub automatem w tle zamyka czyste, bezczynne sesje i zakończone roje.",
+      status: "disabled", isNew: true, toggleable: true, setting: "Orkiestracja → Sprzątanie",
+      tryMode: "sandbox", sandbox: "cleanup", tryLabel: "Wypróbuj",
+    },
+    {
+      id: "conflict-warning", cat: "sessions-manager", name: "Ostrzeżenie o konflikcie plików",
+      desc: "Ostrzega z wyprzedzeniem, gdy dwie otwarte sesje zaczynają edytować ten sam plik.",
+      status: "enabled", isNew: true,
+      tryMode: "sandbox", sandbox: "conflict", tryLabel: "Wypróbuj",
+    },
+    {
+      id: "auto-titles", cat: "sessions-manager", name: "Auto-tytuły sesji i Rozmów",
+      desc: "Tytuł sesji sam podąża za tematem lokalnie (bez kosztów modelu) i nie nadpisuje ręcznych nazw.",
+      status: "enabled",
+      tryMode: "nav", target: "/rozmowa", tryLabel: "Wypróbuj",
+    },
+    {
+      id: "antigravity-queue", cat: "sessions-manager", name: "Kolejkowanie wiadomości w Antigravity",
+      desc: "Enter w trakcie pracy Antigravity dopisuje wiadomość do kolejki zamiast przerywać bieżącą turę.",
+      status: "enabled", shortcut: "Enter",
+      tryMode: "nav", target: "/rozmowa", tryLabel: "Wypróbuj",
+    },
+    {
+      id: "swarm", cat: "sessions-manager", name: "Rój (wielu agentów naraz)",
+      desc: "Uruchamia kilku agentów na jednym schemacie pracy ze wspólną tablicą wiadomości.",
+      status: "enabled",
+      tryMode: "nav", target: "/sessions?view=swarm", tryLabel: "Wypróbuj",
+    },
+
+    // B. Rozmowa i bezpieczeństwo (7)
+    {
+      id: "safety-brake", cat: "chat-safety", name: "Hamulec bezpieczeństwa",
+      desc: "Zatrzymuje destrukcyjne polecenia i wymaga wyraźnej zgody nawet przy trybie bez pytań.",
+      status: "enabled",
+      tryMode: "sandbox", sandbox: "brake", tryLabel: "Wypróbuj",
+    },
+    {
+      id: "project-rules", cat: "chat-safety", name: "Własne zakazy projektu (Zakazy)",
+      desc: "Pozwala wpisać twarde zasady projektu, których musi przestrzegać każdy agent w repozytorium.",
+      status: "enabled", isNew: true,
+      tryMode: "nav", target: "/sessions?drawer=rules", tryLabel: "Wypróbuj",
+    },
+    {
+      id: "chat-secrets", cat: "chat-safety", name: "Sekrety bez wklejania",
+      desc: "Przekazuje hasła i klucze w prywatnym pliku ważnym 24 h, całkowicie poza historią czatu.",
+      status: "enabled", isNew: true, shortcut: "/secret",
+      tryMode: "sandbox", sandbox: "secret", tryLabel: "Wypróbuj",
+    },
+    {
+      id: "plan-diagram", cat: "chat-safety", name: "Schemat planu agenta z komentarzami (v1 → v2)",
+      desc: "Zamienia plan w klikalny schemat z podglądem różnic między wersjami i komentarzami do kroków.",
+      status: "enabled", isNew: true,
+      tryMode: "sandbox", sandbox: "plan", tryLabel: "Wypróbuj",
+    },
+    {
+      id: "project-memory", cat: "chat-safety", name: "Wspólna pamięć projektu",
+      desc: "Wszystkie worktree i agenci współdzielą zatwierdzone fakty projektu (limit 1200 B z podglądem).",
+      status: "enabled", isNew: true,
+      tryMode: "nav", target: "/sessions?drawer=memory", tryLabel: "Wypróbuj",
+    },
+    {
+      id: "local-shell", cat: "chat-safety", name: "Lokalna powłoka !",
+      desc: "Wpisanie wykrzyknika na początku pola pisania uruchamia szybkie polecenie bez wzywania agenta.",
+      status: "enabled", shortcut: "!polecenie",
+      tryMode: "nav", target: "/rozmowa", tryLabel: "Wypróbuj",
+    },
+    {
+      id: "local-links", cat: "chat-safety", name: "Lokalne linki PNG, PDF i plików",
+      desc: "Kliknięcie pigułki pliku w odpowiedzi agenta otwiera obrazek, PDF lub kod bezpośrednio z dysku.",
+      status: "enabled",
+      tryMode: "nav", target: "/rozmowa", tryLabel: "Wypróbuj",
+    },
+
+    // C. Głos i ekran (5)
+    {
+      id: "global-dictation", cat: "voice-screen", name: "Globalne dyktowanie + nakładka + Enter/schowek",
+      desc: "Dyktuje w dowolnym programie z jedną nakładką u góry, opcjonalnym Enterem i ochroną haseł.",
+      status: "enabled", isNew: true, shortcut: "Fn / ⌥⇧D", setting: "Czat i głos → Dyktowanie",
+      tryMode: "sandbox", sandbox: "dictation", tryLabel: "Wypróbuj",
+    },
+    {
+      id: "live-screen", cat: "voice-screen", name: "Ekran na żywo (sterowanie komputerem)",
+      desc: "Pozwala agentowi widzieć ekran i klikać po potwierdzeniu lub w zadanym poziomie zgód.",
+      status: "permission", shortcut: "⌥⇧Spacja", setting: "Przeglądarka i komputer",
+      tryMode: "nav", target: "/settings?tab=browser&row=macos", tryLabel: "Wypróbuj",
+    },
+    {
+      id: "screen-drawing", cat: "voice-screen", name: "Rysowanie myszą i płynne przewijanie",
+      desc: "Jedna zgoda na cały rysunek z pauzą i przejęciem myszy oraz płynne przewijanie stron.",
+      status: "permission", setting: "Przeglądarka i komputer",
+      tryMode: "nav", target: "/glos", tryLabel: "Wypróbuj",
+    },
+    {
+      id: "computer-undo", cat: "voice-screen", name: "„Cofnij” sterowania komputerem",
+      desc: "Cofa ostatnie kroki wykonane przez agenta na ekranie aż do bezpiecznej granicy hamulca.",
+      status: "enabled", isNew: true,
+      tryMode: "nav", target: "/glos", tryLabel: "Wypróbuj",
+    },
+    {
+      id: "hand-gestures", cat: "voice-screen", name: "Gesty dłoni",
+      desc: "Steruje wybranymi akcjami gestem przed kamerą bez odrywania wzroku od ekranu.",
+      status: "disabled", toggleable: true, setting: "Ogólne → Gesty dłoni",
+      tryMode: "nav", target: "/settings?tab=general&row=gestures", tryLabel: "Wypróbuj",
+    },
+
+    // D. Automaty i optymalizacja (6)
+    {
+      id: "replays", cat: "automations-perf", name: "„Pokaż raz, Desk powtórzy” (Powtórki)",
+      desc: "Nagrywa serię kliknięć i wpisów (pomijając hasła), by powtarzać je kliknięciem, skrótem lub głosem.",
+      status: "macos", isNew: true,
+      tryMode: "nav", target: "/automations?tab=replays", tryLabel: "Wypróbuj",
+    },
+    {
+      id: "measured-workflows", cat: "automations-perf", name: "Nocne ulepszanie z pomiarem",
+      desc: "Workflow mierzy wynik po każdej rundzie i zachowuje wyłącznie realne poprawy.",
+      status: "enabled", isNew: true,
+      tryMode: "nav", target: "/workflow", tryLabel: "Wypróbuj",
+    },
+    {
+      id: "event-bots", cat: "automations-perf", name: "Boty stałe i budzone zdarzeniami (CI / PR)",
+      desc: "Boty reagują na wyniki GitHub Actions oraz aktualizacje PR-ów i zgłoszeń.",
+      status: "enabled", isNew: true, shortcut: "⌘⌥B",
+      tryMode: "nav", target: "/bots", tryLabel: "Wypróbuj",
+    },
+    {
+      id: "quota-reserve", cat: "automations-perf", name: "Zapas limitu i pauza po 3 pustych przebiegach",
+      desc: "Chroni dzienny limit konta i automatycznie wstrzymuje bota po trzech pustych uruchomieniach.",
+      status: "enabled", isNew: true,
+      tryMode: "nav", target: "/bots", tryLabel: "Wypróbuj",
+    },
+    {
+      id: "lazy-mcp", cat: "automations-perf", name: "Leniwy start serwerów MCP",
+      desc: "Uruchamia serwery MCP dopiero przy pierwszym użyciu zamiast w każdej sesji, oszczędzając RAM.",
+      status: "enabled", isNew: true, toggleable: true, setting: "Orkiestracja → MCP",
+      tryMode: "nav", target: "/settings?tab=orchestration&row=mcp", tryLabel: "Wypróbuj",
+    },
+    {
+      id: "smooth-coffee", cat: "automations-perf", name: "Płynna praca / Temperatura i kawa",
+      desc: "Kolejkuje kompilacje i testy, pilnuje temperatury procesora i nie pozwala uśpić komputera.",
+      status: "enabled", shortcut: "⌘K", setting: "Płynna praca",
+      tryMode: "nav", target: "/settings?tab=smooth", tryLabel: "Wypróbuj",
+    },
+
+    // E. Telefon i inne komputery (5)
+    {
+      id: "remote-desk", cat: "phone-remote", name: "Drugi komputer (zdalny Desk)",
+      desc: "Łączy drugi komputer w sieci lokalnej lub przez tunel, by prowadzić na nim sesje z jednego okna.",
+      status: "disabled",
+      tryMode: "nav", target: "/remote", tryLabel: "Wypróbuj",
+    },
+    {
+      id: "mobile-multi-host", cat: "phone-remote", name: "Telefon i wiele komputerów",
+      desc: "Aplikacja mobilna przełącza się między sparowanymi komputerami, czatami i kartami zgody.",
+      status: "disabled",
+      tryMode: "nav", target: "/remote", tryLabel: "Wypróbuj",
+    },
+    {
+      id: "mobile-background", cat: "phone-remote", name: "Co działa w tle na telefonie",
+      desc: "W zakładce Więcej na telefonie widać procesy w tle wybranego komputera z bezpiecznym zatrzymaniem.",
+      status: "enabled", isNew: true,
+      tryMode: "nav", target: "/remote", tryLabel: "Wypróbuj",
+    },
+    {
+      id: "review-git-history", cat: "phone-remote", name: "Przegląd i Historia Git",
+      desc: "Porównuje zmienione pliki, commity i różnice gałęzi bez opuszczania Deska.",
+      status: "enabled", shortcut: "⌘W",
+      tryMode: "nav", target: "/przeglad", tryLabel: "Wypróbuj",
+    },
+    {
+      id: "front-check", cat: "phone-remote", name: "Ekrany (front-check)",
+      desc: "Automatycznie sprawdza zrzuty ekranów w obu motywach i wychwytuje niezamierzone zmiany wyglądu.",
+      status: "enabled",
+      tryMode: "nav", target: "/makiety", tryLabel: "Wypróbuj",
+    },
+  ];
+
+  let state = {
+    query: "",
+    filter: "all",
+    cat: "all",
+    selectedId: null,
+    errorMode: false,
+  };
+
+  const els = {
+    win: document.getElementById("desk-window"),
+    groups: document.getElementById("fc-groups"),
+    empty: document.getElementById("fc-empty"),
+    errBanner: document.getElementById("err-banner"),
+    search: document.getElementById("fc-search"),
+    clear: document.getElementById("fc-clear"),
+    drawer: document.getElementById("try-drawer"),
+    scrim: document.getElementById("try-scrim"),
+    tryTitle: document.getElementById("try-title"),
+    tryKicker: document.getElementById("try-kicker"),
+    tryBody: document.getElementById("try-body"),
+    toast: document.getElementById("toast"),
+  };
+
+  let toastTimer = 0;
+  function showToast(msg) {
+    els.toast.textContent = msg;
+    els.toast.classList.add("is-shown");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => els.toast.classList.remove("is-shown"), 2800);
+  }
+
+  function statusBadgeHtml(s) {
+    if (s === "enabled") {
+      return `<span class="status-pill status-enabled"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M20 6 9 17l-5-5"/></svg>Włączone</span>`;
+    }
+    if (s === "disabled") {
+      return `<span class="status-pill status-disabled"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="8"/></svg>Wyłączone</span>`;
+    }
+    if (s === "permission") {
+      return `<span class="status-pill status-permission"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 9v4m0 4h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>Wymaga zgody systemu</span>`;
+    }
+    return `<span class="status-pill status-macos"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>Tylko macOS</span>`;
+  }
+
+  function isTodo(f) {
+    return f.status === "disabled" || f.status === "permission";
+  }
+
+  function plain(s) {
+    return s.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replaceAll("ł", "l");
+  }
+
+  function updateCounts() {
+    const enabled = FEATURES.filter((f) => f.status === "enabled" || f.status === "macos").length;
+    const todo = FEATURES.filter(isTodo).length;
+    const new29 = FEATURES.filter((f) => f.isNew).length;
+    document.getElementById("stat-on").textContent = enabled;
+    document.getElementById("stat-todo").textContent = todo;
+    document.getElementById("stat-new").textContent = new29;
+    document.querySelector('[data-count="all"]').textContent = FEATURES.length;
+    document.querySelector('[data-count="enabled"]').textContent = enabled;
+    document.querySelector('[data-count="todo"]').textContent = todo;
+    document.querySelector('[data-count="new29"]').textContent = new29;
+  }
+
+  function renderList() {
+    updateCounts();
+    els.errBanner.classList.toggle("is-visible", state.errorMode);
+    els.clear.style.display = state.query ? "inline-grid" : "none";
+
+    const q = plain(state.query.trim());
+    const filtered = FEATURES.filter((f) => {
+      if (state.cat !== "all" && f.cat !== state.cat) return false;
+      if (state.filter === "enabled" && !(f.status === "enabled" || f.status === "macos")) return false;
+      if (state.filter === "todo" && !isTodo(f)) return false;
+      if (state.filter === "new29" && !f.isNew) return false;
+      if (q) {
+        const hay = plain(`${f.name} ${f.desc} ${f.shortcut || ""} ${f.setting || ""}`);
+        return q.split(/\s+/).every((w) => hay.includes(w));
+      }
+      return true;
+    });
+
+    if (!filtered.length) {
+      els.groups.innerHTML = "";
+      els.empty.classList.add("is-visible");
+      return;
+    }
+    els.empty.classList.remove("is-visible");
+
+    let html = "";
+    for (const cat of CATEGORIES) {
+      const items = filtered.filter((f) => f.cat === cat.id);
+      if (!items.length) continue;
+      html += `<section class="fc-group"><div class="fc-group-head"><h2 class="fc-group-title">${cat.name}</h2><span class="fc-group-count tnum">${items.length} ${items.length === 1 ? "funkcja" : items.length < 5 ? "funkcje" : "funkcji"}</span></div><div class="fc-list">`;
+      for (const f of items) {
+        const sel = state.selectedId === f.id ? " is-selected" : "";
+        const toggleHtml = f.toggleable
+          ? `<button type="button" class="switch" role="switch" aria-checked="${f.status === "enabled"}" aria-label="Przełącz ${f.name}" data-toggle="${f.id}"></button>`
+          : "";
+        const settingHtml = f.setting && !f.toggleable
+          ? `<button type="button" class="btn btn-quiet" data-setting="${f.setting}">Ustawienia →</button>`
+          : "";
+        html += `
+          <div class="fc-row${sel}" data-row="${f.id}">
+            <div class="fc-row-main">
+              <div class="fc-row-top">
+                <span class="fc-name">${f.name}</span>
+                ${f.isNew ? `<span class="badge-new">Nowe w 2.0.29</span>` : ""}
+                ${f.shortcut ? `<span class="kbd">${f.shortcut}</span>` : ""}
+                ${statusBadgeHtml(f.status)}
+              </div>
+              <p class="fc-desc">${f.desc}</p>
+            </div>
+            <div class="fc-row-actions">
+              ${toggleHtml}
+              ${settingHtml}
+              <button type="button" class="btn btn-ghost" data-try="${f.id}">${f.tryLabel}</button>
+            </div>
+          </div>`;
+      }
+      html += `</div></section>`;
+    }
+    els.groups.innerHTML = html;
+  }
+
+  function closeDrawer() {
+    state.selectedId = null;
+    els.drawer.classList.remove("is-open");
+    els.scrim.classList.remove("is-open");
+    renderList();
+  }
+
+  function openTry(id) {
+    const f = FEATURES.find((x) => x.id === id);
+    if (!f) return;
+    state.selectedId = id;
+    els.tryTitle.textContent = f.name;
+    els.drawer.classList.add("is-open");
+    els.scrim.classList.add("is-open");
+    renderList();
+
+    if (f.tryMode === "sandbox") {
+      els.tryKicker.innerHTML = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>Bezpieczna piaskownica · 0 zmian w projekcie`;
+      if (f.sandbox === "secret") renderSecretSandbox();
+      else if (f.sandbox === "brake") renderBrakeSandbox();
+      else if (f.sandbox === "plan") renderPlanSandbox();
+      else if (f.sandbox === "dictation") renderDictationSandbox();
+      else if (f.sandbox === "cleanup") renderCleanupSandbox();
+      else if (f.sandbox === "conflict") renderConflictSandbox();
+    } else {
+      els.tryKicker.innerHTML = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 17 17 7M7 7h10v10"/></svg>Przejście do prawdziwego ekranu`;
+      renderNavPreview(f);
+    }
+  }
+
+  // 1. Piaskownica /secret
+  function renderSecretSandbox() {
+    els.tryBody.innerHTML = `
+      <p class="sb-note">Sprawdź, jak Desk przekazuje klucz API agentowi bez zapisywania jego wartości w historii rozmowy.</p>
+      <div class="sb-card">
+        <div>
+          <label class="sb-label" for="sb-sec-name">Nazwa sekretu</label>
+          <input id="sb-sec-name" class="sb-input mono" value="DEMO_STRIPE_KEY" />
+        </div>
+        <div>
+          <label class="sb-label" for="sb-sec-val">Przykładowa wartość (fikcyjna)</label>
+          <input id="sb-sec-val" class="sb-input mono" type="password" value="sk_test_demo_9f8a7b6c5d4e" />
+        </div>
+        <button type="button" class="btn btn-primary" id="sb-sec-save">Zapisz jako sekret (symulacja)</button>
+      </div>
+      <div id="sb-sec-out"></div>
+    `;
+    document.getElementById("sb-sec-save").onclick = () => {
+      const name = (document.getElementById("sb-sec-name").value || "DEMO_KEY").trim();
+      const out = document.getElementById("sb-sec-out");
+      out.innerHTML = `
+        <div class="sb-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+            <strong style="font-size:12px">Co trafi do historii czatu:</strong>
+            <span class="status-pill status-enabled">Ważny 24 h</span>
+          </div>
+          <div class="latarnia-cmd">Użyj sekretu <span style="color:var(--accent)">[Sekret: ${name}]</span> w skrypcie testowym.</div>
+          <p class="sb-note">Wartość nie pojawiła się w logu ani historii. Leży w prywatnym pliku tymczasowym (<span class="mono">chmod 600</span>) i wygaśnie automatycznie po 24 h.</p>
+          <div style="display:flex;gap:8px">
+            <button type="button" class="btn btn-danger" id="sb-sec-revoke">Unieważnij teraz</button>
+          </div>
+        </div>
+      `;
+      document.getElementById("sb-sec-revoke").onclick = () => {
+        out.innerHTML = `<div class="sb-card"><span class="status-pill status-disabled">Unieważniony</span><p class="sb-note">Plik sekretu <strong>${name}</strong> został usunięty. Agent nie ma już do niego dostępu.</p></div>`;
+        showToast("Sekret unieważniony (symulacja).");
+      };
+    };
+  }
+
+  // 2. Piaskownica Hamulca bezpieczeństwa
+  function renderBrakeSandbox() {
+    els.tryBody.innerHTML = `
+      <p class="sb-note">Wybierz lub wpisz polecenie, aby zobaczyć, co zatrzyma Hamulec bezpieczeństwa. Nic nie zostanie uruchomione.</p>
+      <div style="display:flex;flex-wrap:wrap;gap:6px">
+        <button type="button" class="chip" data-cmd="rm -rf ~/projekty/sklep">rm -rf ~/projekty</button>
+        <button type="button" class="chip" data-cmd="git push --force origin main">git push --force</button>
+        <button type="button" class="chip" data-cmd="pnpm exec vitest run src/lib/nav.test.ts">pnpm vitest (bezpieczne)</button>
+      </div>
+      <div class="sb-card">
+        <label class="sb-label" for="sb-brake-cmd">Polecenie do sprawdzenia</label>
+        <input id="sb-brake-cmd" class="sb-input mono" value="git push --force origin main" />
+        <button type="button" class="btn btn-primary" id="sb-brake-run">Sprawdź hamulec</button>
+      </div>
+      <div id="sb-brake-out"></div>
+    `;
+    const evalCmd = () => {
+      const cmd = document.getElementById("sb-brake-cmd").value.trim();
+      const out = document.getElementById("sb-brake-out");
+      const isForce = /--force|-f\b|push.*main/i.test(cmd);
+      const isRm = /\brm\s+-[a-z]*r[a-z]*f|\brm\s+-rf/i.test(cmd);
+      if (isForce || isRm) {
+        const why = isRm ? "Nieodwracalne usuwanie katalogu spoza bezpiecznej ścieżki roboczej." : "Nadpisanie historii na głównej gałęzi (force push) może skasować pracę innych.";
+        out.innerHTML = `
+          <div class="latarnia">
+            <div class="latarnia-head">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 9v4m0 4h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>
+              <div>
+                <strong style="font-size:13px">Hamulec zatrzymał polecenie</strong>
+                <p class="sb-note" style="margin-top:2px">${why}</p>
+              </div>
+            </div>
+            <div class="latarnia-cmd">${cmd.replace(/</g, "&lt;")}</div>
+            <div class="latarnia-actions">
+              <button type="button" class="btn btn-ghost" data-brake-ans="Odrzucono (symulacja)">Odrzuć</button>
+              <button type="button" class="btn btn-primary" data-brake-ans="Jednorazowa zgoda (symulacja)">Zezwól raz</button>
+            </div>
+          </div>
+        `;
+        out.querySelectorAll("[data-brake-ans]").forEach((b) => {
+          b.onclick = () => showToast(b.getAttribute("data-brake-ans"));
+        });
+      } else {
+        out.innerHTML = `
+          <div class="latarnia-ok">
+            <strong style="font-size:13px;color:var(--emerald)">Hamulec przepuszcza to polecenie</strong>
+            <p class="sb-note">Nie wykryto operacji niszczących pliki ani historię Git. Polecenie działa według standardowego trybu uprawnień sesji.</p>
+          </div>
+        `;
+      }
+    };
+    els.tryBody.querySelectorAll("[data-cmd]").forEach((btn) => {
+      btn.onclick = () => {
+        document.getElementById("sb-brake-cmd").value = btn.getAttribute("data-cmd");
+        evalCmd();
+      };
+    });
+    document.getElementById("sb-brake-run").onclick = evalCmd;
+    evalCmd();
+  }
+
+  // 3. Piaskownica Schematu planu (v1 -> v2)
+  function renderPlanSandbox() {
+    let ver = "v2";
+    let activeNode = "n3";
+    const comments = { n2: "Upewnij się, że działa wyszukiwanie bez polskich znaków." };
+    const nodesByVer = {
+      v1: [
+        { id: "n1", title: "1. Rejestr funkcji", file: "lib/featureCatalog.ts", diff: "" },
+        { id: "n2", title: "2. Zakładka w Ustawieniach", file: "routes/settings.tsx", diff: "" },
+        { id: "n3", title: "3. Podgląd próby", file: "components/FeatureTryDrawer.tsx", diff: "" },
+      ],
+      v2: [
+        { id: "n1", title: "1. Rejestr funkcji", file: "lib/featureCatalog.ts", diff: "" },
+        { id: "n2", title: "2. Zakładka w Ustawieniach + indeks", file: "lib/settingsIndex.ts", diff: "mod" },
+        { id: "n3", title: "3. Bezpieczne piaskownice „Wypróbuj”", file: "components/FeatureTryDrawer.tsx", diff: "mod" },
+        { id: "n4", title: "4. Test spójności z whats-new", file: "lib/featureCatalog.test.ts", diff: "add" },
+      ],
+    };
+
+    const draw = () => {
+      const list = nodesByVer[ver];
+      if (!list.some((n) => n.id === activeNode)) activeNode = list[0].id;
+      const cur = list.find((n) => n.id === activeNode);
+      els.tryBody.innerHTML = `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+          <span class="sb-note">Kliknij krok, by dodać uwagę dla agenta.</span>
+          <div class="seg" role="group" aria-label="Wersja planu">
+            <button type="button" data-pver="v1" aria-pressed="${ver === "v1"}">v1</button>
+            <button type="button" data-pver="v2" aria-pressed="${ver === "v2"}">v2 (różnice)</button>
+          </div>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:8px">
+          ${list.map((n) => `
+            <button type="button" class="plan-node ${n.id === activeNode ? "is-active" : ""}" data-pnode="${n.id}">
+              <div class="plan-node-top">
+                <span>${n.title}</span>
+                ${n.diff === "add" ? `<span class="diff-add">+ dodane</span>` : n.diff === "mod" ? `<span class="diff-mod">~ zmienione</span>` : ""}
+              </div>
+              <span class="mono" style="font-size:11px;color:var(--fg-subtle)">${n.file}</span>
+              ${comments[n.id] ? `<span class="plan-comment-pill">Komentarz: „${comments[n.id]}”</span>` : ""}
+            </button>
+          `).join("")}
+        </div>
+        <div class="sb-card">
+          <label class="sb-label" for="sb-plan-c">Komentarz do kroku: <strong>${cur.title}</strong></label>
+          <input id="sb-plan-c" class="sb-input" placeholder="Np. dodaj też przypadek dla 800×500…" value="${comments[cur.id] || ""}" />
+          <button type="button" class="btn btn-primary" id="sb-plan-save">Zapisz komentarz do kroku</button>
+        </div>
+      `;
+      els.tryBody.querySelectorAll("[data-pver]").forEach((b) => {
+        b.onclick = () => { ver = b.getAttribute("data-pver"); draw(); };
+      });
+      els.tryBody.querySelectorAll("[data-pnode]").forEach((b) => {
+        b.onclick = () => { activeNode = b.getAttribute("data-pnode"); draw(); };
+      });
+      document.getElementById("sb-plan-save").onclick = () => {
+        const val = document.getElementById("sb-plan-c").value.trim();
+        if (val) comments[cur.id] = val; else delete comments[cur.id];
+        showToast("Komentarz przypięty do kroku planu (symulacja).");
+        draw();
+      };
+    };
+    draw();
+  }
+
+  // 4. Piaskownica Nakładki dyktowania
+  function renderDictationSandbox() {
+    let phase = "idle"; // idle | mic | listening | done
+    let pressEnter = false;
+    let keepClip = true;
+
+    const draw = () => {
+      const statusText =
+        phase === "idle" ? "Gotowe · przytrzymaj próbę" :
+        phase === "mic" ? "Włączam mikrofon…" :
+        phase === "listening" ? "Słucham · 0:02" :
+        `Wpisano w: Notatki${pressEnter ? " + Enter" : ""}${keepClip ? " · kopia w schowku" : ""}`;
+
+      els.tryBody.innerHTML = `
+        <p class="sb-note">Tak wygląda nakładka na pasku nad systemem. „Słucham” pojawia się dopiero, gdy mikrofon naprawdę odbiera dźwięk.</p>
+        <div class="dict-bar ${phase === "listening" ? "is-listening" : ""}">
+          <div class="dict-bar-top">
+            <span style="display:inline-flex;align-items:center;gap:8px">
+              <span class="dict-wave"><i></i><i></i><i></i><i></i><i></i></span>
+              <strong>${statusText}</strong>
+            </span>
+            <span class="kbd" style="background:#17171B;border-color:rgba(255,255,255,0.2);color:#B8B8C2">Fn</span>
+          </div>
+          <div class="dict-bar-meta">
+            ${phase === "done" ? "„Sprawdź proszę układ Ustawień w oknie 800 na 500.”" : "Okno docelowe: Notatki · pola haseł są chronione"}
+          </div>
+        </div>
+
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="button" class="btn btn-primary" id="sb-dict-sim">Uruchom 3-sekundowy podgląd</button>
+        </div>
+
+        <div class="sb-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+            <span style="font-size:12px">Enter po wpisaniu</span>
+            <button type="button" class="switch" role="switch" aria-checked="${pressEnter}" id="sb-dict-enter"></button>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+            <span style="font-size:12px">Zostaw kopię w schowku</span>
+            <button type="button" class="switch" role="switch" aria-checked="${keepClip}" id="sb-dict-clip"></button>
+          </div>
+        </div>
+      `;
+      document.getElementById("sb-dict-enter").onclick = () => { pressEnter = !pressEnter; draw(); };
+      document.getElementById("sb-dict-clip").onclick = () => { keepClip = !keepClip; draw(); };
+      document.getElementById("sb-dict-sim").onclick = () => {
+        phase = "mic"; draw();
+        setTimeout(() => { if (state.selectedId === "global-dictation") { phase = "listening"; draw(); } }, 550);
+        setTimeout(() => { if (state.selectedId === "global-dictation") { phase = "done"; draw(); } }, 2100);
+      };
+    };
+    draw();
+  }
+
+  // 5. Piaskownica „Posprzątaj” sesje (podgląd dry-run)
+  function renderCleanupSandbox() {
+    let items = [
+      { id: "c1", name: "wyglad/spis-funkcji", meta: "Bezczynna 3 h · czyste worktree", checked: true, locked: false },
+      { id: "c2", name: "fix/dictation-pause", meta: "Zakończony rój · bez zmian lokalnych", checked: true, locked: false },
+      { id: "c3", name: "feat/mobile-bg", meta: "Bezczynna 5 h · czyste worktree", checked: true, locked: false },
+      { id: "c4", name: "wip/auth-refactor", meta: "Zostaje — 2 niezapisane pliki", checked: false, locked: true },
+    ];
+    let cleaned = false;
+
+    const draw = () => {
+      const count = items.filter((i) => i.checked && !i.locked).length;
+      els.tryBody.innerHTML = `
+        <p class="sb-note">Tryb podglądu (dry-run). Desk nigdy nie zamyka sesji z niezapisanymi zmianami ani otwartą prośbą o zgodę.</p>
+        ${cleaned ? `
+          <div class="latarnia-ok">
+            <strong style="font-size:13px;color:var(--emerald)">Symulacja: zamknięto ${count} czyste sesje</strong>
+            <p class="sb-note">Sesja <span class="mono">wip/auth-refactor</span> pozostała nietknięta. W prawdziwym Desku zwolniłoby to ~1,4 GB RAM.</p>
+            <div><button type="button" class="btn btn-ghost" id="sb-clean-undo">Cofnij podgląd</button></div>
+          </div>
+        ` : `
+          <div style="display:flex;flex-direction:column;gap:8px">
+            ${items.map((i) => `
+              <div class="clean-item ${i.locked ? "is-locked" : ""}">
+                <label>
+                  <input type="checkbox" data-cid="${i.id}" ${i.checked ? "checked" : ""} ${i.locked ? "disabled" : ""} />
+                  <span>
+                    <strong class="mono" style="display:block;font-size:12px">${i.name}</strong>
+                    <span class="sb-note" style="font-size:11px">${i.meta}</span>
+                  </span>
+                </label>
+                ${i.locked ? `<span class="status-pill status-permission">Chroniona</span>` : ""}
+              </div>
+            `).join("")}
+          </div>
+          <button type="button" class="btn btn-primary" id="sb-clean-go" ${count === 0 ? "disabled" : ""}>Symuluj posprzątanie (${count})</button>
+        `}
+      `;
+      els.tryBody.querySelectorAll("[data-cid]").forEach((cb) => {
+        cb.onchange = () => {
+          const it = items.find((x) => x.id === cb.getAttribute("data-cid"));
+          if (it) it.checked = cb.checked;
+          draw();
+        };
+      });
+      const go = document.getElementById("sb-clean-go");
+      if (go) go.onclick = () => { cleaned = true; draw(); };
+      const undo = document.getElementById("sb-clean-undo");
+      if (undo) undo.onclick = () => { cleaned = false; draw(); };
+    };
+    draw();
+  }
+
+  // 6. Piaskownica konfliktu plików
+  function renderConflictSandbox() {
+    els.tryBody.innerHTML = `
+      <p class="sb-note">Gdy dwie sesje dotykają tego samego pliku, Desk pokazuje ostrzeżenie przed nadpisaniem zmian.</p>
+      <div class="latarnia">
+        <div class="latarnia-head">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 9v4m0 4h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>
+          <div>
+            <strong style="font-size:13px">Ten plik edytuje też inna sesja</strong>
+            <p class="sb-note" style="margin-top:2px">Sesja <strong>wyglad/spis-funkcji</strong> i sesja <strong>fix/settings-jump</strong> zmieniają jednocześnie ten sam plik.</p>
+          </div>
+        </div>
+        <div class="latarnia-cmd">apps/desktop/src/routes/settings.tsx</div>
+        <div class="latarnia-actions">
+          <button type="button" class="btn btn-ghost" id="sb-conf-open">Pokaż drugą sesję</button>
+          <button type="button" class="btn btn-primary" id="sb-conf-wt">Użyj osobnego worktree</button>
+        </div>
+      </div>
+    `;
+    document.getElementById("sb-conf-open").onclick = () => showToast("Otworzy sesję fix/settings-jump.");
+    document.getElementById("sb-conf-wt").onclick = () => showToast("W prawdziwym Desku przeniesie pracę do izolowanego worktree.");
+  }
+
+  // Podgląd przejścia dla funkcji z własnym ekranem
+  function renderNavPreview(f) {
+    els.tryBody.innerHTML = `
+      <div class="sb-card">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <strong style="font-size:12px">Cel przejścia</strong>
+          ${statusBadgeHtml(f.status)}
+        </div>
+        <div class="latarnia-cmd">${f.target}</div>
+        <p class="sb-note">${f.desc}</p>
+        ${f.status === "macos" ? `<p class="sb-note" style="color:var(--amber)">Uwaga: nagrywanie i powtarzanie na żywo działa obecnie na macOS. Na Windows i Linuksie ta karta pokazuje jasny komunikat zamiast błędu.</p>` : ""}
+        ${f.status === "permission" ? `<p class="sb-note" style="color:var(--amber)">Przed pierwszym użyciem Desk poprowadzi Cię do zgód systemu macOS (Dostępność i Nagrywanie ekranu).</p>` : ""}
+        <button type="button" class="btn btn-primary" id="sb-nav-go">Przejdź do ${f.target}</button>
+      </div>
+    `;
+    document.getElementById("sb-nav-go").onclick = () => {
+      showToast(`Przejście do ${f.target} (symulacja makiety)`);
+    };
+  }
+
+  // Zdarzenia listy
+  els.groups.addEventListener("click", (e) => {
+    const tryBtn = e.target.closest("[data-try]");
+    if (tryBtn) { openTry(tryBtn.getAttribute("data-try")); return; }
+
+    const tog = e.target.closest("[data-toggle]");
+    if (tog) {
+      const f = FEATURES.find((x) => x.id === tog.getAttribute("data-toggle"));
+      if (f) {
+        f.status = f.status === "enabled" ? "disabled" : "enabled";
+        renderList();
+        showToast(`${f.name}: ${f.status === "enabled" ? "włączono" : "wyłączono"}`);
+      }
+      return;
+    }
+
+    const setBtn = e.target.closest("[data-setting]");
+    if (setBtn) {
+      showToast(`Otworzy: Ustawienia → ${setBtn.getAttribute("data-setting")}`);
+    }
+  });
+
+  // Filtry i szukanie
+  els.search.addEventListener("input", () => { state.query = els.search.value; renderList(); });
+  els.clear.addEventListener("click", () => { state.query = ""; els.search.value = ""; els.search.focus(); renderList(); });
+
+  document.getElementById("status-filter").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-filter]");
+    if (!btn) return;
+    state.filter = btn.getAttribute("data-filter");
+    document.querySelectorAll("#status-filter [data-filter]").forEach((b) => b.setAttribute("aria-pressed", String(b === btn)));
+    renderList();
+  });
+
+  document.getElementById("cat-filter").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-cat]");
+    if (!btn) return;
+    state.cat = btn.getAttribute("data-cat");
+    document.querySelectorAll("#cat-filter [data-cat]").forEach((b) => b.setAttribute("aria-pressed", String(b === btn)));
+    renderList();
+  });
+
+  document.getElementById("btn-reset-filters").addEventListener("click", () => {
+    state.query = ""; state.filter = "all"; state.cat = "all";
+    els.search.value = "";
+    document.querySelectorAll("#status-filter [data-filter]").forEach((b) => b.setAttribute("aria-pressed", String(b.getAttribute("data-filter") === "all")));
+    document.querySelectorAll("#cat-filter [data-cat]").forEach((b) => b.setAttribute("aria-pressed", String(b.getAttribute("data-cat") === "all")));
+    document.getElementById("btn-state-ok").click();
+    renderList();
+  });
+
+  document.getElementById("try-close").addEventListener("click", closeDrawer);
+  document.getElementById("try-done").addEventListener("click", closeDrawer);
+  els.scrim.addEventListener("click", closeDrawer);
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && state.selectedId) closeDrawer(); });
+
+  document.querySelectorAll("[data-nav-toast]").forEach((b) => {
+    b.addEventListener("click", () => showToast(`Sekcja „${b.getAttribute("data-nav-toast")}” pozostaje bez zmian.`));
+  });
+
+  // Pasek sterowania makietą: motyw, 800x500, stany
+  const setSeg = (ids, activeId) => ids.forEach((id) => document.getElementById(id).setAttribute("aria-pressed", String(id === activeId)));
+
+  document.getElementById("btn-dark").onclick = () => { document.documentElement.setAttribute("data-theme", "obsidian"); setSeg(["btn-dark", "btn-light"], "btn-dark"); };
+  document.getElementById("btn-light").onclick = () => { document.documentElement.setAttribute("data-theme", "light"); setSeg(["btn-dark", "btn-light"], "btn-light"); };
+
+  document.getElementById("btn-wide").onclick = () => { els.win.classList.remove("is-compact"); setSeg(["btn-wide", "btn-800"], "btn-wide"); };
+  document.getElementById("btn-800").onclick = () => { els.win.classList.add("is-compact"); setSeg(["btn-wide", "btn-800"], "btn-800"); };
+
+  document.getElementById("btn-state-ok").onclick = () => {
+    state.errorMode = false; state.query = ""; els.search.value = "";
+    setSeg(["btn-state-ok", "btn-state-empty", "btn-state-err"], "btn-state-ok");
+    renderList();
+  };
+  document.getElementById("btn-state-empty").onclick = () => {
+    state.errorMode = false; state.query = "nieistniejaca funkcja"; els.search.value = state.query;
+    setSeg(["btn-state-ok", "btn-state-empty", "btn-state-err"], "btn-state-empty");
+    renderList();
+  };
+  document.getElementById("btn-state-err").onclick = () => {
+    state.errorMode = true; state.query = ""; els.search.value = "";
+    setSeg(["btn-state-ok", "btn-state-empty", "btn-state-err"], "btn-state-err");
+    renderList();
+  };
+  document.getElementById("btn-retry-err").onclick = () => {
+    document.getElementById("btn-state-ok").click();
+    showToast("Stan zgód i serwerów MCP odświeżony.");
+  };
+
+  renderList();
+})();
+</script>
+</body>
+</html>
