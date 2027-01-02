@@ -3076,6 +3076,26 @@ export interface McpNotificationEvent {
   session: string;
 }
 
+export type LazyMcpServerState = "waiting" | "running" | "eager" | "error";
+
+export interface LazyMcpServerStatus {
+  id: string;
+  name: string;
+  command: string;
+  state: LazyMcpServerState;
+  eager: boolean;
+  builtin: boolean;
+  toolsCount: number;
+  cacheUpdatedAt: number;
+  error: string | null;
+  errorDetail: string | null;
+}
+
+export interface LazyMcpOverview {
+  enabled: boolean;
+  servers: LazyMcpServerStatus[];
+}
+
 // ── Desk 2.0: Local 24/7 guardian (apps/desktop/src-tauri/src/guardian/) ────
 
 export const GUARDIAN_DOWNLOAD_EVENT = "guardian://download";

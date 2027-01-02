@@ -76,6 +76,7 @@ pub mod mirror;
 #[doc(hidden)]
 pub mod mac_keys;
 pub mod mcp;
+pub mod mcp_proxy;
 pub mod memory;
 pub mod model_benchmarks;
 pub mod rejected;
@@ -4925,6 +4926,33 @@ fn mcp_status(mcp: State<mcp::AppMcp>) -> mcp::McpStatus {
 }
 
 #[tauri::command(async)]
+fn mcp_lazy_overview() -> mcp_proxy::LazyMcpOverview {
+    mcp_proxy::overview(&env::support_dir())
+}
+
+#[tauri::command(async)]
+fn mcp_lazy_set_enabled(lock: State<lock::Lock>, enabled: bool) -> Result<mcp_proxy::LazyMcpOverview, String> {
+    unlocked(&lock)?;
+    mcp_proxy::set_enabled(&env::support_dir(), enabled)?;
+    Ok(mcp_proxy::overview(&env::support_dir()))
+}
+
+#[tauri::command(async)]
+fn mcp_lazy_set_eager(lock: State<lock::Lock>, name: String, eager: bool) -> Result<mcp_proxy::LazyMcpOverview, String> {
+    unlocked(&lock)?;
+    mcp_proxy::set_server_eager(&env::support_dir(), &name, eager)?;
+    Ok(mcp_proxy::overview(&env::support_dir()))
+}
+
+#[tauri::command]
+async fn mcp_lazy_refresh(lock: State<'_, lock::Lock>, id: String) -> Result<mcp_proxy::LazyMcpServerStatus, String> {
+    unlocked(&lock)?;
+    tauri::async_runtime::spawn_blocking(move || mcp_proxy::probe_refresh(&env::support_dir(), &id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command(async)]
 fn mcp_pending_approvals(mcp: State<mcp::AppMcp>) -> Vec<mcp::PendingApproval> {
     mcp.0.pending_approvals()
 }
@@ -6230,6 +6258,10 @@ pub fn run() {
             review_dispatch_workflow,
             review_rerun_workflow,
             mcp_status,
+            mcp_lazy_overview,
+            mcp_lazy_set_enabled,
+            mcp_lazy_set_eager,
+            mcp_lazy_refresh,
             mcp_pending_approvals,
             mcp_answer_approval,
             mcp_action_log,
@@ -7009,6 +7041,10 @@ mod acl_tests {
             "mirror_interrupt",
             "mirror_answer",
             "mcp_status",
+            "mcp_lazy_overview",
+            "mcp_lazy_set_enabled",
+            "mcp_lazy_set_eager",
+            "mcp_lazy_refresh",
             "mcp_pending_approvals",
             "mcp_answer_approval",
             "mcp_action_log",

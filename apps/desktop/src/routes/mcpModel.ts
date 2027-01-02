@@ -1,4 +1,10 @@
-import type { McpActionDecision, McpActionLogEntry, McpStatus } from "@desk2/protocol";
+import type {
+  LazyMcpOverview,
+  LazyMcpServerState,
+  McpActionDecision,
+  McpActionLogEntry,
+  McpStatus,
+} from "@desk2/protocol";
 
 export interface McpLogRowView {
   id: string;
@@ -69,6 +75,59 @@ export function mcpLogRows(
 export function totalMcpReads(status: Pick<McpStatus, "readCounts"> | null | undefined): number {
   if (!status?.readCounts) return 0;
   return Object.values(status.readCounts).reduce((sum, n) => sum + (Number.isFinite(n) ? n : 0), 0);
+}
+
+export interface LazyMcpRowView {
+  id: string;
+  name: string;
+  command: string;
+  stateLabel: string;
+  stateBadgeClass: string;
+  eager: boolean;
+  builtin: boolean;
+  toolsText: string;
+  error: string;
+  errorDetail: string;
+}
+
+const LAZY_STATE_LABEL: Record<LazyMcpServerState, string> = {
+  waiting: "Czeka na użycie",
+  running: "Działa",
+  eager: "Zawsze od startu",
+  error: "Błąd startu",
+};
+
+const LAZY_STATE_CLASS: Record<LazyMcpServerState, string> = {
+  waiting: "badge",
+  running: "badge t-emerald",
+  eager: "badge t-amber",
+  error: "badge t-rose",
+};
+
+export function lazyMcpServerRows(
+  overview: LazyMcpOverview | null | undefined,
+  tr: (text: string) => string = (s) => s,
+): LazyMcpRowView[] {
+  if (!overview?.servers?.length) return [];
+  return overview.servers.map((s) => {
+    const effectiveState: LazyMcpServerState = s.error
+      ? "error"
+      : !overview.enabled || s.eager
+        ? "eager"
+        : s.state;
+    return {
+      id: s.id,
+      name: s.name,
+      command: s.command,
+      stateLabel: tr(LAZY_STATE_LABEL[effectiveState] ?? effectiveState),
+      stateBadgeClass: LAZY_STATE_CLASS[effectiveState] ?? "badge",
+      eager: s.eager,
+      builtin: s.builtin,
+      toolsText: s.toolsCount > 0 ? `${s.toolsCount} ${tr("narzędzi")}` : tr("Brak listy w cache"),
+      error: s.error ?? "",
+      errorDetail: s.errorDetail ?? "",
+    };
+  });
 }
 
 export function formatMcpTodayUsage(

@@ -274,6 +274,8 @@ import type {
   RestoredSession,
   McpPlanItem,
   McpStatus,
+  LazyMcpOverview,
+  LazyMcpServerStatus,
   GuardianAlertEvent,
   GuardianClassifyResult,
   GuardianDownloadEvent,
@@ -3165,6 +3167,63 @@ export const api = {
     isTauriRuntime() ? listen<McpActionLogEntry>(MCP_ACTION_LOG_EVENT, (ev) => cb(ev.payload)) : () => {},
   onMcpNotification: async (cb: (ev: McpNotificationEvent) => void): Promise<() => void> =>
     isTauriRuntime() ? listen<McpNotificationEvent>(MCP_NOTIFICATION_EVENT, (ev) => cb(ev.payload)) : () => {},
+
+  // --- Lazy-start stdio MCP proxy (mcp_proxy/) ---
+  mcpLazyOverview: async (): Promise<LazyMcpOverview> =>
+    isTauriRuntime()
+      ? invoke<LazyMcpOverview>("mcp_lazy_overview")
+      : {
+          enabled: true,
+          servers: [
+            {
+              id: "browser-use",
+              name: "browser-use",
+              command: "uvx --python 3.12 browser-use@latest --cli-mcp",
+              state: "waiting",
+              eager: false,
+              builtin: false,
+              toolsCount: 4,
+              cacheUpdatedAt: Math.floor(Date.now() / 1000) - 600,
+              error: null,
+              errorDetail: null,
+            },
+            {
+              id: "osmates",
+              name: "osmates",
+              command: "/Applications/OSMates.app/Contents/Helpers/osmates mcp",
+              state: "running",
+              eager: false,
+              builtin: false,
+              toolsCount: 18,
+              cacheUpdatedAt: Math.floor(Date.now() / 1000) - 1800,
+              error: null,
+              errorDetail: null,
+            },
+          ],
+        },
+  mcpLazySetEnabled: async (enabled: boolean): Promise<LazyMcpOverview> =>
+    isTauriRuntime()
+      ? invoke<LazyMcpOverview>("mcp_lazy_set_enabled", { enabled })
+      : { enabled, servers: [] },
+  mcpLazySetEager: async (name: string, eager: boolean): Promise<LazyMcpOverview> =>
+    isTauriRuntime()
+      ? invoke<LazyMcpOverview>("mcp_lazy_set_eager", { name, eager })
+      : { enabled: true, servers: [] },
+  mcpLazyRefresh: async (id: string): Promise<LazyMcpServerStatus> =>
+    isTauriRuntime()
+      ? invoke<LazyMcpServerStatus>("mcp_lazy_refresh", { id })
+      : {
+          id,
+          name: id,
+          command: id,
+          state: "waiting",
+          eager: false,
+          builtin: false,
+          toolsCount: 0,
+          cacheUpdatedAt: Math.floor(Date.now() / 1000),
+          error: null,
+          errorDetail: null,
+        },
 
   // --- Local 24/7 guardian (guardian/) ---
   guardianStatus: async (): Promise<GuardianStatus> =>

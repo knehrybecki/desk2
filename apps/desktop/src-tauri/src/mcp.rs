@@ -2614,6 +2614,7 @@ impl McpEngine {
                 for server in browser_servers {
                     config["mcpServers"][&server.name] = server.config.clone();
                 }
+                crate::mcp_proxy::wrap_claude_mcp_json(&self.support_dir, &mut config);
                 let path = sessions_dir(&self.support_dir).join(format!("{slug}.json"));
                 write_json(&path, &config)?;
                 config_path = Some(path);

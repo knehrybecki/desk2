@@ -41,6 +41,16 @@ fn main() {
                 }
             }
         }
+        Some("--mcp-proxy") => {
+            match desk_lib::mcp_proxy::cli_proxy(&args[1..]) {
+                Ok(code) if code == 0 => {}
+                Ok(code) => std::process::exit(code),
+                Err(e) => {
+                    eprintln!("{e}");
+                    std::process::exit(1);
+                }
+            }
+        }
         _ => desk_lib::run(),
     }
 }

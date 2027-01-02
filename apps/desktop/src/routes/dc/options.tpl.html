@@ -368,6 +368,36 @@
 </div>
 </div>
 <div class="surface card stack">
+<div class="between">
+  <div>
+    <h2 class="section">Uruchamiaj serwery MCP dopiero przy pierwszym użyciu</h2>
+    <span class="opt-hint">Desk zapamiętuje listę narzędzi i uruchamia lokalny proces serwera dopiero przy pierwszym wywołaniu narzędzia (osobny proces na sesję, w jej folderze). Hamulec nadal widzi każde wywołanie.</span>
+  </div>
+  <button class="switch" role="switch" aria-label="Uruchamiaj serwery MCP dopiero przy pierwszym użyciu" aria-checked="{{lazyMcpEnabled}}" onClick="{{toggleLazyMcp}}"></button>
+</div>
+<sc-if value="{{hasLazyMcpServers}}" hint-placeholder-val="{{false}}">
+<div class="stack" style="gap: 8px">
+<sc-for list="{{lazyMcpServers}}" as="ls" hint-placeholder-count="3">
+<div class="between wrap" style="gap: 8px; padding-top: 8px; border-top: 1px solid var(--hairline)">
+  <div class="stack" style="gap: 4px; min-width: 0; flex: 1 1 220px">
+    <div class="row wrap" style="gap: 8px">
+      <span class="ui-strong">{{ls.name}}</span>
+      <span class="{{ls.stateBadgeClass}}">{{ls.stateLabel}}</span>
+      <span class="caption muted">{{ls.toolsText}}</span>
+    </div>
+    <span class="mono caption subtle">{{ls.command}}</span>
+    <sc-if value="{{ls.error}}" hint-placeholder-val="{{false}}"><div role="alert" class="t-rose caption">{{ls.error}}</div></sc-if>
+  </div>
+  <div class="row wrap" style="gap: 10px">
+    <label class="row" style="gap: 6px"><span class="caption muted">Uruchamiaj z każdą sesją</span><button class="switch" role="switch" aria-label="Uruchamiaj z każdą sesją" aria-checked="{{ls.eager}}" disabled="{{ls.eagerDisabled}}" onClick="{{ls.toggleEager}}"></button></label>
+    <button class="btn-ghost" disabled="{{ls.busy}}" onClick="{{ls.refresh}}">Odśwież listę narzędzi</button>
+  </div>
+</div>
+</sc-for>
+</div>
+</sc-if>
+</div>
+<div class="surface card stack">
 <div class="between"><div><h2 class="section">Limit zagnieżdżenia workerów</h2><span class="opt-hint">Limit nowych sesji tworzonych przez Desk MCP. Przy 1 tylko sesja główna uruchamia workery. Nie ogranicza sub-agentów wewnątrz samego CLI.</span></div>
 <div class="opt-stepper">
 <button class="icon-btn" aria-label="Mniej poziomów" disabled="{{nest.atMin}}" onClick="{{nest.down}}">−</button>
