@@ -76,6 +76,7 @@ pub mod mirror;
 #[doc(hidden)]
 pub mod mac_keys;
 pub mod mcp;
+pub mod mcp_proxy;
 pub mod memory;
 pub mod model_benchmarks;
 pub mod rejected;
