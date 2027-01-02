@@ -2348,7 +2348,7 @@ mod imp {
                                     let before = read_linux_tree_for(&front, HOVER_READ_LIMIT, false)
                                         .ok()
                                         .flatten()
-                                        .map(|t| t.view);
+                                        .map(|t| t.view.clone());
                                     let r = h.rect;
                                     let app_id = h.app.clone();
                                     let app_name = h.app_name.clone();
