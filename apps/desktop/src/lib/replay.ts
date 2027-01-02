@@ -632,9 +632,9 @@ export function validateReplayVoice(
 // Human-readable formatting for steps, counts, risk questions & stop reasons
 // ---------------------------------------------------------------------------
 
-/** Turns a bundle identifier like `com.apple.Safari` or `com.example.sprzedaz` into a clean display name. */
+/** Turns a bundle identifier (`com.apple.Safari`) or Windows exe (`notepad.exe`) into a clean display name. */
 export function appDisplayName(app: string): string {
-  const trimmed = app.trim();
+  const trimmed = app.trim().replace(/\.exe$/i, "");
   if (!trimmed) return "";
   if (!trimmed.includes(".")) return trimmed;
   const tail = trimmed.split(".").pop() ?? trimmed;

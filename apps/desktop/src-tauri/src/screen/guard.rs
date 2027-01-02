@@ -140,7 +140,7 @@ pub(crate) fn input_monitoring_available() -> bool {
 
 /// Enables or disables the OS global input monitor for step recording.
 /// Dispatches to the AppKit main thread on macOS so `NSEvent` monitors are always managed there.
-#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux", target_os = "windows")), allow(dead_code))]
 pub(crate) fn set_recording(app: &AppHandle, on: bool) -> Result<(), String> {
     RECORDING.store(on, Ordering::SeqCst);
     #[cfg(target_os = "macos")]
@@ -169,6 +169,12 @@ pub(crate) fn set_recording(app: &AppHandle, on: bool) -> Result<(), String> {
     }
 }
 
+/// Ensures the Windows Esc Esc and physical-consent-click hooks are active before replay playback starts.
+#[cfg(target_os = "windows")]
+pub(crate) fn ensure_replay_guard(app: &AppHandle) {
+    let _ = apply_guard(app);
+}
+
 fn stop_requested(tap: &mut DoubleTap, computer_enabled: bool, live: bool, at: Instant) -> bool {
     (computer_enabled || live) && tap.press(at)
 }
@@ -176,10 +182,11 @@ fn stop_requested(tap: &mut DoubleTap, computer_enabled: bool, live: bool, at: I
 fn pressed(app: &AppHandle) {
     let computer = COMPUTER.load(Ordering::SeqCst);
     let rec = recording();
+    let playing = super::replay::is_playing();
     if stop_requested(
         &mut TAP.lock().unwrap(),
         computer,
-        live() != Live::Off || rec,
+        live() != Live::Off || rec || playing,
         Instant::now(),
     ) {
         stop_live();
@@ -1037,6 +1044,16 @@ mod win_monitor {
         top == main
     }
 
+    fn point_in_own_window(pt: POINT) -> bool {
+        let hit = unsafe { WindowFromPoint(pt) };
+        if hit.0.is_null() {
+            return false;
+        }
+        let root = unsafe { GetAncestor(hit, GA_ROOT) };
+        let top = if root.0.is_null() { hit } else { root };
+        super::super::win::is_ours(top)
+    }
+
     fn plain_modifiers() -> bool {
         unsafe {
             GetAsyncKeyState(i32::from(VK_CONTROL.0)) >= 0
@@ -1060,7 +1077,9 @@ mod win_monitor {
                 if down {
                     if !ESC_DOWN.swap(true, Ordering::Relaxed)
                         && (super::live() != super::Live::Off
-                            || super::COMPUTER.load(Ordering::Relaxed))
+                            || super::COMPUTER.load(Ordering::Relaxed)
+                            || super::recording()
+                            || super::super::replay::is_playing())
                     {
                         super::pressed(app);
                     }
@@ -1153,7 +1172,18 @@ mod win_monitor {
                         GestureKind as Gesture, GesturePhase as Phase,
                         record_local_gesture as record,
                     };
-                    if point_in_main(info.pt, false) {
+                    let in_main = point_in_main(info.pt, false);
+                    let in_own = in_main || point_in_own_window(info.pt);
+                    if in_own {
+                        if physical && plain_modifiers() {
+                            super::super::replay::witness_consent_click(Instant::now());
+                        } else if !physical {
+                            super::super::replay::clear_consent_click();
+                        }
+                    } else if !physical {
+                        super::super::replay::clear_consent_click();
+                    }
+                    if in_main {
                         if physical && plain_modifiers() {
                             consent::pressed(Instant::now());
                             record(app, Gesture::Pointer, Phase::Press);
@@ -1173,7 +1203,18 @@ mod win_monitor {
                         GestureKind as Gesture, GesturePhase as Phase,
                         record_local_gesture as record,
                     };
-                    if point_in_main(info.pt, false) {
+                    let in_main = point_in_main(info.pt, false);
+                    let in_own = in_main || point_in_own_window(info.pt);
+                    if in_own {
+                        if physical && plain_modifiers() {
+                            super::super::replay::witness_consent_click(Instant::now());
+                        } else if !physical {
+                            super::super::replay::clear_consent_click();
+                        }
+                    } else if !physical {
+                        super::super::replay::clear_consent_click();
+                    }
+                    if in_main {
                         if physical && plain_modifiers() {
                             consent::released(Instant::now());
                             record(app, Gesture::Pointer, Phase::Release);

@@ -631,7 +631,7 @@ fn build_subtree_cache(uia: &IUIAutomation) -> Result<IUIAutomationCacheRequest,
 }
 
 /// Without its place in the tree, so that `invoke_control` can tell that the element under the point is the one that was meant.
-fn element_key(control_type: i32, name: &str, rect: &Rect) -> u64 {
+pub(super) fn element_key(control_type: i32, name: &str, rect: &Rect) -> u64 {
     let mut h = DefaultHasher::new();
     control_type.hash(&mut h);
     name.hash(&mut h);
