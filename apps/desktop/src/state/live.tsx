@@ -22,6 +22,9 @@ import { showVoice } from "@/lib/keptChats";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import { useDeskLocked } from "@/components/lockContext";
 import { useToast } from "@/components/ui/toast";
+import { useTr } from "@/dc/useTr";
+import { consumeDictatedEdit, rememberDictatedField } from "@/lib/dictationWords";
+import { parseOwnerShell } from "@/lib/ownerShell";
 import { useChatsCore } from "./chats";
 import { useDesk } from "./deskContext";
 import {
@@ -66,10 +69,12 @@ function insertIntoActiveDeskInput(text: string): boolean {
       /* ignore non-text input types */
     }
     active.dispatchEvent(new Event("input", { bubbles: true }));
+    rememberDictatedField(active, text, next);
     return true;
   }
   if (active.isContentEditable) {
     document.execCommand("insertText", false, text);
+    rememberDictatedField(active, text);
     return true;
   }
   return false;
@@ -151,6 +156,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
   const { store: chats } = useChatsCore();
   const { layout, agents, updateLayout } = useDesk();
   const toast = useToast();
+  const tr = useTr();
   const computerVoice = useMemo(() => new ComputerVoice(computer.request), []);
   const navigate = useNavigate();
   const locked = useDeskLocked();
@@ -171,6 +177,55 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
     enabled: !fixture && typeof api.localGrounderStatus === "function",
   });
   useEffect(() => rememberLocalClickModel(grounderStatus.data), [grounderStatus.data]);
+
+  // Stage 2: observe user corrections of dictated text inside Desk fields and offer a discreet Undo toast.
+  useEffect(() => {
+    const checkTarget = (target: EventTarget | null) => {
+      if (!(target instanceof HTMLElement) || isPasswordInput(target)) return;
+      const edit = consumeDictatedEdit(target);
+      if (!edit) return;
+      const isShell = parseOwnerShell(edit.edited).kind === "shell";
+      void api
+        .dictationWordsObserveEdit(edit.dictated, edit.edited, false, isShell)
+        .then((outcome) => {
+          for (const entry of outcome.learned) {
+            const from = entry.heard || entry.word;
+            const label = tr("Zapamiętano: {heard} → {word}")
+              .replace("{heard}", from)
+              .replace("{word}", entry.word);
+            toast(label, tr("Cofnij"), () => {
+              void api
+                .dictationWordsDelete(entry.id, true)
+                .then(() => {
+                  toast(
+                    tr("Cofnięto i zablokowano: {heard} → {word}")
+                      .replace("{heard}", from)
+                      .replace("{word}", entry.word),
+                  );
+                })
+                .catch(() => {});
+            });
+          }
+        })
+        .catch(() => {});
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+        checkTarget(e.target);
+      }
+    };
+    const onFocusOut = (e: FocusEvent) => {
+      checkTarget(e.target);
+    };
+
+    document.addEventListener("keydown", onKeyDown, true);
+    document.addEventListener("focusout", onFocusOut, true);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown, true);
+      document.removeEventListener("focusout", onFocusOut, true);
+    };
+  }, [toast, tr]);
   const [previewFnOn, setFnOnState] = React.useState(() => store()?.getItem(FN_KEY) !== "0");
   const fnOn = fixture ? previewFnOn : shortcut.data?.active === "Fn";
   const [fnHold, setFnHold] = React.useState(false);

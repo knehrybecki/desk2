@@ -54,6 +54,7 @@ export const SETTING_ROWS: readonly SettingRow[] = [
   row("chat", "dictation", "Dyktowanie", "mikrofon dyktuj dictation"),
   row("chat", "dictation-enter", "Enter po wpisaniu", "dyktowanie wyślij dictation send"),
   row("chat", "dictation-copy", "Zostaw kopię w schowku", "dyktowanie skopiuj clipboard dictation copy"),
+  row("chat", "dictation-words", "Moje słowa", "słownik dyktowanie tinyasr poprawki nauka words dictionary"),
   row("browser", "browser-use", "opt.browser.use", "przeglądarka profil chrome brave browseros"),
   row("browser", "computer-use", "opt.computer.use", "komputer sterowanie klikanie ekran na żywo live screen"),
   row("browser", "logins", "opt.browser.profiles", "logowania ciasteczka cookies chrome brave browseros"),

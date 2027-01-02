@@ -196,12 +196,25 @@ fn hint_score_for_profile(profile: HintProfile) -> f32 {
     }
 }
 
-#[derive(Default)]
 struct HintCache {
+    version: u64,
     entry: Option<(&'static str, HintProfile, Vec<String>, Instant)>,
 }
 
+impl Default for HintCache {
+    fn default() -> Self {
+        Self {
+            version: 1,
+            entry: None,
+        }
+    }
+}
+
 impl HintCache {
+    fn version(&self) -> u64 {
+        self.version
+    }
+
     fn get(&mut self, lang: &'static str, profile: HintProfile) -> Vec<String> {
         if let Some((cached_lang, cached_profile, cached_hints, at)) = &self.entry
             && *cached_lang == lang
@@ -219,6 +232,11 @@ impl HintCache {
     }
 
     fn clear(&mut self) {
+        self.entry = None;
+    }
+
+    fn invalidate_user_words(&mut self) {
+        self.version = self.version.saturating_add(1);
         self.entry = None;
     }
 }
@@ -287,6 +305,7 @@ struct TinyRecognizer {
     model_dir: PathBuf,
     hint_profile: HintProfile,
     hint_score: f32,
+    hints_version: u64,
 }
 
 impl TinyRecognizer {
@@ -297,6 +316,7 @@ impl TinyRecognizer {
         profile: HintProfile,
         hints: &[String],
         hint_score: f32,
+        hints_version: u64,
         timeout: Duration,
     ) -> Result<Self, String> {
         let threads = std::thread::available_parallelism()
@@ -363,6 +383,7 @@ impl TinyRecognizer {
             model_dir: model_dir.to_path_buf(),
             hint_profile: profile,
             hint_score,
+            hints_version,
         };
         let ready = this
             .replies
@@ -383,8 +404,10 @@ impl TinyRecognizer {
         self.lang == lang && self.model_dir == model_dir
     }
 
-    fn needs_hints(&self, profile: HintProfile, score: f32) -> bool {
-        self.hint_profile != profile || (self.hint_score - score).abs() >= 0.01
+    fn needs_hints(&self, profile: HintProfile, score: f32, version: u64) -> bool {
+        self.hint_profile != profile
+            || (self.hint_score - score).abs() >= 0.01
+            || self.hints_version != version
     }
 
     fn ensure_hints(
@@ -392,14 +415,16 @@ impl TinyRecognizer {
         profile: HintProfile,
         hints: &[String],
         score: f32,
+        version: u64,
         timeout: Duration,
     ) -> Result<(), String> {
-        if !self.needs_hints(profile, score) {
+        if !self.needs_hints(profile, score, version) {
             return Ok(());
         }
         self.send_hints(hints, score, timeout)?;
         self.hint_profile = profile;
         self.hint_score = score;
+        self.hints_version = version;
         Ok(())
     }
 
@@ -663,7 +688,10 @@ fn active_tiny_target(app: &AppHandle) -> Option<(&'static str, PathBuf, &'stati
     }
 }
 
-fn collect_desk_hints_from_layout(layout: &crate::layout::Layout) -> Vec<String> {
+fn collect_desk_hints_with_user_words(
+    layout: &crate::layout::Layout,
+    user_entries: &[super::user_words::WordEntry],
+) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut push = |raw: &str| {
         if out.len() >= MAX_HINTS {
@@ -681,16 +709,11 @@ fn collect_desk_hints_from_layout(layout: &crate::layout::Layout) -> Vec<String>
             out.push(trimmed.to_string());
         }
     };
-    for word in BASE_DESK_HINTS {
-        push(word);
+    // Priority 1 & 2: User words (manual first, then most recently used learned words)
+    for word in super::user_words::collect_user_hint_words(user_entries, MAX_HINTS) {
+        push(&word);
     }
-    for entry in crate::agent_catalog::CATALOG.iter().take(12) {
-        push(entry.name);
-        push(entry.id);
-    }
-    for custom in &layout.agents {
-        push(&custom.id);
-    }
+    // Priority 3: Active project folder names, agents, and base Desk hints
     for path in layout
         .lanes
         .iter()
@@ -703,13 +726,51 @@ fn collect_desk_hints_from_layout(layout: &crate::layout::Layout) -> Vec<String>
             push(name);
         }
     }
+    for custom in &layout.agents {
+        push(&custom.id);
+    }
+    for entry in crate::agent_catalog::CATALOG.iter().take(12) {
+        push(entry.name);
+        push(entry.id);
+    }
+    for word in BASE_DESK_HINTS {
+        push(word);
+    }
     out
+}
+
+fn collect_desk_hints_from_layout(layout: &crate::layout::Layout) -> Vec<String> {
+    collect_desk_hints_with_user_words(layout, &[])
 }
 
 fn collect_desk_hints() -> Vec<String> {
     let layout_path = crate::layout::desk2_path(&crate::env::support_dir());
     let layout = crate::layout::load(&layout_path);
-    collect_desk_hints_from_layout(&layout)
+    let words_path = super::user_words::default_store_path();
+    let user_store = super::user_words::load_store(&words_path);
+    collect_desk_hints_with_user_words(&layout, &user_store.entries)
+}
+
+fn apply_user_word_replacements(text: String, record_usage: bool) -> String {
+    if text.is_empty() {
+        return text;
+    }
+    let path = super::user_words::default_store_path();
+    let mut store = super::user_words::load_store(&path);
+    if store.entries.is_empty() {
+        return text;
+    }
+    let (replaced, used_ids) = super::user_words::apply_replacements(&text, &store.entries);
+    if record_usage && !used_ids.is_empty() {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        if super::user_words::record_hits(&mut store, &used_ids, now) {
+            let _ = super::user_words::save_store(&path, &store);
+        }
+    }
+    replaced
 }
 
 fn push_unique_hint(out: &mut Vec<String>, raw: &str) {
@@ -1193,7 +1254,7 @@ impl DictJob {
                     mode,
                     allow_retry,
                 ) {
-                    Ok(t) => t,
+                    Ok(t) => apply_user_word_replacements(t, !self.partial),
                     Err(e) => {
                         if !self.partial && speech {
                             *last_recording.lock().unwrap() = Some(SavedRecording {
@@ -1325,6 +1386,8 @@ enum Job {
     Warm(AppHandle, HintProfile),
     /// User changed speech language or speech model settings.
     Reload,
+    /// User updated "Moje słowa" — refreshes TinyASR hints on next utterance without restarting helper.
+    RefreshHints,
     /// Terminate the helper cleanly before Desk exits (releases `.exe` lock on Windows updates).
     Shutdown(mpsc::SyncSender<()>),
     /// Re-run the last unheard recording through TinyASR without losing audio.
@@ -1381,6 +1444,10 @@ impl Stt {
                             tiny = None;
                             hint_cache.clear();
                         }
+                        Job::RefreshHints => {
+                            // Keep helper warm; bumped version triggers `HINTS` refresh on next job.
+                            hint_cache.invalidate_user_words();
+                        }
                         Job::Shutdown(done) => {
                             tiny = None;
                             let _ = done.send(());
@@ -1402,6 +1469,7 @@ impl Stt {
                             );
                             match res {
                                 Ok(text) if !text.is_empty() => {
+                                    let text = apply_user_word_replacements(text, true);
                                     *worker_last.lock().unwrap() = None;
                                     let ms = recording.samples.len() as u64 * 1000 / RATE as u64;
                                     publish(
@@ -1468,7 +1536,7 @@ impl Stt {
                                                 &job.session_id,
                                             ) =>
                                     {
-                                        recognized = Some(text);
+                                        recognized = Some(apply_user_word_replacements(text, !job.partial));
                                     }
                                     Ok(_) => {}
                                     Err(e) => super::transcription::report_error(&job.app, &e),
@@ -1515,6 +1583,7 @@ impl Stt {
                                     mode,
                                     allow_retry,
                                 )
+                                .map(|t| apply_user_word_replacements(t, !partial))
                             };
                             let _ = reply.send(res);
                         }
@@ -1546,6 +1615,11 @@ impl Stt {
     /// Restarts the helper on next utterance (for example after changing speech language).
     pub(crate) fn on_setting_changed(&self) {
         let _ = self.queue.try_send(Job::Reload);
+    }
+
+    /// Invalidates cached dictation hints without restarting the TinyASR helper.
+    pub(crate) fn refresh_hints(&self) {
+        let _ = self.queue.try_send(Job::RefreshHints);
     }
 
     /// Stops the sidecar process cleanly before Desk exits (critical on Windows before updater runs).
@@ -1796,6 +1870,7 @@ fn ensure_tiny_recognizer<'a>(
     let (lang, model_dir, _) =
         active_tiny_target(app).ok_or_else(|| Stt::readiness_error(app))?;
     let score = hint_score_for_profile(profile);
+    let version = hint_cache.version();
     let matches_current = matches!(
         current.as_ref(),
         Some((ActiveSttKind::Tiny, ActiveRecognizer::Tiny(helper))) if helper.matches(lang, &model_dir)
@@ -1818,19 +1893,20 @@ fn ensure_tiny_recognizer<'a>(
             profile,
             &hints,
             score,
+            version,
             TINY_START_TIMEOUT,
         )?;
         *current = Some((ActiveSttKind::Tiny, ActiveRecognizer::Tiny(engine)));
     } else {
         let needs_update = matches!(
             current.as_ref(),
-            Some((_, ActiveRecognizer::Tiny(helper))) if helper.needs_hints(profile, score)
+            Some((_, ActiveRecognizer::Tiny(helper))) if helper.needs_hints(profile, score, version)
         );
         if needs_update {
             let hints = hint_cache.get(lang, profile);
             let update_res = match current.as_mut() {
                 Some((_, ActiveRecognizer::Tiny(helper))) => {
-                    helper.ensure_hints(profile, &hints, score, TINY_PARTIAL_TIMEOUT)
+                    helper.ensure_hints(profile, &hints, score, version, TINY_PARTIAL_TIMEOUT)
                 }
                 _ => Ok(()),
             };
