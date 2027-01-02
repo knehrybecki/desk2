@@ -63,6 +63,16 @@ describe('"Done for today" and "I\'m back" in a conversation', () => {
     expect(act).not.toHaveBeenCalled();
   });
 
+  it('supports timed away voice orders (1 h and 2–4 h) and refuses invalid durations', async () => {
+    const { act, say } = desk(computer());
+    expect(await say('Wychodzę na godzinę', 'pl')).toMatch(/^Cisza do \d+:\d\d, 3 sesje pracują\.$/);
+    expect(act).toHaveBeenLastCalledWith({ act: 'start', mode: 'hour', durationMin: 60 });
+    expect(await say('Out for 3 hours', 'en')).toMatch(/^Silence until \d+:\d\d, 3 sessions are working\.$/);
+    expect(act).toHaveBeenLastCalledWith({ act: 'start', mode: 'hours', durationMin: 180 });
+    expect(await say('Wychodzę na 6 godzin', 'pl')).toBe('Wyjście czasowe może trwać 1, 2, 3 albo 4 godziny.');
+    expect(act).toHaveBeenCalledTimes(2);
+  });
+
   it('said again, keeps the hour that was chosen', async () => {
     const { act, say } = desk(computer({ evening: { night: { ...night, hour: 9 }, lid: false, lidAsks: false } }), 1);
     expect(await say('Done for today')).toBe('Silence until 9:00, 1 session is working.');

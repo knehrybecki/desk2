@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { StyleSheet, View, useWindowDimensions } from 'react-native';
-import { EVENING_HOURS, EVENING_USUAL, type PhoneComputer } from '@desk2/protocol';
+import { EVENING_AWAY_HOURS, EVENING_HOURS, EVENING_USUAL, type EveningAwayMode, type PhoneComputer } from '@desk2/protocol';
 import { BotFace } from './BotFace';
 import type { Gathered, Night, PlanRow } from './eveningPlan';
 import { Button, C, Card, Group, Icon, ICON, Mark, MEDIUM, Row, Segment, Sheet, STRONG, SwitchRow, T, themed } from './ui';
@@ -55,12 +55,16 @@ function Plan({ w, row }: { w: Words; row: PlanRow }) {
   );
 }
 
-/** What goes on until the morning, and the hour until which everything is silent. `onStart` answers what went wrong, or nothing. */
+/** What goes on until the return or morning, and the duration/hour until which everything is silent. `onStart` answers what went wrong, or nothing. */
 export function EveningSheet({ w, computer, night, plan, onStart, onClose }: {
-  w: Words; computer: PhoneComputer; night: Night | null; plan: PlanRow[]; onStart: (hour: number, lid?: boolean) => Promise<string>; onClose: () => void;
+  w: Words; computer: PhoneComputer; night: Night | null; plan: PlanRow[];
+  onStart: (hour: number, lid?: boolean, away?: { mode: EveningAwayMode; durationMin?: number }) => Promise<string>;
+  onClose: () => void;
 }) {
   const e = w.evening;
   const { fontScale } = useWindowDimensions();
+  const [mode, setMode] = useState<EveningAwayMode>(night?.mode ?? 'night');
+  const [hoursAway, setHoursAway] = useState<number>(3);
   const [hour, setHour] = useState<number>(night?.hour ?? EVENING_USUAL);
   /** Null: as it is on the computer. */
   const [chosen, setChosen] = useState<boolean | null>(null);
@@ -73,10 +77,14 @@ export function EveningSheet({ w, computer, night, plan, onStart, onClose }: {
   const asks = !was && !!evening?.lidAsks;
   const works = plan.some((r) => r.state === 'works');
   const stands = plan.filter((r) => r.state !== 'works').length;
+  const ctaLabel = mode === 'hour' ? e.goHour : mode === 'hours' ? e.goHours(hoursAway) : e.finish;
   const start = async () => {
     setBusy(true);
     setFailed('');
-    const wrong = await onStart(hour, lid === was ? undefined : lid);
+    const lidArg = lid === was ? undefined : lid;
+    const wrong = mode === 'night'
+      ? await onStart(hour, lidArg)
+      : await onStart(hour, lidArg, { mode, durationMin: mode === 'hour' ? 60 : hoursAway * 60 });
     setBusy(false);
     if (wrong) setFailed(wrong);
     else onClose();
@@ -89,14 +97,32 @@ export function EveningSheet({ w, computer, night, plan, onStart, onClose }: {
           {failed || stands ? <T look="sm" muted={!failed} color={failed ? C.minusText : undefined} accessibilityLiveRegion="polite">{failed || e.stay(stands)}</T> : null}
           <View style={s.end}>
             <Button wrap label={w.cancel} disabled={busy} onPress={onClose} style={{ flexGrow: 1, flexBasis: 90 * fontScale }} />
-            <Button wrap kind="main" label={e.finish} disabled={busy} onPress={() => { void start(); }} style={{ flexGrow: 2, flexBasis: 150 * fontScale }} />
+            <Button wrap kind="main" label={ctaLabel} disabled={busy} onPress={() => { void start(); }} style={{ flexGrow: 2, flexBasis: 150 * fontScale }} />
           </View>
         </>
       )}
     >
       <View style={{ gap: 14 }}>
+        {mode === 'night' ? (
+          <View style={{ marginHorizontal: -10, marginBottom: -10 }}>
+            <Segment name={e.pick} value={String(hour)} items={EVENING_HOURS.map((h) => ({ id: String(h), label: `${h}:00` }))} onPick={(id) => setHour(Number(id))} />
+          </View>
+        ) : mode === 'hours' ? (
+          <View style={{ marginHorizontal: -10, marginBottom: -10 }}>
+            <Segment name={e.hoursPick} value={String(hoursAway)} items={EVENING_AWAY_HOURS.map((h) => ({ id: String(h), label: `${h} h` }))} onPick={(id) => setHoursAway(Number(id))} />
+          </View>
+        ) : null}
         <View style={{ marginHorizontal: -10, marginBottom: -10 }}>
-          <Segment name={e.pick} value={String(hour)} items={EVENING_HOURS.map((h) => ({ id: String(h), label: `${h}:00` }))} onPick={(id) => setHour(Number(id))} />
+          <Segment
+            name={e.awayPick}
+            value={mode}
+            items={[
+              { id: 'hour', label: e.awayHour },
+              { id: 'hours', label: e.awayHours },
+              { id: 'night', label: e.awayNight },
+            ]}
+            onPick={(id) => setMode(id as EveningAwayMode)}
+          />
         </View>
         {works && battery && !battery.charging ? (
           <Card style={{ borderColor: C.waitingLine }}>
@@ -108,10 +134,11 @@ export function EveningSheet({ w, computer, night, plan, onStart, onClose }: {
           </Card>
         ) : null}
         <View>
-          <T accessibilityRole="header" look="h3" style={{ paddingBottom: 4 }}>{e.morning}</T>
+          <T accessibilityRole="header" look="h3" style={{ paddingBottom: 4 }}>{mode === 'night' ? e.morning : e.whileAway}</T>
           {plan.length ? plan.map((row) => <Plan key={row.key} w={w} row={row} />) : <T muted>{e.nothing}</T>}
         </View>
         <View style={s.line}><Icon d={ICON.moon} size={16} color={C.muted} /><T look="sm" muted style={{ flex: 1 }}>{e.calls}</T></View>
+        <View style={s.line}><Icon d={ICON.shield ?? ICON.moon} size={16} color={C.waiting} /><T look="sm" muted style={{ flex: 1 }}>{e.brakeNote}</T></View>
       </View>
     </Sheet>
   );

@@ -7,12 +7,12 @@ import { roomiest } from "@/lib/limitForecast";
 import { nameOf, openNotice, placeOf } from "@/lib/notices";
 import { agentName } from "@/lib/projectView";
 import { useNotices } from "@/state/notices";
-import { bestMeasureRounds, countOf, decisionsOf, doneOf, keepSent, measureCounts, measureDeltaPercent, measureOutcomeLabel, minutesOf, readSent, stoppedOf, wentOn, withSent, type Apart, type Batch, type Decisions, type Moved, type Result, type Sent, type WentOn } from "./morningModel";
+import { autoDecisionsOf, bestMeasureRounds, countOf, decisionsOf, doneOf, keepSent, measureCounts, measureDeltaPercent, measureOutcomeLabel, minutesOf, readSent, stoppedOf, wentOn, withSent, type Apart, type AutoDecisionStep, type Batch, type Decisions, type Moved, type Result, type Sent, type WentOn } from "./morningModel";
 import { accountText } from "./startEveningCards";
 import type { StartSnapshot } from "./startModel";
 import { Buttons, Head } from "./startParts";
 import type { QuestionCard } from "./startQuestions";
-import { called, clock, fill, morningTitle, spokeUp, testsNow, type Tr } from "./startText";
+import { autoDecisionCount, called, clock, fill, morningTitle, spokeUp, testsNow, type Tr } from "./startText";
 
 /** Finished work shown at once, and ordinary questions that are still whole. */
 const DONE = 5, WHOLE = 4;
@@ -27,6 +27,10 @@ export interface MorningActs {
   finish: (slug: string, account: string) => Promise<boolean>;
   /** Tells the agent to stop and to ask again. False: its conversation is gone. */
   undo: (s: Sent) => boolean;
+  /** Sends a replacement choice for a reversible default decision taken while the owner was away. */
+  changeDecision?: (d: AutoDecisionStep, nextChoice: string) => boolean;
+  /** Asks the agent to revert a reversible default decision and ask again. */
+  undoDecision?: (d: AutoDecisionStep) => boolean;
 }
 const NONE: MorningActs = { spent: async () => null, finish: async () => false, undo: () => false };
 
@@ -48,11 +52,13 @@ export function useMorning(morning: EveningMorning | undefined, snapshot: StartS
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [news, setNews] = useState("");
+  const [decisionState, setDecisionState] = useState<Record<string, { status: "changed" | "undone" | "missing"; chosen?: string }>>({});
 
   const waits = morning ? parts.waiting.filter((n) => n.kind !== "failed" && !gone.has(n.id)) : [];
   const stopped = morning ? stoppedOf(view.rows.filter((n) => !gone.has(n.id)), since) : [];
   const ready = useSettled([...waits, ...stopped]) && !busy;
   const decisions = decisionsOf(waits, asked);
+  const autoDecisions = morning ? autoDecisionsOf(morning.steps) : [];
   const done = morning ? doneOf(morning.results, parts.finished) : [];
   const on = morning ? wentOn(morning.steps, stopped) : [];
 
@@ -103,19 +109,36 @@ export function useMorning(morning: EveningMorning | undefined, snapshot: StartS
     }
     setBusy(false);
   };
+  const changeAutoDecision = (d: AutoDecisionStep, nextChoice: string) => {
+    const ok = acts.changeDecision ? acts.changeDecision(d, nextChoice) : false;
+    setDecisionState((old) => ({ ...old, [d.id]: ok ? { status: "changed", chosen: nextChoice } : { status: "missing" } }));
+    if (ok) setNews(fill(tr("Wysłano zmianę decyzji: {answer}"), { answer: nextChoice }));
+  };
+  const undoAutoDecision = (d: AutoDecisionStep) => {
+    const ok = acts.undoDecision
+      ? acts.undoDecision(d)
+      : acts.undo({ id: d.id, chat: d.chat, name: d.name, question: d.question, answer: d.chosen });
+    setDecisionState((old) => ({ ...old, [d.id]: ok ? { status: "undone" } : { status: "missing" } }));
+    if (ok) setNews(tr("Wysłano prośbę o cofnięcie decyzji."));
+  };
   if (!morning) return null;
   return {
-    morning, snapshot, acts, decisions, stopped, done, on, batches, errors, ready, busy, news, pick, takeAll, undo, finish, open,
+    morning, snapshot, acts, decisions, autoDecisions, decisionState, changeAutoDecision, undoAutoDecision, stopped, done, on, batches, errors, ready, busy, news, pick, takeAll, undo, finish, open,
     /** What was read this morning is known already. */
     unread: stopped.filter((n) => n.part === "waiting").length,
   };
 }
 export type Morning = NonNullable<ReturnType<typeof useMorning>>;
 
-const quiet = (m: Morning) => !m.stopped.length && !countOf(m.decisions) && !m.batches.length;
+const quiet = (m: Morning) => !m.stopped.length && !countOf(m.decisions) && !m.batches.length && !m.autoDecisions.length;
 
 export function morningHeadline(m: Morning, owner: string | undefined, tr: Tr): string {
   const n = countOf(m.decisions) + m.unread;
+  const isShort = m.morning.mode === "hour" || m.morning.mode === "hours";
+  if (isShort && !n && m.autoDecisions.length > 0) {
+    return called(owner, fill(tr("po powrocie: {what}"), { what: autoDecisionCount(m.autoDecisions.length, tr) }));
+  }
+  if (isShort && !n) return called(owner, tr("po powrocie: nic na Ciebie nie czeka"));
   return called(owner, n ? morningTitle(n, minutesOf(m.decisions, m.unread), tr) : tr("nic na Ciebie nie czeka"));
 }
 
@@ -131,6 +154,7 @@ export function MorningCounts({ m }: { m: Morning }) {
     ...(m.stopped.length ? [{ id: "kd-stopped", text: tr("Stanęło"), n: m.stopped.length }] : []),
     { id: "kd-done", text: tr("Gotowe"), n: m.done.length },
     { id: "kd-decide", text: tr("Do decyzji"), n: countOf(m.decisions) },
+    ...(m.autoDecisions.length ? [{ id: "kd-auto", text: tr("Podjęte za Ciebie"), n: m.autoDecisions.length }] : []),
   ];
   const lines = [
     ...spokeUp(m.morning.steps, tr),
@@ -214,6 +238,14 @@ export function MorningColumn({ m, recent, onChat }: { m: Morning; recent?: Reac
               {d.inside.map((n) => <Inside key={n.id} n={n} m={m} />)}
             </Field>
           )}
+        </section>
+      )}
+      {m.autoDecisions.length > 0 && (
+        <section className="kd-group" id="kd-auto" tabIndex={-1} aria-label={tr("Decyzje podjęte za Ciebie")}>
+          <Head dot="done">{tr("Decyzje podjęte za Ciebie")}: {m.autoDecisions.length}</Head>
+          <Field title={tr("Odwracalne wybory domyślne")} says={tr("Te pytania zostały pominięte przed wyjściem. Każdą decyzję możesz tu szybko zmienić albo cofnąć.")}>
+            {m.autoDecisions.map((item) => <AutoDecisionRow key={item.id} item={item} m={m} />)}
+          </Field>
         </section>
       )}
       {m.on.length > 0 && (
@@ -396,6 +428,48 @@ function Accepted({ batch: b, m }: { batch: Batch; m: Morning }) {
         {b.items.some((s) => s.undone === undefined) && <div className="st-acts"><button type="button" className="st-b" disabled={m.busy} onClick={() => m.undo(b)}><Undo2 size={14} aria-hidden="true" />{tr("Cofnij")}</button></div>}
       </div>
     </section>
+  );
+}
+
+function AutoDecisionRow({ item, m }: { item: AutoDecisionStep; m: Morning }) {
+  const tr = useTr();
+  const [editing, setEditing] = useState(false);
+  const st = m.decisionState[item.id];
+  const alternatives = item.alternatives ?? [];
+  return (
+    <div className="kd-row" data-card={`auto:${item.id}`}>
+      <Face n={{ chat: item.chat, agent: item.agent }} size={24} state="done" />
+      <div className="st-grow">
+        <h3>{item.question}</h3>
+        <p className="st-s"><Who n={{ name: item.name, agent: item.agent, chat: item.chat }} m={m} />{item.project ? ` · ${item.project}` : ""} · {at(item.at)}</p>
+        <p className="kd-auto-picked">
+          {st?.status === "undone"
+            ? tr("Wysłano prośbę o cofnięcie — sesja zapyta ponownie.")
+            : st?.status === "changed"
+              ? fill(tr("Wysłano zmianę na: {answer}"), { answer: st.chosen ?? "" })
+              : fill(tr("Wybrano domyślnie: {answer}"), { answer: item.chosen })}
+        </p>
+        {item.reversibility && <p className="st-s">{item.reversibility}</p>}
+        {st?.status === "missing" && <p className="kd-failed" role="alert">{tr("Tej rozmowy nie ma już na liście.")}</p>}
+        {editing && alternatives.length > 0 && (
+          <div className="kd-auto-change">
+            {alternatives.map((alt) => (
+              <button key={alt} type="button" className="st-b" onClick={() => { m.changeAutoDecision(item, alt); setEditing(false); }}>
+                {fill(tr("Zmień na: {answer}"), { answer: alt })}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+      <div className="st-acts">
+        {alternatives.length > 0 && st?.status !== "undone" && (
+          <button type="button" className="st-b" onClick={() => setEditing(!editing)}>{tr("Zmień decyzję")}</button>
+        )}
+        <button type="button" className="st-b is-text" disabled={st?.status === "undone"} onClick={() => m.undoAutoDecision(item)}>
+          <Undo2 size={14} aria-hidden="true" />{tr("Cofnij")}
+        </button>
+      </div>
+    </div>
   );
 }
 

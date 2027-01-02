@@ -1,4 +1,4 @@
-import type { EveningMove, EveningView } from "@desk2/protocol";
+import type { EveningMove, EveningStartOptions, EveningView } from "@desk2/protocol";
 import type { UsageSample } from "./accountDataApi";
 import { morningFixture } from "./morningFixture";
 
@@ -7,7 +7,7 @@ let view: EveningView | undefined;
 const asks = (hash = typeof window === "undefined" ? "" : window.location.hash) => new URLSearchParams(hash.split("?")[1] ?? "").get("evening") ?? "";
 
 /** "Done for today" of the browser preview. `#/…?evening=on|battery|lone|limit` picks how it begins: silent, on battery, with no phone, with an account that runs out; `morning…`: see `morningFixture`. */
-export function eveningFixture(change?: { hour: number; lid: boolean; moves?: EveningMove[] } | "end", hash?: string): EveningView {
+export function eveningFixture(change?: ({ hour: number; lid: boolean; moves?: EveningMove[] } & EveningStartOptions) | "end", hash?: string): EveningView {
   const which = asks(hash);
   const until = (hour: number) => {
     const at = new Date();
@@ -16,14 +16,23 @@ export function eveningFixture(change?: { hour: number; lid: boolean; moves?: Ev
   };
   const since = Math.floor(Date.now() / 1000);
   view ??= {
-    night: /^on\b/.test(which) && which !== "lone" ? { since, until: until(7), moves: [] } : null,
+    night: /^on\b/.test(which) && which !== "lone" ? { since, until: until(7), mode: "night", moves: [] } : null,
     battery: { percent: 64, charging: !which.includes("battery") },
     lid: false,
     phone: which !== "lone",
     morning: morningFixture(which),
   };
   if (change === "end") view = { ...view, night: null, lid: false };
-  else if (change) view = { ...view, morning: undefined, night: { since: view.night?.since ?? since, until: until(change.hour), moves: [...(view.night?.moves ?? []), ...(change.moves ?? [])] }, lid: change.lid };
+  else if (change) {
+    const mode = change.mode ?? (change.durationMin ? (change.durationMin === 60 ? "hour" : "hours") : "night");
+    const endAt = change.durationMin ? since + change.durationMin * 60 : until(change.hour);
+    view = {
+      ...view,
+      morning: undefined,
+      night: { since: view.night?.since ?? since, until: endAt, mode, moves: [...(view.night?.moves ?? []), ...(change.moves ?? [])] },
+      lid: change.lid,
+    };
+  }
   return view;
 }
 

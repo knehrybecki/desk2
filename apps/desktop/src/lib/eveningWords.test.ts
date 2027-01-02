@@ -53,6 +53,16 @@ describe("\"done for today\" in one sentence", () => {
     t.start.mockRejectedValueOnce("Desk jest zablokowany.");
     expect(await t.say("kończę na dziś")).toBe("Desk jest zablokowany.");
   });
+
+  it("supports shorter away durations (1 h and 2–4 h) and refuses out-of-range durations", async () => {
+    const t = desk();
+    expect(await t.say("Wychodzę na godzinę")).toBe("Cisza do 19:00, 3 sesje pracują.");
+    expect(t.start).toHaveBeenCalledWith(7, true, undefined, { mode: "hour", durationMin: 60 });
+    expect(await t.say("Wracam za 3 godziny")).toBe("Cisza do 21:00, 3 sesje pracują.");
+    expect(t.start).toHaveBeenCalledWith(7, true, undefined, { mode: "hours", durationMin: 180 });
+    expect(await t.say("Wychodzę na 6 godzin")).toBe("Wyjście czasowe może trwać 1, 2, 3 albo 4 godziny.");
+    expect(t.start).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe("words that are still being said", () => {

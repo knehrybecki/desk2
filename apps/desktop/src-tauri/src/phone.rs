@@ -1155,9 +1155,10 @@ mod tests {
             read(json!({ "kind": "input", "events": [{ "kind": "move", "dx": 1.5, "dy": -2 }, { "kind": "click" }] })),
             Action::Input { events: vec![Input::Move { dx: 1.5, dy: -2. }, Input::Click { right: false, double: false }] }
         );
-        use crate::evening::Act;
-        assert_eq!(read(json!({ "kind": "evening", "act": { "act": "start", "hour": 7 } })), Action::Evening { act: Act::Start { hour: 7, lid: None } });
-        assert_eq!(read(json!({ "kind": "evening", "act": { "act": "start", "hour": 8, "lid": false } })), Action::Evening { act: Act::Start { hour: 8, lid: Some(false) } });
+        use crate::evening::{Act, AwayMode};
+        assert_eq!(read(json!({ "kind": "evening", "act": { "act": "start", "hour": 7 } })), Action::Evening { act: Act::Start { hour: Some(7), lid: None, mode: None, duration_min: None } });
+        assert_eq!(read(json!({ "kind": "evening", "act": { "act": "start", "hour": 8, "lid": false } })), Action::Evening { act: Act::Start { hour: Some(8), lid: Some(false), mode: None, duration_min: None } });
+        assert_eq!(read(json!({ "kind": "evening", "act": { "act": "start", "mode": "hour", "durationMin": 60 } })), Action::Evening { act: Act::Start { hour: None, lid: None, mode: Some(AwayMode::Hour), duration_min: Some(60) } });
         assert_eq!(read(json!({ "kind": "evening", "act": { "act": "end" } })), Action::Evening { act: Act::End });
         assert!(serde_json::from_value::<Action>(json!({ "kind": "shell", "command": "ls" })).is_err());
         for ask in [json!({ "kind": "background" }), json!({ "kind": "stopBackground", "token": "a".repeat(32) })] {

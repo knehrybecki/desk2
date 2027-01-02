@@ -2055,9 +2055,14 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
       case 'evening': return computer?.evening && (
         <EveningSheet
           w={w} computer={computer} night={night} plan={planOf(rows, waiting, bots?.bots ?? NONE, w)} onClose={close}
-          onStart={async (hour, lid) => {
+          onStart={async (hour, lid, away) => {
             try {
-              await setEvening({ act: 'start', hour, ...(lid !== undefined && { lid }) });
+              await setEvening({
+                act: 'start',
+                hour,
+                ...(lid !== undefined && { lid }),
+                ...(away ? { mode: away.mode, ...(away.durationMin !== undefined && { durationMin: away.durationMin }) } : {}),
+              });
             } catch (e) { return explain(e); }
             askComputer();
             return '';

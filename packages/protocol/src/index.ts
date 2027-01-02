@@ -502,10 +502,31 @@ export interface CoffeeStatus {
 /** From one account to another, by their ids. */
 export interface EveningMove { from: string; to: string }
 
+/** One reversible default decision taken by an agent for a skipped preflight question. */
+export interface EveningAutoDecision {
+  id: string;
+  chat: string;
+  name: string;
+  agent: string;
+  project: string;
+  question: string;
+  chosen: string;
+  /** Other options from the original question, so the owner can switch with one click. */
+  alternatives?: string[];
+  /** Short note explaining why the default is safe and reversible. */
+  reversibility?: string;
+}
+
+export interface EveningStartOptions {
+  mode?: import("./evening").EveningAwayMode;
+  durationMin?: number;
+  decisions?: EveningAutoDecision[];
+}
+
 /** "Done for today" (`evening.rs`). Times in Unix seconds. */
 export interface EveningView {
   /** The silence that is on now. */
-  night: { since: number; until: number; /** Accounts whose sessions may go on at another one this night, when they are used up. */ moves?: EveningMove[] } | null;
+  night: { since: number; until: number; mode?: import("./evening").EveningAwayMode; /** Accounts whose sessions may go on at another one this night, when they are used up. */ moves?: EveningMove[] } | null;
   /** `null`: this computer has none. */
   battery: { percent: number; charging: boolean } | null;
   /** Work goes on also with the lid closed. */
@@ -517,15 +538,18 @@ export interface EveningView {
 }
 
 interface EveningOf { at: number; chat: string; name: string; agent: string; project: string }
-/** What Desk did by itself in the silence: a session went on at another account, its failed tests went back to the agent, or it spoke up. */
+/** What Desk did by itself in the silence: a session went on at another account, its failed tests went back to the agent, a reversible default decision was taken, or it spoke up. */
 export type EveningStep =
   | ({ is: "moved"; from: string; to: string } & EveningOf)
   | ({ is: "tests"; root: string; branch: string; attempt: number; tests: string[]; /** How it is now, as `state` of `CiReturnView`. */ now: string } & EveningOf)
+  | ({ is: "autoDecision"; id: string; question: string; chosen: string; alternatives?: string[]; reversibility?: string } & EveningOf)
   | { is: "said"; at: number; battery: boolean };
 
 export interface EveningMorning {
   since: number;
   ended: number;
+  /** Whether this was a shorter away period (`hour` / `hours`) or overnight (`night`). */
+  mode?: import("./evening").EveningAwayMode;
   /** The oldest first. */
   steps: EveningStep[];
   /** What had finished by the end, whether or not it was read since. */
@@ -2117,12 +2141,14 @@ export interface PhoneFrontFixResult {
 }
 
 /** `lid`: only when the person has changed it. */
-export type PhoneEveningAct = { act: "start"; hour: number; lid?: boolean } | { act: "end" };
+export type PhoneEveningAct =
+  | { act: "start"; hour?: number; lid?: boolean; mode?: import("./evening").EveningAwayMode; durationMin?: number }
+  | { act: "end" };
 
 /** The silence of "Done for today", as a phone gets it. It names no session. */
 export interface PhoneEvening {
   /** In seconds; `hour` is what the clock of the computer shows then. */
-  night: { since: number; until: number; hour: number } | null;
+  night: { since: number; until: number; hour: number; mode?: import("./evening").EveningAwayMode } | null;
   /** Work goes on also with the lid closed. */
   lid: boolean;
   /** The computer would ask for a password first, so it can be switched on only there. */

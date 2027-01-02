@@ -89,6 +89,16 @@ describe('the sheet of "Done for today"', () => {
     sheet({}, { night: { since: 1, until: 2, hour: 9 } });
     expect(shown.all('Segment')[0].props.value).toBe('9');
   });
+
+  it('supports switching to 1 h or 2–4 h away modes in the same sheet', async () => {
+    const on = sheet();
+    const modeSeg = () => shown.all('Segment').find((s) => s.props.name === w.evening.awayPick)!.props;
+    modeSeg().onPick('hour');
+    expect(button(w.evening.goHour)).toBeDefined();
+    button(w.evening.goHour).onPress();
+    await flush();
+    expect(on.onStart).toHaveBeenCalledWith(7, undefined, { mode: 'hour', durationMin: 60 });
+  });
 });
 
 describe('the silence on the first screen', () => {

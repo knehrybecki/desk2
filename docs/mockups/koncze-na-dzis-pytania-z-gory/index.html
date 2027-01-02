@@ -1,0 +1,1294 @@
+<!doctype html>
+<html lang="pl" data-theme="obsidian">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kończę na dziś i dłuższe wyjście: pytania z góry · Desk</title>
+<style>
+/* Tokeny Desk 2.0 (packages/ui/src/styles/tokens.css) */
+:root {
+  --space-0_5: 2px; --space-1: 4px; --space-1_5: 6px; --space-2: 8px;
+  --space-2_5: 10px; --space-3: 12px; --space-4: 16px; --space-5: 20px; --space-6: 24px;
+  --text-micro: 11px; --text-ui: 12px; --text-body: 13px; --text-section: 14px;
+  --text-subheading: 16px; --text-heading: 18px; --text-title: 24px;
+  --radius-sm: 4px; --radius-md: 8px; --radius-xl: 12px; --radius-2xl: 16px; --radius-full: 9999px;
+  --font-sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, monospace;
+  --m-fast: 140ms; --m-base: 200ms; --m-enter: 240ms; --m-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+[data-theme="obsidian"] {
+  --stage: #0A0A0B; --canvas: #0E0E10; --panel: #0E0E10; --rail: #121215;
+  --elevated: #17171B; --elevated-2: #1F1F24;
+  --hairline: rgba(255,255,255,0.08); --hairline-strong: rgba(255,255,255,0.15);
+  --fg: #F2F2F5; --fg-muted: #B8B8C2; --fg-subtle: #9A9AA6;
+  --accent: #8EA8CF; --focus-ring: #8EA8CF;
+  --emerald: #5CC292; --amber: #DEB055; --rose: #E5827E;
+  --cta-bg: #F2F2F5; --cta-fg: #0A0A0B;
+  --agent-claude: #E89272; --agent-codex: #BCBDC2; --agent-gemini: #7EB4FF;
+  --agent-antigravity: #8DB6F0; --agent-opencode: #BCBDC2;
+  --control: color-mix(in oklab, var(--hairline-strong) 32%, transparent);
+  --control-hover: color-mix(in oklab, var(--hairline-strong) 64%, transparent);
+  --control-field: color-mix(in oklab, var(--hairline-strong) 32%, var(--canvas));
+  --scrim: rgb(0 0 0 / 52%);
+  --shadow-control: 0 1px 2px rgb(0 0 0 / 16%);
+  --shadow-dialog: 0 24px 48px -12px rgb(0 0 0 / 56%);
+  --card-bg: linear-gradient(180deg, color-mix(in oklab, var(--fg) 5%, var(--elevated)), var(--elevated));
+  --kit-hi: rgba(255,255,255,0.09);
+  color-scheme: dark;
+}
+
+[data-theme="light"] {
+  --stage: #ECECEF; --canvas: #F7F7F8; --panel: #F7F7F8; --rail: #F1F1F4;
+  --elevated: #FFFFFF; --elevated-2: #EFEFF3;
+  --hairline: rgba(15,23,42,0.09); --hairline-strong: rgba(15,23,42,0.17);
+  --fg: #111114; --fg-muted: #44444D; --fg-subtle: #5E5E68;
+  --accent: #365694; --focus-ring: #365694;
+  --emerald: #226845; --amber: #7B4A04; --rose: #AC2828;
+  --cta-bg: #111114; --cta-fg: #FFFFFF;
+  --agent-claude: #993C1C; --agent-codex: #4B4C51; --agent-gemini: #1B58B8;
+  --agent-antigravity: #2F5AA0; --agent-opencode: #4B4C51;
+  --control: var(--elevated);
+  --control-hover: color-mix(in oklab, var(--elevated-2) 60%, var(--elevated));
+  --control-field: var(--elevated);
+  --scrim: rgb(15 23 42 / 32%);
+  --shadow-control: 0 1px 2px rgb(0 0 0 / 6%);
+  --shadow-dialog: 0 24px 48px -12px rgb(15 23 42 / 28%);
+  --card-bg: var(--elevated);
+  --kit-hi: rgba(255,255,255,0.9);
+  color-scheme: light;
+}
+
+* { box-sizing: border-box; }
+html, body {
+  margin: 0; padding: 0; min-height: 100%;
+  background: var(--stage); color: var(--fg);
+  font: 400 var(--text-body)/1.45 var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+button, select, input { font: inherit; color: inherit; }
+button:focus-visible, select:focus-visible, summary:focus-visible {
+  outline: 2px solid var(--focus-ring); outline-offset: 2px;
+}
+.num { font-variant-numeric: tabular-nums; }
+.mono { font-family: var(--font-mono); font-size: var(--text-ui); }
+.muted { color: var(--fg-muted); }
+.subtle { color: var(--fg-subtle); }
+.hidden { display: none !important; }
+
+/* Pasek sterujący makietą */
+.proto-bar {
+  position: sticky; top: 0; z-index: 40;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  padding: 10px 20px; background: var(--rail); border-bottom: 1px solid var(--hairline);
+}
+.proto-title { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: var(--text-body); }
+.proto-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+/* Kontrolki Tafli */
+.seg {
+  display: inline-flex; padding: 2px; gap: 2px;
+  background: color-mix(in oklab, var(--fg) 6%, transparent);
+  border: 1px solid var(--hairline); border-radius: var(--radius-md);
+}
+.seg button {
+  border: 0; background: transparent; color: var(--fg-muted);
+  font: 500 var(--text-ui)/1 var(--font-sans);
+  padding: 6px 10px; border-radius: 6px; cursor: pointer;
+  transition: transform var(--m-fast) var(--m-ease-out), opacity var(--m-fast) var(--m-ease-out);
+}
+.seg button:hover { color: var(--fg); }
+.seg button:active { transform: scale(0.97); }
+.seg button[aria-pressed="true"] {
+  background: var(--elevated); color: var(--fg);
+  box-shadow: var(--shadow-control);
+}
+
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 28px; padding: 4px 10px; border-radius: var(--radius-md);
+  font: 500 var(--text-ui)/1.2 var(--font-sans); cursor: pointer;
+  border: 1px solid var(--hairline-strong); background: var(--control); color: var(--fg);
+  transition: transform var(--m-fast) var(--m-ease-out), opacity var(--m-fast) var(--m-ease-out);
+}
+.btn:hover:not(:disabled) { background: var(--control-hover); }
+.btn:active:not(:disabled) { transform: scale(0.97); }
+.btn-primary {
+  background: var(--cta-bg); color: var(--cta-fg); border-color: transparent; font-weight: 600;
+}
+.btn-primary:hover:not(:disabled) { opacity: 0.92; background: var(--cta-bg); }
+.btn-quiet { background: transparent; border-color: transparent; color: var(--fg-muted); }
+.btn-quiet:hover:not(:disabled) { color: var(--fg); background: var(--control); }
+.btn-lg { min-height: 34px; padding: 6px 12px; font-size: var(--text-body); }
+.btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.icon-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 28px; height: 28px; padding: 0; border-radius: var(--radius-md);
+  border: 1px solid transparent; background: transparent; color: var(--fg-muted); cursor: pointer;
+  transition: transform var(--m-fast) var(--m-ease-out);
+}
+.icon-btn:hover { background: var(--control); color: var(--fg); }
+.icon-btn:active { transform: scale(0.97); }
+
+.field {
+  min-height: 28px; padding: 4px 10px; border-radius: var(--radius-md);
+  border: 1px solid var(--hairline-strong); background: var(--control-field);
+  color: var(--fg); font-size: var(--text-ui); font-weight: 500;
+}
+
+.badge {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 2px 6px; border-radius: var(--radius-sm);
+  font-size: var(--text-micro); font-weight: 600; line-height: 1.3;
+  background: color-mix(in oklab, var(--fg) 8%, transparent); color: var(--fg-muted);
+  white-space: nowrap;
+}
+.badge-ok { background: color-mix(in oklab, var(--emerald) 14%, transparent); color: var(--emerald); }
+.badge-warn { background: color-mix(in oklab, var(--amber) 14%, transparent); color: var(--amber); }
+.badge-bad { background: color-mix(in oklab, var(--rose) 14%, transparent); color: var(--rose); }
+.badge-accent { background: color-mix(in oklab, var(--accent) 14%, transparent); color: var(--accent); }
+
+/* Płótno makiety i ramki widoków */
+.stage-wrap {
+  padding: 20px; display: flex; flex-direction: column; align-items: center; gap: 16px;
+}
+
+.app-frame {
+  position: relative;
+  width: 100%; max-width: 1120px; height: 700px;
+  background: var(--canvas);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-2xl);
+  box-shadow: var(--shadow-dialog);
+  overflow: hidden;
+  display: grid; grid-template-columns: 76px minmax(0, 1fr);
+}
+
+/* Wąskie okno 800x500 */
+.app-frame[data-viewport="narrow"] {
+  width: 800px; max-width: 100%; height: 500px;
+  grid-template-columns: 56px minmax(0, 1fr);
+}
+.app-frame[data-viewport="narrow"] .rail-label { display: none; }
+.app-frame[data-viewport="narrow"] .scrim { padding: 12px; }
+.app-frame[data-viewport="narrow"] .kd-window > header { padding: 12px 16px 0; }
+.app-frame[data-viewport="narrow"] .kd-body { padding: 12px 16px; gap: 16px; }
+.app-frame[data-viewport="narrow"] .kd-window > footer { padding: 10px 16px; }
+.app-frame[data-viewport="narrow"] .morning-grid { grid-template-columns: minmax(0, 1fr); }
+
+/* Telefon 390x780 */
+.app-frame[data-viewport="phone"] {
+  width: 390px; max-width: 100%; height: 780px;
+  border-radius: 36px; border-width: 4px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.app-frame[data-viewport="phone"] .left-rail { display: none; }
+.app-frame[data-viewport="phone"] .phone-status { display: flex; }
+.app-frame[data-viewport="phone"] .scrim {
+  align-items: flex-end; padding: 0;
+}
+.app-frame[data-viewport="phone"] .kd-window {
+  width: 100%; max-height: 92%;
+  border-radius: 20px 20px 0 0; border-bottom: 0;
+}
+.app-frame[data-viewport="phone"] .kd-window > header { padding: 16px 16px 0; }
+.app-frame[data-viewport="phone"] .kd-body { padding: 12px 16px; gap: 16px; }
+.app-frame[data-viewport="phone"] .kd-window > footer { padding: 12px 16px 20px; }
+.app-frame[data-viewport="phone"] .btn,
+.app-frame[data-viewport="phone"] .kd-pick,
+.app-frame[data-viewport="phone"] .seg button {
+  min-height: 44px; padding-top: 8px; padding-bottom: 8px;
+}
+.app-frame[data-viewport="phone"] .icon-btn { width: 44px; height: 44px; }
+.app-frame[data-viewport="phone"] .morning-grid { grid-template-columns: minmax(0, 1fr); }
+.app-frame[data-viewport="phone"] .morning-wrap { padding: 16px; }
+.app-frame[data-viewport="phone"] .kd-window-head-avatar { display: none; }
+.app-frame[data-viewport="phone"] .phone-grabber { display: block; }
+
+/* Lewy pasek Deska */
+.left-rail {
+  background: var(--rail); border-right: 1px solid var(--hairline);
+  padding: 12px 6px; display: flex; flex-direction: column; align-items: center; gap: 4px;
+}
+.rail-item {
+  width: 100%; min-height: 44px; padding: 6px 4px; border-radius: var(--radius-md);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  color: var(--fg-muted); font-size: var(--text-micro); font-weight: 500;
+}
+.rail-item.is-active {
+  background: color-mix(in oklab, var(--accent) 14%, transparent); color: var(--fg);
+}
+.rail-spacer { flex: 1; }
+
+/* Pasek telefonu */
+.phone-status {
+  display: none; align-items: center; justify-content: space-between;
+  padding: 10px 20px 6px; font-size: var(--text-ui); font-weight: 600;
+  background: var(--canvas); border-bottom: 1px solid var(--hairline);
+}
+.phone-grabber {
+  display: none; width: 36px; height: 4px; border-radius: var(--radius-full);
+  background: var(--hairline-strong); margin: 8px auto 0;
+}
+
+/* Tło Startu pod oknem dialogowym */
+.main-area {
+  position: relative; min-width: 0; height: 100%;
+  display: flex; flex-direction: column; overflow: hidden;
+}
+.start-bg {
+  padding: 24px 28px; display: grid; gap: 20px; opacity: 0.45; pointer-events: none;
+  overflow: hidden;
+}
+.start-bg h1 { margin: 0; font-size: var(--text-title); font-weight: 600; }
+.start-bg-row {
+  display: flex; align-items: center; gap: 12px; padding: 12px 16px;
+  border-radius: var(--radius-xl); background: var(--elevated); border: 1px solid var(--hairline);
+}
+
+/* Scrim i okno „Kończę na dziś” (600 px Tafla jak w start.css) */
+.scrim {
+  position: absolute; inset: 0; z-index: 10;
+  background: var(--scrim);
+  display: flex; align-items: center; justify-content: center;
+  padding: 20px;
+}
+
+.kd-window {
+  position: relative;
+  width: min(600px, 100%); max-height: 100%;
+  background: var(--card-bg);
+  border: 1px solid var(--hairline-strong);
+  box-shadow: inset 0 1px 0 var(--kit-hi), var(--shadow-dialog);
+  border-radius: var(--radius-2xl);
+  display: flex; flex-direction: column; overflow: hidden;
+}
+
+.kd-window > header {
+  display: flex; align-items: flex-start; gap: 12px;
+  padding: 20px 20px 0; flex: none;
+}
+.kd-head-copy { flex: 1; min-width: 0; }
+.kd-title { margin: 0; font-size: var(--text-heading); line-height: 1.3; font-weight: 600; }
+.kd-sub { margin: 2px 0 0; font-size: var(--text-ui); color: var(--fg-muted); }
+
+/* Pasek trybu wyjścia wewnątrz okna */
+.kd-mode-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  padding: 12px 20px 0; flex: none;
+}
+.app-frame[data-viewport="narrow"] .kd-mode-bar { padding: 8px 16px 0; }
+.app-frame[data-viewport="phone"] .kd-mode-bar { padding: 10px 16px 0; }
+.kd-mode-extra { display: flex; align-items: center; gap: 6px; font-size: var(--text-ui); color: var(--fg-muted); }
+
+.kd-body {
+  flex: 1; min-height: 0; overflow-y: auto;
+  padding: 16px 20px; display: flex; flex-direction: column; gap: 20px;
+}
+.kd-section { display: grid; gap: 8px; }
+.kd-section-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+}
+.kd-section-title {
+  margin: 0; font-size: var(--text-ui); font-weight: 600; color: var(--fg-muted);
+  display: inline-flex; align-items: center; gap: 6px;
+}
+
+/* Lista sesji w oknie */
+.kd-plan { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.kd-plan li {
+  display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 4px 0;
+}
+.kd-plan li + li { border-top: 1px solid var(--hairline); }
+.kd-plan-main { flex: 1; min-width: 0; }
+.kd-plan-name { font-size: var(--text-body); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kd-plan-place { font-size: var(--text-micro); color: var(--fg-subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kd-state { flex: none; font-size: var(--text-ui); display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.kd-state.is-work { color: var(--emerald); }
+.kd-state.is-wait { color: var(--amber); }
+.kd-state.is-muted { color: var(--fg-subtle); }
+
+/* Pasek postępu zbierania pytań */
+.gather-card {
+  padding: 12px 16px; border-radius: var(--radius-xl);
+  background: var(--elevated); border: 1px solid var(--hairline-strong);
+  display: grid; gap: 10px;
+}
+.gather-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.progress-track {
+  width: 100%; height: 6px; border-radius: var(--radius-full);
+  background: color-mix(in oklab, var(--fg) 10%, transparent); overflow: hidden;
+}
+.progress-fill {
+  height: 100%; border-radius: var(--radius-full); background: var(--accent);
+  width: 68%;
+}
+
+/* Kółko stanu (jedyny ruch w pętli — gdy kopia boczna właśnie pracuje) */
+.spinner {
+  width: 14px; height: 14px; border-radius: 50%;
+  border: 2px solid color-mix(in oklab, var(--emerald) 25%, transparent);
+  border-top-color: var(--emerald);
+  animation: spin 1.1s linear infinite;
+  flex: none;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
+
+/* Twarda granica bezpieczeństwa — baner */
+.brake-banner {
+  display: flex; align-items: flex-start; gap: 10px;
+  padding: 10px 12px; border-radius: var(--radius-xl);
+  background: color-mix(in oklab, var(--amber) 10%, var(--elevated));
+  border: 1px solid color-mix(in oklab, var(--amber) 34%, var(--hairline));
+  font-size: var(--text-ui); line-height: 1.45; color: var(--fg);
+}
+.brake-banner svg { color: var(--amber); flex: none; margin-top: 2px; }
+
+/* Karty pytań (EveningCard + Latarnia) */
+.kd-ask {
+  position: relative; overflow: hidden;
+  border-radius: var(--radius-2xl); padding: 16px;
+  background: var(--card-bg);
+  border: 1px solid var(--hairline-strong);
+  display: grid; gap: 8px;
+}
+.kd-ask.s-lit {
+  border-color: color-mix(in oklab, var(--amber) 42%, var(--hairline-strong));
+}
+.s-lamp {
+  position: absolute; inset: 0 0 auto 0; height: 72px; pointer-events: none;
+  background: radial-gradient(80% 100% at 50% 0%, color-mix(in oklab, var(--amber) 18%, transparent), transparent 75%);
+}
+.kd-ask > :not(.s-lamp) { position: relative; }
+.kd-who {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  font-size: var(--text-micro); color: var(--fg-muted);
+}
+.kd-sort { display: inline-flex; align-items: center; gap: 4px; color: var(--fg); font-weight: 600; }
+.kd-sort svg { color: var(--amber); }
+.kd-q-title { margin: 0; font-size: var(--text-body); font-weight: 600; line-height: 1.4; }
+.kd-q-note { margin: 0; font-size: var(--text-ui); color: var(--fg-muted); line-height: 1.45; }
+
+.st-cmd {
+  margin: 0; padding: 8px 10px; border-radius: var(--radius-md);
+  background: var(--canvas); border: 1px solid var(--hairline);
+  font-family: var(--font-mono); font-size: var(--text-ui);
+  white-space: pre-wrap; word-break: break-word; max-height: 96px; overflow-y: auto;
+}
+
+.kd-picks { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 4px; }
+.kd-pick {
+  display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  min-height: 28px; padding: 4px 10px; border-radius: var(--radius-full);
+  border: 1px solid var(--hairline-strong);
+  background: color-mix(in oklab, var(--fg) 6%, var(--elevated));
+  color: var(--fg); font-size: var(--text-ui); font-weight: 500;
+  cursor: pointer; text-align: left;
+  transition: transform var(--m-fast) var(--m-ease-out);
+}
+.kd-pick:hover { background: color-mix(in oklab, var(--fg) 12%, var(--elevated)); }
+.kd-pick:active { transform: scale(0.97); }
+.kd-pick[aria-pressed="true"] {
+  background: color-mix(in oklab, var(--accent) 22%, var(--elevated));
+  border-color: color-mix(in oklab, var(--accent) 65%, transparent);
+}
+.kd-pick[data-kind="allow"][aria-pressed="true"] {
+  background: color-mix(in oklab, var(--emerald) 18%, var(--elevated));
+  border-color: color-mix(in oklab, var(--emerald) 60%, transparent);
+}
+.kd-pick[data-kind="deny"][aria-pressed="true"] {
+  background: color-mix(in oklab, var(--rose) 18%, var(--elevated));
+  border-color: color-mix(in oklab, var(--rose) 60%, transparent);
+}
+.kd-pick em {
+  font-style: normal; font-size: var(--text-micro); font-weight: 600;
+  color: var(--emerald);
+}
+.kd-pick.is-skip { color: var(--fg-muted); }
+
+/* Stan pusty / Wszystko jasne */
+.clear-box {
+  padding: 20px; border-radius: var(--radius-2xl);
+  background: color-mix(in oklab, var(--emerald) 8%, var(--elevated));
+  border: 1px solid color-mix(in oklab, var(--emerald) 32%, var(--hairline));
+  display: flex; align-items: flex-start; gap: 12px;
+}
+.clear-box svg { color: var(--emerald); flex: none; margin-top: 2px; }
+.clear-box h3 { margin: 0 0 4px; font-size: var(--text-section); font-weight: 600; }
+.clear-box p { margin: 0; font-size: var(--text-ui); color: var(--fg-muted); }
+
+/* Wiersz informacyjny i wskazówka głosowa */
+.kd-info { display: grid; gap: 8px; }
+.kd-line {
+  display: flex; align-items: flex-start; gap: 8px;
+  font-size: var(--text-ui); color: var(--fg-muted); margin: 0;
+}
+.kd-line svg { flex: none; margin-top: 1px; }
+.voice-hint {
+  display: flex; align-items: center; gap: 8px;
+  padding: 8px 12px; border-radius: var(--radius-xl);
+  background: color-mix(in oklab, var(--accent) 8%, var(--elevated));
+  border: 1px solid var(--hairline);
+  font-size: var(--text-ui); color: var(--fg-muted);
+}
+.voice-hint svg { color: var(--accent); flex: none; }
+
+/* Stopka okna */
+.kd-window > footer {
+  flex: none; display: flex; align-items: center; justify-content: space-between;
+  gap: 8px 12px; flex-wrap: wrap;
+  padding: 12px 20px; border-top: 1px solid var(--hairline);
+  background: var(--elevated);
+}
+.kd-foot-summary { font-size: var(--text-ui); color: var(--fg-muted); flex: 1 1 200px; margin: 0; }
+.kd-foot-acts { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+
+/* Ekran „Po powrocie / Rano” */
+.morning-wrap {
+  flex: 1; min-height: 0; overflow-y: auto; padding: 24px 28px;
+  display: flex; flex-direction: column; gap: 20px;
+}
+.morning-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.morning-head h1 { margin: 0; font-size: var(--text-title); line-height: 1.25; font-weight: 600; }
+.morning-counts { display: flex; gap: 16px; flex-wrap: wrap; margin-top: 6px; font-size: var(--text-section); color: var(--fg-muted); }
+.morning-counts b { color: var(--fg); }
+
+.morning-grid {
+  display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(240px, 0.9fr);
+  gap: 24px; align-items: start;
+}
+.morning-col { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+
+.kd-field {
+  position: relative; overflow: hidden;
+  border-radius: var(--radius-2xl); padding: 16px;
+  background: var(--card-bg); border: 1px solid var(--hairline-strong);
+  display: grid; gap: 12px;
+}
+.kd-field.s-lit { border-color: color-mix(in oklab, var(--amber) 42%, var(--hairline-strong)); }
+.kd-field > :not(.s-lamp) { position: relative; }
+.kd-field-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.kd-field-head h2 { margin: 0; font-size: var(--text-section); font-weight: 600; display: inline-flex; align-items: center; gap: 8px; }
+.kd-field-head p { margin: 2px 0 0; font-size: var(--text-ui); color: var(--fg-muted); }
+
+.auto-row {
+  display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--hairline);
+}
+.auto-row-top { display: flex; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
+.auto-row-body { flex: 1 1 220px; min-width: 0; }
+.auto-row-body h3 { margin: 0; font-size: var(--text-body); font-weight: 600; }
+.auto-row-body p { margin: 2px 0 0; font-size: var(--text-ui); color: var(--fg-muted); }
+.auto-picked {
+  display: inline-flex; align-items: center; gap: 6px; margin-top: 6px;
+  padding: 4px 8px; border-radius: var(--radius-md);
+  background: color-mix(in oklab, var(--emerald) 12%, transparent);
+  border: 1px solid color-mix(in oklab, var(--emerald) 28%, transparent);
+  font-size: var(--text-ui); color: var(--fg);
+}
+.auto-picked b { color: var(--emerald); font-weight: 600; }
+.auto-acts { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.auto-change-box {
+  padding: 10px 12px; border-radius: var(--radius-xl);
+  background: var(--canvas); border: 1px solid var(--hairline-strong);
+  display: grid; gap: 8px;
+}
+
+.done-row {
+  padding: 10px 12px; border-radius: var(--radius-xl);
+  background: var(--elevated); border: 1px solid var(--hairline);
+}
+.done-row summary {
+  display: flex; align-items: center; gap: 10px; cursor: pointer; list-style: none;
+}
+.done-row summary::-webkit-details-marker { display: none; }
+.done-row p { margin: 8px 0 0 34px; font-size: var(--text-ui); color: var(--fg-muted); }
+
+/* Awatar Stworka */
+.av {
+  width: 28px; height: 28px; border-radius: 10px; flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: var(--text-micro); font-weight: 700; color: #fff;
+}
+.av-claude { background: var(--agent-claude); color: #160c08; }
+.av-codex { background: var(--agent-codex); color: #111114; }
+.av-agy { background: var(--agent-antigravity); color: #091224; }
+.av-opencode { background: var(--agent-opencode); color: #111114; opacity: 0.72; }
+.av-bot {
+  width: 44px; height: 44px; border-radius: 16px; flex: none;
+  background: color-mix(in oklab, var(--accent) 26%, var(--elevated-2));
+  border: 1px solid color-mix(in oklab, var(--accent) 44%, transparent);
+  display: inline-flex; align-items: center; justify-content: center;
+  color: var(--accent);
+}
+[data-theme="light"] .av-claude,
+[data-theme="light"] .av-codex,
+[data-theme="light"] .av-agy,
+[data-theme="light"] .av-opencode { color: #FFFFFF; }
+
+/* Toast */
+.toast {
+  position: absolute; right: 16px; bottom: 16px; z-index: 30;
+  display: flex; align-items: center; gap: 8px;
+  min-height: 40px; padding: 8px 12px; border-radius: var(--radius-xl);
+  background: var(--elevated); border: 1px solid var(--hairline-strong);
+  box-shadow: var(--shadow-dialog); font-size: var(--text-ui);
+}
+.toast svg { color: var(--emerald); flex: none; }
+</style>
+</head>
+<body>
+
+<header class="proto-bar">
+  <div class="proto-title">
+    <span class="badge badge-accent">Makieta</span>
+    <span>„Kończę na dziś” i dłuższe wyjście: pytania z góry</span>
+  </div>
+  <div class="proto-controls">
+    <div class="seg" role="group" aria-label="Stan makiety">
+      <button type="button" data-screen="setup" aria-pressed="false">1. Wybór wyjścia</button>
+      <button type="button" data-screen="gathering" aria-pressed="false">2. Zbieranie</button>
+      <button type="button" data-screen="decisions" aria-pressed="true">3. Karta decyzji</button>
+      <button type="button" data-screen="clear" aria-pressed="false">4. Wszystko jasne</button>
+      <button type="button" data-screen="return" aria-pressed="false">5. Po powrocie</button>
+    </div>
+    <div class="seg" role="group" aria-label="Rozmiar ekranu">
+      <button type="button" data-viewport="full" aria-pressed="true">Pełne okno</button>
+      <button type="button" data-viewport="narrow" aria-pressed="false">800×500</button>
+      <button type="button" data-viewport="phone" aria-pressed="false">Telefon</button>
+    </div>
+    <div class="seg" role="group" aria-label="Motyw">
+      <button type="button" data-theme-pick="obsidian" aria-pressed="true">Obsidian</button>
+      <button type="button" data-theme-pick="light" aria-pressed="false">Jasny</button>
+    </div>
+  </div>
+</header>
+
+<main class="stage-wrap">
+  <div class="app-frame" id="appFrame" data-viewport="full">
+    <!-- Lewy pasek Deska -->
+    <aside class="left-rail" aria-label="Nawigacja Deska">
+      <div class="rail-item is-active">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 10v10h14V10"/></svg>
+        <span class="rail-label">Start</span>
+      </div>
+      <div class="rail-item">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8"/></svg>
+        <span class="rail-label">Sesje</span>
+      </div>
+      <div class="rail-item">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        <span class="rail-label">Rozmowy</span>
+      </div>
+      <div class="rail-spacer"></div>
+      <div class="rail-item">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>
+        <span class="rail-label">Ustawienia</span>
+      </div>
+    </aside>
+
+    <div class="main-area">
+      <!-- Pasek statusu tylko w widoku Telefon -->
+      <div class="phone-status" aria-hidden="true">
+        <span class="num">19:30</span>
+        <span>Desk · Mac Studio</span>
+        <span class="num">86%</span>
+      </div>
+
+      <!-- Tło Startu widoczne pod oknem dialogowym (dla stanów 1-4) -->
+      <div class="start-bg" id="startBg">
+        <div>
+          <h1>Dobry wieczór, Kamil</h1>
+          <p class="muted" style="margin:4px 0 0">Pracują 4 sesje · 1 sprawa czeka na zgodę</p>
+        </div>
+        <div class="start-bg-row">
+          <span class="av av-claude">Cl</span>
+          <div style="flex:1"><b>Koszyk i płatności</b><div class="subtle" style="font-size:12px">shop-app · Claude · pracuje 18 min</div></div>
+          <span class="badge badge-ok">pracuje</span>
+        </div>
+        <div class="start-bg-row">
+          <span class="av av-agy">Ag</span>
+          <div style="flex:1"><b>Raport magazynowy</b><div class="subtle" style="font-size:12px">crm · Antigravity · pracuje 11 min</div></div>
+          <span class="badge badge-ok">pracuje</span>
+        </div>
+        <div class="start-bg-row">
+          <span class="av av-codex">Cx</span>
+          <div style="flex:1"><b>Migracja API v2</b><div class="subtle" style="font-size:12px">core · Codex · pracuje 24 min</div></div>
+          <span class="badge badge-ok">pracuje</span>
+        </div>
+      </div>
+
+      <!-- OKNO „KOŃCZĘ NA DZIŚ” (wspólne dla stanów 1, 2, 3, 4) -->
+      <div class="scrim" id="dialogScrim">
+        <section class="kd-window" role="dialog" aria-modal="true" aria-label="Kończę na dziś">
+          <div class="phone-grabber" aria-hidden="true"></div>
+
+          <header>
+            <div class="av-bot kd-window-head-avatar" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+            </div>
+            <div class="kd-head-copy">
+              <h1 class="kd-title" id="dlgTitle">Kończę na dziś</h1>
+              <p class="kd-sub" id="dlgSub">Wychodzisz na godzinę (do 20:30). Zbieramy decyzje z góry, żeby sesje nie stanęły.</p>
+            </div>
+            <button type="button" class="icon-btn" title="Zamknij" aria-label="Zamknij" data-goto="return">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg>
+            </button>
+          </header>
+
+          <!-- Wspólny wybór długości wyjścia (rozbudowa obecnego okna) -->
+          <div class="kd-mode-bar">
+            <div class="seg" role="group" aria-label="Na jak długo wychodzisz">
+              <button type="button" data-away="hour" aria-pressed="true">Na godzinę</button>
+              <button type="button" data-away="hours" aria-pressed="false">Na dłużej (2–4 h)</button>
+              <button type="button" data-away="night" aria-pressed="false">Na noc</button>
+            </div>
+            <div class="kd-mode-extra" id="awayExtra">
+              <span class="num" id="awayClock">do 20:30</span>
+              <select class="field hidden" id="hoursSelect" aria-label="Liczba godzin">
+                <option value="2">2 godziny (do 21:30)</option>
+                <option value="3" selected>3 godziny (do 22:30)</option>
+                <option value="4">4 godziny (do 23:30)</option>
+              </select>
+              <select class="field hidden" id="nightSelect" aria-label="Cisza do godziny">
+                <option value="5">Cisza do 5:00</option>
+                <option value="6">Cisza do 6:00</option>
+                <option value="7" selected>Cisza do 7:00</option>
+                <option value="8">Cisza do 8:00</option>
+                <option value="9">Cisza do 9:00</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- STAN 1: WYBÓR WYJŚCIA -->
+          <div class="kd-body hidden" data-pane="setup">
+            <div class="voice-hint">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
+              <span>Działa też głosem i na telefonie: <b>„Wychodzę na godzinę”</b>, <b>„Wracam za 3 godziny”</b>, <b>„Kończę na dziś”</b>.</span>
+            </div>
+
+            <section class="kd-section">
+              <h2 class="kd-section-title">Co teraz pracuje (4 sesje)</h2>
+              <ul class="kd-plan">
+                <li>
+                  <span class="av av-claude">Cl</span>
+                  <div class="kd-plan-main"><div class="kd-plan-name">Koszyk i płatności</div><div class="kd-plan-place">shop-app · Claude (przyjmuje odpowiedzi w trakcie)</div></div>
+                  <span class="kd-state is-work">pracuje</span>
+                </li>
+                <li>
+                  <span class="av av-agy">Ag</span>
+                  <div class="kd-plan-main"><div class="kd-plan-name">Raport magazynowy</div><div class="kd-plan-place">crm · Antigravity (odpowiedź po bieżącym kroku)</div></div>
+                  <span class="kd-state is-work">pracuje</span>
+                </li>
+                <li>
+                  <span class="av av-codex">Cx</span>
+                  <div class="kd-plan-main"><div class="kd-plan-name">Migracja API v2</div><div class="kd-plan-place">core · Codex (odpowiedź po bieżącym kroku)</div></div>
+                  <span class="kd-state is-work">pracuje</span>
+                </li>
+                <li>
+                  <span class="av av-opencode">Oc</span>
+                  <div class="kd-plan-main"><div class="kd-plan-name">Testy E2E w terminalu</div><div class="kd-plan-place">infra · sesja terminalowa (bez zapytań w trakcie)</div></div>
+                  <span class="kd-state is-muted">bez pytań z góry</span>
+                </li>
+              </ul>
+            </section>
+
+            <div class="brake-banner">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+              <span><b>Hamulec bezpieczeństwa zostaje bez zmian:</b> wysłanie, płatność, publikacja, usunięcie i zakazy projektu nigdy nie są zatwierdzane z góry.</span>
+            </div>
+
+            <div class="kd-info">
+              <p class="kd-line">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+                <span>Kopia boczna (tylko do odczytu) zapyta pracujące sesje o maks. 2–3 decyzje bez przerywania ich pracy. Limit czasu: 15 s.</span>
+              </p>
+            </div>
+          </div>
+
+          <!-- STAN 2: ZBIERANIE PYTAŃ -->
+          <div class="kd-body hidden" data-pane="gathering">
+            <div class="gather-card">
+              <div class="gather-top">
+                <div style="display:flex;align-items:center;gap:8px;font-weight:600">
+                  <span class="spinner" aria-hidden="true"></span>
+                  <span>Zbieram przewidywane decyzje z pracujących sesji…</span>
+                </div>
+                <span class="badge num">Pozostało 9 s</span>
+              </div>
+              <div class="progress-track" role="progressbar" aria-valuenow="68" aria-valuemin="0" aria-valuemax="100">
+                <div class="progress-fill"></div>
+              </div>
+              <p class="kd-q-note">Żadna tura nie została przerwana — pytamy lekką kopią tylko do odczytu (maks. 3 pytania na sesję).</p>
+            </div>
+
+            <section class="kd-section">
+              <h2 class="kd-section-title">Status sesji</h2>
+              <ul class="kd-plan">
+                <li>
+                  <span class="av av-claude">Cl</span>
+                  <div class="kd-plan-main"><div class="kd-plan-name">Koszyk i płatności</div><div class="kd-plan-place">shop-app · Claude</div></div>
+                  <span class="badge badge-ok">2 pytania gotowe</span>
+                </li>
+                <li>
+                  <span class="av av-agy">Ag</span>
+                  <div class="kd-plan-main"><div class="kd-plan-name">Raport magazynowy</div><div class="kd-plan-place">crm · Antigravity</div></div>
+                  <span class="badge badge-ok">1 pytanie gotowe</span>
+                </li>
+                <li>
+                  <span class="av av-codex">Cx</span>
+                  <div class="kd-plan-main"><div class="kd-plan-name">Migracja API v2</div><div class="kd-plan-place">core · Codex</div></div>
+                  <span class="kd-state is-work"><span class="spinner" aria-hidden="true"></span>sprawdza plan…</span>
+                </li>
+                <li>
+                  <span class="av av-opencode">Oc</span>
+                  <div class="kd-plan-main"><div class="kd-plan-name">Testy E2E w terminalu</div><div class="kd-plan-place">infra · sesja terminalowa</div></div>
+                  <span class="badge">nie obsługuje zapytań w trakcie</span>
+                </li>
+              </ul>
+            </section>
+          </div>
+
+          <!-- STAN 3: ZBIORCZA KARTA DECYZJI (domyślnie widoczny w HTML!) -->
+          <div class="kd-body" data-pane="decisions">
+            <div class="brake-banner">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+              <span><b>Twarda granica bezpieczeństwa:</b> zgody hamulca (wysłanie, płatność, publikacja, usunięcie, <span class="mono">project_rules</span>) nigdy nie mają opcji domyślnej i nie są zatwierdzane z góry.</span>
+            </div>
+
+            <!-- Stojąca zgoda hamulca -->
+            <section class="kd-section">
+              <div class="kd-section-head">
+                <h2 class="kd-section-title">Stoi już teraz · Zawsze osobno (1)</h2>
+              </div>
+
+              <div class="kd-ask s-lit" data-q="brake-1" data-type="brake">
+                <i class="s-lamp" aria-hidden="true"></i>
+                <div class="kd-who">
+                  <span class="kd-sort">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                    Zgoda hamulca · Publikacja
+                  </span>
+                  <span>·</span>
+                  <span>Wydanie v2.4 · shop-app</span>
+                </div>
+                <p class="kd-q-title">Wypchnąć tag v2.4.0 i opublikować release na GitHubie?</p>
+                <pre class="st-cmd">gh release create v2.4.0 --title "Desk 2.4.0" --notes-from-tag</pre>
+                <p class="kd-q-note">Pominięcie zatrzyma sesję do Twojego powrotu — hamulec nigdy nie wybiera domyślnej opcji.</p>
+                <div class="kd-picks" role="group" aria-label="Decyzja dla zgody hamulca">
+                  <button type="button" class="kd-pick" data-choice="allow" data-kind="allow" aria-pressed="false">Zezwól</button>
+                  <button type="button" class="kd-pick" data-choice="deny" data-kind="deny" aria-pressed="false">Odrzuć</button>
+                  <button type="button" class="kd-pick is-skip" data-choice="later" aria-pressed="true">Poczekaj aż wrócę</button>
+                </div>
+              </div>
+            </section>
+
+            <!-- Przewidywane decyzje zebrane z pracujących sesji -->
+            <section class="kd-section">
+              <div class="kd-section-head">
+                <h2 class="kd-section-title">Przewidywane decyzje z pracujących sesji (3)</h2>
+                <button type="button" class="btn btn-quiet" id="useDefaultsBtn">Użyj domyślnych dla reszty</button>
+              </div>
+              <p class="kd-q-note">Możesz odpowiedzieć tylko na część. Przy pominiętych pytaniach agent użyje bezpiecznej, odwracalnej opcji domyślnej i zapisze wybór w raporcie „Po powrocie”.</p>
+
+              <!-- Pytanie 1 (Claude - mid-turn steer) -->
+              <div class="kd-ask" data-q="pre-1" data-type="preflight">
+                <div class="kd-who">
+                  <span class="av av-claude" style="width:20px;height:20px;border-radius:6px;font-size:10px">Cl</span>
+                  <b>Koszyk i płatności</b>
+                  <span>· shop-app · pytanie 1 z 2</span>
+                  <span class="badge">trafi w trakcie tury</span>
+                </div>
+                <p class="kd-q-title">Jak zapisać rabat przy płatności ratalnej?</p>
+                <p class="kd-q-note">Domyślna jest w pełni odwracalna: osobne pole w lokalnym schemacie przed migracją bazy.</p>
+                <div class="kd-picks" role="group" aria-label="Opcje dla pytania 1">
+                  <button type="button" class="kd-pick" data-choice="opt-a" aria-pressed="true">Osobne pole installmentDiscount <em>domyślna · odwracalna</em></button>
+                  <button type="button" class="kd-pick" data-choice="opt-b" aria-pressed="false">Odlicz od ceny bazowej pozycji</button>
+                  <button type="button" class="kd-pick is-skip" data-choice="skip" aria-pressed="false">Pomiń (użyj domyślnej)</button>
+                </div>
+              </div>
+
+              <!-- Pytanie 2 (Claude - pominięte -> domyślna) -->
+              <div class="kd-ask" data-q="pre-2" data-type="preflight">
+                <div class="kd-who">
+                  <span class="av av-claude" style="width:20px;height:20px;border-radius:6px;font-size:10px">Cl</span>
+                  <b>Koszyk i płatności</b>
+                  <span>· shop-app · pytanie 2 z 2</span>
+                  <span class="badge">trafi w trakcie tury</span>
+                </div>
+                <p class="kd-q-title">Walidacja NIP w formularzu: od razu czy w osobnym kroku?</p>
+                <p class="kd-q-note">Domyślna jest odwracalna: osobny komponent sterowany jedną flagą widoku.</p>
+                <div class="kd-picks" role="group" aria-label="Opcje dla pytania 2">
+                  <button type="button" class="kd-pick" data-choice="opt-a" aria-pressed="false">W osobnym kroku po adresie <em>domyślna · odwracalna</em></button>
+                  <button type="button" class="kd-pick" data-choice="opt-b" aria-pressed="false">Od razu w formularzu danych firmy</button>
+                  <button type="button" class="kd-pick is-skip" data-choice="skip" aria-pressed="true">Pomiń (użyj domyślnej)</button>
+                </div>
+              </div>
+
+              <!-- Pytanie 3 (Antigravity - kolejka po kroku) -->
+              <div class="kd-ask" data-q="pre-3" data-type="preflight">
+                <div class="kd-who">
+                  <span class="av av-agy" style="width:20px;height:20px;border-radius:6px;font-size:10px">Ag</span>
+                  <b>Raport magazynowy</b>
+                  <span>· crm · pytanie 1 z 1</span>
+                  <span class="badge">trafi po bieżącym kroku</span>
+                </div>
+                <p class="kd-q-title">Jaki domyślny format eksportu dla nowego raportu stanów?</p>
+                <p class="kd-q-note">Domyślna jest odwracalna: jeden parametr w konfiguracji eksportu.</p>
+                <div class="kd-picks" role="group" aria-label="Opcje dla pytania 3">
+                  <button type="button" class="kd-pick" data-choice="opt-a" aria-pressed="false">CSV UTF-8 z separatorem „;” <em>domyślna · odwracalna</em></button>
+                  <button type="button" class="kd-pick" data-choice="opt-b" aria-pressed="false">XLSX z podsumowaniem na 2. arkuszu</button>
+                  <button type="button" class="kd-pick is-skip" data-choice="skip" aria-pressed="true">Pomiń (użyj domyślnej)</button>
+                </div>
+              </div>
+            </section>
+          </div>
+
+          <!-- STAN 4: WSZYSTKO JASNE -->
+          <div class="kd-body hidden" data-pane="clear">
+            <div class="clear-box">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><path d="m9 11 3 3L22 4"/></svg>
+              <div>
+                <h3>Wszystko jasne — żadna sesja nie potrzebuje decyzji</h3>
+                <p>3 pracujące sesje sprawdziły swój plan i mają komplet informacji, żeby pracować dalej. 1 sesja w terminalu działa bez zapytań w trakcie.</p>
+              </div>
+            </div>
+
+            <section class="kd-section">
+              <h2 class="kd-section-title">Sprawdzone sesje</h2>
+              <ul class="kd-plan">
+                <li>
+                  <span class="av av-claude">Cl</span>
+                  <div class="kd-plan-main"><div class="kd-plan-name">Koszyk i płatności</div><div class="kd-plan-place">shop-app · Claude</div></div>
+                  <span class="kd-state is-work">brak pytań</span>
+                </li>
+                <li>
+                  <span class="av av-agy">Ag</span>
+                  <div class="kd-plan-main"><div class="kd-plan-name">Raport magazynowy</div><div class="kd-plan-place">crm · Antigravity</div></div>
+                  <span class="kd-state is-work">brak pytań</span>
+                </li>
+                <li>
+                  <span class="av av-codex">Cx</span>
+                  <div class="kd-plan-main"><div class="kd-plan-name">Migracja API v2</div><div class="kd-plan-place">core · Codex</div></div>
+                  <span class="kd-state is-work">brak pytań</span>
+                </li>
+              </ul>
+            </section>
+
+            <div class="kd-info">
+              <p class="kd-line">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                <span>Gdyby któraś sesja trafiła na wysyłkę, płatność, publikację, usunięcie lub zakaz projektu, hamulec i tak ją zatrzyma.</span>
+              </p>
+            </div>
+          </div>
+
+          <!-- Wspólna stopka okna -->
+          <footer>
+            <p class="kd-foot-summary" id="footSummary">Odpowiedzi: 1 · Domyślna odwracalna: 2 · Zgoda hamulca: czeka aż wrócisz</p>
+            <div class="kd-foot-acts">
+              <button type="button" class="btn btn-quiet" id="footSecondary" data-goto="setup">Wróć</button>
+              <button type="button" class="btn btn-primary" id="footPrimary">Wychodzę na godzinę</button>
+            </div>
+          </footer>
+        </section>
+      </div>
+
+      <!-- STAN 5: RAPORT „PO POWROCIE / RANO” -->
+      <section class="morning-wrap hidden" id="returnPane" aria-label="Raport po powrocie">
+        <div class="morning-head">
+          <div>
+            <h1 id="returnTitle">Po powrocie (1 h 05 min): 2 decyzje podjęte za Ciebie</h1>
+            <div class="morning-counts num">
+              <span>Do decyzji: <b>1</b></span>
+              <span>Podjęte za Ciebie: <b id="autoCount">2</b></span>
+              <span>Gotowe: <b>3</b></span>
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <div class="seg" role="group" aria-label="Kontekst powrotu">
+              <button type="button" data-return-kind="short" aria-pressed="true">Po powrocie (1 h)</button>
+              <button type="button" data-return-kind="night" aria-pressed="false">Rano (noc)</button>
+            </div>
+            <button type="button" class="btn" data-goto="decisions">Otwórz „Kończę na dziś”</button>
+          </div>
+        </div>
+
+        <div class="morning-grid">
+          <div class="morning-col">
+            <!-- NOWA SEKCJA: Decyzje podjęte samodzielnie przez agentów -->
+            <section class="kd-field" aria-label="Decyzje podjęte za Ciebie">
+              <div class="kd-field-head">
+                <div>
+                  <h2>Decyzje podjęte za Ciebie: 2</h2>
+                  <p>Te pytania zostały pominięte przed wyjściem — agenci wybrali odwracalną opcję domyślną. Każdą możesz tu zmienić lub cofnąć.</p>
+                </div>
+              </div>
+
+              <article class="auto-row" data-auto="a1">
+                <div class="auto-row-top">
+                  <span class="av av-claude">Cl</span>
+                  <div class="auto-row-body">
+                    <h3>Walidacja NIP w formularzu: od razu czy w osobnym kroku?</h3>
+                    <p>Koszyk i płatności · shop-app · decyzja zapisana o <span class="num">19:42</span></p>
+                    <div class="auto-picked">
+                      <span>Wybrano domyślnie:</span>
+                      <b data-picked-label>W osobnym kroku po adresie</b>
+                    </div>
+                    <p class="subtle" style="margin-top:4px">Odwracalność: osobny komponent sterowany jedną flagą widoku (<span class="mono">CheckoutNipStep.tsx</span>).</p>
+                  </div>
+                  <div class="auto-acts">
+                    <button type="button" class="btn" data-toggle-change="a1">Zmień decyzję</button>
+                    <button type="button" class="btn btn-quiet" data-undo-auto="a1">Cofnij</button>
+                  </div>
+                </div>
+                <div class="auto-change-box hidden" data-change-box="a1">
+                  <div style="font-size:12px;font-weight:600">Wyślij zmianę decyzji do sesji „Koszyk i płatności”:</div>
+                  <div class="kd-picks">
+                    <button type="button" class="kd-pick" data-apply-change="a1" data-new-val="Od razu w formularzu danych firmy">Zmień na: Od razu w formularzu danych firmy</button>
+                    <button type="button" class="kd-pick is-skip" data-toggle-change="a1">Anuluj</button>
+                  </div>
+                </div>
+              </article>
+
+              <article class="auto-row" data-auto="a2">
+                <div class="auto-row-top">
+                  <span class="av av-agy">Ag</span>
+                  <div class="auto-row-body">
+                    <h3>Domyślny format eksportu dla nowego raportu stanów?</h3>
+                    <p>Raport magazynowy · crm · decyzja zapisana o <span class="num">19:51</span></p>
+                    <div class="auto-picked">
+                      <span>Wybrano domyślnie:</span>
+                      <b data-picked-label>CSV UTF-8 z separatorem „;”</b>
+                    </div>
+                    <p class="subtle" style="margin-top:4px">Odwracalność: 1 parametr w <span class="mono">exportConfig.ts</span>.</p>
+                  </div>
+                  <div class="auto-acts">
+                    <button type="button" class="btn" data-toggle-change="a2">Zmień decyzję</button>
+                    <button type="button" class="btn btn-quiet" data-undo-auto="a2">Cofnij</button>
+                  </div>
+                </div>
+                <div class="auto-change-box hidden" data-change-box="a2">
+                  <div style="font-size:12px;font-weight:600">Wyślij zmianę decyzji do sesji „Raport magazynowy”:</div>
+                  <div class="kd-picks">
+                    <button type="button" class="kd-pick" data-apply-change="a2" data-new-val="XLSX z podsumowaniem na 2. arkuszu">Zmień na: XLSX z podsumowaniem na 2. arkuszu</button>
+                    <button type="button" class="kd-pick is-skip" data-toggle-change="a2">Anuluj</button>
+                  </div>
+                </div>
+              </article>
+            </section>
+
+            <!-- Stojąca zgoda hamulca (zawsze osobno!) -->
+            <section class="kd-field s-lit" aria-label="Zawsze osobno — zgoda hamulca">
+              <i class="s-lamp" aria-hidden="true"></i>
+              <div class="kd-field-head">
+                <div>
+                  <h2>
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color:var(--amber)"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                    Zawsze osobno: 1
+                  </h2>
+                  <p>Hamulec bezpieczeństwa zatrzymał tę akcję podczas Twojej nieobecności.</p>
+                </div>
+              </div>
+              <div class="auto-row" style="border-top:1px solid var(--hairline)">
+                <div class="auto-row-top">
+                  <span class="av av-claude">Cl</span>
+                  <div class="auto-row-body">
+                    <h3>Wypchnąć tag v2.4.0 i opublikować release na GitHubie?</h3>
+                    <p>Wydanie v2.4 · shop-app · czeka od <span class="num">19:30</span></p>
+                    <pre class="st-cmd" style="margin-top:6px">gh release create v2.4.0 --title "Desk 2.4.0" --notes-from-tag</pre>
+                  </div>
+                  <div class="auto-acts">
+                    <button type="button" class="btn btn-primary" data-toast="Wysłano zgodę na publikację v2.4.0.">Zezwól</button>
+                    <button type="button" class="btn" data-toast="Odrzucono publikację v2.4.0.">Odrzuć</button>
+                  </div>
+                </div>
+              </div>
+            </section>
+          </div>
+
+          <!-- Kolumna boczna: Gotowe -->
+          <aside class="morning-col" aria-label="Gotowe">
+            <section class="kd-section">
+              <h2 class="kd-section-title">Gotowe: 3</h2>
+              <details class="done-row" open>
+                <summary>
+                  <span class="av av-claude" style="width:24px;height:24px;border-radius:8px;font-size:10px">Cl</span>
+                  <div style="flex:1;min-width:0">
+                    <div style="font-weight:600;font-size:13px">Koszyk i płatności</div>
+                    <div class="subtle num" style="font-size:11px">shop-app · 20:14</div>
+                  </div>
+                  <span class="badge badge-ok">gotowe</span>
+                </summary>
+                <p>Dodano pole <span class="mono">installmentDiscount</span> (Twoja odpowiedź) oraz krok walidacji NIP za flagą (wybór domyślny). Testy zielone.</p>
+              </details>
+              <details class="done-row">
+                <summary>
+                  <span class="av av-agy" style="width:24px;height:24px;border-radius:8px;font-size:10px">Ag</span>
+                  <div style="flex:1;min-width:0">
+                    <div style="font-weight:600;font-size:13px">Raport magazynowy</div>
+                    <div class="subtle num" style="font-size:11px">crm · 20:22</div>
+                  </div>
+                  <span class="badge badge-ok">gotowe</span>
+                </summary>
+                <p>Eksport CSV UTF-8 z separatorem „;” gotowy i zweryfikowany na próbce danych.</p>
+              </details>
+              <details class="done-row">
+                <summary>
+                  <span class="av av-codex" style="width:24px;height:24px;border-radius:8px;font-size:10px">Cx</span>
+                  <div style="flex:1;min-width:0">
+                    <div style="font-weight:600;font-size:13px">Migracja API v2</div>
+                    <div class="subtle num" style="font-size:11px">core · 20:28</div>
+                  </div>
+                  <span class="badge badge-ok">gotowe</span>
+                </summary>
+                <p>Wszystkie endpointy przeniesione bez żadnych pytań blokujących.</p>
+              </details>
+            </section>
+          </aside>
+        </div>
+      </section>
+
+      <div class="toast hidden" id="toast" role="status" aria-live="polite">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m20 6-11 11-5-5"/></svg>
+        <span id="toastText"></span>
+      </div>
+    </div>
+  </div>
+</main>
+
+<script>
+(() => {
+  const state = {
+    screen: 'decisions',
+    away: 'hour',
+    hours: '3',
+    night: '7',
+    returnKind: 'short',
+  };
+
+  const frame = document.getElementById('appFrame');
+  const scrim = document.getElementById('dialogScrim');
+  const startBg = document.getElementById('startBg');
+  const returnPane = document.getElementById('returnPane');
+  const dlgTitle = document.getElementById('dlgTitle');
+  const dlgSub = document.getElementById('dlgSub');
+  const awayClock = document.getElementById('awayClock');
+  const hoursSelect = document.getElementById('hoursSelect');
+  const nightSelect = document.getElementById('nightSelect');
+  const footSummary = document.getElementById('footSummary');
+  const footPrimary = document.getElementById('footPrimary');
+  const footSecondary = document.getElementById('footSecondary');
+  const toast = document.getElementById('toast');
+  const toastText = document.getElementById('toastText');
+  let toastTimer = null;
+
+  function showToast(msg) {
+    toastText.textContent = msg;
+    toast.classList.remove('hidden');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toast.classList.add('hidden'), 3200);
+  }
+
+  function awayCtaLabel() {
+    if (state.away === 'hour') return 'Wychodzę na godzinę';
+    if (state.away === 'hours') return `Wychodzę na ${state.hours} h`;
+    return 'Kończę na dziś';
+  }
+
+  function updateAwayUI() {
+    document.querySelectorAll('[data-away]').forEach((b) => {
+      b.setAttribute('aria-pressed', String(b.dataset.away === state.away));
+    });
+    awayClock.classList.toggle('hidden', state.away !== 'hour');
+    hoursSelect.classList.toggle('hidden', state.away !== 'hours');
+    nightSelect.classList.toggle('hidden', state.away !== 'night');
+
+    if (state.away === 'hour') {
+      dlgTitle.textContent = 'Wychodzę na godzinę';
+      dlgSub.textContent = 'Wyjście do 20:30. Zbieramy decyzje z góry, żeby sesje nie stanęły.';
+    } else if (state.away === 'hours') {
+      const endH = 19 + Number(state.hours);
+      dlgTitle.textContent = `Wychodzę na ${state.hours} godziny`;
+      dlgSub.textContent = `Cisza do ${endH}:30. Mac nie zaśnie, dopóki trwa praca.`;
+    } else {
+      dlgTitle.textContent = 'Kończę na dziś';
+      dlgSub.textContent = `Telefon i Mac milczą do ${state.night}:00. Zgody hamulca czekają do rana.`;
+    }
+    updateFooter();
+  }
+
+  function countDecisions() {
+    let answered = 0;
+    let defaults = 0;
+    document.querySelectorAll('.kd-ask[data-type="preflight"]').forEach((card) => {
+      const active = card.querySelector('.kd-pick[aria-pressed="true"]');
+      if (!active || active.dataset.choice === 'skip') defaults += 1;
+      else answered += 1;
+    });
+    const brakeActive = document.querySelector('.kd-ask[data-type="brake"] .kd-pick[aria-pressed="true"]');
+    const brakeLabel = !brakeActive || brakeActive.dataset.choice === 'later'
+      ? 'czeka aż wrócisz'
+      : brakeActive.dataset.choice === 'allow' ? 'zezwolono' : 'odrzucono';
+    return { answered, defaults, brakeLabel };
+  }
+
+  function updateFooter() {
+    if (state.screen === 'setup') {
+      footSummary.textContent = 'Kopia boczna zapyta 3 sesje (maks. 15 s). Możesz też wyjść bez pytań.';
+      footSecondary.textContent = 'Wyjdź bez pytań';
+      footPrimary.textContent = 'Zapytaj sesje z góry';
+    } else if (state.screen === 'gathering') {
+      footSummary.textContent = 'Zebrano 3 pytania z 2 sesji · Codex jeszcze sprawdza plan…';
+      footSecondary.textContent = 'Wyjdź od razu';
+      footPrimary.textContent = 'Pomiń czekanie i pokaż (3)';
+    } else if (state.screen === 'decisions') {
+      const { answered, defaults, brakeLabel } = countDecisions();
+      footSummary.textContent = `Odpowiedzi: ${answered} · Domyślna odwracalna: ${defaults} · Hamulec: ${brakeLabel}`;
+      footSecondary.textContent = 'Anuluj';
+      footPrimary.textContent = awayCtaLabel();
+    } else if (state.screen === 'clear') {
+      footSummary.textContent = 'Wszystkie sesje mają to, czego potrzebują.';
+      footSecondary.textContent = 'Anuluj';
+      footPrimary.textContent = awayCtaLabel();
+    }
+  }
+
+  function setScreen(name) {
+    state.screen = name;
+    document.querySelectorAll('[data-screen]').forEach((b) => {
+      b.setAttribute('aria-pressed', String(b.dataset.screen === name));
+    });
+    const isReturn = name === 'return';
+    scrim.classList.toggle('hidden', isReturn);
+    startBg.classList.toggle('hidden', isReturn);
+    returnPane.classList.toggle('hidden', !isReturn);
+    document.querySelectorAll('[data-pane]').forEach((p) => {
+      p.classList.toggle('hidden', p.dataset.pane !== name);
+    });
+    updateFooter();
+  }
+
+  // Przełączniki paska makiety
+  document.querySelectorAll('[data-screen]').forEach((b) => {
+    b.addEventListener('click', () => setScreen(b.dataset.screen));
+  });
+  document.querySelectorAll('[data-viewport]').forEach((b) => {
+    b.addEventListener('click', () => {
+      document.querySelectorAll('[data-viewport]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      frame.dataset.viewport = b.dataset.viewport;
+    });
+  });
+  document.querySelectorAll('[data-theme-pick]').forEach((b) => {
+    b.addEventListener('click', () => {
+      document.querySelectorAll('[data-theme-pick]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      document.documentElement.dataset.theme = b.dataset.themePick;
+    });
+  });
+
+  // Tryb wyjścia w oknie
+  document.querySelectorAll('[data-away]').forEach((b) => {
+    b.addEventListener('click', () => {
+      state.away = b.dataset.away;
+      updateAwayUI();
+    });
+  });
+  hoursSelect.addEventListener('change', () => { state.hours = hoursSelect.value; updateAwayUI(); });
+  nightSelect.addEventListener('change', () => { state.night = nightSelect.value; updateAwayUI(); });
+
+  // Wybór odpowiedzi na kartach
+  document.querySelectorAll('.kd-ask .kd-pick').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const group = btn.closest('.kd-picks');
+      const was = btn.getAttribute('aria-pressed') === 'true';
+      group.querySelectorAll('.kd-pick').forEach((x) => x.setAttribute('aria-pressed', 'false'));
+      if (!was) btn.setAttribute('aria-pressed', 'true');
+      updateFooter();
+    });
+  });
+
+  // „Użyj domyślnych dla reszty” — nigdy nie dotyka kart hamulca!
+  document.getElementById('useDefaultsBtn').addEventListener('click', () => {
+    document.querySelectorAll('.kd-ask[data-type="preflight"]').forEach((card) => {
+      const active = card.querySelector('.kd-pick[aria-pressed="true"]');
+      if (!active || active.dataset.choice === 'skip') {
+        card.querySelectorAll('.kd-pick').forEach((x) => x.setAttribute('aria-pressed', 'false'));
+        const def = card.querySelector('.kd-pick[data-choice="skip"]');
+        if (def) def.setAttribute('aria-pressed', 'true');
+      }
+    });
+    updateFooter();
+    showToast('Pominięte pytania dostaną odwracalną opcję domyślną. Zgody hamulca nietknięte.');
+  });
+
+  // Przyciski stopki okna
+  footPrimary.addEventListener('click', () => {
+    if (state.screen === 'setup') setScreen('gathering');
+    else if (state.screen === 'gathering') setScreen('decisions');
+    else {
+      showToast(`${awayCtaLabel()} — decyzje wysłane. Podgląd widoku po powrocie.`);
+      setScreen('return');
+    }
+  });
+  footSecondary.addEventListener('click', () => {
+    if (state.screen === 'setup' || state.screen === 'gathering') {
+      showToast('Wyjście włączone bez czekania na dodatkowe pytania.');
+      setScreen('return');
+    } else {
+      setScreen('setup');
+    }
+  });
+
+  // Nawigacja wewnętrzna
+  document.querySelectorAll('[data-goto]').forEach((b) => {
+    b.addEventListener('click', () => setScreen(b.dataset.goto));
+  });
+
+  // Ekran „Po powrocie”: zmiana etykiety (1 h vs Rano)
+  document.querySelectorAll('[data-return-kind]').forEach((b) => {
+    b.addEventListener('click', () => {
+      state.returnKind = b.dataset.returnKind;
+      document.querySelectorAll('[data-return-kind]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      document.getElementById('returnTitle').textContent = state.returnKind === 'short'
+        ? 'Po powrocie (1 h 05 min): 2 decyzje podjęte za Ciebie'
+        : 'Rano: 2 decyzje podjęte za Ciebie';
+    });
+  });
+
+  // Ekran „Po powrocie”: Zmień decyzję / Cofnij
+  document.querySelectorAll('[data-toggle-change]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const box = document.querySelector(`[data-change-box="${b.dataset.toggleChange}"]`);
+      if (box) box.classList.toggle('hidden');
+    });
+  });
+  document.querySelectorAll('[data-apply-change]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const id = b.dataset.applyChange;
+      const row = document.querySelector(`[data-auto="${id}"]`);
+      const label = row.querySelector('[data-picked-label]');
+      label.textContent = `${b.dataset.newVal} (zmiana wysłana)`;
+      row.querySelector(`[data-change-box="${id}"]`).classList.add('hidden');
+      showToast('Wysłano zmianę decyzji do sesji.');
+    });
+  });
+  document.querySelectorAll('[data-undo-auto]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const row = document.querySelector(`[data-auto="${b.dataset.undoAuto}"]`);
+      const label = row.querySelector('[data-picked-label]');
+      label.textContent = 'Wysłano prośbę o cofnięcie — sesja zapyta ponownie';
+      b.disabled = true;
+      showToast('Agent dostał prośbę o cofnięcie tej decyzji.');
+    });
+  });
+  document.querySelectorAll('[data-toast]').forEach((b) => {
+    b.addEventListener('click', () => showToast(b.dataset.toast));
+  });
+
+  updateAwayUI();
+  setScreen('decisions');
+})();
+</script>
+</body>
+</html>

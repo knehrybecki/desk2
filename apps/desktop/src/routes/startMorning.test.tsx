@@ -24,7 +24,7 @@ import { NativeStartContent, type StartContentProps } from "./startView";
 
 let host: HTMLDivElement;
 let root: Root;
-let acts: { [K in keyof MorningActs]: ReturnType<typeof vi.fn<MorningActs[K]>> };
+let acts: { [K in keyof MorningActs]: ReturnType<typeof vi.fn<NonNullable<MorningActs[K]>>> };
 const set = (view: NoticeView) => {
   fake.now = { view, parts: partsOf(view), folded: new Set(), boxOpen: false, setBoxOpen: vi.fn(), act: vi.fn(), open: vi.fn(), answer: vi.fn(async () => "sent"), asked: noticeFixtureAsked, mute: vi.fn() };
 };
@@ -55,7 +55,13 @@ beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.useFakeTimers();
   localStorage.clear();
-  acts = { spent: vi.fn<MorningActs["spent"]>(async () => null), finish: vi.fn<MorningActs["finish"]>(async () => true), undo: vi.fn<MorningActs["undo"]>(() => true) };
+  acts = {
+    spent: vi.fn<MorningActs["spent"]>(async () => null),
+    finish: vi.fn<MorningActs["finish"]>(async () => true),
+    undo: vi.fn<MorningActs["undo"]>(() => true),
+    changeDecision: vi.fn<NonNullable<MorningActs["changeDecision"]>>(() => true),
+    undoDecision: vi.fn<NonNullable<MorningActs["undoDecision"]>>(() => true),
+  };
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -242,5 +248,44 @@ describe("the page of the morning", () => {
     expect(done.textContent).not.toContain("bez dowodu");
     expect(done.textContent).not.toContain("Wynik nieaktualny");
     expect(done.textContent).not.toContain("Nie dało się sprawdzić");
+  });
+
+  it("shows reversible default decisions taken while away and lets the owner change or undo them", async () => {
+    set(noticeFixture("#/?notices=none"));
+    const now = Math.floor(Date.now() / 1000);
+    await show("morning-quiet", {
+      evening: evening("morning-quiet", {
+        morning: {
+          since: now - 3600,
+          ended: now,
+          mode: "hour",
+          results: [],
+          steps: [
+            {
+              is: "autoDecision",
+              at: now - 1800,
+              id: "pre:s1:1",
+              chat: "shop-cart",
+              name: "Koszyk i płatności",
+              agent: "claude",
+              project: "shop-app",
+              question: "Domyślny format eksportu?",
+              chosen: "CSV UTF-8",
+              alternatives: ["XLSX"],
+              reversibility: "1 parametr w config.ts",
+            },
+          ],
+        },
+      }),
+    });
+    expect(title()).toBe("Ola, po powrocie: 1 decyzja podjęta za Ciebie");
+    expect(counts()).toContain("Podjęte za Ciebie: 1");
+    expect(host.querySelector("#kd-auto")!.textContent).toContain("Wybrano domyślnie: CSV UTF-8");
+    await click("Zmień decyzję");
+    await click("Zmień na: XLSX");
+    expect(acts.changeDecision).toHaveBeenCalledWith(expect.objectContaining({ id: "pre:s1:1", chosen: "CSV UTF-8" }), "XLSX");
+    expect(host.querySelector("#kd-auto")!.textContent).toContain("Wysłano zmianę na: XLSX");
+    await click("Cofnij");
+    expect(acts.undoDecision).toHaveBeenCalledWith(expect.objectContaining({ id: "pre:s1:1" }));
   });
 });

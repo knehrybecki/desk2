@@ -61,11 +61,18 @@ export function sayEvening(text: string, { w, computer, act, works, explain }: E
     const night = nightOf(now, Date.now());
     if (order.does === 'back' && !night) return null;
     if (!now.rights.power) return w.noRight;
-    if (order.does === 'refuse') return w.evening.refused;
+    if (order.does === 'refuse') return order.reason === 'duration' ? w.evening.refusedDuration : w.evening.refused;
     try {
       if (order.does === 'back') {
         await act({ act: 'end' });
         return w.evening.over;
+      }
+      if (order.durationMin !== undefined) {
+        const mode = order.mode ?? (order.durationMin === 60 ? 'hour' : 'hours');
+        await act({ act: 'start', mode, durationMin: order.durationMin });
+        const end = new Date(Date.now() + order.durationMin * 60_000);
+        const time = `${end.getHours()}:${String(end.getMinutes()).padStart(2, '0')}`;
+        return w.evening.saidUntil(time, await works().catch(() => null));
       }
       // Said once more without an hour: the one that was chosen stays.
       const hour = order.hour ?? night?.hour ?? EVENING_USUAL;
