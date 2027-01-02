@@ -15,6 +15,7 @@ export interface CleanupSessionInput {
   waitingForApproval?: boolean;
   idleMinutes: number;
   isManager?: boolean;
+  pinned?: boolean;
 }
 
 export interface CleanupSwarmInput {
@@ -99,6 +100,28 @@ export interface AutoCleanupPrefs {
 }
 
 const PREFS_KEY = "desk.sessions.autoCleanup";
+const HIDDEN_SWARMS_KEY = "desk.sessions.hiddenSwarms";
+
+export function loadHiddenSwarms(): Set<string> {
+  try {
+    const raw = localStorage.getItem(HIDDEN_SWARMS_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? new Set(parsed.filter((x): x is string => typeof x === "string")) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+export function hideSwarmId(id: string): void {
+  const next = loadHiddenSwarms();
+  next.add(id);
+  try {
+    localStorage.setItem(HIDDEN_SWARMS_KEY, JSON.stringify([...next]));
+  } catch {
+    // Ignore storage errors.
+  }
+}
 
 export const DEFAULT_AUTO_CLEANUP_PREFS: AutoCleanupPrefs = {
   enabled: false,
@@ -158,6 +181,10 @@ export function computeLocalCleanupPreview(req: CleanupPreviewRequest): CleanupP
 
     if (req.activeSlug && req.activeSlug === s.slug) {
       keep("Aktywna", "emerald");
+      continue;
+    }
+    if (s.pinned) {
+      keep("Przypięta", "muted");
       continue;
     }
     if (s.waitingForApproval) {

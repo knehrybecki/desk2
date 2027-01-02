@@ -2286,28 +2286,31 @@ export class Component extends DCLogic {
       cleanupButton: !this.props.peer && createElement(SessionsCleanupPopover, {
         sessions: s.sessions.map((x) => {
           const proj = s.projects.find((p) => p.id === x.projId);
+          const wt = proj?.worktrees?.find((w) => w.id === x.wtId);
+          const elapsedSec = Math.max(0, (x.elapsed || 0) + (x.readAt ? Math.floor((Date.now() - x.readAt) / 1000) : 0));
           return {
             slug: x.slug,
             title: x.title || x.slug,
-            projectPath: proj?.path || x.path || "",
+            projectPath: proj?.path || "",
             projectName: proj?.name || "",
-            worktreePath: x.path || null,
-            branch: x.branch || null,
-            status: x.status || "idle",
+            worktreePath: wt && !wt.main ? wt.path : null,
+            branch: wt?.branch || null,
+            status: x.openWork || x.thinking ? "working" : (x.status || "idle"),
             waitingForApproval: x.status === "waiting",
-            idleMinutes: Math.max(0, Math.floor((Date.now() - (x.lastAt || x.createdAt || Date.now())) / 60000)),
+            idleMinutes: Math.floor(elapsedSec / 60),
             isManager: !!x.manager,
+            pinned: !!x.pinned,
           };
         }),
         swarms: (this.props.swarms?.list ?? []).map((sw) => {
           const proj = s.projects.find((p) => p.id === sw.projId);
           return {
             id: sw.id,
-            title: sw.title || sw.name || sw.id,
+            title: sw.title || sw.id,
             projectPath: proj?.path || "",
             projectName: proj?.name || "",
-            finished: sw.status === "done" || sw.status === "stopped" || sw.status === "finished",
-            idleMinutes: Math.max(0, Math.floor((Date.now() - (sw.updatedAt || sw.endedAt || Date.now())) / 60000)),
+            finished: !!sw.finished,
+            idleMinutes: sw.idleMinutes ?? 0,
           };
         }),
         activeSlug: (s.sessions.find((x) => x.id === s.focusedSess) || null)?.slug ?? null,

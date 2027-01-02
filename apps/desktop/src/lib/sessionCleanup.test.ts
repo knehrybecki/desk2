@@ -2,7 +2,9 @@ import { describe, expect, it, beforeEach } from "vitest";
 import {
   computeLocalCleanupPreview,
   DEFAULT_AUTO_CLEANUP_PREFS,
+  hideSwarmId,
   loadAutoCleanupPrefs,
+  loadHiddenSwarms,
   saveAutoCleanupPrefs,
   type CleanupSessionInput,
 } from "./sessionCleanup";
@@ -31,6 +33,7 @@ describe("sessionCleanup", () => {
     const preview = computeLocalCleanupPreview({
       sessions: [
         sess({ slug: "active" }),
+        sess({ slug: "pinned", pinned: true }),
         sess({ slug: "waiting", waitingForApproval: true }),
         sess({ slug: "working", status: "working" }),
         sess({ slug: "recent", idleMinutes: 10 }),
@@ -49,15 +52,20 @@ describe("sessionCleanup", () => {
     expect(preview.ready.map((r) => r.slug)).toEqual(["clean-1"]);
     expect(preview.staleSwarms.map((s) => s.id)).toEqual(["sw1"]);
     expect(preview.kept.find((k) => k.slug === "active")?.reason).toBe("Aktywna");
+    expect(preview.kept.find((k) => k.slug === "pinned")?.reason).toBe("Przypięta");
     expect(preview.kept.find((k) => k.slug === "waiting")?.reason).toBe("Czeka na zgodę");
     expect(preview.kept.find((k) => k.slug === "working")?.reason).toBe("Pracuje");
     expect(preview.kept.find((k) => k.slug === "recent")?.reason).toBe("Niedawno aktywna");
     expect(preview.kept.find((k) => k.slug === "only-p2")?.reason).toBe("Ostatnia sesja projektu");
   });
 
-  it("persists and validates auto-cleanup preferences", () => {
+  it("persists and validates auto-cleanup preferences and hidden swarms", () => {
     expect(loadAutoCleanupPrefs()).toEqual(DEFAULT_AUTO_CLEANUP_PREFS);
     saveAutoCleanupPrefs({ enabled: true, idleMinutes: 30, keepLastPerProject: false });
     expect(loadAutoCleanupPrefs()).toEqual({ enabled: true, idleMinutes: 30, keepLastPerProject: false });
+
+    expect(loadHiddenSwarms().size).toBe(0);
+    hideSwarmId("sw-old");
+    expect(loadHiddenSwarms().has("sw-old")).toBe(true);
   });
 });

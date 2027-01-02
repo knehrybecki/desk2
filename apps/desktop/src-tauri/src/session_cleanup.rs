@@ -6,7 +6,6 @@ use crate::tiles;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::Path;
-use std::time::Duration;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -25,6 +24,8 @@ pub struct CleanupSessionInput {
     pub idle_minutes: u64,
     #[serde(default)]
     pub is_manager: bool,
+    #[serde(default)]
+    pub pinned: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -190,6 +191,10 @@ pub fn compute_preview(req: &CleanupPreviewRequest, stale_bg: Vec<StaleBackgroun
             kept.push(make_kept("Aktywna".into(), "emerald"));
             continue;
         }
+        if s.pinned {
+            kept.push(make_kept("Przypięta".into(), "muted"));
+            continue;
+        }
         if s.waiting_for_approval {
             kept.push(make_kept("Czeka na zgodę".into(), "amber"));
             continue;
@@ -312,21 +317,15 @@ pub fn sessions_cleanup_run(
 
     let selected: std::collections::HashSet<&str> = request.selected_slugs.iter().map(String::as_str).collect();
     let mut closed_slugs = Vec::new();
-    let mut removed_worktrees = Vec::new();
-    let state_dir = crate::env::support_dir();
+    let removed_worktrees = Vec::new();
 
+    // Only verify and approve safe slugs here; the UI closes each session via `closeSession`
+    // which stops the agent process first and then removes its clean worktree via `tiles::leftover::clear`.
     for r in &preview.ready {
         if !selected.contains(r.slug.as_str()) {
             continue;
         }
         closed_slugs.push(r.slug.clone());
-        if let Some(wt) = r.worktree_path.as_deref().filter(|w| !w.is_empty() && *w != r.project_path) {
-            let wt_path = Path::new(wt);
-            let proj_path = Path::new(&r.project_path);
-            if tiles::leftover::clear(&state_dir, proj_path, wt_path, || Ok(vec![]), Duration::from_secs(1)).is_ok() {
-                removed_worktrees.push(wt.to_string());
-            }
-        }
     }
 
     let selected_swarms: std::collections::HashSet<&str> = request.selected_swarms.iter().map(String::as_str).collect();
@@ -369,6 +368,7 @@ mod tests {
             waiting_for_approval: waiting,
             idle_minutes: idle,
             is_manager: false,
+            pinned: false,
         }
     }
 
