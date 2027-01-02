@@ -3314,3 +3314,19 @@ export interface AutomationChannelsInput {
   smtpPassword?: string;
   grokKey?: string;
 }
+
+export type ConflictMode = "before_edit" | "detected";
+
+export interface ConflictNotice {
+  sessionId: string;
+  turnId: string;
+  mode: ConflictMode;
+  otherSessionId: string;
+  otherSessionName: string;
+  otherAgent: string;
+  filePath: string;
+  linesLabel: string;
+  /** Sanitized plain-text diff lines (never HTML/Markdown). */
+  diffLines: string[];
+  diffOmittedReason?: string | null;
+}
