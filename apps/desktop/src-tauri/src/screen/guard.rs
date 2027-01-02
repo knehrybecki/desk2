@@ -140,7 +140,7 @@ pub(crate) fn input_monitoring_available() -> bool {
 
 /// Enables or disables the OS global input monitor for step recording.
 /// Dispatches to the AppKit main thread on macOS so `NSEvent` monitors are always managed there.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 pub(crate) fn set_recording(app: &AppHandle, on: bool) -> Result<(), String> {
     RECORDING.store(on, Ordering::SeqCst);
     #[cfg(target_os = "macos")]
@@ -393,7 +393,7 @@ fn apply_guard(app: &AppHandle) -> Result<(), String> {
     }
     #[cfg(target_os = "linux")]
     {
-        let watch = live() != Live::Off || COMPUTER.load(Ordering::SeqCst);
+        let watch = live() != Live::Off || COMPUTER.load(Ordering::SeqCst) || RECORDING.load(Ordering::SeqCst);
         if !linux_monitor::watch_own_windows(app) {
             crate::computer::clear_local_gesture(app);
         }
@@ -550,14 +550,17 @@ mod linux_monitor {
                     .and_then(|w| w.downcast::<gtk::Window>().ok())
                     .is_some_and(|w| w.is_active());
                 if active && ev.button() == 1 && is_plain(ev.state()) && from_hardware(ev) {
+                    let now = Instant::now();
+                    super::super::replay::witness_consent_click(now);
                     if ev.event_type() == gdk::EventType::ButtonRelease {
-                        consent::released(Instant::now());
+                        consent::released(now);
                         record(Some(GesturePhase::Release));
                     } else {
-                        consent::pressed(Instant::now());
+                        consent::pressed(now);
                         record(Some(GesturePhase::Press));
                     }
                 } else {
+                    super::super::replay::clear_consent_click();
                     consent::no_press();
                     record(None);
                 }
