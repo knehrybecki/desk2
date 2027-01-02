@@ -640,6 +640,12 @@
     "allow-local-llm-chat",
     "allow-apns-status",
     "allow-apns-configure",
-    "allow-apns-remove"
+    "allow-apns-remove",
+    "allow-narration-sources",
+    "allow-narration-start",
+    "allow-narration-stop",
+    "allow-narration-drop-frame",
+    "allow-narration-discard",
+    "allow-narration-open-screen-settings"
   ]
 }

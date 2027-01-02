@@ -50,6 +50,7 @@ pub enum MicOwner {
     Live,
     Hold,
     Wake,
+    Narration,
 }
 
 impl MicOwner {
@@ -61,7 +62,7 @@ impl MicOwner {
 
     /// The person watches their words appear as they speak.
     fn shows_words(self) -> bool {
-        matches!(self, Self::Chat | Self::Hold | Self::Live)
+        matches!(self, Self::Chat | Self::Hold | Self::Live | Self::Narration)
     }
 
     /// Nobody presses anything after a task for the screen: the silence ends it.
@@ -396,7 +397,7 @@ fn start_with_wake(app: &AppHandle, held: bool, owner: Option<MicOwner>, wake_wo
 fn native_provider(owner: Option<MicOwner>, requested: Option<&str>) -> Option<native_dictate::NativeDictateProvider> {
     match owner {
         Some(MicOwner::Chat | MicOwner::Hold) if requested.is_none() => native_dictate::saved_provider(),
-        Some(MicOwner::Wake) | None => None,
+        Some(MicOwner::Wake | MicOwner::Narration) | None => None,
         Some(_) => requested.and_then(native_dictate::NativeDictateProvider::parse),
     }
 }
@@ -412,7 +413,7 @@ fn start_with_wake_and_provider(
     if let Some(why) = refusal(app.state::<crate::lock::Lock>().is_locked(), transcription::is_active(app)) {
         return Err(why.into());
     }
-    if matches!(owner, Some(MicOwner::Chat | MicOwner::Hold)) {
+    if matches!(owner, Some(MicOwner::Chat | MicOwner::Hold | MicOwner::Narration)) {
         if let Some(tts) = app.try_state::<tts::Tts>() {
             tts.stop();
         }
@@ -594,6 +595,45 @@ pub fn voice_start(
     start_with_wake_and_provider(&app, false, owner, wake_word, provider)
 }
 
+/// Lists local microphone input devices for screen narration source selection.
+pub(crate) fn list_input_devices() -> Vec<mic::MicDevice> {
+    mic::list_input_devices()
+}
+
+pub(crate) fn mic_is_denied() -> bool {
+    mic::is_denied()
+}
+
+pub(crate) fn stt_readiness(app: &AppHandle) -> (bool, Option<String>) {
+    if stt::Stt::has_local_model(app) {
+        (true, None)
+    } else {
+        (false, Some(stt::Stt::readiness_error(app)))
+    }
+}
+
+/// Starts local TinyASR capture owned by `MicOwner::Narration` (never sent to cloud).
+pub(crate) fn start_narration(app: &AppHandle, mic_id: Option<String>) -> Result<u64, String> {
+    mic::set_preferred_input(mic_id);
+    start_with_wake_and_provider(app, false, Some(MicOwner::Narration), None, None)
+}
+
+/// Stops any active `MicOwner::Narration` microphone capture (allowing final VAD flush).
+pub(crate) fn stop_narration(app: &AppHandle, cancel: bool) {
+    mic::set_preferred_input(None);
+    if cancel {
+        let Some(mic) = app.try_state::<Mic>() else { return };
+        let mut controls = mic.0.lock().unwrap();
+        if controls.current.as_ref().is_some_and(|s| s.owner == Some(MicOwner::Narration)) {
+            if let Some(session) = controls.cancel_session() {
+                listening(app, false, session.held, Some(session.id), session.owner, session.hold_id);
+            }
+        }
+    } else {
+        stop_one(app, Which { held_only: false, owner: Some(MicOwner::Narration), capture_id: None });
+    }
+}
+
 /// Without `owner` and `capture_id` it stops whoever listens.
 #[tauri::command]
 pub fn voice_stop(app: AppHandle, owner: Option<MicOwner>, capture_id: Option<u64>) {
@@ -692,6 +732,10 @@ fn a_task_for_the_screen_is_heard_by_the_dictation_chosen_in_options() {
     assert_eq!(native_provider(Some(MicOwner::Live), Some("local")), None);
     assert_eq!(native_provider(Some(MicOwner::Live), None), None);
     assert_eq!(native_provider(Some(MicOwner::Wake), Some("claude")), None, "the wake word is never sent out");
+    assert_eq!(native_provider(Some(MicOwner::Narration), Some("claude")), None, "narration always stays on local TinyASR");
+    assert!(MicOwner::Narration.shows_words());
+    assert!(!MicOwner::Narration.ends_by_silence());
+    assert!(MicOwner::Narration.deaf_to_desk());
 }
 
 #[test]

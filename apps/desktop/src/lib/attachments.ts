@@ -11,6 +11,7 @@ type ImageExt = "png" | "jpg" | "webp" | "gif";
 /** Small pictures of attached images by attachment path, for the composer and the sent message. They live as long as the window. */
 const previews = new Map<string, string>();
 export const previewOf = (path: string): string | undefined => previews.get(path);
+export const rememberPreview = (path: string, dataUrl: string) => { if (path && dataUrl) previews.set(path, dataUrl); };
 
 /** The same picture under another path: on the computer that it was sent to. */
 export const samePreview = (from: string, to: string) => { const shown = previews.get(from); if (shown) previews.set(to, shown); };

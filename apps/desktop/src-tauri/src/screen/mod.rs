@@ -44,6 +44,8 @@ mod stroke;
 pub(crate) mod quick;
 /// Recorded steps ("Pokaż raz, Desk powtórzy").
 pub(crate) mod replay;
+/// Screen + voice narration ("Nagraj ekran i opowiedz").
+pub(crate) mod narration;
 #[cfg(any(target_os = "macos", target_os = "linux", test))]
 #[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 mod unlock;

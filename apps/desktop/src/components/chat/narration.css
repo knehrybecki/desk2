@@ -1,0 +1,399 @@
+/* Nagraj ekran i opowiedz — układ ze skali 4 px (docs/LAYOUT.md), kolory z ról (docs/UI.md). */
+.nar-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-5);
+  max-height: 68vh;
+  overflow-y: auto;
+}
+.nar-sub {
+  margin: 0;
+  font-size: var(--text-ui);
+  color: var(--fg-muted);
+}
+.nar-meta-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1\.5);
+  font-size: var(--text-micro);
+  color: var(--fg-subtle);
+  font-variant-numeric: tabular-nums;
+}
+.nar-loading {
+  padding: var(--space-4);
+  border-radius: 12px;
+  border: 1px solid var(--hairline);
+  background: var(--canvas);
+  font-size: var(--text-ui);
+  color: var(--fg-muted);
+  text-align: center;
+}
+.nar-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-2\.5) var(--space-3);
+  border-radius: 12px;
+  border: 1px solid var(--hairline);
+  font-size: var(--text-ui);
+  color: var(--fg);
+}
+.nar-banner.is-amber {
+  background: color-mix(in oklab, var(--amber) 12%, var(--elevated));
+  border-color: color-mix(in oklab, var(--amber) 34%, var(--hairline));
+}
+.nar-banner.is-amber .nar-ico { color: var(--amber); }
+.nar-banner.is-rose {
+  background: color-mix(in oklab, var(--rose) 12%, var(--elevated));
+  border-color: color-mix(in oklab, var(--rose) 36%, var(--hairline));
+}
+.nar-banner.is-rose .nar-ico { color: var(--rose); }
+.nar-banner.is-accent {
+  background: color-mix(in oklab, var(--accent) 12%, var(--elevated));
+  border-color: color-mix(in oklab, var(--accent) 32%, var(--hairline));
+}
+.nar-banner.is-accent .nar-ico { color: var(--accent); }
+.nar-ico {
+  flex: none;
+  margin-top: var(--space-0\.5);
+}
+.nar-banner-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1\.5);
+  min-width: 0;
+  flex: 1;
+}
+.nar-banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+}
+.nar-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1\.5);
+}
+.nar-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.nar-label {
+  font-size: var(--text-ui);
+  font-weight: 600;
+  color: var(--fg);
+}
+.nar-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-0\.5) var(--space-1\.5);
+  border-radius: 4px;
+  font-size: var(--text-micro);
+  font-weight: 500;
+  background: var(--elevated-2);
+  border: 1px solid var(--hairline);
+  color: var(--fg-muted);
+}
+.nar-pill.is-emerald {
+  background: color-mix(in oklab, var(--emerald) 14%, transparent);
+  border-color: color-mix(in oklab, var(--emerald) 32%, transparent);
+  color: var(--emerald);
+}
+.nar-pill.is-amber {
+  background: color-mix(in oklab, var(--amber) 14%, transparent);
+  border-color: color-mix(in oklab, var(--amber) 34%, transparent);
+  color: var(--amber);
+}
+.nar-sources {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+.nar-source-card {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-2\.5);
+  border-radius: 12px;
+  border: 1px solid var(--hairline-strong);
+  background: var(--canvas);
+  color: var(--fg);
+  text-align: left;
+  cursor: pointer;
+}
+.nar-source-card:hover {
+  background: var(--control-hover);
+}
+.nar-source-card[aria-checked="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.nar-source-icon {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--elevated);
+  border: 1px solid var(--hairline);
+  display: grid;
+  place-items: center;
+  color: var(--fg-muted);
+}
+.nar-source-meta {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0\.5);
+  min-width: 0;
+}
+.nar-source-name {
+  font-size: var(--text-body);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nar-source-detail {
+  font-size: var(--text-micro);
+  color: var(--fg-subtle);
+}
+.nar-row-fields {
+  display: flex;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.nar-field-col {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.nar-field-col.is-limit {
+  flex: 0 1 180px;
+}
+.nar-select {
+  height: 32px;
+  padding: 0 var(--space-2\.5);
+  border-radius: 8px;
+  border: 1px solid var(--hairline-strong);
+  background: var(--control-field);
+  color: var(--fg);
+  font-size: var(--text-body);
+}
+
+/* Aktywny pasek nagrywania nad Composerem */
+.nar-live-bar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2\.5) var(--space-3);
+  border-radius: 12px;
+  border: 1px solid color-mix(in oklab, var(--rose) 40%, var(--hairline-strong));
+  background: var(--elevated);
+  box-shadow: var(--shadow-menu);
+}
+.nar-live-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.nar-rec-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  background: var(--rose);
+  flex: none;
+}
+.nar-rec-time {
+  font-size: var(--text-body);
+  font-weight: 600;
+  color: var(--fg);
+}
+.nar-rec-source {
+  font-size: var(--text-ui);
+  color: var(--fg-muted);
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nar-level-meter {
+  width: 64px;
+  height: 6px;
+  border-radius: 9999px;
+  background: var(--elevated-2);
+  overflow: hidden;
+  flex: none;
+}
+.nar-level-fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 9999px;
+  background: var(--accent);
+  transform-origin: left center;
+  transition: transform var(--m-fast) var(--m-ease-out);
+}
+.nar-live-pills {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1\.5);
+  margin-left: auto;
+}
+.nar-live-caption-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1\.5) var(--space-2\.5);
+  border-radius: 8px;
+  background: var(--canvas);
+  border: 1px solid var(--hairline);
+}
+.nar-mic-ico {
+  flex: none;
+  color: var(--accent);
+}
+.nar-live-text {
+  font-size: var(--text-ui);
+  color: var(--fg-muted);
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nar-live-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1\.5);
+  flex: none;
+}
+
+/* Siatka klatek w podglądzie */
+.nar-empty-frames {
+  padding: var(--space-4);
+  border-radius: 12px;
+  border: 1px dashed var(--hairline-strong);
+  font-size: var(--text-ui);
+  color: var(--fg-muted);
+  text-align: center;
+}
+.nar-frames-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2\.5);
+}
+.nar-frame-card {
+  display: flex;
+  flex-direction: column;
+  border-radius: 12px;
+  border: 1px solid var(--hairline-strong);
+  background: var(--canvas);
+  overflow: hidden;
+}
+.nar-frame-thumb {
+  position: relative;
+  height: 112px;
+  background: var(--elevated);
+  border-bottom: 1px solid var(--hairline);
+  overflow: hidden;
+}
+.nar-frame-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.nar-frame-badge {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  padding: var(--space-0\.5) var(--space-1\.5);
+  border-radius: 4px;
+  background: color-mix(in oklab, var(--stage) 86%, transparent);
+  border: 1px solid var(--hairline-strong);
+  color: var(--fg);
+  font-size: var(--text-micro);
+  font-weight: 600;
+}
+.nar-frame-remove {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 24px;
+  height: 24px;
+  border-radius: 9999px;
+  border: 1px solid var(--hairline-strong);
+  background: color-mix(in oklab, var(--stage) 88%, transparent);
+  color: var(--fg);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.nar-frame-remove:hover {
+  background: var(--rose);
+  border-color: var(--rose);
+  color: var(--cta-fg);
+}
+.nar-frame-meta {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0\.5);
+  padding: var(--space-2) var(--space-2\.5);
+}
+.nar-frame-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1\.5);
+}
+.nar-frame-act {
+  font-size: var(--text-ui);
+  font-weight: 500;
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nar-frame-ts {
+  font-size: var(--text-micro);
+  color: var(--fg-subtle);
+  flex: none;
+}
+.nar-frame-app {
+  font-size: var(--text-micro);
+  color: var(--fg-muted);
+}
+.nar-foot-note {
+  font-size: var(--text-micro);
+  color: var(--fg-subtle);
+  margin-right: auto;
+}
+.nar-foot-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.nar-discard-btn {
+  color: var(--rose);
+}
+
+@media (max-width: 640px) {
+  .nar-sources,
+  .nar-frames-grid {
+    grid-template-columns: 1fr;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .nar-level-fill {
+    transition: none;
+  }
+}

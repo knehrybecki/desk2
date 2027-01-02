@@ -982,4 +982,6 @@ export const tplEn = {
   "fl.m.higher": "higher is better",
   "fl.m.threshold": "threshold",
   "fl.m.medianOf": "median of",
+  "nar.0": "Record screen & narrate",
+  "nar.1": "Record screen",
 } as const;

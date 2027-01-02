@@ -569,6 +569,103 @@ pub(crate) async fn replay_record_stop(app: AppHandle, cancel: Option<bool>) -> 
     }
 }
 
+/// Synchronous helper used by `screen::narration` to start 7-guard step observation.
+pub(crate) fn start_recording_sync(app: &AppHandle) -> Result<RecordStatus, String> {
+    #[cfg(target_os = "macos")]
+    {
+        mac::start_recording(app)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux::start_linux_recording(app)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        win::start_win_recording(app)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+    {
+        let _ = app;
+        Err(
+            tr!(
+                "Nagrywanie kroków nie jest obsługiwane na tym systemie.",
+                "Step recording is not supported on this platform."
+            )
+            .into(),
+        )
+    }
+}
+
+/// Synchronous helper used by `screen::narration` to stop or cancel 7-guard step observation.
+pub(crate) fn stop_recording_sync(app: &AppHandle, cancel: bool) -> RecordDraft {
+    #[cfg(target_os = "macos")]
+    {
+        mac::stop_recording(app, cancel).unwrap_or(RecordDraft {
+            steps: Vec::new(),
+            stopped_reason: Some(if cancel {
+                record::StopReason::Cancelled
+            } else {
+                record::StopReason::Finished
+            }),
+            last_notice: None,
+        })
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux::stop_linux_recording(app, cancel).unwrap_or(RecordDraft {
+            steps: Vec::new(),
+            stopped_reason: Some(if cancel {
+                record::StopReason::Cancelled
+            } else {
+                record::StopReason::Finished
+            }),
+            last_notice: None,
+        })
+    }
+    #[cfg(target_os = "windows")]
+    {
+        win::stop_win_recording(app, cancel).unwrap_or(RecordDraft {
+            steps: Vec::new(),
+            stopped_reason: Some(if cancel {
+                record::StopReason::Cancelled
+            } else {
+                record::StopReason::Finished
+            }),
+            last_notice: None,
+        })
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+    {
+        let _ = app;
+        RecordDraft {
+            steps: Vec::new(),
+            stopped_reason: Some(if cancel {
+                record::StopReason::Cancelled
+            } else {
+                record::StopReason::Finished
+            }),
+            last_notice: None,
+        }
+    }
+}
+
+pub(crate) fn current_recording_status() -> RecordStatus {
+    #[cfg(target_os = "macos")]
+    return mac::current_status();
+    #[cfg(target_os = "linux")]
+    return linux::current_status();
+    #[cfg(target_os = "windows")]
+    return win::current_status();
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+    RecordStatus {
+        active: false,
+        step_count: 0,
+        steps: Vec::new(),
+        last_notice: None,
+        stopped_reason: None,
+    }
+}
+
 #[tauri::command]
 pub(crate) fn replay_record_state(app: AppHandle) -> Result<RecordStatus, String> {
     app.state::<crate::lock::Lock>().require_unlocked()?;

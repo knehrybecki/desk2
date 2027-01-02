@@ -236,8 +236,8 @@
 /* The English names of the rights are longer. */
 .dc-talk .ctools:has([data-mode="ask"], [data-mode="read"]):lang(en) .pm-tool .ctool-text { display:none }
 @container thread (max-width:720px) {
-  .dc-talk :is(.pm-tool, .add-tool) .ctool-text, .dc-talk .ctools:has(.price-mark) .ctool-text { display:none }
-  .dc-talk .add-tool.has-text { width:32px; padding:0 }
+  .dc-talk :is(.pm-tool, .add-tool, .narrate-tool) .ctool-text, .dc-talk .ctools:has(.price-mark) .ctool-text { display:none }
+  .dc-talk :is(.add-tool, .narrate-tool).has-text { width:32px; padding:0 }
 }
 /* The head of the tile has the face already; here the name needs the room. */
 @container deskPane (max-width:390px) { .dc-talk .model-pick > :is(.desk-av, .eff) { display:none } }
@@ -246,6 +246,7 @@
   .dc-talk .ctool.has-text, .dc-talk .send.has-text { width:32px; padding:0 }
 }
 @container thread (max-width:560px) {
+  .dc-talk .narrate-tool { display:none }
   .dc-talk .model-pick:has(.price-mark, .model-pick-prof, .model-pick-mgr) .eff { display:none }
   .dc-talk .ctools { gap:var(--space-0\.5) }
   .dc-talk .ctool, .dc-talk .ctool.has-text, .dc-talk .send { width:28px; min-width:28px; height:28px }

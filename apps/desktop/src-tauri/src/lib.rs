@@ -5731,6 +5731,7 @@ pub fn run() {
             front::setup(app.handle(), &support);
             rejected::setup(app.handle(), &support);
             chat_secrets::setup(app.handle(), &support);
+            screen::narration::setup(&support);
             project_memory::setup(app.handle(), &support);
             manager_ledger::setup(app.handle(), &support);
             project_rules::setup(app.handle(), &support);
@@ -5995,6 +5996,12 @@ pub fn run() {
             screen::replay::replay_agent_draft,
             screen::replay::replay_browser_controls,
             screen::replay::replay_open_browser_tab,
+            screen::narration::narration_sources,
+            screen::narration::narration_start,
+            screen::narration::narration_stop,
+            screen::narration::narration_drop_frame,
+            screen::narration::narration_discard,
+            screen::narration::narration_open_screen_settings,
             screen::screen_ground_target,
             screen::guard::live_guard,
             call_pending_dismiss,
@@ -6968,6 +6975,12 @@ mod acl_tests {
             "replay_agent_draft",
             "replay_browser_controls",
             "replay_open_browser_tab",
+            "narration_sources",
+            "narration_start",
+            "narration_stop",
+            "narration_drop_frame",
+            "narration_discard",
+            "narration_open_screen_settings",
             "screen_dictate_insert",
             "voice_start",
             "freefall_orders",
@@ -7105,6 +7118,12 @@ mod acl_tests {
             "replay_agent_draft",
             "replay_browser_controls",
             "replay_open_browser_tab",
+            "narration_sources",
+            "narration_start",
+            "narration_stop",
+            "narration_drop_frame",
+            "narration_discard",
+            "narration_open_screen_settings",
             "live_guard",
             "dropdown_apply",
             "dropdown_leave",
