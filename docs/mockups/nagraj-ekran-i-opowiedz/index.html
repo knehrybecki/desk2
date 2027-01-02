@@ -1,0 +1,1943 @@
+<!DOCTYPE html>
+<html lang="pl" data-theme="obsidian">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Makieta: Nagraj ekran i opowiedz — Desk 2.0</title>
+<style>
+/* ===== Tokeny 1:1 z packages/ui/src/styles/tokens.css ===== */
+:root {
+  --space-0_5: 2px;
+  --space-1: 4px;
+  --space-1_5: 6px;
+  --space-2: 8px;
+  --space-2_5: 10px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 28px;
+  --space-8: 32px;
+  --space-9: 36px;
+
+  --text-micro: 11px;
+  --text-caption: 11px;
+  --text-ui: 12px;
+  --text-body: 13px;
+  --text-section: 14px;
+  --text-subheading: 16px;
+  --text-heading: 18px;
+  --text-title: 24px;
+
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-xl: 12px;
+  --radius-2xl: 16px;
+  --radius-full: 9999px;
+
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --m-fast: 140ms;
+  --m-base: 200ms;
+  --m-enter: 240ms;
+  --m-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+
+  --violet: #A855F7;
+}
+
+[data-theme="obsidian"] {
+  --stage: #0A0A0B;
+  --canvas: #0E0E10;
+  --panel: #0E0E10;
+  --rail: #121215;
+  --elevated: #17171B;
+  --elevated-2: #1F1F24;
+  --hairline: rgba(255,255,255,0.08);
+  --hairline-strong: rgba(255,255,255,0.15);
+  --fg: #F2F2F5;
+  --fg-muted: #B8B8C2;
+  --fg-subtle: #9A9AA6;
+  --accent: #8EA8CF;
+  --accent-2: #8EA8CF;
+  --focus-ring: #8EA8CF;
+  --emerald: #5CC292;
+  --amber: #DEB055;
+  --rose: #E5827E;
+  --cta-bg: #F2F2F5;
+  --cta-fg: #0A0A0B;
+  --agent-claude: #E89272;
+  --accent-soft: rgba(142,168,207,0.13);
+  --accent-line: rgba(142,168,207,0.36);
+
+  --control: color-mix(in oklab, var(--hairline-strong) 32%, transparent);
+  --control-hover: color-mix(in oklab, var(--hairline-strong) 64%, transparent);
+  --control-on: var(--hairline-strong);
+  --control-field: color-mix(in oklab, var(--hairline-strong) 32%, var(--canvas));
+  --scrim: rgb(0 0 0 / 52%);
+  --shadow-control: 0 1px 2px rgb(0 0 0 / 16%);
+  --shadow-menu: 0 12px 32px -12px rgb(0 0 0 / 56%);
+  --shadow-dialog: 0 24px 48px -12px rgb(0 0 0 / 56%);
+  --tafla-bg: linear-gradient(180deg, color-mix(in oklab, var(--fg) 6%, var(--elevated)), var(--elevated));
+  --kit-hi: rgba(255,255,255,0.10);
+  color-scheme: dark;
+}
+
+[data-theme="light"] {
+  --stage: #ECECEF;
+  --canvas: #F7F7F8;
+  --panel: #F7F7F8;
+  --rail: #F1F1F4;
+  --elevated: #FFFFFF;
+  --elevated-2: #EFEFF3;
+  --hairline: rgba(15,23,42,0.09);
+  --hairline-strong: rgba(15,23,42,0.17);
+  --fg: #111114;
+  --fg-muted: #44444D;
+  --fg-subtle: #5E5E68;
+  --accent: #365694;
+  --accent-2: #365694;
+  --focus-ring: #365694;
+  --emerald: #226845;
+  --amber: #7B4A04;
+  --rose: #AC2828;
+  --cta-bg: #111114;
+  --cta-fg: #FFFFFF;
+  --agent-claude: #993C1C;
+  --accent-soft: rgba(54,86,148,0.13);
+  --accent-line: rgba(54,86,148,0.36);
+
+  --control: var(--elevated);
+  --control-hover: color-mix(in oklab, var(--elevated-2) 60%, var(--elevated));
+  --control-on: color-mix(in oklab, var(--fg) 10%, var(--elevated));
+  --control-field: var(--elevated);
+  --scrim: rgb(15 23 42 / 32%);
+  --shadow-control: 0 1px 2px rgb(0 0 0 / 6%);
+  --shadow-menu: 0 12px 32px -12px rgb(15 23 42 / 24%);
+  --shadow-dialog: 0 24px 48px -12px rgb(15 23 42 / 26%);
+  --tafla-bg: var(--elevated);
+  --kit-hi: rgba(255,255,255,0.9);
+  color-scheme: light;
+}
+
+* { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  padding: 0;
+  font-family: var(--font-sans);
+  font-size: var(--text-body);
+  line-height: 1.45;
+  background: var(--stage);
+  color: var(--fg);
+  -webkit-font-smoothing: antialiased;
+}
+button, input, textarea, select {
+  font: inherit;
+  color: inherit;
+}
+button {
+  cursor: pointer;
+  transition: transform var(--m-fast) var(--m-ease-out), opacity var(--m-fast) var(--m-ease-out);
+}
+button:active:not(:disabled) {
+  transform: scale(0.97);
+}
+button:focus-visible, textarea:focus-visible, select:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.mono { font-family: var(--font-mono); }
+.tabular { font-variant-numeric: tabular-nums; }
+
+/* ===== Pasek sterowania makietą (poza oknem Deska) ===== */
+.proto-bar {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  background: var(--rail);
+  border-bottom: 1px solid var(--hairline);
+  padding: var(--space-2) var(--space-4);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.proto-title {
+  font-size: var(--text-ui);
+  font-weight: 600;
+  color: var(--fg);
+  margin-right: var(--space-2);
+  display: flex;
+  align-items: center;
+  gap: var(--space-1_5);
+}
+.proto-badge {
+  font-size: var(--text-micro);
+  font-weight: 500;
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.proto-states {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  flex: 1 1 auto;
+}
+.proto-tab {
+  height: 28px;
+  padding: 0 var(--space-2_5);
+  border-radius: var(--radius-md);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: var(--text-ui);
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1_5);
+}
+.proto-tab:hover {
+  background: var(--control-hover);
+  color: var(--fg);
+}
+.proto-tab[aria-selected="true"] {
+  background: var(--elevated);
+  border-color: var(--hairline-strong);
+  color: var(--fg);
+  box-shadow: var(--shadow-control);
+}
+.proto-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1_5);
+}
+.seg {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: var(--radius-md);
+  background: var(--canvas);
+  border: 1px solid var(--hairline);
+  gap: 2px;
+}
+.seg button {
+  height: 24px;
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: var(--text-micro);
+  font-weight: 500;
+}
+.seg button[aria-pressed="true"] {
+  background: var(--elevated-2);
+  color: var(--fg);
+  box-shadow: var(--shadow-control);
+}
+
+/* ===== Scena okna Deska ===== */
+.stage-wrap {
+  padding: var(--space-5) var(--space-4) var(--space-8);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+}
+.desk-window {
+  width: 1120px;
+  max-width: 100%;
+  height: 680px;
+  background: var(--canvas);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-2xl);
+  box-shadow: var(--shadow-dialog);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  position: relative;
+}
+.desk-window.is-narrow {
+  width: 800px;
+  height: 500px;
+}
+
+/* Pasek tytułu */
+.titlebar {
+  height: 40px;
+  flex: 0 0 40px;
+  background: var(--rail);
+  border-bottom: 1px solid var(--hairline);
+  padding: 0 var(--space-3);
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+.traffic {
+  display: flex;
+  gap: 6px;
+}
+.traffic span {
+  width: 10px;
+  height: 10px;
+  border-radius: var(--radius-full);
+  background: var(--hairline-strong);
+}
+.titlebar-tab {
+  height: 28px;
+  padding: 0 var(--space-2_5);
+  border-radius: var(--radius-md);
+  background: color-mix(in oklab, var(--agent-claude) 12%, var(--elevated));
+  border: 1px solid color-mix(in oklab, var(--agent-claude) 28%, var(--hairline));
+  font-size: var(--text-ui);
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1_5);
+}
+.titlebar-meta {
+  margin-left: auto;
+  font-size: var(--text-micro);
+  color: var(--fg-subtle);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* Ciało okna: lewy pasek + czat */
+.desk-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  position: relative;
+}
+.left-rail {
+  width: 76px;
+  flex: 0 0 76px;
+  background: var(--rail);
+  border-right: 1px solid var(--hairline);
+  padding: var(--space-2) var(--space-1_5);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+}
+.desk-window.is-narrow .left-rail {
+  width: 56px;
+  flex: 0 0 56px;
+}
+.rail-btn {
+  width: 100%;
+  padding: var(--space-1_5) var(--space-1);
+  border-radius: var(--radius-md);
+  border: 0;
+  background: transparent;
+  color: var(--fg-muted);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  font-size: var(--text-micro);
+}
+.rail-btn.is-active {
+  background: var(--elevated);
+  color: var(--fg);
+}
+.desk-window.is-narrow .rail-btn span {
+  display: none;
+}
+
+/* Kolumna czatu */
+.chat-col {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+.chat-history {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-5) var(--space-6) var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+.desk-window.is-narrow .chat-history {
+  padding: var(--space-3) var(--space-4);
+  gap: var(--space-3);
+}
+.chat-inner {
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+/* Wiadomości (Własny UI 5: Poświata) */
+.user-turn {
+  align-self: flex-end;
+  max-width: 86%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--space-2);
+}
+.bubble {
+  position: relative;
+  background: var(--elevated);
+  border: 1px solid var(--hairline-strong);
+  border-radius: 16px 16px 4px 16px;
+  padding: var(--space-3) var(--space-4);
+  font-size: var(--text-section);
+  line-height: 1.5;
+  overflow: hidden;
+}
+.bubble::before {
+  content: "";
+  position: absolute;
+  right: -24px;
+  bottom: -24px;
+  width: 140px;
+  height: 90px;
+  background: radial-gradient(circle, color-mix(in oklab, var(--accent) 18%, transparent), transparent 70%);
+  pointer-events: none;
+}
+.sent-meta-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1_5);
+  font-size: var(--text-micro);
+  color: var(--fg-muted);
+  background: var(--elevated-2);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  padding: 2px 6px;
+  margin-bottom: var(--space-2);
+}
+.sent-steps {
+  margin: var(--space-2) 0 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--canvas);
+  border: 1px solid var(--hairline);
+  font-size: var(--text-ui);
+  color: var(--fg-muted);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.sent-steps-row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+.sent-images {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+.sent-thumb {
+  width: 148px;
+  border-radius: var(--radius-2xl);
+  border: 1px solid var(--hairline-strong);
+  background: var(--elevated);
+  overflow: hidden;
+  position: relative;
+}
+.sent-thumb-cap {
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--text-micro);
+  color: var(--fg-muted);
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-1);
+  border-top: 1px solid var(--hairline);
+}
+.msg-time {
+  font-size: var(--text-micro);
+  color: var(--fg-subtle);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* Odpowiedź agenta (Własny UI 2: Nić) */
+.agent-turn {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.agent-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-ui);
+  color: var(--fg-muted);
+}
+.stworek {
+  width: 24px;
+  height: 24px;
+  border-radius: 9px;
+  background: var(--agent-claude);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  font-weight: 700;
+  font-size: 12px;
+  flex: 0 0 24px;
+}
+.work-trail {
+  margin-left: 11px;
+  padding-left: var(--space-4);
+  border-left: 2px solid color-mix(in oklab, var(--agent-claude) 35%, var(--hairline));
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1_5);
+  font-size: var(--text-ui);
+  color: var(--fg-muted);
+}
+.trail-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.trail-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-full);
+  background: var(--emerald);
+  flex: 0 0 7px;
+}
+.trail-dot.is-work {
+  background: transparent;
+  border: 2px solid var(--agent-claude);
+  border-top-color: transparent;
+  width: 11px;
+  height: 11px;
+  animation: spin 1.1s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* ===== Pole pisania (Composer — Własny UI 1: Zorza) ===== */
+.composer-area {
+  flex: 0 0 auto;
+  padding: 0 var(--space-6) var(--space-4);
+}
+.desk-window.is-narrow .composer-area {
+  padding: 0 var(--space-4) var(--space-3);
+}
+.composer-shell {
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.composer {
+  position: relative;
+  background: var(--elevated);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-2xl);
+  padding: var(--space-3) var(--space-3) var(--space-2);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  box-shadow: var(--shadow-control);
+}
+.composer[data-light="listening"] {
+  border-color: color-mix(in oklab, var(--accent) 48%, var(--hairline-strong));
+  box-shadow: 0 10px 28px -18px color-mix(in oklab, var(--accent) 65%, transparent);
+}
+.composer-textarea {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  resize: none;
+  min-height: 40px;
+  font-size: var(--text-section);
+  color: var(--fg);
+  outline: none;
+}
+.composer-textarea::placeholder { color: var(--fg-subtle); }
+.ctools {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.ctool {
+  height: 28px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-md);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: var(--text-ui);
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1_5);
+}
+.ctool:hover {
+  background: var(--control-hover);
+  color: var(--fg);
+}
+.ctool.is-on {
+  background: var(--accent-soft);
+  color: var(--fg);
+  border-color: var(--accent-line);
+}
+.desk-window.is-narrow .ctool-word-optional {
+  display: none;
+}
+.grow { flex: 1 1 auto; }
+.send-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-md);
+  border: 0;
+  background: var(--cta-bg);
+  color: var(--cta-fg);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Menu + Dodaj (Tafla) */
+.plus-menu {
+  position: absolute;
+  left: 0;
+  bottom: 44px;
+  width: 296px;
+  background: var(--tafla-bg);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-menu);
+  padding: var(--space-1_5);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  z-index: 20;
+}
+.menu-overline {
+  font-size: var(--text-micro);
+  font-weight: 600;
+  color: var(--fg-subtle);
+  padding: var(--space-1_5) var(--space-2_5) var(--space-1);
+}
+.menu-choice {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  border-radius: var(--radius-md);
+  padding: var(--space-2) var(--space-2_5);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--text-body);
+  text-align: left;
+  color: var(--fg);
+}
+.menu-choice:hover, .menu-choice.is-highlight {
+  background: var(--accent-soft);
+}
+.menu-choice-left {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.kbd {
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  padding: 2px 5px;
+  border-radius: var(--radius-sm);
+  background: var(--elevated-2);
+  border: 1px solid var(--hairline);
+  color: var(--fg-subtle);
+}
+
+/* ===== Pasek aktywnego nagrywania ===== */
+.rec-bar {
+  background: var(--tafla-bg);
+  border: 1px solid color-mix(in oklab, var(--rose) 38%, var(--hairline-strong));
+  border-radius: var(--radius-xl);
+  padding: var(--space-2_5) var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  box-shadow: var(--shadow-menu);
+}
+.rec-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2_5);
+}
+.rec-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: var(--radius-full);
+  background: var(--rose);
+  flex: 0 0 9px;
+}
+.rec-time {
+  font-family: var(--font-mono);
+  font-size: var(--text-body);
+  font-weight: 600;
+  color: var(--fg);
+}
+.rec-target {
+  font-size: var(--text-ui);
+  color: var(--fg-muted);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.wave {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 18px;
+  padding: 0 var(--space-1_5);
+}
+.wave i {
+  display: block;
+  width: 3px;
+  border-radius: var(--radius-full);
+  background: var(--accent);
+  animation: waveBar 0.9s ease-in-out infinite alternate;
+}
+.wave i:nth-child(1) { height: 6px; animation-delay: 0s; }
+.wave i:nth-child(2) { height: 14px; animation-delay: 0.15s; }
+.wave i:nth-child(3) { height: 10px; animation-delay: 0.3s; }
+.wave i:nth-child(4) { height: 16px; animation-delay: 0.45s; }
+.wave i:nth-child(5) { height: 8px; animation-delay: 0.6s; }
+@keyframes waveBar {
+  from { transform: scaleY(0.45); opacity: 0.65; }
+  to { transform: scaleY(1); opacity: 1; }
+}
+.rec-counters {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1_5);
+  margin-left: auto;
+}
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: 22px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-micro);
+  font-weight: 500;
+  background: var(--elevated-2);
+  border: 1px solid var(--hairline);
+  color: var(--fg-muted);
+}
+.pill.is-emerald {
+  background: color-mix(in oklab, var(--emerald) 14%, transparent);
+  border-color: color-mix(in oklab, var(--emerald) 32%, transparent);
+  color: var(--emerald);
+}
+.pill.is-amber {
+  background: color-mix(in oklab, var(--amber) 14%, transparent);
+  border-color: color-mix(in oklab, var(--amber) 34%, transparent);
+  color: var(--amber);
+}
+.pill.is-rose {
+  background: color-mix(in oklab, var(--rose) 14%, transparent);
+  border-color: color-mix(in oklab, var(--rose) 34%, transparent);
+  color: var(--rose);
+}
+.rec-caption {
+  font-size: var(--text-ui);
+  color: var(--fg-muted);
+  background: var(--canvas);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  padding: var(--space-1_5) var(--space-2_5);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* ===== Okna dialogowe (Tafla) ===== */
+.scrim {
+  position: absolute;
+  inset: 0;
+  background: var(--scrim);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-4);
+  z-index: 30;
+}
+.dialog {
+  width: 100%;
+  max-width: 520px;
+  max-height: 100%;
+  background: var(--tafla-bg);
+  border: 1px solid var(--hairline-strong);
+  border-top-color: var(--kit-hi);
+  border-radius: var(--radius-2xl);
+  box-shadow: var(--shadow-dialog);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.dialog.is-wide {
+  max-width: 720px;
+}
+.dlg-head {
+  padding: var(--space-4) var(--space-5) var(--space-3);
+  border-bottom: 1px solid var(--hairline);
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.desk-window.is-narrow .dlg-head {
+  padding: var(--space-3) var(--space-4) var(--space-2_5);
+}
+.dlg-title {
+  margin: 0;
+  font-size: var(--text-heading);
+  font-weight: 600;
+  line-height: 1.25;
+}
+.dlg-sub {
+  margin: 2px 0 0;
+  font-size: var(--text-ui);
+  color: var(--fg-muted);
+}
+.dlg-body {
+  padding: var(--space-4) var(--space-5);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-height: 0;
+}
+.desk-window.is-narrow .dlg-body {
+  padding: var(--space-3) var(--space-4);
+  gap: var(--space-3);
+}
+.dlg-foot {
+  padding: var(--space-3) var(--space-5);
+  border-top: 1px solid var(--hairline);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.desk-window.is-narrow .dlg-foot {
+  padding: var(--space-2_5) var(--space-4);
+}
+.dlg-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+
+/* Przyciski Tafli */
+.btn-primary {
+  height: 32px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-md);
+  border: 0;
+  background: var(--cta-bg);
+  color: var(--cta-fg);
+  font-size: var(--text-ui);
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1_5);
+}
+.btn-ghost {
+  height: 32px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--hairline-strong);
+  background: var(--control);
+  color: var(--fg);
+  font-size: var(--text-ui);
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1_5);
+}
+.btn-ghost:hover { background: var(--control-hover); }
+.btn-ghost.is-danger { color: var(--rose); }
+.btn-quiet {
+  height: 32px;
+  padding: 0 var(--space-2_5);
+  border-radius: var(--radius-md);
+  border: 0;
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: var(--text-ui);
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1_5);
+}
+.btn-quiet:hover {
+  background: var(--control-hover);
+  color: var(--fg);
+}
+.icon-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-md);
+  border: 0;
+  background: transparent;
+  color: var(--fg-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.icon-btn:hover { background: var(--control-hover); color: var(--fg); }
+
+/* Banery informacyjne i ostrzeżenia */
+.notice {
+  border-radius: var(--radius-xl);
+  padding: var(--space-2_5) var(--space-3);
+  font-size: var(--text-ui);
+  line-height: 1.45;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2_5);
+  border: 1px solid var(--hairline);
+}
+.notice.is-amber {
+  background: color-mix(in oklab, var(--amber) 11%, transparent);
+  border-color: color-mix(in oklab, var(--amber) 34%, transparent);
+}
+.notice.is-amber .notice-ico { color: var(--amber); }
+.notice.is-rose {
+  background: color-mix(in oklab, var(--rose) 11%, transparent);
+  border-color: color-mix(in oklab, var(--rose) 34%, transparent);
+}
+.notice.is-rose .notice-ico { color: var(--rose); }
+.notice.is-accent {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+}
+.notice.is-accent .notice-ico { color: var(--accent); }
+.notice-ico { flex: 0 0 auto; margin-top: 1px; }
+
+/* Wybór okna / ekranu */
+.field-label {
+  font-size: var(--text-ui);
+  font-weight: 600;
+  color: var(--fg);
+  margin-bottom: var(--space-1_5);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.source-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+.source-card {
+  border: 1px solid var(--hairline-strong);
+  background: var(--canvas);
+  border-radius: var(--radius-xl);
+  padding: var(--space-2_5);
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1_5);
+}
+.source-card:hover { background: var(--elevated-2); }
+.source-card[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.source-thumb {
+  height: 64px;
+  border-radius: var(--radius-md);
+  background: var(--elevated);
+  border: 1px solid var(--hairline);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.source-name {
+  font-size: var(--text-body);
+  font-weight: 600;
+  color: var(--fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.source-sub {
+  font-size: var(--text-micro);
+  color: var(--fg-subtle);
+}
+.select-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.select-field {
+  flex: 1 1 auto;
+  height: 32px;
+  padding: 0 var(--space-2_5);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--hairline-strong);
+  background: var(--control-field);
+  font-size: var(--text-body);
+}
+
+/* Podgląd przed wysłaniem */
+.transcript-box {
+  width: 100%;
+  min-height: 76px;
+  padding: var(--space-2_5) var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--hairline-strong);
+  background: var(--control-field);
+  font-size: var(--text-body);
+  line-height: 1.5;
+  resize: vertical;
+}
+.frames-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+.desk-window.is-narrow .frames-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+.frame-card {
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-xl);
+  background: var(--canvas);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.frame-img {
+  position: relative;
+  height: 104px;
+  background: var(--elevated);
+  border-bottom: 1px solid var(--hairline);
+  overflow: hidden;
+}
+.desk-window.is-narrow .frame-img {
+  height: 84px;
+}
+.frame-mark {
+  position: absolute;
+  top: var(--space-1_5);
+  left: var(--space-1_5);
+  font-size: var(--text-micro);
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in oklab, var(--stage) 86%, transparent);
+  color: var(--fg);
+  border: 1px solid var(--hairline-strong);
+}
+.frame-del {
+  position: absolute;
+  top: var(--space-1_5);
+  right: var(--space-1_5);
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--hairline-strong);
+  background: color-mix(in oklab, var(--stage) 86%, transparent);
+  color: var(--fg);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.frame-del:hover {
+  background: var(--rose);
+  color: #fff;
+  border-color: var(--rose);
+}
+.frame-info {
+  padding: var(--space-2) var(--space-2_5);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.frame-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1_5);
+  font-size: var(--text-ui);
+}
+.frame-act {
+  font-weight: 500;
+  color: var(--fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.frame-ts {
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  color: var(--fg-subtle);
+  flex: 0 0 auto;
+}
+.frame-kind {
+  font-size: var(--text-micro);
+  color: var(--fg-muted);
+}
+
+/* Lista uprawnień */
+.perm-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.perm-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2_5) var(--space-3);
+  border-radius: var(--radius-xl);
+  background: var(--canvas);
+  border: 1px solid var(--hairline);
+}
+.perm-title {
+  font-size: var(--text-body);
+  font-weight: 600;
+}
+.perm-desc {
+  font-size: var(--text-ui);
+  color: var(--fg-muted);
+}
+
+/* Podpis pod makietą */
+.proto-note {
+  width: 1120px;
+  max-width: 100%;
+  font-size: var(--text-ui);
+  color: var(--fg-subtle);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.hidden { display: none !important; }
+
+@media (prefers-reduced-motion: reduce) {
+  .wave i, .trail-dot.is-work { animation: none !important; }
+  button { transition: none !important; }
+}
+</style>
+</head>
+<body>
+  <!-- Pasek sterowania makietą -->
+  <header class="proto-bar" aria-label="Sterowanie makietą">
+    <div class="proto-title">
+      <span>Nagraj ekran i opowiedz</span>
+      <span class="proto-badge">plan-1a2d7a1ca77-24</span>
+    </div>
+    <nav class="proto-states" role="tablist" aria-label="Stany ekranu">
+      <button class="proto-tab" role="tab" data-state="entry" aria-selected="false">1. Wejście (+ Dodaj)</button>
+      <button class="proto-tab" role="tab" data-state="pick" aria-selected="false">2. Wybór źródła</button>
+      <button class="proto-tab" role="tab" data-state="recording" aria-selected="false">3. Nagrywanie</button>
+      <button class="proto-tab" role="tab" data-state="preview" aria-selected="true">4. Podgląd przed wysłaniem</button>
+      <button class="proto-tab" role="tab" data-state="overflow" aria-selected="false">5. Limit klatek (8/14)</button>
+      <button class="proto-tab" role="tab" data-state="wayland" aria-selected="false">6. Uprawnienia / Wayland</button>
+      <button class="proto-tab" role="tab" data-state="sent" aria-selected="false">7. Wysłane do agenta</button>
+    </nav>
+    <div class="proto-controls">
+      <div class="seg" role="group" aria-label="Motyw">
+        <button type="button" data-theme-btn="obsidian" aria-pressed="true">Obsidian</button>
+        <button type="button" data-theme-btn="light" aria-pressed="false">Light</button>
+      </div>
+      <div class="seg" role="group" aria-label="Szerokość okna">
+        <button type="button" data-size-btn="desktop" aria-pressed="true">1120×680</button>
+        <button type="button" data-size-btn="narrow" aria-pressed="false">800×500</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="stage-wrap">
+    <section class="desk-window" id="deskWindow" aria-label="Symulacja okna Desk 2.0">
+      <!-- Pasek tytułu Deska -->
+      <div class="titlebar">
+        <div class="traffic" aria-hidden="true"><span></span><span></span><span></span></div>
+        <div class="titlebar-tab">
+          <span class="stworek" style="width:16px;height:16px;font-size:10px;border-radius:5px">C</span>
+          <span>sklep-panel · Błąd rabatu w koszyku</span>
+        </div>
+        <div class="titlebar-meta">
+          <span id="metaMode">macOS · TinyASR PL · 7 strażników</span>
+        </div>
+      </div>
+
+      <div class="desk-body">
+        <!-- Lewy pasek -->
+        <aside class="left-rail" aria-label="Nawigacja">
+          <button class="rail-btn" type="button" title="Start">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+            <span>Start</span>
+          </button>
+          <button class="rail-btn is-active" type="button" title="Sesje">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M8 9h8M8 13h5"/></svg>
+            <span>Sesje</span>
+          </button>
+          <button class="rail-btn" type="button" title="Makiety">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
+            <span>Makiety</span>
+          </button>
+          <div class="grow"></div>
+          <button class="rail-btn" type="button" title="Ustawienia">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2.5" fill="var(--rail)"/><circle cx="15" cy="17" r="2.5" fill="var(--rail)"/></svg>
+            <span>Ustawienia</span>
+          </button>
+        </aside>
+
+        <!-- Obszar rozmowy -->
+        <div class="chat-col">
+          <div class="chat-history">
+            <div class="chat-inner">
+              <!-- Kontekst rozmowy w tle (dla stanów 1–6) -->
+              <div id="bgChat" class="agent-turn">
+                <div class="agent-head">
+                  <span class="stworek">C</span>
+                  <strong>Claude Sonnet</strong>
+                  <span class="tabular" style="color:var(--fg-subtle)">19:24</span>
+                </div>
+                <div style="font-size:var(--text-section);color:var(--fg)">
+                  Gotowe, serwer deweloperski działa na <span class="mono" style="font-size:12px">localhost:5173</span>. Opisz albo pokaż na ekranie, w którym miejscu suma rabatu się nie przelicza.
+                </div>
+              </div>
+
+              <!-- Stan 7: Wysłana wiadomość użytkownika + praca agenta -->
+              <div id="sentView" class="hidden" style="display:flex;flex-direction:column;gap:16px">
+                <div class="user-turn">
+                  <div class="sent-images" id="sentImages"></div>
+                  <div class="bubble">
+                    <div class="sent-meta-pill">
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="15" height="14" rx="2"/><path d="m17 10 5-3v10l-5-3"/></svg>
+                      <span class="tabular">Nagranie ekranu i głos · 00:18 · Chrome „Panel zamówień”</span>
+                    </div>
+                    <div id="sentTranscriptText">Zobacz, jak wchodzę w szczegóły zamówienia i wpisuję 10% rabatu, a po kliknięciu „Zapisz rabat” przycisk tylko mruga i suma u dołu w ogóle się nie przelicza.</div>
+                    <div class="sent-steps" id="sentStepsList"></div>
+                  </div>
+                  <div class="msg-time tabular">
+                    <span>19:26</span>
+                    <span>·</span>
+                    <span>Lokalne zdjęcia zostaną automatycznie usunięte za 7 dni</span>
+                  </div>
+                </div>
+
+                <div class="agent-turn">
+                  <div class="agent-head">
+                    <span class="stworek">C</span>
+                    <strong>Claude Sonnet</strong>
+                    <span class="pill is-emerald">Otrzymał 4 zdjęcia i listę 3 kroków</span>
+                  </div>
+                  <div class="work-trail">
+                    <div class="trail-row"><span class="trail-dot"></span><span>Przeczytał transkrypt i porównał [Obraz #1]–[Obraz #4]</span></div>
+                    <div class="trail-row"><span class="trail-dot"></span><span>Znalazł handler <span class="mono">onSaveDiscount</span> w <span class="mono">OrderSummary.tsx</span></span></div>
+                    <div class="trail-row"><span class="trail-dot is-work"></span><span style="color:var(--fg)">Sprawdza, dlaczego <span class="mono">totalGross</span> nie odświeża się po odpowiedzi PATCH…</span></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Dolny pasek: Composer + opcjonalny pasek nagrywania + menu + Dodaj -->
+          <div class="composer-area">
+            <div class="composer-shell">
+              <!-- Stan 3: Aktywne nagrywanie -->
+              <div id="recordingBar" class="rec-bar hidden" role="status" aria-live="polite">
+                <div class="rec-row">
+                  <span class="rec-dot" aria-hidden="true"></span>
+                  <span class="rec-time tabular" id="recClock">00:18</span>
+                  <span class="rec-target">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8M12 18v3"/></svg>
+                    <span>Chrome — Panel zamówień</span>
+                  </span>
+                  <span class="wave" aria-label="Poziom mowy na żywo"><i></i><i></i><i></i><i></i><i></i></span>
+                  <div class="rec-counters tabular">
+                    <span class="pill">Klatki: <strong style="color:var(--fg)">4 / 8</strong></span>
+                    <span class="pill">Kliknięcia: <strong style="color:var(--fg)">3</strong></span>
+                    <span class="pill is-emerald">7 strażników</span>
+                  </div>
+                </div>
+                <div class="rec-caption">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" style="flex:0 0 auto;color:var(--accent)"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2m-7 9v3"/></svg>
+                  <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">„…klikam Zapisz rabat, przycisk tylko mruga, a suma u dołu w ogóle się nie przelicza.”</span>
+                  <span class="grow"></span>
+                  <button type="button" class="btn-quiet" style="height:26px" onclick="setState('entry')">Anuluj <span class="kbd" style="margin-left:4px">Esc Esc</span></button>
+                  <button type="button" class="btn-primary" style="height:26px" onclick="setState('preview')">Stop i podgląd</button>
+                </div>
+              </div>
+
+              <!-- Stan 1: Menu + Dodaj -->
+              <div id="plusMenu" class="plus-menu hidden" role="menu" aria-label="Menu Dodaj">
+                <div class="menu-overline">Dodaj</div>
+                <button type="button" class="menu-choice" role="menuitem">
+                  <span class="menu-choice-left">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="m20 11-9.2 9.2a5.66 5.66 0 0 1-8-8l9.1-9.1a4 4 0 1 1 5.7 5.7l-9.1 9.1a2 2 0 0 1-2.8-2.8l8.4-8.4"/></svg>
+                    <span>Załącznik</span>
+                  </span>
+                </button>
+                <button type="button" class="menu-choice is-highlight" role="menuitem" onclick="setState('pick')">
+                  <span class="menu-choice-left">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.9"><rect x="2" y="5" width="15" height="14" rx="2"/><path d="m17 10 5-3v10l-5-3"/></svg>
+                    <span><strong>Nagraj ekran i opowiedz</strong></span>
+                  </span>
+                  <span class="kbd">⌘⇧R</span>
+                </button>
+                <button type="button" class="menu-choice" role="menuitem">
+                  <span class="menu-choice-left">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                    <span>Sekret / hasło</span>
+                  </span>
+                  <span class="kbd">/secret</span>
+                </button>
+                <div class="menu-overline">Etap 2 (w planie)</div>
+                <button type="button" class="menu-choice" role="menuitem" disabled style="opacity:0.55;cursor:not-allowed">
+                  <span class="menu-choice-left">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="m10 11 5 3-5 3z"/></svg>
+                    <span>Z pliku wideo / telefonu</span>
+                  </span>
+                  <span class="kbd">Etap 2</span>
+                </button>
+              </div>
+
+              <!-- Pole pisania (Composer) -->
+              <div class="composer" id="composerBox" data-light="rest">
+                <textarea class="composer-textarea" rows="1" placeholder="Napisz do agenta albo pokaż problem na ekranie…"></textarea>
+                <div class="ctools">
+                  <button type="button" class="ctool" id="plusBtn" onclick="setState('entry')">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 5v14M5 12h14"/></svg>
+                    <span>Dodaj</span>
+                  </button>
+                  <button type="button" class="ctool" onclick="setState('pick')" title="Nagraj ekran i opowiedz · ⌘⇧R">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="2" y="5" width="15" height="14" rx="2"/><path d="m17 10 5-3v10l-5-3"/></svg>
+                    <span class="ctool-word-optional">Nagraj ekran</span>
+                  </button>
+                  <span class="grow"></span>
+                  <button type="button" class="ctool" title="Dyktuj">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2m-7 9v3"/></svg>
+                  </button>
+                  <button type="button" class="send-btn" aria-label="Wyślij">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20V4m-7 7 7-7 7 7"/></svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- ===== STAN 2: Okno wyboru ekranu/okna i mikrofonu ===== -->
+          <div id="modalPick" class="scrim hidden" role="dialog" aria-modal="true" aria-labelledby="pickTitle">
+            <div class="dialog">
+              <div class="dlg-head">
+                <div>
+                  <h2 class="dlg-title" id="pickTitle">Nagraj ekran i opowiedz</h2>
+                  <p class="dlg-sub">Agent dostanie Twój głos jako tekst, listę kliknięć i maks. 8 zdjęć ważnych chwil — bez wideo.</p>
+                </div>
+                <button type="button" class="icon-btn" onclick="setState('entry')" aria-label="Zamknij">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 6 12 12M6 18 18 6"/></svg>
+                </button>
+              </div>
+              <div class="dlg-body">
+                <div>
+                  <div class="field-label">
+                    <span>Wybierz okno albo ekran</span>
+                    <span class="pill is-emerald">Zalecane: jedno okno</span>
+                  </div>
+                  <div class="source-grid" id="sourceGrid">
+                    <button type="button" class="source-card" aria-pressed="true" onclick="pickSource(this)">
+                      <div class="source-thumb">
+                        <svg width="160" height="54" viewBox="0 0 160 54" aria-hidden="true">
+                          <rect x="4" y="4" width="152" height="46" rx="5" fill="var(--canvas)" stroke="var(--hairline-strong)"/>
+                          <rect x="10" y="10" width="54" height="6" rx="2" fill="var(--accent)" opacity="0.65"/>
+                          <rect x="10" y="21" width="90" height="5" rx="2" fill="var(--fg-subtle)" opacity="0.35"/>
+                          <rect x="10" y="30" width="72" height="5" rx="2" fill="var(--fg-subtle)" opacity="0.25"/>
+                          <rect x="114" y="34" width="34" height="10" rx="3" fill="var(--emerald)" opacity="0.65"/>
+                        </svg>
+                      </div>
+                      <div class="source-name">Chrome — Panel zamówień</div>
+                      <div class="source-sub">Okno · 1440×900</div>
+                    </button>
+                    <button type="button" class="source-card" aria-pressed="false" onclick="pickSource(this)">
+                      <div class="source-thumb">
+                        <svg width="160" height="54" viewBox="0 0 160 54" aria-hidden="true">
+                          <rect x="4" y="4" width="152" height="46" rx="5" fill="var(--canvas)" stroke="var(--hairline-strong)"/>
+                          <rect x="10" y="10" width="30" height="34" rx="3" fill="var(--elevated-2)"/>
+                          <rect x="46" y="10" width="104" height="34" rx="3" fill="var(--elevated-2)"/>
+                          <circle cx="98" cy="27" r="9" fill="var(--agent-claude)" opacity="0.55"/>
+                        </svg>
+                      </div>
+                      <div class="source-name">Figma — Widok koszyka</div>
+                      <div class="source-sub">Okno · 1380×860</div>
+                    </button>
+                    <button type="button" class="source-card" aria-pressed="false" onclick="pickSource(this)">
+                      <div class="source-thumb">
+                        <svg width="160" height="54" viewBox="0 0 160 54" aria-hidden="true">
+                          <rect x="14" y="6" width="132" height="36" rx="4" fill="var(--canvas)" stroke="var(--hairline-strong)"/>
+                          <rect x="64" y="45" width="32" height="3" rx="1.5" fill="var(--fg-subtle)"/>
+                          <rect x="22" y="12" width="52" height="24" rx="2" fill="var(--elevated-2)"/>
+                          <rect x="80" y="12" width="58" height="24" rx="2" fill="var(--elevated-2)"/>
+                        </svg>
+                      </div>
+                      <div class="source-name">Cały ekran — Monitor 1</div>
+                      <div class="source-sub">Ekran główny · 2560×1440</div>
+                    </button>
+                    <button type="button" class="source-card" aria-pressed="false" onclick="pickSource(this)">
+                      <div class="source-thumb">
+                        <svg width="160" height="54" viewBox="0 0 160 54" aria-hidden="true">
+                          <rect x="14" y="6" width="132" height="36" rx="4" fill="var(--canvas)" stroke="var(--hairline-strong)"/>
+                          <rect x="64" y="45" width="32" height="3" rx="1.5" fill="var(--fg-subtle)"/>
+                          <rect x="24" y="14" width="112" height="20" rx="2" fill="var(--elevated-2)"/>
+                        </svg>
+                      </div>
+                      <div class="source-name">Cały ekran — Monitor 2</div>
+                      <div class="source-sub">Ekran boczny · 1920×1080</div>
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <div class="field-label">
+                    <span>Mikrofon (lokalny TinyASR PL)</span>
+                    <span style="font-weight:400;color:var(--fg-subtle)">Głos nie opuszcza komputera</span>
+                  </div>
+                  <div class="select-row">
+                    <select class="select-field" aria-label="Wybierz mikrofon">
+                      <option>MacBook Pro — Mikrofon wbudowany (domyślny)</option>
+                      <option>Shure MV7 USB</option>
+                      <option>AirPods Pro (bez użycia głośników)</option>
+                    </select>
+                    <span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+                  </div>
+                </div>
+
+                <div class="notice is-accent">
+                  <svg class="notice-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3 5 6v5c0 4.5 3 8.3 7 10 4-1.7 7-5.5 7-10V6z"/><path d="m9 12 2 2 4-4"/></svg>
+                  <div>
+                    <strong>Ochrona prywatności aktywna:</strong> pola haseł, numery kart, IBAN, PESEL oraz menedżery haseł są pomijane automatycznie (7 strażników z Powtórek). Przed wysłaniem zobaczysz podgląd wszystkich zdjęć.
+                  </div>
+                </div>
+              </div>
+              <div class="dlg-foot">
+                <span class="pill">Limit: maks. 8 zdjęć</span>
+                <div class="dlg-actions">
+                  <button type="button" class="btn-quiet" onclick="setState('entry')">Anuluj</button>
+                  <button type="button" class="btn-primary" onclick="setState('recording')">
+                    <span class="rec-dot" style="width:7px;height:7px"></span>
+                    <span>Rozpocznij nagrywanie</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- ===== STAN 4 i 5: Podgląd przed wysłaniem (domyślny w HTML) ===== -->
+          <div id="modalPreview" class="scrim" role="dialog" aria-modal="true" aria-labelledby="previewTitle">
+            <div class="dialog is-wide">
+              <div class="dlg-head">
+                <div>
+                  <h2 class="dlg-title" id="previewTitle">Podgląd przed wysłaniem do agenta</h2>
+                  <p class="dlg-sub tabular" id="previewSub">Czas: 00:18 · Okno: Chrome „Panel zamówień” · Kliknięcia: 3 · Zdjęcia: 4 / 8</p>
+                </div>
+                <button type="button" class="icon-btn" onclick="setState('entry')" aria-label="Zamknij">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 6 12 12M6 18 18 6"/></svg>
+                </button>
+              </div>
+              <div class="dlg-body">
+                <!-- Baner przepełnienia (widoczny w stanie 5) -->
+                <div id="overflowNotice" class="notice is-amber hidden" role="status">
+                  <svg class="notice-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 8v5m0 3h.01"/></svg>
+                  <div>
+                    <strong>Osiągnięto limit 8 zdjęć:</strong> uchwycono 14 chwil, ale Desk automatycznie zachował <strong>8 najważniejszych</strong> (wszystkie kliknięcia + początek i koniec) i pominął 6 niemal identycznych klatek. Możesz usunąć zbędne zdjęcia poniżej.
+                  </div>
+                </div>
+
+                <!-- Ostrzeżenie o danych klientów na zrzucie -->
+                <div class="notice is-amber">
+                  <svg class="notice-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4m0 4h.01"/></svg>
+                  <div>
+                    <strong>Sprawdź zrzuty przed wysłaniem:</strong> 7 strażników chroni wpisywane hasła, karty, IBAN i PESEL, ale zrzut ekranu może pokazywać widoczne już dane klientów (np. adresy, maile). Kliknij <strong>×</strong> na klatce, aby ją usunąć.
+                  </div>
+                </div>
+
+                <!-- Edytowalny transkrypt -->
+                <div>
+                  <div class="field-label">
+                    <span>Twoje słowa (TinyASR PL · możesz poprawić przed wysłaniem)</span>
+                    <span class="pill is-emerald">Lokalnie, bez chmury</span>
+                  </div>
+                  <textarea id="transcriptInput" class="transcript-box" aria-label="Transkrypt wypowiedzi">Zobacz, jak wchodzę w szczegóły zamówienia i wpisuję 10% rabatu, a po kliknięciu „Zapisz rabat” przycisk tylko mruga i suma u dołu w ogóle się nie przelicza.</textarea>
+                </div>
+
+                <!-- Siatka klatek -->
+                <div>
+                  <div class="field-label">
+                    <span id="framesHeading" class="tabular">Wybrane chwile i kliknięcia (4 z maks. 8)</span>
+                    <button type="button" id="restoreFramesBtn" class="btn-quiet hidden" style="height:24px;font-size:11px" onclick="restoreFrames()">Przywróć usunięte</button>
+                  </div>
+                  <div class="frames-grid" id="framesGrid">
+                    <!-- Statyczne klatki w HTML, żeby miniatura bez JS wyglądała kompletnie -->
+                    <article class="frame-card" data-frame-id="1">
+                      <div class="frame-img">
+                        <svg width="100%" height="100%" viewBox="0 0 300 104" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+                          <rect width="300" height="104" fill="var(--elevated)"/>
+                          <rect x="14" y="12" width="272" height="16" rx="4" fill="var(--canvas)"/>
+                          <rect x="20" y="17" width="84" height="6" rx="2" fill="var(--accent)" opacity="0.7"/>
+                          <rect x="14" y="36" width="128" height="54" rx="6" fill="var(--canvas)" stroke="var(--hairline)"/>
+                          <rect x="22" y="45" width="70" height="6" rx="2" fill="var(--fg-muted)" opacity="0.5"/>
+                          <rect x="22" y="57" width="96" height="5" rx="2" fill="var(--fg-subtle)" opacity="0.35"/>
+                          <rect x="152" y="36" width="134" height="54" rx="6" fill="var(--canvas)" stroke="var(--hairline)"/>
+                          <circle cx="62" cy="20" r="10" fill="var(--amber)" opacity="0.28"/>
+                          <circle cx="62" cy="20" r="4" fill="var(--amber)"/>
+                        </svg>
+                        <span class="frame-mark tabular">[Obraz #1]</span>
+                        <button type="button" class="frame-del" onclick="removeFrame(1)" aria-label="Usuń klatkę 1" title="Usuń to zdjęcie">×</button>
+                      </div>
+                      <div class="frame-info">
+                        <div class="frame-row">
+                          <span class="frame-act">Klik: zakładka „Zamówienie #4821”</span>
+                          <span class="frame-ts tabular">00:02</span>
+                        </div>
+                        <span class="frame-kind">Kliknięcie · Chrome</span>
+                      </div>
+                    </article>
+
+                    <article class="frame-card" data-frame-id="2">
+                      <div class="frame-img">
+                        <svg width="100%" height="100%" viewBox="0 0 300 104" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+                          <rect width="300" height="104" fill="var(--elevated)"/>
+                          <rect x="14" y="14" width="272" height="76" rx="6" fill="var(--canvas)" stroke="var(--hairline)"/>
+                          <rect x="24" y="24" width="92" height="6" rx="2" fill="var(--fg-muted)" opacity="0.55"/>
+                          <rect x="24" y="38" width="110" height="22" rx="4" fill="var(--elevated-2)" stroke="var(--accent)"/>
+                          <text x="32" y="53" font-size="11" fill="var(--fg)" font-family="monospace">10%</text>
+                          <rect x="148" y="38" width="92" height="22" rx="4" fill="var(--elevated-2)" stroke="var(--hairline-strong)"/>
+                          <circle cx="79" cy="49" r="10" fill="var(--amber)" opacity="0.28"/>
+                          <circle cx="79" cy="49" r="4" fill="var(--amber)"/>
+                        </svg>
+                        <span class="frame-mark tabular">[Obraz #2]</span>
+                        <button type="button" class="frame-del" onclick="removeFrame(2)" aria-label="Usuń klatkę 2" title="Usuń to zdjęcie">×</button>
+                      </div>
+                      <div class="frame-info">
+                        <div class="frame-row">
+                          <span class="frame-act">Pole „Rabat (%)” — wpisano tekst</span>
+                          <span class="frame-ts tabular">00:07</span>
+                        </div>
+                        <span class="frame-kind">Pole tekstowe (sprawdzone strażnikami) · Chrome</span>
+                      </div>
+                    </article>
+
+                    <article class="frame-card" data-frame-id="3">
+                      <div class="frame-img">
+                        <svg width="100%" height="100%" viewBox="0 0 300 104" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+                          <rect width="300" height="104" fill="var(--elevated)"/>
+                          <rect x="14" y="14" width="272" height="76" rx="6" fill="var(--canvas)" stroke="var(--hairline)"/>
+                          <rect x="24" y="38" width="110" height="22" rx="4" fill="var(--elevated-2)" stroke="var(--hairline-strong)"/>
+                          <rect x="148" y="38" width="98" height="22" rx="4" fill="var(--accent)" opacity="0.85"/>
+                          <text x="162" y="53" font-size="10" fill="#0A0A0B" font-weight="600" font-family="sans-serif">Zapisz rabat</text>
+                          <circle cx="196" cy="49" r="11" fill="var(--amber)" opacity="0.32"/>
+                          <circle cx="196" cy="49" r="4" fill="var(--amber)"/>
+                        </svg>
+                        <span class="frame-mark tabular">[Obraz #3]</span>
+                        <button type="button" class="frame-del" onclick="removeFrame(3)" aria-label="Usuń klatkę 3" title="Usuń to zdjęcie">×</button>
+                      </div>
+                      <div class="frame-info">
+                        <div class="frame-row">
+                          <span class="frame-act">Klik: przycisk „Zapisz rabat”</span>
+                          <span class="frame-ts tabular">00:11</span>
+                        </div>
+                        <span class="frame-kind">Kliknięcie · Chrome</span>
+                      </div>
+                    </article>
+
+                    <article class="frame-card" data-frame-id="4">
+                      <div class="frame-img">
+                        <svg width="100%" height="100%" viewBox="0 0 300 104" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+                          <rect width="300" height="104" fill="var(--elevated)"/>
+                          <rect x="14" y="14" width="272" height="76" rx="6" fill="var(--canvas)" stroke="var(--hairline)"/>
+                          <rect x="24" y="24" width="252" height="18" rx="4" fill="var(--rose)" opacity="0.18"/>
+                          <text x="32" y="36" font-size="10" fill="var(--rose)" font-family="sans-serif">Suma bez zmian: 1 240,00 zł (oczekiwano 1 116,00 zł)</text>
+                          <rect x="24" y="54" width="140" height="22" rx="4" fill="var(--elevated-2)"/>
+                          <text x="32" y="69" font-size="11" fill="var(--fg)" font-family="monospace">Suma: 1 240,00 zł</text>
+                        </svg>
+                        <span class="frame-mark tabular">[Obraz #4]</span>
+                        <button type="button" class="frame-del" onclick="removeFrame(4)" aria-label="Usuń klatkę 4" title="Usuń to zdjęcie">×</button>
+                      </div>
+                      <div class="frame-info">
+                        <div class="frame-row">
+                          <span class="frame-act">Zmiana ekranu — suma bez zmian</span>
+                          <span class="frame-ts tabular">00:15</span>
+                        </div>
+                        <span class="frame-kind">Wykryta zmiana obrazu · Chrome</span>
+                      </div>
+                    </article>
+                  </div>
+                </div>
+              </div>
+              <div class="dlg-foot">
+                <span style="font-size:var(--text-micro);color:var(--fg-subtle)">Zapis lokalny w Desku · auto-usuwanie po 7 dniach</span>
+                <div class="dlg-actions">
+                  <button type="button" class="btn-ghost is-danger" onclick="setState('entry')">Wyrzuć</button>
+                  <button type="button" class="btn-primary" id="sendPackageBtn" onclick="sendToAgent()">Wyślij do agenta (4 zdjęcia)</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- ===== STAN 6: Uprawnienia / Linux Wayland ===== -->
+          <div id="modalWayland" class="scrim hidden" role="dialog" aria-modal="true" aria-labelledby="waylandTitle">
+            <div class="dialog">
+              <div class="dlg-head">
+                <div>
+                  <h2 class="dlg-title" id="waylandTitle">Uprawnienia i tryb systemu</h2>
+                  <p class="dlg-sub">Uczciwa informacja o tym, co działa na bieżącym systemie.</p>
+                </div>
+                <button type="button" class="icon-btn" onclick="setState('entry')" aria-label="Zamknij">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 6 12 12M6 18 18 6"/></svg>
+                </button>
+              </div>
+              <div class="dlg-body">
+                <div class="seg" style="align-self:flex-start" role="group" aria-label="Scenariusz błędu lub ograniczenia">
+                  <button type="button" id="subWaylandBtn" aria-pressed="true" onclick="setEnvSub('wayland')">Linux Wayland (bez kliknięć)</button>
+                  <button type="button" id="subPermsBtn" aria-pressed="false" onclick="setEnvSub('perms')">Brak uprawnień (macOS)</button>
+                </div>
+
+                <!-- Podstan A: Wayland -->
+                <div id="subWayland" style="display:flex;flex-direction:column;gap:12px">
+                  <div class="notice is-amber">
+                    <svg class="notice-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 8v5m0 3h.01"/></svg>
+                    <div>
+                      <strong>Wykryto sesję Linux Wayland (GNOME):</strong> Wayland nie pozwala obserwować kliknięć ani klawiszy w innych oknach. Desk nagra <strong>Twój głos (TinyASR) i zdjęcia zmian ekranu</strong> — bez listy kliknięć. Pełną listę kliknięć uzyskasz w sesji X11.
+                    </div>
+                  </div>
+                  <div class="perm-list">
+                    <div class="perm-row">
+                      <div>
+                        <div class="perm-title">Mikrofon (TinyASR PL)</div>
+                        <div class="perm-desc">Rozpoznawanie mowy działa w pełni lokalnie</div>
+                      </div>
+                      <span class="pill is-emerald">Dostępny</span>
+                    </div>
+                    <div class="perm-row">
+                      <div>
+                        <div class="perm-title">Zdjęcia ekranu (portal ScreenCast)</div>
+                        <div class="perm-desc">Klatki wyzwalane zmianą obrazu (maks. 8 zdjęć)</div>
+                      </div>
+                      <span class="pill is-emerald">Dostępne</span>
+                    </div>
+                    <div class="perm-row">
+                      <div>
+                        <div class="perm-title">Lista kliknięć (Powtórki)</div>
+                        <div class="perm-desc">Wyłączone na Waylandzie — wymaga sesji X11</div>
+                      </div>
+                      <span class="pill is-amber">Pominięte</span>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Podstan B: Brak uprawnień macOS -->
+                <div id="subPerms" class="hidden" style="display:flex;flex-direction:column;gap:12px">
+                  <div class="notice is-rose" role="alert">
+                    <svg class="notice-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4m0 4h.01"/></svg>
+                    <div>
+                      <strong>Brak wymaganych uprawnień macOS:</strong> włącz <em>Nagrywanie ekranu</em> dla Deska w Ustawieniach systemowych, aby robić zdjęcia ważnych chwil. Bez <em>Monitorowania wprowadzania</em> nagranie ruszy w trybie „głos + zdjęcia”.
+                    </div>
+                  </div>
+                  <div class="perm-list">
+                    <div class="perm-row">
+                      <div>
+                        <div class="perm-title">Mikrofon</div>
+                        <div class="perm-desc">Wymagany do opowiadania głosem</div>
+                      </div>
+                      <span class="pill is-emerald">Włączony</span>
+                    </div>
+                    <div class="perm-row">
+                      <div>
+                        <div class="perm-title">Nagrywanie ekranu</div>
+                        <div class="perm-desc">Wymagane do przechwytywania klatek okna lub monitora</div>
+                      </div>
+                      <span class="pill is-rose">Brak zgody</span>
+                    </div>
+                    <div class="perm-row">
+                      <div>
+                        <div class="perm-title">Dostępność i Monitorowanie wprowadzania</div>
+                        <div class="perm-desc">Opcjonalne — dodaje listę kliknięć z 7 strażnikami</div>
+                      </div>
+                      <span class="pill is-amber">Brak zgody</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="dlg-foot">
+                <button type="button" class="btn-quiet" onclick="setState('entry')">Zamknij</button>
+                <div class="dlg-actions" id="waylandFootActions">
+                  <button type="button" class="btn-primary" onclick="setState('recording')">Nagraj (głos + zdjęcia)</button>
+                </div>
+                <div class="dlg-actions hidden" id="permsFootActions">
+                  <button type="button" class="btn-ghost" onclick="setState('pick')">Sprawdź ponownie</button>
+                  <button type="button" class="btn-primary" onclick="alert('Otwiera Ustawienia systemowe → Prywatność i ochrona → Nagrywanie ekranu')">Otwórz Ustawienia systemowe</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+        </div>
+      </div>
+    </section>
+
+    <footer class="proto-note">
+      <span>Wytyczne: docs/UI.md (Tafla, Zorza, Poświata, Nić) + docs/LAYOUT.md + tokens.css (Obsidian / Light)</span>
+      <span>Kliknij karty u góry albo przyciski wewnątrz okna, aby przejść cały przepływ.</span>
+    </footer>
+  </main>
+
+<script>
+const BASE_FRAMES = [
+  { id: 1, act: 'Klik: zakładka „Zamówienie #4821”', ts: '00:02', kind: 'Kliknięcie · Chrome', hasClick: true },
+  { id: 2, act: 'Pole „Rabat (%)” — wpisano tekst', ts: '00:07', kind: 'Pole tekstowe (sprawdzone strażnikami) · Chrome', hasClick: true },
+  { id: 3, act: 'Klik: przycisk „Zapisz rabat”', ts: '00:11', kind: 'Kliknięcie · Chrome', hasClick: true },
+  { id: 4, act: 'Zmiana ekranu — suma bez zmian', ts: '00:15', kind: 'Wykryta zmiana obrazu · Chrome', hasClick: false }
+];
+
+const OVERFLOW_EXTRA = [
+  { id: 5, act: 'Otwarcie listy zamówień', ts: '00:00', kind: 'Start nagrania · Chrome', hasClick: false },
+  { id: 6, act: 'Przewinięcie tabeli pozycji', ts: '00:05', kind: 'Wykryta zmiana obrazu · Chrome', hasClick: false },
+  { id: 7, act: 'Klik: „Przelicz koszyk”', ts: '00:19', kind: 'Kliknięcie · Chrome', hasClick: true },
+  { id: 8, act: 'Stan końcowy — bez przeliczenia', ts: '00:24', kind: 'Koniec nagrania · Chrome', hasClick: false }
+];
+
+let currentState = 'preview';
+let currentFrames = [...BASE_FRAMES];
+let isOverflowMode = false;
+
+function frameSvg(id) {
+  const variants = {
+    1: `<svg width="100%" height="100%" viewBox="0 0 300 104" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+      <rect width="300" height="104" fill="var(--elevated)"/>
+      <rect x="14" y="12" width="272" height="16" rx="4" fill="var(--canvas)"/>
+      <rect x="20" y="17" width="84" height="6" rx="2" fill="var(--accent)" opacity="0.7"/>
+      <rect x="14" y="36" width="128" height="54" rx="6" fill="var(--canvas)" stroke="var(--hairline)"/>
+      <rect x="22" y="45" width="70" height="6" rx="2" fill="var(--fg-muted)" opacity="0.5"/>
+      <rect x="22" y="57" width="96" height="5" rx="2" fill="var(--fg-subtle)" opacity="0.35"/>
+      <rect x="152" y="36" width="134" height="54" rx="6" fill="var(--canvas)" stroke="var(--hairline)"/>
+      <circle cx="62" cy="20" r="10" fill="var(--amber)" opacity="0.28"/><circle cx="62" cy="20" r="4" fill="var(--amber)"/>
+    </svg>`,
+    2: `<svg width="100%" height="100%" viewBox="0 0 300 104" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+      <rect width="300" height="104" fill="var(--elevated)"/>
+      <rect x="14" y="14" width="272" height="76" rx="6" fill="var(--canvas)" stroke="var(--hairline)"/>
+      <rect x="24" y="24" width="92" height="6" rx="2" fill="var(--fg-muted)" opacity="0.55"/>
+      <rect x="24" y="38" width="110" height="22" rx="4" fill="var(--elevated-2)" stroke="var(--accent)"/>
+      <text x="32" y="53" font-size="11" fill="var(--fg)" font-family="monospace">10%</text>
+      <rect x="148" y="38" width="92" height="22" rx="4" fill="var(--elevated-2)" stroke="var(--hairline-strong)"/>
+      <circle cx="79" cy="49" r="10" fill="var(--amber)" opacity="0.28"/><circle cx="79" cy="49" r="4" fill="var(--amber)"/>
+    </svg>`,
+    3: `<svg width="100%" height="100%" viewBox="0 0 300 104" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+      <rect width="300" height="104" fill="var(--elevated)"/>
+      <rect x="14" y="14" width="272" height="76" rx="6" fill="var(--canvas)" stroke="var(--hairline)"/>
+      <rect x="24" y="38" width="110" height="22" rx="4" fill="var(--elevated-2)" stroke="var(--hairline-strong)"/>
+      <rect x="148" y="38" width="98" height="22" rx="4" fill="var(--accent)" opacity="0.85"/>
+      <text x="162" y="53" font-size="10" fill="#0A0A0B" font-weight="600" font-family="sans-serif">Zapisz rabat</text>
+      <circle cx="196" cy="49" r="11" fill="var(--amber)" opacity="0.32"/><circle cx="196" cy="49" r="4" fill="var(--amber)"/>
+    </svg>`,
+    4: `<svg width="100%" height="100%" viewBox="0 0 300 104" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+      <rect width="300" height="104" fill="var(--elevated)"/>
+      <rect x="14" y="14" width="272" height="76" rx="6" fill="var(--canvas)" stroke="var(--hairline)"/>
+      <rect x="24" y="24" width="252" height="18" rx="4" fill="var(--rose)" opacity="0.18"/>
+      <text x="32" y="36" font-size="10" fill="var(--rose)" font-family="sans-serif">Suma bez zmian: 1 240,00 zł (oczekiwano 1 116,00 zł)</text>
+      <rect x="24" y="54" width="140" height="22" rx="4" fill="var(--elevated-2)"/>
+      <text x="32" y="69" font-size="11" fill="var(--fg)" font-family="monospace">Suma: 1 240,00 zł</text>
+    </svg>`
+  };
+  return variants[id] || `<svg width="100%" height="100%" viewBox="0 0 300 104" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+    <rect width="300" height="104" fill="var(--elevated)"/>
+    <rect x="14" y="14" width="272" height="76" rx="6" fill="var(--canvas)" stroke="var(--hairline)"/>
+    <rect x="24" y="26" width="120" height="7" rx="2" fill="var(--fg-muted)" opacity="0.5"/>
+    <rect x="24" y="42" width="210" height="6" rx="2" fill="var(--fg-subtle)" opacity="0.35"/>
+    <rect x="24" y="56" width="160" height="6" rx="2" fill="var(--fg-subtle)" opacity="0.25"/>
+  </svg>`;
+}
+
+function renderFrames() {
+  const grid = document.getElementById('framesGrid');
+  const heading = document.getElementById('framesHeading');
+  const sub = document.getElementById('previewSub');
+  const sendBtn = document.getElementById('sendPackageBtn');
+  const restoreBtn = document.getElementById('restoreFramesBtn');
+  const baseCount = isOverflowMode ? 8 : 4;
+  restoreBtn.classList.toggle('hidden', currentFrames.length === baseCount);
+
+  if (currentFrames.length === 0) {
+    grid.innerHTML = `<div style="grid-column:1/-1;padding:16px;text-align:center;border:1px dashed var(--hairline-strong);border-radius:12px;color:var(--fg-muted);font-size:12px">Usunięto wszystkie zdjęcia. Możesz wysłać sam transkrypt i listę kliknięć albo przywrócić klatki.</div>`;
+  } else {
+    grid.innerHTML = currentFrames.map((f, idx) => `
+      <article class="frame-card" data-frame-id="${f.id}">
+        <div class="frame-img">
+          ${frameSvg(f.id)}
+          <span class="frame-mark tabular">[Obraz #${idx + 1}]</span>
+          <button type="button" class="frame-del" onclick="removeFrame(${f.id})" aria-label="Usuń klatkę ${idx + 1}" title="Usuń to zdjęcie">×</button>
+        </div>
+        <div class="frame-info">
+          <div class="frame-row">
+            <span class="frame-act">${f.act}</span>
+            <span class="frame-ts tabular">${f.ts}</span>
+          </div>
+          <span class="frame-kind">${f.kind}</span>
+        </div>
+      </article>
+    `).join('');
+  }
+
+  const clicks = currentFrames.filter(f => f.hasClick).length;
+  heading.textContent = isOverflowMode
+    ? `Wybrane chwile i kliknięcia (${currentFrames.length} z 14 · limit 8)`
+    : `Wybrane chwile i kliknięcia (${currentFrames.length} z maks. 8)`;
+  sub.textContent = isOverflowMode
+    ? `Czas: 00:24 · Okno: Chrome „Panel zamówień” · Kliknięcia: ${clicks} · Zdjęcia: ${currentFrames.length} / 8 (pominięto 6)`
+    : `Czas: 00:18 · Okno: Chrome „Panel zamówień” · Kliknięcia: ${clicks} · Zdjęcia: ${currentFrames.length} / 8`;
+  sendBtn.textContent = currentFrames.length > 0
+    ? `Wyślij do agenta (${currentFrames.length} ${currentFrames.length === 1 ? 'zdjęcie' : currentFrames.length < 5 ? 'zdjęcia' : 'zdjęć'})`
+    : 'Wyślij sam tekst do agenta';
+}
+
+function removeFrame(id) {
+  currentFrames = currentFrames.filter(f => f.id !== id);
+  renderFrames();
+}
+
+function restoreFrames() {
+  currentFrames = isOverflowMode ? [...BASE_FRAMES, ...OVERFLOW_EXTRA] : [...BASE_FRAMES];
+  renderFrames();
+}
+
+function pickSource(btn) {
+  document.querySelectorAll('#sourceGrid .source-card').forEach(el => el.setAttribute('aria-pressed', 'false'));
+  btn.setAttribute('aria-pressed', 'true');
+}
+
+function setEnvSub(which) {
+  const isW = which === 'wayland';
+  document.getElementById('subWaylandBtn').setAttribute('aria-pressed', String(isW));
+  document.getElementById('subPermsBtn').setAttribute('aria-pressed', String(!isW));
+  document.getElementById('subWayland').classList.toggle('hidden', !isW);
+  document.getElementById('subPerms').classList.toggle('hidden', isW);
+  document.getElementById('waylandFootActions').classList.toggle('hidden', !isW);
+  document.getElementById('permsFootActions').classList.toggle('hidden', isW);
+  document.getElementById('metaMode').textContent = isW
+    ? 'Linux Wayland · TinyASR PL · głos + zdjęcia'
+    : 'macOS · brak zgody Nagrywania ekranu';
+}
+
+function renderSent() {
+  const txt = document.getElementById('transcriptInput').value.trim();
+  document.getElementById('sentTranscriptText').textContent = txt || '(bez komentarza głosowego)';
+  const shown = currentFrames.length ? currentFrames : BASE_FRAMES;
+  document.getElementById('sentImages').innerHTML = shown.slice(0, 4).map((f, idx) => `
+    <div class="sent-thumb">
+      <div style="height:68px;overflow:hidden">${frameSvg(f.id)}</div>
+      <div class="sent-thumb-cap tabular">
+        <strong>[Obraz #${idx + 1}]</strong>
+        <span>${f.ts}</span>
+      </div>
+    </div>
+  `).join('');
+  document.getElementById('sentStepsList').innerHTML = shown.map((f, idx) => `
+    <div class="sent-steps-row">
+      <span class="mono tabular" style="color:var(--fg-subtle)">[${f.ts}]</span>
+      <span>${f.act} → <strong>[Obraz #${idx + 1}]</strong></span>
+    </div>
+  `).join('');
+}
+
+function sendToAgent() {
+  renderSent();
+  setState('sent');
+}
+
+function setState(state) {
+  currentState = state;
+  document.querySelectorAll('.proto-tab').forEach(t => {
+    t.setAttribute('aria-selected', String(t.dataset.state === state));
+  });
+
+  const hideAll = ['plusMenu', 'recordingBar', 'modalPick', 'modalPreview', 'modalWayland', 'sentView'];
+  hideAll.forEach(id => document.getElementById(id).classList.add('hidden'));
+  document.getElementById('bgChat').classList.remove('hidden');
+  document.getElementById('composerBox').setAttribute('data-light', 'rest');
+  document.getElementById('plusBtn').classList.remove('is-on');
+  document.getElementById('metaMode').textContent = 'macOS · TinyASR PL · 7 strażników';
+
+  if (state === 'entry') {
+    document.getElementById('plusMenu').classList.remove('hidden');
+    document.getElementById('plusBtn').classList.add('is-on');
+  } else if (state === 'pick') {
+    document.getElementById('modalPick').classList.remove('hidden');
+  } else if (state === 'recording') {
+    document.getElementById('recordingBar').classList.remove('hidden');
+    document.getElementById('composerBox').setAttribute('data-light', 'listening');
+  } else if (state === 'preview') {
+    isOverflowMode = false;
+    currentFrames = [...BASE_FRAMES];
+    document.getElementById('overflowNotice').classList.add('hidden');
+    renderFrames();
+    document.getElementById('modalPreview').classList.remove('hidden');
+  } else if (state === 'overflow') {
+    isOverflowMode = true;
+    currentFrames = [...BASE_FRAMES, ...OVERFLOW_EXTRA];
+    document.getElementById('overflowNotice').classList.remove('hidden');
+    renderFrames();
+    document.getElementById('modalPreview').classList.remove('hidden');
+  } else if (state === 'wayland') {
+    setEnvSub('wayland');
+    document.getElementById('modalWayland').classList.remove('hidden');
+  } else if (state === 'sent') {
+    document.getElementById('bgChat').classList.add('hidden');
+    renderSent();
+    document.getElementById('sentView').classList.remove('hidden');
+  }
+}
+
+document.querySelectorAll('.proto-tab').forEach(btn => {
+  btn.addEventListener('click', () => setState(btn.dataset.state));
+});
+
+document.querySelectorAll('[data-theme-btn]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const theme = btn.dataset.themeBtn;
+    document.documentElement.setAttribute('data-theme', theme);
+    document.querySelectorAll('[data-theme-btn]').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
+  });
+});
+
+document.querySelectorAll('[data-size-btn]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const narrow = btn.dataset.sizeBtn === 'narrow';
+    document.getElementById('deskWindow').classList.toggle('is-narrow', narrow);
+    document.querySelectorAll('[data-size-btn]').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
+  });
+});
+</script>
+</body>
+</html>
