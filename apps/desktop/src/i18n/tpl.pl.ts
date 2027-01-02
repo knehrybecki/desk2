@@ -971,4 +971,9 @@ export const tplPl = {
   "roj.5": "Uruchomił rój",
   "roj.6": "Zostawił rój do uruchomienia Tobie",
   "roj.4":"„/{name}” poszło bez roju. Rój czeka na następną wiadomość.",
+  "bot.reserve.1": "Zostaw co najmniej % limitu (harmonogram)",
+  "bot.reserve.2": "Dotyczy startów o stałej porze (0 wyłącza). Ręczne „Uruchom teraz” zawsze działa.",
+  "bot.reserve.3": "Ten agent nie podaje stanu limitu — zapas nie wstrzyma startu.",
+  "bot.empty.1": "Zatrzymaj harmonogram po 3 pustych przebiegach z rzędu",
+  "bot.empty.2": "Odpowiedź [NO_ACTION] to poprawny wynik i zeruje licznik.",
 } as const;

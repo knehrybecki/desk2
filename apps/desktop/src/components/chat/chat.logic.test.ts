@@ -323,13 +323,13 @@ describe("the \"/\" list", () => {
   it("shows Desk's commands at once and Claude's as soon as it tells them", async () => {
     const c = composer();
     c.type("/");
-    expect(c.names()).toEqual(["resume", "clear", "compact", "rename", "mcp", "model"]);
+    expect(c.names()).toEqual(["resume", "clear", "compact", "rename", "mcp", "model", "secret"]);
     expect(c.vals().commandMenu!.props.note).toBe("Wczytuję polecenia…");
-    await vi.waitFor(() => expect(c.names()).toEqual(["resume", "clear", "compact", "rename", "mcp", "model", "code-review", "init", "acme:invoice"]));
+    await vi.waitFor(() => expect(c.names()).toEqual(["resume", "clear", "compact", "rename", "mcp", "model", "secret", "code-review", "init", "acme:invoice"]));
     expect(c.vals().commandMenu!.props.note).toBe("");
     c.type("/re");
-    // "clear" answers to "reset" and "code-review" to "review".
-    expect(c.names()).toEqual(["resume", "rename", "clear", "code-review"]);
+    // "clear" answers to "reset", "code-review" to "review", and "secret" contains "re".
+    expect(c.names()).toEqual(["resume", "rename", "clear", "code-review", "secret"]);
     for (const text of ["/re x", "napisz /re", "/Users/adam", ""]) {
       c.type(text);
       expect(c.names(), text).toEqual([]);
@@ -340,7 +340,7 @@ describe("the \"/\" list", () => {
     const c = composer();
     await loaded(c);
     c.type("/c");
-    expect(c.names()).toEqual(["clear", "compact", "code-review", "resume", "mcp", "acme:invoice"]);
+    expect(c.names()).toEqual(["clear", "compact", "code-review", "resume", "mcp", "secret", "acme:invoice"]);
     expect(c.key("ArrowDown")).toBe(true);
     expect(c.chosen()).toBe("compact");
     c.key("ArrowUp");
@@ -516,20 +516,20 @@ describe("the \"/\" list", () => {
     const list = vi.fn(async () => CLAUDE);
     const codex = composer({ modelIdx: 2 }, list);
     codex.type("/");
-    expect(codex.names()).toEqual(["resume", "clear", "compact", "rename", "mcp", "model"]);
+    expect(codex.names()).toEqual(["resume", "clear", "compact", "rename", "mcp", "model", "secret"]);
     codex.enter("/init");
     expect(codex.toast).toHaveBeenLastCalledWith("Desk nie zna polecenia „/init”.");
 
     const read = composer({ perm: "read" }, list);
     read.type("/");
-    expect(read.names()).toEqual(["resume", "clear", "rename", "mcp", "model"]);
+    expect(read.names()).toEqual(["resume", "clear", "rename", "mcp", "model", "secret"]);
     expect(read.vals().commandMenu!.props.note).toBe("W trybie „Tylko odczyt” Claude nie ma innych poleceń.");
     read.enter("/compact");
     expect(read.toast).toHaveBeenLastCalledWith("W „Tylko odczyt” Claude nie ma polecenia „/compact”.");
 
     const auto = composer({ autoModel: true }, list);
     auto.type("/");
-    expect(auto.names()).toEqual(["resume", "clear", "rename", "mcp", "model"]);
+    expect(auto.names()).toEqual(["resume", "clear", "rename", "mcp", "model", "secret"]);
     expect(list).not.toHaveBeenCalled();
     for (const c of [codex, read, auto]) expect(c.actions.send).not.toHaveBeenCalled();
   });

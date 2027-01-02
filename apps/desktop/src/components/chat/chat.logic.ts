@@ -1245,7 +1245,9 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
         sentSecrets: { ...this.state.sentSecrets, [turnIdx]: draftSecrets },
       });
     }
-    actions.send(text, attachments, swarm ? true : undefined, secretIds);
+    if (secretIds) actions.send(text, attachments, swarm ? true : undefined, secretIds);
+    else if (swarm) actions.send(text, attachments, true);
+    else actions.send(text, attachments);
   }
 
   /** Dictated text goes where the draft is; a message that waited for it goes out. */

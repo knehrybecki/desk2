@@ -970,4 +970,9 @@ export const tplEn = {
   "roj.5": "Started a swarm",
   "roj.6": "Left the swarm for you to start",
   "roj.4":"\"/{name}\" went without the swarm. The swarm waits for your next message.",
+  "bot.reserve.1": "Keep at least % of quota (schedule)",
+  "bot.reserve.2": "Applies to scheduled runs (0 disables). Manual “Run now” always works.",
+  "bot.reserve.3": "This agent does not report quota — reserve will not pause scheduled runs.",
+  "bot.empty.1": "Pause schedule after 3 consecutive empty runs",
+  "bot.empty.2": "A [NO_ACTION] reply counts as a valid result and resets the counter.",
 } as const;

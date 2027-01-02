@@ -3099,4 +3099,8 @@ export const screensEn: Record<string, string> = {
   "Nie ma już żadnego kroku. Nagraj je od nowa albo usuń powtórkę.": "There are no steps left. Record them again or delete the replay.",
   "Nagraj kroki": "Record steps",
   "Skopiowano opis kroku dla agenta. Wklej go w rozmowie, aby znaleźć nowy cel.": "Copied the step description for the agent. Paste it in chat to find the new target.",
+  "Zamyka czyste, scalone i bezczynne sesje bez zużywania limitu AI. Historia rozmów zostaje w Desku.": "Closes clean, merged and idle sessions without using AI quota. Chat history stays in Desk.",
+  "30 min": "30 min",
+  "/secret": "/secret",
+  "Czeka na zapas": "Waiting for reserve",
 };
