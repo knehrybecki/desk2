@@ -1,5 +1,6 @@
 // @ts-nocheck -- logic ported from Sesje.dc.html (mockup runtime contract); real sessions come in through props.model (routes/sessionsModel.ts) and actions (routes/sessions.tsx).
 import { createElement, Fragment } from "react";
+import { SessionConflictBadge } from "@/components/conflicts/SessionConflictStack";
 import { avatarToneStyle } from "@/components/AgentAvatar";
 import { FrontHeaderSwitcher, FrontTreeRow } from "@/components/front/FrontSessionSlot";
 import { WaitingList } from "@/components/kit/work/WaitingList";
@@ -1873,6 +1874,7 @@ export class Component extends DCLogic {
                     const left = claudeCacheCountdown(en.cacheExpiresMs, Date.now());
                     return left && createElement('span', { className: 'se-cache-timer', title: this.tr('Czas ważności cache promptów Claude') }, '⏱ ' + left);
                   }) : null,
+                  conflictBadge: createElement(SessionConflictBadge, { sessionId: en.slug || en.id }),
                   queue: queue || {},
                   queued: !!queue,
                   hasBackground: !!bg,

@@ -29,6 +29,7 @@
     "allow-owner-event",
     "allow-owner-looks",
     "allow-owner-settled",
+    "allow-conflict-ignore-in-turn",
     "allow-inbox-view",
     "allow-inbox-act",
     "allow-open-notification-settings",

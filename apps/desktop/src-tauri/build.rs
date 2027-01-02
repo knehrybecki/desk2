@@ -30,6 +30,7 @@ const COMMANDS: &[&str] = &[
     "owner_event",
     "owner_looks",
     "owner_settled",
+    "conflict_ignore_in_turn",
     "inbox_view",
     "inbox_act",
     "open_notification_settings",

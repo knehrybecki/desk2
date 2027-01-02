@@ -216,9 +216,10 @@ fn answer(mode: Mode, runtime: &Path, root: Option<PathBuf>, payload: &Value) ->
     let reply = |decision: &str, reason: String| {
         Some(json!({ "hookSpecificOutput": { "hookEventName": "PreToolUse", "permissionDecision": decision, "permissionDecisionReason": reason } }))
     };
-    let hits = match super::check(text("tool_name"), &payload["tool_input"], &place(runtime, &root, &cwd))? {
-        Stop::Refuse(why) => return reply("deny", why),
-        Stop::Ask(hits) => hits,
+    let hits = match super::check(text("tool_name"), &payload["tool_input"], &place(runtime, &root, &cwd)) {
+        Some(Stop::Refuse(why)) => return reply("deny", why),
+        Some(Stop::Ask(hits)) => hits,
+        None => return crate::conflicts::hook::check_pre_tool_use(runtime, &root, payload),
     };
     match (mode, desk) {
         (Mode::Chat, _) => reply("ask", format!("{MARK}{}", json!(hits))),

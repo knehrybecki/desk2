@@ -17,6 +17,7 @@ pub mod agent_calls;
 mod autocorrect;
 mod bot_calls;
 pub mod brake;
+pub mod conflicts;
 pub mod call_timings;
 pub mod apns;
 pub mod automations;
@@ -5742,6 +5743,7 @@ pub fn run() {
             owner_events::owner_event,
             owner_events::owner_looks,
             owner_events::owner_settled,
+            conflicts::conflict_ignore_in_turn,
             inbox::inbox_view,
             inbox::inbox_act,
             mac_notices::open_notification_settings,

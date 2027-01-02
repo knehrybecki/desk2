@@ -2686,11 +2686,29 @@ fn open_chat<R: tauri::Runtime>(
     let key = chat_id.clone();
     let rule_cwd = config.cwd.clone();
     let rule_before: Mutex<Option<std::collections::BTreeMap<String, String>>> = Mutex::new(None);
+    let conflict_cwd = config.cwd.clone();
+    let conflict_agent = config.agent.program().to_string();
     chats
         .start_with_mcp(chat_id.clone(), config, resume, desk_mcp, move |event| {
             if matches!(event, ChatEvent::TurnStart) {
                 let snap = crate::project_rules::snapshot_workspace(&rule_cwd);
                 *rule_before.lock().unwrap_or_else(|e| e.into_inner()) = Some(snap);
+            }
+            if matches!(event, ChatEvent::ToolCall { .. } | ChatEvent::ToolResult { .. } | ChatEvent::TurnEnd { .. }) {
+                crate::conflicts::drain_pending_notices(&app, &crate::env::runtime_dir(&crate::env::support_dir()));
+            }
+            if let ChatEvent::ToolResult { changes, .. } = &event
+                && !changes.is_empty()
+            {
+                crate::conflicts::observe_changes(
+                    &app,
+                    &conflict_cwd,
+                    &chat_id,
+                    &chat_id,
+                    &conflict_agent,
+                    "current",
+                    changes,
+                );
             }
             if let Some(limits) = &limits {
                 limits.lock().unwrap_or_else(|e| e.into_inner()).see(&crate::env::support_dir(), &chat_id, &event);
