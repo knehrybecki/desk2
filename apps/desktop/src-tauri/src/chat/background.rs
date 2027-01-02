@@ -135,7 +135,7 @@ struct Call {
 struct Tasks {
     calls: VecDeque<Call>,
     list: Vec<Task>,
-    lost: Vec<String>,
+    lost: Vec<(String, u64)>,
     /// Those of them that were lost while this Desk works: where it sees processes, they are there if they still work.
     here: HashSet<String>,
     /// Stopped by the person, and the agent has not been told yet.
@@ -189,9 +189,9 @@ impl Tasks {
         }))
     }
 
-    fn lose(&mut self, name: String) {
+    fn lose(&mut self, name: String, at: u64) {
         if self.lost.len() < MOST_LOST {
-            self.lost.push(name);
+            self.lost.push((name, at));
         }
     }
 
@@ -431,13 +431,15 @@ impl Tasks {
                 self.list.push(Task { stage: Stage::Stopped, until: Some(now), reason: None, ..task });
             } else {
                 if task.kind != Kind::Other { self.here.insert(task.plain()); }
-                self.lose(task.plain());
+                self.lose(task.plain(), now);
             }
         }
     }
 
     fn forget_old(&mut self, now: u64) {
+        const LOST_KEPT: u64 = 30 * 60 * 1000;
         self.list.retain(|task| task.until.is_none_or(|until| until + KEPT > now));
+        self.lost.retain(|(name, at)| *at + LOST_KEPT > now || self.here.contains(name));
     }
 }
 
@@ -447,6 +449,7 @@ impl Tasks {
 struct Kept {
     running: Vec<String>,
     lost: Vec<String>,
+    lost_at: Vec<u64>,
     untold: Vec<String>,
 }
 
@@ -483,7 +486,9 @@ impl Store {
         for (id, tasks) in &self.chats {
             let running: Vec<_> = tasks.list.iter().filter(|task| task.stage.open() && task.kind != Kind::Helper).map(Task::plain).collect();
             if tasks.temporary || (running.is_empty() && tasks.lost.is_empty() && tasks.untold.is_empty()) { continue; }
-            file.chats.insert(id.clone(), Kept { running, lost: tasks.lost.clone(), untold: tasks.untold.clone() });
+            let lost: Vec<String> = tasks.lost.iter().map(|(n, _)| n.clone()).collect();
+            let lost_at: Vec<u64> = tasks.lost.iter().map(|(_, t)| *t).collect();
+            file.chats.insert(id.clone(), Kept { running, lost, lost_at, untold: tasks.untold.clone() });
         }
         let Ok(bytes) = serde_json::to_vec(&file) else { return };
         if bytes == self.saved { return; }
@@ -509,10 +514,17 @@ impl Background {
         let saved = std::fs::read(&path).unwrap_or_default();
         let file: File = serde_json::from_slice(&saved).unwrap_or_default();
         let restarted = boot.is_some() && file.boot.is_some() && boot != file.boot;
+        let loaded_at = now();
         let chats = file.chats.into_iter().map(|(id, kept)| {
             let mut tasks = Tasks { untold: kept.untold, ..Default::default() };
             if !restarted {
-                kept.lost.into_iter().chain(kept.running).for_each(|name| tasks.lose(name));
+                for (idx, name) in kept.lost.into_iter().enumerate() {
+                    let at = kept.lost_at.get(idx).copied().unwrap_or(loaded_at);
+                    tasks.lose(name, at);
+                }
+                for name in kept.running {
+                    tasks.lose(name, loaded_at);
+                }
             }
             (id, tasks)
         }).collect();
@@ -565,7 +577,7 @@ impl Background {
         if !tasks.lost.is_empty() {
             let left = store.chats.entry(CLOSED.into()).or_default();
             left.here.extend(tasks.here);
-            tasks.lost.into_iter().for_each(|name| left.lose(name));
+            tasks.lost.into_iter().for_each(|(name, at)| left.lose(name, at));
         }
         store.save();
     }
@@ -583,8 +595,27 @@ impl Background {
         let mut store = self.store();
         if let Some(tasks) = store.chats.get_mut(chat) {
             tasks.lost.clear();
+            tasks.here.clear();
             store.save();
         }
+    }
+
+    pub fn forget_many(&self, chats: &[String]) -> Vec<String> {
+        let mut store = self.store();
+        let mut cleared = Vec::new();
+        for chat in chats {
+            if let Some(tasks) = store.chats.get_mut(chat) {
+                if !tasks.lost.is_empty() {
+                    tasks.lost.clear();
+                    tasks.here.clear();
+                    cleared.push(chat.clone());
+                }
+            }
+        }
+        if !cleared.is_empty() {
+            store.save();
+        }
+        cleared
     }
 
     pub fn view(&self) -> Vec<View> {
@@ -596,7 +627,8 @@ impl Background {
             tasks.sort_by_key(|task| (task.until.is_some(), task.until.map_or(task.since, |until| u64::MAX - until)));
             chat.wakes.retain(|(_, at)| *at > now);
             let wakes_at = chat.wakes.iter().map(|(_, at)| *at).min();
-            (!tasks.is_empty() || !chat.lost.is_empty() || wakes_at.is_some()).then(|| View { chat_id: id.clone(), tasks, lost: chat.lost.clone(), here: chat.here.clone(), seen: false, wakes_at })
+            let lost: Vec<String> = chat.lost.iter().map(|(name, _)| name.clone()).collect();
+            (!tasks.is_empty() || !lost.is_empty() || wakes_at.is_some()).then(|| View { chat_id: id.clone(), tasks, lost, here: chat.here.clone(), seen: false, wakes_at })
         }).collect();
         views.sort_by(|a, b| a.chat_id.cmp(&b.chat_id));
         views
@@ -1499,6 +1531,31 @@ for line in sys.stdin:
             assert_eq!(lost(&chats.1, &id), ["Task b1", "Task b2"]);
             assert!(stages(&chats.1, &id).is_empty());
             chats.shutdown();
+        }
+
+        #[test]
+        fn lost_entries_expire_after_30_minutes_and_forget_many_clears_them() {
+            let mut tasks = Tasks::default();
+            tasks.lose("Old preview".into(), 1_000);
+            tasks.lose("Fresh task".into(), 31 * 60 * 1000);
+            tasks.forget_old(32 * 60 * 1000);
+            assert_eq!(tasks.lost.len(), 1);
+            assert_eq!(tasks.lost[0].0, "Fresh task");
+
+            // Legacy background.json without lost_at deserializes cleanly.
+            let legacy: Kept = serde_json::from_str(r#"{"running":[],"lost":["Legacy"],"untold":[]}"#).unwrap();
+            assert_eq!(legacy.lost, ["Legacy"]);
+            assert!(legacy.lost_at.is_empty());
+
+            let bg = Background::default();
+            {
+                let mut store = bg.store();
+                store.of("s1").lose("Stale 1".into(), now());
+                store.of("s2").lose("Stale 2".into(), now());
+            }
+            let cleared = bg.forget_many(&["s1".into(), "s2".into()]);
+            assert_eq!(cleared.len(), 2);
+            assert!(lost(&bg, "s1").is_empty() && lost(&bg, "s2").is_empty());
         }
     }
 }

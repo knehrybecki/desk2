@@ -10,6 +10,7 @@ import { api } from "@/lib/api";
 import { formatMcpTodayUsage, lazyMcpServerRows } from "../mcpModel";
 import { agentBadge } from "@/lib/agentCatalog";
 import { updateProgressView } from "@/lib/updateProgress";
+import { loadAutoCleanupPrefs, saveAutoCleanupPrefs } from "@/lib/sessionCleanup";
 
 export { OPTION_KEYS };
 const AGENT_ART = { claude: 'claude', codex: 'codex', gemini: 'gemini', grok: 'grok', opencode: 'opencode', aider: 'aider', cursor: 'cursor', 'mistral-vibe': 'mistral-vibe' };
@@ -478,6 +479,36 @@ export class Component extends DCLogic {
         const next = !autoClose;
         if (preview) this.setState({ autoClose: next });
         else return Promise.resolve(actions.patchLayout({ autoCloseWorkers: next })).catch(e => toast(String(e)));
+      },
+      autoCleanupOn: loadAutoCleanupPrefs().enabled,
+      autoCleanup30: loadAutoCleanupPrefs().idleMinutes === 30,
+      autoCleanup120: loadAutoCleanupPrefs().idleMinutes === 120,
+      autoCleanup360: loadAutoCleanupPrefs().idleMinutes === 360,
+      autoCleanupKeepLast: loadAutoCleanupPrefs().keepLastPerProject,
+      toggleAutoCleanup: () => {
+        const cur = loadAutoCleanupPrefs();
+        saveAutoCleanupPrefs({ ...cur, enabled: !cur.enabled });
+        this.setState({ _autoCleanupTick: (s._autoCleanupTick || 0) + 1 });
+      },
+      setAutoCleanup30: () => {
+        const cur = loadAutoCleanupPrefs();
+        saveAutoCleanupPrefs({ ...cur, idleMinutes: 30 });
+        this.setState({ _autoCleanupTick: (s._autoCleanupTick || 0) + 1 });
+      },
+      setAutoCleanup120: () => {
+        const cur = loadAutoCleanupPrefs();
+        saveAutoCleanupPrefs({ ...cur, idleMinutes: 120 });
+        this.setState({ _autoCleanupTick: (s._autoCleanupTick || 0) + 1 });
+      },
+      setAutoCleanup360: () => {
+        const cur = loadAutoCleanupPrefs();
+        saveAutoCleanupPrefs({ ...cur, idleMinutes: 360 });
+        this.setState({ _autoCleanupTick: (s._autoCleanupTick || 0) + 1 });
+      },
+      toggleAutoCleanupKeepLast: () => {
+        const cur = loadAutoCleanupPrefs();
+        saveAutoCleanupPrefs({ ...cur, keepLastPerProject: !cur.keepLastPerProject });
+        this.setState({ _autoCleanupTick: (s._autoCleanupTick || 0) + 1 });
       },
       managerYolo,
       toggleManagerYolo: () => {

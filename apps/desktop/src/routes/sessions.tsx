@@ -70,6 +70,7 @@ import { tilePlaces } from "@/lib/tilePlaces";
 import { useShownArtifact } from "./artifacts/artifactData";
 import { joinProjectPath } from "./filesModel";
 import { useFlowRuns } from "./flow/flowData";
+import { hideSwarmId, loadHiddenSwarms } from "@/lib/sessionCleanup";
 import { flowSessions } from "./flow/flowModel";
 import { SwarmRow } from "./flow/SwarmRows";
 import { SwarmScreen } from "./flow/SwarmScreen";
@@ -253,7 +254,11 @@ export function SessionsView() {
   const listed = useMemo(() => layout && { ...layout, unread: [...(layout.unread ?? []), ...dots] }, [layout, dots]);
   const shown = useShownSwarm();
   const minute = Math.floor(now / 60_000);
-  const swarms = useMemo(() => listedSwarms(flowRuns ?? [], minute * 60_000), [flowRuns, minute]);
+  const [hiddenSwarms, setHiddenSwarms] = useState<Set<string>>(() => loadHiddenSwarms());
+  const swarms = useMemo(
+    () => listedSwarms(flowRuns ?? [], minute * 60_000).filter((run) => !hiddenSwarms.has(run.id)),
+    [flowRuns, minute, hiddenSwarms],
+  );
   // A swarm is one row: the sessions of its agents are in it, not next to it. The one the owner looks at stays.
   const theirs = useMemo(() => swarmSlugs(swarms), [swarms]);
   const looked = !shown && activeSlug && theirs.has(activeSlug) ? activeSlug : null;
@@ -810,7 +815,24 @@ export function SessionsView() {
           startupRestoring, startupLocked: locked,
           browserOpen,
           swarms: {
-            list: swarms.map((run) => ({ id: run.id, projId: rootPathOf(run.project, projects), manager: run.manager })),
+            list: swarms.map((run) => {
+              const r = run as unknown as { id: string; project: string; manager?: string; title?: string; name?: string; state?: string; status?: string; endedMs?: number; updatedMs?: number; startedMs?: number };
+              const st = r.state || r.status || "";
+              const finished = st === "done" || st === "stopped" || st === "failed" || st === "cancelled";
+              const refMs = r.endedMs ?? r.updatedMs ?? r.startedMs ?? Date.now();
+              return {
+                id: run.id,
+                projId: rootPathOf(run.project, projects),
+                manager: run.manager,
+                title: r.title || r.name || run.id,
+                finished,
+                idleMinutes: Math.max(0, Math.floor((Date.now() - refMs) / 60000)),
+              };
+            }),
+            remove: (id: string) => {
+              hideSwarmId(id);
+              setHiddenSwarms((prev) => new Set([...prev, id]));
+            },
             shown: swarm ? { id: swarm.id, projId: rootPathOf(swarm.project, projects) } : null,
             show: (id: string) => showSwarm(id),
             row: (id: string, shortcut: string, keyOn: boolean, onOpen: () => void, depth?: number, rails?: number[]) => {
