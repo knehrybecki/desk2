@@ -9,6 +9,8 @@ export interface PhoneFileSource {
   name: string; size: number; read: (length: number) => Promise<Uint8Array>; close: () => void;
   /** Where the picture lies on the phone, to show it small; missing: not a picture. */
   image?: string;
+  /** Original local URI on the phone, used to persist a durable copy when queuing offline. */
+  uri?: string;
 }
 
 /** Sends a file piece by piece and returns where it is on the computer. */

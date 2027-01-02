@@ -27,6 +27,7 @@ export async function pickFile(kind: Pick): Promise<PhoneFileSource | null | 'de
   const called = name || uri.split('/').pop() || 'plik';
   return {
     name: called,
+    uri,
     ...((kind !== 'document' || /\.(jpe?g|png|webp|gif)$/i.test(called)) && { image: uri }),
     size: file.size ?? handle.size ?? 0,
     read: (length) => handle.readBytes(length),

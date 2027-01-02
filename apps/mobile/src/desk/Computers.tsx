@@ -12,6 +12,8 @@ export interface PcView {
   /** Null: not known yet. */
   online: boolean | null;
   working: number; waiting: number;
+  /** Messages waiting in the phone's offline queue for this computer. */
+  queued?: number;
   /** When it last answered, in words. */
   seen?: string;
 }
@@ -88,14 +90,15 @@ export function ComputersSheet({ w, list, at, onPick, onMore, onAdd, onClose }: 
         {list.map((pc) => {
           const [here, on] = [pc.node === at, !!pc.online];
           const asks = on && pc.waiting ? w.fleet.forYou(w.waits(pc.waiting)) : '';
+          const queuedNote = pc.queued ? w.offlineQueue.queuedCount(pc.queued) : '';
           const note = pc.online === null ? w.loading : !on ? [w.silentState, pc.seen && w.fleet.last(pc.seen)].filter(Boolean).join(', ') : w.fleet.works(pc.working);
           return (
             <View key={pc.node} style={[s.pc, here && { backgroundColor: C.raised }]}>
-              <Pressable accessibilityRole="radio" accessibilityState={{ checked: here }} accessibilityLabel={[pc.name, asks, note].filter(Boolean).join(', ')} onPress={() => onPick(pc.node)} style={({ pressed }) => [s.pcMain, pressed && { opacity: 0.7 }]}>
+              <Pressable accessibilityRole="radio" accessibilityState={{ checked: here }} accessibilityLabel={[pc.name, asks, queuedNote, note].filter(Boolean).join(', ')} onPress={() => onPick(pc.node)} style={({ pressed }) => [s.pcMain, pressed && { opacity: 0.7 }]}>
                 <Icon d={iconOf(pc.os)} color={on ? C.text : C.subtle} />
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <T numberOfLines={2} color={on ? C.text : C.muted} style={MEDIUM}>{pc.name}</T>
-                  <T look="sm" muted>{asks ? <T look="sm" color={C.waiting} style={MEDIUM}>{asks}</T> : null}{asks ? ' · ' : ''}{note}</T>
+                  <T look="sm" muted>{asks ? <T look="sm" color={C.waiting} style={MEDIUM}>{asks}</T> : null}{asks ? ' · ' : ''}{queuedNote ? <T look="sm" color={C.waiting} style={MEDIUM}>{queuedNote}</T> : null}{queuedNote ? ' · ' : ''}{note}</T>
                 </View>
                 {here ? <Icon d={ICON.check} size={18} /> : null}
               </Pressable>
