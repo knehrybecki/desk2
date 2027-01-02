@@ -443,6 +443,8 @@ export function DictationWordsCard() {
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder={tr("Szukaj słowa…")}
                 aria-label={tr("Szukaj słowa…")}
+                autoCorrect="off"
+                spellCheck={false}
                 style={{ width: 180, fontSize: 12 }}
               />
             )}

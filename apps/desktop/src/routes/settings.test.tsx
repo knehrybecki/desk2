@@ -341,8 +341,9 @@ describe("Options", () => {
     await go({ tab: "features", filter: "new" } as never);
     expect(section()).toBe("Spis funkcji");
     expect(host.querySelector("h1")?.textContent).toBe("Spis funkcji");
-    expect(host.querySelector('[data-feature="chat-secrets"]')).not.toBeNull();
+    expect(host.querySelector('[data-feature="dictation-user-words"]')).not.toBeNull();
 
+    await go({ tab: "features" } as never);
     const tryBtn = host.querySelector<HTMLButtonElement>('[data-feature="chat-secrets"] button')!;
     await act(async () => tryBtn.click());
     expect(host.querySelector(".fc-drawer")).not.toBeNull();

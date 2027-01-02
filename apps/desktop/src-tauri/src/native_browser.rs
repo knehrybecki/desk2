@@ -1074,8 +1074,7 @@ pub(crate) fn follow(app: &AppHandle, tab_id: &str) -> Result<bool, String> {
     Ok(moved)
 }
 
-/// An extension brings a tab to the front, as the person chose in its popup. Not over a page they type in.
-#[cfg(target_os = "macos")]
+/// Brings a tab to the front (for an extension popup or a browser replay). Not over a page the person types in.
 pub(crate) fn activate(app: &AppHandle, tab_id: &str) -> Result<(), String> {
     let on_screen_label = lock().on_screen().filter(|t| t.id != tab_id).map(|t| t.label.clone());
     let screen_has_keys = on_screen_label.as_deref().is_some_and(|l| tab_has_keys(app, l, false));

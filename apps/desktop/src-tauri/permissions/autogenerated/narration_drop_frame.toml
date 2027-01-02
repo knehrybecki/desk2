@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-narration-drop-frame"
+description = "Enables the narration_drop_frame command without any pre-configured scope."
+commands.allow = ["narration_drop_frame"]
+
+[[permission]]
+identifier = "deny-narration-drop-frame"
+description = "Denies the narration_drop_frame command without any pre-configured scope."
+commands.deny = ["narration_drop_frame"]

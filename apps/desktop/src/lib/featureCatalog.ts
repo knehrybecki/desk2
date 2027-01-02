@@ -4,7 +4,7 @@ import { displayCombo, type KeyBindingId, type KeyMap } from "./keys";
 import type { Screen } from "./nav";
 import type { OptionTab } from "./optionTabs";
 
-export const LATEST_FEATURE_VERSION = "2.0.29" as const;
+export const LATEST_FEATURE_VERSION = "2.0.31" as const;
 
 export type FeatureCategory =
   | "sessions-manager"
@@ -67,7 +67,7 @@ export interface FeatureRuntimeContext {
 export interface FeatureEntry {
   id: string;
   category: FeatureCategory;
-  since?: "2.0.28" | "2.0.29";
+  since?: "2.0.28" | "2.0.29" | "2.0.30" | "2.0.31";
   title: BilingualText;
   summary: BilingualText;
   keywords: string;
@@ -374,20 +374,60 @@ export const FEATURE_CATALOG: readonly FeatureEntry[] = [
     tryAction: { kind: "setting", tab: "general", row: "gestures" },
     resolveStatus: (ctx) => (ctx.gesturesEnabled ? "enabled" : "disabled"),
   },
+  {
+    id: "dictation-user-words",
+    category: "voice-screen",
+    since: "2.0.31",
+    title: { pl: "Dyktowanie: „Moje słowa” i nauka z poprawek", en: "Dictation: “My words” & learning from edits" },
+    summary: {
+      pl: "Własny słownik nazwisk i pojęć dla TinyASR (komputer i telefon) z ostrożną nauką po Twoich poprawkach i cofaniem.",
+      en: "Custom dictionary of names and terms for TinyASR (desktop & phone) with careful learning from your edits and undo.",
+    },
+    keywords: "moje slowa slownik dyktowanie tinyasr nauka poprawki telefon",
+    tryAction: { kind: "navigate", screen: "glos" },
+    resolveStatus: alwaysEnabled,
+  },
+  {
+    id: "screen-narration",
+    category: "voice-screen",
+    since: "2.0.31",
+    title: { pl: "Nagraj ekran i opowiedz", en: "Record screen & narrate" },
+    summary: {
+      pl: "Nagrywa Twój głos (lokalny TinyASR), kliknięcia i zdjęcia ważnych chwil z podglądem przed wysłaniem do agenta.",
+      en: "Captures your voice (local TinyASR), clicks and key screenshots with a review step before sending to the agent.",
+    },
+    keywords: "nagraj ekran opowiedz zrzuty klikniecia tinyasr glos narration",
+    shortcut: { mac: "⌘⇧R", other: "Ctrl+Shift+R" },
+    tryAction: { kind: "navigate", screen: "rozmowa" },
+    resolveStatus: screenControlStatus,
+  },
 
-  // D. Automaty i optymalizacja (6)
+  // D. Automaty i optymalizacja (7)
   {
     id: "replays",
     category: "automations-perf",
-    since: "2.0.29",
+    since: "2.0.30",
     title: { pl: "„Pokaż raz, Desk powtórzy” (Powtórki)", en: "“Show it once, Desk repeats it” (Replays)" },
     summary: {
-      pl: "Nagrywa serię kliknięć i wpisów (pomijając hasła), by powtarzać je kliknięciem, skrótem lub głosem.",
-      en: "Records clicks and typing (skipping passwords) and replays them on click, shortcut or voice.",
+      pl: "Nagrywa serię kliknięć i wpisów na macOS, Windows i Linux X11 (pomijając hasła), by powtarzać je bez modelu.",
+      en: "Records clicks and typing on macOS, Windows and Linux X11 (skipping passwords) to replay them without a model.",
     },
-    keywords: "pokaz raz powtorki nagrywanie replays automaty macos",
+    keywords: "pokaz raz powtorki nagrywanie replays automaty macos windows linux x11",
     tryAction: { kind: "navigate", screen: "automaty", search: { tab: "replays" } },
-    resolveStatus: (ctx) => (ctx.isMac ? "enabled" : "macos-only"),
+    resolveStatus: screenControlStatus,
+  },
+  {
+    id: "agent-browser-replays",
+    category: "automations-perf",
+    since: "2.0.31",
+    title: { pl: "Powtórki z pracy agenta w przeglądarce", en: "Replays from agent browser runs" },
+    summary: {
+      pl: "Po udanej pracy agenta w przeglądarce zapisz ją jako powtórkę z polami zmiennymi i sprawdzaniem potwierdzenia — bez zużycia limitu.",
+      en: "Save a successful agent browser run as a reusable replay with input fields and confirmation checks — zero model quota.",
+    },
+    keywords: "powtorki z agenta przegladarka zapisz jako powtorke bez modelu",
+    tryAction: { kind: "navigate", screen: "automaty", search: { tab: "replays" } },
+    resolveStatus: alwaysEnabled,
   },
   {
     id: "measured-workflows",
@@ -496,6 +536,32 @@ export const FEATURE_CATALOG: readonly FeatureEntry[] = [
     keywords: "telefon w tle procesy background mobile stop",
     tryAction: { kind: "navigate", screen: "zdalnie" },
     resolveStatus: (ctx) => (ctx.hasPhonePaired ? "enabled" : "disabled"),
+  },
+  {
+    id: "phone-offline-queue",
+    category: "phone-remote",
+    since: "2.0.31",
+    title: { pl: "Telefon: kolejka wiadomości offline", en: "Phone: offline message queue" },
+    summary: {
+      pl: "Wiadomości i zdjęcia napisane bez sieci czekają na dysku telefonu i wychodzą same po powrocie połączenia (bez zgód i terminala).",
+      en: "Messages and photos written offline wait safely on disk and send automatically when back online (never approvals or terminal).",
+    },
+    keywords: "telefon kolejka offline wiadomosci bez polaczenia deduplikacja",
+    tryAction: { kind: "navigate", screen: "zdalnie" },
+    resolveStatus: (ctx) => (ctx.hasPhonePaired ? "enabled" : "disabled"),
+  },
+  {
+    id: "away-preflight",
+    category: "sessions-manager",
+    since: "2.0.31",
+    title: { pl: "„Kończę na dziś” i wyjście czasowe — pytania z góry", en: "“Done for today” & timed away — upfront decisions" },
+    summary: {
+      pl: "Przed wyjściem na godzinę, 2–4 h lub na noc sesje zbierają przewidywane decyzje z bezpieczną opcją domyślną i raportem Po powrocie.",
+      en: "Before stepping away for 1h, 2–4h or overnight, working sessions collect anticipated decisions with reversible defaults and a return summary.",
+    },
+    keywords: "koncze na dzis wyjscie godzina pytania z gory po powrocie decyzje",
+    tryAction: { kind: "navigate", screen: "start" },
+    resolveStatus: alwaysEnabled,
   },
   {
     id: "review-git-history",

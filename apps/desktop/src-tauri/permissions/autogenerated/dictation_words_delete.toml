@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dictation-words-delete"
+description = "Enables the dictation_words_delete command without any pre-configured scope."
+commands.allow = ["dictation_words_delete"]
+
+[[permission]]
+identifier = "deny-dictation-words-delete"
+description = "Denies the dictation_words_delete command without any pre-configured scope."
+commands.deny = ["dictation_words_delete"]

@@ -81,7 +81,7 @@ describe("featureCatalog contract", () => {
   it("reports honest platform and permission states", () => {
     const replays = FEATURE_CATALOG.find((f) => f.id === "replays")!;
     expect(replays.resolveStatus({ ...BASE_CTX, isMac: true })).toBe("enabled");
-    expect(replays.resolveStatus({ ...BASE_CTX, isMac: false })).toBe("macos-only");
+    expect(replays.resolveStatus({ ...BASE_CTX, isMac: false, screenPerms: { supported: false, accessibility: false, screenRecording: false } })).toBe("disabled");
 
     const liveScreen = FEATURE_CATALOG.find((f) => f.id === "live-screen")!;
     expect(
@@ -105,7 +105,7 @@ describe("featureCatalog contract", () => {
     const counts = featureCounts(FEATURE_CATALOG, BASE_CTX);
     expect(counts.all).toBe(FEATURE_CATALOG.length);
     expect(counts.newLatest).toBe(FEATURE_CATALOG.filter((f) => f.since === LATEST_FEATURE_VERSION).length);
-    expect(counts.newLatest).toBeGreaterThanOrEqual(10);
+    expect(counts.newLatest).toBeGreaterThanOrEqual(5);
   });
 
   it("evaluates destructive vs safe commands locally in the Safety Brake sandbox", () => {

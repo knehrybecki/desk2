@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dictation-words-promote-candidate"
+description = "Enables the dictation_words_promote_candidate command without any pre-configured scope."
+commands.allow = ["dictation_words_promote_candidate"]
+
+[[permission]]
+identifier = "deny-dictation-words-promote-candidate"
+description = "Denies the dictation_words_promote_candidate command without any pre-configured scope."
+commands.deny = ["dictation_words_promote_candidate"]

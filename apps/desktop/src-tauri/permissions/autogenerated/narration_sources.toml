@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-narration-sources"
+description = "Enables the narration_sources command without any pre-configured scope."
+commands.allow = ["narration_sources"]
+
+[[permission]]
+identifier = "deny-narration-sources"
+description = "Denies the narration_sources command without any pre-configured scope."
+commands.deny = ["narration_sources"]

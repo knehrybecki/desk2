@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dictation-words-update"
+description = "Enables the dictation_words_update command without any pre-configured scope."
+commands.allow = ["dictation_words_update"]
+
+[[permission]]
+identifier = "deny-dictation-words-update"
+description = "Denies the dictation_words_update command without any pre-configured scope."
+commands.deny = ["dictation_words_update"]
