@@ -1462,8 +1462,20 @@ export interface BotSpec {
   remoteReport?: boolean;
   /** Runs per local day; null is unlimited */
   dailyLimit: number | null;
+  /** Minimum remaining account limit % required for scheduled starts (0 or null disables; default 30). */
+  minLimitReservePct?: number | null;
+  /** Automatically pause schedule after 3 consecutive empty runs (default true). */
+  stopAfterEmptyRuns?: boolean;
   wake?: BotWake;
   paused: boolean;
+}
+
+export type BotPauseReason = { kind: "emptyRuns"; count: number; atMs: number };
+
+export interface BotLimitWait {
+  leftPct: number;
+  requiredPct: number;
+  resetsMs: number;
 }
 
 export interface Bot extends BotSpec {
@@ -1474,6 +1486,12 @@ export interface Bot extends BotSpec {
   wakes?: BotSleep;
   /** What it still uses in the folder of Rozmowy, or why it still works there. In words. */
   folderNote?: string;
+  /** Consecutive empty runs (reset on any valid result, including [NO_ACTION], or on resume). */
+  consecutiveEmptyRuns?: number;
+  /** Set when Desk automatically paused the bot (e.g. after 3 empty runs in a row). */
+  pauseReason?: BotPauseReason | null;
+  /** Set when the last scheduled start was held back by the limit reserve. */
+  waitingLimit?: BotLimitWait | null;
 }
 
 export type BotRunStatus = "running" | "ok" | "failed" | "skipped";

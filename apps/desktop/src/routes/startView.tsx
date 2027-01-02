@@ -21,6 +21,7 @@ import { agrees, Buttons, Head, waited } from "./startParts";
 import { MorningColumn, MorningCounts, MorningDone, morningHeadline, useMorning, type MorningActs } from "./startMorning";
 import { StartFunctions, type StartFeatureToggle } from "./startFunctions";
 import { botsToday, buildStartSnapshot, emptyStartInput, LOW, type Limit, type StartSnapshot, type WorkRow } from "./startModel";
+import { botAttentionReason } from "./automationsModel";
 import { agoText, called, clock, durationText, fill, headline, summary, whenText, type Tr } from "./startText";
 
 const HOUR = 3_600_000;
@@ -308,9 +309,23 @@ function Bots({ snapshot, now, failed, loading, retry, go, open }: { snapshot: S
   }
   const said = { ok: tr("zrobione"), failed: tr("nie udało się"), skipped: tr("pominięty"), running: tr("pracuje") };
   const faceState = { ok: "done", failed: "error", skipped: "idle", running: "working" } as const;
+  const attention = snapshot.bots
+    .map((bot) => ({ bot, reason: botAttentionReason(bot) }))
+    .filter((x): x is { bot: typeof x.bot; reason: NonNullable<typeof x.reason> } => x.reason !== null);
   return (
     <DaySection className="s-mini" aria-label={tr("Boty dzisiaj")}>
       <Head link={tr("Automatyzacje")} onLink={() => go("automaty")}>{tr("Boty dzisiaj")}</Head>
+      {attention.length > 0 && (
+        <div className="st-pairs">
+          {attention.map(({ bot, reason }) => (
+            <button key={`att-${bot.id}`} type="button" className="st-row" title={tr(reason.text)} onClick={() => go("automaty")}>
+              <AgentAvatar id={bot.avatar || "bot-blob-yellow"} size={24} state={reason.tone === "rose" ? "error" : "idle"} />
+              <span className="st-t st-grow st-cut">{bot.name}</span>
+              <small>{tr(reason.text)}</small>
+            </button>
+          ))}
+        </div>
+      )}
       {failed && !today.length ? <Failed text={tr("Nie udało się odczytać botów.")} retry={retry} /> : today.length ? (
         <div className="st-pairs">
           {today.map(({ bot, run }) => (

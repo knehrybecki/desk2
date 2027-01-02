@@ -386,6 +386,12 @@ export class Component extends DCLogic<Props, State> {
       typePrompt: (e: Input) => change({ prompt: e.target.value }),
       typeCron: (e: Input) => change({ cron: e.target.value }),
       typeLimit: (e: Input) => change({ dailyLimit: e.target.value }),
+      typeReserve: (e: Input) => {
+        const n = Number(e.target.value);
+        change({ minLimitReservePct: Number.isFinite(n) ? Math.max(0, Math.min(100, Math.round(n))) : 0 });
+      },
+      toggleStopEmpty: () => change({ stopAfterEmptyRuns: !draft.stopAfterEmptyRuns }),
+      noLimitAgent: draft.agent !== "claude" && draft.agent !== "codex" && draft.agent !== "auto",
       typeGlob: (e: Input) => change({ glob: e.target.value }),
       typePath: (e: Input) => change({ path: e.target.value }),
       typeBranch: (e: Input) => change({ branch: e.target.value }),

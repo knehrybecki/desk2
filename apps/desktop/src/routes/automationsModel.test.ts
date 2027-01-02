@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AgentInfo, Bot, BotRun } from "@desk2/protocol";
-import { AGENTS, installedBotAgentIds, resolveBotThreadModel, botView, chatRuns, fmtDuration,fmtRunTime, isJob, jobView, scheduleLabel, draftFromSpec, specFromDraft, specOf, MEMORY_MAX_BYTES, trimMemory, validLimit } from "./automationsModel";
+import { AGENTS, installedBotAgentIds, resolveBotThreadModel, botAttentionReason, botView, chatRuns, fmtDuration,fmtRunTime, isJob, jobView, scheduleLabel, draftFromSpec, specFromDraft, specOf, MEMORY_MAX_BYTES, trimMemory, validLimit } from "./automationsModel";
 
 const bot = (over: Partial<Bot> = {}): Bot => ({
   id: "b1", createdMs: 0, name: "Poranne", avatar: "#34d399", prompt: "Zbierz commity", host: "local", agent: "claude",
@@ -168,5 +168,25 @@ describe("real automation channels and review", () => {
       fallbackEffort: "medium",
       quietWhenNoAction: true,
     });
+  });
+  it("round trips limit reserve and stop-after-empty-runs settings and formats attention reasons", () => {
+    const def = draftFromSpec("work/project");
+    expect(def.minLimitReservePct).toBe(30);
+    expect(def.stopAfterEmptyRuns).toBe(true);
+    expect(specFromDraft({ ...def, minLimitReservePct: 0, stopAfterEmptyRuns: false })).toMatchObject({
+      minLimitReservePct: 0,
+      stopAfterEmptyRuns: false,
+    });
+    expect(botAttentionReason(bot({ paused: true, pauseReason: { kind: "emptyRuns", count: 3, atMs: 1 } }))).toEqual({
+      tone: "rose",
+      text: "Wstrzymany: 3 puste przebiegi z rzędu",
+      canResume: true,
+    });
+    expect(botAttentionReason(bot({ paused: false, waitingLimit: { leftPct: 18, requiredPct: 30, resetsMs: 1000 } }))).toEqual({
+      tone: "amber",
+      text: "Czeka na zapas limitu: zostało 18%, wymagane 30%",
+      canResume: false,
+    });
+    expect(botAttentionReason(bot({ paused: false }))).toBeNull();
   });
 });

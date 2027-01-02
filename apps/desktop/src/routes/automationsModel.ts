@@ -243,6 +243,8 @@ export interface JobDraft {
   permissions: BotSpec["permissions"];
   replies: BotReply[];
   dailyLimit: string;
+  minLimitReservePct: number;
+  stopAfterEmptyRuns: boolean;
   host: string;
   emailTo: string;
   reviewWithGrok: boolean;
@@ -287,6 +289,8 @@ export function draftFromSpec(project: string, spec?: BotSpec, templateId = ""):
     permissions: spec?.permissions ?? FULL_ACCESS,
     replies: spec?.replies ?? USUAL_REPLIES,
     dailyLimit: spec?.dailyLimit?.toString() ?? "",
+    minLimitReservePct: spec?.minLimitReservePct ?? 30,
+    stopAfterEmptyRuns: spec?.stopAfterEmptyRuns ?? true,
     host: spec?.host || "local",
     emailTo: spec?.emailTo ?? "",
     reviewWithGrok: spec?.reviewWithGrok ?? false,
@@ -337,14 +341,39 @@ export function specFromDraft(d: JobDraft, projectPath = d.project): BotSpec {
     permissions: d.permissions,
     replies: d.replies,
     dailyLimit: d.dailyLimit === "" ? null : Number(d.dailyLimit),
+    minLimitReservePct: Math.max(0, Math.min(100, Math.round(d.minLimitReservePct))),
+    stopAfterEmptyRuns: d.stopAfterEmptyRuns,
     ...(d.wake ? { wake: d.wake } : {}),
     paused: d.paused,
   };
 }
 
 export function specOf(bot: Bot): BotSpec {
-  const { id: _id, createdMs: _c, webhookUrl: _w, wakes: _s, folderNote: _f, ...spec } = bot;
+  const {
+    id: _id, createdMs: _c, webhookUrl: _w, wakes: _s, folderNote: _f,
+    consecutiveEmptyRuns: _e, pauseReason: _p, waitingLimit: _l,
+    ...spec
+  } = bot;
   return spec;
+}
+
+/** Human-readable reason when a bot is auto-paused or waiting for limit reserve. */
+export function botAttentionReason(bot: Bot): { tone: "rose" | "amber"; text: string; canResume: boolean } | null {
+  if (bot.paused && bot.pauseReason?.kind === "emptyRuns") {
+    return {
+      tone: "rose",
+      text: `Wstrzymany: ${bot.pauseReason.count} puste przebiegi z rzędu`,
+      canResume: true,
+    };
+  }
+  if (!bot.paused && bot.waitingLimit) {
+    return {
+      tone: "amber",
+      text: `Czeka na zapas limitu: zostało ${bot.waitingLimit.leftPct}%, wymagane ${bot.waitingLimit.requiredPct}%`,
+      canResume: false,
+    };
+  }
+  return null;
 }
 
 // ── Per-bot model, effort, installed agents & BrowserOS route helpers ────────

@@ -421,6 +421,15 @@
                 <label class="lbl">Uruchomienia dziennie<input class="field" inputMode="numeric" value="{{draft.dailyLimit}}" onChange="{{typeLimit}}" placeholder="Bez limitu" maxlength="10"></label>
                 <label class="lbl">Budżet tokenów<input class="field" type="number" min="1" value="{{draft.tokenBudget}}" onChange="{{typeBudget}}" placeholder="Bez limitu"></label>
               </div>
+              <label class="lbl">Zostaw co najmniej % limitu (harmonogram)
+                <input class="field num" type="number" min="0" max="100" step="5" value="{{draft.minLimitReservePct}}" onChange="{{typeReserve}}" placeholder="30">
+                <span class="caption muted">Dotyczy startów o stałej porze (0 wyłącza). Ręczne „Uruchom teraz” zawsze działa.</span>
+              </label>
+              <sc-if value="{{noLimitAgent}}" hint-placeholder-val="{{false}}">
+                <span class="caption muted">Ten agent nie podaje stanu limitu — zapas nie wstrzyma startu.</span>
+              </sc-if>
+              <label class="check"><input type="checkbox" checked="{{draft.stopAfterEmptyRuns}}" onChange="{{toggleStopEmpty}}">Zatrzymaj harmonogram po 3 pustych przebiegach z rzędu</label>
+              <span class="caption muted">Odpowiedź [NO_ACTION] to poprawny wynik i zeruje licznik.</span>
               <label class="check"><input type="checkbox" checked="{{draft.reviewWithGrok}}" onChange="{{toggleReview}}" disabled="{{reviewDisabled}}">Claude + Grok: wykonanie i sprawdzenie</label>
               <div class="stack" role="group" aria-label="Odpowiedzi">
                 <span class="caption muted">Powiadomienia</span>
