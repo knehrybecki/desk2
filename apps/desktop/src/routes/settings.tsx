@@ -42,7 +42,8 @@ import { ReverbNonCommercialBanner, ReverbNonCommercialNotice } from "@/componen
 import { Zonos3DownloadPanel } from "@/components/Zonos3DownloadPanel";
 import optionsTemplate from "./dc/options.tpl.html?raw";
 import { OPTION_GROUPS as GROUPS, linkedTab, type OptionTab as Tab } from "@/lib/optionTabs";
-import { findSettings, groupOf, linkedRow, settingElement, settingName, settingTitle, type SettingRow } from "@/lib/settingsIndex";
+import { findSettings, groupOf, linkedRow, SETTING_ROWS, settingElement, settingName, settingTitle, type SettingRow } from "@/lib/settingsIndex";
+import { parseFeatureFilter } from "@/lib/featureCatalog";
 import {
   CLICK_APPROVAL_OPTIONS,
   CLICK_GROUNDER_OPTIONS,
@@ -66,6 +67,7 @@ import {
   type Zonos3VoiceId,
 } from "@/lib/voiceDefaults";
 import { DesignSkillsSection } from "./DesignSkillsSection";
+import { FeaturesCatalogSection } from "./FeaturesCatalogSection";
 import { FirstStepsSection } from "./FirstStepsSection";
 import { LocalWorkerSection } from "./LocalWorkerSection";
 import { NoticesSection } from "./NoticesSection";
@@ -169,6 +171,12 @@ export function SettingsView() {
   }, [location]);
   useJump(main, jump);
 
+  const openSetting = (nextTab: Tab, rowId?: string) => {
+    const match = rowId ? SETTING_ROWS.find((r) => r.tab === nextTab && r.id === rowId) : undefined;
+    open(nextTab, match?.name);
+  };
+  const featureFilter = parseFeatureFilter(location.search);
+
   const query = search.trim();
   const found = findSettings(query, say);
   const onOff = (on: boolean) => t(on ? "opt.on" : "opt.off");
@@ -268,7 +276,9 @@ export function SettingsView() {
               {!found.length && <p className="muted">{tr("Brak pasujących ustawień. Spróbuj: motyw, kawa, skróty, powiadomienia.")}</p>}
             </div>
           </section>
-        ) : tab === "general" ? <General lang={lang} windowTheme={windowTheme} term={term} /> : (
+        ) : tab === "general" ? <General lang={lang} windowTheme={windowTheme} term={term} /> : tab === "features" ? (
+          <FeaturesCatalogSection initialFilter={featureFilter} onOpenSetting={openSetting} />
+        ) : (
           <div className="opt-panel">
             {tab === "browser" ? <BrowserComputerSection /> : tab === "notices" ? <NoticesSection /> : tab === "smooth" ? <SmoothSettings /> : tab === "coffee" ? <HeatSettings /> : tab === "onboarding" ? <FirstStepsSection /> : <OtherSections tab={tab} />}
             {tab === "chat" && <div className="page" style={{ paddingTop: 0 }}><VoiceAndDictationSettings /></div>}

@@ -1,6 +1,6 @@
 import type { MessageKey } from "@/i18n";
 
-export type OptionTab = "general" | "notices" | "dropdown" | "shortcuts" | "agents" | "chat" | "browser" | "orchestration" | "projects" | "smooth" | "coffee" | "updates" | "onboarding" | "privacy";
+export type OptionTab = "general" | "notices" | "dropdown" | "shortcuts" | "agents" | "chat" | "browser" | "orchestration" | "projects" | "smooth" | "coffee" | "updates" | "features" | "onboarding" | "privacy";
 
 /** The sections of Ustawienia in their four groups, with the path of their icon (24 × 24). */
 export const OPTION_GROUPS: { name: MessageKey; items: [OptionTab, string][] }[] = [
@@ -23,6 +23,7 @@ export const OPTION_GROUPS: { name: MessageKey; items: [OptionTab, string][] }[]
   ] },
   { name: "opt.g.app", items: [
     ["updates", "M12 16V4m-5 5 5-5 5 5M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"],
+    ["features", "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 17h6M17 14v6"],
     ["onboarding", "M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4.5 18h.01"],
     ["privacy", "m12 2 8 3v6q0 7-8 11-8-4-8-11V5zM8 12l3 3 5-6"],
   ] },

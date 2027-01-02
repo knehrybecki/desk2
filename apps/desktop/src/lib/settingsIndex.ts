@@ -104,6 +104,7 @@ const TAB_WORDS: Record<OptionTab, string> = {
   coffee: "temperatura kawa przegrzanie krzywa heat coffee",
   smooth: "płynna praca kolejka kompilacje testy obciążenie smooth work queue",
   updates: "aktualizacje wersja github update version",
+  features: "spis funkcji katalog co potrafi desk wyprobuj secret hamulec powtorki schemat planu zakazy pamiec posprzataj features catalog try",
   onboarding: "pierwsze kroki kreator onboarding first steps wizard",
   privacy: "prywatność dane privacy",
 };
