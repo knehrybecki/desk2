@@ -1,0 +1,778 @@
+<!DOCTYPE html>
+<html lang="pl" data-theme="obsidian">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Auto-sprzątanie sesji — makieta Deska</title>
+<style>
+/* Tokeny z packages/ui/src/styles/tokens.css */
+:root, [data-theme="obsidian"] {
+  --stage: #0A0A0B;
+  --canvas: #0E0E10;
+  --rail: #121215;
+  --elevated: #17171B;
+  --elevated-2: #1F1F24;
+  --hairline: rgba(255,255,255,0.08);
+  --hairline-strong: rgba(255,255,255,0.15);
+  --fg: #F2F2F5;
+  --fg-muted: #B8B8C2;
+  --fg-subtle: #9A9AA6;
+  --accent: #8EA8CF;
+  --emerald: #5CC292;
+  --amber: #DEB055;
+  --rose: #E5827E;
+  --cta-bg: #F2F2F5;
+  --cta-fg: #0A0A0B;
+  --agent-claude: #E89272;
+  --agent-codex: #BCBDC2;
+  --agent-gemini: #7EB4FF;
+  --control: color-mix(in oklab, var(--hairline-strong) 32%, transparent);
+  --control-hover: color-mix(in oklab, var(--hairline-strong) 64%, transparent);
+  --control-on: var(--hairline-strong);
+  --control-track: color-mix(in oklab, var(--fg) 26%, transparent);
+  --control-thumb: #FFFFFF;
+  --shadow-control: 0 1px 2px rgb(0 0 0 / 16%);
+  --shadow-menu: 0 12px 32px -12px rgb(0 0 0 / 56%);
+  --kit-hi: rgba(255,255,255,0.09);
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  color-scheme: dark;
+}
+[data-theme="light"] {
+  --stage: #ECECEF;
+  --canvas: #F7F7F8;
+  --rail: #F1F1F4;
+  --elevated: #FFFFFF;
+  --elevated-2: #EFEFF3;
+  --hairline: rgba(15,23,42,0.09);
+  --hairline-strong: rgba(15,23,42,0.17);
+  --fg: #111114;
+  --fg-muted: #44444D;
+  --fg-subtle: #5E5E68;
+  --accent: #365694;
+  --emerald: #226845;
+  --amber: #7B4A04;
+  --rose: #AC2828;
+  --cta-bg: #111114;
+  --cta-fg: #FFFFFF;
+  --agent-claude: #993C1C;
+  --agent-codex: #4B4C51;
+  --agent-gemini: #1B58B8;
+  --control: var(--elevated);
+  --control-hover: color-mix(in oklab, var(--elevated-2) 60%, var(--elevated));
+  --control-on: color-mix(in oklab, var(--fg) 10%, var(--elevated));
+  --control-track: color-mix(in oklab, var(--fg) 22%, transparent);
+  --control-thumb: #FFFFFF;
+  --shadow-control: 0 1px 2px rgb(0 0 0 / 6%);
+  --shadow-menu: 0 12px 32px -12px rgb(15 23 42 / 24%);
+  --kit-hi: rgba(255,255,255,0.85);
+  color-scheme: light;
+}
+
+* { box-sizing: border-box; }
+html, body {
+  margin: 0; padding: 0; min-height: 100%;
+  background: var(--stage); color: var(--fg);
+  font-family: var(--font-sans); font-size: 13px; line-height: 1.4;
+  -webkit-font-smoothing: antialiased;
+}
+button {
+  font: inherit; color: inherit; background: none; border: 0; padding: 0;
+  cursor: pointer; transition: transform 140ms cubic-bezier(.2,.8,.2,1), background-color 140ms ease, border-color 140ms ease;
+}
+button:active:not(:disabled) { transform: scale(0.97); }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.cut { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.grow { flex: 1 1 auto; min-width: 0; }
+.row { display: flex; align-items: center; gap: 6px; }
+.between { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+
+/* Pasek sterowania makietą */
+.demo-bar {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 10px 20px; background: var(--rail); border-bottom: 1px solid var(--hairline);
+}
+.demo-title { font-size: 13px; font-weight: 600; }
+.demo-sub { font-size: 11px; color: var(--fg-subtle); }
+.demo-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.seg {
+  display: inline-flex; padding: 2px; gap: 2px; border-radius: 8px;
+  background: color-mix(in oklab, var(--hairline-strong) 40%, transparent);
+  border: 1px solid var(--hairline);
+}
+.seg button {
+  height: 24px; padding: 0 10px; border-radius: 6px; font-size: 12px; color: var(--fg-muted);
+}
+.seg button[aria-pressed="true"] {
+  background: var(--elevated); color: var(--fg); font-weight: 500;
+  box-shadow: var(--shadow-control);
+}
+
+/* Ramka okna Deska */
+.stage-wrap {
+  display: flex; justify-content: center; padding: 20px;
+}
+.desk-window {
+  position: relative; display: flex; width: 1120px; max-width: 100%; height: 680px;
+  background: var(--canvas); border: 1px solid var(--hairline-strong);
+  border-radius: 16px; overflow: hidden; box-shadow: var(--shadow-menu);
+  transition: width 200ms ease, height 200ms ease;
+}
+.desk-window[data-size="narrow"] {
+  width: 800px; height: 500px;
+}
+
+/* Lewy pasek nawigacji */
+.app-rail {
+  width: 72px; flex-shrink: 0; background: var(--rail); border-right: 1px solid var(--hairline);
+  display: flex; flex-direction: column; align-items: center; padding: 12px 6px; gap: 4px;
+}
+.desk-window[data-size="narrow"] .app-rail { width: 56px; }
+.rail-btn {
+  width: 100%; padding: 8px 4px; border-radius: 8px;
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  color: var(--fg-muted); font-size: 11px;
+}
+.desk-window[data-size="narrow"] .rail-btn span { display: none; }
+.rail-btn[aria-current="page"] {
+  background: var(--elevated-2); color: var(--fg); font-weight: 500;
+}
+.rail-btn svg { width: 18px; height: 18px; }
+
+/* Panel Sesje (drzewo pracy) */
+.se-side {
+  position: relative; width: 300px; flex-shrink: 0;
+  background: var(--rail); border-right: 1px solid var(--hairline);
+  display: flex; flex-direction: column; min-height: 0;
+}
+.desk-window[data-size="narrow"] .se-side { width: 268px; }
+.se-heading {
+  height: 46px; padding: 0 12px 0 16px; flex-shrink: 0;
+  border-bottom: 1px solid var(--hairline);
+}
+.se-heading .title { font-size: 16px; font-weight: 600; }
+.badge {
+  display: inline-flex; align-items: center; justify-content: center;
+  height: 20px; padding: 0 6px; border-radius: 4px; font-size: 11px;
+  background: var(--elevated-2); color: var(--fg-muted); border: 1px solid var(--hairline);
+}
+.badge-ready {
+  background: color-mix(in oklab, var(--accent) 16%, transparent);
+  color: var(--accent); border-color: color-mix(in oklab, var(--accent) 32%, transparent);
+}
+.icon-btn {
+  width: 28px; height: 28px; border-radius: 8px;
+  display: inline-flex; align-items: center; justify-content: center;
+  color: var(--fg-muted);
+}
+.icon-btn:hover { background: var(--control-hover); color: var(--fg); }
+.icon-btn[aria-expanded="true"] { background: var(--control-on); color: var(--fg); }
+.icon-btn svg { width: 15px; height: 15px; }
+
+.clean-trigger {
+  height: 28px; padding: 0 8px; border-radius: 8px; gap: 4px;
+  display: inline-flex; align-items: center; font-size: 12px; color: var(--fg-muted);
+}
+.clean-trigger:hover { background: var(--control-hover); color: var(--fg); }
+.clean-trigger[aria-expanded="true"] { background: var(--control-on); color: var(--fg); }
+.clean-trigger svg { width: 14px; height: 14px; flex-shrink: 0; }
+.desk-window[data-size="narrow"] .clean-trigger .clean-word { display: none; }
+
+/* Drzewo projektów i sesji */
+.se-tree {
+  flex: 1 1 auto; overflow-y: auto; padding: 8px;
+  display: flex; flex-direction: column; gap: 4px;
+}
+.proj-head {
+  display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px;
+  font-size: 12px; font-weight: 600; color: var(--fg-muted);
+}
+.proj-dot { width: 8px; height: 8px; border-radius: 9999px; flex-shrink: 0; }
+.se-item {
+  width: 100%; text-align: left; padding: 6px 8px; border-radius: 8px;
+  display: flex; align-items: flex-start; gap: 8px;
+}
+.se-item:hover { background: var(--control); }
+.se-item[data-active="true"] {
+  background: color-mix(in oklab, var(--agent-claude) 12%, var(--elevated));
+  border: 1px solid color-mix(in oklab, var(--agent-claude) 26%, transparent);
+}
+.se-item[data-waiting="true"] {
+  background: color-mix(in oklab, var(--amber) 10%, var(--elevated));
+  border-top: 2px solid var(--amber);
+}
+.av {
+  width: 22px; height: 22px; border-radius: 7px; flex-shrink: 0; margin-top: 2px;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 11px; font-weight: 700; color: #0A0A0B;
+}
+.av-claude { background: var(--agent-claude); }
+.av-codex { background: var(--agent-codex); }
+.av-gemini { background: var(--agent-gemini); }
+.av-swarm { background: var(--elevated-2); color: var(--fg-muted); border: 1px solid var(--hairline-strong); }
+.se-name { font-size: 13px; color: var(--fg); display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.se-meta { font-size: 11px; color: var(--fg-subtle); display: flex; align-items: center; gap: 4px; margin-top: 1px; }
+.st-ok { color: var(--fg-subtle); }
+.st-work { color: var(--emerald); }
+.st-wait { color: var(--amber); font-weight: 500; }
+.se-bg-row {
+  margin-left: 28px; padding: 3px 8px; border-radius: 6px;
+  font-size: 11px; color: var(--fg-subtle);
+  display: flex; align-items: center; gap: 6px;
+  border-left: 2px solid var(--hairline-strong);
+}
+.se-bg-dot { width: 6px; height: 6px; border-radius: 9999px; background: var(--fg-subtle); flex-shrink: 0; }
+
+/* Prawa część ekranu (aktywna sesja) */
+.se-main {
+  flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; background: var(--canvas);
+}
+.se-bar {
+  height: 46px; padding: 0 16px; border-bottom: 1px solid var(--hairline);
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+.ftab {
+  height: 32px; padding: 0 12px; border-radius: 10px; font-size: 12px;
+  background: color-mix(in oklab, var(--agent-claude) 12%, var(--elevated));
+  border: 1px solid color-mix(in oklab, var(--agent-claude) 26%, transparent);
+  display: inline-flex; align-items: center; gap: 8px;
+}
+.chat-body {
+  flex: 1 1 auto; padding: 20px; overflow-y: auto; display: flex; flex-direction: column; gap: 16px;
+}
+.msg-user {
+  align-self: flex-end; max-width: 78%; padding: 10px 14px;
+  border-radius: 16px 16px 4px 16px; background: var(--elevated); border: 1px solid var(--hairline);
+  font-size: 13px;
+}
+.msg-agent {
+  max-width: 86%; font-size: 13px; color: var(--fg-muted); line-height: 1.5;
+}
+.msg-agent strong { color: var(--fg); }
+
+/* Popover Tafli „Posprzątaj sesje” */
+.cleanup-pop {
+  position: absolute; top: 44px; left: 12px; z-index: 30;
+  width: 400px; max-width: calc(100vw - 48px); max-height: calc(100% - 56px);
+  display: flex; flex-direction: column;
+  background: color-mix(in oklab, var(--fg) 5%, var(--elevated));
+  border: 1px solid var(--hairline-strong); border-top-color: var(--kit-hi);
+  border-radius: 12px; box-shadow: var(--shadow-menu);
+  overflow: hidden;
+  animation: popIn 200ms cubic-bezier(.2,.8,.2,1);
+}
+[data-theme="light"] .cleanup-pop { background: var(--elevated); }
+.desk-window[data-size="narrow"] .cleanup-pop { width: 372px; left: 8px; }
+.cleanup-pop[hidden] { display: none; }
+@keyframes popIn {
+  from { opacity: 0; transform: translateY(-4px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.pop-head {
+  padding: 12px 16px; border-bottom: 1px solid var(--hairline);
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+.pop-title { font-size: 14px; font-weight: 600; }
+.pop-sub { font-size: 11px; color: var(--fg-subtle); margin-top: 2px; }
+.pop-scroll {
+  flex: 1 1 auto; overflow-y: auto; padding: 12px 16px;
+  display: flex; flex-direction: column; gap: 16px;
+}
+.sec-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  font-size: 12px; font-weight: 600; color: var(--fg-muted); margin-bottom: 6px;
+}
+.sec-list { display: flex; flex-direction: column; gap: 4px; }
+
+.c-row {
+  display: flex; align-items: flex-start; gap: 8px; padding: 6px 8px;
+  border-radius: 8px; background: var(--control); border: 1px solid transparent;
+}
+.c-row:hover { border-color: var(--hairline-strong); }
+.c-row input[type="checkbox"] {
+  margin-top: 2px; width: 14px; height: 14px; accent-color: var(--accent); cursor: pointer; flex-shrink: 0;
+}
+.c-row-title { font-size: 13px; color: var(--fg); display: flex; align-items: center; gap: 6px; }
+.c-row-meta { font-size: 11px; color: var(--fg-subtle); margin-top: 1px; }
+
+.kept-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 6px 8px; border-radius: 8px; border: 1px solid var(--hairline);
+}
+.reason-pill {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 1px 6px; border-radius: 4px; font-size: 11px;
+}
+.reason-amber { background: color-mix(in oklab, var(--amber) 14%, transparent); color: var(--amber); }
+.reason-emerald { background: color-mix(in oklab, var(--emerald) 14%, transparent); color: var(--emerald); }
+.reason-muted { background: var(--elevated-2); color: var(--fg-muted); }
+
+/* Sekcja automatu w tle */
+.auto-box {
+  padding: 12px; border-radius: 8px;
+  background: var(--elevated-2); border: 1px solid var(--hairline);
+  display: flex; flex-direction: column; gap: 10px;
+}
+.switch {
+  position: relative; width: 34px; height: 20px; border-radius: 9999px;
+  background: var(--control-track); flex-shrink: 0;
+  transition: background-color 140ms ease;
+}
+.switch[aria-checked="true"] { background: var(--accent); }
+.switch::after {
+  content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px;
+  border-radius: 9999px; background: var(--control-thumb);
+  transition: transform 140ms cubic-bezier(.2,.8,.2,1);
+}
+.switch[aria-checked="true"]::after { transform: translateX(14px); }
+
+.check-line {
+  display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--fg-muted); cursor: pointer;
+}
+.check-line input { width: 14px; height: 14px; accent-color: var(--accent); }
+
+/* Stopka popovera */
+.pop-foot {
+  padding: 12px 16px; border-top: 1px solid var(--hairline);
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  background: var(--elevated);
+}
+.btn-primary {
+  height: 30px; padding: 0 12px; border-radius: 8px; font-size: 12px; font-weight: 600;
+  background: var(--cta-bg); color: var(--cta-fg);
+}
+.btn-primary:disabled { opacity: 0.45; cursor: not-allowed; }
+.btn-ghost {
+  height: 28px; padding: 0 10px; border-radius: 8px; font-size: 12px;
+  background: var(--control); border: 1px solid var(--hairline-strong); color: var(--fg);
+}
+.btn-ghost:hover { background: var(--control-hover); }
+.btn-quiet {
+  height: 26px; padding: 0 8px; border-radius: 8px; font-size: 12px; color: var(--fg-muted);
+}
+.btn-quiet:hover { background: var(--control-hover); color: var(--fg); }
+
+/* Stan pusty */
+.empty-clean {
+  padding: 20px 12px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 6px;
+}
+.empty-clean .ok-circle {
+  width: 32px; height: 32px; border-radius: 9999px;
+  background: color-mix(in oklab, var(--emerald) 16%, transparent); color: var(--emerald);
+  display: flex; align-items: center; justify-content: center; font-size: 16px;
+}
+
+/* Toast (44px, wg docs/UI.md) */
+.toast {
+  position: absolute; right: 16px; bottom: 16px; z-index: 40;
+  height: 44px; padding: 0 12px; border-radius: 12px;
+  background: var(--elevated); border: 1px solid var(--hairline-strong);
+  box-shadow: var(--shadow-menu);
+  display: flex; align-items: center; gap: 10px; font-size: 12px;
+  animation: popIn 200ms cubic-bezier(.2,.8,.2,1);
+}
+.toast[hidden] { display: none; }
+.toast-ok { color: var(--emerald); font-size: 15px; font-weight: 700; }
+</style>
+</head>
+<body>
+<header class="demo-bar">
+  <div>
+    <div class="demo-title">Makieta: Posprzątaj sesje i automat w tle</div>
+    <div class="demo-sub">Kliknij „Posprzątaj” w nagłówku Sesji, odznacz wybrane pozycje lub przetestuj stan po posprzątaniu i „Cofnij”.</div>
+  </div>
+  <div class="demo-controls">
+    <div class="seg" role="group" aria-label="Motyw">
+      <button type="button" data-set-theme="obsidian" aria-pressed="true">Ciemny</button>
+      <button type="button" data-set-theme="light" aria-pressed="false">Jasny</button>
+    </div>
+    <div class="seg" role="group" aria-label="Rozmiar okna">
+      <button type="button" data-set-size="standard" aria-pressed="true">Standardowe</button>
+      <button type="button" data-set-size="narrow" aria-pressed="false">Wąskie 800×500</button>
+    </div>
+    <div class="seg" role="group" aria-label="Scenariusz">
+      <button type="button" data-scene="open" aria-pressed="true">Okienko otwarte</button>
+      <button type="button" data-scene="before" aria-pressed="false">Lista (29)</button>
+      <button type="button" data-scene="after" aria-pressed="false">Po posprzątaniu</button>
+      <button type="button" data-scene="empty" aria-pressed="false">Wszystko czyste</button>
+    </div>
+  </div>
+</header>
+
+<div class="stage-wrap">
+  <div class="desk-window" id="deskWindow" data-size="standard">
+    <!-- Lewy pasek aplikacji -->
+    <nav class="app-rail" aria-label="Ekrany">
+      <button class="rail-btn" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+        <span>Start</span>
+      </button>
+      <button class="rail-btn" type="button" aria-current="page">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
+        <span>Sesje</span>
+      </button>
+      <button class="rail-btn" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        <span>Rozmowy</span>
+      </button>
+      <button class="rail-btn" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
+        <span>Makiety</span>
+      </button>
+    </nav>
+
+    <!-- Panel Sesje -->
+    <aside class="se-side" aria-label="Drzewo pracy">
+      <header class="between se-heading">
+        <div class="row">
+          <span class="title">Sesje</span>
+          <span class="badge mono" id="sessCount">29</span>
+        </div>
+        <div class="row" style="gap: 2px">
+          <button class="clean-trigger" id="cleanBtn" type="button" aria-haspopup="dialog" aria-expanded="true" title="Posprzątaj bezczynne sesje">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9L12 3zM5 19l1 2 1-2 2-1-2-1-1-2-1 2-2 1 2 1z"/></svg>
+            <span class="clean-word">Posprzątaj</span>
+            <span class="badge badge-ready mono" id="readyBadge">6</span>
+          </button>
+          <button class="icon-btn" type="button" title="Nowa sesja" aria-label="Nowa sesja">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M12 5v14M5 12h14"/></svg>
+          </button>
+          <button class="icon-btn" type="button" title="Ukryj drzewo pracy" aria-label="Ukryj drzewo pracy">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <div class="se-tree" id="sessionTree">
+        <!-- Wypełniane statycznie (dla miniatury) i aktualizowane przez JS -->
+        <div class="proj-head"><span class="proj-dot" style="background: var(--accent)"></span><span class="cut">desk_2.0</span></div>
+        <button class="se-item" data-active="true" type="button">
+          <span class="av av-claude">C</span>
+          <span class="grow">
+            <span class="se-name"><span class="cut">Kierownik (główna)</span><span class="st-work">●</span></span>
+            <span class="se-meta mono">główna · Claude · teraz</span>
+          </span>
+        </button>
+        <button class="se-item" data-waiting="true" type="button">
+          <span class="av av-codex">X</span>
+          <span class="grow">
+            <span class="se-name"><span class="cut">Migracja bazy</span><span class="st-wait">czeka</span></span>
+            <span class="se-meta mono">wf/db · Codex · 14 min</span>
+          </span>
+        </button>
+        <button class="se-item" data-clean-id="s1" type="button">
+          <span class="av av-swarm">R</span>
+          <span class="grow">
+            <span class="se-name"><span class="cut">Dokończenie nowej…</span><span class="st-ok">✓</span></span>
+            <span class="se-meta mono">Rój · Bez wyniku testów · 19 godz.</span>
+          </span>
+        </button>
+        <button class="se-item" data-clean-id="s2" type="button">
+          <span class="av av-claude">C</span>
+          <span class="grow">
+            <span class="se-name"><span class="cut">Poprawka nagłówka</span><span class="st-ok">✓</span></span>
+            <span class="se-meta mono">wf/ui/head · Claude · 6 godz.</span>
+          </span>
+        </button>
+        <div class="se-bg-row" data-clean-id="bg1"><span class="se-bg-dot"></span><span class="cut">W tle: ? pnpm test (zakończone)</span></div>
+
+        <div class="proj-head" style="margin-top: 8px"><span class="proj-dot" style="background: var(--emerald)"></span><span class="cut">claude-skills</span></div>
+        <button class="se-item" data-clean-id="s3" type="button">
+          <span class="av av-gemini">G</span>
+          <span class="grow">
+            <span class="se-name"><span class="cut">Nowy skill ankieta</span><span class="st-ok">✓</span></span>
+            <span class="se-meta mono">main · Gemini · 11 godz.</span>
+          </span>
+        </button>
+        <div class="se-bg-row" data-clean-id="bg2"><span class="se-bg-dot"></span><span class="cut">W tle: ? Podgląd lokalny</span></div>
+        <button class="se-item" data-clean-id="s4" type="button">
+          <span class="av av-claude">C</span>
+          <span class="grow">
+            <span class="se-name"><span class="cut">Porządki w opisach</span><span class="st-ok">✓</span></span>
+            <span class="se-meta mono">wf/docs · Claude · 23 godz.</span>
+          </span>
+        </button>
+        <button class="se-item" type="button">
+          <span class="av av-claude">C</span>
+          <span class="grow">
+            <span class="se-name"><span class="cut">Szkic promptu BOK</span><span class="st-ok">✓</span></span>
+            <span class="se-meta mono">wf/bok · 3 niezapisane pliki · 4 godz.</span>
+          </span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Popover „Posprzątaj sesje” -->
+    <section class="cleanup-pop" id="cleanupPop" role="dialog" aria-label="Posprzątaj sesje">
+      <div class="pop-head">
+        <div>
+          <div class="pop-title">Posprzątaj sesje</div>
+          <div class="pop-sub">Historia rozmów zostaje w Desku. Zamykamy tylko czyste karty i worktree.</div>
+        </div>
+        <button class="icon-btn" id="closePopBtn" type="button" aria-label="Zamknij okienko">✕</button>
+      </div>
+
+      <div class="pop-scroll">
+        <!-- Sekcja 1: Gotowe do bezpiecznego zamknięcia -->
+        <div id="readySection">
+          <div class="sec-head">
+            <span>Gotowe do zamknięcia (<span class="mono" id="readyCountLabel">6</span>)</span>
+            <button class="btn-quiet" id="toggleAllBtn" type="button">Odznacz wszystkie</button>
+          </div>
+          <div class="sec-list" id="readyList">
+            <label class="c-row">
+              <input type="checkbox" checked data-item="s2">
+              <span class="grow">
+                <span class="c-row-title"><strong class="cut">Poprawka nagłówka</strong><span class="badge mono">desk_2.0</span></span>
+                <span class="c-row-meta mono">Bezczynna 6 godz. · scalony worktree wf/ui/head</span>
+              </span>
+            </label>
+            <label class="c-row">
+              <input type="checkbox" checked data-item="s3">
+              <span class="grow">
+                <span class="c-row-title"><strong class="cut">Nowy skill ankieta</strong><span class="badge mono">claude-skills</span></span>
+                <span class="c-row-meta mono">Bezczynna 11 godz. · czyste drzewo</span>
+              </span>
+            </label>
+            <label class="c-row">
+              <input type="checkbox" checked data-item="s4">
+              <span class="grow">
+                <span class="c-row-title"><strong class="cut">Porządki w opisach</strong><span class="badge mono">claude-skills</span></span>
+                <span class="c-row-meta mono">Bezczynna 23 godz. · scalony worktree wf/docs</span>
+              </span>
+            </label>
+            <label class="c-row">
+              <input type="checkbox" checked data-item="s1">
+              <span class="grow">
+                <span class="c-row-title"><strong class="cut">Dokończenie nowej…</strong><span class="badge">Rój</span></span>
+                <span class="c-row-meta mono">Zakończony 19 godz. temu · raport zostaje w historii</span>
+              </span>
+            </label>
+            <label class="c-row">
+              <input type="checkbox" checked data-item="bg1">
+              <span class="grow">
+                <span class="c-row-title"><strong class="cut">Martwe wpisy „W tle: ?” (2)</strong></span>
+                <span class="c-row-meta">Zakończone zadania w tle po starych sesjach</span>
+              </span>
+            </label>
+          </div>
+        </div>
+
+        <div class="empty-clean" id="emptyClean" hidden>
+          <div class="ok-circle">✓</div>
+          <strong style="font-size: 13px">Wszystko posprzątane</strong>
+          <span class="pop-sub">Brak bezczynnych, czystych sesji do zamknięcia.</span>
+        </div>
+
+        <!-- Sekcja 2: Zostawione z powodem -->
+        <div>
+          <div class="sec-head">
+            <span>Zostawione z powodem (<span class="mono">3</span>)</span>
+            <span style="font-weight: 400; font-size: 11px; color: var(--fg-subtle)">Nigdy nie kasuje w ciemno</span>
+          </div>
+          <div class="sec-list">
+            <div class="kept-row">
+              <div class="grow" style="min-width: 0">
+                <div class="c-row-title"><span class="cut">Szkic promptu BOK</span><span class="reason-pill reason-amber">3 niezapisane pliki</span></div>
+                <div class="c-row-meta mono">claude-skills · wf/bok</div>
+              </div>
+              <button class="btn-quiet" type="button">Otwórz</button>
+            </div>
+            <div class="kept-row">
+              <div class="grow" style="min-width: 0">
+                <div class="c-row-title"><span class="cut">Migracja bazy</span><span class="reason-pill reason-amber">Czeka na zgodę</span></div>
+                <div class="c-row-meta mono">desk_2.0 · wf/db</div>
+              </div>
+              <button class="btn-quiet" type="button">Otwórz</button>
+            </div>
+            <div class="kept-row">
+              <div class="grow" style="min-width: 0">
+                <div class="c-row-title"><span class="cut">Kierownik (główna)</span><span class="reason-pill reason-emerald">Aktywna</span></div>
+                <div class="c-row-meta mono">desk_2.0 · główna</div>
+              </div>
+              <button class="btn-quiet" type="button">Otwórz</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Sekcja 3: Automat w tle -->
+        <div class="auto-box">
+          <div class="between">
+            <div>
+              <div style="font-size: 12px; font-weight: 600">Automatyczne sprzątanie w tle</div>
+              <div class="pop-sub">Zamyka czyste, scalone i bezczynne sesje bez zużywania limitu AI</div>
+            </div>
+            <button class="switch" id="autoSwitch" type="button" role="switch" aria-checked="true" aria-label="Automatyczne sprzątanie w tle"></button>
+          </div>
+          <div class="between" id="autoOptions">
+            <span style="font-size: 12px; color: var(--fg-muted)">Po bezczynności</span>
+            <div class="seg" role="group" aria-label="Próg bezczynności">
+              <button type="button" data-ttl="30m" aria-pressed="false">30 min</button>
+              <button type="button" data-ttl="2h" aria-pressed="true">2 godz.</button>
+              <button type="button" data-ttl="6h" aria-pressed="false">6 godz.</button>
+            </div>
+          </div>
+          <label class="check-line">
+            <input type="checkbox" checked>
+            <span>Zostaw ostatnią sesję w każdym projekcie</span>
+          </label>
+          <div class="between" style="padding-top: 2px">
+            <span class="pop-sub">Następne sprawdzenie za 4 min</span>
+            <button class="btn-quiet" type="button" style="color: var(--accent)">Ustawienia sesji →</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="pop-foot">
+        <button class="btn-quiet" id="cancelPopBtn" type="button">Zamknij</button>
+        <button class="btn-primary" id="runCleanBtn" type="button">Posprzątaj (5)</button>
+      </div>
+    </section>
+
+    <!-- Główny obszar sesji -->
+    <main class="se-main">
+      <header class="se-bar">
+        <div class="ftab">
+          <span class="av av-claude" style="width: 18px; height: 18px; margin: 0; font-size: 10px">C</span>
+          <span>Kierownik (główna)</span>
+        </div>
+        <div class="row">
+          <button class="btn-quiet" type="button">Historia</button>
+          <button class="btn-quiet" type="button">Widok sesji</button>
+        </div>
+      </header>
+      <div class="chat-body">
+        <div class="msg-user">No chciałbym coś, nie wiem, bota albo jakiś przycisk. Co by to automatycznie śledził i sam zamykał, bo jak widać nie do końca to działa, bo tryb kierownik tego nie ogarnia.</div>
+        <div class="msg-agent">
+          <strong>Natywne sprzątanie w Desku zamiast bota AI:</strong><br>
+          Przycisk <strong>Posprzątaj</strong> w nagłówku Sesji pokazuje jednym kliknięciem wszystkie bezczynne, czyste i scalone sesje ze wszystkich projektów (wraz ze starymi rojami i martwymi wpisami <code>W tle: ?</code>), a sesje z niezapisaną pracą lub czekające na zgodę zawsze zostawia z czytelnym powodem.
+        </div>
+      </div>
+    </main>
+
+    <!-- Toast po posprzątaniu -->
+    <div class="toast" id="cleanToast" role="status" hidden>
+      <span class="toast-ok">✓</span>
+      <span id="toastMsg">Zamknięto 3 sesje, 1 rój i wyczyszczono 2 wpisy w tle. Historia została.</span>
+      <button class="btn-ghost" id="undoBtn" type="button">Cofnij</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const html = document.documentElement;
+  const win = document.getElementById('deskWindow');
+  const pop = document.getElementById('cleanupPop');
+  const cleanBtn = document.getElementById('cleanBtn');
+  const closePopBtn = document.getElementById('closePopBtn');
+  const cancelPopBtn = document.getElementById('cancelPopBtn');
+  const runCleanBtn = document.getElementById('runCleanBtn');
+  const toggleAllBtn = document.getElementById('toggleAllBtn');
+  const readyList = document.getElementById('readyList');
+  const readySection = document.getElementById('readySection');
+  const emptyClean = document.getElementById('emptyClean');
+  const readyBadge = document.getElementById('readyBadge');
+  const readyCountLabel = document.getElementById('readyCountLabel');
+  const sessCount = document.getElementById('sessCount');
+  const toast = document.getElementById('cleanToast');
+  const undoBtn = document.getElementById('undoBtn');
+  const autoSwitch = document.getElementById('autoSwitch');
+  const autoOptions = document.getElementById('autoOptions');
+
+  let cleaned = false;
+
+  const boxes = () => [...readyList.querySelectorAll('input[type="checkbox"]')];
+
+  function syncCounts() {
+    const checked = boxes().filter((b) => b.checked);
+    const n = cleaned ? 0 : checked.length;
+    readyCountLabel.textContent = String(cleaned ? 0 : boxes().length);
+    readyBadge.textContent = String(n);
+    readyBadge.hidden = n === 0;
+    runCleanBtn.textContent = n > 0 ? `Posprzątaj (${n})` : 'Nic do zamknięcia';
+    runCleanBtn.disabled = n === 0;
+    toggleAllBtn.textContent = checked.length === boxes().length ? 'Odznacz wszystkie' : 'Zaznacz wszystkie';
+    readySection.hidden = cleaned;
+    emptyClean.hidden = !cleaned;
+  }
+
+  function setPop(open) {
+    pop.hidden = !open;
+    cleanBtn.setAttribute('aria-expanded', String(open));
+  }
+
+  function applyClean(isCleaned, showToast) {
+    cleaned = isCleaned;
+    document.querySelectorAll('[data-clean-id]').forEach((el) => {
+      el.hidden = isCleaned;
+    });
+    sessCount.textContent = isCleaned ? '25' : '29';
+    toast.hidden = !showToast;
+    syncCounts();
+  }
+
+  cleanBtn.addEventListener('click', () => setPop(pop.hidden));
+  closePopBtn.addEventListener('click', () => setPop(false));
+  cancelPopBtn.addEventListener('click', () => setPop(false));
+
+  readyList.addEventListener('change', syncCounts);
+  toggleAllBtn.addEventListener('click', () => {
+    const allChecked = boxes().every((b) => b.checked);
+    boxes().forEach((b) => { b.checked = !allChecked; });
+    syncCounts();
+  });
+
+  runCleanBtn.addEventListener('click', () => {
+    applyClean(true, true);
+    setPop(false);
+  });
+
+  undoBtn.addEventListener('click', () => {
+    applyClean(false, false);
+  });
+
+  autoSwitch.addEventListener('click', () => {
+    const on = autoSwitch.getAttribute('aria-checked') !== 'true';
+    autoSwitch.setAttribute('aria-checked', String(on));
+    autoOptions.style.opacity = on ? '1' : '0.45';
+  });
+
+  document.querySelectorAll('[data-ttl]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('[data-ttl]').forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+    });
+  });
+
+  document.querySelectorAll('[data-set-theme]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      html.setAttribute('data-theme', btn.dataset.setTheme);
+      document.querySelectorAll('[data-set-theme]').forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+    });
+  });
+
+  document.querySelectorAll('[data-set-size]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      win.setAttribute('data-size', btn.dataset.setSize);
+      document.querySelectorAll('[data-set-size]').forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+    });
+  });
+
+  document.querySelectorAll('[data-scene]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('[data-scene]').forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+      const sc = btn.dataset.scene;
+      if (sc === 'open') { applyClean(false, false); setPop(true); }
+      if (sc === 'before') { applyClean(false, false); setPop(false); }
+      if (sc === 'after') { applyClean(true, true); setPop(false); }
+      if (sc === 'empty') { applyClean(true, false); setPop(true); }
+    });
+  });
+
+  syncCounts();
+})();
+</script>
+</body>
+</html>
