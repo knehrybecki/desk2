@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   type AutoCleanupIdleMinutes,
   type AutoCleanupPrefs,
@@ -45,7 +46,9 @@ export function SessionsCleanupPopover({
   const [selectedSwarms, setSelectedSwarms] = useState<Set<string>>(new Set());
   const [clearBg, setClearBg] = useState(true);
   const [toast, setToast] = useState<string | null>(null);
+  const [popPos, setPopPos] = useState<{ top: number; left: number } | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const popRef = useRef<HTMLElement>(null);
 
   const refreshPreview = useCallback(
     async (currentPrefs: AutoCleanupPrefs) => {
@@ -74,10 +77,30 @@ export function SessionsCleanupPopover({
     void refreshPreview(prefs);
   }, [open, prefs, refreshPreview]);
 
+  useLayoutEffect(() => {
+    if (!open) {
+      setPopPos(null);
+      return;
+    }
+    const place = () => {
+      const rect = wrapRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const popWidth = Math.min(380, window.innerWidth - 32);
+      const left = Math.max(16, Math.min(rect.left, window.innerWidth - popWidth - 16));
+      const top = Math.min(rect.bottom + 4, window.innerHeight - 160);
+      setPopPos({ top, left });
+    };
+    place();
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
+  }, [open]);
+
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false);
+      const target = e.target as Node;
+      if (wrapRef.current?.contains(target) || popRef.current?.contains(target)) return;
+      setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setOpen(false);
@@ -178,8 +201,16 @@ export function SessionsCleanupPopover({
         </svg>
       </button>
 
-      {open && (
-        <section className="menu se-cleanup-pop" role="dialog" aria-label={tr("Posprzątaj sesje")}>
+      {open &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <section
+            ref={popRef}
+            className="menu se-cleanup-pop"
+            role="dialog"
+            aria-label={tr("Posprzątaj sesje")}
+            style={popPos ? { top: `${popPos.top}px`, left: `${popPos.left}px` } : undefined}
+          >
           <div className="se-cleanup-head">
             <div>
               <div className="se-cleanup-title">{tr("Posprzątaj sesje")}</div>
@@ -354,15 +385,19 @@ export function SessionsCleanupPopover({
               {totalSelected > 0 ? `${tr("Posprzątaj")} (${totalSelected})` : tr("Nic do zamknięcia")}
             </button>
           </div>
-        </section>
-      )}
+        </section>,
+          document.body,
+        )}
 
-      {toast && (
-        <div className="toast se-cleanup-toast" role="status">
-          <span>{toast}</span>
-          <button type="button" className="btn-ghost" onClick={onOpenHistory}>{tr("Historia")}</button>
-        </div>
-      )}
+      {toast &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div className="toast se-cleanup-toast" role="status">
+            <span>{toast}</span>
+            <button type="button" className="btn-ghost" onClick={onOpenHistory}>{tr("Historia")}</button>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }
