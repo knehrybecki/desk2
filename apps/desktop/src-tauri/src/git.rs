@@ -110,19 +110,70 @@ pub fn parse_refs(out: &str) -> Vec<String> {
     local
 }
 
-/// `git switch <branch>`: git refuses (and says why) when local changes would
-/// be overwritten, so nothing is lost. Only names from `branches` are accepted.
+/// `git switch --no-overwrite-ignore <branch>`: git refuses when local changes
+/// or ignored/untracked files (such as `.env`) would be overwritten, so nothing
+/// is lost. Only names from `branches` are accepted.
 pub fn switch(work_tree: &Path, branch: &str) -> Result<(), String> {
     if branch.starts_with('-') || !branches(work_tree)?.iter().any(|b| b == branch) {
         return Err(tr!(format!("nie ma brancha {branch}"), format!("no branch {branch}")));
     }
-    git(work_tree, &["switch", "--end-of-options", branch]).map(|_| ())
+    git(
+        work_tree,
+        &["switch", "--no-overwrite-ignore", "--end-of-options", branch],
+    )
+    .map(|_| ())
+    .map_err(translate_switch_error)
+}
+
+/// `git switch --no-overwrite-ignore --detach <oid>`: detaches HEAD at `oid`
+/// without overwriting local changes or ignored/untracked files.
+pub fn switch_detach(work_tree: &Path, oid: &str) -> Result<(), String> {
+    git(
+        work_tree,
+        &[
+            "switch",
+            "--no-overwrite-ignore",
+            "--detach",
+            "--end-of-options",
+            oid,
+        ],
+    )
+    .map(|_| ())
+    .map_err(translate_switch_error)
+}
+
+fn translate_switch_error(stderr: String) -> String {
+    let marker = "The following untracked working tree files would be overwritten by checkout:";
+    if let Some((_, rest)) = stderr.split_once(marker) {
+        let files: Vec<&str> = rest
+            .lines()
+            .skip(1)
+            .take_while(|line| line.starts_with('\t'))
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .take(8)
+            .collect();
+        if !files.is_empty() {
+            let list = files.join(", ");
+            return tr!(
+                format!(
+                    "Nie można przełączyć gałęzi, ponieważ lokalne pliki zostałyby nadpisane: {list}. Przenieś je, zapisz kopię lub usuń przed przełączeniem."
+                ),
+                format!(
+                    "Cannot switch branches because local files would be overwritten: {list}. Move, back up, or remove them before switching."
+                )
+            );
+        }
+    }
+    stderr
 }
 
 fn git(work_tree: &Path, args: &[&str]) -> Result<String, String> {
     // A repository's own config cannot start a program through fsmonitor;
     // its hooks still run, as with `git switch` in a terminal.
     let out = crate::background::command("git")
+        .env("LC_MESSAGES", "C")
+        .env("LANGUAGE", "C")
         .arg("-C")
         .arg(work_tree)
         .args(["--no-optional-locks", "-c", "core.fsmonitor=false"])
@@ -190,6 +241,38 @@ mod tests {
         std::fs::write(d.join("a.txt"), "dirty").unwrap();
         assert!(switch(d, "main").is_err());
         assert_eq!(std::fs::read_to_string(d.join("a.txt")).unwrap(), "dirty");
+    }
+
+    #[test]
+    fn refuses_to_overwrite_ignored_file_on_switch() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        let run = |args: &[&str]| git(d, args).unwrap();
+        run(&["init", "-q", "-b", "a"]);
+        run(&["config", "user.name", "t"]);
+        run(&["config", "user.email", "t@t"]);
+        run(&["config", "commit.gpgsign", "false"]);
+        std::fs::write(d.join(".gitignore"), ".env\n").unwrap();
+        run(&["add", ".gitignore"]);
+        run(&["commit", "-qm", "ignore env on a"]);
+
+        run(&["switch", "-qc", "b"]);
+        std::fs::remove_file(d.join(".gitignore")).unwrap();
+        std::fs::write(d.join(".env"), "tracked-on-b").unwrap();
+        run(&["add", "-A"]);
+        run(&["commit", "-qm", "track env on b"]);
+
+        run(&["switch", "-q", "a"]);
+        std::fs::write(d.join(".env"), "secret-local-env").unwrap();
+
+        let err = switch(d, "b").unwrap_err();
+        assert!(err.contains(".env"), "{err}");
+        assert!(!err.contains("would be overwritten by checkout"), "{err}");
+        assert_eq!(branch(d).as_deref(), Some("a"));
+        assert_eq!(
+            std::fs::read_to_string(d.join(".env")).unwrap(),
+            "secret-local-env"
+        );
     }
 
     #[test]

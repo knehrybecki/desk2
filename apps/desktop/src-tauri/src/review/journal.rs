@@ -609,7 +609,7 @@ pub fn undo(path: &Path) -> Result<bool, String> {
                     reference.strip_prefix("refs/heads/").ok_or_else(changed)?,
                 )?;
             } else {
-                git(&root, &["switch", "--detach", oid])?;
+                crate::git::switch_detach(&root, oid)?;
             }
         }
     }
@@ -737,6 +737,48 @@ mod tests {
         assert!(undo(d).unwrap());
         assert_eq!(git(d, &["show", ":a.txt"]).unwrap(), "a\nb\nc\nd\n");
         assert_eq!(fs::read_to_string(d.join("a.txt")).unwrap(), "new");
+    }
+
+    #[test]
+    fn undo_switch_refuses_to_overwrite_ignored_file() {
+        let temp = repo();
+        let d = temp.path();
+        git(d, &["config", "commit.gpgsign", "false"]).unwrap();
+        fs::write(d.join(".env"), "tracked-on-main").unwrap();
+        git(d, &["add", ".env"]).unwrap();
+        git(d, &["commit", "-qm", "Track env on main"]).unwrap();
+
+        git(d, &["switch", "-qc", "other"]).unwrap();
+        git(d, &["rm", "-q", ".env"]).unwrap();
+        fs::write(d.join(".gitignore"), ".env\n").unwrap();
+        git(d, &["add", ".gitignore"]).unwrap();
+        git(d, &["commit", "-qm", "Ignore env on other"]).unwrap();
+
+        // Undo back to a named branch.
+        git(d, &["switch", "-q", "main"]).unwrap();
+        switch(d, "other").unwrap();
+        fs::write(d.join(".env"), "secret-local-env").unwrap();
+        let err = undo(d).unwrap_err();
+        assert!(err.contains(".env"), "{err}");
+        assert!(!err.contains("would be overwritten by checkout"), "{err}");
+        assert_eq!(fs::read_to_string(d.join(".env")).unwrap(), "secret-local-env");
+        assert_eq!(Head::read(d).reference.as_deref(), Some("refs/heads/other"));
+
+        // Undo back to a detached HEAD.
+        fs::remove_file(d.join(".env")).unwrap();
+        assert!(undo(d).unwrap());
+        let main_oid = git(d, &["rev-parse", "main"]).unwrap().trim().to_string();
+        git(d, &["switch", "-q", "--detach", &main_oid]).unwrap();
+        switch(d, "other").unwrap();
+        fs::write(d.join(".env"), "secret-detached-env").unwrap();
+        let err = undo(d).unwrap_err();
+        assert!(err.contains(".env"), "{err}");
+        assert!(!err.contains("would be overwritten by checkout"), "{err}");
+        assert_eq!(
+            fs::read_to_string(d.join(".env")).unwrap(),
+            "secret-detached-env"
+        );
+        assert_eq!(Head::read(d).reference.as_deref(), Some("refs/heads/other"));
     }
 
     #[test]
