@@ -9,8 +9,9 @@ pub(super) fn opencode_command<'a>(cmd: &'a mut std::process::Command, support: 
     // OpenCode 2 adds Code Mode (`execute`), background automations and cross-session/worktree/API
     // helpers that either hide inner calls from ACP or run without `permission.assert`. Denying
     // `execute` makes OpenCode 2 expose tools directly so every step reaches Desk and the brake
-    // (in 2.7.0+ standalone `webfetch` moved into `execute`; OpenCode still opens web pages via
-    // Desk's `browser` MCP tool). `opencode_api` is denied so `opencode://` cannot steer sessions.
+    // (in 2.7.0+ standalone `webfetch` moved into `execute`; regular OpenCode chats stay
+    // `only_artifacts` in `mcp.rs`, so web fetches go through braked shell commands like `curl`
+    // or a user-configured MCP server). `opencode_api` is denied so `opencode://` cannot steer sessions.
     let mut rules = json!({
         "*": "ask",
         "task": "deny",
