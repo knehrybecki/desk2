@@ -1034,7 +1034,8 @@ impl MessageDedup {
             .collect();
         if mine.len() > DEDUP_MAX_PER_PEER {
             mine.sort_by_key(|(_, at)| *at);
-            for (old_id, _) in mine.into_iter().take(mine.len() - DEDUP_MAX_PER_PEER) {
+            let drop_count = mine.len() - DEDUP_MAX_PER_PEER;
+            for (old_id, _) in mine.into_iter().take(drop_count) {
                 self.entries.remove(&(peer.to_string(), old_id));
             }
         }
