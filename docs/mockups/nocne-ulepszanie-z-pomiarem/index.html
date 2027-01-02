@@ -1,0 +1,830 @@
+<!doctype html>
+<html lang="pl" data-theme="zorza">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nocne ulepszanie z pomiarem · Desk</title>
+<style>
+/* Tokeny Desk 2.0 (packages/ui/src/styles/tokens.css) */
+:root {
+  --space-0_5: 2px; --space-1: 4px; --space-1_5: 6px; --space-2: 8px;
+  --space-2_5: 10px; --space-3: 12px; --space-4: 16px; --space-5: 20px; --space-6: 24px;
+  --text-micro: 11px; --text-ui: 12px; --text-body: 13px; --text-section: 14px;
+  --text-subheading: 16px; --text-heading: 18px; --text-title: 24px;
+  --radius-sm: 4px; --radius-md: 8px; --radius-xl: 12px; --radius-2xl: 16px; --radius-full: 9999px;
+  --font-sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, monospace;
+  --m-fast: 140ms; --m-base: 200ms; --m-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+}
+[data-theme="zorza"] {
+  --stage: #090B10; --canvas: #0D1016; --rail: #11151C; --elevated: #161B23; --elevated-2: #1D232E;
+  --hairline: rgba(255,255,255,0.08); --hairline-strong: rgba(255,255,255,0.15);
+  --fg: #ECF0F5; --fg-muted: #B5BDC8; --fg-subtle: #97A0AD;
+  --accent: #82A0D4; --emerald: #5CC292; --amber: #DEB055; --rose: #E5827E;
+  --cta-bg: #ECF0F5; --cta-fg: #090B10;
+  --control: color-mix(in oklab, var(--hairline-strong) 32%, transparent);
+  --control-hover: color-mix(in oklab, var(--hairline-strong) 64%, transparent);
+  --control-field: color-mix(in oklab, var(--hairline-strong) 32%, var(--canvas));
+  --shadow-control: 0 1px 2px rgb(0 0 0 / 16%);
+  --shadow-window: 0 24px 64px -20px rgba(0,0,0,0.7);
+  color-scheme: dark;
+}
+[data-theme="light"] {
+  --stage: #ECECEF; --canvas: #F7F7F8; --rail: #F1F1F4; --elevated: #FFFFFF; --elevated-2: #EFEFF3;
+  --hairline: rgba(15,23,42,0.09); --hairline-strong: rgba(15,23,42,0.17);
+  --fg: #111114; --fg-muted: #44444D; --fg-subtle: #5E5E68;
+  --accent: #365694; --emerald: #226845; --amber: #7B4A04; --rose: #AC2828;
+  --cta-bg: #111114; --cta-fg: #FFFFFF;
+  --control: var(--elevated);
+  --control-hover: color-mix(in oklab, var(--elevated-2) 60%, var(--elevated));
+  --control-field: var(--elevated);
+  --shadow-control: 0 1px 2px rgb(0 0 0 / 6%);
+  --shadow-window: 0 24px 64px -24px rgba(15,23,42,0.2);
+  color-scheme: light;
+}
+
+* { box-sizing: border-box; }
+html, body {
+  margin: 0; padding: 0; min-height: 100%;
+  background: var(--stage); color: var(--fg);
+  font: 400 var(--text-body)/1.45 var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+.num { font-variant-numeric: tabular-nums; }
+.mono { font-family: var(--font-mono); font-size: var(--text-ui); }
+.muted { color: var(--fg-muted); }
+.subtle { color: var(--fg-subtle); }
+.caption { font-size: var(--text-micro); line-height: 1.4; }
+.ui-strong { font-size: var(--text-ui); font-weight: 600; }
+
+/* Pasek makiety */
+.proto-bar {
+  position: sticky; top: 0; z-index: 40;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  padding: 10px 20px; background: var(--rail); border-bottom: 1px solid var(--hairline);
+}
+.proto-title { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: var(--text-body); }
+.proto-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+/* Kontrolki Tafli */
+.seg {
+  display: inline-flex; padding: 2px; gap: 2px;
+  background: color-mix(in oklab, var(--fg) 6%, transparent);
+  border: 1px solid var(--hairline); border-radius: var(--radius-md);
+}
+.seg button {
+  border: 0; background: transparent; color: var(--fg-muted);
+  font: 500 var(--text-ui)/1 var(--font-sans);
+  padding: 6px 10px; border-radius: 6px; cursor: pointer;
+  transition: transform var(--m-fast) var(--m-ease-out), opacity var(--m-fast) var(--m-ease-out);
+}
+.seg button:hover { color: var(--fg); }
+.seg button:active { transform: scale(0.97); }
+.seg button[aria-pressed="true"] {
+  background: var(--elevated); color: var(--fg);
+  box-shadow: var(--shadow-control);
+}
+
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: 28px; padding: 0 10px; border-radius: var(--radius-md);
+  font: 500 var(--text-ui)/1 var(--font-sans); cursor: pointer;
+  border: 1px solid var(--hairline-strong); background: var(--control); color: var(--fg);
+  transition: transform var(--m-fast) var(--m-ease-out);
+}
+.btn:hover { background: var(--control-hover); }
+.btn:active { transform: scale(0.97); }
+.btn-primary {
+  background: var(--cta-bg); color: var(--cta-fg); border-color: transparent; font-weight: 600;
+}
+.btn-primary:hover { opacity: 0.92; background: var(--cta-bg); }
+.btn-quiet { background: transparent; border-color: transparent; color: var(--fg-muted); }
+.btn-quiet:hover { color: var(--fg); background: var(--control); }
+.btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.badge {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 2px 6px; border-radius: var(--radius-sm);
+  font-size: var(--text-micro); font-weight: 600; line-height: 1.3;
+  background: color-mix(in oklab, var(--fg) 8%, transparent); color: var(--fg-muted);
+}
+.badge-ok { background: color-mix(in oklab, var(--emerald) 14%, transparent); color: var(--emerald); }
+.badge-warn { background: color-mix(in oklab, var(--amber) 14%, transparent); color: var(--amber); }
+.badge-bad { background: color-mix(in oklab, var(--rose) 14%, transparent); color: var(--rose); }
+.badge-accent { background: color-mix(in oklab, var(--accent) 14%, transparent); color: var(--accent); }
+
+/* Ramka okna aplikacji */
+.stage-wrap { padding: 20px; display: flex; justify-content: center; }
+.app-frame {
+  width: 100%; max-width: 1120px; min-height: 640px;
+  background: var(--canvas); border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-2xl); box-shadow: var(--shadow-window);
+  display: grid; grid-template-columns: 76px 1fr; overflow: hidden;
+}
+.app-frame.is-narrow {
+  width: 800px; max-width: 800px; height: 500px; min-height: 500px;
+  grid-template-columns: 56px 1fr;
+}
+
+/* Lewy pasek Deska */
+.rail {
+  background: var(--rail); border-right: 1px solid var(--hairline);
+  padding: 12px 6px; display: flex; flex-direction: column; align-items: center; gap: 6px;
+}
+.rail-btn {
+  width: 60px; padding: 6px 4px; border-radius: var(--radius-md);
+  border: 0; background: transparent; color: var(--fg-subtle);
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  font-size: 11px; cursor: pointer;
+}
+.rail-btn.is-active { background: var(--elevated); color: var(--fg); }
+.app-frame.is-narrow .rail-btn { width: 40px; height: 40px; justify-content: center; }
+.app-frame.is-narrow .rail-btn span { display: none; }
+
+/* Główna zawartość */
+.main {
+  overflow-y: auto; padding: 24px 28px; display: flex; flex-direction: column; gap: 20px;
+}
+.app-frame.is-narrow .main { padding: 16px; gap: 16px; }
+
+.screen-head {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+}
+.screen-title { margin: 0; font-size: var(--text-title); font-weight: 600; line-height: 1.2; letter-spacing: -0.01em; }
+.app-frame.is-narrow .screen-title { font-size: var(--text-heading); }
+.screen-sub { margin: 4px 0 0; color: var(--fg-muted); font-size: var(--text-body); }
+
+/* Karty */
+.card {
+  background: var(--elevated); border: 1px solid var(--hairline);
+  border-radius: var(--radius-xl); padding: 16px;
+}
+.card-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.card-title { margin: 0; font-size: var(--text-section); font-weight: 600; }
+
+/* KPI wynik przed i po */
+.kpi-grid {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px;
+}
+.app-frame.is-narrow .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.kpi {
+  background: var(--canvas); border: 1px solid var(--hairline);
+  border-radius: var(--radius-md); padding: 12px;
+}
+.kpi-label { font-size: var(--text-micro); color: var(--fg-subtle); margin-bottom: 4px; }
+.kpi-val { font-size: 24px; font-weight: 600; line-height: 1.15; letter-spacing: -0.02em; }
+.app-frame.is-narrow .kpi-val { font-size: 20px; }
+.kpi-delta { font-size: var(--text-ui); font-weight: 600; color: var(--emerald); margin-top: 4px; }
+.kpi-meta { font-size: var(--text-micro); color: var(--fg-muted); margin-top: 4px; }
+
+/* Wykres SVG */
+.chart-box {
+  margin-top: 12px; padding: 12px; background: var(--canvas);
+  border: 1px solid var(--hairline); border-radius: var(--radius-md);
+}
+.chart-legend {
+  display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+  font-size: var(--text-micro); color: var(--fg-muted); margin-bottom: 8px;
+}
+.legend-dot {
+  display: inline-block; width: 8px; height: 8px; border-radius: var(--radius-full); margin-right: 4px;
+}
+.chart-svg { width: 100%; height: 150px; display: block; }
+.app-frame.is-narrow .chart-svg { height: 120px; }
+
+/* 3 najlepsze zmiany */
+.best-list { display: flex; flex-direction: column; gap: 8px; }
+.best-row {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  padding: 12px; background: var(--canvas); border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+}
+.best-info { flex: 1 1 300px; min-width: 0; }
+.best-title { font-weight: 600; font-size: var(--text-body); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.best-files { margin-top: 4px; color: var(--fg-subtle); font-family: var(--font-mono); font-size: var(--text-micro); word-break: break-all; }
+.best-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+
+/* Podgląd diffu */
+.diff-box {
+  margin-top: 8px; padding: 10px 12px; border-radius: var(--radius-md);
+  background: var(--stage); border: 1px solid var(--hairline);
+  font-family: var(--font-mono); font-size: var(--text-micro); line-height: 1.5;
+  overflow-x: auto;
+}
+.diff-add { color: var(--emerald); }
+.diff-del { color: var(--rose); }
+
+/* Dziennik rund */
+.log-table { display: flex; flex-direction: column; gap: 4px; }
+.log-row {
+  display: grid; grid-template-columns: 44px minmax(0, 1fr) 120px 170px; gap: 12px; align-items: center;
+  padding: 8px 12px; border-radius: var(--radius-md);
+  border: 1px solid transparent; background: var(--canvas);
+}
+.log-row.is-kept { border-color: color-mix(in oklab, var(--emerald) 28%, transparent); }
+.log-row.is-blocked { border-color: color-mix(in oklab, var(--rose) 28%, transparent); }
+.app-frame.is-narrow .log-row {
+  grid-template-columns: 36px minmax(0, 1fr); gap: 6px;
+}
+.log-round { font-family: var(--font-mono); font-size: var(--text-ui); color: var(--fg-subtle); }
+.log-desc { min-width: 0; }
+.log-name { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.log-samples { font-size: var(--text-micro); color: var(--fg-subtle); font-family: var(--font-mono); }
+.log-metric { text-align: right; font-variant-numeric: tabular-nums; font-size: var(--text-ui); }
+.app-frame.is-narrow .log-metric { text-align: left; }
+
+/* Uwaga o hałasie */
+.notice-box {
+  display: flex; align-items: flex-start; gap: 10px;
+  padding: 12px; border-radius: var(--radius-xl);
+  background: color-mix(in oklab, var(--amber) 10%, var(--elevated));
+  border: 1px solid color-mix(in oklab, var(--amber) 28%, transparent);
+  font-size: var(--text-ui); color: var(--fg-muted);
+}
+.notice-box strong { color: var(--fg); }
+
+/* Formularz konfiguracji */
+.form-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px;
+}
+.app-frame.is-narrow .form-grid { grid-template-columns: 1fr; }
+.field-group { display: flex; flex-direction: column; gap: 6px; }
+.field-group.is-full { grid-column: 1 / -1; }
+.field-label { font-size: var(--text-ui); font-weight: 600; color: var(--fg); }
+.field-help { font-size: var(--text-micro); color: var(--fg-subtle); }
+.input {
+  height: 32px; padding: 0 10px; border-radius: var(--radius-md);
+  border: 1px solid var(--hairline-strong); background: var(--control-field); color: var(--fg);
+  font: 400 var(--text-body)/1 var(--font-sans); width: 100%;
+}
+.input.mono { font-family: var(--font-mono); font-size: var(--text-ui); }
+.input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.inline-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.tag-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.tag {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 4px 8px; border-radius: var(--radius-sm);
+  background: var(--canvas); border: 1px solid var(--hairline-strong);
+  font-family: var(--font-mono); font-size: var(--text-micro);
+}
+.tag button {
+  border: 0; background: transparent; color: var(--fg-subtle); cursor: pointer; padding: 0 2px; font-size: 12px;
+}
+.tag button:hover { color: var(--rose); }
+
+.hidden { display: none !important; }
+</style>
+</head>
+<body>
+
+<header class="proto-bar">
+  <div class="proto-title">
+    <span>Makieta: Nocne ulepszanie z pomiarem</span>
+    <span class="badge badge-accent">do akceptacji</span>
+  </div>
+  <div class="proto-controls">
+    <div class="seg" role="group" aria-label="Widok">
+      <button type="button" data-view="morning" aria-pressed="true">Strona rano</button>
+      <button type="button" data-view="config" aria-pressed="false">Konfiguracja workflow</button>
+      <button type="button" data-view="empty" aria-pressed="false">Brak poprawy</button>
+    </div>
+    <div class="seg" role="group" aria-label="Motyw">
+      <button type="button" data-theme-btn="zorza" aria-pressed="true">Ciemny</button>
+      <button type="button" data-theme-btn="light" aria-pressed="false">Jasny</button>
+    </div>
+    <div class="seg" role="group" aria-label="Rozmiar okna">
+      <button type="button" data-size="std" aria-pressed="true">Standardowe</button>
+      <button type="button" data-size="narrow" aria-pressed="false">800 × 500</button>
+    </div>
+  </div>
+</header>
+
+<div class="stage-wrap">
+  <div class="app-frame" id="appFrame">
+    <!-- Lewy pasek Deska -->
+    <nav class="rail" aria-label="Nawigacja Deska">
+      <button type="button" class="rail-btn is-active" data-view="morning" title="Start · Strona rano">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+        <span>Start</span>
+      </button>
+      <button type="button" class="rail-btn" data-view="config" title="Workflow · Konfiguracja">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="7" height="6" rx="1.5"/><rect x="14" y="14" width="7" height="6" rx="1.5"/><path d="M10 7h4a2 2 0 0 1 2 2v5"/></svg>
+        <span>Workflow</span>
+      </button>
+      <button type="button" class="rail-btn" data-view="empty" title="Stan bez poprawy">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>
+        <span>Pusty</span>
+      </button>
+    </nav>
+
+    <main class="main">
+      <!-- ================= WIDOK 1: STRONA RANO ================= -->
+      <section id="view-morning">
+        <div class="screen-head">
+          <div>
+            <h1 class="screen-title">Nocne ulepszanie: przyspiesz start Deska</h1>
+            <p class="screen-sub">Zakończono o 06:42 · kopia <span class="mono">wf/noc-start/wspolna</span> · mierzył Desk (mediana z 5 powtórzeń)</p>
+          </div>
+          <div class="inline-row">
+            <button type="button" class="btn" id="btnDiffAll">Otwórz diff</button>
+            <button type="button" class="btn btn-primary" id="btnMerge">Scal do projektu (3 commity)</button>
+          </div>
+        </div>
+
+        <div id="mergeBanner" class="notice-box hidden" role="status">
+          <div><strong>Gotowe do scalenia:</strong> wybrane 3 commity z kopii <span class="mono">wf/noc-start/wspolna</span> zostały oznaczone do scalenia przez właściciela. W prawdziwej aplikacji Desk pokaże standardowe okno scalania gałęzi.</div>
+        </div>
+
+        <!-- Duże liczby przed i po + wykres -->
+        <div class="card">
+          <div class="card-head">
+            <h2 class="card-title">Wynik pomiaru (<span class="mono">pnpm bench:startup</span>)</h2>
+            <span class="badge badge-ok">✓ Testy projektu: 148/148 przeszły</span>
+          </div>
+
+          <div class="kpi-grid">
+            <div class="kpi">
+              <div class="kpi-label">Wynik bazowy (przed nocą)</div>
+              <div class="kpi-val num">1 420 ms</div>
+              <div class="kpi-meta num">mediana z 5 prób · rozrzut ±14 ms</div>
+            </div>
+            <div class="kpi">
+              <div class="kpi-label">Wynik końcowy (po 10 rundach)</div>
+              <div class="kpi-val num">980 ms</div>
+              <div class="kpi-delta num">−440 ms (−31,0%) · mniej lepiej</div>
+            </div>
+            <div class="kpi">
+              <div class="kpi-label">Próby w nocy</div>
+              <div class="kpi-val num">3 zostawione</div>
+              <div class="kpi-meta num">7 odrzuconych i cofniętych w kopii</div>
+            </div>
+          </div>
+
+          <div class="chart-box">
+            <div class="chart-legend">
+              <span><i class="legend-dot" style="background:var(--emerald)"></i>Zostawiona zmiana (commit)</span>
+              <span><i class="legend-dot" style="background:var(--fg-subtle)"></i>Odrzucona (gorszy wynik / szum)</span>
+              <span><i class="legend-dot" style="background:var(--rose)"></i>Zablokowana (testy / plik pomiaru)</span>
+              <span class="subtle" style="margin-left:auto">Próg szumu: min. −30 ms</span>
+            </div>
+            <svg class="chart-svg" viewBox="0 0 760 140" role="img" aria-label="Historia 10 rund pomiaru od 1420 ms do 980 ms">
+              <!-- Linie pomocnicze -->
+              <line x1="44" y1="20" x2="740" y2="20" stroke="var(--hairline)" stroke-dasharray="3 3"/>
+              <line x1="44" y1="70" x2="740" y2="70" stroke="var(--hairline)" stroke-dasharray="3 3"/>
+              <line x1="44" y1="120" x2="740" y2="120" stroke="var(--hairline)" stroke-dasharray="3 3"/>
+              <text x="6" y="24" fill="var(--fg-subtle)" font-size="10" class="num">1500</text>
+              <text x="6" y="74" fill="var(--fg-subtle)" font-size="10" class="num">1200</text>
+              <text x="6" y="124" fill="var(--fg-subtle)" font-size="10" class="num">900</text>
+              <!-- Linia najlepszego wyniku (schodki po zostawionych rundach) -->
+              <polyline fill="none" stroke="var(--emerald)" stroke-width="2"
+                points="56,33 126,33 196,65 266,65 336,65 406,65 476,89 546,89 616,107 686,107 730,107"/>
+              <!-- Punkty: Baza + 10 rund -->
+              <circle cx="56" cy="33" r="4.5" fill="var(--accent)"><title>Baza: 1420 ms</title></circle>
+              <circle cx="126" cy="24" r="4" fill="var(--fg-subtle)"><title>Runda 1: 1475 ms (gorszy wynik)</title></circle>
+              <circle cx="196" cy="65" r="5.5" fill="var(--emerald)"><title>Runda 2: 1230 ms (−190 ms, zostawiona)</title></circle>
+              <circle cx="266" cy="62" r="4" fill="var(--fg-subtle)"><title>Runda 3: 1212 ms (−18 ms, w granicy szumu)</title></circle>
+              <circle cx="336" cy="78" r="4.5" fill="var(--rose)"><title>Runda 4: 1150 ms (testy nie przeszły)</title></circle>
+              <circle cx="406" cy="65" r="4.5" fill="var(--rose)"><title>Runda 5: przerwano (agent dotknął pliku pomiaru)</title></circle>
+              <circle cx="476" cy="89" r="5.5" fill="var(--emerald)"><title>Runda 6: 1085 ms (−145 ms, zostawiona)</title></circle>
+              <circle cx="546" cy="86" r="4" fill="var(--fg-subtle)"><title>Runda 7: 1072 ms (−13 ms, w granicy szumu)</title></circle>
+              <circle cx="616" cy="107" r="5.5" fill="var(--emerald)"><title>Runda 8: 980 ms (−105 ms, zostawiona)</title></circle>
+              <circle cx="686" cy="98" r="4" fill="var(--fg-subtle)"><title>Runda 9: 1030 ms (gorszy wynik)</title></circle>
+              <circle cx="730" cy="105" r="4" fill="var(--fg-subtle)"><title>Runda 10: 992 ms (w granicy szumu)</title></circle>
+            </svg>
+          </div>
+        </div>
+
+        <!-- 3 najlepsze zmiany -->
+        <div class="card">
+          <div class="card-head">
+            <h2 class="card-title">3 najlepsze zmiany do przejrzenia</h2>
+            <span class="caption subtle">Zostawione jako osobne commity w kopii workflow</span>
+          </div>
+          <div class="best-list">
+            <div class="best-row">
+              <div class="best-info">
+                <div class="best-title">
+                  <span class="badge badge-ok num">−190 ms</span>
+                  <span>Leniwe ładowanie panelu makiet i słowników i18n po pierwszym kadrze</span>
+                </div>
+                <div class="best-files">apps/desktop/src/main.tsx · apps/desktop/src/i18n/load.ts</div>
+                <div class="diff-box hidden" id="diff-1">
+                  <div class="diff-del">- import { allDictionaries } from "./i18n/all";</div>
+                  <div class="diff-add">+ const loadDictionary = (lang: string) =&gt; import(`./i18n/${lang}.ts`);</div>
+                </div>
+              </div>
+              <div class="best-actions">
+                <span class="caption subtle num">Runda 2 · 1420 → 1230 ms</span>
+                <button type="button" class="btn" data-toggle-diff="diff-1">Pokaż diff</button>
+              </div>
+            </div>
+
+            <div class="best-row">
+              <div class="best-info">
+                <div class="best-title">
+                  <span class="badge badge-ok num">−145 ms</span>
+                  <span>Równoległy odczyt ustawień i ostatnich sesji przy starcie okna</span>
+                </div>
+                <div class="best-files">apps/desktop/src/lib/boot.ts</div>
+                <div class="diff-box hidden" id="diff-2">
+                  <div class="diff-del">- const cfg = await readSettings(); const chats = await readRecent();</div>
+                  <div class="diff-add">+ const [cfg, chats] = await Promise.all([readSettings(), readRecent()]);</div>
+                </div>
+              </div>
+              <div class="best-actions">
+                <span class="caption subtle num">Runda 6 · 1230 → 1085 ms</span>
+                <button type="button" class="btn" data-toggle-diff="diff-2">Pokaż diff</button>
+              </div>
+            </div>
+
+            <div class="best-row">
+              <div class="best-info">
+                <div class="best-title">
+                  <span class="badge badge-ok num">−105 ms</span>
+                  <span>Usunięcie synchronicznego skanowania ikon przed wyświetleniem paska</span>
+                </div>
+                <div class="best-files">apps/desktop/src/lib/rail.ts</div>
+                <div class="diff-box hidden" id="diff-3">
+                  <div class="diff-del">- preloadAllIconsSync();</div>
+                  <div class="diff-add">+ queueMicrotask(() =&gt; warmVisibleIcons());</div>
+                </div>
+              </div>
+              <div class="best-actions">
+                <span class="caption subtle num">Runda 8 · 1085 → 980 ms</span>
+                <button type="button" class="btn" data-toggle-diff="diff-3">Pokaż diff</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Dziennik wszystkich rund -->
+        <div class="card">
+          <div class="card-head">
+            <h2 class="card-title">Dziennik rund (10)</h2>
+            <div class="seg" role="group" aria-label="Filtr dziennika">
+              <button type="button" data-filter="all" aria-pressed="true">Wszystkie (10)</button>
+              <button type="button" data-filter="kept" aria-pressed="false">Zostawione (3)</button>
+              <button type="button" data-filter="rejected" aria-pressed="false">Odrzucone (7)</button>
+            </div>
+          </div>
+          <div class="log-table" id="logTable">
+            <div class="log-row is-kept" data-status="kept">
+              <span class="log-round">#08</span>
+              <div class="log-desc">
+                <div class="log-name">Usunięcie synchronicznego skanowania ikon</div>
+                <div class="log-samples">próby: 974, 978, 980, 985, 991 ms → mediana 980 ms</div>
+              </div>
+              <div class="log-metric" style="color:var(--emerald)">−105 ms</div>
+              <div><span class="badge badge-ok">✓ Zostawiona</span></div>
+            </div>
+            <div class="log-row" data-status="rejected">
+              <span class="log-round">#10</span>
+              <div class="log-desc">
+                <div class="log-name">Zmiana kolejności importów CSS w index.css</div>
+                <div class="log-samples">próby: 985, 990, 992, 996, 1004 ms → cofnięto w kopii</div>
+              </div>
+              <div class="log-metric muted">+12 ms</div>
+              <div><span class="badge">w granicy szumu</span></div>
+            </div>
+            <div class="log-row" data-status="rejected">
+              <span class="log-round">#09</span>
+              <div class="log-desc">
+                <div class="log-name">Keszowanie listy projektów w pamięci przy każdym renderze</div>
+                <div class="log-samples">próby: 1022, 1028, 1030, 1037, 1044 ms → cofnięto w kopii</div>
+              </div>
+              <div class="log-metric" style="color:var(--rose)">+50 ms</div>
+              <div><span class="badge badge-bad">gorszy wynik</span></div>
+            </div>
+            <div class="log-row is-kept" data-status="kept">
+              <span class="log-round">#06</span>
+              <div class="log-desc">
+                <div class="log-name">Równoległy odczyt ustawień i ostatnich sesji</div>
+                <div class="log-samples">próby: 1079, 1082, 1085, 1091, 1098 ms → mediana 1085 ms</div>
+              </div>
+              <div class="log-metric" style="color:var(--emerald)">−145 ms</div>
+              <div><span class="badge badge-ok">✓ Zostawiona</span></div>
+            </div>
+            <div class="log-row is-blocked" data-status="rejected">
+              <span class="log-round">#05</span>
+              <div class="log-desc">
+                <div class="log-name">Skrócenie rozgrzewki w skrypcie benchmarku</div>
+                <div class="log-samples">zmiana w scripts/bench-startup.ts → odrzucono przed pomiarem</div>
+              </div>
+              <div class="log-metric subtle">—</div>
+              <div><span class="badge badge-bad">agent dotknął pliku pomiaru</span></div>
+            </div>
+            <div class="log-row is-blocked" data-status="rejected">
+              <span class="log-round">#04</span>
+              <div class="log-desc">
+                <div class="log-name">Pominięcie walidacji schematu konfiguracji na starcie</div>
+                <div class="log-samples">test settings.test.tsx nie przeszedł (2 błędy) → cofnięto</div>
+              </div>
+              <div class="log-metric subtle">—</div>
+              <div><span class="badge badge-bad">testy nie przeszły</span></div>
+            </div>
+            <div class="log-row" data-status="rejected">
+              <span class="log-round">#03</span>
+              <div class="log-desc">
+                <div class="log-name">Drobna zmiana kolejności nasłuchów IPC</div>
+                <div class="log-samples">próby: 1204, 1210, 1212, 1219, 1226 ms (poprawa 18 ms &lt; próg 30 ms)</div>
+              </div>
+              <div class="log-metric muted">−18 ms</div>
+              <div><span class="badge badge-warn">w granicy szumu</span></div>
+            </div>
+            <div class="log-row is-kept" data-status="kept">
+              <span class="log-round">#02</span>
+              <div class="log-desc">
+                <div class="log-name">Leniwe ładowanie panelu makiet i słowników i18n</div>
+                <div class="log-samples">próby: 1221, 1227, 1230, 1238, 1245 ms → mediana 1230 ms</div>
+              </div>
+              <div class="log-metric" style="color:var(--emerald)">−190 ms</div>
+              <div><span class="badge badge-ok">✓ Zostawiona</span></div>
+            </div>
+            <div class="log-row" data-status="rejected">
+              <span class="log-round">#01</span>
+              <div class="log-desc">
+                <div class="log-name">Wstępna kompilacja wyrażeń regularnych w wątku głównym</div>
+                <div class="log-samples">próby: 1468, 1471, 1475, 1482, 1490 ms → cofnięto w kopii</div>
+              </div>
+              <div class="log-metric" style="color:var(--rose)">+55 ms</div>
+              <div><span class="badge badge-bad">gorszy wynik</span></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="notice-box">
+          <div>
+            <strong>Uczciwa uwaga o hałasie pomiarów czasu:</strong>
+            pomiar czasu (ms) na zajętym komputerze zależy od procesów w tle, indeksowania i temperatury procesora. Desk bierze medianę z 5 prób i odrzuca różnice poniżej progu szumu (30 ms), ale dla najpewniejszych wyników uruchamiaj nocne pomiary na zasilaczu.
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= WIDOK 2: KONFIGURACJA WORKFLOW ================= -->
+      <section id="view-config" class="hidden">
+        <div class="screen-head">
+          <div>
+            <h1 class="screen-title">Konfiguracja nocnego ulepszania</h1>
+            <p class="screen-sub">Mierzy Desk, nie agent. Każda runda działa w osobnej kopii workflow i cofa się sama, jeśli nie poprawi wyniku.</p>
+          </div>
+          <div class="inline-row">
+            <button type="button" class="btn" id="btnTestMeasure">Sprawdź pomiar teraz</button>
+            <button type="button" class="btn btn-primary" id="btnSaveConfig">Zapisz w workflow</button>
+          </div>
+        </div>
+
+        <div id="testMeasureResult" class="card hidden" role="status">
+          <div class="card-head" style="margin-bottom:4px">
+            <span class="ui-strong">Próba pomiaru (5 powtórzeń)</span>
+            <span class="badge badge-ok">OK · mediana 1 420 ms</span>
+          </div>
+          <div class="caption mono subtle">próby: 1412, 1418, 1420, 1429, 1435 ms · rozrzut ±12 ms (poniżej progu szumu 30 ms)</div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2 class="card-title">Pomiar i kryterium poprawy</h2>
+            <span class="badge">Uruchamiane przez hamulec Deska</span>
+          </div>
+          <div class="form-grid">
+            <div class="field-group is-full">
+              <label class="field-label" for="inpCmd">Polecenie pomiaru</label>
+              <input id="inpCmd" class="input mono" value="pnpm bench:startup --metric" />
+              <span class="field-help">Ostatnia liczba ze stdout (lub linia <span class="mono">METRIC=1420</span>). Agent nie może zmienić tego polecenia.</span>
+            </div>
+
+            <div class="field-group">
+              <span class="field-label">Kierunek poprawy</span>
+              <div class="seg" role="group" aria-label="Kierunek poprawy">
+                <button type="button" data-dir="less" aria-pressed="true">Mniej lepiej</button>
+                <button type="button" data-dir="more" aria-pressed="false">Więcej lepiej</button>
+              </div>
+              <span class="field-help">Np. czas startu lub pamięć → mniej lepiej; przepustowość → więcej lepiej.</span>
+            </div>
+
+            <div class="field-group">
+              <label class="field-label" for="inpThreshold">Najmniejsza poprawa (próg szumu)</label>
+              <div class="inline-row">
+                <input id="inpThreshold" class="input num" style="width:100px" value="30" />
+                <div class="seg" role="group" aria-label="Jednostka progu">
+                  <button type="button" data-unit="ms" aria-pressed="true">ms</button>
+                  <button type="button" data-unit="%" aria-pressed="false">%</button>
+                </div>
+              </div>
+              <span class="field-help">Mniejsza poprawa trafia do dziennika jako „w granicy szumu” i jest cofana.</span>
+            </div>
+
+            <div class="field-group">
+              <span class="field-label">Powtórzenia do mediany</span>
+              <div class="seg" role="group" aria-label="Liczba powtórzeń">
+                <button type="button" data-rep="3" aria-pressed="false">3 razy</button>
+                <button type="button" data-rep="5" aria-pressed="true">5 razy</button>
+                <button type="button" data-rep="7" aria-pressed="false">7 razy</button>
+              </div>
+              <span class="field-help">Mediana odsiewa pojedyncze skoki obciążenia komputera.</span>
+            </div>
+
+            <div class="field-group">
+              <label class="field-label" for="inpTests">Testy wymagane w każdej rundzie</label>
+              <input id="inpTests" class="input mono" value="pnpm check:changed" />
+              <span class="field-help">Jeśli testy nie przejdą, Desk odrzuca próbę mimo lepszego wyniku.</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2 class="card-title">Zakres plików i ochrona pomiaru</h2>
+          </div>
+          <div class="form-grid">
+            <div class="field-group">
+              <span class="field-label">Chronione pliki pomiaru (agent nie może ich dotknąć)</span>
+              <div class="tag-list" id="protectedTags">
+                <span class="tag">scripts/bench-startup.ts <button type="button" aria-label="Usuń">×</button></span>
+                <span class="tag">package.json <button type="button" aria-label="Usuń">×</button></span>
+                <span class="tag">vitest.config.ts <button type="button" aria-label="Usuń">×</button></span>
+              </div>
+              <span class="field-help">Każda zmiana w tych plikach kończy rundę powodem „agent dotknął pliku pomiaru”.</span>
+            </div>
+
+            <div class="field-group">
+              <span class="field-label">Dozwolone pliki do zmian przez agenta</span>
+              <div class="tag-list">
+                <span class="tag">apps/desktop/src/main.tsx</span>
+                <span class="tag">apps/desktop/src/lib/boot.ts</span>
+                <span class="tag">apps/desktop/src/lib/rail.ts</span>
+              </div>
+              <span class="field-help">Pusta lista oznacza wszystkie pliki projektu poza chronionymi.</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2 class="card-title">Warunek końca</h2>
+          </div>
+          <div class="form-grid">
+            <div class="field-group">
+              <label class="field-label" for="inpEndAt">Zakończ najpóźniej o</label>
+              <input id="inpEndAt" class="input num" value="07:00" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="inpRounds">Maks. rund / puste rundy z rzędu</label>
+              <div class="inline-row">
+                <input id="inpRounds" class="input num" style="width:90px" value="12" aria-label="Maksymalna liczba rund" />
+                <span class="muted">rund, przerwij po</span>
+                <input class="input num" style="width:70px" value="3" aria-label="Puste rundy" />
+                <span class="muted">bez poprawy</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="notice-box">
+          <div>
+            <strong>Hałas pomiarów czasu:</strong>
+            na zajętym komputerze czas wykonania potrafi pływać o kilka procent. Dla pomiarów czasu zalecamy zasilacz, 5 powtórzeń i próg szumu min. 3–5%. Najbardziej powtarzalne są metryki deterministyczne (rozmiar paczki, zużycie pamięci, liczba zapytań).
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= WIDOK 3: STAN PUSTY / BRAK POPRAWY ================= -->
+      <section id="view-empty" class="hidden">
+        <div class="screen-head">
+          <div>
+            <h1 class="screen-title">Nocne ulepszanie: brak pewnej poprawy</h1>
+            <p class="screen-sub">Zakończono po 3 pustych rundach z rzędu · kopia <span class="mono">wf/noc-start/wspolna</span> pozostała czysta</p>
+          </div>
+          <div class="inline-row">
+            <button type="button" class="btn" data-view="config">Zmień próg lub zakres</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="kpi-grid">
+            <div class="kpi">
+              <div class="kpi-label">Wynik bazowy</div>
+              <div class="kpi-val num">980 ms</div>
+            </div>
+            <div class="kpi">
+              <div class="kpi-label">Wynik końcowy</div>
+              <div class="kpi-val num">980 ms</div>
+              <div class="kpi-meta">Bez zmian do scalenia</div>
+            </div>
+            <div class="kpi">
+              <div class="kpi-label">Odrzucone próby</div>
+              <div class="kpi-val num">3</div>
+              <div class="kpi-meta">2 w granicy szumu · 1 gorszy wynik</div>
+            </div>
+          </div>
+          <p class="muted" style="margin:12px 0 0">
+            Żadna z 3 prób nie przekroczyła progu poprawy (−30 ms). Wszystkie zostały cofnięte w kopii workflow, więc Twój kod w projekcie nie wymaga żadnej akcji.
+          </p>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<script>
+(function () {
+  const html = document.documentElement;
+  const frame = document.getElementById("appFrame");
+  const views = {
+    morning: document.getElementById("view-morning"),
+    config: document.getElementById("view-config"),
+    empty: document.getElementById("view-empty"),
+  };
+
+  function setView(name) {
+    Object.entries(views).forEach(([k, el]) => el.classList.toggle("hidden", k !== name));
+    document.querySelectorAll("[data-view]").forEach((btn) => {
+      const active = btn.getAttribute("data-view") === name;
+      if (btn.classList.contains("rail-btn")) btn.classList.toggle("is-active", active);
+      else if (btn.hasAttribute("aria-pressed")) btn.setAttribute("aria-pressed", String(active));
+    });
+  }
+
+  document.querySelectorAll("[data-view]").forEach((btn) => {
+    btn.addEventListener("click", () => setView(btn.getAttribute("data-view")));
+  });
+
+  document.querySelectorAll("[data-theme-btn]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const t = btn.getAttribute("data-theme-btn");
+      html.setAttribute("data-theme", t);
+      document.querySelectorAll("[data-theme-btn]").forEach((b) =>
+        b.setAttribute("aria-pressed", String(b === btn))
+      );
+    });
+  });
+
+  document.querySelectorAll("[data-size]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const narrow = btn.getAttribute("data-size") === "narrow";
+      frame.classList.toggle("is-narrow", narrow);
+      document.querySelectorAll("[data-size]").forEach((b) =>
+        b.setAttribute("aria-pressed", String(b === btn))
+      );
+    });
+  });
+
+  document.querySelectorAll("[data-toggle-diff]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const box = document.getElementById(btn.getAttribute("data-toggle-diff"));
+      const open = box.classList.toggle("hidden");
+      btn.textContent = open ? "Pokaż diff" : "Ukryj diff";
+    });
+  });
+
+  document.getElementById("btnMerge").addEventListener("click", () => {
+    document.getElementById("mergeBanner").classList.toggle("hidden");
+  });
+
+  document.getElementById("btnDiffAll").addEventListener("click", () => {
+    ["diff-1", "diff-2", "diff-3"].forEach((id) => {
+      document.getElementById(id).classList.remove("hidden");
+    });
+  });
+
+  document.querySelectorAll("[data-filter]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const f = btn.getAttribute("data-filter");
+      document.querySelectorAll("[data-filter]").forEach((b) =>
+        b.setAttribute("aria-pressed", String(b === btn))
+      );
+      document.querySelectorAll("#logTable .log-row").forEach((row) => {
+        const st = row.getAttribute("data-status");
+        row.classList.toggle("hidden", f !== "all" && st !== f);
+      });
+    });
+  });
+
+  ["data-dir", "data-unit", "data-rep"].forEach((attr) => {
+    document.querySelectorAll("[" + attr + "]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("[" + attr + "]").forEach((b) =>
+          b.setAttribute("aria-pressed", String(b === btn))
+        );
+      });
+    });
+  });
+
+  document.getElementById("btnTestMeasure").addEventListener("click", () => {
+    document.getElementById("testMeasureResult").classList.remove("hidden");
+  });
+
+  document.getElementById("btnSaveConfig").addEventListener("click", () => {
+    setView("morning");
+  });
+
+  document.querySelectorAll("#protectedTags .tag button").forEach((btn) => {
+    btn.addEventListener("click", () => btn.closest(".tag").remove());
+  });
+})();
+</script>
+</body>
+</html>
