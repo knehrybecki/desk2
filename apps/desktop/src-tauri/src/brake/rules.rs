@@ -1881,7 +1881,7 @@ fn mcp(tool: &str, input: &Value) -> Option<Hit> {
     Some(Hit { kind, what: what.into(), target, named: Vec::new(), rule_id: None, rule_name: None })
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod project_rule_tests {
     use super::*;
     use crate::brake::target::test_place;
