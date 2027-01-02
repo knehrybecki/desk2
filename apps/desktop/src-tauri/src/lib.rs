@@ -2378,6 +2378,7 @@ fn close_tile_session(handle: &AppHandle, app: &App, slug: String) -> Result<(),
     }
     let _ = std::fs::remove_file(app.hooks.state_dir.join(format!("{slug}.json")));
     let _ = std::fs::remove_file(app.hooks.state_dir.join(format!("{slug}.turn")));
+    conflicts::session_closed(Some(handle), &env::runtime_dir(&env::support_dir()), &slug);
     browser_tool::session_closed(handle, &slug);
     Ok(())
 }

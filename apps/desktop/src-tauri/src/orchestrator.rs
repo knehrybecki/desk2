@@ -1961,7 +1961,9 @@ pub(crate) fn remove_made_worktree(project: &Path, path: &Path, branch: &str) ->
     // No --force: git refuses when the worktree has uncommitted changes.
     git(project, &["worktree", "remove", "--", &path.to_string_lossy()]).inspect_err(|_| crate::worktree_disk::made(project, path))?;
     crate::heavy::shared::remove_worktree_targets(&canon);
-    crate::front::cleanup_removed_worktree(&crate::env::support_dir(), path);
+    let support = crate::env::support_dir();
+    crate::front::cleanup_removed_worktree(&support, path);
+    crate::conflicts::worktree_removed(&crate::env::runtime_dir(&support), path);
     Ok(())
 }
 

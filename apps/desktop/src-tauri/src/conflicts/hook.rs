@@ -52,15 +52,11 @@ fn estimate_target_ranges(worktree_root: &Path, rel_path: &str, tool_name: &str,
     vec![(start_line, start_line.saturating_add(span.saturating_sub(1)))]
 }
 
-/// Run a targeted `git diff -U2 -- <rel_path>` in `other_worktree` with a strict 150 ms budget.
-pub fn quick_git_diff(other_worktree: &Path, rel_path: &str) -> Option<String> {
-    if !other_worktree.is_dir() || sanitize::is_sensitive_path(rel_path) {
-        return None;
-    }
+fn run_git_with_budget(worktree: &Path, args: &[&str]) -> Option<std::process::Output> {
     let mut cmd = crate::background::command("git");
     cmd.args(["-C"])
-        .arg(other_worktree)
-        .args(["diff", "-U2", "--no-color", "--", rel_path])
+        .arg(worktree)
+        .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
@@ -81,7 +77,40 @@ pub fn quick_git_diff(other_worktree: &Path, rel_path: &str) -> Option<String> {
             Err(_) => return None,
         }
     }
-    let output = child.wait_with_output().ok()?;
+    child.wait_with_output().ok()
+}
+
+/// Check whether `other_worktree` currently has real uncommitted changes (unstaged, staged, or untracked)
+/// to `rel_path`.
+/// - Returns `Some(false)` when the worktree is gone, invalid, or the file is clean (already committed/reverted).
+/// - Returns `Some(true)` when `git status --porcelain -- <rel_path>` reports an uncommitted change.
+/// - Returns `None` only when `other_worktree` is not a git repository/worktree at all (e.g. unit test temp dirs).
+pub fn has_uncommitted_change(other_worktree: &Path, rel_path: &str) -> Option<bool> {
+    if !other_worktree.is_dir() {
+        return Some(false);
+    }
+    if !other_worktree.join(".git").exists() {
+        return None;
+    }
+    let Some(output) = run_git_with_budget(other_worktree, &["status", "--porcelain", "--", rel_path]) else {
+        // Timed out or failed to spawn: avoid false positives.
+        return Some(false);
+    };
+    if !output.status.success() {
+        return Some(false);
+    }
+    Some(!output.stdout.iter().all(|b| b.is_ascii_whitespace()))
+}
+
+/// Run a targeted `git diff HEAD -U2 -- <rel_path>` (falling back to `git diff` for unborn HEAD)
+/// in `other_worktree` with a strict 150 ms budget.
+pub fn quick_git_diff(other_worktree: &Path, rel_path: &str) -> Option<String> {
+    if !other_worktree.is_dir() || sanitize::is_sensitive_path(rel_path) {
+        return None;
+    }
+    let output = run_git_with_budget(other_worktree, &["diff", "HEAD", "-U2", "--no-color", "--", rel_path])
+        .filter(|o| o.status.success())
+        .or_else(|| run_git_with_budget(other_worktree, &["diff", "-U2", "--no-color", "--", rel_path]))?;
     if !output.status.success() || output.stdout.is_empty() {
         return None;
     }
@@ -96,34 +125,49 @@ pub fn check_pre_tool_use(runtime: &Path, root: &Path, payload: &Value) -> Optio
 
     let home = crate::env::home();
     let repo = crate::brake::target::Repo::find(root, &home)?;
-    let rel = index::resolve_worktree_rel_path(&repo.top, raw_file)?;
+    let (norm_rel, display_rel) = index::resolve_worktree_paths(&repo.top, raw_file)?;
 
-    let session_id = payload["session_id"]
-        .as_str()
+    let session_id = std::env::var("DESK_CONFLICT_SESSION")
+        .ok()
         .filter(|s| !s.is_empty())
-        .unwrap_or("unknown");
+        .or_else(|| std::env::var(crate::brake::hook::CHAT_ENV).ok().filter(|s| !s.is_empty()))
+        .or_else(|| std::env::var("DESK_SLUG").ok().filter(|s| !s.is_empty()))
+        .or_else(|| payload["session_id"].as_str().filter(|s| !s.is_empty()).map(str::to_string))
+        .unwrap_or_else(|| "unknown".to_string());
     let turn_id = payload["turn_id"]
         .as_str()
         .filter(|s| !s.is_empty())
         .unwrap_or("current");
 
-    let target_ranges = estimate_target_ranges(&repo.top, &rel, tool_name, &payload["tool_input"]);
+    let target_ranges = estimate_target_ranges(&repo.top, &display_rel, tool_name, &payload["tool_input"]);
     let overlaps = index::find_overlaps_for_file(
         runtime,
         &repo.key(),
         &repo.top,
-        session_id,
-        &rel,
+        &session_id,
+        &norm_rel,
         &target_ranges,
     );
-    let other = overlaps.into_iter().next()?;
 
-    // One-shot per (turn_id, rel, other_session_id, other_hash)
+    // Pick the first overlapping touch whose worktree still genuinely has uncommitted edits to this file.
+    // Clean / committed / merged worktrees are pruned immediately so they never trigger false conflicts.
+    let mut active_other = None;
+    for candidate in overlaps {
+        if has_uncommitted_change(Path::new(&candidate.worktree_path), &display_rel) == Some(false) {
+            index::prune_touch(runtime, &repo.key(), &norm_rel, &candidate.session_id);
+            continue;
+        }
+        active_other = Some(candidate);
+        break;
+    }
+    let other = active_other?;
+
+    // One-shot per (turn_id, norm_rel, other_session_id, other_hash)
     if seen::check_and_mark_seen(
         runtime,
-        session_id,
+        &session_id,
         turn_id,
-        &rel,
+        &norm_rel,
         &other.session_id,
         &other.content_hash,
     ) {
@@ -135,16 +179,16 @@ pub fn check_pre_tool_use(runtime: &Path, root: &Path, payload: &Value) -> Optio
     } else {
         &target_ranges
     });
-    let raw_diff = quick_git_diff(Path::new(&other.worktree_path), &rel);
+    let raw_diff = quick_git_diff(Path::new(&other.worktree_path), &display_rel);
     let reason = sanitize::format_agent_notice(
         &other.session_name,
-        &rel,
+        &display_rel,
         &lines_label,
         raw_diff.as_deref(),
     );
 
     // Persist notice for Desk UI pickup (mode: before_edit)
-    let (diff_lines, diff_omitted_reason) = if sanitize::is_sensitive_path(&rel) {
+    let (diff_lines, diff_omitted_reason) = if sanitize::is_sensitive_path(&display_rel) {
         (Vec::new(), Some("Plik wrażliwy — podgląd treści ukryty.".to_string()))
     } else if let Some(ref d) = raw_diff {
         if sanitize::is_binary_content(d) {
@@ -157,13 +201,13 @@ pub fn check_pre_tool_use(runtime: &Path, root: &Path, payload: &Value) -> Optio
         (Vec::new(), None)
     };
     let notice = ConflictNotice {
-        session_id: session_id.to_string(),
+        session_id,
         turn_id: turn_id.to_string(),
         mode: ConflictMode::BeforeEdit,
         other_session_id: other.session_id,
         other_session_name: other.session_name,
         other_agent: other.agent,
-        file_path: rel,
+        file_path: display_rel,
         lines_label,
         diff_lines,
         diff_omitted_reason,

@@ -23,6 +23,13 @@ fn sanitize_id(id: &str) -> String {
 }
 
 fn seen_path(runtime: &Path, session_id: &str) -> PathBuf {
+    let canonical = super::index::canonical_session_id(session_id);
+    runtime
+        .join("conflicts")
+        .join(format!("seen-{}.json", sanitize_id(canonical)))
+}
+
+fn legacy_seen_path(runtime: &Path, session_id: &str) -> PathBuf {
     runtime
         .join("conflicts")
         .join(format!("seen-{}.json", sanitize_id(session_id)))
@@ -36,6 +43,22 @@ fn make_ignore_key(turn_id: &str, rel_path: &str) -> String {
     format!("{turn_id}\0{rel_path}")
 }
 
+fn is_path_ignored_in_data(data: &SeenFile, turn_id: &str, rel_path: &str) -> bool {
+    if data.ignored_paths.contains(&make_ignore_key(turn_id, rel_path)) {
+        return true;
+    }
+    if data.ignored_paths.contains(&make_ignore_key("current", rel_path)) {
+        return true;
+    }
+    if turn_id == "current" {
+        let suffix = format!("\0{rel_path}");
+        if data.ignored_paths.iter().any(|k| k.ends_with(&suffix)) {
+            return true;
+        }
+    }
+    false
+}
+
 fn load(path: &Path) -> SeenFile {
     std::fs::read_to_string(path)
         .ok()
@@ -45,6 +68,13 @@ fn load(path: &Path) -> SeenFile {
 
 fn save(path: &Path, data: &SeenFile) -> std::io::Result<()> {
     super::index::atomic_write(path, &serde_json::to_string(data).unwrap_or_default())
+}
+
+/// Returns `true` if the owner has already ignored `(turn_id, rel_path)` in this session.
+pub fn is_ignored(runtime: &Path, session_id: &str, turn_id: &str, rel_path: &str) -> bool {
+    let path = seen_path(runtime, session_id);
+    let data = load(&path);
+    is_path_ignored_in_data(&data, turn_id, rel_path)
 }
 
 /// Returns `true` if this exact conflict was already warned about (or ignored) in this turn.
@@ -59,8 +89,7 @@ pub fn check_and_mark_seen(
 ) -> bool {
     let path = seen_path(runtime, session_id);
     let mut data = load(&path);
-    let ignore_key = make_ignore_key(turn_id, rel_path);
-    if data.ignored_paths.contains(&ignore_key) {
+    if is_path_ignored_in_data(&data, turn_id, rel_path) {
         return true;
     }
     let key = make_key(turn_id, rel_path, other_session_id, other_hash);
@@ -90,4 +119,19 @@ pub fn mark_ignored_in_turn(
     }
     data.ignored_paths.insert(make_ignore_key(turn_id, rel_path));
     save(&path, &data)
+}
+
+/// Remove persisted per-session seen/ignored state (called when a session closes or starts a new turn).
+pub fn clear_session(runtime: &Path, session_id: &str) {
+    let primary = seen_path(runtime, session_id);
+    let _ = std::fs::remove_file(&primary);
+    let legacy = legacy_seen_path(runtime, session_id);
+    if legacy != primary {
+        let _ = std::fs::remove_file(&legacy);
+    }
+}
+
+/// Reset per-turn seen/ignored state when a new turn begins in `session_id`.
+pub fn reset_for_new_turn(runtime: &Path, session_id: &str) {
+    clear_session(runtime, session_id);
 }

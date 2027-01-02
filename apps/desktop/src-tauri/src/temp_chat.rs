@@ -178,6 +178,9 @@ fn purge(support: &Path, home: &Path, chat: &TempChat) -> Result<(), String> {
     for wt in &chat.worktrees {
         remove_worktree_if_clean(Path::new(wt));
     }
+    let runtime = crate::env::runtime_dir(support);
+    crate::conflicts::index::remove_session(&runtime, &chat.id);
+    crate::conflicts::seen::clear_session(&runtime, &chat.id);
     scrub_mcp_log(support, &chat.id)?;
     Ok(())
 }
@@ -235,7 +238,9 @@ fn remove_worktree_if_clean(path: &Path) {
     let canon = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     let _ = fs::remove_dir_all(path);
     crate::heavy::shared::remove_worktree_targets(&canon);
-    crate::front::cleanup_removed_worktree(&crate::env::support_dir(), path);
+    let support = crate::env::support_dir();
+    crate::front::cleanup_removed_worktree(&support, path);
+    crate::conflicts::worktree_removed(&crate::env::runtime_dir(&support), path);
 }
 
 fn scrub_mcp_log(support: &Path, chat_id: &str) -> Result<(), String> {

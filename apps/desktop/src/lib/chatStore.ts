@@ -12,6 +12,7 @@ import { isLiveShot } from "./screenLive";
 import { asksOnly, freePeers, isAcp, threadModel } from "./tileChat";
 import { buildCarryOverNote, type CarryOverReason } from "./chatHandoff";
 import { formatOwnerShellNote, hasRunningShell, undeliveredShells } from "./ownerShell";
+import { conflictStore } from "@/components/conflicts/conflictStore";
 
 /** Selected images are snapshots. Keep the bytes out of chat history and logs. */
 export interface PickedAttachment { path: string; external: boolean; image: string | null }
@@ -648,6 +649,11 @@ export class ChatStore {
           const reduced = chatReducer(t.chat, action);
           const stamped = this.stampLatestAgentTurn(reduced, this.turnStamp({ ...t, chat: reduced }));
           let meta = t.meta;
+          if (action.type === "event" && action.event.type === "turn_start") {
+            conflictStore.clearSession(id);
+          } else if (action.type === "event" && action.event.type === "turn_end") {
+            conflictStore.dismissIgnoredForSession(id);
+          }
           if (action.type === "event" && action.event.type === "turn_end" && !action.event.interrupted
             && !stamped.error && !this.lastSent.get(id)?.botCall && this.canName({ meta, chat: stamped })) {
             // The same topic keeps its name, but loses what older versions of Desk left in it ("[Obraz #1]").
@@ -1318,6 +1324,7 @@ export class ChatStore {
     if (meta.started || hasRunningShell(chat)) void this.closeProcess(id);
     this.forgetNotes(id);
     this.forgetChanges(id);
+    conflictStore.clearSession(id);
     this.autoAttempt.delete(id);
     this.leftPlaces.delete(id);
     this.moves.delete(id);
@@ -2349,6 +2356,7 @@ export class ChatStore {
     if (!keep) {
       this.leftPlaces.delete(id);
       this.injectedBotContext.delete(id);
+      conflictStore.clearSession(id);
     }
     const prevGen = this.gen.get(id) ?? 0;
     const prevThread = this.threads.get(id)!;
