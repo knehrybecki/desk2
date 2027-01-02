@@ -20,6 +20,10 @@ const COMMANDS: &[&str] = &[
     "computer_resume",
     "computer_request",
     "computer_permission_settings",
+    "computer_undo_list",
+    "computer_undo_step",
+    "computer_undo_to",
+    "computer_undo_all",
 
     "onboarding_status",
     "onboarding_mark_shown",

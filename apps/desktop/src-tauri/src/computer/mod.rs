@@ -13,6 +13,7 @@ mod local_gesture;
 pub(crate) mod linux;
 pub(crate) mod native;
 mod tauri_bridge;
+pub mod undo;
 #[cfg(target_os = "windows")]
 pub(crate) mod win;
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
@@ -270,6 +271,7 @@ pub struct Controller {
     state: Mutex<State>,
     serial: Mutex<()>,
     local_gesture: LocalGesture,
+    undo: Mutex<undo::UndoJournal>,
 }
 
 impl Controller {
@@ -282,6 +284,33 @@ impl Controller {
             pending: s.pending.values().map(|p| p.info.clone()).collect(),
             guard_error: None,
         }
+    }
+    pub fn undo_list(&self, session_id: Option<&str>) -> Vec<undo::UndoStepView> {
+        self.undo.lock().unwrap().list(session_id)
+    }
+    pub fn clear_undo_session(&self, session_id: &str) {
+        self.undo.lock().unwrap().clear_session(session_id);
+    }
+    pub fn undo_steps(
+        &self,
+        session_id: Option<&str>,
+        target_step_id: Option<&str>,
+        backend: &dyn Backend,
+        alive: &dyn Fn() -> bool,
+    ) -> Result<undo::UndoResult, String> {
+        let _serial = self
+            .serial
+            .try_lock()
+            .map_err(|_| "Inna czynność sterowania jeszcze trwa.")?;
+        let epoch = self.state.lock().unwrap().epoch;
+        let check = || self.check(epoch, backend, false, alive);
+        check()?;
+        let res = self
+            .undo
+            .lock()
+            .unwrap()
+            .undo(session_id, target_step_id, backend, &check);
+        Ok(res)
     }
     /// An action is running on its own. False while it waits for the person's
     /// answer: they have to move the mouse to give it.
@@ -562,6 +591,7 @@ impl Controller {
                     std::thread::sleep(Duration::from_millis(50));
                 }
                 let result = backend.act(&plan, &check)?;
+                self.undo.lock().unwrap().record(actor, &plan);
                 self.state.lock().unwrap().observations.clear();
                 check()?;
                 Ok(result)
