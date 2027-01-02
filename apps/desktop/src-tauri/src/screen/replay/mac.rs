@@ -319,7 +319,8 @@ struct ActiveSession {
 static SESSION: Mutex<Option<ActiveSession>> = Mutex::new(None);
 /// Shared snapshot for `replay_record_state` and saving button thumbnails once recording finishes.
 static LAST_STATUS: Mutex<Option<RecordStatus>> = Mutex::new(None);
-static PENDING_IMAGES: Mutex<HashMap<usize, Vec<u8>>> = Mutex::new(HashMap::new());
+static PENDING_IMAGES: std::sync::LazyLock<Mutex<HashMap<usize, Vec<u8>>>> =
+    std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// Called from `guard.rs` macOS global monitor callback — non-blocking, NEVER reads characters!
 pub(crate) fn push_raw_event(event: RawEvent) {
