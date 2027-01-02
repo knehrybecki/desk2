@@ -570,7 +570,7 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let store = Store::new(tmp.path().join("chat-secrets"));
         let val = "very_secret_api_password";
-        let meta = store.create_at("DB_PASS", val, None, 1_000).unwrap();
+        let meta = store.create("DB_PASS", val, None).unwrap();
         let note = store.format_prompt_note(&[meta.id.clone()]).unwrap();
         assert!(note.contains("DB_PASS"));
         assert!(note.contains(".secret"));

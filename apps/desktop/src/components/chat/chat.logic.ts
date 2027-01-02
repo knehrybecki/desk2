@@ -1461,14 +1461,14 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
           onAskFix: (files, ruleName) => {
             this.dismissedViolations.add(key);
             this.consent = null;
-            this.forceUpdate();
+            this.setState({});
             actions.send(`Cofnij zmiany naruszające zakaz projektu „${ruleName}” w plikach: ${files.join(", ")}.`, []);
           },
           onOpenDiff: () => actions.openReview?.(),
           onAllowOnce: () => {
             this.dismissedViolations.add(key);
             this.consent = null;
-            this.forceUpdate();
+            this.setState({});
           },
         });
         this.consent = { from: this.props, card };
@@ -1597,7 +1597,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
                   files,
                   hasFiles: files.length > 0,
                   secretPills: (() => {
-                    const list = s.sentSecrets[ti];
+                    const list = s.sentSecrets[i];
                     if (!list?.length) return null;
                     return createElement(
                       "div",
@@ -1612,11 +1612,11 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
                           onRemove: (id: string) => {
                             void revokeChatSecret(id)
                               .then((updated) => {
-                                const cur = this.state.sentSecrets[ti] ?? [];
+                                const cur = this.state.sentSecrets[i] ?? [];
                                 this.setState({
                                   sentSecrets: {
                                     ...this.state.sentSecrets,
-                                    [ti]: cur.map((item) => (item.id === id ? updated : item)),
+                                    [i]: cur.map((item) => (item.id === id ? updated : item)),
                                   },
                                 });
                               })

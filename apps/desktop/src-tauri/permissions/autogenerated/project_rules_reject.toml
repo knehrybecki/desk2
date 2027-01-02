@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-project-rules-reject"
+description = "Enables the project_rules_reject command without any pre-configured scope."
+commands.allow = ["project_rules_reject"]
+
+[[permission]]
+identifier = "deny-project-rules-reject"
+description = "Denies the project_rules_reject command without any pre-configured scope."
+commands.deny = ["project_rules_reject"]

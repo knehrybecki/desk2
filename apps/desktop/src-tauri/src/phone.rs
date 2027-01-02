@@ -1367,16 +1367,16 @@ mod tests {
             r#"{"kind":"secret_create","label":"STRIPE_KEY","value":"sk_test_123456","conversationId":"c1"}"#,
         )
         .unwrap();
-        assert!(!create.bad());
+        assert!(create.check().is_ok());
 
         let empty_create: Action = serde_json::from_str(
             r#"{"kind":"secret_create","label":" ","value":"sk_test_123456"}"#,
         )
         .unwrap();
-        assert!(empty_create.bad());
+        assert!(empty_create.check().is_err());
 
         let bad_revoke: Action =
             serde_json::from_str(r#"{"kind":"secret_revoke","id":"../bad"}"#).unwrap();
-        assert!(bad_revoke.bad());
+        assert!(bad_revoke.check().is_err());
     }
 }

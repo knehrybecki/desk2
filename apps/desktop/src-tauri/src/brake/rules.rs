@@ -1890,6 +1890,9 @@ mod project_rule_tests {
 
     fn with_rules() -> (tempfile::TempDir, Place) {
         let (dir, mut place) = test_place();
+        if place.guarded.is_empty() {
+            place.guarded.push(dir.path().join("desk2-runtime"));
+        }
         place.project_rules = vec![
             ProjectRule {
                 id: "r-mig".into(),

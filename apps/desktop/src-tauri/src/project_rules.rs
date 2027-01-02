@@ -137,11 +137,8 @@ pub fn project_key(folder: &Path) -> Option<String> {
         return None;
     }
     let canonical = std::fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
-    let home = crate::env::home();
-    let root = crate::discovery::project_of(&canonical, &home)
-        .map(PathBuf::from)
-        .and_then(|p| std::fs::canonicalize(&p).ok().or(Some(p)))
-        .unwrap_or(canonical);
+    let root = crate::discovery::project_of(&canonical);
+    let root = std::fs::canonicalize(&root).unwrap_or(root);
     let mut s = root.to_string_lossy().replace('\\', "/");
     while s.len() > 1 && s.ends_with('/') {
         s.pop();

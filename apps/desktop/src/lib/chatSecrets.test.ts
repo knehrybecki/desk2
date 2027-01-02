@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { detectPastedSecret, formatSecretRemaining } from "./chatSecrets";
+import { detectPastedSecret, formatSecretRemaining } from "@desk2/protocol";
 
 describe("detectPastedSecret", () => {
   it("recognizes provider tokens and suggests a sensible name", () => {

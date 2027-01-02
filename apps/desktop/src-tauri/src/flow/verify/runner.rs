@@ -155,6 +155,7 @@ pub fn brake_place(project_root: &Path, run_dir: &Path, support_dir: &Path) -> b
         guarded: vec![crate::env::runtime_dir(support_dir).join("brake")],
         temporary: brake::target::temporary(),
         trash: brake::target::Trash::here(),
+        project_rules: Vec::new(),
     }
 }
 

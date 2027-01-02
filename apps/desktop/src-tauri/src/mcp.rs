@@ -8512,11 +8512,24 @@ mod tests {
         assert!(registration.env.is_empty());
         let path = registration.claude_config.unwrap();
         let config: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        assert_eq!(config["mcpServers"], json!({
-            "docs": {"type": "stdio", "command": "docs-mcp", "args": ["--format", "text"], "env": {"DOCS_TOKEN": "${DOCS_TOKEN}"}}
-        }));
+        // Lazy MCP is enabled by default, so stdio servers are wrapped behind `desk --mcp-proxy`.
+        assert_eq!(config["mcpServers"]["docs"]["type"], json!("stdio"));
+        assert_eq!(config["mcpServers"]["docs"]["args"], json!(["--mcp-proxy", "--server", "docs"]));
         engine.unregister_session("hub-only");
         assert!(!path.exists());
+
+        // When lazy MCP is turned off, the raw server command and env are written directly.
+        crate::mcp_proxy::set_enabled(&engine.support_dir, false).unwrap();
+        let direct_reg = engine.register_session("hub-direct", "claude", &project, &home, &[])
+            .unwrap().unwrap();
+        let direct_path = direct_reg.claude_config.unwrap();
+        let direct_cfg: Value = serde_json::from_slice(&std::fs::read(&direct_path).unwrap()).unwrap();
+        assert_eq!(direct_cfg["mcpServers"], json!({
+            "docs": {"type": "stdio", "command": "docs-mcp", "args": ["--format", "text"], "env": {"DOCS_TOKEN": "${DOCS_TOKEN}"}}
+        }));
+        engine.unregister_session("hub-direct");
+        assert!(!direct_path.exists());
+        crate::mcp_proxy::set_enabled(&engine.support_dir, true).unwrap();
 
         let _listener = engine.bind_loopback().unwrap();
         engine.set_config(true, 50);

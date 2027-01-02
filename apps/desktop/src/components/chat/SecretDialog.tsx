@@ -49,7 +49,7 @@ export function SecretDialog({
   };
 
   return (
-    <Dialog open={open} onClose={onClose} small>
+    <Dialog onClose={onClose} small>
       <DialogHead
         title={tr("Dodaj sekret dla agenta")}
         icon={<LockKeyhole size={18} strokeWidth={1.8} aria-hidden="true" />}

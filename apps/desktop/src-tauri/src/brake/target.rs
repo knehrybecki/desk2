@@ -509,7 +509,7 @@ mod tests {
         std::fs::write(root.join(".git/worktrees/one/commondir"), "../..\n").unwrap();
         std::fs::write(tree.join(".git"), format!("gitdir: {}/.git/worktrees/one\n", root.display())).unwrap();
         let home_scratch = home.join("scratch");
-        let place = Place { cwd: root.clone(), root, home, owners: vec!["github.com/me".into()], hosts: vec!["github.com".into()], guarded: vec![], temporary: vec![home_scratch], trash: Some(Trash::Mac) };
+        let place = Place { cwd: root.clone(), root, home, owners: vec!["github.com/me".into()], hosts: vec!["github.com".into()], guarded: vec![], temporary: vec![home_scratch], trash: Some(Trash::Mac), project_rules: vec![] };
         (dir, place)
     }
 
