@@ -69,6 +69,58 @@ pub fn emit_notice<R: tauri::Runtime>(app: &tauri::AppHandle<R>, notice: &Confli
     let _ = app.emit("conflict_notice", notice);
 }
 
+/// Emit a `conflict_clear` event to the Desk frontend for a session whose warnings should be cleared.
+pub fn emit_clear<R: tauri::Runtime>(app: &tauri::AppHandle<R>, session_id: &str) {
+    use tauri::Emitter;
+    let _ = app.emit("conflict_clear", serde_json::json!({ "sessionId": session_id }));
+}
+
+/// Remove a closed/deleted session from all repo conflict indexes, clear its `seen` state,
+/// purge any pending hook notices involving it, and tell the UI to clear its conflict stack/badge.
+pub fn session_closed<R: tauri::Runtime>(
+    app: Option<&tauri::AppHandle<R>>,
+    runtime: &Path,
+    session_id: &str,
+) {
+    index::remove_session(runtime, session_id);
+    seen::clear_session(runtime, session_id);
+    let target = index::canonical_session_id(session_id);
+    let notices_dir = runtime.join("conflicts").join("notices");
+    if let Ok(entries) = std::fs::read_dir(&notices_dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("json") {
+                continue;
+            }
+            if let Ok(text) = std::fs::read_to_string(&path)
+                && let Ok(notice) = serde_json::from_str::<ConflictNotice>(&text)
+                && (index::canonical_session_id(&notice.session_id) == target
+                    || index::canonical_session_id(&notice.other_session_id) == target)
+            {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+    }
+    if let Some(app) = app {
+        emit_clear(app, session_id);
+    }
+}
+
+/// Remove all index touches for a deleted/unmounted worktree directory.
+pub fn worktree_removed(runtime: &Path, worktree_path: &Path) {
+    index::remove_worktree(runtime, worktree_path);
+}
+
+/// Clear previous-turn seen/ignored state and notify the UI when a new turn starts in `session_id`.
+pub fn turn_started<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    runtime: &Path,
+    session_id: &str,
+) {
+    seen::reset_for_new_turn(runtime, session_id);
+    emit_clear(app, session_id);
+}
+
 /// Drain pending `before_edit` notice files written by the standalone Claude `PreToolUse` hook
 /// (`<runtime_dir>/conflicts/notices/*.json`), emit `conflict_notice` to the frontend, and delete consumed files.
 pub fn drain_pending_notices<R: tauri::Runtime>(app: &tauri::AppHandle<R>, runtime: &Path) {
@@ -84,7 +136,11 @@ pub fn drain_pending_notices<R: tauri::Runtime>(app: &tauri::AppHandle<R>, runti
         if let Ok(text) = std::fs::read_to_string(&path)
             && let Ok(notice) = serde_json::from_str::<ConflictNotice>(&text)
         {
-            emit_notice(app, &notice);
+            let norm = index::normalize_rel_path(&notice.file_path, index::platform_case_insensitive())
+                .unwrap_or_else(|| notice.file_path.clone());
+            if !seen::is_ignored(runtime, &notice.session_id, &notice.turn_id, &norm) {
+                emit_notice(app, &notice);
+            }
         }
         let _ = std::fs::remove_file(&path);
     }
@@ -127,7 +183,7 @@ pub fn build_detected_notice(
 }
 
 /// Helper to record file changes from any agent (Codex, Antigravity, Mistral Vibe, OpenCode, Claude)
-/// and emit `conflict_notice` (mode: `detected`) when an overlap with another open worktree is found.
+/// and emit `conflict_notice` (mode: `detected`) when an overlap with another open, dirty worktree is found.
 pub fn observe_changes<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     worktree_root: &Path,
@@ -154,9 +210,22 @@ pub fn observe_changes<R: tauri::Runtime>(
         agent,
         changes,
     );
+    // Emit at most one conflict notice per file in a single observation pass (prevents duplicate cards
+    // when multiple other worktrees touched the same file).
+    let mut handled_files = std::collections::BTreeSet::<String>::new();
     for (file_path, ranges, other) in overlaps {
         let norm = index::normalize_rel_path(&file_path, index::platform_case_insensitive())
             .unwrap_or_else(|| file_path.clone());
+        if handled_files.contains(&norm) {
+            continue;
+        }
+        // Only warn if the other worktree STILL has real uncommitted changes to this file.
+        // Clean / committed / merged worktrees are pruned immediately.
+        if hook::has_uncommitted_change(Path::new(&other.worktree_path), &file_path) == Some(false) {
+            index::prune_touch(&runtime, &repo.key(), &norm, &other.session_id);
+            continue;
+        }
+        handled_files.insert(norm.clone());
         if seen::check_and_mark_seen(
             &runtime,
             session_id,
@@ -266,5 +335,160 @@ mod tests {
         let hits = index::find_overlaps_for_file(dir.path(), "repo1", &wt2, "s2", "src/main.ts", &[(11, 14)]);
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].session_id, "s1");
+    }
+
+    #[test]
+    fn closed_session_and_removed_worktree_stop_reporting_conflicts() {
+        let dir = tempfile::tempdir().unwrap();
+        let wt1 = dir.path().join("wt-linux");
+        let wt2 = dir.path().join("wt-win");
+        let wt_main = dir.path().join("main");
+        std::fs::create_dir_all(&wt1).unwrap();
+        std::fs::create_dir_all(&wt2).unwrap();
+        std::fs::create_dir_all(&wt_main).unwrap();
+
+        let change = |path: &str| FileChange {
+            path: path.into(),
+            kind: ChangeKind::Update,
+            moved: None,
+            added: 1,
+            removed: 1,
+            hunks: vec![Hunk { old: 5, new: 5, lines: vec!["-a".into(), "+b".into()] }],
+            cut: false,
+        };
+
+        let _ = index::record_changes_and_find_overlaps(
+            dir.path(),
+            "repo1",
+            &wt1,
+            "seschat:pokaz-linux",
+            "pokaz-linux",
+            "claude",
+            &[change("src/guard.rs")],
+        );
+        let _ = index::record_changes_and_find_overlaps(
+            dir.path(),
+            "repo1",
+            &wt2,
+            "seschat:pokaz-win",
+            "pokaz-win",
+            "codex",
+            &[change("src/guard.rs")],
+        );
+
+        // Closing by slug removes `seschat:<slug>` entries from the index
+        index::remove_session(dir.path(), "pokaz-linux");
+        let remaining = index::find_overlaps_for_file(dir.path(), "repo1", &wt_main, "seschat:lead", "src/guard.rs", &[(5, 6)]);
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].session_id, "seschat:pokaz-win");
+
+        // Removing the second worktree clears its entries too
+        worktree_removed(dir.path(), &wt2);
+        let none = index::find_overlaps_for_file(dir.path(), "repo1", &wt_main, "seschat:lead", "src/guard.rs", &[(5, 6)]);
+        assert!(none.is_empty());
+    }
+
+    #[test]
+    fn record_changes_emits_relative_path_for_absolute_input() {
+        let dir = tempfile::tempdir().unwrap();
+        let wt1 = dir.path().join("wt1");
+        let wt2 = dir.path().join("wt2");
+        std::fs::create_dir_all(wt1.join("src/replay")).unwrap();
+        std::fs::create_dir_all(wt2.join("src/replay")).unwrap();
+        let abs1 = wt1.join("src/replay/Guard.rs");
+        let abs2 = wt2.join("src/replay/Guard.rs");
+        std::fs::write(&abs1, "fn a() {}\n").unwrap();
+        std::fs::write(&abs2, "fn a() {}\n").unwrap();
+
+        let make = |p: &Path| FileChange {
+            path: p.display().to_string(),
+            kind: ChangeKind::Update,
+            moved: None,
+            added: 1,
+            removed: 0,
+            hunks: vec![Hunk { old: 1, new: 1, lines: vec!["+fn b() {}".into()] }],
+            cut: false,
+        };
+
+        let _ = index::record_changes_and_find_overlaps(dir.path(), "repo1", &wt1, "s1", "S1", "claude", &[make(&abs1)]);
+        let overlaps = index::record_changes_and_find_overlaps(dir.path(), "repo1", &wt2, "s2", "S2", "claude", &[make(&abs2)]);
+        assert_eq!(overlaps.len(), 1);
+        assert_eq!(overlaps[0].0, "src/replay/Guard.rs");
+    }
+
+    #[test]
+    fn clean_committed_worktree_has_no_uncommitted_change_and_triggers_no_hook_conflict() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = dir.path().join("runtime");
+        let main_repo = dir.path().join("repo");
+        let wt_branch = dir.path().join("wt-feature");
+        std::fs::create_dir_all(&main_repo).unwrap();
+
+        let run_git = |cwd: &Path, args: &[&str]| {
+            let status = crate::background::command("git")
+                .args(["-C"])
+                .arg(cwd)
+                .args(args)
+                .status()
+                .expect("git must be installed");
+            assert!(status.success(), "git {args:?} failed");
+        };
+
+        run_git(&main_repo, &["init"]);
+        run_git(&main_repo, &["config", "user.email", "test@example.com"]);
+        run_git(&main_repo, &["config", "user.name", "Test"]);
+        std::fs::create_dir_all(main_repo.join("src")).unwrap();
+        std::fs::write(main_repo.join("src/guard.rs"), "pub fn check() -> bool { true }\n").unwrap();
+        run_git(&main_repo, &["add", "."]);
+        run_git(&main_repo, &["-c", "commit.gpgsign=false", "commit", "-m", "init"]);
+        run_git(
+            &main_repo,
+            &["worktree", "add", "-b", "wf/test/feature", wt_branch.to_str().unwrap()],
+        );
+
+        // Simulate sub-session editing and then committing `src/guard.rs` in the worktree
+        std::fs::write(wt_branch.join("src/guard.rs"), "pub fn check() -> bool { false }\n").unwrap();
+        let repo = crate::brake::target::Repo::find(&wt_branch, dir.path()).unwrap();
+        let change = FileChange {
+            path: "src/guard.rs".into(),
+            kind: ChangeKind::Update,
+            moved: None,
+            added: 1,
+            removed: 1,
+            hunks: vec![Hunk { old: 1, new: 1, lines: vec!["-true".into(), "+false".into()] }],
+            cut: false,
+        };
+        let _ = index::record_changes_and_find_overlaps(
+            &runtime,
+            &repo.key(),
+            &wt_branch,
+            "seschat:sub-1",
+            "sub-1",
+            "claude",
+            &[change],
+        );
+
+        // While uncommitted, worktree IS dirty
+        assert_eq!(hook::has_uncommitted_change(&wt_branch, "src/guard.rs"), Some(true));
+
+        // Once committed, worktree is clean -> no uncommitted change -> PreToolUse returns None and prunes stale entry
+        run_git(&wt_branch, &["add", "src/guard.rs"]);
+        run_git(&wt_branch, &["-c", "commit.gpgsign=false", "commit", "-m", "done"]);
+        assert_eq!(hook::has_uncommitted_change(&wt_branch, "src/guard.rs"), Some(false));
+
+        let payload = serde_json::json!({
+            "session_id": "lead-session",
+            "turn_id": "t1",
+            "tool_name": "Edit",
+            "tool_input": {
+                "file_path": main_repo.join("src/guard.rs").to_string_lossy().to_string(),
+                "old_string": "true"
+            }
+        });
+        assert!(hook::check_pre_tool_use(&runtime, &main_repo, &payload).is_none());
+
+        // Stale touch should have been pruned from the index
+        let norm = index::normalize_rel_path("src/guard.rs", index::platform_case_insensitive()).unwrap();
+        assert!(index::find_overlaps_for_file(&runtime, &repo.key(), &main_repo, "lead-session", &norm, &[(1, 1)]).is_empty());
     }
 }

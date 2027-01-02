@@ -37,7 +37,7 @@ import { ChatAppearance } from "./ChatAppearance";
 import { CorruptHistoryBar } from "./CorruptHistoryBar";
 import { DiskPauseBar } from "./DiskPauseBar";
 import { ToolsOffBar } from "./ToolsOffBar";
-import { SessionConflictStack } from "@/components/conflicts/SessionConflictStack";
+import { ConnectedSessionConflictStack } from "@/components/conflicts/SessionConflictStack";
 import { GoneFolderBar, goneText } from "./GoneFolderBar";
 import { PersistentBar } from "./PersistentBar";
 import { RemarksBar } from "./RemarksBar";
@@ -223,10 +223,11 @@ export function ChatPane({
     () => createElement(
       Fragment,
       null,
+      threadId ? createElement(ConnectedSessionConflictStack, { sessionId: threadId, projectRoot: cwd }) : null,
       blindText || blindWanted ? createElement(ScreenBlindNotice, { text: blindText, wanted: blindWanted }) : null,
       remarks ? createElement(RemarksBar, { remarks, chat: threadId, session: agentSession, live: talksHere }) : null,
     ),
-    [blindText, blindWanted, remarks, threadId, agentSession, talksHere],
+    [blindText, blindWanted, remarks, threadId, agentSession, talksHere, cwd],
   );
   const branch = (thread?.meta.projectPath && info[0]?.branch) || null;
   const dirtyCount = dirtyCounts.get(cwd) ?? info[0]?.dirtyCount ?? null;
@@ -648,7 +649,6 @@ export function ChatPane({
     <ChatAppearance layout={layout} paneRef={paneRef}>
       {thread && <DiskPauseBar meta={thread.meta} />}
       {thread && <ToolsOffBar meta={thread.meta} layout={layout} />}
-      {threadId && <SessionConflictStack sessionId={threadId} />}
       {gone && <GoneFolderBar project={goneFrom} onContinue={props.actions.setFolder} />}
       {historyWindow.corruptNotice && <CorruptHistoryBar notice={historyWindow.corruptNotice} onReveal={revealCorruptFile} />}
       <ChatCardProvider value={cardEnv}>

@@ -667,6 +667,7 @@ impl Config {
         if settings.is_file() || !cfg!(test) {
             cmd.arg("--settings").arg(settings);
         }
+        cmd.env("DESK_CONFLICT_SESSION", chat);
     }
 
     fn add_hub_mcp(&self, cmd: &mut Command, support: &Path) -> Result<(), String> {
@@ -2688,9 +2689,16 @@ fn open_chat<R: tauri::Runtime>(
     let rule_before: Mutex<Option<std::collections::BTreeMap<String, String>>> = Mutex::new(None);
     let conflict_cwd = config.cwd.clone();
     let conflict_agent = config.agent.program().to_string();
+    let conflict_turn = std::sync::atomic::AtomicU64::new(0);
     chats
         .start_with_mcp(chat_id.clone(), config, resume, desk_mcp, move |event| {
             if matches!(event, ChatEvent::TurnStart) {
+                conflict_turn.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                crate::conflicts::turn_started(
+                    &app,
+                    &crate::env::runtime_dir(&crate::env::support_dir()),
+                    &chat_id,
+                );
                 let snap = crate::project_rules::snapshot_workspace(&rule_cwd);
                 *rule_before.lock().unwrap_or_else(|e| e.into_inner()) = Some(snap);
             }
@@ -2700,13 +2708,15 @@ fn open_chat<R: tauri::Runtime>(
             if let ChatEvent::ToolResult { changes, .. } = &event
                 && !changes.is_empty()
             {
+                let turn_label = format!("t{}", conflict_turn.load(std::sync::atomic::Ordering::Relaxed));
+                let display_name = crate::conflicts::index::canonical_session_id(&chat_id);
                 crate::conflicts::observe_changes(
                     &app,
                     &conflict_cwd,
                     &chat_id,
-                    &chat_id,
+                    display_name,
                     &conflict_agent,
-                    "current",
+                    &turn_label,
                     changes,
                 );
             }
@@ -3092,6 +3102,7 @@ pub fn chat_hold_option(webview: tauri::Webview, chats: State<Chats>, lock: Stat
 fn close_chat<R: tauri::Runtime>(handle: &AppHandle<R>, chats: &Chats, chat_id: &str) {
     // Pause first: the closing turn's end must not start another round.
     crate::persistent_tools::chat_closed(handle, chat_id);
+    crate::conflicts::session_closed(Some(handle), &crate::env::runtime_dir(&crate::env::support_dir()), chat_id);
     // Close the chat before touching `App.open_lock` so Process::drop / TurnEnd
     // never re-enter `open_lock` while the caller holds it.
     if let Some(slug) = chat_id.strip_prefix("tile:") {
