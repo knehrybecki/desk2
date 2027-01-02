@@ -10348,6 +10348,7 @@ mod tests {
     fn complete_plan_item_and_read_plan_filter_preserve_other_projects_and_permissions() {
         let tmp = tempfile::tempdir().unwrap();
         let (engine, host, _) = setup_engine(tmp.path(), 50, Duration::from_secs(5));
+        let support = tmp.path().join("support");
         let proj_a = host.project_path();
         let proj_b_dir = tmp.path().join("other-project");
         std::fs::create_dir_all(&proj_b_dir).unwrap();
@@ -10392,7 +10393,7 @@ mod tests {
                 "createdMs": 1003
             }
         ]);
-        std::fs::write(plan_path(tmp.path()), serde_json::to_string_pretty(&legacy).unwrap()).unwrap();
+        std::fs::write(plan_path(&support), serde_json::to_string_pretty(&legacy).unwrap()).unwrap();
 
         let mut session = consent_session(&engine, "lead", "tok-plan");
         session.project_path = proj_a.clone();
@@ -10445,10 +10446,10 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(plan_path(tmp.path())).unwrap().permissions().mode() & 0o777;
+            let mode = std::fs::metadata(plan_path(&support)).unwrap().permissions().mode() & 0o777;
             assert_eq!(mode, 0o600);
         }
-        let all_on_disk = load_plan_items(tmp.path());
+        let all_on_disk = load_plan_items(&support);
         assert_eq!(all_on_disk.len(), 4);
         let other_item = all_on_disk.iter().find(|i| i.id == "plan-other-1").unwrap();
         assert_eq!(other_item.status, "open");
