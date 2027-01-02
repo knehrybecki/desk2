@@ -108,6 +108,10 @@ pub trait Host: Send + Sync + 'static {
     }
     /// What is known about the limits of the accounts of this run, by `Seat::key`.
     fn limits(&self, run: &Run) -> BTreeMap<String, Limit>;
+    /// Account limit readings for an agent before a planned workflow starts.
+    fn agent_limits(&self, _agent: &str) -> Vec<(String, Option<Limit>)> {
+        vec![]
+    }
     fn turns(&self, slugs: &[String]) -> BTreeMap<String, Turn>;
     fn open(&self, run: &Run, role: &Role) -> Result<Opened, String>;
     /// The agent and account of a session that is open on this computer.
@@ -717,7 +721,24 @@ impl Flows {
                     .into(),
                 )
             } else {
-                self.start(&plan.project, &plan.id, &plan.hash).err()
+                let reserve_why = if plan.min_limit_reserve_pct > 0 {
+                    let agent = def
+                        .as_ref()
+                        .ok()
+                        .and_then(|d| d.roles.first().map(|r| r.agent.as_str()))
+                        .unwrap_or("claude");
+                    let readings = self.host.agent_limits(agent);
+                    match super::limits::check_reserve(plan.min_limit_reserve_pct, None, true, &readings) {
+                        super::limits::ReserveDecision::Wait { left_pct, required_pct, .. } => Some(tr!(
+                            format!("Czeka na zapas limitu: zostało {left_pct}%, wymagane {required_pct}%."),
+                            format!("Waiting for limit reserve: {left_pct}% left, {required_pct}% required.")
+                        )),
+                        super::limits::ReserveDecision::Allow { .. } | super::limits::ReserveDecision::Unknown => None,
+                    }
+                } else {
+                    None
+                };
+                reserve_why.or_else(|| self.start(&plan.project, &plan.id, &plan.hash).err())
             };
             let saved = self.change_plans(|all| {
                 // The owner may have set another hour in the meantime.
@@ -743,6 +764,28 @@ impl Flows {
                 self.host.notify(Word { chat: &chat, what: What::Failed, title, body: &why, project: &plan.project.to_string_lossy() }, false);
             }
         }
+    }
+
+    /// Records whether a scheduled workflow run produced any result; pauses the schedule after 3 empty runs in a row.
+    pub fn record_plan_outcome(&self, project: &Path, id: &str, empty: bool) {
+        let _ = self.change_plans(|all| {
+            let Some(plan) = all.iter_mut().find(|p| p.of(project, id)) else { return };
+            if empty {
+                plan.consecutive_empty_runs = plan.consecutive_empty_runs.saturating_add(1);
+                if plan.stop_after_empty_runs && plan.consecutive_empty_runs >= 3 {
+                    plan.next_ms = None;
+                    plan.why = Some(
+                        tr!(
+                            "Wstrzymany: 3 puste przebiegi z rzędu.",
+                            "Paused: 3 empty runs in a row."
+                        )
+                        .into(),
+                    );
+                }
+            } else {
+                plan.consecutive_empty_runs = 0;
+            }
+        });
     }
 
     /// Does a workflow go on by itself now?
@@ -1309,6 +1352,9 @@ pub(super) mod fake {
         fn limits(&self, _: &Run) -> BTreeMap<String, Limit> {
             self.log("limits");
             self.limits.lock().unwrap().clone()
+        }
+        fn agent_limits(&self, _: &str) -> Vec<(String, Option<Limit>)> {
+            self.limits.lock().unwrap().iter().map(|(k, v)| (k.clone(), Some(v.clone()))).collect()
         }
         fn boot(&self) -> String {
             self.boot.lock().unwrap().clone()
@@ -2291,5 +2337,31 @@ mod tests {
         d.flows.event(&id, Event::Stop).unwrap();
         d.ticks(2);
         assert_eq!(d.flows.next_wait(), IDLE_TICK);
+    }
+
+    #[test]
+    fn planned_workflow_waits_for_limit_reserve_and_pauses_after_three_empty_runs() {
+        let d = Desk::new();
+        let hash = d.draft(&sample());
+        let ten = Local.with_ymd_and_hms(2026, 12, 22, 22, 0, 0).unwrap().timestamp_millis();
+        *d.host.now.lock().unwrap() = ten;
+        d.flows.schedule(&d.project, "nocne-bledy", &hash, "23:00", true).unwrap();
+        // Only 18% left (< 30% default reserve): planned start is held with a clear reason.
+        d.host.limits.lock().unwrap().insert("acc-1".into(), Limit { used: 82.0, resets_ms: ten + 4 * HOUR });
+        *d.host.now.lock().unwrap() = ten + HOUR;
+        d.ticks(1);
+        assert!(d.flows.runs().is_empty());
+        let plan = plan_of(&d).unwrap();
+        assert!(plan.why.as_deref().is_some_and(|w| w.contains("18%") && w.contains("30%")));
+
+        // 3 consecutive empty runs pause the schedule with a clear reason.
+        d.flows.record_plan_outcome(&d.project, "nocne-bledy", true);
+        d.flows.record_plan_outcome(&d.project, "nocne-bledy", true);
+        assert!(plan_of(&d).unwrap().next_ms.is_some());
+        d.flows.record_plan_outcome(&d.project, "nocne-bledy", true);
+        let paused = plan_of(&d).unwrap();
+        assert_eq!(paused.next_ms, None);
+        assert_eq!(paused.consecutive_empty_runs, 3);
+        assert!(paused.why.as_deref().is_some_and(|w| w.contains("3")));
     }
 }

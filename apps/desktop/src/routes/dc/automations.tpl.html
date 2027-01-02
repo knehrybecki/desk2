@@ -34,6 +34,9 @@
                 <div class="job-name-col">
                   <h2 class="section clip">{{job.name}}</h2>
                   <span class="muted clip job-proj" title="{{job.projectHint}}">{{job.project}} · {{job.access}}</span>
+                  <sc-if value="{{job.attentionText}}" hint-placeholder-val="{{false}}">
+                    <span class="caption {{job.attentionClass}}">{{job.attentionText}}</span>
+                  </sc-if>
                 </div>
               </div>
               <div class="when">
@@ -49,6 +52,9 @@
                 <span class="muted caption num">{{job.lastTime}}</span>
               </div>
               <div class="row controls">
+                <sc-if value="{{job.canResume}}" hint-placeholder-val="{{false}}">
+                  <button class="btn-primary btn-sm" disabled="{{job.disabled}}" onClick="{{job.resume}}">Wznów</button>
+                </sc-if>
                 <button class="btn-ghost btn-sm run" disabled="{{job.cannotRun}}" data-busy="{{job.running}}" onClick="{{job.run}}" title="Uruchom teraz">
                   <sc-if value="{{job.ready}}" hint-placeholder-val="{{true}}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4a1 1 0 0 1 1.5-.9l13 8a1 1 0 0 1 0 1.8l-13 8A1 1 0 0 1 6 20z"/></svg>Uruchom</sc-if>
                   <sc-if value="{{job.running}}" hint-placeholder-val="{{false}}"><span class="dot dot--emerald is-work" style="--dot:10px" aria-hidden="true"></span>Pracuję</sc-if>

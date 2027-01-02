@@ -1575,12 +1575,29 @@ fn unfinished(steps: u32, used: &[String], words: &str, clean: &dyn Fn(&str) -> 
 /// All lifecycle events go to the main window. Only completed runs carry a
 /// reply destination, so skips and starts cannot send duplicate notifications.
 pub type Notify = Arc<dyn Fn(&Run, Option<&Bot>) + Send + Sync>;
+pub type LimitReader = Arc<dyn Fn(&str) -> Vec<(String, Option<crate::flow::run::Limit>)> + Send + Sync>;
+
+fn default_limit_reader() -> LimitReader {
+    Arc::new(|agent: &str| {
+        let now_s = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let Some(home) = dirs::home_dir() else { return vec![] };
+        let state_dir = home.join(".desk2").join("status");
+        crate::usage::usage(&[agent.to_string()], &state_dir, &home)
+            .into_iter()
+            .map(|u| (u.agent, crate::flow::limits::worst(&u.windows, now_s)))
+            .collect()
+    })
+}
 
 pub struct Automations {
     path: PathBuf,
     store: Mutex<StoreState>,
     runner: Arc<dyn BotRunner>,
     notify: Notify,
+    limit_reader: Mutex<LimitReader>,
     changes: tokio::sync::watch::Sender<()>,
     /// "Check again": every source looks at once.
     looks: tokio::sync::watch::Sender<()>,
@@ -2491,11 +2508,17 @@ impl Automations {
             path,
             runner,
             notify,
+            limit_reader: Mutex::new(default_limit_reader()),
             changes: tokio::sync::watch::channel(()).0,
             looks: tokio::sync::watch::channel(()).0,
             night: Mutex::new(None),
             merge_ms: wakes::MERGE_MS,
         }
+    }
+
+    #[cfg(test)]
+    pub fn set_limit_reader(&self, reader: LimitReader) {
+        *self.limit_reader.lock().unwrap_or_else(|e| e.into_inner()) = reader;
     }
 
     pub fn init_error(&self) -> Option<String> {
@@ -2758,7 +2781,7 @@ impl Automations {
                 .iter()
                 .find(|b| b.id == bot_id)
                 .ok_or("no such bot")?;
-            let bot = bot.clone();
+            let mut bot = bot.clone();
             if trigger == "catch-up" {
                 run.late = state.late.remove(bot_id);
             }
@@ -2777,7 +2800,7 @@ impl Automations {
                 .and_then(|m| m.get(&day))
                 .copied()
                 .unwrap_or(0);
-            let skip = if wake.is_some() {
+            let mut skip = if wake.is_some() {
                 None
             } else if respect_pause && bot.spec.paused {
                 Some("paused")
@@ -2788,6 +2811,40 @@ impl Automations {
             } else {
                 None
             };
+            // Scheduled starts check account limit reserve; manual "Run now" (respect_pause = false) always bypasses it.
+            if skip.is_none() && respect_pause && scheduled && wake.is_none() {
+                let reserve_pct = bot.spec.min_limit_reserve_pct.unwrap_or(30);
+                let readings = {
+                    let reader = self.limit_reader.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                    reader(&bot.spec.agent)
+                };
+                match crate::flow::limits::check_reserve(
+                    reserve_pct,
+                    Some(bot.spec.account_id.as_str()),
+                    bot.spec.auto_failover,
+                    &readings,
+                ) {
+                    crate::flow::limits::ReserveDecision::Wait { left_pct, required_pct, resets_ms } => {
+                        if let Some(stored) = next.bots.iter_mut().find(|b| b.id == bot_id) {
+                            stored.waiting_limit = Some(LimitWait { left_pct, required_pct, resets_ms });
+                        }
+                        skip = Some(LIMIT_RESERVE);
+                    }
+                    crate::flow::limits::ReserveDecision::Allow { account_id } => {
+                        if let Some(stored) = next.bots.iter_mut().find(|b| b.id == bot_id) {
+                            stored.waiting_limit = None;
+                        }
+                        if let Some(acc) = account_id.filter(|s| !s.is_empty() && s != "default") {
+                            bot.spec.account_id = acc;
+                        }
+                    }
+                    crate::flow::limits::ReserveDecision::Unknown => {
+                        if let Some(stored) = next.bots.iter_mut().find(|b| b.id == bot_id) {
+                            stored.waiting_limit = None;
+                        }
+                    }
+                }
+            }
             if let Some(why) = skip {
                 run.status = RunStatus::Skipped;
                 run.ended_ms = Some(at);
@@ -5046,7 +5103,8 @@ mod tests {
     fn empty_runs_auto_pause_no_action_and_resume() {
         let tmp = tempfile::tempdir().unwrap();
         let runner = Arc::new(FixedRunner(Mutex::new(Ok(String::new()))));
-        let e = Engine::with_runner(tmp.path().to_path_buf(), runner.clone());
+        let e = Automations::new(tmp.path(), runner.clone(), Arc::new(|_, _| {}));
+        e.set_limit_reader(Arc::new(|_| vec![]));
         let bot = e.create(spec("Guard")).unwrap();
 
         // 2 empty runs do not pause yet.
@@ -5081,5 +5139,29 @@ mod tests {
         // Resume clears paused state and reason.
         let resumed = e.set_paused(&bot.id, false).unwrap();
         assert!(!resumed.spec.paused && resumed.consecutive_empty_runs == 0 && resumed.pause_reason.is_none());
+    }
+
+    #[test]
+    fn limit_reserve_holds_schedule_and_allows_manual() {
+        let tmp = tempfile::tempdir().unwrap();
+        let runner = Arc::new(FixedRunner(Mutex::new(Ok("Wynik OK.".into()))));
+        let e = Automations::new(tmp.path(), runner, Arc::new(|_, _| {}));
+        // 18% left < 30% required
+        e.set_limit_reader(Arc::new(|_| vec![
+            ("acc-1".into(), Some(crate::flow::run::Limit { used: 82.0, resets_ms: 99_000 })),
+        ]));
+        let bot = e.create(spec("Nightly")).unwrap();
+
+        // Scheduled start is skipped and records waiting_limit without incrementing consecutive_empty_runs.
+        let skipped = e.run_blocking(&bot.id, "schedule", true).unwrap();
+        assert_eq!(skipped.status, RunStatus::Skipped);
+        assert_eq!(skipped.summary, LIMIT_RESERVE);
+        let b = e.list().into_iter().find(|b| b.id == bot.id).unwrap();
+        assert_eq!(b.waiting_limit, Some(LimitWait { left_pct: 18, required_pct: 30, resets_ms: 99_000 }));
+        assert_eq!(b.consecutive_empty_runs, 0);
+
+        // Manual "Run now" (respect_pause = false) bypasses limit reserve and runs.
+        let manual = e.run_blocking(&bot.id, "manual", false).unwrap();
+        assert_eq!(manual.status, RunStatus::Ok);
     }
 }
