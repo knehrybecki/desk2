@@ -1,0 +1,125 @@
+/* Własne zakazy projektu — wyłącznie tokeny z packages/ui/src/styles/tokens.css */
+*{box-sizing:border-box}
+body{margin:0;background:var(--stage);color:var(--fg);font:400 13px/1.45 Inter,system-ui,sans-serif;min-height:100vh}
+button,input,textarea{font:inherit;color:inherit}
+code,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
+.ic{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto}
+.ic svg{display:block}
+
+/* Pasek sterowania makietą */
+.demo-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 16px;background:var(--rail);border-bottom:1px solid var(--hairline);flex-wrap:wrap}
+.demo-bar-group{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.demo-title{font-size:12px;font-weight:600;color:var(--fg-muted);display:inline-flex;align-items:center;gap:6px}
+.demo-stage{display:flex;justify-content:center;padding:16px;min-height:calc(100vh - 48px)}
+
+/* Ramka okna Deska */
+.desk-win{width:100%;max-width:1240px;height:740px;background:var(--canvas);border:1px solid var(--hairline-strong);border-radius:16px;overflow:hidden;display:flex;flex-direction:column;box-shadow:var(--shadow-dialog)}
+.desk-win.is-narrow{max-width:800px;height:500px}
+.win-top{height:40px;padding:0 12px;background:var(--rail);border-bottom:1px solid var(--hairline);display:flex;align-items:center;justify-content:space-between;gap:12px;flex:0 0 auto}
+.win-dots{display:flex;gap:6px;align-items:center}
+.win-dot{width:10px;height:10px;border-radius:999px;background:var(--hairline-strong)}
+.win-path{font-size:12px;color:var(--fg-muted);display:flex;align-items:center;gap:6px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.win-body{flex:1 1 auto;min-height:0;display:flex;position:relative}
+
+/* Czat (lewa/główna kolumna) */
+.chat-col{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;background:var(--canvas)}
+.chat-head{padding:10px 16px;border-bottom:1px solid var(--hairline);display:flex;align-items:center;justify-content:space-between;gap:8px;flex:0 0 auto}
+.chat-agent{display:flex;align-items:center;gap:8px;min-width:0}
+.chat-agent-name{font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chat-agent-meta{font-size:11px;color:var(--fg-subtle)}
+.chat-scroll{flex:1 1 auto;min-height:0;overflow:auto;padding:16px 20px;display:flex;flex-direction:column;gap:16px}
+.msg-user{align-self:flex-end;max-width:78%;background:var(--elevated);border:1px solid var(--hairline);border-radius:16px 16px 4px 16px;padding:10px 12px;font-size:13px}
+.msg-agent{display:flex;flex-direction:column;gap:8px;max-width:92%}
+.msg-agent-row{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--fg-muted)}
+.msg-text{font-size:14px;line-height:1.5;color:var(--fg)}
+
+/* Karta zatrzymania / naruszenia w rozmowie */
+.guard-card{position:relative;border-radius:12px;border:1px solid var(--hairline-strong);background:var(--elevated);padding:12px;display:flex;flex-direction:column;gap:10px;overflow:hidden}
+.guard-card::before{content:"";position:absolute;inset:0 0 auto 0;height:64px;pointer-events:none}
+.guard-card.is-amber::before{background:linear-gradient(180deg,color-mix(in oklab,var(--amber) 18%,transparent),transparent)}
+.guard-card.is-amber{border-color:color-mix(in oklab,var(--amber) 45%,var(--hairline-strong))}
+.guard-card.is-rose::before{background:linear-gradient(180deg,color-mix(in oklab,var(--rose) 18%,transparent),transparent)}
+.guard-card.is-rose{border-color:color-mix(in oklab,var(--rose) 45%,var(--hairline-strong))}
+.guard-head{display:flex;align-items:flex-start;gap:10px;position:relative}
+.guard-icon{width:28px;height:28px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto}
+.guard-card.is-amber .guard-icon{background:color-mix(in oklab,var(--amber) 16%,transparent);color:var(--amber)}
+.guard-card.is-rose .guard-icon{background:color-mix(in oklab,var(--rose) 16%,transparent);color:var(--rose)}
+.guard-title{font-size:14px;font-weight:600;color:var(--fg)}
+.guard-sub{font-size:12px;color:var(--fg-muted);margin-top:2px}
+.guard-rule-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;color:var(--fg-muted)}
+.guard-box{background:var(--canvas);border:1px solid var(--hairline);border-radius:8px;padding:8px 10px;display:flex;flex-direction:column;gap:4px}
+.guard-cmd{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;color:var(--fg);word-break:break-word}
+.guard-file{display:flex;align-items:center;justify-content:space-between;gap:8px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
+.guard-file-tag{font-family:Inter,system-ui,sans-serif;font-size:11px;color:var(--rose);font-weight:500}
+.guard-note{font-size:12px;color:var(--fg-muted);display:flex;align-items:center;gap:6px}
+.guard-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding-top:2px}
+.guard-done{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--fg-muted);padding:8px 10px;border-radius:8px;background:var(--elevated);border:1px solid var(--hairline)}
+
+/* Prawy panel projektu (Zakazy) */
+.side-panel{width:420px;flex:0 0 420px;border-left:1px solid var(--hairline);background:var(--rail);display:flex;flex-direction:column;min-height:0}
+.desk-win.is-narrow .side-panel{position:absolute;top:0;right:0;bottom:0;width:min(380px,92%);z-index:5;box-shadow:var(--shadow-dialog)}
+.desk-win.is-narrow .side-panel.is-hidden{display:none}
+.panel-tabs{display:flex;align-items:center;gap:4px;padding:8px 12px;border-bottom:1px solid var(--hairline);flex:0 0 auto}
+.panel-tab{height:28px;padding:0 10px;border-radius:8px;border:1px solid transparent;background:transparent;color:var(--fg-muted);font-size:12px;font-weight:500;display:inline-flex;align-items:center;gap:6px;cursor:pointer}
+.panel-tab.is-on{background:var(--elevated);border-color:var(--hairline-strong);color:var(--fg)}
+.panel-scroll{flex:1 1 auto;min-height:0;overflow:auto;padding:12px;display:flex;flex-direction:column;gap:16px}
+
+/* Sekcje w panelu */
+.sec-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+.sec-title{font-size:12px;font-weight:600;color:var(--fg-muted);text-transform:none;display:inline-flex;align-items:center;gap:6px}
+.pill{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 6px;border-radius:4px;font-size:11px;font-weight:500;font-variant-numeric:tabular-nums;border:1px solid var(--hairline);background:var(--elevated);color:var(--fg-muted)}
+.pill.is-emerald{background:color-mix(in oklab,var(--emerald) 14%,transparent);border-color:color-mix(in oklab,var(--emerald) 35%,transparent);color:var(--emerald)}
+.pill.is-amber{background:color-mix(in oklab,var(--amber) 14%,transparent);border-color:color-mix(in oklab,var(--amber) 35%,transparent);color:var(--amber)}
+.pill.is-rose{background:color-mix(in oklab,var(--rose) 14%,transparent);border-color:color-mix(in oklab,var(--rose) 35%,transparent);color:var(--rose)}
+
+/* Kolejka propozycji */
+.prop-card{position:relative;border-radius:12px;border:1px solid color-mix(in oklab,var(--amber) 45%,var(--hairline-strong));background:var(--elevated);padding:12px;display:flex;flex-direction:column;gap:8px;overflow:hidden}
+.prop-card::before{content:"";position:absolute;inset:0 0 auto 0;height:48px;background:linear-gradient(180deg,color-mix(in oklab,var(--amber) 16%,transparent),transparent);pointer-events:none}
+.prop-meta{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px;color:var(--fg-muted);position:relative}
+.prop-who{display:inline-flex;align-items:center;gap:6px}
+.prop-text{font-size:13px;font-weight:600;color:var(--fg);position:relative}
+.prop-tech{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;background:var(--canvas);border:1px solid var(--hairline);border-radius:8px;padding:6px 8px;color:var(--fg-muted);word-break:break-word}
+.prop-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+
+/* Formularz dodawania zakazu słowami */
+.add-box{background:var(--elevated);border:1px solid var(--hairline-strong);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:8px}
+.add-input{width:100%;min-height:32px;padding:6px 10px;border-radius:8px;border:1px solid var(--hairline-strong);background:var(--canvas);color:var(--fg);font-size:13px;outline:none}
+.add-input:focus{border-color:var(--accent)}
+.add-preview{background:var(--canvas);border:1px solid var(--hairline);border-radius:8px;padding:8px 10px;display:flex;flex-direction:column;gap:4px;font-size:12px}
+.add-preview-row{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.add-preview-k{font-size:11px;color:var(--fg-subtle);min-width:68px}
+.add-err{font-size:12px;color:var(--rose);display:flex;align-items:center;gap:6px}
+
+/* Lista aktywnych reguł */
+.rule-list{display:flex;flex-direction:column;gap:8px}
+.rule-item{background:var(--elevated);border:1px solid var(--hairline);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:6px}
+.rule-item.is-off{opacity:0.65}
+.rule-top{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
+.rule-name{font-size:13px;font-weight:600;color:var(--fg);display:flex;align-items:center;gap:6px}
+.rule-pattern{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;color:var(--fg-muted);background:var(--canvas);border:1px solid var(--hairline);border-radius:6px;padding:4px 8px;word-break:break-word}
+.rule-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px;color:var(--fg-subtle);flex-wrap:wrap}
+
+/* Tabela ochrony agentów */
+.cov-card{background:var(--elevated);border:1px solid var(--hairline);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.cov-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 0;border-top:1px solid var(--hairline)}
+.cov-row:first-of-type{border-top:none;padding-top:0}
+.cov-who{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:500;color:var(--fg)}
+.cov-note{font-size:11px;color:var(--fg-subtle)}
+
+/* Przyciski (Tafla) */
+.btn{height:28px;padding:0 10px;border-radius:8px;border:1px solid var(--hairline-strong);background:var(--control);color:var(--fg);font-size:12px;font-weight:500;display:inline-flex;align-items:center;gap:6px;cursor:pointer;white-space:nowrap}
+.btn:hover{background:var(--control-hover)}
+.btn:disabled{opacity:0.5;cursor:not-allowed}
+.btn-primary{background:var(--cta-bg);color:var(--cta-fg);border-color:transparent}
+.btn-primary:hover{opacity:0.92;background:var(--cta-bg)}
+.btn-quiet{border-color:transparent;background:transparent;color:var(--fg-muted)}
+.btn-quiet:hover{background:var(--control-hover);color:var(--fg)}
+.btn-danger{color:var(--rose)}
+.btn.is-on{background:var(--elevated-2);border-color:var(--accent);color:var(--fg)}
+.icon-btn{width:28px;height:28px;padding:0;justify-content:center}
+
+/* Stan pusty i toast */
+.empty-box{background:var(--elevated);border:1px solid var(--hairline);border-radius:12px;padding:20px 12px;display:flex;flex-direction:column;align-items:center;text-align:center;gap:8px}
+.empty-title{font-size:13px;font-weight:600;color:var(--fg)}
+.empty-desc{font-size:12px;color:var(--fg-muted);max-width:280px}
+.toast-bar{position:absolute;left:16px;bottom:16px;z-index:10;background:var(--elevated);border:1px solid var(--hairline-strong);border-radius:12px;padding:8px 12px;display:flex;align-items:center;gap:8px;font-size:12px;box-shadow:var(--shadow-menu)}
