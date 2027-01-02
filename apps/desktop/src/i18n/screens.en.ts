@@ -3130,7 +3130,6 @@ export const screensEn: Record<string, string> = {
   "Przecinek i średnik nie są dozwolone — dodaj każde słowo osobno.": "Commas and semicolons are not allowed — add each word separately.",
   "Dodano: {heard} → {word}": "Added: {heard} → {word}",
   "Dodano słowo: {word}": "Added word: {word}",
-  "Wszystkie": "All",
   "Oczekujące": "Pending",
   "Szukaj słowa…": "Search words…",
   "Brak oczekujących kandydatów": "No pending candidates",
