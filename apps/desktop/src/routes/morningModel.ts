@@ -1,4 +1,4 @@
-import type { EveningMorning, EveningStep, Notice } from "@desk2/protocol";
+import type { EveningMorning, EveningStep, FlowMeasureOutcome, FlowMeasureRound, MorningMeasureReport, Notice } from "@desk2/protocol";
 import { answersOf } from "@/lib/notices";
 import { cardOf, picksOf, type ApprovalCard, type Asked, type QuestionCard } from "./startQuestions";
 
@@ -88,3 +88,36 @@ export const withSent = (batches: readonly Batch[], all: boolean, items: Sent[])
   const own = all ? -1 : batches.findIndex((b) => !b.all && b.items.every((x) => !x.undone));
   return own < 0 ? [...batches, { all, items }] : batches.map((b, i) => (i === own ? { ...b, items: [...b.items, ...items] } : b));
 };
+
+/** Top N kept rounds ordered by largest positive improvement delta. */
+export function bestMeasureRounds(report: MorningMeasureReport, limit = 3): FlowMeasureRound[] {
+  return report.rounds
+    .filter((r) => r.outcome === "kept")
+    .sort((a, b) => (b.delta ?? 0) - (a.delta ?? 0))
+    .slice(0, limit);
+}
+
+/** Counts of kept vs rejected rounds in a measured nightly report. */
+export function measureCounts(report: MorningMeasureReport): { total: number; kept: number; rejected: number } {
+  const kept = report.rounds.filter((r) => r.outcome === "kept").length;
+  return { total: report.rounds.length, kept, rejected: report.rounds.length - kept };
+}
+
+/** Percentage improvement from base to final (positive = improved in configured direction). */
+export function measureDeltaPercent(report: MorningMeasureReport): number | null {
+  if (report.base === 0) return null;
+  const diff = report.direction === "less" ? report.base - report.final : report.final - report.base;
+  return (diff / Math.abs(report.base)) * 100;
+}
+
+/** Human-readable Polish label for each round outcome (pass through `tr`). */
+export function measureOutcomeLabel(outcome: FlowMeasureOutcome): string {
+  switch (outcome) {
+    case "kept": return "Zostawiona";
+    case "worse": return "gorszy wynik";
+    case "noise": return "w granicy szumu";
+    case "tests_failed": return "testy nie przeszły";
+    case "touched_measure_file": return "agent dotknął pliku pomiaru";
+    case "measure_error": return "błąd pomiaru";
+  }
+}

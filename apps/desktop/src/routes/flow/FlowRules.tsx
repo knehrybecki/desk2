@@ -14,6 +14,12 @@ export function FlowRules({ def, git }: { def: FlowDef; git: boolean }) {
           <span>{r.text}</span>
         </div>
       ))}
+      {def.measure && (
+        <div>
+          <span className="caption muted">{tr("Hałas pomiarów czasu")}</span>
+          <span>{tr("Mierzy Desk, nie agent. Na zajętym komputerze czas może się wahać — dla pomiarów czasu zalecamy zasilacz i próg szumu min. 3–5%.")}</span>
+        </div>
+      )}
     </section>
   );
 }
