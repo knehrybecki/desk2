@@ -4,14 +4,17 @@ import {
   CHAT_CARD_FENCE,
   CHAT_CARD_KINDS,
   CHAT_CARD_LIMITS,
+  SCHEMAT_CHANGES,
   SCHEMAT_ICONS,
   type ChatCard,
   type ChatCardKind,
   type ChatCardParseResult,
   type OsItem,
+  type PlanPytanie,
   type PracaItem,
   type RysunekAlign,
   type RysunekStroke,
+  type SchematChange,
   type SchematEdge,
   type SchematIcon,
   type SchematNode,
@@ -358,9 +361,47 @@ function parsePorownanie(obj: Record<string, unknown>, tytul: string, tekst?: st
   };
 }
 
+function checkSchematChange(v: unknown, field: string): SchematChange | undefined | { err: string } {
+  if (v === undefined || v === null) return undefined;
+  if (typeof v === "string" && (SCHEMAT_CHANGES as readonly string[]).includes(v)) {
+    return v as SchematChange;
+  }
+  return { err: `${field} must be nowy|zmieniony|usuniety` };
+}
+
+function isSafeRelativeFilePath(ref: string): boolean {
+  const trimmed = ref.trim();
+  if (!trimmed || trimmed.length > CHAT_CARD_LIMITS.porownanie.maxRefChars) return false;
+  if (hasUnsafeCardText(trimmed)) return false;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed)) return false;
+  if (trimmed.startsWith("/") || trimmed.startsWith("\\") || trimmed.startsWith("~")) return false;
+  if (trimmed.includes("\\") || trimmed.includes("\0")) return false;
+  const segments = trimmed.split("/");
+  if (segments.some((seg) => seg === ".." || seg === "" || seg === ".")) return false;
+  return /^[a-z0-9._/\- @[\]]+$/i.test(trimmed);
+}
+
 function parseSchemat(obj: Record<string, unknown>, tytul: string, tekst?: string, brak?: string): ChatCardParseResult {
   if (!Array.isArray(obj.wezly) || obj.wezly.length > CHAT_CARD_LIMITS.schemat.maxNodes) {
     return invalid(`wezly must be an array of at most ${CHAT_CARD_LIMITS.schemat.maxNodes} nodes`, obj);
+  }
+  let tryb: "plan" | undefined;
+  if (obj.tryb !== undefined && obj.tryb !== null) {
+    if (obj.tryb !== "plan") return invalid("tryb must be plan", obj);
+    tryb = "plan";
+  }
+  let wersja: number | undefined;
+  if (obj.wersja !== undefined && obj.wersja !== null) {
+    const ver = checkNum(obj.wersja, 1, 999, "wersja");
+    if (isErr(ver) || !Number.isInteger(ver)) return invalid("wersja must be an integer 1..999", obj);
+    wersja = ver;
+  }
+  let artefaktId: string | undefined;
+  if (obj.artefaktId !== undefined && obj.artefaktId !== null) {
+    const aid = checkStr(obj.artefaktId, 120, "artefaktId");
+    if (isErr(aid)) return invalid(aid.err, obj);
+    if (!/^[a-z0-9][a-z0-9._-]{0,119}$/i.test(aid)) return invalid("artefaktId has invalid characters", obj);
+    artefaktId = aid;
   }
   const nodeIds = new Set<string>();
   const wezly: SchematNode[] = [];
@@ -383,7 +424,29 @@ function parseSchemat(obj: Record<string, unknown>, tytul: string, tekst?: strin
         return invalid(`wezly[${i}].ikona is unknown`, obj);
       }
     }
-    wezly.push({ id, nazwa, ...(ikona ? { ikona } : {}), opis });
+    const zmiana = checkSchematChange(raw.zmiana, `wezly[${i}].zmiana`);
+    if (isErr(zmiana)) return invalid(zmiana.err, obj);
+    let pliki: string[] | undefined;
+    if (raw.pliki !== undefined && raw.pliki !== null) {
+      if (!Array.isArray(raw.pliki) || raw.pliki.length > CHAT_CARD_LIMITS.schemat.maxFilesPerNode) {
+        return invalid(`wezly[${i}].pliki must have at most ${CHAT_CARD_LIMITS.schemat.maxFilesPerNode} paths`, obj);
+      }
+      pliki = [];
+      for (let f = 0; f < raw.pliki.length; f += 1) {
+        const p = checkStr(raw.pliki[f], CHAT_CARD_LIMITS.porownanie.maxRefChars, `wezly[${i}].pliki[${f}]`);
+        if (isErr(p)) return invalid(p.err, obj);
+        if (!isSafeRelativeFilePath(p)) return invalid(`wezly[${i}].pliki[${f}] must be a safe relative path`, obj);
+        pliki.push(p);
+      }
+    }
+    wezly.push({
+      id,
+      nazwa,
+      ...(ikona ? { ikona } : {}),
+      opis,
+      ...(zmiana ? { zmiana } : {}),
+      ...(pliki && pliki.length ? { pliki } : {}),
+    });
   }
   if (!Array.isArray(obj.linie) || obj.linie.length > CHAT_CARD_LIMITS.schemat.maxEdges) {
     return invalid(`linie must be an array of at most ${CHAT_CARD_LIMITS.schemat.maxEdges} edges`, obj);
@@ -391,8 +454,8 @@ function parseSchemat(obj: Record<string, unknown>, tytul: string, tekst?: strin
   const linie: SchematEdge[] = [];
   for (let i = 0; i < obj.linie.length; i += 1) {
     const raw = obj.linie[i];
-    if (!Array.isArray(raw) || raw.length < 2 || raw.length > 3) {
-      return invalid(`linie[${i}] must be [from, to, label?]`, obj);
+    if (!Array.isArray(raw) || raw.length < 2 || raw.length > 4) {
+      return invalid(`linie[${i}] must be [from, to, label?, change?]`, obj);
     }
     const from = checkStr(raw[0], CHAT_CARD_LIMITS.maxIdChars, `linie[${i}][0]`);
     if (isErr(from)) return invalid(from.err, obj);
@@ -403,7 +466,11 @@ function parseSchemat(obj: Record<string, unknown>, tytul: string, tekst?: strin
     }
     const label = raw[2] !== undefined ? checkOptStr(raw[2], CHAT_CARD_LIMITS.maxLabelChars, `linie[${i}][2]`) : undefined;
     if (isErr(label)) return invalid(label.err, obj);
-    linie.push(label ? [from, to, label] : [from, to]);
+    const edgeChange = raw[3] !== undefined ? checkSchematChange(raw[3], `linie[${i}][3]`) : undefined;
+    if (isErr(edgeChange)) return invalid(edgeChange.err, obj);
+    if (edgeChange) linie.push([from, to, label ?? "", edgeChange]);
+    else if (label) linie.push([from, to, label]);
+    else linie.push([from, to]);
   }
   let powrot: [string, string, string] | undefined;
   if (obj.powrot !== undefined && obj.powrot !== null) {
@@ -421,6 +488,53 @@ function parseSchemat(obj: Record<string, unknown>, tytul: string, tekst?: strin
     if (isErr(label)) return invalid(label.err, obj);
     powrot = [from, to, label];
   }
+  let pytania: PlanPytanie[] | undefined;
+  if (obj.pytania !== undefined && obj.pytania !== null) {
+    if (!Array.isArray(obj.pytania) || obj.pytania.length > CHAT_CARD_LIMITS.schemat.maxQuestions) {
+      return invalid(`pytania must have at most ${CHAT_CARD_LIMITS.schemat.maxQuestions} items`, obj);
+    }
+    const seenQ = new Set<string>();
+    pytania = [];
+    for (let i = 0; i < obj.pytania.length; i += 1) {
+      const raw = obj.pytania[i];
+      if (!isPlainObject(raw)) return invalid(`pytania[${i}] must be an object`, obj);
+      const id = checkStr(raw.id, CHAT_CARD_LIMITS.maxIdChars, `pytania[${i}].id`);
+      if (isErr(id)) return invalid(id.err, obj);
+      if (seenQ.has(id)) return invalid(`duplicate pytanie id: ${id}`, obj);
+      seenQ.add(id);
+      const gdzie = checkStr(raw.gdzie, CHAT_CARD_LIMITS.maxTitleChars, `pytania[${i}].gdzie`);
+      if (isErr(gdzie)) return invalid(gdzie.err, obj);
+      const pytanie = checkStr(raw.pytanie, CHAT_CARD_LIMITS.maxShortTextChars, `pytania[${i}].pytanie`);
+      if (isErr(pytanie)) return invalid(pytanie.err, obj);
+      const krotko = checkOptStr(raw.krotko, CHAT_CARD_LIMITS.maxTitleChars, `pytania[${i}].krotko`);
+      if (isErr(krotko)) return invalid(krotko.err, obj);
+      if (!Array.isArray(raw.opcje) || raw.opcje.length < 1 || raw.opcje.length > CHAT_CARD_LIMITS.sprawy.maxOptions) {
+        return invalid(`pytania[${i}].opcje must have 1..${CHAT_CARD_LIMITS.sprawy.maxOptions} options`, obj);
+      }
+      const opcje: string[] = [];
+      for (let j = 0; j < raw.opcje.length; j += 1) {
+        const opt = checkStr(raw.opcje[j], CHAT_CARD_LIMITS.sprawy.maxOptionChars, `pytania[${i}].opcje[${j}]`);
+        if (isErr(opt)) return invalid(opt.err, obj);
+        opcje.push(opt);
+      }
+      const polecane = checkOptStr(raw.polecane, CHAT_CARD_LIMITS.sprawy.maxOptionChars, `pytania[${i}].polecane`);
+      if (isErr(polecane)) return invalid(polecane.err, obj);
+      if (polecane && !opcje.includes(polecane)) {
+        return invalid(`pytania[${i}].polecane must match one of opcje`, obj);
+      }
+      const powod = checkOptStr(raw.powod, CHAT_CARD_LIMITS.schemat.maxReasonChars, `pytania[${i}].powod`);
+      if (isErr(powod)) return invalid(powod.err, obj);
+      pytania.push({
+        id,
+        gdzie,
+        pytanie,
+        ...(krotko ? { krotko } : {}),
+        opcje,
+        ...(polecane ? { polecane } : {}),
+        ...(powod ? { powod } : {}),
+      });
+    }
+  }
   return {
     status: "ok",
     card: {
@@ -428,9 +542,13 @@ function parseSchemat(obj: Record<string, unknown>, tytul: string, tekst?: strin
       tytul,
       ...(tekst ? { tekst } : {}),
       ...(brak ? { brak } : {}),
+      ...(tryb ? { tryb } : {}),
+      ...(wersja !== undefined ? { wersja } : {}),
+      ...(artefaktId ? { artefaktId } : {}),
       wezly,
       linie,
       ...(powrot ? { powrot } : {}),
+      ...(pytania && pytania.length ? { pytania } : {}),
     },
     empty: wezly.length === 0,
   };

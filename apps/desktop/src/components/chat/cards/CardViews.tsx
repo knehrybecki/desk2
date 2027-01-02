@@ -1,13 +1,19 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import {
   computeWykresScale,
+  diffPlanCards,
   formatCardDecimal1,
   formatDuration,
   formatMinutesClock,
+  formatPlanReply,
   formatSprawyReply,
+  isPlanSchemat,
+  layoutSchemat,
   osRatio,
   pracaStatusLabel,
   rysunekStrokePath,
+  schematChangeLabel,
+  schematEdgeKey,
   summarizeOs,
   userSketchPath,
   type OsCard,
@@ -548,15 +554,399 @@ export function PorownanieView({
   );
 }
 
-export function SchematView({
+function PlanSchematView({
   card,
   draft,
   updateDraft,
+  stale,
+  env,
 }: {
   card: SchematCard;
   draft: CardDraftState;
   updateDraft: UpdateDraft;
+  stale: boolean;
+  env: ChatCardEnv;
 }) {
+  const tr = useTr();
+  const { lang } = usePrefs();
+  const locale = lang === "en" ? "en" : "pl";
+  const markerId = `gpl-arrow-${useId().replace(/[^a-z\d]/gi, "")}`;
+  const sendingRef = useRef(false);
+
+  const [prevCard, setPrevCard] = useState<SchematCard | null>(null);
+  const [viewingPrev, setViewingPrev] = useState(false);
+  const [showPreview, setShowPreview] = useState(false);
+  const [commentInput, setCommentInput] = useState("");
+
+  useEffect(() => {
+    let alive = true;
+    setPrevCard(null);
+    setViewingPrev(false);
+    if (!card.artefaktId || !card.wersja || card.wersja <= 1 || !env.resolvePlanVersion) return;
+    void env
+      .resolvePlanVersion(card.artefaktId, card.wersja - 1)
+      .then((loaded) => {
+        if (alive && loaded) setPrevCard(loaded);
+      })
+      .catch(() => {
+        if (alive) setPrevCard(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [card.artefaktId, card.wersja, env.resolvePlanVersion]);
+
+  const shownCard = viewingPrev && prevCard ? prevCard : card;
+  const layout = layoutSchemat(shownCard);
+  const diff = prevCard && !viewingPrev ? diffPlanCards(prevCard, card) : null;
+  const showDiff = Boolean(diff?.hasChanges && draft.planShowDiff);
+
+  const defaultKey = shownCard.wezly[0] ? `node:${shownCard.wezly[0].id}` : null;
+  const selectedKey = draft.planSelectedKey ?? defaultKey;
+  const isNode = !selectedKey || selectedKey.startsWith("node:");
+  const selectedId = selectedKey ? selectedKey.slice(5) : "";
+  const selectedNode = isNode ? shownCard.wezly.find((n) => n.id === selectedId) ?? shownCard.wezly[0] : undefined;
+  const selectedEdge = !isNode ? shownCard.linie.find((e) => schematEdgeKey(e[0], e[1]) === selectedId) : undefined;
+  const effectiveKey = selectedNode
+    ? `node:${selectedNode.id}`
+    : selectedEdge
+      ? `edge:${schematEdgeKey(selectedEdge[0], selectedEdge[1])}`
+      : null;
+
+  useEffect(() => {
+    setCommentInput(effectiveKey ? draft.planComments[effectiveKey] ?? "" : "");
+  }, [effectiveKey, draft.planComments]);
+
+  const locked = stale || draft.planSent || draft.sending;
+  const commentCount = Object.values(draft.planComments).filter((v) => v.trim().length > 0).length;
+  const questions = card.pytania ?? [];
+  const answeredCount = questions.filter((q) => Boolean(draft.choices[q.id])).length;
+  const replyText = formatPlanReply(card, draft.planComments, draft.choices, locale);
+
+  const selectTarget = (key: string) => {
+    updateDraft((p) => ({ ...p, planSelectedKey: key }));
+  };
+
+  const saveComment = () => {
+    if (locked || !effectiveKey) return;
+    const trimmed = commentInput.trim();
+    updateDraft((p) => {
+      const next = { ...p.planComments };
+      if (trimmed) next[effectiveKey] = trimmed;
+      else delete next[effectiveKey];
+      return { ...p, planComments: next };
+    });
+  };
+
+  const clearComment = () => {
+    if (locked || !effectiveKey) return;
+    setCommentInput("");
+    updateDraft((p) => {
+      const next = { ...p.planComments };
+      delete next[effectiveKey];
+      return { ...p, planComments: next };
+    });
+  };
+
+  const pickQuestion = (qid: string, opt: string) => {
+    if (locked) return;
+    updateDraft((p) => ({
+      ...p,
+      choices: { ...p.choices, [qid]: p.choices[qid] === opt ? "" : opt },
+    }));
+  };
+
+  const submitPlan = () => {
+    if (locked || sendingRef.current || !env.sendMessage) return;
+    sendingRef.current = true;
+    updateDraft((p) => ({ ...p, sending: true, planSent: true }));
+    try {
+      env.sendMessage(replyText);
+      updateDraft((p) => ({ ...p, sending: false }));
+    } catch (err) {
+      sendingRef.current = false;
+      updateDraft((p) => ({ ...p, sending: false, planSent: false }));
+      throw err;
+    }
+  };
+
+  const diffNodeSet = new Set(diff ? [...diff.addedNodes, ...diff.changedNodes] : []);
+
+  return (
+    <div className="gpl">
+      <div className="gpl-bar">
+        <div className="gpl-legend">
+          <span className="gpl-b" data-ch="nowy">{schematChangeLabel("nowy", locale)}</span>
+          <span className="gpl-b" data-ch="zmieniony">{schematChangeLabel("zmieniony", locale)}</span>
+          <span className="gpl-b" data-ch="usuniety">{schematChangeLabel("usuniety", locale)}</span>
+          <span className="gpl-b">{schematChangeLabel(undefined, locale)}</span>
+        </div>
+        {prevCard && card.wersja && (
+          <div className="gpl-ver">
+            <div className="gseg" role="group" aria-label={tr("Wersja planu")}>
+              <button type="button" aria-pressed={viewingPrev} onClick={() => setViewingPrev(true)}>
+                v{card.wersja - 1}
+              </button>
+              <button type="button" aria-pressed={!viewingPrev} onClick={() => setViewingPrev(false)}>
+                v{card.wersja}
+              </button>
+            </div>
+            {!viewingPrev && (
+              <button
+                type="button"
+                className="gp"
+                aria-pressed={draft.planShowDiff}
+                onClick={() => updateDraft((p) => ({ ...p, planShowDiff: !p.planShowDiff }))}
+              >
+                {tr("Pokaż różnice")}
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {showDiff && diff && (
+        <div className="gpl-diff" role="status">
+          <strong>{tr("Zmiany względem poprzedniej wersji")}:</strong>
+          {diff.addedNodes.length > 0 && <span className="gpl-b" data-ch="nowy">+{diff.addedNodes.length}</span>}
+          {diff.changedNodes.length > 0 && <span className="gpl-b" data-ch="zmieniony">~{diff.changedNodes.length}</span>}
+          {diff.removedNodes.length > 0 && <span className="gpl-b" data-ch="usuniety">−{diff.removedNodes.length}</span>}
+          {diff.resolvedQuestions.length > 0 && (
+            <span className="gmut">
+              {tr("Zamknięte pytania")}: {diff.resolvedQuestions.length}
+            </span>
+          )}
+        </div>
+      )}
+
+      <div className="gpl-grid">
+        <div className="gpl-canvas">
+          <svg
+            className="gpl-svg"
+            viewBox={`0 0 ${layout.width} ${layout.height}`}
+            role="img"
+            aria-label={shownCard.tytul}
+          >
+            <defs>
+              <marker id={markerId} viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--fg-subtle)" />
+              </marker>
+            </defs>
+            {layout.edges.map((e) => {
+              const key = `edge:${e.key}`;
+              const sel = effectiveKey === key;
+              const hasNote = Boolean(draft.planComments[key]?.trim());
+              const labelText = e.label || `${e.from} → ${e.to}`;
+              const pw = Math.max(68, labelText.length * 6.4 + (hasNote ? 24 : 14));
+              return (
+                <g
+                  key={e.key}
+                  className="gpl-edge"
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`${tr("Połączenie")}: ${labelText}`}
+                  data-ch={e.zmiana ?? ""}
+                  data-sel={sel ? "true" : undefined}
+                  onClick={() => selectTarget(key)}
+                  onKeyDown={(ev) => {
+                    if (ev.key === "Enter" || ev.key === " ") {
+                      ev.preventDefault();
+                      selectTarget(key);
+                    }
+                  }}
+                >
+                  <path className="gpl-ehit" d={e.d} />
+                  <path className="gpl-eline" d={e.d} markerEnd={`url(#${markerId})`} />
+                  {e.label && (
+                    <>
+                      <rect className="gpl-epill" x={e.mx - pw / 2} y={e.my - 11} width={pw} height={22} rx={6} />
+                      <text className="gpl-elbl" x={e.mx} y={e.my + 4} textAnchor="middle">
+                        {e.label}{hasNote ? " · 1" : ""}
+                      </text>
+                    </>
+                  )}
+                </g>
+              );
+            })}
+            {layout.nodes.map((pn) => {
+              const key = `node:${pn.node.id}`;
+              const sel = effectiveKey === key;
+              const hasNote = Boolean(draft.planComments[key]?.trim());
+              const isDiff = showDiff && diffNodeSet.has(pn.node.id);
+              return (
+                <g
+                  key={pn.node.id}
+                  className="gpl-node"
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`${pn.node.nazwa} (${schematChangeLabel(pn.node.zmiana, locale)})`}
+                  data-ch={pn.node.zmiana ?? ""}
+                  data-sel={sel ? "true" : undefined}
+                  onClick={() => selectTarget(key)}
+                  onKeyDown={(ev) => {
+                    if (ev.key === "Enter" || ev.key === " ") {
+                      ev.preventDefault();
+                      selectTarget(key);
+                    }
+                  }}
+                >
+                  {isDiff && (
+                    <rect className="gpl-dring" x={pn.x - 4} y={pn.y - 4} width={pn.w + 8} height={pn.h + 8} rx={15} />
+                  )}
+                  <rect className="gpl-nbox" x={pn.x} y={pn.y} width={pn.w} height={pn.h} rx={12} />
+                  <text className="gpl-ntag" x={pn.x + 12} y={pn.y + 21}>
+                    {schematChangeLabel(pn.node.zmiana, locale)}
+                  </text>
+                  {hasNote && (
+                    <>
+                      <rect className="gpl-nbadge" x={pn.x + pn.w - 58} y={pn.y + 8} width={48} height={18} rx={4} />
+                      <text className="gpl-nbadge-t" x={pn.x + pn.w - 34} y={pn.y + 20} textAnchor="middle">
+                        {tr("Uwaga")}
+                      </text>
+                    </>
+                  )}
+                  <text className="gpl-ntitle" x={pn.x + 12} y={pn.y + 44}>{pn.node.nazwa}</text>
+                  {pn.node.pliki?.[0] && (
+                    <text className="gpl-nsub" x={pn.x + 12} y={pn.y + 62}>
+                      {pn.node.pliki[0].split("/").pop()}
+                    </text>
+                  )}
+                </g>
+              );
+            })}
+          </svg>
+        </div>
+
+        <div className="gpl-side">
+          {(selectedNode || selectedEdge) && (
+            <div className="gpl-box">
+              <div className="gpl-box-h">
+                <strong>
+                  {selectedNode
+                    ? selectedNode.nazwa
+                    : `${selectedEdge![0]} → ${selectedEdge![1]}${selectedEdge![2] ? ` (${selectedEdge![2]})` : ""}`}
+                </strong>
+                <span className="gpl-b" data-ch={selectedNode ? selectedNode.zmiana ?? "" : selectedEdge![3] ?? ""}>
+                  {schematChangeLabel(selectedNode ? selectedNode.zmiana : selectedEdge![3], locale)}
+                </span>
+              </div>
+              <p className="gmut">
+                {selectedNode
+                  ? selectedNode.opis
+                  : tr("Kliknij pole niżej, aby dopiąć uwagę do tego połączenia.")}
+              </p>
+              {selectedNode?.pliki?.length ? (
+                <div className="gpl-files">
+                  {selectedNode.pliki.map((f) => <span key={f} className="gpl-file">{f}</span>)}
+                </div>
+              ) : null}
+              <textarea
+                className="gpl-ta"
+                aria-label={tr("Twoja uwaga do tego elementu")}
+                placeholder={tr("Napisz uwagę do tego elementu…")}
+                value={commentInput}
+                disabled={locked}
+                onChange={(e) => setCommentInput(e.target.value)}
+              />
+              <div className="grz">
+                <button type="button" className="gp" disabled={locked} onClick={saveComment}>
+                  {tr("Zapisz uwagę")}
+                </button>
+                {effectiveKey && draft.planComments[effectiveKey] && (
+                  <button type="button" className="gp" disabled={locked} onClick={clearComment}>
+                    {tr("Usuń uwagę")}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {questions.length > 0 && (
+            <div className="gpl-qs">
+              {questions.map((q) => (
+                <div key={q.id} className="gpl-box">
+                  <span className="gmut">{q.gdzie}</span>
+                  <p className="gpl-qt">{q.pytanie}</p>
+                  <div className="gpl-opts" role="group" aria-label={q.pytanie}>
+                    {q.opcje.map((opt) => (
+                      <button
+                        key={opt}
+                        type="button"
+                        className="gp gpl-opt"
+                        aria-pressed={draft.choices[q.id] === opt}
+                        disabled={locked}
+                        onClick={() => pickQuestion(q.id, opt)}
+                      >
+                        <span>{opt}</span>
+                        {q.polecane === opt && <span className="gpl-rec">{tr("Polecane")}</span>}
+                      </button>
+                    ))}
+                  </div>
+                  {q.powod && <span className="gmut">{q.powod}</span>}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {showPreview && (
+        <div className="gw">
+          <span className="gmut">{tr("Wyślesz")}</span>
+          <p className="gw-t">{replyText}</p>
+        </div>
+      )}
+
+      <div className="gpl-foot">
+        <div className="gpl-fmeta">
+          <span className="gnum">
+            {tr("Uwagi")}: {commentCount}
+            {questions.length > 0 ? ` · ${tr("Decyzje")}: ${answeredCount}/${questions.length}` : ""}
+          </span>
+          <span className="gmut">
+            {tr("Zatwierdzenie planu nie daje zgody na narzędzia. Hamulec bezpieczeństwa działa jak dotąd.")}
+          </span>
+        </div>
+        {stale ? (
+          <span className="gmut">{tr("Ten plan jest już zamknięty.")}</span>
+        ) : draft.planSent ? (
+          <span className="gmut">{tr("Wysłane. Kolejną zmianę dopiszesz w rozmowie.")}</span>
+        ) : (
+          <div className="grz">
+            <button type="button" className="gp" onClick={() => setShowPreview((v) => !v)}>
+              {showPreview ? tr("Ukryj podgląd") : tr("Podgląd wiadomości")}
+            </button>
+            <button
+              type="button"
+              className="gp gl"
+              disabled={!env.sendMessage || draft.sending}
+              onClick={submitPlan}
+            >
+              {commentCount > 0 ? tr("Wyślij uwagi do planu") : tr("Zatwierdź plan")}
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function SchematView({
+  card,
+  draft,
+  updateDraft,
+  stale,
+  env,
+}: {
+  card: SchematCard;
+  draft: CardDraftState;
+  updateDraft: UpdateDraft;
+  stale: boolean;
+  env: ChatCardEnv;
+}) {
+  if (isPlanSchemat(card)) {
+    return <PlanSchematView card={card} draft={draft} updateDraft={updateDraft} stale={stale} env={env} />;
+  }
   const defaultId = card.wezly[Math.min(1, Math.max(0, card.wezly.length - 1))]?.id ?? null;
   const activeId = draft.activeNode && card.wezly.some((n) => n.id === draft.activeNode) ? draft.activeNode : defaultId;
   const active = card.wezly.find((n) => n.id === activeId) ?? card.wezly[0];

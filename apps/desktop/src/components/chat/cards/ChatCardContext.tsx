@@ -1,4 +1,5 @@
 import { createContext, useContext, type ReactNode } from "react";
+import type { SchematCard } from "@desk2/protocol";
 import type { PickedAttachment } from "@/lib/chatStore";
 
 export interface ChatCardEnv {
@@ -21,6 +22,8 @@ export interface ChatCardEnv {
   madePicture?: (id: string) => Promise<string>;
   /** Resolve a safe `artifact:<id>` or relative project path to a displayable URL (`still` iframe or data URL). */
   resolveImage?: (ref: string) => Promise<{ kind: "image" | "frame"; url: string } | null>;
+  /** Load an earlier version of a plan `schemat` card from Desk artifacts for v1 -> v2 comparison. */
+  resolvePlanVersion?: (artefaktId: string, version: number) => Promise<SchematCard | null>;
 }
 
 const DEFAULT_ENV: ChatCardEnv = {

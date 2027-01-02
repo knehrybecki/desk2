@@ -1,0 +1,1223 @@
+<!doctype html>
+<html lang="pl" data-theme="obsidian">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Schemat planu agenta z komentarzami — Makieta Desk 2.0</title>
+<style>
+/* Tokeny Desk 2.0 (packages/ui/src/styles/tokens.css) */
+:root, [data-theme="obsidian"] {
+  --stage: #0A0A0B;
+  --canvas: #0E0E10;
+  --panel: #0E0E10;
+  --rail: #121215;
+  --elevated: #17171B;
+  --elevated-2: #1F1F24;
+  --hairline: rgba(255,255,255,0.08);
+  --hairline-strong: rgba(255,255,255,0.15);
+  --fg: #F2F2F5;
+  --fg-muted: #B8B8C2;
+  --fg-subtle: #9A9AA6;
+  --accent: #8EA8CF;
+  --focus-ring: #8EA8CF;
+  --emerald: #5CC292;
+  --amber: #DEB055;
+  --rose: #E5827E;
+  --cta-bg: #F2F2F5;
+  --cta-fg: #0A0A0B;
+  --control: color-mix(in oklab, var(--hairline-strong) 32%, transparent);
+  --control-hover: color-mix(in oklab, var(--hairline-strong) 64%, transparent);
+  --control-on: var(--hairline-strong);
+  --control-field: color-mix(in oklab, var(--hairline-strong) 32%, var(--canvas));
+  --shadow-window: 0 24px 64px -20px rgba(0,0,0,0.75), 0 0 0 1px var(--hairline);
+  color-scheme: dark;
+}
+[data-theme="light"] {
+  --stage: #ECECEF;
+  --canvas: #F7F7F8;
+  --panel: #F7F7F8;
+  --rail: #F1F1F4;
+  --elevated: #FFFFFF;
+  --elevated-2: #EFEFF3;
+  --hairline: rgba(15,23,42,0.09);
+  --hairline-strong: rgba(15,23,42,0.17);
+  --fg: #111114;
+  --fg-muted: #44444D;
+  --fg-subtle: #5E5E68;
+  --accent: #365694;
+  --focus-ring: #365694;
+  --emerald: #226845;
+  --amber: #7B4A04;
+  --rose: #AC2828;
+  --cta-bg: #111114;
+  --cta-fg: #FFFFFF;
+  --control: var(--elevated);
+  --control-hover: color-mix(in oklab, var(--elevated-2) 60%, var(--elevated));
+  --control-on: color-mix(in oklab, var(--fg) 10%, var(--elevated));
+  --control-field: var(--elevated);
+  --shadow-window: 0 20px 56px -20px rgba(15,23,42,0.22), 0 0 0 1px var(--hairline);
+  color-scheme: light;
+}
+:root {
+  --space-1: 4px;
+  --space-1-5: 6px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --text-micro: 11px;
+  --text-ui: 12px;
+  --text-body: 13px;
+  --text-section: 14px;
+  --text-subheading: 16px;
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-xl: 12px;
+  --radius-2xl: 16px;
+  --radius-full: 9999px;
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+* { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  padding: 0;
+  background: var(--stage);
+  color: var(--fg);
+  font-family: var(--font-sans);
+  font-size: var(--text-body);
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
+button, input, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+button:focus-visible, textarea:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* Pasek sterowania makietą */
+.demo-bar {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-4);
+  background: var(--rail);
+  border-bottom: 1px solid var(--hairline);
+}
+.demo-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-ui);
+  font-weight: 600;
+}
+.demo-tag {
+  font-size: var(--text-micro);
+  font-weight: 500;
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--control);
+  color: var(--fg-muted);
+}
+.demo-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* Wspólne kontrolki (Tafla) */
+.seg {
+  display: inline-flex;
+  padding: 2px;
+  gap: 2px;
+  border-radius: var(--radius-md);
+  background: var(--canvas);
+  border: 1px solid var(--hairline);
+}
+.seg button {
+  border: 0;
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: var(--text-ui);
+  padding: 4px 10px;
+  border-radius: 6px;
+  min-height: 26px;
+  transition: transform 140ms ease, background 140ms ease, color 140ms ease;
+}
+.seg button:active { transform: scale(0.97); }
+.seg button[aria-pressed="true"] {
+  background: var(--elevated-2);
+  color: var(--fg);
+  font-weight: 500;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1-5);
+  min-height: 28px;
+  padding: 4px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--hairline-strong);
+  background: var(--control);
+  color: var(--fg);
+  font-size: var(--text-ui);
+  font-weight: 500;
+  transition: transform 140ms ease, background 140ms ease;
+}
+.btn:hover:not(:disabled) { background: var(--control-hover); }
+.btn:active:not(:disabled) { transform: scale(0.97); }
+.btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.btn-primary {
+  background: var(--cta-bg);
+  color: var(--cta-fg);
+  border-color: transparent;
+  padding: 6px 14px;
+  min-height: 32px;
+}
+.btn-primary:hover:not(:disabled) { opacity: 0.92; background: var(--cta-bg); }
+.btn-quiet {
+  background: transparent;
+  border-color: transparent;
+  color: var(--fg-muted);
+}
+.btn-quiet:hover:not(:disabled) { background: var(--control); color: var(--fg); }
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-micro);
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.badge-nowy {
+  color: var(--emerald);
+  background: color-mix(in oklab, var(--emerald) 14%, transparent);
+  border: 1px solid color-mix(in oklab, var(--emerald) 35%, transparent);
+}
+.badge-zmieniony {
+  color: var(--amber);
+  background: color-mix(in oklab, var(--amber) 14%, transparent);
+  border: 1px solid color-mix(in oklab, var(--amber) 35%, transparent);
+}
+.badge-usuniety {
+  color: var(--rose);
+  background: color-mix(in oklab, var(--rose) 14%, transparent);
+  border: 1px solid color-mix(in oklab, var(--rose) 35%, transparent);
+}
+.badge-neutral {
+  color: var(--fg-muted);
+  background: var(--control);
+  border: 1px solid var(--hairline);
+}
+.badge-accent {
+  color: var(--accent);
+  background: color-mix(in oklab, var(--accent) 14%, transparent);
+  border: 1px solid color-mix(in oklab, var(--accent) 35%, transparent);
+}
+
+/* Scena makiety */
+.stage-wrap {
+  padding: var(--space-5);
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+}
+
+/* Ramka okna Deska */
+.desk-frame {
+  width: 100%;
+  max-width: 1180px;
+  background: var(--canvas);
+  border-radius: var(--radius-2xl);
+  box-shadow: var(--shadow-window);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.desk-frame[data-vp="compact"] {
+  width: 800px;
+  max-width: 800px;
+  height: 500px;
+}
+.desk-frame[data-vp="mobile"] {
+  width: 390px;
+  max-width: 390px;
+  min-height: 760px;
+  border-radius: 30px;
+  border: 4px solid var(--elevated-2);
+}
+
+/* Nagłówek karty planu */
+.plan-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  background: var(--rail);
+  border-bottom: 1px solid var(--hairline);
+}
+.plan-head-left {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.plan-title-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.plan-title {
+  margin: 0;
+  font-size: var(--text-subheading);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.plan-sub {
+  margin: 0;
+  font-size: var(--text-ui);
+  color: var(--fg-muted);
+}
+.plan-head-right {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+/* Pasek różnic v1 -> v2 */
+.diff-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+  background: color-mix(in oklab, var(--accent) 8%, var(--canvas));
+  border-bottom: 1px solid var(--hairline);
+  font-size: var(--text-ui);
+}
+.diff-strip[hidden] { display: none; }
+.diff-items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+/* Główny układ: schemat + panel pomocniczy (~1/3) */
+.plan-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 360px;
+  min-height: 460px;
+  flex: 1;
+  overflow: hidden;
+}
+.desk-frame[data-vp="compact"] .plan-body {
+  grid-template-columns: minmax(0, 1fr) 290px;
+  min-height: 0;
+}
+.desk-frame[data-vp="mobile"] .plan-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* Obszar schematu */
+.canvas-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-right: 1px solid var(--hairline);
+  background: var(--canvas);
+}
+.desk-frame[data-vp="mobile"] .canvas-col {
+  border-right: 0;
+  flex: 1;
+}
+.legend-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--hairline);
+  font-size: var(--text-micro);
+  color: var(--fg-muted);
+}
+.legend-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+  align-items: center;
+}
+.svg-wrap {
+  flex: 1;
+  overflow: auto;
+  padding: var(--space-4);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.desk-frame[data-vp="compact"] .svg-wrap {
+  padding: var(--space-2);
+  align-items: flex-start;
+}
+
+/* Interaktywny SVG schematu */
+svg.plan-svg {
+  width: 100%;
+  max-width: 740px;
+  height: auto;
+  display: block;
+}
+.svg-node {
+  cursor: pointer;
+}
+.svg-node rect.node-box {
+  fill: var(--elevated);
+  stroke: var(--hairline-strong);
+  stroke-width: 1.5;
+  transition: stroke 140ms ease, fill 140ms ease;
+}
+.svg-node[data-change="nowy"] rect.node-box {
+  fill: color-mix(in oklab, var(--emerald) 10%, var(--elevated));
+  stroke: var(--emerald);
+}
+.svg-node[data-change="zmieniony"] rect.node-box {
+  fill: color-mix(in oklab, var(--amber) 10%, var(--elevated));
+  stroke: var(--amber);
+}
+.svg-node[data-change="usuniety"] rect.node-box {
+  fill: color-mix(in oklab, var(--rose) 10%, var(--elevated));
+  stroke: var(--rose);
+  stroke-dasharray: 5 3;
+}
+.svg-node[data-selected="true"] rect.node-box {
+  stroke: var(--accent);
+  stroke-width: 2.5;
+}
+.svg-node[data-diff="true"] rect.diff-ring {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 3;
+}
+.svg-node text.node-title {
+  fill: var(--fg);
+  font-size: 13px;
+  font-weight: 600;
+}
+.svg-node[data-change="usuniety"] text.node-title {
+  text-decoration: line-through;
+  fill: var(--fg-muted);
+}
+.svg-node text.node-sub {
+  fill: var(--fg-muted);
+  font-size: 11px;
+}
+.svg-node text.node-tag {
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.svg-edge { cursor: pointer; }
+.svg-edge path.edge-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 18;
+}
+.svg-edge path.edge-line {
+  fill: none;
+  stroke: var(--fg-subtle);
+  stroke-width: 1.6;
+  transition: stroke 140ms ease, stroke-width 140ms ease;
+}
+.svg-edge[data-change="nowy"] path.edge-line { stroke: var(--emerald); }
+.svg-edge[data-change="zmieniony"] path.edge-line { stroke: var(--amber); }
+.svg-edge[data-change="usuniety"] path.edge-line { stroke: var(--rose); stroke-dasharray: 5 3; }
+.svg-edge[data-selected="true"] path.edge-line { stroke: var(--accent); stroke-width: 2.6; }
+.svg-edge rect.edge-pill {
+  fill: var(--canvas);
+  stroke: var(--hairline-strong);
+  stroke-width: 1;
+}
+.svg-edge[data-selected="true"] rect.edge-pill {
+  stroke: var(--accent);
+  fill: var(--elevated-2);
+}
+.svg-edge text.edge-label {
+  fill: var(--fg-muted);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+/* Panel pomocniczy (prawa kolumna na komputerze) */
+.side-col {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  background: var(--rail);
+  padding: var(--space-3);
+  gap: var(--space-4);
+}
+.side-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.side-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: var(--text-section);
+  font-weight: 600;
+}
+.card-box {
+  background: var(--elevated);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-xl);
+  padding: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.file-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+.file-pill {
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--control);
+  color: var(--fg-muted);
+}
+.comment-field {
+  width: 100%;
+  min-height: 68px;
+  resize: vertical;
+  padding: var(--space-2);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--hairline-strong);
+  background: var(--control-field);
+  font-size: var(--text-body);
+  line-height: 1.4;
+}
+.comment-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+/* Pytania decyzyjne */
+.q-item {
+  background: var(--elevated);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-xl);
+  padding: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.q-where {
+  font-size: var(--text-micro);
+  color: var(--fg-subtle);
+}
+.q-text {
+  margin: 0;
+  font-size: var(--text-body);
+  font-weight: 500;
+}
+.q-options {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+}
+.q-opt {
+  text-align: left;
+  padding: 6px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--hairline-strong);
+  background: var(--control);
+  font-size: var(--text-ui);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  transition: transform 140ms ease, border-color 140ms ease, background 140ms ease;
+}
+.q-opt:active { transform: scale(0.98); }
+.q-opt[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: color-mix(in oklab, var(--accent) 14%, var(--elevated));
+}
+.q-opt-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-weight: 500;
+}
+.q-opt-why {
+  font-size: var(--text-micro);
+  color: var(--fg-muted);
+}
+
+/* Widok telefonu (lista warstw + zakładki, cele dotyku >= 44px) */
+.mobile-tabs {
+  display: none;
+  padding: var(--space-2) var(--space-3);
+  background: var(--rail);
+  border-bottom: 1px solid var(--hairline);
+}
+.desk-frame[data-vp="mobile"] .mobile-tabs { display: block; }
+.desk-frame[data-vp="mobile"] .mobile-tabs .seg { width: 100%; }
+.desk-frame[data-vp="mobile"] .mobile-tabs .seg button { flex: 1; min-height: 36px; }
+.desk-frame[data-vp="mobile"] .svg-wrap,
+.desk-frame[data-vp="mobile"] .legend-bar { display: none; }
+.mobile-list {
+  display: none;
+  padding: var(--space-3);
+  flex-direction: column;
+  gap: var(--space-2);
+  overflow-y: auto;
+}
+.desk-frame[data-vp="mobile"] .mobile-list[data-active="true"] { display: flex; }
+.desk-frame[data-vp="mobile"] .side-col { display: none; }
+.desk-frame[data-vp="mobile"] .side-col[data-active="true"] {
+  display: flex;
+  flex: 1;
+}
+.m-row {
+  width: 100%;
+  text-align: left;
+  min-height: 52px;
+  padding: var(--space-3);
+  border-radius: var(--radius-xl);
+  border: 1px solid var(--hairline-strong);
+  background: var(--elevated);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.m-row[data-change="nowy"] { border-color: var(--emerald); }
+.m-row[data-change="zmieniony"] { border-color: var(--amber); }
+.m-row[data-change="usuniety"] { border-color: var(--rose); border-style: dashed; }
+.m-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+/* Stopka z jednym przyciskiem zbiorczym i notką o hamulcu */
+.plan-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  background: var(--rail);
+  border-top: 1px solid var(--hairline);
+}
+.foot-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.foot-summary {
+  font-size: var(--text-ui);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.safety-note {
+  font-size: var(--text-micro);
+  color: var(--fg-muted);
+}
+.foot-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.desk-frame[data-vp="mobile"] .plan-foot {
+  flex-direction: column;
+  align-items: stretch;
+}
+.desk-frame[data-vp="mobile"] .foot-actions .btn-primary {
+  width: 100%;
+  min-height: 44px;
+}
+
+.sent-banner {
+  padding: var(--space-3) var(--space-4);
+  background: color-mix(in oklab, var(--emerald) 12%, var(--elevated));
+  border-top: 1px solid color-mix(in oklab, var(--emerald) 35%, transparent);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--text-ui);
+}
+.sent-banner[hidden] { display: none; }
+.preview-pre {
+  margin: var(--space-2) 0 0;
+  padding: var(--space-2);
+  border-radius: var(--radius-md);
+  background: var(--canvas);
+  border: 1px solid var(--hairline);
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  white-space: pre-wrap;
+  color: var(--fg-muted);
+  width: 100%;
+}
+</style>
+</head>
+<body>
+
+<div class="demo-bar" role="region" aria-label="Sterowanie makietą">
+  <div class="demo-title">
+    <span>Schemat planu agenta</span>
+    <span class="demo-tag">Makieta klikalna · Desk 2.0</span>
+  </div>
+  <div class="demo-controls">
+    <div class="seg" role="group" aria-label="Motyw">
+      <button type="button" data-set-theme="obsidian" aria-pressed="true">Ciemny</button>
+      <button type="button" data-set-theme="light" aria-pressed="false">Jasny</button>
+    </div>
+    <div class="seg" role="group" aria-label="Rozmiar ekranu">
+      <button type="button" data-set-vp="desktop" aria-pressed="true">Komputer</button>
+      <button type="button" data-set-vp="compact" aria-pressed="false">800×500</button>
+      <button type="button" data-set-vp="mobile" aria-pressed="false">Telefon</button>
+    </div>
+    <div class="seg" role="group" aria-label="Stan makiety">
+      <button type="button" data-set-preset="review" aria-pressed="true">Z uwagami</button>
+      <button type="button" data-set-preset="clean" aria-pressed="false">Gotowy do zatwierdzenia</button>
+    </div>
+  </div>
+</div>
+
+<main class="stage-wrap">
+  <section class="desk-frame" id="frame" data-vp="desktop" aria-label="Karta planu w Desku">
+    <header class="plan-head">
+      <div class="plan-head-left">
+        <div class="plan-title-row">
+          <h1 class="plan-title">Plan: Wspólna pamięć projektu i podgląd na telefonie</h1>
+          <span class="badge badge-accent" id="verBadge">v2</span>
+        </div>
+        <p class="plan-sub">Kliknij element lub strzałkę, żeby dopiąć uwagę zanim powstanie kod.</p>
+      </div>
+      <div class="plan-head-right">
+        <div class="seg" role="group" aria-label="Wersja planu">
+          <button type="button" data-ver="1" aria-pressed="false">v1</button>
+          <button type="button" data-ver="2" aria-pressed="true">v2</button>
+        </div>
+        <button type="button" class="btn" id="diffToggle" aria-pressed="true">Różnice v1→v2</button>
+      </div>
+    </header>
+
+    <div class="diff-strip" id="diffStrip">
+      <div class="diff-items">
+        <strong>Zmiany v1 → v2:</strong>
+        <span class="badge badge-nowy">+ Filtr sekretów</span>
+        <span class="badge badge-zmieniony">~ Synchronizacja telefonu (tylko skrót)</span>
+        <span class="badge badge-neutral">1 pytanie zamknięte</span>
+      </div>
+      <span style="color:var(--fg-subtle)">Artefakt: plan-wspolna-pamiec</span>
+    </div>
+
+    <div class="mobile-tabs">
+      <div class="seg" role="group" aria-label="Widok na telefonie">
+        <button type="button" data-mtab="list" aria-pressed="true">Elementy (5)</button>
+        <button type="button" data-mtab="detail" aria-pressed="false">Uwagi i pytania</button>
+      </div>
+    </div>
+
+    <div class="plan-body">
+      <div class="canvas-col">
+        <div class="legend-bar">
+          <div class="legend-pills">
+            <span class="badge badge-nowy">+ Nowy</span>
+            <span class="badge badge-zmieniony">~ Zmieniony</span>
+            <span class="badge badge-usuniety">− Usunięty</span>
+            <span class="badge badge-neutral">Bez zmian</span>
+          </div>
+          <span id="hintCount">Uwagi: 1 · Kliknij węzeł lub strzałkę</span>
+        </div>
+
+        <div class="svg-wrap">
+          <svg class="plan-svg" id="planSvg" viewBox="0 0 700 340" role="img" aria-label="Schemat planu zmian">
+            <defs>
+              <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor"></path>
+              </marker>
+            </defs>
+            <!-- Statyczny podgląd dla miniaturki bez JS; JS nadpisuje go stanem interaktywnym -->
+            <g class="svg-edge" data-change="nowy">
+              <path class="edge-line" d="M 190 74 C 225 74, 225 74, 260 74"></path>
+            </g>
+            <g class="svg-node" data-change="zmieniony">
+              <rect class="node-box" x="20" y="36" width="170" height="76" rx="12"></rect>
+              <text class="node-title" x="34" y="64">Panel pamięci</text>
+              <text class="node-sub" x="34" y="84">~ Zmieniony · desktop</text>
+            </g>
+            <g class="svg-node" data-change="nowy">
+              <rect class="node-box" x="260" y="36" width="180" height="76" rx="12"></rect>
+              <text class="node-title" x="274" y="64">Filtr sekretów</text>
+              <text class="node-sub" x="274" y="84">+ Nowy · rdzeń</text>
+            </g>
+            <g class="svg-node" data-change="nowy">
+              <rect class="node-box" x="500" y="36" width="180" height="76" rx="12"></rect>
+              <text class="node-title" x="514" y="64">Podgląd na telefonie</text>
+              <text class="node-sub" x="514" y="84">+ Nowy · mobile</text>
+            </g>
+          </svg>
+        </div>
+
+        <div class="mobile-list" id="mobileList" data-active="true"></div>
+      </div>
+
+      <aside class="side-col" id="sideCol" data-active="false" aria-label="Szczegóły, komentarze i pytania">
+        <div class="side-section">
+          <h2 class="side-heading">
+            <span id="detailHeading">Wybrany element</span>
+            <span class="badge badge-nowy" id="detailBadge">+ Nowy</span>
+          </h2>
+          <div class="card-box" id="detailCard">
+            <strong id="detailName">Filtr sekretów</strong>
+            <p id="detailDesc" style="margin:0;color:var(--fg-muted);font-size:12px;">Blokuje zapis haseł i kluczy zanim trafią do wspólnej pamięci projektu.</p>
+            <div class="file-pills" id="detailFiles"></div>
+            <label for="commentInput" style="font-size:12px;font-weight:500;">Twoja uwaga do tego elementu</label>
+            <textarea id="commentInput" class="comment-field" placeholder="Napisz, co poprawić albo doprecyzować…"></textarea>
+            <div class="comment-actions">
+              <button type="button" class="btn btn-quiet" id="clearComment">Usuń uwagę</button>
+              <button type="button" class="btn" id="saveComment">Zapisz uwagę</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="side-section">
+          <h2 class="side-heading">
+            <span>Pytania do planu</span>
+            <span class="badge badge-neutral" id="qCount">2</span>
+          </h2>
+          <div id="questionsWrap" style="display:flex;flex-direction:column;gap:8px;"></div>
+        </div>
+      </aside>
+    </div>
+
+    <div class="sent-banner" id="sentBanner" hidden>
+      <div>
+        <strong id="sentTitle">Wysłano uwagi do agenta.</strong>
+        <pre class="preview-pre" id="sentPreview"></pre>
+      </div>
+      <button type="button" class="btn" id="reopenBtn">Wróć do edycji</button>
+    </div>
+
+    <footer class="plan-foot">
+      <div class="foot-meta">
+        <span class="foot-summary" id="footSummary">1 uwaga na schemacie · 2 decyzje wybrane</span>
+        <span class="safety-note">Zatwierdzenie planu nie daje zgody na narzędzia. Hamulec bezpieczeństwa działa jak dotąd.</span>
+      </div>
+      <div class="foot-actions">
+        <button type="button" class="btn btn-quiet" id="togglePreview">Podgląd wiadomości</button>
+        <button type="button" class="btn btn-primary" id="submitBtn">Wyślij uwagi do planu</button>
+      </div>
+    </footer>
+  </section>
+</main>
+
+<script>
+const PLANS = {
+  1: {
+    version: 1,
+    nodes: [
+      { id: "panel", name: "Panel pamięci", change: "zmieniony", x: 20, y: 40, w: 176, h: 78,
+        desc: "Pokazuje propozycje agenta nad zapisanymi faktami i pasek zajętości 1200 B.",
+        files: ["apps/desktop/src/components/file-panel/MemoryPanel.tsx"] },
+      { id: "store", name: "Zapis lokalny", change: null, x: 260, y: 40, w: 176, h: 78,
+        desc: "Istniejący plik pamięci projektu w katalogu roboczym.",
+        files: ["apps/desktop/src-tauri/src/memory.rs"] },
+      { id: "sync", name: "Podgląd na telefonie", change: "nowy", x: 500, y: 40, w: 180, h: 78,
+        desc: "Wysyła całą pamięć projektu na telefon przez połączenie lokalne.",
+        files: ["apps/mobile/src/desk/MemoryView.tsx"] },
+      { id: "legacy", name: "Stary eksport TXT", change: "usuniety", x: 260, y: 200, w: 176, h: 78,
+        desc: "Zastąpiony przez podgląd w karcie obok rozmowy.",
+        files: ["apps/desktop/src/lib/legacyMemoryExport.ts"] }
+    ],
+    edges: [
+      { id: "panel->store", from: "panel", to: "store", label: "zapisz fakt", change: "zmieniony" },
+      { id: "store->sync", from: "store", to: "sync", label: "pełny tekst", change: "nowy" },
+      { id: "store->legacy", from: "store", to: "legacy", label: "usuwamy", change: "usuniety" }
+    ],
+    questions: [
+      { id: "q1", where: "Podgląd na telefonie", text: "Czy telefon może edytować pamięć, czy tylko ją czytać?",
+        options: [
+          { label: "Tylko odczyt na telefonie", rec: true, why: "Prostsze i bez konfliktów zapisu." },
+          { label: "Pełna edycja z telefonu", rec: false, why: "Wymaga rozstrzygania konfliktów." }
+        ] },
+      { id: "q2", where: "Limit pamięci", text: "Co zrobić przy przekroczeniu 1200 B?",
+        options: [
+          { label: "Zatrzymaj zapis i pokaż ostrzeżenie", rec: true, why: "Desk niczego sam nie usuwa." },
+          { label: "Skróć najstarsze wpisy", rec: false, why: "Ryzyko utraty ważnej reguły." }
+        ] },
+      { id: "q3", where: "Bezpieczeństwo", text: "Czy blokować podejrzane sekrety przed zapisem?",
+        options: [
+          { label: "Tak, blokuj w rdzeniu", rec: true, why: "Zgodne z zasadą bezpieczeństwa." },
+          { label: "Tylko ostrzeżenie", rec: false, why: "Łatwo przeoczyć." }
+        ] }
+    ]
+  },
+  2: {
+    version: 2,
+    nodes: [
+      { id: "panel", name: "Panel pamięci", change: "zmieniony", x: 20, y: 36, w: 176, h: 78,
+        desc: "Pokazuje propozycje agenta nad zapisanymi faktami i pasek zajętości 1200 B.",
+        files: ["apps/desktop/src/components/file-panel/MemoryPanel.tsx"] },
+      { id: "filter", name: "Filtr sekretów", change: "nowy", diff: true, x: 260, y: 36, w: 176, h: 78,
+        desc: "Dodany po uwagach z v1: blokuje zapis haseł i kluczy zanim trafią do pamięci.",
+        files: ["apps/desktop/src-tauri/src/memory_guard.rs"] },
+      { id: "store", name: "Zapis lokalny", change: null, x: 260, y: 196, w: 176, h: 78,
+        desc: "Istniejący plik pamięci projektu w katalogu roboczym.",
+        files: ["apps/desktop/src-tauri/src/memory.rs"] },
+      { id: "sync", name: "Podgląd na telefonie", change: "nowy", diff: true, x: 500, y: 36, w: 180, h: 78,
+        desc: "Zmieniono w v2: tylko odczyt i podpisany skrót bez surowych danych.",
+        files: ["apps/mobile/src/desk/MemoryView.tsx"] },
+      { id: "legacy", name: "Stary eksport TXT", change: "usuniety", x: 500, y: 196, w: 180, h: 78,
+        desc: "Zastąpiony przez podgląd w karcie obok rozmowy.",
+        files: ["apps/desktop/src/lib/legacyMemoryExport.ts"] }
+    ],
+    edges: [
+      { id: "panel->filter", from: "panel", to: "filter", label: "sprawdź wpis", change: "nowy", diff: true },
+      { id: "filter->store", from: "filter", to: "store", label: "zapisz czysty", change: "nowy", diff: true },
+      { id: "filter->sync", from: "filter", to: "sync", label: "podpisany skrót", change: "zmieniony", diff: true },
+      { id: "store->legacy", from: "store", to: "legacy", label: "usuwamy", change: "usuniety" }
+    ],
+    questions: [
+      { id: "q1", where: "Podgląd na telefonie", text: "Czy telefon może edytować pamięć, czy tylko ją czytać?",
+        options: [
+          { label: "Tylko odczyt na telefonie", rec: true, why: "Prostsze i bez konfliktów zapisu." },
+          { label: "Pełna edycja z telefonu", rec: false, why: "Wymaga rozstrzygania konfliktów." }
+        ] },
+      { id: "q2", where: "Limit pamięci", text: "Co zrobić przy przekroczeniu 1200 B?",
+        options: [
+          { label: "Zatrzymaj zapis i pokaż ostrzeżenie", rec: true, why: "Desk niczego sam nie usuwa." },
+          { label: "Skróć najstarsze wpisy", rec: false, why: "Ryzyko utraty ważnej reguły." }
+        ] }
+    ]
+  }
+};
+
+const CHANGE_META = {
+  nowy: { text: "+ Nowy", cls: "badge-nowy", color: "var(--emerald)" },
+  zmieniony: { text: "~ Zmieniony", cls: "badge-zmieniony", color: "var(--amber)" },
+  usuniety: { text: "− Usunięty", cls: "badge-usuniety", color: "var(--rose)" },
+  none: { text: "Bez zmian", cls: "badge-neutral", color: "var(--fg-muted)" }
+};
+
+let state = {
+  version: 2,
+  showDiff: true,
+  selected: { kind: "node", id: "filter" },
+  comments: {
+    "node:sync": "Dodaj na telefonie informację, kiedy ostatnio zsynchronizowano pamięć."
+  },
+  choices: {
+    q1: "Tylko odczyt na telefonie",
+    q2: "Zatrzymaj zapis i pokaż ostrzeżenie"
+  },
+  mobileTab: "list",
+  sent: false
+};
+
+const $ = (id) => document.getElementById(id);
+
+function currentPlan() { return PLANS[state.version]; }
+
+function edgePath(from, to) {
+  const x1 = from.x + from.w;
+  const y1 = from.y + from.h / 2;
+  const x2 = to.x;
+  const y2 = to.y + to.h / 2;
+  if (Math.abs(from.x - to.x) < 20) {
+    const cx = from.x + from.w / 2;
+    const sy = from.y < to.y ? from.y + from.h : from.y;
+    const ey = from.y < to.y ? to.y : to.y + to.h;
+    return { d: `M ${cx} ${sy} L ${cx} ${ey}`, mx: cx, my: (sy + ey) / 2 };
+  }
+  const dx = Math.max(28, (x2 - x1) / 2);
+  return {
+    d: `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`,
+    mx: (x1 + x2) / 2,
+    my: (y1 + y2) / 2
+  };
+}
+
+function buildMessage() {
+  const plan = currentPlan();
+  const lines = [];
+  const commentEntries = Object.entries(state.comments).filter(([, v]) => v.trim());
+  if (commentEntries.length) {
+    lines.push(`Uwagi do planu „Wspólna pamięć projektu” (v${plan.version}):`);
+    for (const [key, text] of commentEntries) {
+      if (key.startsWith("node:")) {
+        const id = key.slice(5);
+        const n = plan.nodes.find((x) => x.id === id);
+        lines.push(`- [Węzeł: ${n ? n.name : id}] ${text.trim()}`);
+      } else {
+        const id = key.slice(5);
+        const e = plan.edges.find((x) => x.id === id);
+        lines.push(`- [Połączenie: ${e ? e.label : id}] ${text.trim()}`);
+      }
+    }
+  } else {
+    lines.push(`Zatwierdzam plan „Wspólna pamięć projektu” (v${plan.version}).`);
+  }
+  const chosen = plan.questions.filter((q) => state.choices[q.id]);
+  if (chosen.length) {
+    lines.push("", "Decyzje:");
+    for (const q of chosen) lines.push(`- ${q.where}: ${state.choices[q.id]}`);
+  }
+  return lines.join("\n");
+}
+
+function renderSvg() {
+  const plan = currentPlan();
+  const svg = $("planSvg");
+  const byId = Object.fromEntries(plan.nodes.map((n) => [n.id, n]));
+  let out = `<defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="var(--fg-subtle)"></path></marker></defs>`;
+
+  for (const e of plan.edges) {
+    const a = byId[e.from], b = byId[e.to];
+    if (!a || !b) continue;
+    const { d, mx, my } = edgePath(a, b);
+    const sel = state.selected.kind === "edge" && state.selected.id === e.id;
+    const hasComment = Boolean((state.comments["edge:" + e.id] || "").trim());
+    const pw = Math.max(76, e.label.length * 6.8 + (hasComment ? 28 : 16));
+    out += `<g class="svg-edge" role="button" tabindex="0" data-kind="edge" data-id="${e.id}" data-change="${e.change || ""}" data-selected="${sel}">
+      <path class="edge-hit" d="${d}"></path>
+      <path class="edge-line" d="${d}" marker-end="url(#arrow)"></path>
+      <rect class="edge-pill" x="${mx - pw / 2}" y="${my - 12}" width="${pw}" height="24" rx="6"></rect>
+      <text class="edge-label" x="${mx}" y="${my + 4}" text-anchor="middle">${e.label}${hasComment ? " · 1" : ""}</text>
+    </g>`;
+  }
+
+  for (const n of plan.nodes) {
+    const sel = state.selected.kind === "node" && state.selected.id === n.id;
+    const meta = CHANGE_META[n.change || "none"];
+    const hasComment = Boolean((state.comments["node:" + n.id] || "").trim());
+    const showDiff = state.version === 2 && state.showDiff && n.diff;
+    out += `<g class="svg-node" role="button" tabindex="0" data-kind="node" data-id="${n.id}" data-change="${n.change || ""}" data-selected="${sel}" data-diff="${showDiff}">
+      ${showDiff ? `<rect class="diff-ring" x="${n.x - 4}" y="${n.y - 4}" width="${n.w + 8}" height="${n.h + 8}" rx="15"></rect>` : ""}
+      <rect class="node-box" x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" rx="12"></rect>
+      <text class="node-tag" x="${n.x + 12}" y="${n.y + 22}" fill="${meta.color}">${meta.text}</text>
+      ${hasComment ? `<rect x="${n.x + n.w - 64}" y="${n.y + 9}" width="52" height="18" rx="4" fill="var(--accent)"></rect><text x="${n.x + n.w - 38}" y="${n.y + 21}" text-anchor="middle" font-size="10" font-weight="600" fill="var(--cta-fg)">Uwaga</text>` : ""}
+      <text class="node-title" x="${n.x + 12}" y="${n.y + 44}">${n.name}</text>
+      <text class="node-sub" x="${n.x + 12}" y="${n.y + 62}">${(n.files[0] || "").split("/").pop()}</text>
+    </g>`;
+  }
+  svg.innerHTML = out;
+  svg.querySelectorAll("[data-kind]").forEach((el) => {
+    const pick = () => {
+      state.selected = { kind: el.dataset.kind, id: el.dataset.id };
+      render();
+    };
+    el.addEventListener("click", pick);
+    el.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); pick(); } });
+  });
+}
+
+function renderMobileList() {
+  const plan = currentPlan();
+  const list = $("mobileList");
+  list.innerHTML = plan.nodes.map((n) => {
+    const meta = CHANGE_META[n.change || "none"];
+    const hasComment = Boolean((state.comments["node:" + n.id] || "").trim());
+    return `<button type="button" class="m-row" data-change="${n.change || ""}" data-pick-node="${n.id}">
+      <div class="m-row-top">
+        <strong>${n.name}</strong>
+        <span class="badge ${meta.cls}">${meta.text}</span>
+      </div>
+      <span style="font-size:12px;color:var(--fg-muted);">${n.desc}</span>
+      ${hasComment ? `<span class="badge badge-accent" style="align-self:flex-start;">Uwaga przypięta</span>` : ""}
+    </button>`;
+  }).join("");
+  list.querySelectorAll("[data-pick-node]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.selected = { kind: "node", id: btn.dataset.pickNode };
+      state.mobileTab = "detail";
+      render();
+    });
+  });
+}
+
+function renderDetail() {
+  const plan = currentPlan();
+  const isNode = state.selected.kind === "node";
+  let item = isNode
+    ? plan.nodes.find((n) => n.id === state.selected.id) || plan.nodes[0]
+    : plan.edges.find((e) => e.id === state.selected.id) || plan.edges[0];
+  if (!item) return;
+
+  const key = (isNode ? "node:" : "edge:") + item.id;
+  const meta = CHANGE_META[item.change || "none"];
+  $("detailHeading").textContent = isNode ? "Wybrany węzeł" : "Wybrane połączenie";
+  $("detailBadge").textContent = meta.text;
+  $("detailBadge").className = "badge " + meta.cls;
+  $("detailName").textContent = isNode ? item.name : `${item.from} → ${item.to} (${item.label})`;
+  $("detailDesc").textContent = isNode ? item.desc : `Przepływ między elementami: „${item.label}”. Kliknij pole niżej, aby dopiąć uwagę do tego połączenia.`;
+  $("detailFiles").innerHTML = isNode
+    ? item.files.map((f) => `<span class="file-pill">${f}</span>`).join("")
+    : "";
+  $("commentInput").value = state.comments[key] || "";
+}
+
+function renderQuestions() {
+  const plan = currentPlan();
+  $("qCount").textContent = String(plan.questions.length);
+  $("questionsWrap").innerHTML = plan.questions.map((q) => `
+    <div class="q-item">
+      <span class="q-where">${q.where}</span>
+      <p class="q-text">${q.text}</p>
+      <div class="q-options">
+        ${q.options.map((opt) => {
+          const on = state.choices[q.id] === opt.label;
+          return `<button type="button" class="q-opt" data-qid="${q.id}" data-opt="${opt.label}" aria-pressed="${on}">
+            <span class="q-opt-top">
+              <span>${opt.label}</span>
+              ${opt.rec ? `<span class="badge badge-accent">Polecane</span>` : ""}
+            </span>
+            <span class="q-opt-why">${opt.why}</span>
+          </button>`;
+        }).join("")}
+      </div>
+    </div>
+  `).join("");
+  $("questionsWrap").querySelectorAll(".q-opt").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const qid = btn.dataset.qid, opt = btn.dataset.opt;
+      state.choices[qid] = state.choices[qid] === opt ? "" : opt;
+      state.sent = false;
+      render();
+    });
+  });
+}
+
+function render() {
+  const plan = currentPlan();
+  $("verBadge").textContent = `v${plan.version}`;
+  $("diffStrip").hidden = !(state.version === 2 && state.showDiff);
+  $("diffToggle").setAttribute("aria-pressed", String(state.showDiff));
+  $("diffToggle").disabled = state.version !== 2;
+  document.querySelectorAll("[data-ver]").forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.ver) === state.version)));
+
+  const commentCount = Object.values(state.comments).filter((v) => v.trim()).length;
+  const choiceCount = plan.questions.filter((q) => state.choices[q.id]).length;
+  $("hintCount").textContent = `Uwagi: ${commentCount} · Kliknij węzeł lub strzałkę`;
+  $("footSummary").textContent = commentCount
+    ? `${commentCount} ${commentCount === 1 ? "uwaga" : "uwagi"} na schemacie · ${choiceCount} z ${plan.questions.length} decyzji`
+    : `Brak uwag na schemacie · ${choiceCount} z ${plan.questions.length} decyzji`;
+  $("submitBtn").textContent = commentCount ? "Wyślij uwagi do planu" : "Zatwierdź plan";
+
+  $("mobileList").dataset.active = String(state.mobileTab === "list");
+  $("sideCol").dataset.active = String(state.mobileTab === "detail");
+  document.querySelectorAll("[data-mtab]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mtab === state.mobileTab)));
+
+  $("sentBanner").hidden = !state.sent;
+  if (state.sent) {
+    $("sentTitle").textContent = commentCount ? "Wysłano uwagi do planu." : "Plan zatwierdzony (hamulec narzędzi nadal aktywny).";
+    $("sentPreview").textContent = buildMessage();
+  }
+
+  renderSvg();
+  renderMobileList();
+  renderDetail();
+  renderQuestions();
+}
+
+$("saveComment").addEventListener("click", () => {
+  const key = (state.selected.kind === "node" ? "node:" : "edge:") + state.selected.id;
+  const val = $("commentInput").value.trim();
+  if (val) state.comments[key] = val; else delete state.comments[key];
+  state.sent = false;
+  render();
+});
+$("clearComment").addEventListener("click", () => {
+  const key = (state.selected.kind === "node" ? "node:" : "edge:") + state.selected.id;
+  delete state.comments[key];
+  $("commentInput").value = "";
+  state.sent = false;
+  render();
+});
+$("submitBtn").addEventListener("click", () => { state.sent = true; render(); });
+$("togglePreview").addEventListener("click", () => { state.sent = !state.sent; render(); });
+$("reopenBtn").addEventListener("click", () => { state.sent = false; render(); });
+$("diffToggle").addEventListener("click", () => { state.showDiff = !state.showDiff; render(); });
+
+document.querySelectorAll("[data-ver]").forEach((b) => b.addEventListener("click", () => {
+  state.version = Number(b.dataset.ver);
+  state.selected = { kind: "node", id: PLANS[state.version].nodes[0].id };
+  state.sent = false;
+  render();
+}));
+document.querySelectorAll("[data-set-theme]").forEach((b) => b.addEventListener("click", () => {
+  document.documentElement.dataset.theme = b.dataset.setTheme;
+  document.querySelectorAll("[data-set-theme]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+}));
+document.querySelectorAll("[data-set-vp]").forEach((b) => b.addEventListener("click", () => {
+  $("frame").dataset.vp = b.dataset.setVp;
+  document.querySelectorAll("[data-set-vp]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+}));
+document.querySelectorAll("[data-mtab]").forEach((b) => b.addEventListener("click", () => {
+  state.mobileTab = b.dataset.mtab;
+  render();
+}));
+document.querySelectorAll("[data-set-preset]").forEach((b) => b.addEventListener("click", () => {
+  const p = b.dataset.setPreset;
+  if (p === "clean") {
+    state.comments = {};
+    state.version = 2;
+  } else {
+    state.comments = { "node:sync": "Dodaj na telefonie informację, kiedy ostatnio zsynchronizowano pamięć." };
+    state.version = 2;
+  }
+  state.sent = false;
+  document.querySelectorAll("[data-set-preset]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+  render();
+}));
+
+render();
+</script>
+</body>
+</html>

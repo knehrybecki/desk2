@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Clock3, MonitorOff, TriangleAlert } from "lucide-react";
-import type { AgentInfo, Account, Layout, PeerCatalog, PeerComputer } from "@desk2/protocol";
+import { findPlanVersionInTexts, type AgentInfo, type Account, type Layout, type PeerCatalog, type PeerComputer } from "@desk2/protocol";
 import { ChatAppearance } from "@/components/chat/ChatAppearance";
 import { ChatCardProvider, type ChatCardEnv } from "@/components/chat/cards/ChatCardContext";
 import { Component, type ChatPaneProps, type ChatPeer } from "@/components/chat/chat.logic";
@@ -173,8 +173,19 @@ export function PeerChatPane({ link, computer, slug, layout, focusInput, onClose
       resolveImage: async (ref) => {
         try { return { kind: "image", url: await picture(ref.startsWith("artifact:") ? ref.split("/v")[0]! : ref) }; } catch { return null; }
       },
+      resolvePlanVersion: async (artefaktId, version) => {
+        const turns = thread?.chat.turns ?? [];
+        const texts: string[] = [];
+        for (const t of turns) {
+          if (t.role !== "agent") continue;
+          for (const b of t.blocks) {
+            if (b.kind === "text" && b.text) texts.push(b.text);
+          }
+        }
+        return findPlanVersionInTexts(texts, artefaktId, version);
+      },
     };
-  }, [id, link, slug, off, thread?.meta.cwd, thread?.chat.busy]);
+  }, [id, link, slug, off, thread?.meta.cwd, thread?.chat.busy, thread?.chat.turns]);
 
   const pane = useRef<HTMLDivElement>(null);
   const ready = !!props;
