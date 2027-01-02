@@ -516,6 +516,9 @@ mod tests {
         let bot = Bot {
             id: "fixture".into(),
             created_ms: 0,
+            consecutive_empty_runs: 0,
+            pause_reason: None,
+            waiting_limit: None,
             spec: super::super::BotSpec {
                 review_with_grok: true,
                 prompt: "Summarize".into(),
@@ -627,6 +630,9 @@ mod tests {
                 bot: Bot {
                     id: "b".into(),
                     created_ms: 0,
+                    consecutive_empty_runs: 0,
+                    pause_reason: None,
+                    waiting_limit: None,
                     spec: super::super::BotSpec {
                         name: "Test".into(),
                         review_with_grok: true,
@@ -670,6 +676,9 @@ mod tests {
             bot: Bot {
                 id: "b".into(),
                 created_ms: 0,
+                consecutive_empty_runs: 0,
+                pause_reason: None,
+                waiting_limit: None,
                 spec: super::super::BotSpec {
                     name: "Test".into(),
                     host: "reports".into(),

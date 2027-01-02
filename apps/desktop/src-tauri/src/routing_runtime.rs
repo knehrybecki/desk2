@@ -477,7 +477,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut spec = crate::automations::BotSpec::default();
         spec.agent = "auto".into(); spec.token_budget = 100;
-        let req = crate::automations::RunRequest { bot: crate::automations::Bot { id: "a".into(), created_ms: 0, spec }, memory: String::new(), trigger: "manual".into(), event_data: None, tasks: vec![] };
+        let req = crate::automations::RunRequest { bot: crate::automations::Bot { id: "a".into(), created_ms: 0, spec, consecutive_empty_runs: 0, pause_reason: None, waiting_limit: None }, memory: String::new(), trigger: "manual".into(), event_data: None, tasks: vec![] };
         let av = Availability { installed: ["claude".into(), "codex".into()].into(), ..Default::default() };
         let mut calls = vec![];
         let answer = execute_with(dir.path(), &req, &av, |next, remaining| {
@@ -494,7 +494,7 @@ mod tests {
     fn a_run_without_the_permissions_it_needed_did_not_go_well() {
         let dir = tempfile::tempdir().unwrap();
         let spec = crate::automations::BotSpec { agent: "claude".into(), ..Default::default() };
-        let req = crate::automations::RunRequest { bot: crate::automations::Bot { id: "denied".into(), created_ms: 0, spec }, memory: String::new(), trigger: "manual".into(), event_data: None, tasks: vec![] };
+        let req = crate::automations::RunRequest { bot: crate::automations::Bot { id: "denied".into(), created_ms: 0, spec, consecutive_empty_runs: 0, pause_reason: None, waiting_limit: None }, memory: String::new(), trigger: "manual".into(), event_data: None, tasks: vec![] };
         let summary = execute_with(dir.path(), &req, &Availability::default(), |_, _| Attempt {
             tokens: 5, text: "I could not search.".into(), denied: vec!["Zoom".into(), "mcp__desk__Zoom".into(), "Pan".into()], ..Default::default()
         }).unwrap_err();
@@ -515,7 +515,7 @@ mod tests {
     fn warning_and_reason_are_reported_while_bot_is_running() {
         let dir = tempfile::tempdir().unwrap();
         let mut spec = crate::automations::BotSpec::default(); spec.agent = "auto".into(); spec.token_budget = 100;
-        let req = crate::automations::RunRequest { bot: crate::automations::Bot { id: "live".into(), created_ms: 0, spec }, memory: String::new(), trigger: "manual".into(), event_data: None, tasks: vec![] };
+        let req = crate::automations::RunRequest { bot: crate::automations::Bot { id: "live".into(), created_ms: 0, spec, consecutive_empty_runs: 0, pause_reason: None, waiting_limit: None }, memory: String::new(), trigger: "manual".into(), event_data: None, tasks: vec![] };
         let av = Availability { installed: ["claude".into()].into(), ..Default::default() };
         let messages = std::cell::RefCell::new(Vec::new());
         execute_with_progress(dir.path(), &req, &av, &|text| messages.borrow_mut().push(text.to_string()), |_, _, meter| {
@@ -531,7 +531,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut spec = crate::automations::BotSpec::default();
         spec.agent = "claude".into();
-        let req = crate::automations::RunRequest { bot: crate::automations::Bot { id: "cut".into(), created_ms: 0, spec }, memory: String::new(), trigger: "manual".into(), event_data: None, tasks: vec![] };
+        let req = crate::automations::RunRequest { bot: crate::automations::Bot { id: "cut".into(), created_ms: 0, spec, consecutive_empty_runs: 0, pause_reason: None, waiting_limit: None }, memory: String::new(), trigger: "manual".into(), event_data: None, tasks: vec![] };
         let run = |attempt: fn() -> Attempt| execute_with(dir.path(), &req, &Availability::default(), |_, _| attempt());
 
         // Cut off without an answer: an error, followed by what was done.
@@ -678,7 +678,7 @@ mod tests {
         spec.fallback_effort = "high".into();
         spec.permissions.mode = crate::automations::PermissionMode::Read;
         let req = crate::automations::RunRequest {
-            bot: crate::automations::Bot { id: "fo-chain".into(), created_ms: 0, spec },
+            bot: crate::automations::Bot { id: "fo-chain".into(), created_ms: 0, spec, consecutive_empty_runs: 0, pause_reason: None, waiting_limit: None },
             memory: "Initial memory".into(),
             trigger: "schedule".into(),
             event_data: None, tasks: vec![],
@@ -748,7 +748,7 @@ mod tests {
         spec.fallback_agent = "codex".into();
         spec.fallback_model = "o3".into();
         let req = crate::automations::RunRequest {
-            bot: crate::automations::Bot { id: "exp-fb".into(), created_ms: 0, spec },
+            bot: crate::automations::Bot { id: "exp-fb".into(), created_ms: 0, spec, consecutive_empty_runs: 0, pause_reason: None, waiting_limit: None },
             memory: String::new(),
             trigger: "manual".into(),
             event_data: None, tasks: vec![],
@@ -801,7 +801,7 @@ mod tests {
         spec.fallback_agent = "auto".into();
         spec.prompt = "Napraw błąd w module".into();
         let req = crate::automations::RunRequest {
-            bot: crate::automations::Bot { id: "auto-fb".into(), created_ms: 0, spec },
+            bot: crate::automations::Bot { id: "auto-fb".into(), created_ms: 0, spec, consecutive_empty_runs: 0, pause_reason: None, waiting_limit: None },
             memory: String::new(),
             trigger: "manual".into(),
             event_data: None, tasks: vec![],

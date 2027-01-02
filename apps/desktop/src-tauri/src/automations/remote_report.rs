@@ -102,6 +102,9 @@ mod tests {
         let bot = Bot {
             id: "b".into(),
             created_ms: 0,
+            consecutive_empty_runs: 0,
+            pause_reason: None,
+            waiting_limit: None,
             spec: super::super::BotSpec {
                 name: "Test".into(),
                 host: "reports".into(),

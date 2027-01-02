@@ -1995,7 +1995,7 @@ fn auto_agents(mode: NodeMode) -> &'static [&'static str] {
 fn run_headless(spec: &StartSpec, decision: &crate::router::Decision, cwd: &Path, cancel: Arc<std::sync::atomic::AtomicBool>, sink: Sink) -> Result<(), String> {
     use crate::automations::{Bot, BotSpec, PermissionMode, Permissions, RunRequest};
     let mode = if spec.node.mode == NodeMode::Full { PermissionMode::Yolo } else { PermissionMode::Read };
-    let bot = Bot { id: spec.node.id.clone(), created_ms: 0, spec: BotSpec {
+    let bot = Bot { id: spec.node.id.clone(), created_ms: 0, consecutive_empty_runs: 0, pause_reason: None, waiting_limit: None, spec: BotSpec {
         name: "workflow".into(), prompt: spec.prompt.clone(), agent: decision.agent.clone(), model: decision.model.clone(),
         effort: decision.effort.clone(), account_id: decision.account_id.clone(),
         project_path: std::path::absolute(cwd).map_err(|e| e.to_string())?.display().to_string(),

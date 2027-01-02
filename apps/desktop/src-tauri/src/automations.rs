@@ -2949,7 +2949,7 @@ impl Automations {
             });
             let stopped = changed && wakes::ended(&mut next, &run, status);
             let mut paused_empty = false;
-            if changed && run.status != RunStatus::Skipped {
+            if changed && run.status != RunStatus::Skipped && run.woke.is_none() {
                 if let Some(bot) = next.bots.iter_mut().find(|b| b.id == run.bot_id) {
                     bot.waiting_limit = None;
                     if is_empty_run(&run) {
@@ -5099,10 +5099,17 @@ mod tests {
         assert_eq!(e.next_call_secs(now), Some(600));
     }
 
+    struct MutableRunner(Mutex<Result<String, String>>);
+    impl BotRunner for MutableRunner {
+        fn run(&self, _: &RunRequest) -> Result<String, String> {
+            self.0.lock().unwrap().clone()
+        }
+    }
+
     #[test]
     fn empty_runs_auto_pause_no_action_and_resume() {
         let tmp = tempfile::tempdir().unwrap();
-        let runner = Arc::new(FixedRunner(Mutex::new(Ok(String::new()))));
+        let runner = Arc::new(MutableRunner(Mutex::new(Ok(String::new()))));
         let e = Automations::new(tmp.path(), runner.clone(), Arc::new(|_, _| {}));
         e.set_limit_reader(Arc::new(|_| vec![]));
         let bot = e.create(spec("Guard")).unwrap();
@@ -5144,7 +5151,7 @@ mod tests {
     #[test]
     fn limit_reserve_holds_schedule_and_allows_manual() {
         let tmp = tempfile::tempdir().unwrap();
-        let runner = Arc::new(FixedRunner(Mutex::new(Ok("Wynik OK.".into()))));
+        let runner = Arc::new(MutableRunner(Mutex::new(Ok("Wynik OK.".into()))));
         let e = Automations::new(tmp.path(), runner, Arc::new(|_, _| {}));
         // 18% left < 30% required
         e.set_limit_reader(Arc::new(|_| vec![

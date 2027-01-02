@@ -6193,6 +6193,9 @@ mod tests {
                 bots: Mutex::new(vec![Bot {
                     id: "bot-1".into(),
                     created_ms: 1,
+                    consecutive_empty_runs: 0,
+                    pause_reason: None,
+                    waiting_limit: None,
                     spec: BotSpec {
                         name: "Review Bot".into(),
                         prompt: "Check code token=super-secret-value".into(),
@@ -6427,6 +6430,9 @@ mod tests {
             let bot = Bot {
                 id: format!("bot-{}", bots.len() + 1),
                 created_ms: 100,
+                consecutive_empty_runs: 0,
+                pause_reason: None,
+                waiting_limit: None,
                 spec,
             };
             bots.push(bot.clone());

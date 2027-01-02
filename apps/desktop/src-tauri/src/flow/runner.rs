@@ -2345,7 +2345,7 @@ mod tests {
         let hash = d.draft(&sample());
         let ten = Local.with_ymd_and_hms(2026, 12, 22, 22, 0, 0).unwrap().timestamp_millis();
         *d.host.now.lock().unwrap() = ten;
-        d.flows.schedule(&d.project, "nocne-bledy", &hash, "23:00", true).unwrap();
+        d.flows.plan(&d.project, "nocne-bledy", &hash, "23:00", true).unwrap();
         // Only 18% left (< 30% default reserve): planned start is held with a clear reason.
         d.host.limits.lock().unwrap().insert("acc-1".into(), Limit { used: 82.0, resets_ms: ten + 4 * HOUR });
         *d.host.now.lock().unwrap() = ten + HOUR;

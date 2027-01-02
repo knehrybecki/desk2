@@ -209,7 +209,7 @@ export class Component extends DCLogic<Props, State> {
         attentionText: attention ? this.tr(attention.text) : "",
         attentionClass: attention?.tone === "rose" ? "t-rose" : "muted",
         canResume: Boolean(attention?.canResume),
-        resume: () => void actions.toggle(job.id, false),
+        resume: () => void actions.setPaused(job.id, false),
         avatarState: face(job, live),
         lastTime: live ? this.tr("Teraz") : last?.time ?? this.tr("Pierwszy start"),
         agentName: AGENTS[job.agent as keyof typeof AGENTS] ?? job.agent,
