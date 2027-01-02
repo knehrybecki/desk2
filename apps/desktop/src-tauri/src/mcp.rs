@@ -1697,27 +1697,6 @@ pub fn tool_definitions(include_chat: bool) -> Value {
             }
         },
         {
-            "name": "complete_plan_item",
-            "description": "Mark one or more plan items in Desk's plan.json as done (requires owner approval, except for a Manager with YOLO in its own project).",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "id": { "type": "string", "minLength": 1, "maxLength": 128, "description": "Single plan item id to mark as done." },
-                    "ids": {
-                        "type": "array",
-                        "items": { "type": "string", "minLength": 1, "maxLength": 128 },
-                        "maxItems": 100,
-                        "description": "Multiple plan item ids to mark as done."
-                    },
-                    "projectPath": { "type": "string", "description": "Optional absolute path of a known project; defaults to the calling session's project." },
-                    "version": { "type": "string", "maxLength": 64, "description": "Optional shipped version or release tag (e.g. \"2.0.29\" or \"v2.0.29\")." },
-                    "commit": { "type": "string", "maxLength": 64, "description": "Optional shipped commit hash." },
-                    "reason": { "type": "string", "maxLength": 400, "description": "Optional completion reason." }
-                },
-                "additionalProperties": false
-            }
-        },
-        {
             "name": "notify_owner",
             "description": "Show a desktop notification to the owner (requires owner approval).",
             "inputSchema": {
@@ -1850,6 +1829,27 @@ pub fn tool_definitions(include_chat: bool) -> Value {
         }
     ]);
     let list = tools.as_array_mut().unwrap();
+    list.push(json!({
+        "name": "complete_plan_item",
+        "description": "Mark one or more plan items in Desk's plan.json as done (requires owner approval, except for a Manager with YOLO in its own project).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": { "type": "string", "minLength": 1, "maxLength": 128, "description": "Single plan item id to mark as done." },
+                "ids": {
+                    "type": "array",
+                    "items": { "type": "string", "minLength": 1, "maxLength": 128 },
+                    "maxItems": 100,
+                    "description": "Multiple plan item ids to mark as done."
+                },
+                "projectPath": { "type": "string", "description": "Optional absolute path of a known project; defaults to the calling session's project." },
+                "version": { "type": "string", "maxLength": 64, "description": "Optional shipped version or release tag (e.g. \"2.0.29\" or \"v2.0.29\")." },
+                "commit": { "type": "string", "maxLength": 64, "description": "Optional shipped commit hash." },
+                "reason": { "type": "string", "maxLength": 400, "description": "Optional completion reason." }
+            },
+            "additionalProperties": false
+        }
+    }));
     list.extend(dot_tools());
     list.extend(conversation_tools());
     list.extend(delegation_tools());
