@@ -592,16 +592,40 @@ fn plain_yes(names: &[String]) -> bool {
     names.iter().any(|name| PLAIN_YES.contains(&norm(name).as_str()))
 }
 
-/// A button that is about to be pressed: by its name, by what it says yes to,
+/// Full normalized names of tabs, menu items and list rows that open a view rather than acting.
+/// Buttons and uncertain roles are never excused by this list.
+const VIEW_NOUNS: &[&str] = &[
+    "zamowienia", "przelewy", "usuniete", "wyslane", "aktualizacje",
+    "orders", "transfers", "deleted", "sent", "updates",
+];
+
+fn is_view_noun(name: &str) -> bool {
+    VIEW_NOUNS.contains(&norm(name).as_str())
+}
+
+fn is_nav_item(thing: &Thing) -> bool {
+    is_tab(thing) || matches!(thing.role.as_str(), "AXMenuItem" | "AXRow" | "AXCell")
+}
+
+/// A control that is about to be pressed: by its name, by what it says yes to,
 /// or because it has none. `around`: the texts of its window, None when they
-/// were not all read.
-fn of_button(names: &[String], around: Option<&[String]>) -> Option<Kind> {
-    any_risk(names.iter().map(String::as_str))
+/// were not all read. `nav_item`: true only for tabs, menu items and list rows.
+fn of_control(names: &[String], around: Option<&[String]>, nav_item: bool) -> Option<Kind> {
+    names
+        .iter()
+        .find_map(|name| (!(nav_item && is_view_noun(name))).then(|| words_risk(name)).flatten())
         .or_else(|| {
             let above = || around.map_or(Some(Kind::Unnamed), |texts| any_risk(texts.iter().map(String::as_str)));
             plain_yes(names).then(above).flatten()
         })
         .or_else(|| names.iter().all(|name| norm(name).is_empty()).then_some(Kind::Unnamed))
+}
+
+/// A button that is about to be pressed: by its name, by what it says yes to,
+/// or because it has none. `around`: the texts of its window, None when they
+/// were not all read.
+fn of_button(names: &[String], around: Option<&[String]>) -> Option<Kind> {
+    of_control(names, around, false)
 }
 
 /// A control by name or number: why Desk asks before it presses this one.
@@ -612,7 +636,7 @@ pub fn risky(view: &View, target: usize) -> Option<Kind> {
     }
     let around: Vec<String> =
         view.texts_of(thing.window).chain([view.windows[thing.window].title.as_str()]).map(Into::into).collect();
-    of_button(&thing.names, view.complete.then_some(around.as_slice()))
+    of_control(&thing.names, view.complete.then_some(around.as_slice()), is_nav_item(thing))
 }
 
 /// How long a yes to a risky step holds.
@@ -742,12 +766,15 @@ pub fn risk_under(chain: &[Under], around: Option<&[String]>) -> Option<Kind> {
             return None;
         }
         if takes_press(under) {
-            return of_button(&under.names, around);
+            let nav = matches!(role, "AXTab" | "AXMenuItem" | "AXRow" | "AXCell");
+            return of_control(&under.names, around, nav);
         }
     }
     // A row of a list: the click chooses it.
     if chain.iter().any(|under| matches!(under.role.as_str(), "AXRow" | "AXCell")) {
-        return chain.iter().find_map(words);
+        return chain.iter().find_map(|under| {
+            under.names.iter().find_map(|name| (!is_view_noun(name)).then(|| words_risk(name)).flatten())
+        });
     }
     match chain.first() {
         Some(under) if matches!(under.role.as_str(), "AXStaticText" | "AXHeading") => words(under),
@@ -1320,6 +1347,72 @@ mod tests {
         assert_eq!(risky(&v, 1), Some(Kind::Delete), "the button says yes to the text above it");
         assert_eq!(risky(&view(vec![thing(1, "AXButton", "")]), 0), Some(Kind::Unnamed));
         assert_eq!(risky(&view(vec![thing(1, "AXTextField", "")]), 0), None, "a field is not pressed");
+    }
+
+    #[test]
+    fn view_nouns_are_safe_only_on_tabs_menu_items_and_rows_never_on_buttons() {
+        let nouns = [
+            "Zamówienia", "Przelewy", "Usunięte", "Wysłane", "Aktualizacje",
+            "Orders", "Transfers", "Deleted", "Sent", "Updates",
+        ];
+        for name in nouns {
+            assert_eq!(risky(&view(vec![thing(1, "AXTab", name)]), 0), None, "AXTab {name}");
+            assert_eq!(risky(&view(vec![tab(1, name, None, false, false)]), 0), None, "AXTabButton {name}");
+            assert_eq!(risky(&view(vec![thing(1, "AXMenuItem", name)]), 0), None, "AXMenuItem {name}");
+            assert_eq!(risky(&view(vec![thing(1, "AXRow", name)]), 0), None, "AXRow {name}");
+            assert_eq!(risky(&view(vec![thing(1, "AXCell", name)]), 0), None, "AXCell {name}");
+        }
+        // Buttons and uncertain roles still ask even for those exact nouns.
+        for (name, expected) in [
+            ("Zamówienia", Kind::Buy),
+            ("Przelewy", Kind::Buy),
+            ("Usunięte", Kind::Delete),
+            ("Wysłane", Kind::Send),
+            ("Aktualizacje", Kind::Other),
+            ("Orders", Kind::Buy),
+            ("Transfers", Kind::Buy),
+            ("Deleted", Kind::Delete),
+            ("Updates", Kind::Other),
+        ] {
+            for role in ["AXButton", "AXLink", "AXRadioButton", "AXCheckBox", "AXGroup", ""] {
+                assert_eq!(risky(&view(vec![thing(1, role, name)]), 0), Some(expected), "{role} {name}");
+            }
+        }
+        // Action verbs MUST still ask on every role, including tabs, menu items and rows.
+        for (name, expected) in [
+            ("Zamów", Kind::Buy),
+            ("Usuń", Kind::Delete),
+            ("Wyślij", Kind::Send),
+            ("Przelej", Kind::Buy),
+            ("Kup", Kind::Buy),
+            ("Zapłać", Kind::Buy),
+            ("Usuń zamówienia", Kind::Delete),
+            ("Zamówienia — wyślij", Kind::Buy),
+            ("Wyślij zamówienia", Kind::Send),
+            ("Aktualizuj teraz", Kind::Other),
+        ] {
+            for role in ["AXButton", "AXTab", "AXMenuItem", "AXRow"] {
+                assert_eq!(risky(&view(vec![thing(1, role, name)]), 0), Some(expected), "{role} {name}");
+            }
+        }
+        // A secondary risky name on a tab still triggers the brake.
+        let mut mixed = thing(1, "AXTab", "Zamówienia");
+        mixed.names.push("Wyślij wszystkie".into());
+        assert_eq!(risky(&view(vec![mixed]), 0), Some(Kind::Send));
+        assert_eq!(risky(&view(vec![thing(1, "AXTab", "")]), 0), Some(Kind::Unnamed));
+
+        // Same distinction in risk_under (pointer click assessment).
+        let under = |role: &str, name: &str, press| Under { role: role.into(), names: vec![name.into()], press };
+        assert_eq!(risk_under(&[under("AXTab", "Zamówienia", true)], Some(&[])), None);
+        assert_eq!(risk_under(&[under("AXMenuItem", "Usunięte", true)], Some(&[])), None);
+        assert_eq!(
+            risk_under(&[under("AXStaticText", "Aktualizacje", false), under("AXCell", "Aktualizacje", false), under("AXRow", "Aktualizacje", false)], Some(&[])),
+            None
+        );
+        assert_eq!(risk_under(&[under("AXButton", "Zamówienia", true)], Some(&[])), Some(Kind::Buy));
+        assert_eq!(risk_under(&[under("AXButton", "Zamów", true)], Some(&[])), Some(Kind::Buy));
+        assert_eq!(risk_under(&[under("AXGroup", "Zamówienia", true)], Some(&[])), Some(Kind::Buy));
+        assert_eq!(risk_under(&[under("AXMenuItem", "Usuń", true)], Some(&[])), Some(Kind::Delete));
     }
 
     #[test]
