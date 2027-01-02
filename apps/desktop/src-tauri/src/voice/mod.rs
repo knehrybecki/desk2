@@ -529,6 +529,7 @@ pub fn cancel(app: &AppHandle) {
     if let Some(stt) = app.try_state::<stt::Stt>() {
         stt.clear_last_recording();
     }
+    mic::clear_input_format_cache();
     transcription::cancel(app);
     forget_page(app);
 }

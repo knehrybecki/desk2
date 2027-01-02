@@ -12,7 +12,7 @@ use cpal::{
 };
 use std::{
     collections::VecDeque,
-    sync::{Arc, mpsc},
+    sync::{Arc, Mutex, mpsc},
     time::{Duration, Instant},
 };
 use tauri::{AppHandle, Manager};
@@ -113,6 +113,113 @@ where
 pub(super) const NO_MICROPHONE: &str = "Nie znaleziono mikrofonu";
 /// A microphone switched off on the headset gives only silence: after this long it counts as started.
 const SILENT_START: Duration = Duration::from_millis(1500);
+/// Keep the last known input format for 5 minutes so repeated dictations skip `default_input_config()`
+/// (which on macOS CoreAudio allocates and discards a throwaway AUHAL unit before opening the stream).
+const INPUT_FORMAT_CACHE_TTL: Duration = Duration::from_secs(5 * 60);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CachedInputConfig {
+    device_key: String,
+    sample_format: SampleFormat,
+    config: cpal::StreamConfig,
+    saved_at: Instant,
+}
+
+struct InputFormatCache {
+    entry: Mutex<Option<CachedInputConfig>>,
+    ttl: Duration,
+}
+
+impl InputFormatCache {
+    const fn new(ttl: Duration) -> Self {
+        Self {
+            entry: Mutex::new(None),
+            ttl,
+        }
+    }
+
+    fn get_at(&self, device_key: &str, now: Instant) -> Option<(SampleFormat, cpal::StreamConfig)> {
+        let mut guard = self.entry.lock().unwrap_or_else(|e| e.into_inner());
+        let cached = guard.as_ref()?;
+        if now.saturating_duration_since(cached.saved_at) >= self.ttl {
+            *guard = None;
+            return None;
+        }
+        if cached.device_key != device_key {
+            return None;
+        }
+        Some((cached.sample_format, cached.config.clone()))
+    }
+
+    fn put_at(
+        &self,
+        device_key: String,
+        sample_format: SampleFormat,
+        config: cpal::StreamConfig,
+        now: Instant,
+    ) {
+        *self.entry.lock().unwrap_or_else(|e| e.into_inner()) = Some(CachedInputConfig {
+            device_key,
+            sample_format,
+            config,
+            saved_at: now,
+        });
+    }
+
+    fn clear(&self) {
+        *self.entry.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+}
+
+static INPUT_FORMAT_CACHE: InputFormatCache = InputFormatCache::new(INPUT_FORMAT_CACHE_TTL);
+
+pub(crate) fn clear_input_format_cache() {
+    INPUT_FORMAT_CACHE.clear();
+}
+
+fn build_input_stream_for_format(
+    device: &cpal::Device,
+    sample_format: SampleFormat,
+    config: &cpal::StreamConfig,
+    tx: mpsc::SyncSender<Result<AudioFrame<Block>, String>>,
+    gate: Arc<CaptureGate>,
+) -> Result<cpal::Stream, String> {
+    match sample_format {
+        SampleFormat::F32 => stream::<f32>(device, config, tx, gate),
+        SampleFormat::I16 => stream::<i16>(device, config, tx, gate),
+        SampleFormat::I32 => stream::<i32>(device, config, tx, gate),
+        SampleFormat::U16 => stream::<u16>(device, config, tx, gate),
+        f => Err(format!("Nieobsługiwany format mikrofonu: {f}")),
+    }
+}
+
+fn open_with_cache<S, E, FBuild, FDefault>(
+    cache: &InputFormatCache,
+    device_key: Option<&str>,
+    now: Instant,
+    mut build: FBuild,
+    default_config: FDefault,
+) -> Result<(S, u32), E>
+where
+    FBuild: FnMut(SampleFormat, &cpal::StreamConfig) -> Result<S, E>,
+    FDefault: FnOnce() -> Result<(SampleFormat, cpal::StreamConfig), E>,
+{
+    if let Some(key) = device_key
+        && let Some((sample_format, config)) = cache.get_at(key, now)
+    {
+        if let Ok(stream) = build(sample_format, &config) {
+            return Ok((stream, config.sample_rate));
+        }
+        cache.clear();
+    }
+    let (sample_format, config) = default_config()?;
+    let rate = config.sample_rate;
+    let stream = build(sample_format, &config)?;
+    if let Some(key) = device_key {
+        cache.put_at(key.to_owned(), sample_format, config, now);
+    }
+    Ok((stream, rate))
+}
 
 pub(super) fn open_input_stream(
     tx: mpsc::SyncSender<Result<AudioFrame<Block>, String>>,
@@ -121,19 +228,29 @@ pub(super) fn open_input_stream(
     let device = cpal::default_host()
         .default_input_device()
         .ok_or(NO_MICROPHONE)?;
-    let format = device
-        .default_input_config()
-        .map_err(|e| format!("Brak konfiguracji mikrofonu: {e}"))?;
-    let config = format.config();
-    let rate = config.sample_rate;
-    let stream = match format.sample_format() {
-        SampleFormat::F32 => stream::<f32>(&device, &config, tx, gate),
-        SampleFormat::I16 => stream::<i16>(&device, &config, tx, gate),
-        SampleFormat::I32 => stream::<i32>(&device, &config, tx, gate),
-        SampleFormat::U16 => stream::<u16>(&device, &config, tx, gate),
-        f => Err(format!("Nieobsługiwany format mikrofonu: {f}")),
-    }?;
-    Ok((stream, rate))
+    // `device.id()` reads only the host UID (e.g. `kAudioDevicePropertyDeviceUID` on macOS)
+    // without creating an AUHAL unit; `device.description()` would probe supported configs.
+    let device_key = device.id().ok().map(|id| id.to_string());
+    open_with_cache(
+        &INPUT_FORMAT_CACHE,
+        device_key.as_deref(),
+        Instant::now(),
+        |sample_format, config| {
+            build_input_stream_for_format(
+                &device,
+                sample_format,
+                config,
+                tx.clone(),
+                Arc::clone(&gate),
+            )
+        },
+        || {
+            let format = device
+                .default_input_config()
+                .map_err(|e| format!("Brak konfiguracji mikrofonu: {e}"))?;
+            Ok((format.sample_format(), format.config()))
+        },
+    )
 }
 
 /// Sustained loud 64 ms blocks after initial `CutIn` hush (~192 ms) before permanently
@@ -764,6 +881,171 @@ fn resampler_length() {
         let out = resample(&vec![0.5; rate as usize], rate);
         assert_eq!(out.len(), 16000);
         assert!(out.iter().all(|&x| x == 0.5));
+    }
+}
+
+#[cfg(test)]
+mod input_format_cache_tests {
+    use super::*;
+
+    fn sample_config(sample_rate: u32, channels: u16) -> cpal::StreamConfig {
+        cpal::StreamConfig {
+            channels,
+            sample_rate,
+            buffer_size: cpal::BufferSize::Default,
+        }
+    }
+
+    #[test]
+    fn hits_for_same_device_within_ttl_and_skips_default_config() {
+        let cache = InputFormatCache::new(Duration::from_secs(300));
+        let t0 = Instant::now();
+        let cfg = sample_config(48_000, 1);
+
+        let mut default_calls = 0usize;
+        let (stream1, rate1) = open_with_cache(
+            &cache,
+            Some("coreaudio:BuiltInMic"),
+            t0,
+            |fmt, c| Ok::<_, String>((fmt, c.clone())),
+            || {
+                default_calls += 1;
+                Ok((SampleFormat::F32, cfg.clone()))
+            },
+        )
+        .unwrap();
+        assert_eq!(default_calls, 1);
+        assert_eq!(rate1, 48_000);
+        assert_eq!(stream1, (SampleFormat::F32, cfg.clone()));
+
+        let (stream2, rate2) = open_with_cache(
+            &cache,
+            Some("coreaudio:BuiltInMic"),
+            t0 + Duration::from_secs(60),
+            |fmt, c| Ok::<_, String>((fmt, c.clone())),
+            || {
+                default_calls += 1;
+                Err("default_input_config should not be called on cache hit".into())
+            },
+        )
+        .unwrap();
+        assert_eq!(default_calls, 1);
+        assert_eq!(rate2, 48_000);
+        assert_eq!(stream2, (SampleFormat::F32, cfg));
+    }
+
+    #[test]
+    fn misses_when_device_changes_and_updates_entry() {
+        let cache = InputFormatCache::new(Duration::from_secs(300));
+        let t0 = Instant::now();
+        let mic_a = sample_config(48_000, 1);
+        let mic_b = sample_config(16_000, 1);
+
+        cache.put_at("coreaudio:MicA".into(), SampleFormat::F32, mic_a, t0);
+        assert_eq!(cache.get_at("coreaudio:MicB", t0 + Duration::from_secs(5)), None);
+
+        let mut default_calls = 0usize;
+        let (_, rate) = open_with_cache(
+            &cache,
+            Some("coreaudio:MicB"),
+            t0 + Duration::from_secs(5),
+            |fmt, c| Ok::<_, String>((fmt, c.clone())),
+            || {
+                default_calls += 1;
+                Ok((SampleFormat::I16, mic_b.clone()))
+            },
+        )
+        .unwrap();
+        assert_eq!(default_calls, 1);
+        assert_eq!(rate, 16_000);
+        assert_eq!(
+            cache.get_at("coreaudio:MicB", t0 + Duration::from_secs(10)),
+            Some((SampleFormat::I16, mic_b))
+        );
+    }
+
+    #[test]
+    fn expires_after_ttl() {
+        let cache = InputFormatCache::new(Duration::from_secs(300));
+        let t0 = Instant::now();
+        let cfg = sample_config(48_000, 1);
+
+        cache.put_at("coreaudio:BuiltInMic".into(), SampleFormat::F32, cfg.clone(), t0);
+        assert_eq!(
+            cache.get_at("coreaudio:BuiltInMic", t0 + Duration::from_secs(299)),
+            Some((SampleFormat::F32, cfg))
+        );
+        assert_eq!(
+            cache.get_at("coreaudio:BuiltInMic", t0 + Duration::from_secs(300)),
+            None
+        );
+    }
+
+    #[test]
+    fn invalidates_on_cached_build_failure_and_falls_back_to_default_config() {
+        let cache = InputFormatCache::new(Duration::from_secs(300));
+        let t0 = Instant::now();
+        let stale_cfg = sample_config(48_000, 2);
+        let fresh_cfg = sample_config(16_000, 1);
+
+        cache.put_at(
+            "coreaudio:AirPods".into(),
+            SampleFormat::F32,
+            stale_cfg,
+            t0,
+        );
+
+        let mut build_attempts = 0usize;
+        let mut default_calls = 0usize;
+        let (built, rate) = open_with_cache(
+            &cache,
+            Some("coreaudio:AirPods"),
+            t0 + Duration::from_secs(10),
+            |fmt, c| {
+                build_attempts += 1;
+                if c.sample_rate == 48_000 {
+                    Err("stale Bluetooth profile".to_string())
+                } else {
+                    Ok((fmt, c.clone()))
+                }
+            },
+            || {
+                default_calls += 1;
+                Ok((SampleFormat::I16, fresh_cfg.clone()))
+            },
+        )
+        .unwrap();
+
+        assert_eq!(build_attempts, 2);
+        assert_eq!(default_calls, 1);
+        assert_eq!(rate, 16_000);
+        assert_eq!(built, (SampleFormat::I16, fresh_cfg.clone()));
+        assert_eq!(
+            cache.get_at("coreaudio:AirPods", t0 + Duration::from_secs(11)),
+            Some((SampleFormat::I16, fresh_cfg))
+        );
+    }
+
+    #[test]
+    fn failed_fallback_leaves_cache_cleared_and_manual_clear_empties_entry() {
+        let cache = InputFormatCache::new(Duration::from_secs(300));
+        let t0 = Instant::now();
+        let cfg = sample_config(48_000, 1);
+
+        cache.put_at("coreaudio:Mic".into(), SampleFormat::F32, cfg.clone(), t0);
+        let err = open_with_cache::<(), String, _, _>(
+            &cache,
+            Some("coreaudio:Mic"),
+            t0 + Duration::from_secs(1),
+            |_, _| Err("device busy".into()),
+            || Err("default config failed".into()),
+        );
+        assert!(err.is_err());
+        assert_eq!(cache.get_at("coreaudio:Mic", t0 + Duration::from_secs(2)), None);
+
+        cache.put_at("coreaudio:Mic".into(), SampleFormat::F32, cfg, t0);
+        cache.clear();
+        assert_eq!(cache.get_at("coreaudio:Mic", t0), None);
     }
 }
 

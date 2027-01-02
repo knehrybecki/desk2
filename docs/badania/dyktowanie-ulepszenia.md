@@ -122,10 +122,11 @@ Zbudowane:
 - „Enter po wpisaniu” i „Zostaw kopię w schowku”. Enter idzie tylko do okna, które dostało tekst.
 - Schowek zapisuje wtyczka systemowa. Gdy zapis się nie uda, Desk to mówi.
 - Przy trzymanym Prawym Ctrl tekst czeka na puszczenie klawisza, bo z wciśniętym Ctrl litery byłyby skrótami.
+- Pierwszy krok szybszego startu mikrofonu (propozycja A): zapamiętanie formatu wejścia (`SampleFormat` + `StreamConfig`) dla bieżącego urządzenia (TTL 5 min, czyszczone przy błędzie otwarcia i przy zablokowaniu Deska), dzięki czemu kolejne starty pomijają przygotowanie nr 1 (`default_input_config()`), bez trzymania otwartego mikrofonu w tle.
 
 Niezbudowane, z makiety i z propozycji A:
 
-1. Przygotowanie mikrofonu przed naciśnięciem klawisza. Wymaga próby z prawdziwym mikrofonem na Macu: czy kropka się nie zapala i ile trwa start. Do tego czasu początek zdania nadal ginie, jeśli ktoś mówi, zanim nakładka pokaże „Słucham”.
+1. Pełne przygotowanie jednostki audio przed naciśnięciem klawisza przez `coreaudio-rs` (pominięcie przygotowań nr 2 i 3). Nadal wymaga osobnej próby sprzętowej z prawdziwym mikrofonem na Macu: czy pomarańczowa kropka się nie zapala i ile trwa start. Do tego czasu początek zdania nadal może ginąć, jeśli ktoś mówi, zanim nakładka pokaże „Słucham”.
 2. Wiersz „Mikrofon po dyktowaniu: jeszcze 20 s”. Dopiero gdy szybszy start nie wystarczy. W ustawieniach go nie ma, żeby nie pokazywać przełącznika bez działania.
 
 Przed wydaniem trzeba to sprawdzić głosem na Macu, Windowsie i Linuksie X11.
