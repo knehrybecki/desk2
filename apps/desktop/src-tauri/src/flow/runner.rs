@@ -670,7 +670,7 @@ impl Flows {
     pub fn plan(&self, project: &Path, id: &str, hash: &str, at: &str, daily: bool) -> Result<(), String> {
         self.host.can_run(&self.shown(project, id, hash)?)?;
         let next_ms = next(at, self.host.now_ms()).ok_or_else(|| bad_hour(at))?;
-        let plan = Plan { project: project.into(), id: id.into(), hash: hash.into(), at: at.into(), daily, next_ms: Some(next_ms), why: None };
+        let plan = Plan { project: project.into(), id: id.into(), hash: hash.into(), at: at.into(), daily, next_ms: Some(next_ms), why: None, min_limit_reserve_pct: 30, stop_after_empty_runs: true, consecutive_empty_runs: 0 };
         self.change_plans(|all| {
             all.retain(|p| !p.of(project, id));
             all.push(plan);
@@ -2039,7 +2039,7 @@ mod tests {
     #[test]
     fn a_planned_start_runs_once() {
         let (d, ten) = planned(false);
-        assert_eq!(plan_of(&d), Some(PlanView { at: "23:00".into(), daily: false, next_ms: Some(ten + HOUR), stale: false, why: None }));
+        assert_eq!(plan_of(&d), Some(PlanView { at: "23:00".into(), daily: false, next_ms: Some(ten + HOUR), stale: false, why: None, min_limit_reserve_pct: 30, stop_after_empty_runs: true, consecutive_empty_runs: 0 }));
         at(&d, ten + HOUR - 60_000);
         assert!(d.flows.runs().is_empty());
         at(&d, ten + HOUR);

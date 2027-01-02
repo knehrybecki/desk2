@@ -115,6 +115,27 @@ pub enum Reply {
     Call,
 }
 
+fn default_min_limit_reserve() -> Option<u8> { Some(30) }
+fn default_stop_after_empty_runs() -> bool { true }
+fn is_zero_u32(v: &u32) -> bool { *v == 0 }
+
+/// Why a bot was automatically paused by Desk.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum PauseReason {
+    /// Paused after N consecutive empty or non-progressing scheduled runs.
+    EmptyRuns { count: u32, at_ms: i64 },
+}
+
+/// Scheduled run is waiting for enough account limit reserve to become available.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LimitWait {
+    pub left_pct: u8,
+    pub required_pct: u8,
+    pub resets_ms: i64,
+}
+
 /// Everything the user edits about a bot.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
@@ -156,6 +177,12 @@ pub struct BotSpec {
     pub remote_report: bool,
     /// Runs per local day; `None` is unlimited.
     pub daily_limit: Option<u32>,
+    /// Minimum remaining account limit % required for scheduled starts (`Some(0)` or `None` disables).
+    #[serde(default = "default_min_limit_reserve")]
+    pub min_limit_reserve_pct: Option<u8>,
+    /// Automatically pause schedule after 3 consecutive empty runs.
+    #[serde(default = "default_stop_after_empty_runs")]
+    pub stop_after_empty_runs: bool,
     /// How things that happen wake it (`wakes.rs`).
     pub wake: Wake,
     pub paused: bool,
@@ -183,6 +210,8 @@ impl Default for BotSpec {
             review_with_grok: false,
             remote_report: false,
             daily_limit: None,
+            min_limit_reserve_pct: default_min_limit_reserve(),
+            stop_after_empty_runs: default_stop_after_empty_runs(),
             wake: Wake::default(),
             paused: false,
         }
@@ -196,6 +225,15 @@ pub struct Bot {
     pub created_ms: i64,
     #[serde(flatten)]
     pub spec: BotSpec,
+    /// Consecutive empty runs (reset on any valid result, including `[NO_ACTION]`, or on resume).
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub consecutive_empty_runs: u32,
+    /// Set when Desk automatically paused the bot (e.g. after 3 empty runs in a row).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pause_reason: Option<PauseReason>,
+    /// Set when the last scheduled start was held back by the limit reserve.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting_limit: Option<LimitWait>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -238,6 +276,8 @@ pub struct Late {
 /// What a run left "running" by a crash or a quit says of itself.
 const INTERRUPTED: &str = "interrupted: the app closed during the run";
 const LIMIT_REACHED: &str = "daily run limit reached";
+const LIMIT_RESERVE: &str = "waiting for limit reserve";
+const EMPTY_RUNS_LIMIT: u32 = 3;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -716,6 +756,7 @@ fn told(run: &Run) -> String {
     let answer = answer_of(&run.summary, run.status == RunStatus::Failed);
     let text = match (run.status, run.summary.as_str()) {
         (RunStatus::Skipped, LIMIT_REACHED) => tr!("Rutyna pominięta: wyczerpany dzienny limit uruchomień.", "Routine skipped: the daily run limit is used up.").to_string(),
+        (RunStatus::Skipped, LIMIT_RESERVE) => tr!("Rutyna czeka na zapas limitu konta.", "Routine waiting for account limit reserve.").to_string(),
         (RunStatus::Failed, INTERRUPTED) => tr!("Rutyna przerwana: Desk został zamknięty w trakcie.", "Routine interrupted: Desk was closed while it ran.").to_string(),
         (RunStatus::Failed, summary) if denied_of(summary).is_some() => format!(
             "{}: {}. {}",
@@ -740,6 +781,35 @@ pub fn is_no_action_summary(summary: &str) -> bool {
     let answer = answer_of(summary, false);
     let start = answer.trim_start().to_ascii_uppercase();
     (start.starts_with("[NO_ACTION]") || start.starts_with("[BRAK_ZMIAN]")) && !lists_cases(answer)
+}
+
+/// Returns true when a finished run produced no useful result and should increment the empty-run streak.
+/// `[NO_ACTION]` / `[BRAK_ZMIAN]` is a valid result (NOT empty). Transient account/limit/auth failures
+/// and `INTERRUPTED` are not counted as empty runs either.
+pub fn is_empty_run(run: &Run) -> bool {
+    if run.status == RunStatus::Skipped {
+        return false;
+    }
+    if is_no_action_summary(&run.summary) {
+        return false;
+    }
+    match run.status {
+        RunStatus::Ok => answer_of(&run.summary, false).trim().is_empty(),
+        RunStatus::Failed => {
+            if run.summary == INTERRUPTED {
+                return false;
+            }
+            let answer = answer_of(&run.summary, true);
+            let low = answer.trim().to_lowercase();
+            let transient_account = [
+                "usage limit", "rate limit", "rate_limit", "hit your limit", "limit reached",
+                "quota", "too many requests", "resource_exhausted", "out of credits",
+                "not logged in", "run /login", "unauthorized", "authentication_error",
+            ].iter().any(|n| low.contains(n));
+            !transient_account
+        }
+        RunStatus::Running | RunStatus::Skipped => false,
+    }
 }
 
 /// The text the agent gets on stdin: the bot's identity first, then the trigger.
@@ -2524,7 +2594,7 @@ impl Automations {
     pub fn create(&self, mut spec: BotSpec) -> Result<Bot, String> {
         own_folder::settle(self.support(), &mut spec, None);
         validate(&spec)?;
-        let bot = Bot { id: self.id("bot-"), created_ms: now_ms(), spec };
+        let bot = Bot { id: self.id("bot-"), created_ms: now_ms(), spec, consecutive_empty_runs: 0, pause_reason: None, waiting_limit: None };
         self.with_store(|s| {
             s.checked.insert(bot.id.clone(), now_ms());
             webhook::update_secret(s, &bot.id, &bot.spec);
@@ -2650,6 +2720,9 @@ impl Automations {
             if !paused {
                 // Fires that fell while paused are not caught up.
                 s.checked.insert(id.to_string(), now_ms());
+                bot.consecutive_empty_runs = 0;
+                bot.pause_reason = None;
+                bot.waiting_limit = None;
             }
             let updated = bot.clone();
             wakes::forget_paused(s);
@@ -2818,11 +2891,31 @@ impl Automations {
                 woke: started.woke.clone(),
             });
             let stopped = changed && wakes::ended(&mut next, &run, status);
+            let mut paused_empty = false;
+            if changed && run.status != RunStatus::Skipped {
+                if let Some(bot) = next.bots.iter_mut().find(|b| b.id == run.bot_id) {
+                    bot.waiting_limit = None;
+                    if is_empty_run(&run) {
+                        bot.consecutive_empty_runs = bot.consecutive_empty_runs.saturating_add(1);
+                        if bot.spec.stop_after_empty_runs && bot.consecutive_empty_runs >= EMPTY_RUNS_LIMIT {
+                            bot.spec.paused = true;
+                            bot.pause_reason = Some(PauseReason::EmptyRuns {
+                                count: bot.consecutive_empty_runs,
+                                at_ms: ended_ms,
+                            });
+                            paused_empty = true;
+                        }
+                    } else {
+                        bot.consecutive_empty_runs = 0;
+                        bot.pause_reason = None;
+                    }
+                }
+            }
             if changed {
                 match save_store(&self.path, &next) {
                     Ok(()) => {
                         state.data = next;
-                        (run, None, stopped)
+                        (run, None, stopped || paused_empty)
                     }
                     Err(e) => (run, Some(e), false),
                 }
@@ -3410,7 +3503,7 @@ mod tests {
 
     #[test]
     fn opencode_runs_headless_only_with_full_permissions() {
-        let mut bot = Bot { id: "b".into(), created_ms: 0, spec: BotSpec { agent: "opencode".into(), ..BotSpec::default() } };
+        let mut bot = Bot { id: "b".into(), created_ms: 0, spec: BotSpec { agent: "opencode".into(), ..BotSpec::default() }, consecutive_empty_runs: 0, pause_reason: None, waiting_limit: None };
         bot.spec.permissions.mode = PermissionMode::Read;
         assert!(cli_command(&bot).is_err());
         bot.spec.permissions.mode = PermissionMode::Yolo;
@@ -3877,7 +3970,7 @@ mod tests {
         quiet_spec.quiet_when_no_action = true;
         quiet_spec.replies = vec![Reply::InApp];
         let prompt = full_prompt(&RunRequest {
-            bot: Bot { id: "bot-q".into(), created_ms: 0, spec: quiet_spec.clone() },
+            bot: Bot { id: "bot-q".into(), created_ms: 0, spec: quiet_spec.clone(), consecutive_empty_runs: 0, pause_reason: None, waiting_limit: None },
             trigger: "schedule".into(),
             memory: String::new(),
             event_data: None,
@@ -3887,7 +3980,7 @@ mod tests {
         assert!(prompt.contains("[NO_ACTION]"));
 
         let normal_prompt = full_prompt(&RunRequest {
-            bot: Bot { id: "bot-n".into(), created_ms: 0, spec: spec("Normal") },
+            bot: Bot { id: "bot-n".into(), created_ms: 0, spec: spec("Normal"), consecutive_empty_runs: 0, pause_reason: None, waiting_limit: None },
             trigger: "schedule".into(),
             memory: String::new(),
             event_data: None,
@@ -4068,7 +4161,7 @@ mod tests {
     fn a_bot_is_asked_for_a_report_the_owner_can_read() {
         let ask = |trigger: &str| {
             full_prompt(&RunRequest {
-                bot: Bot { id: "bot-r".into(), created_ms: 0, spec: spec("Report") },
+                bot: Bot { id: "bot-r".into(), created_ms: 0, spec: spec("Report"), consecutive_empty_runs: 0, pause_reason: None, waiting_limit: None },
                 trigger: trigger.into(),
                 memory: String::new(),
                 event_data: None,
@@ -4093,7 +4186,7 @@ mod tests {
                     let ask = |trigger: &str| {
                         let mut spec = spec("Report");
                         spec.quiet_when_no_action = quiet;
-                        let bot = Bot { id: "bot-r".into(), created_ms: 0, spec };
+                        let bot = Bot { id: "bot-r".into(), created_ms: 0, spec, consecutive_empty_runs: 0, pause_reason: None, waiting_limit: None };
                         full_prompt(&RunRequest { bot, trigger: trigger.into(), memory: "Notes".into(), event_data: data.clone(), tasks: tasks.clone() })
                     };
                     for trigger in ["schedule", "catch-up", "manual", "event", "webhook", "file-change", "git-push", "git-pr"] {
@@ -4333,6 +4426,9 @@ mod tests {
                 permissions: Permissions { mode, allowed_tools: vec!["Bash".into(), "Read".into()] },
                 ..BotSpec::default()
             },
+            consecutive_empty_runs: 0,
+            pause_reason: None,
+            waiting_limit: None,
         }
     }
 
@@ -4944,5 +5040,46 @@ mod tests {
         })
         .unwrap();
         assert_eq!(e.next_call_secs(now), Some(600));
+    }
+
+    #[test]
+    fn empty_runs_auto_pause_no_action_and_resume() {
+        let tmp = tempfile::tempdir().unwrap();
+        let runner = Arc::new(FixedRunner(Mutex::new(Ok(String::new()))));
+        let e = Engine::with_runner(tmp.path().to_path_buf(), runner.clone());
+        let bot = e.create(spec("Guard")).unwrap();
+
+        // 2 empty runs do not pause yet.
+        e.run_blocking(&bot.id, "schedule", true).unwrap();
+        e.run_blocking(&bot.id, "schedule", true).unwrap();
+        let b = e.list().into_iter().find(|b| b.id == bot.id).unwrap();
+        assert!(!b.spec.paused && b.consecutive_empty_runs == 2);
+
+        // [NO_ACTION] is a valid result and resets the streak to 0.
+        *runner.0.lock().unwrap() = Ok("[NO_ACTION] Brak zmian w repo.".into());
+        e.run_blocking(&bot.id, "schedule", true).unwrap();
+        let b = e.list().into_iter().find(|b| b.id == bot.id).unwrap();
+        assert!(!b.spec.paused && b.consecutive_empty_runs == 0 && b.pause_reason.is_none());
+
+        // 3 empty runs in a row pause the bot with PauseReason::EmptyRuns.
+        *runner.0.lock().unwrap() = Ok("   ".into());
+        for _ in 0..3 {
+            e.run_blocking(&bot.id, "schedule", true).unwrap();
+        }
+        let b = e.list().into_iter().find(|b| b.id == bot.id).unwrap();
+        assert!(b.spec.paused);
+        assert_eq!(b.consecutive_empty_runs, 3);
+        assert!(matches!(b.pause_reason, Some(PauseReason::EmptyRuns { count: 3, .. })));
+
+        // Manual "Run now" (respect_pause = false) still works while paused.
+        *runner.0.lock().unwrap() = Ok("Raport ręczny OK.".into());
+        let manual = e.run_blocking(&bot.id, "manual", false).unwrap();
+        assert_eq!(manual.status, RunStatus::Ok);
+        let b = e.list().into_iter().find(|b| b.id == bot.id).unwrap();
+        assert_eq!(b.consecutive_empty_runs, 0);
+
+        // Resume clears paused state and reason.
+        let resumed = e.set_paused(&bot.id, false).unwrap();
+        assert!(!resumed.spec.paused && resumed.consecutive_empty_runs == 0 && resumed.pause_reason.is_none());
     }
 }
