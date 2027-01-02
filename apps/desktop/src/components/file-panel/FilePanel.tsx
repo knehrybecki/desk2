@@ -37,6 +37,7 @@ import { useProjectRules } from "@/lib/projectRules";
 import { ensureRejectedSync, getRejectedIdeas, subscribeRejectedIdeas } from "@/lib/rejectedIdeas";
 import { MemoryDialog, type MemoryEdit } from "./MemoryDialog";
 import { MemoryPanel } from "./MemoryPanel";
+import { ManagerLedgerPanel } from "@/components/ManagerLedgerPanel";
 import { MemoryPreview } from "./MemoryPreview";
 import { RulesPanel } from "./RulesPanel";
 import { filesBackend } from "./backend";
@@ -842,19 +843,22 @@ function FilePanel({
       ) : drawerMode === "git" && onReview ? (
         <GitPane root={root} onReview={onReview} />
       ) : (
-        <MemoryPanel
-          root={root}
-          sessionKey={sessionKey}
-          turns={turns}
-          handle={memory}
-          rejected={rejectedCount}
-          onEdit={onMemoryEdit}
-          onPreview={() => {
-            onMemoryPreview();
-            // In a small window the panel lies over the preview.
-            if (window.innerWidth <= 1000) patch({ open: false });
-          }}
-        />
+        <>
+          <MemoryPanel
+            root={root}
+            sessionKey={sessionKey}
+            turns={turns}
+            handle={memory}
+            rejected={rejectedCount}
+            onEdit={onMemoryEdit}
+            onPreview={() => {
+              onMemoryPreview();
+              // In a small window the panel lies over the preview.
+              if (window.innerWidth <= 1000) patch({ open: false });
+            }}
+          />
+          {sessionKey ? <ManagerLedgerPanel managerSlug={sessionKey} projectPath={root} /> : null}
+        </>
       )}
     </aside>
   );
