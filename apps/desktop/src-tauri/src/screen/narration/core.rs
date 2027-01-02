@@ -177,8 +177,10 @@ pub fn select_frames(candidates: Vec<CandidateFrame>, max_frames: usize) -> Sele
             let near_dup = is_near_duplicate(&prev.fingerprint, &frame.fingerprint);
             let prev_is_click = prev.trigger == FrameTrigger::Click;
             let curr_is_click = frame.trigger == FrameTrigger::Click;
+            let prev_is_start = prev.trigger == FrameTrigger::Start;
+            let curr_is_end = frame.trigger == FrameTrigger::End;
             if near_dup && !(prev_is_click && curr_is_click) {
-                if prev_is_click && !curr_is_click {
+                if (prev_is_click && !curr_is_click) || (prev_is_start && !curr_is_click && !curr_is_end) {
                     dropped.push(frame);
                 } else if let Some(old) = deduped.pop() {
                     dropped.push(old);
