@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   diffPlanCards,
+  findPlanVersionInTexts,
   formatPlanReply,
   isPlanSchemat,
   layoutSchemat,
@@ -98,5 +99,34 @@ describe("plan schemat protocol", () => {
     const approval = formatPlanReply(v1, {}, { q1: "Tylko odczyt" }, "pl");
     expect(approval).toContain("Zatwierdzam plan");
     expect(approval).toContain("- Telefon: Tylko odczyt");
+  });
+
+  it("resolves previous plan version v1 from conversation turns for v1 -> v2 diff", () => {
+    const v2 = {
+      ...PLAN_V1,
+      wersja: 2,
+      wezly: [
+        PLAN_V1.wezly[0]!,
+        { id: "filter", nazwa: "Filtr sekretów", opis: "Blokuje klucze", zmiana: "nowy" },
+        PLAN_V1.wezly[1]!,
+      ],
+      linie: [
+        ["panel", "filter", "sprawdź", "nowy"],
+        ["filter", "store", "zapisz", "nowy"],
+      ],
+      pytania: [],
+    };
+    const conversationTexts = [
+      `Oto pierwsza wersja planu:\n\`\`\`desk-karta\n${JSON.stringify(PLAN_V1)}\n\`\`\``,
+      `Poprawiony plan po uwagach:\n\`\`\`desk-karta\n${JSON.stringify(v2)}\n\`\`\``,
+    ];
+    const resolvedV1 = findPlanVersionInTexts(conversationTexts, "plan-pamiec-1", 1);
+    expect(resolvedV1).not.toBeNull();
+    expect(resolvedV1?.wersja).toBe(1);
+    const diff = diffPlanCards(resolvedV1!, v2 as unknown as SchematCard);
+    expect(diff.hasChanges).toBe(true);
+    expect(diff.addedNodes).toEqual(["filter"]);
+    expect(diff.removedNodes).toEqual(["legacy"]);
+    expect(diff.resolvedQuestions).toEqual(["q1"]);
   });
 });

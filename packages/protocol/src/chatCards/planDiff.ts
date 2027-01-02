@@ -1,7 +1,8 @@
 /** Deterministic v1 -> v2 diffing and reply formatting for plan `schemat` cards. */
 import type { CardLocale } from "./compute";
+import { parseChatCard } from "./parse";
 import { schematEdgeKey } from "./schematLayout";
-import type { SchematCard, SchematChange } from "./types";
+import { CHAT_CARD_FENCE, type SchematCard, type SchematChange } from "./types";
 
 export interface PlanDiff {
   addedNodes: string[];
@@ -106,6 +107,33 @@ export function diffPlanCards(prev: SchematCard, next: SchematCard): PlanDiff {
     addedQuestions,
     hasChanges,
   };
+}
+
+export function findPlanVersionInTexts(
+  texts: Iterable<string>,
+  artefaktId: string,
+  version: number,
+): SchematCard | null {
+  const fenceRe = new RegExp("```" + CHAT_CARD_FENCE + "\\s*\\n([\\s\\S]*?)```", "g");
+  let found: SchematCard | null = null;
+  for (const text of texts) {
+    if (!text || !text.includes(CHAT_CARD_FENCE)) continue;
+    fenceRe.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = fenceRe.exec(text)) !== null) {
+      const parsed = parseChatCard(match[1] ?? "");
+      if (
+        parsed.status === "ok" &&
+        parsed.card.karta === "schemat" &&
+        isPlanSchemat(parsed.card) &&
+        parsed.card.artefaktId === artefaktId &&
+        parsed.card.wersja === version
+      ) {
+        found = parsed.card;
+      }
+    }
+  }
+  return found;
 }
 
 export function formatPlanReply(

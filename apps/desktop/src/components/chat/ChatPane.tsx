@@ -47,6 +47,7 @@ import { ArtifactCard } from "@/routes/artifacts/ArtifactCard";
 import { useSessionArtifacts } from "@/routes/artifacts/artifactData";
 import { artifactUrl } from "@/routes/artifacts/ArtifactFrame";
 import { ChatCardProvider, type ChatCardEnv } from "./cards/ChatCardContext";
+import { findPlanVersionInTexts } from "@desk2/protocol";
 import "./attachments.css";
 
 const flowCard = (draft: FlowDraft) => createElement(FlowCard, draft);
@@ -607,8 +608,19 @@ export function ChatPane({
           return null;
         }
       },
+      resolvePlanVersion: async (artefaktId, version) => {
+        const turns = thread?.chat.turns ?? [];
+        const texts: string[] = [];
+        for (const t of turns) {
+          if (t.role !== "agent") continue;
+          for (const b of t.blocks) {
+            if (b.kind === "text" && b.text) texts.push(b.text);
+          }
+        }
+        return findPlanVersionInTexts(texts, artefaktId, version);
+      },
     };
-  }, [thread?.chat.busy, threadId, cwd, store, props, newestOf]);
+  }, [thread?.chat.busy, thread?.chat.turns, threadId, cwd, store, props, newestOf]);
 
   const revealCorruptFile = useCallback((path: string) => {
     void api.revealPath(path).catch(async () => {
