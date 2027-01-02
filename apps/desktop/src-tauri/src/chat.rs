@@ -190,6 +190,13 @@ pub enum ChatEvent {
         session_id: Option<String>,
         interrupted: bool,
     },
+    /// Project-wide file rule violated during a turn (checked post-turn for all agents; never reverted automatically).
+    RuleViolation {
+        rule_id: String,
+        rule_name: String,
+        files: Vec<String>,
+        shared_folder: bool,
+    },
     /// The agent replaces the conversation so far with a summary of it. Tokens before and after, if it tells them.
     Compaction {
         state: CompactionState,
@@ -2664,8 +2671,14 @@ fn open_chat<R: tauri::Runtime>(
     };
     let chats = handle.state::<Chats>();
     let key = chat_id.clone();
+    let rule_cwd = config.cwd.clone();
+    let rule_before: Mutex<Option<std::collections::BTreeMap<String, String>>> = Mutex::new(None);
     chats
         .start_with_mcp(chat_id.clone(), config, resume, desk_mcp, move |event| {
+            if matches!(event, ChatEvent::TurnStart) {
+                let snap = crate::project_rules::snapshot_workspace(&rule_cwd);
+                *rule_before.lock().unwrap_or_else(|e| e.into_inner()) = Some(snap);
+            }
             if let Some(limits) = &limits {
                 limits.lock().unwrap_or_else(|e| e.into_inner()).see(&crate::env::support_dir(), &chat_id, &event);
             }
@@ -2685,6 +2698,21 @@ fn open_chat<R: tauri::Runtime>(
             };
             emit_event(&app, &chat_id, crate::browser_tool::readable(&chat_id, event));
             if let Some(interrupted) = ended {
+                if let Some(before) = rule_before.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                    let runtime = crate::env::runtime_dir(&crate::env::support_dir());
+                    for v in crate::project_rules::check_post_turn(&runtime, &rule_cwd, &rule_cwd, &before, false) {
+                        emit_event(
+                            &app,
+                            &chat_id,
+                            ChatEvent::RuleViolation {
+                                rule_id: v.rule_id,
+                                rule_name: v.rule_name,
+                                files: v.files,
+                                shared_folder: v.shared_folder,
+                            },
+                        );
+                    }
+                }
                 let errored = failed.swap(false, std::sync::atomic::Ordering::SeqCst);
                 crate::persistent_tools::turn_ended(&app, &chat_id, interrupted, errored);
             }

@@ -846,4 +846,48 @@ mod tests {
         assert_eq!(approved.rules.len(), 1);
         assert!(approved.pending.is_empty());
     }
+
+    #[test]
+    fn post_turn_detects_protected_file_change_without_reverting() {
+        let (_dir, support, runtime) = temp_dirs();
+        let repo = support.join("git-proj");
+        std::fs::create_dir_all(repo.join("migrations")).unwrap();
+        let git = |args: &[&str]| {
+            let status = std::process::Command::new("git").args(args).current_dir(&repo).status().unwrap();
+            assert!(status.success(), "git {args:?} failed");
+        };
+        git(&["init"]);
+        git(&["config", "user.email", "test@example.com"]);
+        git(&["config", "user.name", "Test"]);
+        std::fs::write(repo.join("migrations/001.sql"), "SELECT 1;").unwrap();
+        std::fs::write(repo.join("migrations/README.md"), "docs").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-m", "init"]);
+
+        let store = Store::new(&support, &runtime);
+        let key = project_key(&repo).unwrap();
+        store
+            .save(
+                &key,
+                RuleDraft {
+                    id: None,
+                    name: "Migracji nikt nie rusza".into(),
+                    kind: RuleKind::File,
+                    patterns: vec!["migrations/**".into()],
+                    exceptions: vec!["!migrations/README.md".into()],
+                },
+            )
+            .unwrap();
+
+        let before = snapshot_workspace(&repo);
+        std::fs::write(repo.join("migrations/001.sql"), "SELECT 2;").unwrap();
+        std::fs::write(repo.join("migrations/README.md"), "updated docs").unwrap();
+
+        let violations = check_post_turn(&runtime, &repo, &repo, &before, false);
+        assert_eq!(violations.len(), 1);
+        assert_eq!(violations[0].rule_name, "Migracji nikt nie rusza");
+        assert_eq!(violations[0].files, vec!["migrations/001.sql".to_string()]);
+        // Must NEVER revert automatically
+        assert_eq!(std::fs::read_to_string(repo.join("migrations/001.sql")).unwrap(), "SELECT 2;");
+    }
 }

@@ -13,6 +13,7 @@ import {
   GitBranch,
   Globe,
   RefreshCw,
+  ShieldAlert,
   X,
 } from "lucide-react";
 import { useTr } from "@/dc/useTr";
@@ -32,10 +33,12 @@ import type { Turn } from "@/lib/chatModel";
 import { ArtifactPanel } from "@/routes/artifacts/ArtifactViewer";
 import { closeArtifactPanel, registerArtifactPanel, useShownArtifact } from "@/routes/artifacts/artifactData";
 import { useProjectMemory, type MemoryHandle } from "@/lib/projectMemory";
+import { useProjectRules } from "@/lib/projectRules";
 import { ensureRejectedSync, getRejectedIdeas, subscribeRejectedIdeas } from "@/lib/rejectedIdeas";
 import { MemoryDialog, type MemoryEdit } from "./MemoryDialog";
 import { MemoryPanel } from "./MemoryPanel";
 import { MemoryPreview } from "./MemoryPreview";
+import { RulesPanel } from "./RulesPanel";
 import { filesBackend } from "./backend";
 import { GitPane } from "./GitPane";
 import { SessionNote } from "./SessionNote";
@@ -495,7 +498,10 @@ function FilePanel({
   const tr = useTr();
   const key = JSON.stringify([root, sessionKey]);
   const [settings, setSettings] = useState<PanelSettings>(() => loadSettings(window.localStorage, key));
-  const [drawerMode, setDrawerMode] = useState<"files" | "memory" | "git">("files");
+  const [drawerMode, setDrawerMode] = useState<"files" | "memory" | "rules" | "git">("files");
+  const rules = useProjectRules(root, !blocked);
+  const rulesWaiting = rules.view?.pending.length ?? 0;
+  const rulesName = rulesWaiting ? `${t("fp.projectRules")} · ${tr("Do decyzji")}: ${rulesWaiting}` : t("fp.projectRules");
   const [query, setQuery] = useState("");
   const [tab, setTab] = useState<"all" | "artifacts" | "changes">("all");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -606,6 +612,23 @@ function FilePanel({
             {waiting > 0 && <b className="fp-mem-wait" aria-hidden="true">{waiting}</b>}
           </button>
         )}
+        {root && (
+          <button
+            type="button"
+            className="fp-rk"
+            title={rulesName}
+            aria-label={rulesName}
+            disabled={blocked}
+            onClick={() => {
+              setDrawerMode("rules");
+              patch({ open: true });
+            }}
+          >
+            <ShieldAlert size={16} aria-hidden="true" />
+            <span>{t("fp.word.rules")}</span>
+            {rulesWaiting > 0 && <b className="fp-mem-wait" aria-hidden="true">{rulesWaiting}</b>}
+          </button>
+        )}
         {showSessionTools && (
           <div className="fp-rail-tools">
             <SessionNote
@@ -682,6 +705,19 @@ function FilePanel({
             <BookOpen size={13} aria-hidden="true" />
             <span>{t("fp.word.memory")}</span>
             {waiting > 0 && <b className="fp-mem-wait" aria-hidden="true">{waiting}</b>}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={drawerMode === "rules"}
+            aria-label={rulesName}
+            title={rulesName}
+            className={drawerMode === "rules" ? "active" : ""}
+            onClick={() => setDrawerMode("rules")}
+          >
+            <ShieldAlert size={13} aria-hidden="true" />
+            <span>{t("fp.word.rules")}</span>
+            {rulesWaiting > 0 && <b className="fp-mem-wait" aria-hidden="true">{rulesWaiting}</b>}
           </button>
           {showSessionTools && review && onReview && (
             <button
@@ -792,6 +828,17 @@ function FilePanel({
             </span>
           </footer>
         </>
+      ) : drawerMode === "rules" ? (
+        <RulesPanel
+          view={rules.view}
+          error={rules.error}
+          locked={blocked}
+          onSave={rules.save}
+          onToggle={rules.toggle}
+          onRemove={rules.remove}
+          onApprove={rules.approve}
+          onReject={rules.reject}
+        />
       ) : drawerMode === "git" && onReview ? (
         <GitPane root={root} onReview={onReview} />
       ) : (
