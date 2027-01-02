@@ -1,0 +1,1801 @@
+<!doctype html>
+<html lang="pl" data-theme="obsidian">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Makieta: Powtórki z pracy agenta — Desk 2.0</title>
+<style>
+/* Tokeny 1:1 z packages/ui/src/styles/tokens.css (obsidian i light), odstępy i rogi z docs/LAYOUT.md i docs/UI.md */
+:root, [data-theme="obsidian"] {
+  --stage: #0A0A0B;
+  --canvas: #0E0E10;
+  --panel: #0E0E10;
+  --rail: #121215;
+  --elevated: #17171B;
+  --elevated-2: #1F1F24;
+  --hairline: rgba(255,255,255,0.08);
+  --hairline-strong: rgba(255,255,255,0.15);
+  --fg: #F2F2F5;
+  --fg-muted: #B8B8C2;
+  --fg-subtle: #9A9AA6;
+  --accent: #8EA8CF;
+  --accent-2: #8EA8CF;
+  --focus-ring: #8EA8CF;
+  --emerald: #5CC292;
+  --amber: #DEB055;
+  --rose: #E5827E;
+  --cta-bg: #F2F2F5;
+  --cta-fg: #0A0A0B;
+  --agent-claude: #E89272;
+  --accent-soft: rgba(142,168,207,0.13);
+  --accent-line: rgba(142,168,207,0.36);
+  --control: color-mix(in oklab, var(--hairline-strong) 32%, transparent);
+  --control-hover: color-mix(in oklab, var(--hairline-strong) 64%, transparent);
+  --control-on: var(--hairline-strong);
+  --control-field: color-mix(in oklab, var(--hairline-strong) 32%, var(--canvas));
+  --control-track: color-mix(in oklab, var(--fg) 26%, transparent);
+  --control-thumb: #FFFFFF;
+  --scrim: rgb(0 0 0 / 52%);
+  --shadow-control: 0 1px 2px rgb(0 0 0 / 16%);
+  --shadow-dialog: 0 24px 48px -12px rgb(0 0 0 / 54%);
+  --kit-hi: rgba(255,255,255,0.11);
+  color-scheme: dark;
+}
+[data-theme="light"] {
+  --stage: #ECECEF;
+  --canvas: #F7F7F8;
+  --panel: #F7F7F8;
+  --rail: #F1F1F4;
+  --elevated: #FFFFFF;
+  --elevated-2: #EFEFF3;
+  --hairline: rgba(15,23,42,0.09);
+  --hairline-strong: rgba(15,23,42,0.17);
+  --fg: #111114;
+  --fg-muted: #44444D;
+  --fg-subtle: #5E5E68;
+  --accent: #365694;
+  --accent-2: #365694;
+  --focus-ring: #365694;
+  --emerald: #226845;
+  --amber: #7B4A04;
+  --rose: #AC2828;
+  --cta-bg: #111114;
+  --cta-fg: #FFFFFF;
+  --agent-claude: #993C1C;
+  --accent-soft: rgba(54,86,148,0.13);
+  --accent-line: rgba(54,86,148,0.36);
+  --control: var(--elevated);
+  --control-hover: color-mix(in oklab, var(--elevated-2) 60%, var(--elevated));
+  --control-on: color-mix(in oklab, var(--fg) 10%, var(--elevated));
+  --control-field: var(--elevated);
+  --control-track: color-mix(in oklab, var(--fg) 22%, transparent);
+  --control-thumb: #FFFFFF;
+  --scrim: rgb(15 23 42 / 34%);
+  --shadow-control: 0 1px 2px rgb(0 0 0 / 6%);
+  --shadow-dialog: 0 24px 48px -12px rgb(15 23 42 / 26%);
+  --kit-hi: rgba(255,255,255,0.9);
+  color-scheme: light;
+}
+:root {
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, monospace;
+  --m-fast: 140ms;
+  --m-base: 200ms;
+  --m-enter: 240ms;
+  --m-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+}
+* { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  padding: 0;
+  background: var(--stage);
+  color: var(--fg);
+  font: 13px/20px var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+button, input, select { font: inherit; color: inherit; }
+button { background: none; border: 0; padding: 0; cursor: pointer; }
+button:focus-visible, input:focus-visible, select:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+h1, h2, h3, h4, p { margin: 0; }
+.num { font-variant-numeric: tabular-nums; }
+.muted { color: var(--fg-muted); }
+.subtle { color: var(--fg-subtle); }
+.t-rose { color: var(--rose); }
+.t-emerald { color: var(--emerald); }
+.t-amber { color: var(--amber); }
+
+/* Pasek sterowania makietą */
+.mk-shell {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 16px 20px 32px;
+  gap: 16px;
+}
+.mk-bar {
+  width: 100%;
+  max-width: 1200px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--elevated);
+  box-shadow: inset 0 1px 0 var(--kit-hi), inset 0 0 0 1px var(--hairline);
+}
+.mk-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.mk-title span {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--fg-muted);
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--elevated-2);
+}
+.mk-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.seg {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--canvas);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+  gap: 2px;
+}
+.seg button {
+  min-height: 28px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--fg-muted);
+  transition: opacity var(--m-fast) var(--m-ease-out), transform var(--m-fast) var(--m-ease-out);
+}
+.seg button:hover { color: var(--fg); }
+.seg button:active { transform: scale(0.97); }
+.seg button[aria-pressed="true"] {
+  background: var(--elevated-2);
+  color: var(--fg);
+  font-weight: 500;
+  box-shadow: inset 0 1px 0 var(--kit-hi), 0 1px 2px rgb(0 0 0 / 12%);
+}
+.mk-scenarios {
+  width: 100%;
+  max-width: 1200px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 16px;
+  background: var(--elevated);
+  color: var(--fg-muted);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+  transition: transform var(--m-fast) var(--m-ease-out);
+}
+.chip:hover { color: var(--fg); background: var(--elevated-2); }
+.chip:active { transform: scale(0.97); }
+.chip[aria-selected="true"] {
+  background: var(--accent-soft);
+  color: var(--fg);
+  font-weight: 500;
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+}
+.chip b {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  background: var(--elevated-2);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.chip[aria-selected="true"] b { background: var(--accent); color: var(--cta-fg); }
+
+/* Rama okna Deska */
+.frame {
+  position: relative;
+  width: 1200px;
+  max-width: 100%;
+  height: 720px;
+  border-radius: 16px;
+  overflow: hidden;
+  background: var(--canvas);
+  box-shadow: var(--shadow-dialog), 0 0 0 1px var(--hairline-strong);
+  display: flex;
+  flex-direction: column;
+}
+.frame[data-size="narrow"] {
+  width: 800px;
+  height: 500px;
+}
+
+/* Pasek tytułu macOS */
+.titlebar {
+  flex: none;
+  height: 36px;
+  padding: 0 12px;
+  background: var(--rail);
+  border-bottom: 1px solid var(--hairline);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.dots { display: flex; gap: 8px; }
+.dots i { width: 11px; height: 11px; border-radius: 9999px; background: var(--hairline-strong); display: block; }
+.tb-center { font-size: 12px; color: var(--fg-muted); font-weight: 500; }
+.tb-right { font-size: 11px; color: var(--fg-subtle); font-variant-numeric: tabular-nums; }
+
+/* Wnętrze okna */
+.win {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+/* Lewy pasek (76px normalnie, 56px w wąskim oknie 800x500) */
+.rail {
+  flex: none;
+  width: 76px;
+  background: var(--rail);
+  border-right: 1px solid var(--hairline);
+  padding: 8px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.frame[data-size="narrow"] .rail { width: 56px; padding: 8px 4px; }
+.rail-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 48px;
+  padding: 6px 4px;
+  border-radius: 8px;
+  color: var(--fg-muted);
+  font-size: 11px;
+  line-height: 14px;
+}
+.frame[data-size="narrow"] .rail-btn { min-height: 38px; }
+.frame[data-size="narrow"] .rail-btn span { display: none; }
+.rail-btn:hover { background: var(--control-hover); color: var(--fg); }
+.rail-btn[data-active="true"] {
+  background: var(--elevated-2);
+  color: var(--fg);
+  box-shadow: inset 0 0 0 1px var(--hairline-strong);
+}
+.rail-spacer { flex: 1; }
+
+/* Przyciski i kontrolki Tafli */
+.btn-primary, .btn-ghost, .btn-quiet, .icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 28px;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: transform var(--m-fast) var(--m-ease-out), opacity var(--m-fast) var(--m-ease-out);
+}
+.btn-primary:active, .btn-ghost:active, .btn-quiet:active, .icon-btn:active { transform: scale(0.97); }
+.btn-primary {
+  padding: 6px 12px;
+  background: var(--cta-bg);
+  color: var(--cta-fg);
+  box-shadow: var(--shadow-control);
+}
+.btn-primary:hover { opacity: 0.92; }
+.btn-primary:disabled { opacity: 0.45; cursor: not-allowed; }
+.btn-ghost {
+  padding: 6px 10px;
+  background: var(--control);
+  color: var(--fg);
+  box-shadow: inset 0 1px 0 var(--kit-hi), inset 0 0 0 1px var(--hairline-strong);
+}
+.btn-ghost:hover { background: var(--control-hover); }
+.btn-ghost.danger { color: var(--rose); }
+.btn-quiet {
+  padding: 6px 10px;
+  color: var(--fg-muted);
+}
+.btn-quiet:hover { background: var(--control-hover); color: var(--fg); }
+.icon-btn {
+  width: 28px;
+  height: 28px;
+  color: var(--fg-muted);
+}
+.icon-btn:hover { background: var(--control-hover); color: var(--fg); }
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 500;
+  background: var(--elevated-2);
+  color: var(--fg-muted);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+}
+.badge--accent {
+  background: var(--accent-soft);
+  color: var(--fg);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+}
+.badge--emerald {
+  background: color-mix(in oklab, var(--emerald) 14%, transparent);
+  color: var(--emerald);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--emerald) 30%, transparent);
+}
+.badge--amber {
+  background: color-mix(in oklab, var(--amber) 14%, transparent);
+  color: var(--amber);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--amber) 32%, transparent);
+}
+.badge--rose {
+  background: color-mix(in oklab, var(--rose) 14%, transparent);
+  color: var(--rose);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--rose) 32%, transparent);
+}
+.kbd {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font: 11px/16px var(--font-mono);
+  background: var(--elevated-2);
+  color: var(--fg);
+  box-shadow: inset 0 0 0 1px var(--hairline-strong);
+}
+
+.field {
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--hairline-strong);
+  background: var(--control-field);
+  color: var(--fg);
+  font-size: 13px;
+}
+select.field { padding-right: 24px; }
+.switch {
+  position: relative;
+  flex: none;
+  width: 32px;
+  height: 18px;
+  border-radius: 9999px;
+  background: var(--control-track);
+  transition: opacity var(--m-fast);
+}
+.switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: var(--control-thumb);
+  transition: transform var(--m-fast) var(--m-ease-out);
+}
+.switch[aria-checked="true"] { background: var(--accent); }
+.switch[aria-checked="true"]::after { transform: translateX(14px); }
+
+/* Widok ekranu */
+.scene { display: none; flex: 1; min-width: 0; min-height: 0; }
+.scene.is-on { display: flex; }
+
+/* ====== STAN 1: Czat + Przeglądarka obok ====== */
+.chat-split {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 410px;
+}
+.frame[data-size="narrow"] .chat-split {
+  grid-template-columns: minmax(0, 1fr);
+}
+.frame[data-size="narrow"] .browser-pane { display: none; }
+
+.chat-col {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 16px 20px;
+  gap: 12px;
+  overflow-y: auto;
+}
+.chat-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--hairline);
+}
+.chat-who { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.avatar {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 9999px;
+  display: grid;
+  place-items: center;
+  background: color-mix(in oklab, var(--agent-claude) 22%, var(--elevated-2));
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--agent-claude) 48%, transparent);
+  color: var(--agent-claude);
+  font-size: 12px;
+  font-weight: 600;
+}
+.chat-who b { display: block; font-size: 14px; line-height: 18px; }
+.chat-who span { font-size: 11px; color: var(--fg-muted); }
+
+.user-bubble {
+  align-self: flex-end;
+  max-width: 82%;
+  padding: 10px 12px;
+  border-radius: 16px 16px 4px 16px;
+  background: var(--elevated);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+  font-size: 13px;
+}
+
+/* Nić pracy agenta */
+.trail {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-left: 12px;
+  border-left: 2px solid color-mix(in oklab, var(--agent-claude) 42%, var(--hairline-strong));
+}
+.trail-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+.trail-summary b { color: var(--fg); font-weight: 500; }
+
+.agent-reply {
+  font-size: 14px;
+  line-height: 21px;
+  color: var(--fg);
+}
+
+/* Karta zakończonej pracy w przeglądarce z przyciskiem „Zapisz jako powtórkę” */
+.br-done-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 12px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--elevated);
+  box-shadow: inset 0 1px 0 var(--kit-hi), inset 0 0 0 1px var(--hairline-strong);
+}
+.br-done-copy { display: flex; align-items: flex-start; gap: 10px; min-width: 0; flex: 1 1 240px; }
+.br-done-ico {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  background: color-mix(in oklab, var(--emerald) 14%, var(--elevated-2));
+  color: var(--emerald);
+}
+.br-done-copy b { display: block; font-size: 13px; font-weight: 600; }
+.br-done-copy p { font-size: 12px; line-height: 16px; color: var(--fg-muted); margin-top: 2px; }
+
+.err-card {
+  padding: 12px;
+  border-radius: 12px;
+  background: color-mix(in oklab, var(--rose) 10%, var(--elevated));
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--rose) 35%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.err-card-head { display: flex; align-items: center; gap: 8px; font-weight: 600; color: var(--fg); }
+.err-card code { font: 11px/16px var(--font-mono); color: var(--fg-muted); }
+
+/* Panel przeglądarki obok czatu */
+.browser-pane {
+  border-left: 1px solid var(--hairline);
+  background: var(--rail);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.br-urlbar {
+  flex: none;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--hairline);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.br-url {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--canvas);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+  font: 11px/16px var(--font-mono);
+  color: var(--fg-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.br-page {
+  flex: 1;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+}
+.br-site-card {
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--elevated);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.br-ok-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: color-mix(in oklab, var(--emerald) 14%, transparent);
+  color: var(--emerald);
+  font-size: 12px;
+  font-weight: 500;
+}
+.br-kv { display: grid; grid-template-columns: 110px 1fr; gap: 6px 10px; font-size: 12px; }
+.br-kv span { color: var(--fg-muted); }
+
+/* ====== EKRAN AUTOMATYZACJE → POWTÓRKI ====== */
+.page {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 20px 24px 0;
+  gap: 12px;
+}
+.frame[data-size="narrow"] .page { padding: 14px 16px 0; gap: 10px; }
+.page-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.page-head h1 { font-size: 18px; line-height: 24px; font-weight: 600; }
+.tabs {
+  flex: none;
+  display: flex;
+  gap: 16px;
+  border-bottom: 1px solid var(--hairline);
+}
+.tabs button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 2px 8px;
+  font-size: 13px;
+  color: var(--fg-muted);
+}
+.tabs button[aria-selected="true"] { color: var(--fg); font-weight: 500; }
+.tabs button[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  background: var(--accent);
+  border-radius: 2px;
+}
+
+.pw-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow: hidden;
+}
+.pw-cols {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr);
+  gap: 20px;
+}
+.frame[data-size="narrow"] .pw-cols {
+  grid-template-columns: minmax(0, 1fr);
+  overflow-y: auto;
+}
+.frame[data-size="narrow"] .pw-cols[data-mobile="detail"] .pw-list-col { display: none; }
+.frame[data-size="narrow"] .pw-cols[data-mobile="list"] .pw-detail { display: none; }
+.pw-back { display: none; align-self: flex-start; margin-left: -8px; }
+.frame[data-size="narrow"] .pw-back { display: inline-flex; }
+
+.pw-list-col { min-height: 0; overflow-y: auto; padding-bottom: 16px; }
+.pw-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
+.pw-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px 4px 4px;
+  border-radius: 8px;
+}
+.pw-item:hover { background: color-mix(in oklab, var(--fg) 5%, transparent); }
+.pw-item[data-on="true"] {
+  background: var(--elevated-2);
+  box-shadow: inset 0 0 0 1px var(--hairline-strong);
+}
+.pw-open {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.pw-open-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.pw-open b { font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pw-open-meta { font-size: 11px; line-height: 16px; color: var(--fg-muted); display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+
+.pw-detail {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 4px 4px 20px 20px;
+  border-left: 1px solid var(--hairline);
+  overflow-y: auto;
+}
+.frame[data-size="narrow"] .pw-detail { padding: 0 0 16px; border-left: 0; }
+
+.pw-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px 16px;
+}
+.pw-head h2 { font-size: 16px; line-height: 22px; font-weight: 600; }
+.pw-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.pw-fresh {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: color-mix(in oklab, var(--emerald) 11%, transparent);
+  font-size: 12px;
+}
+.pw-launch {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--elevated);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+  font-size: 12px;
+}
+.pw-launch > div { display: flex; align-items: center; gap: 8px; }
+
+/* Pionowa nić kroków */
+.pw-steps { margin: 0; padding: 0; list-style: none; }
+.pw-step { position: relative; }
+.pw-step::before {
+  content: "";
+  position: absolute;
+  left: 11px;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--hairline-strong);
+}
+.pw-step:first-child::before { top: 24px; }
+.pw-step:last-child::before { bottom: auto; height: 24px; }
+.pw-step:only-child::before { display: none; }
+.pw-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 8px 0;
+}
+.pw-num {
+  position: relative;
+  flex: none;
+  margin-top: 2px;
+  width: 24px;
+  height: 24px;
+  border-radius: 9999px;
+  display: grid;
+  place-items: center;
+  background: var(--elevated-2);
+  box-shadow: 0 0 0 3px var(--canvas), inset 0 0 0 1px var(--hairline-strong);
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.pw-step[data-bad="true"] .pw-num {
+  color: var(--rose);
+  box-shadow: 0 0 0 3px var(--canvas), inset 0 0 0 1px var(--rose);
+}
+.pw-step[data-verify="true"] .pw-num {
+  color: var(--emerald);
+  box-shadow: 0 0 0 3px var(--canvas), inset 0 0 0 1px var(--emerald);
+}
+.pw-two { flex: 1; min-width: 0; }
+.pw-two > b { display: block; font-size: 13px; line-height: 20px; font-weight: 500; }
+.pw-sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--fg-muted);
+}
+
+/* Okna dialogowe (Tafla) */
+.scrim {
+  position: absolute;
+  inset: 0;
+  background: var(--scrim);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 28px 16px 16px;
+  overflow-y: auto;
+  z-index: 10;
+}
+.frame[data-size="narrow"] .scrim { padding: 12px; }
+.dialog {
+  width: 580px;
+  max-width: 100%;
+  max-height: calc(100% - 8px);
+  border-radius: 16px;
+  background: var(--elevated);
+  box-shadow: inset 0 1px 0 var(--kit-hi), inset 0 0 0 1px var(--hairline-strong), var(--shadow-dialog);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  animation: dlgIn var(--m-enter) var(--m-ease-out);
+}
+.dialog[data-small="true"] { width: 420px; }
+@keyframes dlgIn { from { opacity: 0; transform: translateY(6px); } }
+
+.dlg-head {
+  flex: none;
+  padding: 16px 20px 12px;
+  border-bottom: 1px solid var(--hairline);
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.dlg-title { font-size: 16px; line-height: 22px; font-weight: 600; }
+.dlg-sub { font-size: 12px; color: var(--fg-muted); margin-top: 2px; }
+.dlg-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.dlg-foot {
+  flex: none;
+  padding: 12px 20px;
+  border-top: 1px solid var(--hairline);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* Sekcja pominiętych pomyłek w kreatorze */
+.cleaned-box {
+  border-radius: 12px;
+  background: var(--canvas);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+  padding: 8px 12px;
+}
+.cleaned-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--fg-muted);
+  text-align: left;
+}
+.cleaned-toggle b { color: var(--fg); font-weight: 500; }
+.cleaned-list {
+  margin: 8px 0 2px;
+  padding: 8px 0 0 16px;
+  border-top: 1px solid var(--hairline);
+  font-size: 12px;
+  color: var(--fg-muted);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.cleaned-list[hidden] { display: none; }
+
+/* Wiersz kroku w kreatorze */
+.wiz-step {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--canvas);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+}
+.wiz-step-left { display: flex; align-items: flex-start; gap: 10px; min-width: 0; flex: 1; }
+.wiz-step-num {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 9999px;
+  display: grid;
+  place-items: center;
+  background: var(--elevated-2);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.wiz-step-right {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--fg-muted);
+  padding-top: 2px;
+}
+
+/* Karty uruchomienia, Latarni (Hamulec) i zatrzymania */
+.live-card {
+  border-radius: 12px;
+  padding: 12px 16px;
+  background: var(--elevated);
+  box-shadow: inset 0 0 0 1px var(--hairline-strong);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.live-card[data-tone="bad"] {
+  background: color-mix(in oklab, var(--rose) 9%, var(--elevated));
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--rose) 38%, transparent);
+}
+.live-card[data-tone="amber"] {
+  background: radial-gradient(380px 90px at 50% 0, color-mix(in oklab, var(--amber) 18%, transparent), transparent), var(--elevated);
+  box-shadow: inset 0 1px 0 color-mix(in oklab, var(--amber) 45%, transparent), inset 0 0 0 1px color-mix(in oklab, var(--amber) 34%, transparent);
+}
+.live-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+.live-who { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 13px; }
+.dot { width: 8px; height: 8px; border-radius: 9999px; flex: none; }
+.dot--rose { background: var(--rose); }
+.dot--amber { background: var(--amber); }
+.dot--emerald { background: var(--emerald); }
+
+.proposal-box {
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--canvas);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.proposal-diff {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+.proposal-old { text-decoration: line-through; color: var(--fg-muted); }
+.proposal-new { color: var(--emerald); font-weight: 600; }
+
+.form-field { display: flex; flex-direction: column; gap: 4px; }
+.form-field label { font-size: 12px; font-weight: 500; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.form-hint { font-size: 11px; color: var(--fg-muted); }
+
+/* Pasek opisu pod oknem */
+.mk-note {
+  width: 100%;
+  max-width: 1200px;
+  font-size: 12px;
+  color: var(--fg-muted);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+</style>
+</head>
+<body>
+<div class="mk-shell">
+  <!-- Pasek sterowania makietą -->
+  <header class="mk-bar">
+    <div class="mk-title">
+      Powtórki z pracy agenta
+      <span>plan-1a2d7a1ce78-26 · makieta v1</span>
+    </div>
+    <div class="mk-controls">
+      <div class="seg" role="group" aria-label="Motyw">
+        <button type="button" data-set-theme="obsidian" aria-pressed="true">Obsidian</button>
+        <button type="button" data-set-theme="light" aria-pressed="false">Jasny</button>
+      </div>
+      <div class="seg" role="group" aria-label="Rozmiar okna">
+        <button type="button" data-set-size="desktop" aria-pressed="true">1200 × 720</button>
+        <button type="button" data-set-size="narrow" aria-pressed="false">800 × 500</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Przełącznik stanów makiety -->
+  <nav class="mk-scenarios" aria-label="Stany makiety">
+    <button type="button" class="chip" data-scene="chat" aria-selected="true"><b>1</b> Czat: po pracy agenta</button>
+    <button type="button" class="chip" data-scene="wizard" aria-selected="false"><b>2</b> Kreator zapisu</button>
+    <button type="button" class="chip" data-scene="list" aria-selected="false"><b>3</b> Automatyzacje → Powtórki</button>
+    <button type="button" class="chip" data-scene="start" aria-selected="false"><b>4</b> Start z formularzem i hamulcem</button>
+    <button type="button" class="chip" data-scene="stop" aria-selected="false"><b>5</b> Zatrzymanie i „Zapytaj agenta”</button>
+  </nav>
+
+  <!-- Okno Deska -->
+  <main class="frame" id="desk-frame" data-size="desktop">
+    <div class="titlebar">
+      <div class="dots" aria-hidden="true"><i></i><i></i><i></i></div>
+      <div class="tb-center" id="tb-title">Desk — Sesje · Zlecenie kuriera DPD</div>
+      <div class="tb-right num" id="tb-size">1200 × 720</div>
+    </div>
+
+    <div class="win">
+      <!-- Lewy pasek nawigacji -->
+      <aside class="rail" aria-label="Nawigacja">
+        <button type="button" class="rail-btn" data-nav="chat" data-active="true" title="Rozmowy">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          <span>Rozmowy</span>
+        </button>
+        <button type="button" class="rail-btn" data-nav="list" data-active="false" title="Automatyzacje">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+          <span>Automaty</span>
+        </button>
+        <button type="button" class="rail-btn" data-nav="chat" data-active="false" title="Przeglądarka">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+          <span>Strony</span>
+        </button>
+        <div class="rail-spacer"></div>
+        <button type="button" class="rail-btn" title="Ustawienia · ⌘O">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+          <span>Ustawienia</span>
+        </button>
+      </aside>
+
+      <!-- ================= STAN 1: CZAT PO PRACY AGENTA ================= -->
+      <section class="scene is-on" id="scene-chat" aria-label="Czat po pracy agenta">
+        <div class="chat-split">
+          <div class="chat-col">
+            <div class="chat-head">
+              <div class="chat-who">
+                <div class="avatar" aria-hidden="true">C</div>
+                <div>
+                  <b>Claude · Logistyka</b>
+                  <span>Przeglądarka obok czatu · nadaj.dpd.example</span>
+                </div>
+              </div>
+              <div class="seg" role="group" aria-label="Wynik tury agenta">
+                <button type="button" id="btn-turn-ok" aria-pressed="true">Udana tura</button>
+                <button type="button" id="btn-turn-fail" aria-pressed="false">Nieudana tura</button>
+              </div>
+            </div>
+
+            <div class="user-bubble">
+              Wypełnij nowe zlecenie kuriera DPD dla odbiorcy Jan Kowalski (paczka Standard do 31,5 kg, waga 4,5 kg, data 02.01.2027) i zatrzymaj się przed wysłaniem do mojej zgody.
+            </div>
+
+            <!-- Wariant 1A: Udana tura -->
+            <div id="turn-ok-box" style="display:flex; flex-direction:column; gap:12px;">
+              <div class="trail">
+                <div class="trail-summary">
+                  <span class="dot dot--emerald"></span>
+                  <b>Zakończono · 10 kroków w przeglądarce</b>
+                  <span>(3 pomyłki/cofnięcia po drodze) · 1 zgoda hamulca · 18 s</span>
+                </div>
+              </div>
+
+              <div class="agent-reply">
+                Zlecenie kuriera DPD zostało utworzone po Twojej zgodzie. Strona potwierdziła zapis numerem przesyłki <b>DPD-2027-0102-8841</b>.
+              </div>
+
+              <div class="br-done-card" role="region" aria-label="Zapisz jako powtórkę">
+                <div class="br-done-copy">
+                  <div class="br-done-ico" aria-hidden="true">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+                  </div>
+                  <div>
+                    <b>Wykonano w przeglądarce Deska (nadaj.dpd.example)</b>
+                    <p>7 czystych kroków · 3 pola zmienne wykryte · hasła i dane klienta nie zostaną zapisane. Następnym razem zadziała bez modelu.</p>
+                  </div>
+                </div>
+                <button type="button" class="btn-primary" data-goto="wizard">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+                  Zapisz jako powtórkę
+                </button>
+              </div>
+            </div>
+
+            <!-- Wariant 1B: Nieudana tura (przycisk ukryty!) -->
+            <div id="turn-fail-box" style="display:none; flex-direction:column; gap:12px;">
+              <div class="trail">
+                <div class="trail-summary">
+                  <span class="dot dot--rose"></span>
+                  <b>Przerwano po 4 krokach w przeglądarce</b>
+                  <span>błąd na kroku „Zatwierdź i wyślij zlecenie”</span>
+                </div>
+              </div>
+
+              <div class="err-card" role="alert">
+                <div class="err-card-head">
+                  <span class="dot dot--rose"></span>
+                  Tura nie powiodła się — sesja na stronie wygasła
+                </div>
+                <p class="muted" style="font-size:12px;">Strona przekierowała do logowania zanim udało się wysłać formularz. Zaloguj się w przeglądarce obok i spróbuj ponownie.</p>
+                <code>mcp__desk__browser: element "Zatwierdź i wyślij zlecenie" not found (redirected to /login)</code>
+              </div>
+
+              <p class="subtle" style="font-size:12px;">
+                Brak przycisku „Zapisz jako powtórkę”: Desk nigdy nie proponuje zapisu po nieudanej ani przerwanej turze agenta.
+              </p>
+            </div>
+          </div>
+
+          <!-- Przeglądarka obok czatu -->
+          <aside class="browser-pane" aria-label="Przeglądarka Deska">
+            <div class="br-urlbar">
+              <span class="badge">Karta agenta</span>
+              <div class="br-url" id="br-url-text">https://nadaj.dpd.example/zlecenia/potwierdzenie</div>
+            </div>
+            <div class="br-page">
+              <div class="br-site-card" id="br-page-ok">
+                <div class="br-ok-banner">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="20 6 9 17 4 12"/></svg>
+                  Zlecenie zostało utworzone
+                </div>
+                <div style="font-size:14px; font-weight:600;">Potwierdzenie nadania paczki</div>
+                <div class="br-kv">
+                  <span>Numer przesyłki</span><b class="num">DPD-2027-0102-8841</b>
+                  <span>Odbiorca</span><b>Jan Kowalski</b>
+                  <span>Typ paczki</span><b>Standard do 31,5 kg</b>
+                  <span>Waga</span><b class="num">4,5 kg</b>
+                  <span>Data nadania</span><b class="num">02.01.2027</b>
+                </div>
+              </div>
+              <div class="br-site-card" id="br-page-fail" style="display:none;">
+                <div style="font-size:14px; font-weight:600;">Zaloguj się do panelu DPD</div>
+                <p class="muted" style="font-size:12px;">Twoja sesja wygasła. Zaloguj się ponownie, aby kontynuować.</p>
+                <input class="field" disabled value="biuro@firma.example">
+                <input class="field" disabled type="password" value="••••••••">
+              </div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- ================= STAN 2: KREATOR ZAPISU POWTÓRKI ================= -->
+      <section class="scene" id="scene-wizard" aria-label="Kreator zapisu powtórki">
+        <!-- Tło: przyciemniony czat -->
+        <div class="chat-col" style="opacity:0.35; pointer-events:none;" aria-hidden="true">
+          <div class="chat-head">
+            <div class="chat-who"><div class="avatar">C</div><div><b>Claude · Logistyka</b><span>nadaj.dpd.example</span></div></div>
+          </div>
+          <div class="user-bubble">Wypełnij nowe zlecenie kuriera DPD…</div>
+        </div>
+
+        <div class="scrim">
+          <div class="dialog" role="dialog" aria-modal="true" aria-label="Zapisz pracę agenta jako powtórkę">
+            <div class="dlg-head">
+              <div>
+                <h2 class="dlg-title">Zapisz jako powtórkę</h2>
+                <p class="dlg-sub">Następnym razem uruchomi się bez modelu, w tym samym silniku i z hamulcem bezpieczeństwa.</p>
+              </div>
+              <span class="badge badge--accent">Z agenta · Claude</span>
+            </div>
+
+            <div class="dlg-body">
+              <div class="form-field">
+                <label for="wiz-name">Nazwa powtórki <span class="subtle">nadaj.dpd.example</span></label>
+                <input id="wiz-name" class="field" value="Nowe zlecenie kuriera DPD">
+              </div>
+
+              <!-- Odrzucone pomyłki (zwijane) -->
+              <div class="cleaned-box">
+                <button type="button" class="cleaned-toggle" id="btn-toggle-cleaned" aria-expanded="false">
+                  <span><b>Automatycznie oczyszczono ślad:</b> pominięto 3 pomyłki i 7 podglądów strony</span>
+                  <span id="cleaned-arrow">Pokaż ▾</span>
+                </button>
+                <ul class="cleaned-list" id="cleaned-list" hidden>
+                  <li>Pominięto kliknięcie „Anuluj” i powrót (<code>back</code>) — ślepa uliczka agenta.</li>
+                  <li>Scalono dwukrotne wpisanie w polu „Waga (kg)” (<code>45</code> → <code>4,5</code>) do końcowej wartości.</li>
+                  <li>Usunięto 7 kroków tylko do odczytu (<code>snapshot</code>, <code>scroll</code>) — powtórka sama przewija do celu.</li>
+                </ul>
+              </div>
+
+              <!-- Wykryte kroki -->
+              <div style="display:flex; flex-direction:column; gap:6px;">
+                <div style="display:flex; align-items:center; justify-content:space-between;">
+                  <span style="font-size:12px; font-weight:600;">Kroki do zapisania (7)</span>
+                  <span class="subtle" style="font-size:11px;">Zapis tylko lokalnie · bez ulotnych numerów <code>ref</code></span>
+                </div>
+
+                <div class="wiz-step">
+                  <div class="wiz-step-left">
+                    <span class="wiz-step-num">1</span>
+                    <div>
+                      <b style="font-size:12px;">Otwórz stronę <code>nadaj.dpd.example/zlecenia/nowe</code></b>
+                      <div class="subtle" style="font-size:11px;">Nowa karta w przeglądarce właściciela (z Twoimi logowaniami)</div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="wiz-step">
+                  <div class="wiz-step-left">
+                    <span class="wiz-step-num">2</span>
+                    <div>
+                      <b style="font-size:12px;">Wpisz w pole „Odbiorca”</b>
+                      <div style="display:flex; flex-wrap:wrap; gap:4px; margin-top:3px;">
+                        <span class="badge badge--amber">Dane klienta ukryte — wartość wyczyszczona</span>
+                        <span class="badge">pole tekstowe · obok: Telefon</span>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="wiz-step-right">
+                    <span>Zapytaj</span>
+                    <button type="button" class="switch" role="switch" aria-checked="true" aria-label="Zapytaj o Odbiorca przed startem"></button>
+                  </div>
+                </div>
+
+                <div class="wiz-step">
+                  <div class="wiz-step-left">
+                    <span class="wiz-step-num">3</span>
+                    <div>
+                      <b style="font-size:12px;">Wpisz w pole „Data nadania” <span class="muted">(domyślnie: 02.01.2027)</span></b>
+                      <div style="display:flex; flex-wrap:wrap; gap:4px; margin-top:3px;">
+                        <span class="badge badge--accent">Wykryta data</span>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="wiz-step-right">
+                    <span>Zapytaj</span>
+                    <button type="button" class="switch" role="switch" aria-checked="true" aria-label="Zapytaj o Data nadania przed startem"></button>
+                  </div>
+                </div>
+
+                <div class="wiz-step">
+                  <div class="wiz-step-left">
+                    <span class="wiz-step-num">4</span>
+                    <div>
+                      <b style="font-size:12px;">Wybierz z listy „Typ paczki” <span class="muted">(Standard do 31,5 kg)</span></b>
+                      <div style="display:flex; flex-wrap:wrap; gap:4px; margin-top:3px;">
+                        <span class="badge badge--accent">Lista wyboru</span>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="wiz-step-right">
+                    <span>Zapytaj</span>
+                    <button type="button" class="switch" role="switch" aria-checked="true" aria-label="Zapytaj o Typ paczki przed startem"></button>
+                  </div>
+                </div>
+
+                <div class="wiz-step">
+                  <div class="wiz-step-left">
+                    <span class="wiz-step-num">5</span>
+                    <div>
+                      <b style="font-size:12px;">Twój krok: „Kod z SMS”</b>
+                      <div style="display:flex; flex-wrap:wrap; gap:4px; margin-top:3px;">
+                        <span class="badge badge--amber">Hasło / kod — wpisujesz Ty (niezapisane)</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="wiz-step">
+                  <div class="wiz-step-left">
+                    <span class="wiz-step-num">6</span>
+                    <div>
+                      <b style="font-size:12px;">Kliknij przycisk „Zatwierdź i wyślij zlecenie”</b>
+                      <div style="display:flex; flex-wrap:wrap; gap:4px; margin-top:3px;">
+                        <span class="badge badge--amber">Hamulec: zawsze pyta o zgodę</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="wiz-step">
+                  <div class="wiz-step-left">
+                    <span class="wiz-step-num" style="color:var(--emerald);">7</span>
+                    <div>
+                      <b style="font-size:12px;">Sprawdź potwierdzenie na stronie</b>
+                      <div style="display:flex; flex-wrap:wrap; gap:4px; margin-top:3px;">
+                        <span class="badge badge--emerald">Tekst „Zlecenie zostało utworzone”</span>
+                        <span class="subtle" style="font-size:11px;">Brak potwierdzenia → stop, bez ponawiania</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="dlg-foot">
+              <button type="button" class="btn-quiet" data-goto="chat">Anuluj</button>
+              <button type="button" class="btn-primary" data-goto="list">Zapisz powtórkę</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= STAN 3: AUTOMATYZACJE → POWTÓRKI ================= -->
+      <section class="scene" id="scene-list" aria-label="Automatyzacje — Powtórki">
+        <div class="page">
+          <div class="page-head">
+            <h1>Automatyzacje</h1>
+            <button type="button" class="btn-ghost" data-goto="chat">Nagraj kroki</button>
+          </div>
+          <div class="tabs" role="tablist">
+            <button type="button" role="tab" aria-selected="false">Zadania <span class="badge num">4</span></button>
+            <button type="button" role="tab" aria-selected="true">Powtórki <span class="badge num">3</span></button>
+          </div>
+
+          <div class="pw-body">
+            <div class="pw-cols" id="pw-cols" data-mobile="detail">
+              <div class="pw-list-col">
+                <ul class="pw-list" aria-label="Lista powtórek">
+                  <li class="pw-item" data-on="true" data-replay="dpd">
+                    <button type="button" class="pw-open">
+                      <div class="pw-open-top">
+                        <b>Nowe zlecenie kuriera DPD</b>
+                      </div>
+                      <div class="pw-open-meta">
+                        <span class="badge badge--accent">Z agenta</span>
+                        <span>7 kroków · właśnie zapisano</span>
+                      </div>
+                    </button>
+                    <button type="button" class="icon-btn" title="Uruchom" aria-label="Uruchom: Nowe zlecenie kuriera DPD" data-goto="start">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+                    </button>
+                  </li>
+                  <li class="pw-item" data-on="false" data-replay="faktury">
+                    <button type="button" class="pw-open">
+                      <div class="pw-open-top">
+                        <b>Raport faktur dla księgowej</b>
+                      </div>
+                      <div class="pw-open-meta">
+                        <span class="badge">Nagrane ręcznie</span>
+                        <span>5 kroków · wczoraj, 14:20</span>
+                      </div>
+                    </button>
+                    <button type="button" class="icon-btn" title="Uruchom" aria-label="Uruchom: Raport faktur">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+                    </button>
+                  </li>
+                  <li class="pw-item" data-on="false" data-replay="allegro">
+                    <button type="button" class="pw-open">
+                      <div class="pw-open-top">
+                        <b>Pobierz zestawienie sprzedaży</b>
+                      </div>
+                      <div class="pw-open-meta">
+                        <span class="badge badge--accent">Z agenta</span>
+                        <span class="t-rose">zatrzymała się na kroku 4</span>
+                      </div>
+                    </button>
+                    <button type="button" class="icon-btn" title="Uruchom" aria-label="Uruchom: Pobierz zestawienie sprzedaży" data-goto="stop">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+                    </button>
+                  </li>
+                </ul>
+              </div>
+
+              <section class="pw-detail" aria-label="Szczegóły powtórki">
+                <button type="button" class="btn-quiet pw-back" id="btn-mobile-back">← Wróć do listy</button>
+
+                <header class="pw-head">
+                  <div>
+                    <div style="display:flex; flex-wrap:wrap; align-items:center; gap:8px;">
+                      <h2>Nowe zlecenie kuriera DPD</h2>
+                      <span class="badge badge--accent">Z agenta · Claude</span>
+                      <span class="badge">Przeglądarka (bez modelu)</span>
+                    </div>
+                    <p class="muted" style="font-size:12px; margin-top:4px;">7 kroków · nadaj.dpd.example · 3 pola zmienne</p>
+                  </div>
+                  <div class="pw-acts">
+                    <button type="button" class="btn-primary" data-goto="start">
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+                      Uruchom
+                    </button>
+                    <button type="button" class="btn-ghost" title="Planowany Etap 5: uruchomienie dla wierszy CSV" disabled>Uruchom z CSV (Etap 5)</button>
+                    <button type="button" class="btn-ghost danger">Usuń</button>
+                  </div>
+                </header>
+
+                <p class="pw-fresh" role="status">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--emerald)" stroke-width="2.2"><polyline points="20 6 9 17 4 12"/></svg>
+                  <span>Zapisano z pracy agenta. Dane klienta i kod z SMS zostały wyczyszczone — wpiszesz je przy starcie.</span>
+                </p>
+
+                <div class="pw-launch">
+                  <div><span class="muted">Skrót</span> <kbd class="kbd">⌃⌥D</kbd> <button type="button" class="btn-quiet" style="min-height:24px; padding:2px 6px;">Zmień</button></div>
+                  <div><span class="muted">Głosem</span> <b>„zlecenie kuriera”</b> <button type="button" class="btn-quiet" style="min-height:24px; padding:2px 6px;">Zmień</button></div>
+                </div>
+
+                <ol class="pw-steps">
+                  <li class="pw-step">
+                    <div class="pw-line">
+                      <span class="pw-num">1</span>
+                      <div class="pw-two">
+                        <b>Otwórz stronę nadaj.dpd.example/zlecenia/nowe</b>
+                        <div class="pw-sub"><span>Przeglądarka Deska · nowa karta</span></div>
+                      </div>
+                    </div>
+                  </li>
+                  <li class="pw-step">
+                    <div class="pw-line">
+                      <span class="pw-num">2</span>
+                      <div class="pw-two">
+                        <b>Wpisz w pole „Odbiorca”</b>
+                        <div class="pw-sub">
+                          <span class="badge">Zapytaj przed startem</span>
+                          <span class="badge badge--amber">Brak zapisanej wartości</span>
+                        </div>
+                      </div>
+                    </div>
+                  </li>
+                  <li class="pw-step">
+                    <div class="pw-line">
+                      <span class="pw-num">3</span>
+                      <div class="pw-two">
+                        <b>Wpisz w pole „Data nadania”</b>
+                        <div class="pw-sub">
+                          <span>podpowiedź: 02.01.2027</span>
+                          <span class="badge">Zapytaj przed startem</span>
+                        </div>
+                      </div>
+                    </div>
+                  </li>
+                  <li class="pw-step">
+                    <div class="pw-line">
+                      <span class="pw-num">4</span>
+                      <div class="pw-two">
+                        <b>Wybierz z listy „Typ paczki”</b>
+                        <div class="pw-sub">
+                          <span>domyślnie: Standard do 31,5 kg</span>
+                          <span class="badge">Zapytaj przed startem</span>
+                        </div>
+                      </div>
+                    </div>
+                  </li>
+                  <li class="pw-step">
+                    <div class="pw-line">
+                      <span class="pw-num">5</span>
+                      <div class="pw-two">
+                        <b>Wpisujesz Ty: „Kod z SMS”</b>
+                        <div class="pw-sub"><span class="badge">Twój krok</span></div>
+                      </div>
+                    </div>
+                  </li>
+                  <li class="pw-step">
+                    <div class="pw-line">
+                      <span class="pw-num">6</span>
+                      <div class="pw-two">
+                        <b>Kliknij „Zatwierdź i wyślij zlecenie”</b>
+                        <div class="pw-sub"><span class="badge badge--amber">Zawsze pyta o zgodę</span></div>
+                      </div>
+                    </div>
+                  </li>
+                  <li class="pw-step" data-verify="true">
+                    <div class="pw-line">
+                      <span class="pw-num">7</span>
+                      <div class="pw-two">
+                        <b>Sprawdź potwierdzenie na stronie</b>
+                        <div class="pw-sub"><span class="badge badge--emerald">Tekst „Zlecenie zostało utworzone”</span><span>stop bez ponawiania przy braku</span></div>
+                      </div>
+                    </div>
+                  </li>
+                </ol>
+              </section>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= STAN 4: START Z FORMULARZEM + HAMULEC ================= -->
+      <section class="scene" id="scene-start" aria-label="Start powtórki z formularzem zmiennych">
+        <div class="page" style="opacity:0.35; pointer-events:none;" aria-hidden="true">
+          <div class="page-head"><h1>Automatyzacje</h1></div>
+          <div class="tabs"><button type="button" aria-selected="true">Powtórki</button></div>
+        </div>
+
+        <div class="scrim" id="start-scrim-form">
+          <form class="dialog" data-small="true" id="start-form" role="dialog" aria-modal="true" aria-label="Przed startem">
+            <div class="dlg-head">
+              <div>
+                <h2 class="dlg-title">Przed startem</h2>
+                <p class="dlg-sub">Nowe zlecenie kuriera DPD · działa bez modelu</p>
+              </div>
+              <span class="badge badge--accent">Z agenta</span>
+            </div>
+            <div class="dlg-body">
+              <div class="form-field">
+                <label for="f-odbiorca">Odbiorca <span class="badge badge--amber">niezapisane</span></label>
+                <input id="f-odbiorca" class="field" placeholder="Wpisz imię i nazwisko lub firmę…" value="Anna Nowak">
+              </div>
+              <div class="form-field">
+                <label for="f-data">Data nadania</label>
+                <input id="f-data" class="field num" value="03.01.2027">
+              </div>
+              <div class="form-field">
+                <label for="f-typ">Typ paczki</label>
+                <select id="f-typ" class="field">
+                  <option selected>Standard do 31,5 kg</option>
+                  <option>Duża do 50 kg</option>
+                  <option>Paleta euro</option>
+                </select>
+              </div>
+              <p class="form-hint">
+                W kroku 5 wpiszesz kod z SMS. Przed krokiem 6 Desk zatrzyma się i poprosi o zgodę (Hamulec).
+              </p>
+            </div>
+            <div class="dlg-foot">
+              <button type="button" class="btn-quiet" data-goto="list">Anuluj</button>
+              <button type="button" class="btn-primary" id="btn-show-brake">Uruchom bez modelu</button>
+            </div>
+          </form>
+        </div>
+
+        <!-- Podgląd kroku 6: Hamulec (Latarnia) po kliknięciu Uruchom -->
+        <div class="scrim" id="start-scrim-brake" style="display:none;">
+          <div class="dialog" data-small="true" role="dialog" aria-modal="true" aria-label="Hamulec bezpieczeństwa">
+            <div class="live-card" data-tone="amber" style="border-radius:16px; box-shadow:none;">
+              <div class="live-head">
+                <div class="live-who">
+                  <span class="dot dot--amber"></span>
+                  Kliknąć „Zatwierdź i wyślij zlecenie”?
+                </div>
+                <span class="badge badge--amber">Hamulec</span>
+              </div>
+              <p class="muted" style="font-size:12px;">Powtórka · krok 6 z 7 · strona <b>nadaj.dpd.example</b></p>
+              <div style="padding:10px; border-radius:8px; background:var(--canvas); font:12px/18px var(--font-mono); color:var(--fg-muted);">
+                Strona: nadaj.dpd.example/zlecenia/nowe<br>
+                Przycisk: „Zatwierdź i wyślij zlecenie”<br>
+                Odbiorca: Anna Nowak · 03.01.2027
+              </div>
+              <p class="subtle" style="font-size:11px;">Zgoda jest na ten jeden raz (bez opcji „Zawsze”). Przyciski odblokowują się po 700 ms.</p>
+              <div style="display:flex; justify-content:flex-end; gap:8px; padding-top:4px;">
+                <button type="button" class="btn-ghost" id="btn-back-form">Odrzuć</button>
+                <button type="button" class="btn-primary" data-goto="stop">Zezwól</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= STAN 5: ZATRZYMANIE I „ZAPYTAJ AGENTA” ================= -->
+      <section class="scene" id="scene-stop" aria-label="Zatrzymanie powtórki">
+        <div class="page">
+          <div class="page-head">
+            <h1>Powtórki · Nowe zlecenie kuriera DPD</h1>
+            <div class="seg" role="group" aria-label="Powód zatrzymania">
+              <button type="button" id="btn-stop-changed" aria-pressed="true">Zmiana strony</button>
+              <button type="button" id="btn-stop-noconfirm" aria-pressed="false">Brak potwierdzenia</button>
+            </div>
+          </div>
+
+          <div class="pw-body" style="overflow-y:auto; padding-bottom:20px;">
+            <!-- Wariant 5A: Zmiana strony + „Zapytaj agenta” -->
+            <div id="stop-changed-box" style="display:flex; flex-direction:column; gap:12px;">
+              <section class="live-card" data-tone="bad" role="alert">
+                <div class="live-head">
+                  <div class="live-who">
+                    <span class="dot dot--rose"></span>
+                    Zatrzymano na kroku 6 z 7 · Strona się zmieniła
+                  </div>
+                  <div class="pw-acts">
+                    <button type="button" class="btn-primary" id="btn-ask-agent">Zapytaj agenta</button>
+                    <button type="button" class="btn-ghost">Wskaż na stronie</button>
+                    <button type="button" class="btn-quiet" data-goto="list">Zamknij</button>
+                  </div>
+                </div>
+                <p class="muted" style="font-size:12px;">
+                  Nie znaleziono przycisku <b>„Zatwierdź i wyślij zlecenie”</b> na stronie <code>nadaj.dpd.example</code>. Desk niczego nie kliknął — współrzędne nigdy nie są używane na ślepo.
+                </p>
+
+                <!-- Propozycja agenta po kliknięciu „Zapytaj agenta” -->
+                <div class="proposal-box" id="agent-proposal">
+                  <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+                    <b style="font-size:12px;">Propozycja agenta dla kroku 6</b>
+                    <span class="badge badge--accent">Izolowany podgląd: tylko 1 krok, bez danych z formularza</span>
+                  </div>
+                  <div class="proposal-diff">
+                    <span class="proposal-old">„Zatwierdź i wyślij zlecenie”</span>
+                    <span>→</span>
+                    <span class="proposal-new">„Potwierdź nadanie”</span>
+                    <span class="badge badge--amber">Hamulec nadal aktywny</span>
+                  </div>
+                  <p class="muted" style="font-size:12px;">
+                    Przycisk formularza na <code>nadaj.dpd.example/zlecenia/nowe</code> zmienił etykietę. Po zatwierdzeniu powtórka zaktualizuje krok 6 i zapyta o zgodę hamulca przed kliknięciem.
+                  </p>
+                  <div style="display:flex; gap:8px;">
+                    <button type="button" class="btn-primary" data-goto="list">Zatwierdź zmianę kroku</button>
+                    <button type="button" class="btn-quiet" id="btn-hide-proposal">Odrzuć</button>
+                  </div>
+                </div>
+              </section>
+            </div>
+
+            <!-- Wariant 5B: Brak potwierdzenia po wysłaniu (NIGDY nie ponawia!) -->
+            <div id="stop-noconfirm-box" style="display:none; flex-direction:column; gap:12px;">
+              <section class="live-card" data-tone="bad" role="alert">
+                <div class="live-head">
+                  <div class="live-who">
+                    <span class="dot dot--rose"></span>
+                    Zatrzymano na kroku 7 z 7 · Brak potwierdzenia na stronie
+                  </div>
+                  <div class="pw-acts">
+                    <button type="button" class="btn-primary" data-goto="chat">Otwórz kartę przeglądarki</button>
+                    <button type="button" class="btn-quiet" data-goto="list">Zamknij</button>
+                  </div>
+                </div>
+                <p class="muted" style="font-size:12px;">
+                  Desk kliknął <b>„Zatwierdź i wyślij zlecenie”</b>, ale przez 10 s nie pojawił się oczekiwany komunikat <b>„Zlecenie zostało utworzone”</b>.
+                  <b>Powtórka została zatrzymana i nie kliknie drugi raz</b>, aby nie wysłać podwójnego zlecenia. Sprawdź stan bezpośrednio na karcie.
+                </p>
+              </section>
+            </div>
+
+            <!-- Ślad kroków z zaznaczonym miejscem zatrzymania -->
+            <ol class="pw-steps">
+              <li class="pw-step"><div class="pw-line"><span class="pw-num" style="color:var(--emerald);">✓</span><div class="pw-two"><b>1–5. Otwarto stronę, wypełniono pola zmienne i wpisano kod z SMS</b><div class="pw-sub"><span>Wykonano bez modelu</span></div></div></div></li>
+              <li class="pw-step" id="stop-step-6" data-bad="true">
+                <div class="pw-line">
+                  <span class="pw-num">6</span>
+                  <div class="pw-two">
+                    <b>Kliknij „Zatwierdź i wyślij zlecenie”</b>
+                    <div class="pw-sub" id="stop-step-6-sub"><span class="t-rose">Tu stanęła: nie znaleziono przycisku o tej nazwie</span></div>
+                  </div>
+                </div>
+              </li>
+              <li class="pw-step" id="stop-step-7">
+                <div class="pw-line">
+                  <span class="pw-num">7</span>
+                  <div class="pw-two">
+                    <b>Sprawdź potwierdzenie na stronie</b>
+                    <div class="pw-sub" id="stop-step-7-sub"><span>Oczekuje na krok 6</span></div>
+                  </div>
+                </div>
+              </li>
+            </ol>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <footer class="mk-note">
+    <span>Kliknij przyciski wewnątrz okna Deska lub wybierz stan u góry. Sprawdź oba motywy (Obsidian / Jasny) oraz wąskie okno 800 × 500.</span>
+    <span>Źródła: docs/UI.md · docs/LAYOUT.md · packages/ui/src/styles/tokens.css</span>
+  </footer>
+</div>
+
+<script>
+(() => {
+  const html = document.documentElement;
+  const frame = document.getElementById("desk-frame");
+  const tbTitle = document.getElementById("tb-title");
+  const tbSize = document.getElementById("tb-size");
+  const titles = {
+    chat: "Desk — Rozmowy · Claude · nadaj.dpd.example",
+    wizard: "Desk — Zapisz pracę agenta jako powtórkę",
+    list: "Desk — Automatyzacje · Powtórki",
+    start: "Desk — Powtórki · Przed startem",
+    stop: "Desk — Powtórki · Zatrzymano"
+  };
+
+  function showScene(name) {
+    document.querySelectorAll(".scene").forEach((s) => s.classList.toggle("is-on", s.id === "scene-" + name));
+    document.querySelectorAll(".chip[data-scene]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.scene === name)));
+    document.querySelectorAll(".rail-btn[data-nav]").forEach((b) => {
+      const on = (name === "chat" || name === "wizard") ? b.dataset.nav === "chat" : b.dataset.nav === "list";
+      b.dataset.active = String(on);
+    });
+    tbTitle.textContent = titles[name] || "Desk";
+    if (name === "start") {
+      document.getElementById("start-scrim-form").style.display = "flex";
+      document.getElementById("start-scrim-brake").style.display = "none";
+    }
+  }
+
+  document.querySelectorAll("[data-scene]").forEach((b) => b.addEventListener("click", () => showScene(b.dataset.scene)));
+  document.querySelectorAll("[data-goto]").forEach((b) => b.addEventListener("click", () => showScene(b.dataset.goto)));
+  document.querySelectorAll(".rail-btn[data-nav]").forEach((b) => b.addEventListener("click", () => showScene(b.dataset.nav)));
+
+  // Motyw obsidian / light
+  document.querySelectorAll("[data-set-theme]").forEach((b) => {
+    b.addEventListener("click", () => {
+      const theme = b.dataset.setTheme;
+      html.setAttribute("data-theme", theme);
+      document.querySelectorAll("[data-set-theme]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+    });
+  });
+
+  // Rozmiar 1200x720 / 800x500
+  document.querySelectorAll("[data-set-size]").forEach((b) => {
+    b.addEventListener("click", () => {
+      const size = b.dataset.setSize;
+      frame.dataset.size = size;
+      tbSize.textContent = size === "narrow" ? "800 × 500" : "1200 × 720";
+      document.querySelectorAll("[data-set-size]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+    });
+  });
+
+  // Stan 1: Udana vs Nieudana tura
+  const turnOkBtn = document.getElementById("btn-turn-ok");
+  const turnFailBtn = document.getElementById("btn-turn-fail");
+  function setTurnOk(ok) {
+    turnOkBtn.setAttribute("aria-pressed", String(ok));
+    turnFailBtn.setAttribute("aria-pressed", String(!ok));
+    document.getElementById("turn-ok-box").style.display = ok ? "flex" : "none";
+    document.getElementById("turn-fail-box").style.display = ok ? "none" : "flex";
+    document.getElementById("br-page-ok").style.display = ok ? "flex" : "none";
+    document.getElementById("br-page-fail").style.display = ok ? "none" : "flex";
+    document.getElementById("br-url-text").textContent = ok
+      ? "https://nadaj.dpd.example/zlecenia/potwierdzenie"
+      : "https://nadaj.dpd.example/login";
+  }
+  turnOkBtn.addEventListener("click", () => setTurnOk(true));
+  turnFailBtn.addEventListener("click", () => setTurnOk(false));
+
+  // Stan 2: Zwijane pominięte pomyłki + przełączniki
+  const cleanedBtn = document.getElementById("btn-toggle-cleaned");
+  const cleanedList = document.getElementById("cleaned-list");
+  const cleanedArrow = document.getElementById("cleaned-arrow");
+  cleanedBtn.addEventListener("click", () => {
+    const open = cleanedList.hidden;
+    cleanedList.hidden = !open;
+    cleanedBtn.setAttribute("aria-expanded", String(open));
+    cleanedArrow.textContent = open ? "Ukryj ▴" : "Pokaż ▾";
+  });
+  document.querySelectorAll('.switch[role="switch"]').forEach((sw) => {
+    sw.addEventListener("click", () => {
+      sw.setAttribute("aria-checked", String(sw.getAttribute("aria-checked") !== "true"));
+    });
+  });
+
+  // Stan 3: Wąskie okno lista <-> szczegóły
+  const pwCols = document.getElementById("pw-cols");
+  document.getElementById("btn-mobile-back").addEventListener("click", () => {
+    pwCols.dataset.mobile = "list";
+  });
+  document.querySelectorAll(".pw-item .pw-open").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".pw-item").forEach((li) => li.dataset.on = "false");
+      btn.closest(".pw-item").dataset.on = "true";
+      pwCols.dataset.mobile = "detail";
+    });
+  });
+
+  // Stan 4: Formularz -> Hamulec
+  document.getElementById("btn-show-brake").addEventListener("click", () => {
+    document.getElementById("start-scrim-form").style.display = "none";
+    document.getElementById("start-scrim-brake").style.display = "flex";
+  });
+  document.getElementById("btn-back-form").addEventListener("click", () => {
+    document.getElementById("start-scrim-brake").style.display = "none";
+    document.getElementById("start-scrim-form").style.display = "flex";
+  });
+
+  // Stan 5: Zmiana strony vs Brak potwierdzenia + Zapytaj agenta
+  const stopChangedBtn = document.getElementById("btn-stop-changed");
+  const stopNoConfirmBtn = document.getElementById("btn-stop-noconfirm");
+  const proposal = document.getElementById("agent-proposal");
+  function setStopMode(changed) {
+    stopChangedBtn.setAttribute("aria-pressed", String(changed));
+    stopNoConfirmBtn.setAttribute("aria-pressed", String(!changed));
+    document.getElementById("stop-changed-box").style.display = changed ? "flex" : "none";
+    document.getElementById("stop-noconfirm-box").style.display = changed ? "none" : "flex";
+    const s6 = document.getElementById("stop-step-6");
+    const s7 = document.getElementById("stop-step-7");
+    if (changed) {
+      s6.dataset.bad = "true";
+      delete s7.dataset.bad;
+      document.getElementById("stop-step-6-sub").innerHTML = '<span class="t-rose">Tu stanęła: nie znaleziono przycisku o tej nazwie</span>';
+      document.getElementById("stop-step-7-sub").innerHTML = '<span>Oczekuje na krok 6</span>';
+    } else {
+      delete s6.dataset.bad;
+      s7.dataset.bad = "true";
+      document.getElementById("stop-step-6-sub").innerHTML = '<span class="t-emerald">Kliknięto po zgodzie hamulca (nie zostanie powtórzone)</span>';
+      document.getElementById("stop-step-7-sub").innerHTML = '<span class="t-rose">Tu stanęła: brak komunikatu „Zlecenie zostało utworzone” po 10 s</span>';
+    }
+  }
+  stopChangedBtn.addEventListener("click", () => setStopMode(true));
+  stopNoConfirmBtn.addEventListener("click", () => setStopMode(false));
+  document.getElementById("btn-ask-agent").addEventListener("click", () => { proposal.style.display = "flex"; });
+  document.getElementById("btn-hide-proposal").addEventListener("click", () => { proposal.style.display = "none"; });
+})();
+</script>
+</body>
+</html>
