@@ -65,6 +65,7 @@ export const SETTING_ROWS: readonly SettingRow[] = [
   row("orchestration", "effort", "Wysiłek zleconych sesji", "podsesje kierownik myślenie effort"),
   row("orchestration", "manager-yolo", "Kierownik w YOLO nie pyta o swoje podsesje", "kierownik zgody manager"),
   row("orchestration", "close-workers", "Zamykaj skończone workery", "podsesje worker"),
+  row("orchestration", "auto-cleanup", "Automatyczne sprzątanie w tle", "posprzątaj sesje bezczynne worktree cleanup"),
   row("projects", "autostart", "Start z aplikacją", "autostart projekty"),
   row("projects", "folders", "Dodane foldery", "projekty katalog folders"),
   row("projects", "worktree-disk", "Dysk zewnętrzny na worktree", "miejsce dysk wysuń ssd disk space"),

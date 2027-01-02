@@ -28,8 +28,12 @@ pub struct Folder {
 }
 
 fn made_again(file: &str) -> bool {
-    let name = file.trim_end_matches('/').rsplit('/').next().unwrap_or_default();
-    let inside = |folders: &[&str]| file.split('/').any(|part| folders.contains(&part));
+    let clean = file.trim_start_matches("./");
+    if matches!(clean, ".desk/artifacts/.gitignore" | ".desk/.gitignore" | ".desk/artifacts/README.md") {
+        return true;
+    }
+    let name = clean.trim_end_matches('/').rsplit('/').next().unwrap_or_default();
+    let inside = |folders: &[&str]| clean.split('/').any(|part| folders.contains(&part));
     let end = Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or_default();
     if (name.starts_with(".env") || KEYS.contains(&end)) && !inside(PACKAGES) {
         return false;
@@ -241,5 +245,25 @@ mod tests {
         assert!(!step.exists() && !checkout::was_made(&d.state, &step));
         // A folder without a repository.
         assert!(d.clear(&d.state).is_err() && d.state.exists());
+    }
+
+    #[test]
+    fn desk_artifacts_gitignore_does_not_block_cleanup() {
+        let d = Desk::new();
+        std::fs::write(d.root.join(".gitignore"), "node_modules/\ndist/\n.env\n.desk/\n").unwrap();
+        git(&d.root, &["add", ".gitignore"]).unwrap();
+        git(&d.root, &["commit", "-qm", "ignore desk"]).unwrap();
+
+        let path = d.merged("desk-meta");
+        std::fs::create_dir_all(path.join(".desk/artifacts")).unwrap();
+        std::fs::write(path.join(".desk/artifacts/.gitignore"), "*\n").unwrap();
+        d.clear(&path).unwrap();
+        assert!(!path.exists());
+
+        // User file inside .desk/artifacts/ is still protected.
+        let kept = d.merged("desk-user");
+        std::fs::create_dir_all(kept.join(".desk/artifacts")).unwrap();
+        std::fs::write(kept.join(".desk/artifacts/notes.txt"), "important").unwrap();
+        d.stays(&kept, ".desk/artifacts/notes.txt");
     }
 }

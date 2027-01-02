@@ -45,6 +45,7 @@ pub mod conversations;
 mod core_temps;
 mod cpu;
 pub mod delegation;
+pub mod session_cleanup;
 // The helper (fans-helper) uses the writing half.
 #[allow(dead_code)]
 mod fan_control;
@@ -5740,6 +5741,8 @@ pub fn run() {
             chat::background::background_lines,
             chat::background::background_stop,
             chat::background::background_forget,
+            session_cleanup::sessions_cleanup_preview,
+            session_cleanup::sessions_cleanup_run,
             owner_events::owner_event,
             owner_events::owner_looks,
             owner_events::owner_settled,

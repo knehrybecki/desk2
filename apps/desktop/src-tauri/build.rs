@@ -278,6 +278,8 @@ const COMMANDS: &[&str] = &[
     "background_lines",
     "background_stop",
     "background_forget",
+    "sessions_cleanup_preview",
+    "sessions_cleanup_run",
     "lock_desk",
     "unlock_desk",
     "is_locked",

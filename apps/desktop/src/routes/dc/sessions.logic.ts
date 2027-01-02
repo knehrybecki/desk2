@@ -4,6 +4,7 @@ import { SessionConflictBadge } from "@/components/conflicts/SessionConflictStac
 import { avatarToneStyle } from "@/components/AgentAvatar";
 import { FrontHeaderSwitcher, FrontTreeRow } from "@/components/front/FrontSessionSlot";
 import { WaitingList } from "@/components/kit/work/WaitingList";
+import { SessionsCleanupPopover } from "@/components/SessionsCleanupPopover";
 import { SWARM } from "../sessionsWaiting";
 import { EverySecond } from "@/components/EverySecond";
 import { PriceMark } from "@/components/PriceMark";
@@ -2282,6 +2283,48 @@ export class Component extends DCLogic {
       noClosed: !lastClosed,
       restoreText: !lastClosed ? this.tr('Przywróć zamkniętą') : this.tr(lastClosed.kind === 'project' ? 'Przywróć projekt {name}' : 'Przywróć sesję {name}', { name: lastClosed.name }),
       openNew,
+      cleanupButton: !this.props.peer && createElement(SessionsCleanupPopover, {
+        sessions: s.sessions.map((x) => {
+          const proj = s.projects.find((p) => p.id === x.projId);
+          return {
+            slug: x.slug,
+            title: x.title || x.slug,
+            projectPath: proj?.path || x.path || "",
+            projectName: proj?.name || "",
+            worktreePath: x.path || null,
+            branch: x.branch || null,
+            status: x.status || "idle",
+            waitingForApproval: x.status === "waiting",
+            idleMinutes: Math.max(0, Math.floor((Date.now() - (x.lastAt || x.createdAt || Date.now())) / 60000)),
+            isManager: !!x.manager,
+          };
+        }),
+        swarms: (this.props.swarms?.list ?? []).map((sw) => {
+          const proj = s.projects.find((p) => p.id === sw.projId);
+          return {
+            id: sw.id,
+            title: sw.title || sw.name || sw.id,
+            projectPath: proj?.path || "",
+            projectName: proj?.name || "",
+            finished: sw.status === "done" || sw.status === "stopped" || sw.status === "finished",
+            idleMinutes: Math.max(0, Math.floor((Date.now() - (sw.updatedAt || sw.endedAt || Date.now())) / 60000)),
+          };
+        }),
+        activeSlug: (s.sessions.find((x) => x.id === s.focusedSess) || null)?.slug ?? null,
+        onCloseSession: (slug) => {
+          const found = this.state.sessions.find((x) => x.slug === slug);
+          if (found) this.closeSession(found);
+        },
+        onArchiveSwarm: (id) => {
+          this.props.swarms?.remove?.(id);
+        },
+        onOpenSession: (slug) => {
+          const found = this.state.sessions.find((x) => x.slug === slug);
+          if (found) this.pickSession(found);
+        },
+        onOpenHistory: () => this.props.openHistory?.(),
+        onOpenSettings: () => this.props.openSettings?.("orchestration"),
+      }),
       // On another computer it opens a session in a project that is there.
       newText: this.tr(this.props.peer ? 'Nowa sesja' : 'Nowy projekt'),
       newTip: this.tr(this.props.peer ? 'Nowa sesja ⌘N' : 'Nowy projekt ⌘N'),

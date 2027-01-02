@@ -8,6 +8,8 @@
   "permissions": [
     "core:default",
     "allow-autocorrect",
+    "allow-sessions-cleanup-preview",
+    "allow-sessions-cleanup-run",
     "allow-chat-secret-create",
     "allow-chat-secret-revoke",
     "allow-chat-secret-status",
