@@ -690,8 +690,8 @@ button, input { font-family: inherit; color: inherit; }
       <button type="button" data-size-btn="narrow" aria-pressed="false">Wąskie 800×500</button>
     </div>
     <div class="seg" role="group" aria-label="Scenariusz">
-      <button type="button" data-scene-btn="default" aria-pressed="true">Domyślny (wył.)</button>
-      <button type="button" data-scene-btn="lazy" aria-pressed="false">Leniwy start wł.</button>
+      <button type="button" data-scene-btn="lazy" aria-pressed="true">Domyślny (wł.)</button>
+      <button type="button" data-scene-btn="default" aria-pressed="false">Wyłączony</button>
       <button type="button" data-scene-btn="error" aria-pressed="false">Z błędem startu</button>
       <button type="button" data-scene-btn="empty" aria-pressed="false">Pusty</button>
     </div>
@@ -758,23 +758,23 @@ button, input { font-family: inherit; color: inherit; }
                 <h2 class="section">Uruchamiaj serwery MCP dopiero przy pierwszym użyciu</h2>
                 <span class="opt-hint">Desk zapamiętuje listę narzędzi i startuje proces serwera dopiero wtedy, gdy sesja faktycznie wywoła narzędzie. Osobny proces na sesję, w jej folderze. Hamulec nadal widzi każde wywołanie.</span>
               </div>
-              <button type="button" class="switch" id="globalLazySwitch" role="switch" aria-label="Uruchamiaj serwery MCP dopiero przy pierwszym użyciu" aria-checked="false"></button>
+              <button type="button" class="switch" id="globalLazySwitch" role="switch" aria-label="Uruchamiaj serwery MCP dopiero przy pierwszym użyciu" aria-checked="true"></button>
             </div>
 
             <div class="savings-strip" id="savingsStrip">
               <div class="stat-box">
                 <span class="stat-label">Szacowana oszczędność RAM</span>
-                <span class="stat-val num" id="statRam">~3,4 GB RAM</span>
-                <span class="stat-sub" id="statRamSub">po włączeniu (przy 19 sesjach)</span>
+                <span class="stat-val num is-emerald" id="statRam">−3,4 GB RAM</span>
+                <span class="stat-sub" id="statRamSub">oszczędność w 19 aktywnych sesjach</span>
               </div>
               <div class="stat-box">
                 <span class="stat-label">Aktywne procesy MCP</span>
-                <span class="stat-val num" id="statProcs">167 → ~38</span>
-                <span class="stat-sub" id="statProcsSub">mniej o ~129 procesów w tle</span>
+                <span class="stat-val num" id="statProcs">−93 procesów</span>
+                <span class="stat-sub" id="statProcsSub">uruchamiane tylko przy użyciu</span>
               </div>
               <div class="stat-box">
                 <span class="stat-label">Zakres</span>
-                <span class="stat-val" id="statScope">Wyłączone (domyślnie)</span>
+                <span class="stat-val" id="statScope">Włączone (domyślnie)</span>
                 <span class="stat-sub">Dotyczy serwerów uruchamianych poleceniem</span>
               </div>
             </div>
@@ -964,8 +964,8 @@ button, input { font-family: inherit; color: inherit; }
   const state = {
     theme: "zorza",
     size: "standard",
-    scene: "default",
-    globalLazy: false,
+    scene: "lazy",
+    globalLazy: true,
     servers: initialServers(),
     busyIds: new Set(),
     doneIds: new Set()
@@ -1051,21 +1051,21 @@ button, input { font-family: inherit; color: inherit; }
       els.statRamSub.textContent = "brak podłączonych serwerów stdio";
       els.statProcs.textContent = "0";
       els.statProcsSub.textContent = "brak procesów w tle";
-      els.statScope.textContent = state.globalLazy ? "Włączone" : "Wyłączone (domyślnie)";
+      els.statScope.textContent = state.globalLazy ? "Włączone (domyślnie)" : "Wyłączone";
     } else if (state.globalLazy) {
       els.statRam.textContent = `−${savedGb} GB RAM`;
       els.statRam.className = "stat-val num is-emerald";
       els.statRamSub.textContent = "oszczędność w 19 aktywnych sesjach";
       els.statProcs.textContent = `−${savedProcs} procesów`;
       els.statProcsSub.textContent = "uruchamiane tylko przy użyciu";
-      els.statScope.textContent = "Aktywne (opt-in)";
+      els.statScope.textContent = "Włączone (domyślnie)";
     } else {
       els.statRam.textContent = `~${savedGb} GB RAM`;
       els.statRam.className = "stat-val num";
       els.statRamSub.textContent = "szacowana oszczędność po włączeniu";
       els.statProcs.textContent = `~${savedProcs} procesów`;
       els.statProcsSub.textContent = "mniej w tle przy 19 sesjach";
-      els.statScope.textContent = "Wyłączone (domyślnie)";
+      els.statScope.textContent = "Wyłączone";
     }
 
     if (state.servers.length === 0) {

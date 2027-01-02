@@ -75,7 +75,7 @@ desk --mcp-proxy --server <id> [--cwd <session-dir>]
 ```
 
 **Ważne założenia projektowe:**
-- **Domyślnie wyłączone (opt-in)** — tak jak w T3 Code. Właściciel włącza je jednym przełącznikiem w ustawieniach MCP, widząc szacowaną oszczędność pamięci.
+- **Domyślnie włączone (decyzja właściciela 2.01.2027)** — globalny przełącznik w ustawieniach MCP pozwala w każdej chwili wyłączyć leniwy start, a dla pojedynczych serwerów dostępny jest wyjątek „Uruchamiaj z każdą sesją”.
 - **Osobny proces na sesję i w jej folderze (`cwd`)** — pośrednik nie współdzieli jednego procesu serwera między sesjami, żeby nie mieszać kontekstu roboczego, zmiennych środowiskowych ani uprawnień projektów.
 - **Dotyczy wyłącznie serwerów stdio (uruchamianych poleceniem)** — serwery zdalne HTTP/SSE (`url`) nie tworzą lokalnych procesów, więc pośrednik ich nie owija.
 - **Własny `desk-browser`** — korzysta już z wbudowanego leniwego startu; na liście serwerów pokazujemy go jako objęty leniwym startem (bez podwójnego owijania).
@@ -143,7 +143,7 @@ Hamulec Deska (`apps/desktop/src-tauri/src/brake/hook.rs`, `brake/acp.rs`, `brak
    - Obsługa grup procesów (Unix) i Job Objects (Windows), bezpieczny plik definicji, logowanie błędów startu i ręczne odświeżanie cache (`tools/list`).
    - Testy jednostkowe: cache hit/miss, replay `initialize`, `may_rest`, czyszczenie drzewa procesów, błąd startu.
 3. **Etap 3 — Integracja z konfiguracją agentów i ustawieniami**:
-   - Przełącznik globalny (domyślnie OFF) i wyjątki per serwer w ustawieniach Deska.
+   - Przełącznik globalny (domyślnie ON — decyzja właściciela 2.01.2027) i wyjątki per serwer w ustawieniach Deska.
    - Podstawianie pośrednika w `mcp_entry.rs` / `mcp-sessions` dla Claude, Codex, Antigravity, OpenCode i Mistral Vibe.
    - Weryfikacja, że hamulec (`brake`) i zgody działają identycznie z włączonym i wyłączonym leniwym startem.
 4. **Etap 4 — Ekran ustawień MCP i pomiary po wdrożeniu**:
