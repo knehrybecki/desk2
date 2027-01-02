@@ -24,6 +24,7 @@ import { classifyFile, isNativePreviewKind, normalizePreviewUrl, parseDelimitedR
 import { allNestedElsewhere, branchRows, claudeCacheCountdown, foldedUnder, gridColumns, MAX_COLUMNS, nestSessions, orderedSessions, pickPreviewFile, resolveProjectRoleAccess, worktreeBranchInput, worktreePathPreview } from "../sessionsModel";
 import { focusQuietly, forgetQuietFocus, isQuietFocus } from "@/lib/quietFocus";
 import { cloudBanner,cloudNote, cloudTreeHint, isCloudActive, isCloudAvailable, serviceForAgent, withoutTask } from "@/lib/cloud";
+import { adoptSessionToManager, detachSessionFromManager } from "@/lib/managerLedger";
 
 const IC_CLOUD = 'M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z';
 const IC_SHIELD = 'M12 2c3 2 5 3 8 3v6q0 7-8 11-8-4-8-11V5q3 0 8-3zM12 8v4m0 4h.01';
@@ -1847,6 +1848,16 @@ export class Component extends DCLogic {
                   underRails: subRails(hasAfterUnder),
                   child: depth > 0,
                   manager: !!en.manager,
+                  adopted: !!en.adopted,
+                  adoptToManager: (managerSlug: string) => {
+                    const ok = window.confirm(
+                      'Oddać sesję Kierownikowi?\n\n• Uprawnienia nie rosną do YOLO\n• Prośby o zgodę nadal trafiają do właściciela\n• Kierownik nie zamknie sesji ani nie usunie jej worktree bez pytania'
+                    );
+                    if (ok && en.slug) void adoptSessionToManager(en.slug, managerSlug);
+                  },
+                  detachFromManager: (managerSlug: string) => {
+                    if (en.slug) void detachSessionFromManager(en.slug, managerSlug);
+                  },
                   lead: depth === 0 && !en.manager && under.count > 0,
                   helpers,
                   hasUnder: under.count > 0,

@@ -24,6 +24,7 @@ pub struct Child {
     pub path: String,
     pub agent: String,
     pub account: Option<String>,
+    pub adopted: bool,
 }
 
 #[derive(Default)]
@@ -108,6 +109,13 @@ impl McpEngine {
             WriteAction::SendTask { slug, .. } => self.why_ask_about_child(session, &lead, slug, true),
             WriteAction::StopSessionWork { slug, .. } => self.why_ask_about_child(session, &lead, slug, true),
             WriteAction::CloseSession { slug, .. } => match self.host.child_session(&lead, slug) {
+                Some(child) if child.adopted => Some(
+                    tr!(
+                        "ta sesja została oddana przez właściciela — Kierownik nie może jej zamknąć ani usunąć jej worktree bez pytania",
+                        "this session was handed over by the owner — the Manager cannot close it or remove its worktree without asking"
+                    )
+                    .into(),
+                ),
                 Some(child) if !session.project_path.is_empty() && self.host.same_close_project(&session.project_path, &child.path) => None,
                 Some(_) => Some(tr!("to inny projekt niż projekt Kierownika", "this is another project than the Manager's").into()),
                 None => Some(tr!("tej sesji nie otworzył ten Kierownik", "this Manager did not open that session").into()),
@@ -323,7 +331,7 @@ mod tests {
 
         fn child_at(&self, slug: &str, path: &str, agent: &str, account: Option<&str>) {
             self.host.children.lock().unwrap().push(("acme-1".into(), slug.into()));
-            self.host.places.lock().unwrap().insert(slug.into(), Child { path: path.into(), agent: agent.into(), account: account.map(Into::into) });
+            self.host.places.lock().unwrap().insert(slug.into(), Child { path: path.into(), agent: agent.into(), account: account.map(Into::into), adopted: false });
         }
 
         fn call(&self, tool: &str, args: Value) -> Result<Value, String> { self.engine.call_tool_blocking(&self.lead, tool, &args) }

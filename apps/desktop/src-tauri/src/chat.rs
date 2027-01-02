@@ -2720,11 +2720,21 @@ fn open_chat<R: tauri::Runtime>(
             }
             crate::agent_calls::chat_event(&app, &chat_id, &event);
             let ended = match &event {
-                ChatEvent::Error { .. } => {
+                ChatEvent::Error { message, .. } => {
                     failed.store(true, std::sync::atomic::Ordering::SeqCst);
+                    if let (Some(slug), Some(ledger)) = (chat_id.strip_prefix(TILE_CHAT), app.try_state::<crate::manager_ledger::AppLedger>()) {
+                        let _ = ledger.0.record_status(slug, crate::manager_ledger::TaskStatus::Error, Some(message));
+                    }
                     None
                 }
-                ChatEvent::TurnEnd { interrupted, .. } => Some(*interrupted),
+                ChatEvent::TurnEnd { interrupted, .. } => {
+                    if !*interrupted {
+                        if let (Some(slug), Some(ledger)) = (chat_id.strip_prefix(TILE_CHAT), app.try_state::<crate::manager_ledger::AppLedger>()) {
+                            let _ = ledger.0.record_status(slug, crate::manager_ledger::TaskStatus::Done, None);
+                        }
+                    }
+                    Some(*interrupted)
+                }
                 _ => None,
             };
             emit_event(&app, &chat_id, crate::browser_tool::readable(&chat_id, event));

@@ -1,0 +1,740 @@
+<!doctype html>
+<html lang="pl" data-theme="obsidian">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kierownik — trwała lista zleceń, stałe zasady i oddawanie sesji</title>
+<style>
+  /* Tokeny Deska 2.0 z packages/ui/src/styles/tokens.css */
+  :root, [data-theme="obsidian"] {
+    --stage: #0A0A0B; --canvas: #0E0E10; --rail: #121215;
+    --elevated: #17171B; --elevated-2: #1F1F24;
+    --hairline: rgba(255,255,255,0.08); --hairline-strong: rgba(255,255,255,0.15);
+    --fg: #F2F2F5; --fg-muted: #B8B8C2; --fg-subtle: #9A9AA6;
+    --accent: #8EA8CF; --emerald: #5CC292; --amber: #DEB055; --rose: #E5827E;
+    --cta-bg: #F2F2F5; --cta-fg: #0A0A0B;
+    --agent-claude: #E89272; --agent-codex: #BCBDC2; --agent-gemini: #7EB4FF;
+    --control: color-mix(in oklab, var(--hairline-strong) 32%, transparent);
+    --control-hover: color-mix(in oklab, var(--hairline-strong) 64%, transparent);
+    --control-field: color-mix(in oklab, var(--hairline-strong) 32%, var(--canvas));
+    --scrim: rgb(0 0 0 / 56%);
+    --shadow-menu: 0 12px 32px -12px rgb(0 0 0 / 60%);
+    --shadow-dialog: 0 24px 48px -12px rgb(0 0 0 / 55%);
+    --kit-hi: rgba(255,255,255,0.08);
+    color-scheme: dark;
+  }
+  [data-theme="light"] {
+    --stage: #ECECEF; --canvas: #F7F7F8; --rail: #F1F1F4;
+    --elevated: #FFFFFF; --elevated-2: #EFEFF3;
+    --hairline: rgba(15,23,42,0.09); --hairline-strong: rgba(15,23,42,0.17);
+    --fg: #111114; --fg-muted: #44444D; --fg-subtle: #5E5E68;
+    --accent: #365694; --emerald: #226845; --amber: #7B4A04; --rose: #AC2828;
+    --cta-bg: #111114; --cta-fg: #FFFFFF;
+    --agent-claude: #993C1C; --agent-codex: #4B4C51; --agent-gemini: #1B58B8;
+    --control: var(--elevated);
+    --control-hover: color-mix(in oklab, var(--elevated-2) 60%, var(--elevated));
+    --control-field: var(--elevated);
+    --scrim: rgb(0 0 0 / 32%);
+    --shadow-menu: 0 12px 32px -12px rgb(15 23 42 / 24%);
+    --shadow-dialog: 0 24px 48px -12px rgb(15 23 42 / 24%);
+    --kit-hi: rgba(255,255,255,0.9);
+    color-scheme: light;
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; background: var(--stage); color: var(--fg);
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    font-size: 13px; line-height: 1.45; -webkit-font-smoothing: antialiased;
+  }
+  .mono { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace; font-variant-numeric: tabular-nums; }
+  .tnum { font-variant-numeric: tabular-nums; }
+
+  /* Pasek sterowania makietą */
+  .bar {
+    position: sticky; top: 0; z-index: 40;
+    display: flex; flex-wrap: wrap; align-items: center; gap: 12px;
+    padding: 8px 16px; background: var(--rail); border-bottom: 1px solid var(--hairline);
+  }
+  .bar-title { font-size: 13px; font-weight: 600; color: var(--fg); margin-right: auto; }
+  .seg {
+    display: inline-flex; padding: 2px; border-radius: 8px;
+    background: var(--control); border: 1px solid var(--hairline); gap: 2px;
+  }
+  .seg button {
+    border: 0; background: transparent; color: var(--fg-muted); font: inherit;
+    font-size: 12px; padding: 4px 10px; border-radius: 6px; cursor: pointer;
+    transition: background 140ms, color 140ms, transform 140ms;
+  }
+  .seg button:active { transform: scale(0.97); }
+  .seg button[aria-pressed="true"] {
+    background: var(--elevated); color: var(--fg); font-weight: 500;
+    box-shadow: inset 0 1px 0 var(--kit-hi);
+  }
+
+  /* Scena */
+  .stage-wrap {
+    display: flex; justify-content: center; padding: 20px; min-height: calc(100vh - 48px);
+  }
+  .app-frame {
+    width: 100%; max-width: 1240px; height: 740px;
+    background: var(--canvas); border: 1px solid var(--hairline-strong);
+    border-radius: 16px; overflow: hidden; display: flex; flex-direction: column;
+    box-shadow: var(--shadow-dialog); position: relative;
+  }
+  .app-frame.narrow { max-width: 800px; height: 500px; }
+  .app-frame.mobile {
+    max-width: 390px; height: 760px; border-radius: 32px;
+    border: 6px solid var(--elevated-2);
+  }
+
+  /* Układ główny desktop */
+  .desk-body { display: flex; flex: 1; min-height: 0; position: relative; }
+  .se-side {
+    width: 280px; flex-shrink: 0; background: var(--rail);
+    border-right: 1px solid var(--hairline); display: flex; flex-direction: column;
+    min-height: 0;
+  }
+  .app-frame.narrow .se-side { width: 224px; }
+  .se-heading {
+    height: 44px; padding: 0 12px 0 16px; display: flex; align-items: center;
+    justify-content: space-between; border-bottom: 1px solid var(--hairline);
+  }
+  .se-heading .title { font-size: 14px; font-weight: 600; }
+  .badge {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 2px 6px; border-radius: 4px; font-size: 11px; line-height: 1.2;
+    background: var(--control); color: var(--fg-muted); border: 1px solid var(--hairline);
+  }
+  .badge-emerald { color: var(--emerald); background: color-mix(in oklab, var(--emerald) 12%, transparent); border-color: color-mix(in oklab, var(--emerald) 28%, transparent); }
+  .badge-amber { color: var(--amber); background: color-mix(in oklab, var(--amber) 12%, transparent); border-color: color-mix(in oklab, var(--amber) 28%, transparent); }
+  .badge-rose { color: var(--rose); background: color-mix(in oklab, var(--rose) 12%, transparent); border-color: color-mix(in oklab, var(--rose) 28%, transparent); }
+  .badge-accent { color: var(--accent); background: color-mix(in oklab, var(--accent) 12%, transparent); border-color: color-mix(in oklab, var(--accent) 28%, transparent); }
+
+  /* Drzewko sesji */
+  .se-tree { flex: 1; overflow-y: auto; padding: 8px; }
+  .proj-head {
+    display: flex; align-items: center; gap: 6px; padding: 6px 8px;
+    font-size: 12px; font-weight: 600; color: var(--fg-muted);
+  }
+  .se-row {
+    display: flex; align-items: center; gap: 8px; width: 100%;
+    padding: 6px 8px; border-radius: 8px; border: 1px solid transparent;
+    background: transparent; color: var(--fg); text-align: left; cursor: pointer;
+    position: relative; margin-bottom: 2px; transition: background 140ms, border-color 140ms;
+  }
+  .se-row:hover { background: var(--control); }
+  .se-row.active {
+    background: color-mix(in oklab, var(--agent-claude) 12%, var(--elevated));
+    border-color: color-mix(in oklab, var(--agent-claude) 30%, transparent);
+  }
+  .se-row.child { margin-left: 16px; width: calc(100% - 16px); }
+  .se-row.child::before {
+    content: ""; position: absolute; left: -10px; top: -6px; bottom: 50%; width: 8px;
+    border-left: 2px solid var(--hairline-strong); border-bottom: 2px solid var(--hairline-strong);
+    border-bottom-left-radius: 6px;
+  }
+  .se-row.drop-target {
+    border-color: var(--accent);
+    background: color-mix(in oklab, var(--accent) 14%, var(--elevated));
+  }
+  .se-row[draggable="true"] { cursor: grab; }
+  .se-row[draggable="true"]:active { cursor: grabbing; }
+
+  .avatar {
+    width: 22px; height: 22px; border-radius: 9999px; flex-shrink: 0;
+    display: inline-flex; align-items: center; justify-content: center;
+    font-size: 11px; font-weight: 700; color: #0A0A0B; position: relative;
+  }
+  .av-claude { background: var(--agent-claude); }
+  .av-codex { background: var(--agent-codex); }
+  .av-gemini { background: var(--agent-gemini); }
+  .crown {
+    position: absolute; top: -6px; right: -4px; font-size: 10px; line-height: 1;
+    color: var(--amber);
+  }
+  .se-info { flex: 1; min-width: 0; }
+  .se-name { font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 4px; }
+  .se-meta { font-size: 11px; color: var(--fg-subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .se-menu-btn {
+    border: 0; background: transparent; color: var(--fg-subtle); cursor: pointer;
+    width: 24px; height: 24px; border-radius: 6px; flex-shrink: 0;
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+  .se-menu-btn:hover { background: var(--control-hover); color: var(--fg); }
+
+  /* Wskazówka przeciągania */
+  .drag-hint {
+    margin: 8px; padding: 8px 10px; border-radius: 8px; font-size: 11px;
+    color: var(--fg-muted); background: var(--elevated); border: 1px dashed var(--hairline-strong);
+  }
+
+  /* Główna treść: czat + panel pomocniczy Kierownika */
+  .main-pane { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .top-bar {
+    height: 44px; padding: 0 16px; border-bottom: 1px solid var(--hairline);
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    background: var(--canvas);
+  }
+  .top-bar-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .top-bar-title { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .split-body { flex: 1; min-height: 0; display: flex; overflow: hidden; position: relative; }
+
+  /* Czat Kierownika */
+  .chat-col { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 16px; gap: 12px; overflow-y: auto; }
+  .compact-banner {
+    display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px;
+    border-radius: 12px; background: var(--elevated); border: 1px solid var(--hairline);
+    font-size: 12px; color: var(--fg-muted);
+  }
+  .msg-user {
+    align-self: flex-end; max-width: 82%; padding: 10px 12px;
+    border-radius: 16px 16px 4px 16px; background: var(--elevated);
+    border: 1px solid var(--hairline); font-size: 13px;
+  }
+  .msg-agent { max-width: 92%; font-size: 13px; color: var(--fg); }
+  .dup-warn {
+    padding: 12px; border-radius: 12px;
+    background: color-mix(in oklab, var(--amber) 10%, var(--elevated));
+    border: 1px solid color-mix(in oklab, var(--amber) 36%, transparent);
+    border-top: 2px solid var(--amber);
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .dup-warn-title { font-size: 13px; font-weight: 600; color: var(--fg); display: flex; align-items: center; gap: 6px; }
+  .dup-warn-desc { font-size: 12px; color: var(--fg-muted); }
+
+  /* Panel pomocniczy: Lista zleceń i Zasady */
+  .ledger-pane {
+    width: 340px; flex-shrink: 0; background: var(--rail);
+    border-left: 1px solid var(--hairline); display: flex; flex-direction: column;
+    min-height: 0;
+  }
+  .app-frame.narrow .ledger-pane {
+    position: absolute; top: 0; right: 0; bottom: 0; width: 320px; z-index: 20;
+    box-shadow: var(--shadow-dialog);
+  }
+  .app-frame.narrow .ledger-pane.hidden-narrow { display: none; }
+  .ledger-head {
+    padding: 12px; border-bottom: 1px solid var(--hairline);
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .ledger-head-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .ledger-scroll { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+
+  .task-card {
+    padding: 10px 12px; border-radius: 12px; background: var(--elevated);
+    border: 1px solid var(--hairline); display: flex; flex-direction: column; gap: 6px;
+  }
+  .task-card.is-waiting { border-top: 2px solid var(--amber); }
+  .task-card.is-error { border-left: 3px solid var(--rose); }
+  .task-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+  .task-title { font-size: 13px; font-weight: 500; color: var(--fg); }
+  .task-sub { font-size: 11px; color: var(--fg-subtle); display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+
+  .rule-card {
+    padding: 10px 12px; border-radius: 12px; background: var(--elevated);
+    border: 1px solid var(--hairline); display: flex; flex-direction: column; gap: 6px;
+  }
+  .rule-text { font-size: 12px; color: var(--fg); }
+  .rule-foot { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 11px; color: var(--fg-subtle); }
+
+  /* Przyciski Tafli */
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    height: 28px; padding: 0 10px; border-radius: 8px; font: inherit; font-size: 12px;
+    font-weight: 500; cursor: pointer; border: 1px solid var(--hairline-strong);
+    background: var(--control); color: var(--fg);
+    transition: background 140ms, transform 140ms;
+  }
+  .btn:hover { background: var(--control-hover); }
+  .btn:active { transform: scale(0.97); }
+  .btn-primary { background: var(--cta-bg); color: var(--cta-fg); border-color: transparent; }
+  .btn-primary:hover { opacity: 0.92; background: var(--cta-bg); }
+  .btn-quiet { background: transparent; border-color: transparent; color: var(--fg-muted); }
+  .btn-quiet:hover { background: var(--control); color: var(--fg); }
+  .btn-danger { color: var(--rose); }
+
+  /* Menu kontekstowe (Tafla) */
+  .ctx-menu {
+    position: absolute; z-index: 50; min-width: 220px; padding: 4px;
+    border-radius: 12px; background: var(--elevated);
+    border: 1px solid var(--hairline-strong); box-shadow: var(--shadow-menu);
+    display: none; flex-direction: column; gap: 2px;
+  }
+  .ctx-menu.open { display: flex; }
+  .ctx-item {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 6px 10px; border-radius: 8px; border: 0; background: transparent;
+    color: var(--fg); font: inherit; font-size: 12px; text-align: left; cursor: pointer;
+  }
+  .ctx-item:hover { background: var(--control-hover); }
+  .ctx-item:disabled { opacity: 0.45; cursor: not-allowed; }
+  .ctx-sep { height: 1px; background: var(--hairline); margin: 4px 6px; }
+
+  /* Okno potwierdzenia oddania sesji */
+  .scrim {
+    position: absolute; inset: 0; z-index: 60; background: var(--scrim);
+    display: none; align-items: center; justify-content: center; padding: 16px;
+  }
+  .scrim.open { display: flex; }
+  .dialog {
+    width: 100%; max-width: 440px; border-radius: 16px; background: var(--elevated);
+    border: 1px solid var(--hairline-strong); box-shadow: var(--shadow-dialog);
+    overflow: hidden;
+  }
+  .dlg-head { padding: 16px 20px 12px; border-bottom: 1px solid var(--hairline); }
+  .dlg-title { font-size: 16px; font-weight: 600; margin: 0 0 4px; }
+  .dlg-sub { font-size: 12px; color: var(--fg-muted); margin: 0; }
+  .dlg-body { padding: 16px 20px; display: flex; flex-direction: column; gap: 10px; }
+  .fact-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
+  .fact-list li {
+    display: flex; align-items: flex-start; gap: 8px; font-size: 12px; color: var(--fg);
+    padding: 8px 10px; border-radius: 8px; background: var(--canvas); border: 1px solid var(--hairline);
+  }
+  .dlg-foot {
+    padding: 12px 20px; border-top: 1px solid var(--hairline);
+    display: flex; justify-content: flex-end; gap: 8px;
+  }
+
+  /* Widok telefonu */
+  .mobile-shell { display: none; flex-direction: column; flex: 1; min-height: 0; background: var(--canvas); }
+  .app-frame.mobile .desk-body { display: none; }
+  .app-frame.mobile .mobile-shell { display: flex; }
+  .mob-top {
+    padding: 14px 16px 10px; border-bottom: 1px solid var(--hairline);
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .mob-list { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+  .mob-row {
+    min-height: 56px; padding: 10px 12px; border-radius: 12px; background: var(--elevated);
+    border: 1px solid var(--hairline); display: flex; align-items: center; gap: 10px;
+  }
+  .mob-sheet {
+    background: var(--elevated); border-top: 1px solid var(--hairline-strong);
+    border-radius: 16px 16px 0 0; padding: 12px 16px 20px;
+    display: flex; flex-direction: column; gap: 6px;
+  }
+  .mob-action {
+    min-height: 44px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--hairline);
+    background: var(--canvas); color: var(--fg); font: inherit; font-size: 13px; font-weight: 500;
+    display: flex; align-items: center; justify-content: space-between; cursor: pointer;
+  }
+  .mob-action.primary { border-color: color-mix(in oklab, var(--accent) 45%, transparent); color: var(--accent); }
+
+  /* Toast */
+  .toast {
+    position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%);
+    z-index: 70; padding: 8px 14px; border-radius: 10px; background: var(--elevated-2);
+    border: 1px solid var(--hairline-strong); color: var(--fg); font-size: 12px;
+    box-shadow: var(--shadow-menu); display: none;
+  }
+  .toast.show { display: block; }
+</style>
+</head>
+<body>
+  <div class="bar">
+    <span class="bar-title">Makieta: Kierownik — trwała lista zleceń, stałe zasady i oddawanie sesji</span>
+    <div class="seg" role="group" aria-label="Widok">
+      <button id="v-std" aria-pressed="true" onclick="setView('std')">Standardowy</button>
+      <button id="v-narrow" aria-pressed="false" onclick="setView('narrow')">Wąskie 800×500</button>
+      <button id="v-mobile" aria-pressed="false" onclick="setView('mobile')">Telefon (menu)</button>
+    </div>
+    <div class="seg" role="group" aria-label="Motyw">
+      <button id="t-dark" aria-pressed="true" onclick="setTheme('obsidian')">Ciemny</button>
+      <button id="t-light" aria-pressed="false" onclick="setTheme('light')">Jasny</button>
+    </div>
+  </div>
+
+  <div class="stage-wrap">
+    <div id="frame" class="app-frame">
+      <!-- DESKTOP -->
+      <div class="desk-body">
+        <aside class="se-side" aria-label="Drzewo pracy">
+          <div class="se-heading">
+            <span class="title">Sesje</span>
+            <span class="badge mono" id="limit-badge">3 / 12</span>
+          </div>
+          <div class="se-tree" id="tree">
+            <div class="proj-head">📁 desk_2.0</div>
+
+            <!-- Kierownik -->
+            <div class="se-row active" id="mgr-row" ondragover="onDragOver(event)" ondragleave="onDragLeave()" ondrop="onDropOnManager(event)">
+              <span class="avatar av-claude">C<span class="crown" title="Kierownik">♛</span></span>
+              <div class="se-info">
+                <div class="se-name">Kierownik: wydanie 2.4</div>
+                <div class="se-meta mono">Claude · YOLO · 3 podsesje</div>
+              </div>
+            </div>
+
+            <!-- Podsesje Kierownika -->
+            <div id="mgr-children">
+              <div class="se-row child">
+                <span class="avatar av-codex">X</span>
+                <div class="se-info">
+                  <div class="se-name">Poprawka paginacji</div>
+                  <div class="se-meta mono">Codex · pracuje · 4m</div>
+                </div>
+              </div>
+              <div class="se-row child">
+                <span class="avatar av-gemini">G</span>
+                <div class="se-info">
+                  <div class="se-name">Makieta listy zleceń</div>
+                  <div class="se-meta mono">Gemini · czeka na decyzję</div>
+                </div>
+              </div>
+              <div class="se-row child" id="adopted-demo" style="display:none">
+                <span class="avatar av-codex">X</span>
+                <div class="se-info">
+                  <div class="se-name">Refaktor cache API <span class="badge badge-accent">Oddana</span></div>
+                  <div class="se-meta mono">Codex · Pytaj · nie zamknie sam</div>
+                </div>
+                <button class="se-menu-btn" title="Menu sesji" onclick="openCtx(event, 'adopted-demo', true)">⋯</button>
+              </div>
+            </div>
+
+            <!-- Otwarta sesja właściciela (do przeciągnięcia lub oddania z menu) -->
+            <div class="se-row" id="free-session" draggable="true" ondragstart="onDragStart(event)">
+              <span class="avatar av-codex">X</span>
+              <div class="se-info">
+                <div class="se-name">Refaktor cache API</div>
+                <div class="se-meta mono">Codex · Pytaj · własna sesja</div>
+              </div>
+              <button class="se-menu-btn" title="Menu sesji" onclick="openCtx(event, 'free-session', false)">⋯</button>
+            </div>
+
+            <div class="drag-hint" id="drag-hint">
+              Przeciągnij „Refaktor cache API” na Kierownika albo kliknij <strong>⋯</strong>, żeby oddać sesję.
+            </div>
+          </div>
+        </aside>
+
+        <main class="main-pane">
+          <header class="top-bar">
+            <div class="top-bar-left">
+              <span class="avatar av-claude" style="width:20px;height:20px;font-size:10px">C</span>
+              <span class="top-bar-title">Kierownik: wydanie 2.4</span>
+              <span class="badge badge-emerald">Lista aktywna</span>
+            </div>
+            <div style="display:flex;gap:6px">
+              <button class="btn btn-quiet" id="toggle-ledger-btn" onclick="toggleLedger()">Lista i zasady</button>
+            </div>
+          </header>
+
+          <div class="split-body">
+            <!-- Czat Kierownika -->
+            <section class="chat-col">
+              <div class="compact-banner">
+                <span>↺</span>
+                <div>
+                  <strong>Rozmowa skrócona · wczytano stan z trwałej listy (420 B)</strong><br>
+                  Kierownik dostał zwięzły stan 3 aktywnych zleceń i 2 stałych zasad „Od teraz…”.
+                </div>
+              </div>
+
+              <div class="msg-user">
+                Od teraz przed każdym scaleniem uruchamiaj `pnpm check:changed` i nie ruszaj plików `.env`. Otwórz też sesję na poprawkę paginacji.
+              </div>
+
+              <div class="dup-warn" id="dup-warn">
+                <div class="dup-warn-title">⚠ Podobne zlecenie jest już otwarte</div>
+                <div class="dup-warn-desc">
+                  Sesja <strong>Poprawka paginacji</strong> (Codex · w trakcie · gałąź <span class="mono">wf/kierownik/paginacja</span>) ma zbliżony cel. Zamiast otwierać drugą sesję możesz dosłać zadanie do istniejącej.
+                </div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap">
+                  <button class="btn btn-primary" onclick="toast('Dosłano zadanie do istniejącej sesji „Poprawka paginacji”.')">Doślij do istniejącej</button>
+                  <button class="btn" onclick="document.getElementById('dup-warn').style.display='none'; toast('Otwarto mimo to nową sesję.')">Otwórz nową mimo to</button>
+                </div>
+              </div>
+
+              <div class="msg-agent">
+                Zapisałem zasadę „Od teraz…” dla Kierownika i wszystkich jego podsesji (w tym w worktree). Czekam na decyzję, czy dosłać poprawkę paginacji do otwartej sesji.
+              </div>
+            </section>
+
+            <!-- Panel pomocniczy: Trwała lista zleceń i Stałe zasady -->
+            <aside class="ledger-pane" id="ledger-pane" aria-label="Lista zleceń i zasady Kierownika">
+              <div class="ledger-head">
+                <div class="ledger-head-row">
+                  <strong style="font-size:13px">Kierownik</strong>
+                  <span class="badge mono tnum" id="ledger-count">6 zleceń</span>
+                </div>
+                <div class="seg" style="width:100%">
+                  <button id="tab-tasks" style="flex:1" aria-pressed="true" onclick="setTab('tasks')">Lista zleceń</button>
+                  <button id="tab-rules" style="flex:1" aria-pressed="false" onclick="setTab('rules')">Zasady (2)</button>
+                </div>
+              </div>
+
+              <div class="ledger-scroll" id="panel-tasks">
+                <div class="task-card">
+                  <div class="task-top">
+                    <span class="task-title">Poprawka paginacji</span>
+                    <span class="badge badge-emerald">W trakcie</span>
+                  </div>
+                  <div class="task-sub"><span class="mono">Codex</span><span>·</span><span class="mono">wf/kierownik/paginacja</span></div>
+                </div>
+
+                <div class="task-card is-waiting">
+                  <div class="task-top">
+                    <span class="task-title">Makieta listy zleceń</span>
+                    <span class="badge badge-amber">Czeka na decyzję</span>
+                  </div>
+                  <div class="task-sub"><span class="mono">Gemini</span><span>·</span><span>Akceptacja makiety</span></div>
+                </div>
+
+                <div class="task-card" id="ledger-adopted-card" style="display:none">
+                  <div class="task-top">
+                    <span class="task-title">Refaktor cache API</span>
+                    <span class="badge badge-accent">Oddana</span>
+                  </div>
+                  <div class="task-sub"><span class="mono">Codex</span><span>·</span><span>Pytaj (bez YOLO)</span><span>·</span><span>Nie zamknie sam</span></div>
+                </div>
+
+                <div class="task-card">
+                  <div class="task-top">
+                    <span class="task-title">Eksport CSV zamówień</span>
+                    <span class="badge">Zlecone</span>
+                  </div>
+                  <div class="task-sub"><span class="mono">Claude</span><span>·</span><span>W kolejce</span></div>
+                </div>
+
+                <div class="task-card is-error">
+                  <div class="task-top">
+                    <span class="task-title">Migracja indeksów SQLite</span>
+                    <span class="badge badge-rose">Błąd</span>
+                  </div>
+                  <div class="task-sub"><span class="mono">Codex</span><span>·</span><span>Konflikt migracji 014</span></div>
+                </div>
+
+                <div class="task-card">
+                  <div class="task-top">
+                    <span class="task-title">Walidacja kluczy MCP</span>
+                    <span class="badge">Gotowe</span>
+                  </div>
+                  <div class="task-sub"><span class="mono">Claude</span><span>·</span><span>Czeka na scalenie</span></div>
+                </div>
+
+                <div class="task-card" style="opacity:0.78">
+                  <div class="task-top">
+                    <span class="task-title">Naprawa skrótu ⌘K</span>
+                    <span class="badge">Scalone · Wydane</span>
+                  </div>
+                  <div class="task-sub"><span class="mono">v2.3.8</span><span>·</span><span>Zamknięte</span></div>
+                </div>
+              </div>
+
+              <div class="ledger-scroll" id="panel-rules" style="display:none">
+                <div class="rule-card">
+                  <div class="rule-text">Przed każdym scaleniem uruchamiaj <span class="mono">pnpm check:changed</span> i nie ruszaj plików <span class="mono">.env</span>.</div>
+                  <div class="rule-foot">
+                    <span class="badge badge-accent">Kierownik i podsesje</span>
+                    <span>Dociera do worktree</span>
+                  </div>
+                </div>
+                <div class="rule-card">
+                  <div class="rule-text">Nie proponuj nowych bibliotek bez wcześniejszej zgody właściciela.</div>
+                  <div class="rule-foot">
+                    <span class="badge">Tylko Kierownik</span>
+                    <span>Od 2.01.2027</span>
+                  </div>
+                </div>
+              </div>
+            </aside>
+          </div>
+        </main>
+      </div>
+
+      <!-- TELEFON -->
+      <div class="mobile-shell" aria-label="Widok telefonu">
+        <div class="mob-top">
+          <strong style="font-size:15px">Sesje · desk_2.0</strong>
+          <span class="badge mono">3 / 12</span>
+        </div>
+        <div class="mob-list">
+          <div class="mob-row">
+            <span class="avatar av-claude">C<span class="crown">♛</span></span>
+            <div class="se-info">
+              <div class="se-name">Kierownik: wydanie 2.4</div>
+              <div class="se-meta mono">Claude · 3 podsesje</div>
+            </div>
+          </div>
+          <div class="mob-row" style="border-color: var(--accent)">
+            <span class="avatar av-codex">X</span>
+            <div class="se-info">
+              <div class="se-name" id="mob-sess-name">Refaktor cache API</div>
+              <div class="se-meta mono" id="mob-sess-meta">Codex · Pytaj · własna sesja</div>
+            </div>
+          </div>
+        </div>
+        <div class="mob-sheet" role="dialog" aria-label="Menu sesji na telefonie">
+          <div style="font-size:12px;color:var(--fg-muted);margin-bottom:4px">Menu sesji: <strong>Refaktor cache API</strong></div>
+          <button class="mob-action primary" id="mob-adopt-btn" onclick="openAdoptDialog()">
+            <span>Oddaj Kierownikowi</span>
+            <span style="font-size:11px;color:var(--fg-subtle)">ten sam projekt</span>
+          </button>
+          <button class="mob-action" id="mob-detach-btn" style="display:none" onclick="detachSession()">
+            <span>Odłącz od Kierownika</span>
+            <span style="font-size:11px;color:var(--fg-subtle)">zwolni limit 12</span>
+          </button>
+          <button class="mob-action" onclick="toast('Otwarto podgląd rozmowy na telefonie.')"><span>Otwórz rozmowę</span></button>
+          <button class="mob-action btn-danger" onclick="toast('Zamknięcie sesji wymaga potwierdzenia.')"><span>Zamknij sesję</span></button>
+        </div>
+      </div>
+
+      <!-- Menu kontekstowe (Desktop) -->
+      <div class="ctx-menu" id="ctx-menu" role="menu">
+        <button class="ctx-item" id="ctx-adopt" onclick="openAdoptDialog()">
+          <span>Oddaj Kierownikowi…</span>
+          <span class="mono" style="font-size:11px;color:var(--fg-subtle)">3/12</span>
+        </button>
+        <button class="ctx-item" id="ctx-detach" style="display:none" onclick="detachSession()">
+          <span>Odłącz od Kierownika</span>
+        </button>
+        <div class="ctx-sep"></div>
+        <button class="ctx-item" onclick="closeCtx(); toast('Zmiana nazwy sesji.')">Zmień nazwę</button>
+        <button class="ctx-item btn-danger" onclick="closeCtx(); toast('Zamknięcie sesji.')">Zamknij sesję</button>
+      </div>
+
+      <!-- Okno potwierdzenia oddania sesji -->
+      <div class="scrim" id="adopt-scrim" role="dialog" aria-modal="true" aria-labelledby="adopt-title">
+        <div class="dialog">
+          <div class="dlg-head">
+            <h2 class="dlg-title" id="adopt-title">Oddać sesję Kierownikowi?</h2>
+            <p class="dlg-sub">Sesja <strong>Refaktor cache API</strong> trafi pod <strong>Kierownik: wydanie 2.4</strong> (projekt desk_2.0, miejsce 4 z 12).</p>
+          </div>
+          <div class="dlg-body">
+            <ul class="fact-list">
+              <li><span>🔒</span><span><strong>Uprawnienia nie rosną do YOLO:</strong> sesja zachowa swój obecny tryb („Pytaj”).</span></li>
+              <li><span>🔔</span><span><strong>Powiadomienia przez Kierownika, zgody do Ciebie:</strong> każda prośba o zgodę nadal trafi bezpośrednio do właściciela.</span></li>
+              <li><span>🛡️</span><span><strong>Nie zamknie bez pytania:</strong> Kierownik nie zamknie oddanej sesji ani nie usunie jej worktree bez Twojej zgody.</span></li>
+              <li><span>📝</span><span><strong>Krótkie streszczenie:</strong> Kierownik dostanie zwięzły opis stanu sesji, nie całą rozmowę.</span></li>
+            </ul>
+          </div>
+          <div class="dlg-foot">
+            <button class="btn btn-quiet" onclick="closeAdoptDialog()">Anuluj</button>
+            <button class="btn btn-primary" onclick="confirmAdopt()">Oddaj Kierownikowi</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="toast" id="toast" role="status"></div>
+    </div>
+  </div>
+
+<script>
+  let adopted = false;
+
+  function setTheme(t) {
+    document.documentElement.setAttribute('data-theme', t);
+    document.getElementById('t-dark').setAttribute('aria-pressed', String(t === 'obsidian'));
+    document.getElementById('t-light').setAttribute('aria-pressed', String(t === 'light'));
+  }
+
+  function setView(v) {
+    const f = document.getElementById('frame');
+    f.classList.remove('narrow', 'mobile');
+    if (v === 'narrow') f.classList.add('narrow');
+    if (v === 'mobile') f.classList.add('mobile');
+    document.getElementById('v-std').setAttribute('aria-pressed', String(v === 'std'));
+    document.getElementById('v-narrow').setAttribute('aria-pressed', String(v === 'narrow'));
+    document.getElementById('v-mobile').setAttribute('aria-pressed', String(v === 'mobile'));
+    if (v === 'narrow') {
+      document.getElementById('ledger-pane').classList.add('hidden-narrow');
+    } else {
+      document.getElementById('ledger-pane').classList.remove('hidden-narrow');
+    }
+    closeCtx();
+  }
+
+  function setTab(tab) {
+    document.getElementById('panel-tasks').style.display = tab === 'tasks' ? 'flex' : 'none';
+    document.getElementById('panel-rules').style.display = tab === 'rules' ? 'flex' : 'none';
+    document.getElementById('tab-tasks').setAttribute('aria-pressed', String(tab === 'tasks'));
+    document.getElementById('tab-rules').setAttribute('aria-pressed', String(tab === 'rules'));
+  }
+
+  function toggleLedger() {
+    document.getElementById('ledger-pane').classList.toggle('hidden-narrow');
+  }
+
+  function onDragStart(e) {
+    e.dataTransfer.setData('text/plain', 'free-session');
+  }
+  function onDragOver(e) {
+    e.preventDefault();
+    document.getElementById('mgr-row').classList.add('drop-target');
+  }
+  function onDragLeave() {
+    document.getElementById('mgr-row').classList.remove('drop-target');
+  }
+  function onDropOnManager(e) {
+    e.preventDefault();
+    document.getElementById('mgr-row').classList.remove('drop-target');
+    if (!adopted) openAdoptDialog();
+  }
+
+  function openCtx(e, id, isAdopted) {
+    e.stopPropagation();
+    const menu = document.getElementById('ctx-menu');
+    const rect = document.getElementById('frame').getBoundingClientRect();
+    menu.style.left = Math.min(e.clientX - rect.left, rect.width - 230) + 'px';
+    menu.style.top = Math.min(e.clientY - rect.top, rect.height - 150) + 'px';
+    document.getElementById('ctx-adopt').style.display = isAdopted ? 'none' : 'flex';
+    document.getElementById('ctx-detach').style.display = isAdopted ? 'flex' : 'none';
+    menu.classList.add('open');
+  }
+  function closeCtx() {
+    document.getElementById('ctx-menu').classList.remove('open');
+  }
+  document.addEventListener('click', closeCtx);
+
+  function openAdoptDialog() {
+    closeCtx();
+    document.getElementById('adopt-scrim').classList.add('open');
+  }
+  function closeAdoptDialog() {
+    document.getElementById('adopt-scrim').classList.remove('open');
+  }
+
+  function confirmAdopt() {
+    adopted = true;
+    closeAdoptDialog();
+    document.getElementById('free-session').style.display = 'none';
+    document.getElementById('adopted-demo').style.display = 'flex';
+    document.getElementById('ledger-adopted-card').style.display = 'flex';
+    document.getElementById('limit-badge').textContent = '4 / 12';
+    document.getElementById('ledger-count').textContent = '7 zleceń';
+    document.getElementById('drag-hint').textContent = 'Sesja oddana. Kliknij ⋯ przy „Refaktor cache API”, żeby ją odłączyć.';
+    document.getElementById('mob-sess-name').innerHTML = 'Refaktor cache API <span class="badge badge-accent">Oddana</span>';
+    document.getElementById('mob-sess-meta').textContent = 'Codex · Pytaj · pod Kierownikiem';
+    document.getElementById('mob-adopt-btn').style.display = 'none';
+    document.getElementById('mob-detach-btn').style.display = 'flex';
+    toast('Oddano sesję „Refaktor cache API” Kierownikowi. Uprawnienia pozostały bez zmian.');
+  }
+
+  function detachSession() {
+    adopted = false;
+    closeCtx();
+    document.getElementById('free-session').style.display = 'flex';
+    document.getElementById('adopted-demo').style.display = 'none';
+    document.getElementById('ledger-adopted-card').style.display = 'none';
+    document.getElementById('limit-badge').textContent = '3 / 12';
+    document.getElementById('ledger-count').textContent = '6 zleceń';
+    document.getElementById('drag-hint').innerHTML = 'Przeciągnij „Refaktor cache API” na Kierownika albo kliknij <strong>⋯</strong>, żeby oddać sesję.';
+    document.getElementById('mob-sess-name').textContent = 'Refaktor cache API';
+    document.getElementById('mob-sess-meta').textContent = 'Codex · Pytaj · własna sesja';
+    document.getElementById('mob-adopt-btn').style.display = 'flex';
+    document.getElementById('mob-detach-btn').style.display = 'none';
+    toast('Odłączono sesję od Kierownika. Zwolniono miejsce w limicie 12.');
+  }
+
+  let toastTimer;
+  function toast(msg) {
+    const el = document.getElementById('toast');
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('show'), 3200);
+  }
+</script>
+</body>
+</html>
