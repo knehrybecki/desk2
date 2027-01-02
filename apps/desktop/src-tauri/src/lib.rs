@@ -98,6 +98,7 @@ pub mod file_panel_preview;
 pub mod flow;
 pub mod project;
 pub mod project_memory;
+pub mod project_rules;
 pub mod prompt_ai;
 pub mod pty;
 pub mod push_server;
@@ -5616,6 +5617,7 @@ pub fn run() {
             front::setup(app.handle(), &support);
             rejected::setup(app.handle(), &support);
             project_memory::setup(app.handle(), &support);
+            project_rules::setup(app.handle(), &support);
             let mut disabled_guardian = saved.guardian.clone();
             disabled_guardian.enabled = false;
             app.manage(guardian::AppGuardian(guardian::Guardian::new(
@@ -5688,6 +5690,12 @@ pub fn run() {
             project_memory::project_memory_enable,
             project_memory::project_memory_suggest,
             project_memory::project_memory_import,
+            project_rules::project_rules_view,
+            project_rules::project_rules_save,
+            project_rules::project_rules_toggle,
+            project_rules::project_rules_remove,
+            project_rules::project_rules_approve,
+            project_rules::project_rules_reject,
             child_commits,
             tile_views,
             chat::background::background_view,
