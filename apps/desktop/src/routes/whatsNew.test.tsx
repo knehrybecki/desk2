@@ -83,6 +83,8 @@ describe("What's new", () => {
     expect(updateLayout).toHaveBeenCalledTimes(1);
     await click("Ustawienia aktualizacji →");
     expect(nav.go).toHaveBeenLastCalledWith({ to: "/settings", search: { tab: "updates" } });
+    await click("Zobacz pełny spis funkcji →");
+    expect(nav.go).toHaveBeenLastCalledWith({ to: "/settings", search: { tab: "features", filter: "new" } });
     await click("Zobacz nowości z 2.0.14");
     expect(h1()).toBe("Desk 2.0.14");
   });

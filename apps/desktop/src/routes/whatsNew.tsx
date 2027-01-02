@@ -136,7 +136,13 @@ export function WhatsNewView() {
   const loading = <p className="muted" role="status">{t("news.loading")}</p>;
   const trouble = (text: string) => <p className="wn-error" role="alert"><CircleAlert size={16} aria-hidden="true" /><span>{text}</span></p>;
   const failed = (error: unknown) => trouble(t("news.error", { error: String(error) }));
-  const technical = (v: string) => <div className="wn-actions"><Button size="sm" onClick={() => open({ kind: "technical", version: v, back: view })}>{t("news.technical")}</Button></div>;
+  const openFeatures = () => void navigate({ to: SCREEN_ROUTE.opcje, search: { tab: "features", filter: "new" } as never });
+  const technical = (v: string) => (
+    <div className="wn-actions">
+      <Button size="sm" onClick={() => open({ kind: "technical", version: v, back: view })}>{t("news.technical")}</Button>
+      <Button size="sm" variant="quiet" onClick={openFeatures}>{t("news.allFeatures")}</Button>
+    </div>
+  );
   const body = (merged: boolean) => (notes.error ? failed(notes.error) : notes.data ? described(notes.data, merged) : loading);
 
   const content = () => {
@@ -168,6 +174,7 @@ export function WhatsNewView() {
           <div className="wn-actions">
             {latest && <Button size="sm" onClick={() => open({ kind: "version", version: latest })}>{t("news.see", { version: latest })}</Button>}
             <Button size="sm" onClick={() => void navigate({ to: SCREEN_ROUTE.opcje, search: { tab: "updates" } as never })}>{t("news.check")}</Button>
+            <Button size="sm" variant="quiet" onClick={openFeatures}>{t("news.allFeatures")}</Button>
           </div>
         </div>
       </div>;

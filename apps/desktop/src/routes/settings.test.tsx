@@ -330,4 +330,22 @@ describe("Options", () => {
       expect(host.querySelector(".opt-found")!.textContent).not.toContain("Agenci");
     }
   });
+
+  it("opens Feature catalog from search or link, filters by newest version, and runs a safe sandbox preview", async () => {
+    const { go } = await open("/settings");
+    const box = host.querySelector<HTMLInputElement>(".opt-search")!;
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    await act(async () => { set.call(box, "spis funkcji"); box.dispatchEvent(new Event("input", { bubbles: true })); });
+    expect(host.querySelector(".opt-found")!.textContent).toContain("Spis funkcji");
+
+    await go({ tab: "features", filter: "new" } as never);
+    expect(section()).toBe("Spis funkcji");
+    expect(host.querySelector("h1")?.textContent).toBe("Spis funkcji");
+    expect(host.querySelector('[data-feature="chat-secrets"]')).not.toBeNull();
+
+    const tryBtn = host.querySelector<HTMLButtonElement>('[data-feature="chat-secrets"] button')!;
+    await act(async () => tryBtn.click());
+    expect(host.querySelector(".fc-drawer")).not.toBeNull();
+    expect(host.querySelector(".fc-drawer")?.textContent).toContain("Bezpieczna piaskownica");
+  });
 });
