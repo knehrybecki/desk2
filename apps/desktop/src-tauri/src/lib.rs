@@ -4790,6 +4790,7 @@ impl mcp::McpHost for DesktopMcpHost {
                     .child_session(parent, slug)
                     .is_some_and(|c| mcp::has_artifact_tools(&c.agent)),
             };
+        let _ = self.app.state::<manager_ledger::AppLedger>().0.record_send_task(parent, slug, task);
         phone_host::assign_with(
             &self.app,
             slug,

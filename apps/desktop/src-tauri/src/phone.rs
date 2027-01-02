@@ -166,6 +166,8 @@ pub enum Action {
     /// A key of the terminal: `Escape`, `Tab`, `Up`, `C-c`, ...
     Key { slug: String, key: String },
     CloseSession { slug: String },
+    AdoptSession { slug: String, manager_slug: String, #[serde(default)] summary: Option<String> },
+    DetachSession { slug: String, manager_slug: String },
     /// What a new session can be: projects and agents.
     Choices,
     NewSession {
@@ -341,7 +343,7 @@ impl Action {
             // An agent that never asks has every approval given in advance.
             Self::NewTalk { permission: Some(Permission::Yolo), .. } => Right::Approvals,
             Self::SaveBot { bot, .. } if !matches!(bot["permission"].as_str(), Some("read" | "ask")) => Right::Approvals,
-            Self::Overview | Self::Chat { .. } | Self::Step { .. } | Self::Say { .. } | Self::ReplyToNotice { .. } | Self::Interrupt { .. } | Self::Key { .. } | Self::CloseSession { .. }
+            Self::Overview | Self::Chat { .. } | Self::Step { .. } | Self::Say { .. } | Self::ReplyToNotice { .. } | Self::Interrupt { .. } | Self::Key { .. } | Self::CloseSession { .. } | Self::AdoptSession { .. } | Self::DetachSession { .. }
             | Self::Choices | Self::NewSession { .. } | Self::Bots | Self::RunBot { .. } | Self::Usage | Self::Models { .. } | Self::SetModel { .. }
             | Self::SetManager { .. } | Self::Talks { .. } | Self::NewTalk { .. } | Self::RenameTalk { .. } | Self::MoveTalk { .. } | Self::DeleteTalk { .. }
             | Self::BotChoices | Self::SaveBot { .. } | Self::DeleteBot { .. } | Self::PauseBot { .. } | Self::BotRun { .. } | Self::BotMemory { .. }
@@ -391,6 +393,20 @@ impl Action {
                 }),
             Self::Chat { have: Some(have), .. } => have.len() > MAX_TURNS || have.iter().any(|rev| rev.len() > 16),
             Self::Step { id, .. } => id.is_empty() || id.len() > 200,
+            Self::AdoptSession { slug, manager_slug, summary } => {
+                slug.trim().is_empty()
+                    || manager_slug.trim().is_empty()
+                    || slug == manager_slug
+                    || slug.len() > 200
+                    || manager_slug.len() > 200
+                    || summary.as_ref().is_some_and(|s| s.len() > 400)
+            }
+            Self::DetachSession { slug, manager_slug } => {
+                slug.trim().is_empty()
+                    || manager_slug.trim().is_empty()
+                    || slug.len() > 200
+                    || manager_slug.len() > 200
+            }
             Self::StopBackground { token } => token.len() != 32 || !token.bytes().all(|b| b.is_ascii_hexdigit()),
             Self::Picture { path, width, .. } => path.is_empty() || path.len() > 4096 || !picture::WIDTHS.contains(width),
             Self::SavePicture { id, .. } => id.is_empty() || id.len() > 80,
@@ -1378,5 +1394,26 @@ mod tests {
         let bad_revoke: Action =
             serde_json::from_str(r#"{"kind":"secret_revoke","id":"../bad"}"#).unwrap();
         assert!(bad_revoke.check().is_err());
+    }
+
+    #[test]
+    fn adopt_and_detach_actions_parse_and_validate() {
+        let adopt: Action = serde_json::from_str(
+            r#"{"kind":"adopt_session","slug":"sess-1","managerSlug":"mgr-1","summary":"Refaktor cache"}"#,
+        )
+        .unwrap();
+        assert!(adopt.check().is_ok());
+
+        let same_slug: Action = serde_json::from_str(
+            r#"{"kind":"adopt_session","slug":"mgr-1","managerSlug":"mgr-1"}"#,
+        )
+        .unwrap();
+        assert!(same_slug.check().is_err());
+
+        let detach: Action = serde_json::from_str(
+            r#"{"kind":"detach_session","slug":"sess-1","managerSlug":"mgr-1"}"#,
+        )
+        .unwrap();
+        assert!(detach.check().is_ok());
     }
 }

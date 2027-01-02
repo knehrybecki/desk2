@@ -103,6 +103,38 @@ pub(crate) fn run(app: &AppHandle, node: &str, action: Action) -> Result<Value, 
             crate::close_outside_window(app, &slug)?;
             done()
         }
+        Action::AdoptSession { slug, manager_slug, summary } => {
+            crate::unlocked(&app.state::<crate::lock::Lock>())?;
+            let state_app = app.state::<App>();
+            let chats = app.state::<crate::chat::Chats>();
+            let ledger = app.state::<crate::manager_ledger::AppLedger>();
+            let tiles = state_app.tiles(&chats);
+            let sess = tiles.iter().find(|t| t.info.slug == slug).ok_or_else(|| "Nie znaleziono otwartej sesji.".to_string())?;
+            let mgr = tiles.iter().find(|t| t.info.slug == manager_slug).ok_or_else(|| "Nie znaleziono sesji Kierownika.".to_string())?;
+            if !crate::orchestrator::same_project(Path::new(&mgr.info.path), Path::new(&sess.info.path)) {
+                return Err("Można oddać tylko sesję z tego samego projektu co Kierownik.".into());
+            }
+            let open_count = tiles
+                .iter()
+                .filter(|t| crate::tiles::parent_of(&state_app.hooks.state_dir, &t.info.slug).as_deref() == Some(manager_slug.as_str()))
+                .count();
+            if open_count >= crate::manager_ledger::MAX_OPEN_SESSIONS {
+                return Err(format!("Kierownik ma już {open_count} otwartych sesji (limit {}).", crate::manager_ledger::MAX_OPEN_SESSIONS));
+            }
+            crate::tiles::remember_parent(&state_app.hooks.state_dir, &slug, Some(&manager_slug))?;
+            let project_root = crate::project_memory::project_of(Path::new(&mgr.info.path)).unwrap_or_else(|| mgr.info.path.clone());
+            let title = sess.title.clone().unwrap_or_else(|| sess.info.slug.clone());
+            ledger.0.record_open(&manager_slug, &project_root, &slug, &title, "", &sess.info.agent, "", true, summary.as_deref().unwrap_or(""))?;
+            let _ = app.emit(crate::manager_ledger::EVENT, ());
+            done()
+        }
+        Action::DetachSession { slug, manager_slug } => {
+            crate::unlocked(&app.state::<crate::lock::Lock>())?;
+            crate::tiles::remember_parent(&app.state::<App>().hooks.state_dir, &slug, None)?;
+            app.state::<crate::manager_ledger::AppLedger>().0.detach(&manager_slug, &slug)?;
+            let _ = app.emit(crate::manager_ledger::EVENT, ());
+            done()
+        }
         Action::Choices => Ok(choices(app)),
         Action::NewSession { project, agent, branch, task, account } => new_session(app, project, agent, branch, task, account),
         Action::RunBot { id } => {
