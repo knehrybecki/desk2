@@ -435,3 +435,30 @@ export function suggestQuick(raw: string): QuickCommand | null {
   if (command?.kind === "do" && command.intent.kind === "type") return null;
   return command;
 }
+
+/** Quick-command verb prefixes that a saved replay voice command must never start with. */
+const REPLAY_VOICE_FORBIDDEN_PREFIX =
+  /^(?:kliknij|nacisnij|wcisnij|wybierz|otworz|uruchom|odpal|wejdz|przejdz|wpisz|przewin|przewijaj|zjedz|scrolluj|skroluj|zaznacz|odznacz|zamknij karte|glosnosc|ciszej|glosniej|wycisz|pokaz numery|wyszukaj)\b/u;
+
+/** Normalizes a spoken or configured replay voice phrase for exact whole-sentence matching (no typo forgiveness). */
+export function normalizeReplayVoice(raw: string): string {
+  return clean(raw).toLocaleLowerCase("pl");
+}
+
+/** True when a replay voice phrase collides with a built-in quick command or starts with its verb prefix. */
+export function collidesWithQuickCommand(phrase: string): boolean {
+  const normalized = normalizeReplayVoice(phrase);
+  if (!normalized) return false;
+  if (REPLAY_VOICE_FORBIDDEN_PREFIX.test(fold(normalized))) return true;
+  return parseQuick(normalized) !== null;
+}
+
+/** Matches a spoken sentence against saved replays by exact whole phrase, without forgiving typos. */
+export function matchReplayVoice<T extends { voice?: string | null }>(raw: string, replays: readonly T[]): T | null {
+  const said = normalizeReplayVoice(raw);
+  if (!said) return null;
+  return replays.find((item) => {
+    const voice = item.voice ? normalizeReplayVoice(item.voice) : "";
+    return voice.length > 0 && voice === said;
+  }) ?? null;
+}

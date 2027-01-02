@@ -1,4 +1,5 @@
 import { skillsShareApi } from "./skillsShareApi";
+import { replayApi, type PlayStatus, type RecordDraft, type RecordState, type Replay, type ReplayList } from "./replay";
 import { mirrorReady, mirrorStep } from "./mirrorOrder";
 import type { McpOperation, McpServer } from "./chatMcp";
 import { isTauriRuntime } from "./runtime";
@@ -3429,6 +3430,20 @@ export const api = {
     isTauriRuntime()
       ? listen<TranscriptionLiveStatus>(TRANSCRIPTION_UPDATE_EVENT, (ev) => cb(ev.payload))
       : trFixtureListen(cb),
+
+  // --- Pokaż raz, Desk powtórzy (screen/replay/) ---
+  replayList: (): Promise<ReplayList> => replayApi.list(),
+  replayGet: (id: string): Promise<Replay> => replayApi.get(id),
+  replaySave: (recording: Replay): Promise<void> => replayApi.save(recording),
+  replayDelete: (id: string): Promise<void> => replayApi.delete(id),
+  replayRecordStart: (): Promise<RecordState> => replayApi.recordStart(),
+  replayRecordStop: (cancel = false): Promise<RecordDraft> => replayApi.recordStop(cancel),
+  replayRecordState: (): Promise<RecordState> => replayApi.recordState(),
+  replayPlayStart: (id: string, given?: Record<number, string>): Promise<PlayStatus> => replayApi.playStart(id, given),
+  replayPlayContinue: (opts?: { agree?: boolean; didIt?: boolean }): Promise<PlayStatus> => replayApi.playContinue(opts),
+  replayPlayStop: (): Promise<void> => replayApi.playStop(),
+  onReplayRecordState: (cb: (state: RecordState) => void): Promise<() => void> => replayApi.onRecordState(cb),
+  onReplayPlayStatus: (cb: (status: PlayStatus) => void): Promise<() => void> => replayApi.onPlayStatus(cb),
 };
 
 /** Failed tests of GitHub on their way back to the agent, for the branch of one folder (`View` in ci_return/watch.rs). */
